@@ -15,13 +15,14 @@ export function Select({
   onChange: (value: string) => void;
   children: ReactNode;
 }) {
-  const options: SelectOption[] = Children.toArray(children).flatMap((child) => {
+  const options: SelectOption[] = [];
+  for (const child of Children.toArray(children)) {
     if (!isValidElement<{ value?: string; disabled?: boolean; children?: ReactNode }>(child) || child.type !== "option")
-      return [];
+      continue;
     const option = child.props;
     const optionValue = String(option.value ?? "");
-    return [{ value: optionValue, label: option.children, disabled: option.disabled }];
-  });
+    options.push({ value: optionValue, label: option.children, disabled: option.disabled });
+  }
   return (
     <span className="select">
       {/* Kept as a form-compatible mirror for settings automation and host integrations. The

@@ -102,6 +102,93 @@ class HeadFailFastTest(unittest.TestCase):
     def test_targets_skip_non_pull_request_events(self):
         self.assertEqual(hff.targets([run(1, "ci.yml", event="push")], "7"), [])
 
+    def test_multiple_failed_jobs_batch_base_verdicts_and_cancel_concurrently(self):
+        import io
+        import json
+        import tempfile
+        import threading
+        import zipfile
+        from pathlib import Path
+        from unittest import mock
+
+        base_reads = []
+        base_reader = reader(["job-a", "job-b", "job-c"], base_red=False)
+
+        def tracking_read(path):
+            if "/actions/workflows/" in path or "/runs/99/jobs" in path:
+                base_reads.append(path)
+            return base_reader(path)
+
+        cancel_barrier = threading.Barrier(2, timeout=5.0)
+        cancel_paths = []
+        lock = threading.Lock()
+
+        def fake_request(method, path, token, deadline):
+            self.assertEqual(method, "POST")
+            cancel_barrier.wait()
+            with lock:
+                cancel_paths.append(path)
+            return 202, b""
+
+        with mock.patch.object(hff, "_request", side_effect=fake_request):
+            count, text = hff.cancel(args(), ENV, read=tracking_read)
+        self.assertEqual(count, 2)
+        self.assertEqual(len(base_reads), 2)  # 1 workflow runs list + 1 base run jobs read for all 3 failed jobs
+        self.assertEqual(sorted(cancel_paths), ["/repos/o/r/actions/runs/8/cancel", "/repos/o/r/actions/runs/9/cancel"])
+        self.assertIn("job-a", text)
+        self.assertIn("job-c", text)
+
+        # tooling_reuse.fetch_records() fans out artifact listings and zip downloads concurrently while keeping order,
+        # and apply() overlaps tree_of() with lookup().
+        import tooling_reuse as tr
+
+        def make_zip(attempt, passed):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(tr.RECORD_FILE, json.dumps({"attempt": attempt, "passed": passed, "tree": {"a.py": "100644 1"}}))
+            return buf.getvalue()
+
+        list_barrier = threading.Barrier(2, timeout=5.0)
+        zip_barrier = threading.Barrier(2, timeout=5.0)
+        zips = {201: make_zip("1", ["s1"]), 202: make_zip("1", ["s2"])}
+
+        def fake_call(path):
+            if path.startswith("actions/workflows/"):
+                return json.dumps({"workflow_runs": [
+                    {"id": 11, "head_sha": "aaaa11111111", "head_repository": {"full_name": "o/r"}},
+                    {"id": 10, "head_sha": "bbbb22222222", "head_repository": {"full_name": "o/r"}},
+                ]}).encode()
+            if path.startswith("actions/runs/"):
+                list_barrier.wait()
+                rid = int(path.split("/")[2])
+                aid = 201 if rid == 11 else 202
+                return json.dumps({"artifacts": [{"id": aid, "name": f"{tr.ARTIFACT_PREFIX}1", "expired": False}]}).encode()
+            if path.startswith("actions/artifacts/"):
+                zip_barrier.wait()
+                aid = int(path.split("/")[2])
+                return zips[aid]
+            raise AssertionError(path)
+
+        records = tr.fetch_records("o/r", "feat", ".github/workflows/cmux-next-guards.yml", fake_call)
+        self.assertEqual([r.passed for r in records], [{"s1"}, {"s2"}])
+
+        apply_barrier = threading.Barrier(2, timeout=5.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            route_out = Path(tmp) / "route.out"
+            route_out.write_text("tooling_steps= s1 \ntooling_all=false\n", encoding="utf-8")
+
+            def fake_tree(_root):
+                apply_barrier.wait()
+                return {"a.py": "100644 1"}
+
+            def fake_lookup():
+                apply_barrier.wait()
+                return records
+
+            with mock.patch.object(tr, "tree_of", side_effect=fake_tree):
+                found = tr.apply(route_out, Path(tmp), "w.yml", "j", fake_lookup)
+            self.assertIn("s1", found)
+
     def test_heavy_workflows_exist(self):
         for name in hff.HEAVY:
             self.assertTrue(os.path.exists(os.path.join(WORKFLOWS, name)), name)

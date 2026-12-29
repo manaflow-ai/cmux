@@ -99,6 +99,10 @@ export type LedgerReply = {
   rollups: Partial<Record<LedgerRollupDim, LedgerRollup[]>>;
 };
 
+const ROLLUP_GROUPS: readonly LedgerRollupDim[] = LEDGER_GROUPS.filter(
+  (group): group is LedgerRollupDim => group !== "session",
+);
+
 /// The read for `range` ending `now`: every rollup the page offers, in one request.
 export function ledgerParams(
   range: LedgerRange,
@@ -111,7 +115,7 @@ export function ledgerParams(
     since: span !== undefined ? now - span : 0,
     until: now,
     limit,
-    groupBy: LEDGER_GROUPS.filter((group): group is LedgerRollupDim => group !== "session"),
+    groupBy: ROLLUP_GROUPS.slice(),
   };
 }
 
@@ -140,67 +144,90 @@ function readTotals(value: unknown): LedgerTotals {
   };
 }
 
-const strings = (value: unknown) =>
-  (Array.isArray(value) ? value : []).filter((each): each is string => typeof each === "string" && each.length > 0);
+function strings(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const each = value[i];
+    if (typeof each === "string" && each.length > 0) out.push(each);
+  }
+  return out;
+}
 
 /// Reads acpmux's answer; a malformed row is dropped, a missing number reads as zero.
 export function readLedger(value: unknown): LedgerReply {
-  const body = record(value) ?? {};
-  const table = record(body.priceTable);
-  const range = record(body.range) ?? {};
-  const rows = (Array.isArray(body.rows) ? body.rows : []).flatMap((raw): LedgerSession[] => {
-    const row = record(raw);
-    const sessionId = text(row?.sessionId);
-    if (!row || !sessionId) return [];
-    const optional = (key: string) => {
-      const value = text(row[key]);
-      return value ? { [key]: value } : {};
-    };
-    return [
-      {
+  const body = record(value);
+  const table = record(body?.priceTable);
+  const rangeObj = record(body?.range);
+  const rows: LedgerSession[] = [];
+  const rawRows = body?.rows;
+  if (Array.isArray(rawRows)) {
+    for (let i = 0; i < rawRows.length; i += 1) {
+      const row = record(rawRows[i]);
+      const sessionId = text(row?.sessionId);
+      if (!row || !sessionId) continue;
+      const entry: LedgerSession = {
         ...readTotals(row),
         sessionId,
         title: text(row.title) ?? sessionId,
         models: strings(row.models),
         pullRequests: strings(row.pullRequests),
-        ...optional("harness"),
-        ...optional("vendor"),
-        ...optional("workspaceId"),
-        ...optional("repo"),
-        ...optional("branch"),
-        ...optional("person"),
-        ...optional("account"),
-        ...(typeof row.createdAt === "number" ? { createdAt: row.createdAt } : {}),
-        ...(typeof row.lastAt === "number" ? { lastAt: row.lastAt } : {}),
-      },
-    ];
-  });
-  const rollups: LedgerReply["rollups"] = {};
-  const rawRollups = record(body.rollups) ?? {};
-  for (const dim of LEDGER_GROUPS) {
-    if (dim === "session") continue;
-    const list = rawRollups[dim];
-    if (!Array.isArray(list)) continue;
-    rollups[dim] = list.flatMap((raw): LedgerRollup[] => {
-      const rollup = record(raw);
-      const key = typeof rollup?.key === "string" ? rollup.key : undefined;
-      if (!rollup || key === undefined) return [];
-      const label = text(rollup.label);
-      return [{ ...readTotals(rollup), key, ...(label ? { label } : {}) }];
-    });
+      };
+      const harness = text(row.harness);
+      if (harness) entry.harness = harness;
+      const vendor = text(row.vendor);
+      if (vendor) entry.vendor = vendor;
+      const workspaceId = text(row.workspaceId);
+      if (workspaceId) entry.workspaceId = workspaceId;
+      const repo = text(row.repo);
+      if (repo) entry.repo = repo;
+      const branch = text(row.branch);
+      if (branch) entry.branch = branch;
+      const person = text(row.person);
+      if (person) entry.person = person;
+      const account = text(row.account);
+      if (account) entry.account = account;
+      if (typeof row.createdAt === "number") entry.createdAt = row.createdAt;
+      if (typeof row.lastAt === "number") entry.lastAt = row.lastAt;
+      rows.push(entry);
+    }
   }
-  return {
-    ...(text(table?.version)
-      ? { priceTable: { version: text(table?.version)!, currency: text(table?.currency) ?? "USD" } }
-      : {}),
-    range: {
-      ...(typeof range.since === "number" ? { since: range.since } : {}),
-      ...(typeof range.until === "number" ? { until: range.until } : {}),
-    },
-    totals: readTotals(body.totals),
+  const rollups: LedgerReply["rollups"] = {};
+  const rawRollups = record(body?.rollups);
+  if (rawRollups) {
+    for (let d = 0; d < ROLLUP_GROUPS.length; d += 1) {
+      const dim = ROLLUP_GROUPS[d]!;
+      const list = rawRollups[dim];
+      if (!Array.isArray(list)) continue;
+      const parsed: LedgerRollup[] = [];
+      for (let i = 0; i < list.length; i += 1) {
+        const rollup = record(list[i]);
+        const key = typeof rollup?.key === "string" ? rollup.key : undefined;
+        if (!rollup || key === undefined) continue;
+        const entry: LedgerRollup = { ...readTotals(rollup), key };
+        const label = text(rollup.label);
+        if (label) entry.label = label;
+        parsed.push(entry);
+      }
+      rollups[dim] = parsed;
+    }
+  }
+  const range: LedgerReply["range"] = {};
+  if (rangeObj) {
+    if (typeof rangeObj.since === "number") range.since = rangeObj.since;
+    if (typeof rangeObj.until === "number") range.until = rangeObj.until;
+  }
+  const reply: LedgerReply = {
+    range,
+    totals: readTotals(body?.totals),
     rows,
     rollups,
   };
+  const tableVersion = text(table?.version);
+  if (tableVersion) {
+    reply.priceTable = { version: tableVersion, currency: text(table?.currency) ?? "USD" };
+  }
+  return reply;
 }
 
 /// Where a row's cost came from: all reported by the agent, all priced from the table, none
@@ -235,43 +262,64 @@ export type LedgerLine = {
 
 /// The rows for `group`, most expensive first (ties by turns, then label). A rollup acpmux did not
 /// send (an older daemon) is an empty list.
+function compareLedgerLines(a: LedgerLine, b: LedgerLine): number {
+  return (
+    b.totals.costUsd - a.totals.costUsd ||
+    b.totals.turns - a.totals.turns ||
+    (a.label < b.label ? -1 : a.label > b.label ? 1 : 0)
+  );
+}
+
 export function ledgerLines(reply: LedgerReply, group: LedgerGroup): LedgerLine[] {
-  const lines: LedgerLine[] =
-    group === "session"
-      ? reply.rows.map((row) => ({
-          key: row.sessionId,
-          label: row.title,
-          ...sessionDetail(row),
-          totals: row,
-          share: 0,
-          source: costSource(row),
-          sessionId: row.sessionId,
-        }))
-      : (reply.rollups[group] ?? []).map((rollup) => ({
+  const lines: LedgerLine[] = [];
+  if (group === "session") {
+    const src = reply.rows;
+    for (let i = 0; i < src.length; i += 1) {
+      const row = src[i]!;
+      const line: LedgerLine = {
+        key: row.sessionId,
+        label: row.title,
+        totals: row,
+        share: 0,
+        source: costSource(row),
+        sessionId: row.sessionId,
+      };
+      const detail = sessionDetail(row);
+      if (detail) line.detail = detail;
+      lines.push(line);
+    }
+  } else {
+    const src = reply.rollups[group];
+    if (src) {
+      for (let i = 0; i < src.length; i += 1) {
+        const rollup = src[i]!;
+        lines.push({
           key: rollup.key,
           label: rollup.label ?? rollup.key,
           totals: rollup,
           share: 0,
           source: costSource(rollup),
-        }));
-  lines.sort(
-    (a, b) =>
-      b.totals.costUsd - a.totals.costUsd ||
-      b.totals.turns - a.totals.turns ||
-      (a.label < b.label ? -1 : a.label > b.label ? 1 : 0),
-  );
+        });
+      }
+    }
+  }
+  lines.sort(compareLedgerLines);
   const top = lines[0]?.totals.costUsd ?? 0;
-  for (const line of lines) line.share = top > 0 ? Math.min(1, line.totals.costUsd / top) : 0;
+  if (top > 0) {
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      const ratio = line.totals.costUsd / top;
+      line.share = ratio > 1 ? 1 : ratio;
+    }
+  }
   return lines;
 }
 
-function sessionDetail(row: LedgerSession): { detail?: string } {
-  const parts = [
-    row.repo && row.branch ? `${row.repo} · ${row.branch}` : (row.repo ?? row.branch),
-    row.models.join(", "),
-  ];
-  const detail = parts.filter(Boolean).join(" · ");
-  return detail ? { detail } : {};
+function sessionDetail(row: LedgerSession): string | undefined {
+  const loc = row.repo && row.branch ? `${row.repo} · ${row.branch}` : (row.repo ?? row.branch);
+  const models = row.models.length > 0 ? row.models.join(", ") : "";
+  if (loc && models) return `${loc} · ${models}`;
+  return loc || models || undefined;
 }
 
 /// Money, in the page's language: cents always, and a positive amount under a cent says so
@@ -304,8 +352,10 @@ export function formatDuration(ms: number, locale?: string): string {
 }
 
 /// A `day` rollup's key (`YYYY-MM-DD`) as a date in the page's language; any other key as it is.
+const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 export function groupLabel(group: LedgerGroup, line: LedgerLine, locale?: string): string {
-  if (group !== "day" || !/^\d{4}-\d{2}-\d{2}$/.test(line.key)) return line.label;
+  if (group !== "day" || !DAY_KEY_RE.test(line.key)) return line.label;
   const date = new Date(`${line.key}T12:00:00Z`);
   return intl
     .DateTimeFormat(locale, { month: "short", day: "numeric", weekday: "short", timeZone: "UTC" })
@@ -333,27 +383,49 @@ const CSV_FIELDS = [
 /// A CSV field: one line with no tab (a paste splits cells on both, and a split cell would dodge
 /// the next rule), never read by a spreadsheet as a formula (a leading `=`, `+`, `-` or `@` gets a
 /// `'`), and quoted when it holds a comma or quote.
+const CSV_FLAT_RE = /[\t\r\n]/g;
+const CSV_FORMULA_RE = /^[=+\-@]/;
+const CSV_QUOTE_RE = /[",]/;
+const CSV_FIELDS_HEADER = CSV_FIELDS.join(",");
+
 function csvField(value: string): string {
-  const flat = value.replace(/[\t\r\n]/g, " ");
-  const safe = /^[=+\-@]/.test(flat) ? `'${flat}` : flat;
-  return /[",]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+  const flat = value.replace(CSV_FLAT_RE, " ");
+  const safe = CSV_FORMULA_RE.test(flat) ? `'${flat}` : flat;
+  return CSV_QUOTE_RE.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 
 /// The rows `group` shows as CSV with a header, in the order they show: a session row adds its
 /// harness, repository, branch and models.
 export function ledgerCsv(reply: LedgerReply, group: LedgerGroup): string {
   const session = group === "session";
-  const head = [group, "label", ...(session ? ["harness", "repo", "branch", "models"] : []), ...CSV_FIELDS];
-  const rows = new Map(reply.rows.map((row) => [row.sessionId, row]));
-  const lines = ledgerLines(reply, group).map((line) => {
-    const row = session ? rows.get(line.key) : undefined;
-    const extra = session ? [row?.harness ?? "", row?.repo ?? "", row?.branch ?? "", row?.models.join(" ") ?? ""] : [];
-    return [line.key, line.label, ...extra]
-      .map(csvField)
-      .concat(CSV_FIELDS.map((field) => String(line.totals[field])))
-      .join(",");
-  });
-  return `${[head.join(","), ...lines].join("\n")}\n`;
+  const header = session
+    ? `${group},label,harness,repo,branch,models,${CSV_FIELDS_HEADER}`
+    : `${group},label,${CSV_FIELDS_HEADER}`;
+  let rowsById: Map<string, LedgerSession> | undefined;
+  if (session) {
+    rowsById = new Map();
+    for (let i = 0; i < reply.rows.length; i += 1) {
+      const row = reply.rows[i]!;
+      rowsById.set(row.sessionId, row);
+    }
+  }
+  const ranked = ledgerLines(reply, group);
+  const out: string[] = [header];
+  for (let i = 0; i < ranked.length; i += 1) {
+    const line = ranked[i]!;
+    const t = line.totals;
+    let prefix: string;
+    if (session) {
+      const row = rowsById!.get(line.key);
+      prefix = `${csvField(line.key)},${csvField(line.label)},${csvField(row?.harness ?? "")},${csvField(row?.repo ?? "")},${csvField(row?.branch ?? "")},${csvField(row && row.models.length > 0 ? row.models.join(" ") : "")}`;
+    } else {
+      prefix = `${csvField(line.key)},${csvField(line.label)}`;
+    }
+    out.push(
+      `${prefix},${t.costUsd},${t.harnessCostUsd},${t.tableCostUsd},${t.unpricedTurns},${t.inputTokens},${t.outputTokens},${t.cacheReadTokens},${t.cacheWriteTokens},${t.cacheWrite1hTokens},${t.cacheSavedUsd},${t.turns},${t.toolCalls},${t.wallMs},${t.sessions}`,
+    );
+  }
+  return `${out.join("\n")}\n`;
 }
 
 /// What Save writes: `ledgerCsv` for a spreadsheet, `ledgerJson` for a script.
@@ -369,28 +441,25 @@ const share = (totals: LedgerTotals) => {
   const value = cacheShare(totals);
   return value === undefined ? undefined : Math.round(value * 10_000) / 10_000;
 };
-const defined = (entries: [string, JsonValue | undefined][]) =>
-  Object.fromEntries(entries.filter((entry): entry is [string, JsonValue] => entry[1] !== undefined));
-
-function jsonTotals(totals: LedgerTotals): Record<string, JsonValue> {
-  return defined([
-    ["costUsd", money(totals.costUsd)],
-    ["costSource", costSource(totals)],
-    ["harnessCostUsd", money(totals.harnessCostUsd)],
-    ["tableCostUsd", money(totals.tableCostUsd)],
-    ["unpricedTurns", totals.unpricedTurns],
-    ["inputTokens", totals.inputTokens],
-    ["cacheReadTokens", totals.cacheReadTokens],
-    ["cacheWriteTokens", totals.cacheWriteTokens],
-    ["cacheShare", share(totals)],
-    ["cacheSavedUsd", money(totals.cacheSavedUsd)],
-    ["tokensIn", tokensIn(totals)],
-    ["outputTokens", totals.outputTokens],
-    ["turns", totals.turns],
-    ["toolCalls", totals.toolCalls],
-    ["wallMs", totals.wallMs],
-    ["sessions", totals.sessions],
-  ]);
+function writeJsonTotals(out: Record<string, JsonValue>, totals: LedgerTotals): Record<string, JsonValue> {
+  out.costUsd = money(totals.costUsd);
+  out.costSource = costSource(totals);
+  out.harnessCostUsd = money(totals.harnessCostUsd);
+  out.tableCostUsd = money(totals.tableCostUsd);
+  out.unpricedTurns = totals.unpricedTurns;
+  out.inputTokens = totals.inputTokens;
+  out.cacheReadTokens = totals.cacheReadTokens;
+  out.cacheWriteTokens = totals.cacheWriteTokens;
+  const cacheShareValue = share(totals);
+  if (cacheShareValue !== undefined) out.cacheShare = cacheShareValue;
+  out.cacheSavedUsd = money(totals.cacheSavedUsd);
+  out.tokensIn = tokensIn(totals);
+  out.outputTokens = totals.outputTokens;
+  out.turns = totals.turns;
+  out.toolCalls = totals.toolCalls;
+  out.wallMs = totals.wallMs;
+  out.sessions = totals.sessions;
+  return out;
 }
 
 /// Sessions the read counted but did not return: grouped by session, a range with more sessions
@@ -407,46 +476,57 @@ export function ledgerShortfall(reply: LedgerReply, group: LedgerGroup): { shown
 /// `truncated` says whether the read missed sessions and `sessionsTotal` how many there were; the
 /// totals always count them all.
 export function ledgerJson(reply: LedgerReply, range: LedgerRange, group: LedgerGroup): string {
-  const sessions = new Map(reply.rows.map((row) => [row.sessionId, row]));
-  const rows = ledgerLines(reply, group).map((line) => {
-    const session = line.sessionId ? sessions.get(line.sessionId) : undefined;
-    return {
-      ...defined([
-        ["key", line.key],
-        ["label", line.label],
-        ["harness", session?.harness],
-        ["vendor", session?.vendor],
-        ["models", session?.models.join(" ") || undefined],
-        ["repo", session?.repo],
-        ["branch", session?.branch],
-        ["pullRequests", session?.pullRequests.join(" ") || undefined],
-        ["person", session?.person],
-        ["account", session?.account],
-        ["lastAt", iso(session?.lastAt)],
-      ]),
-      ...jsonTotals(line.totals),
-    };
-  });
-  const body = {
-    range: defined([
-      ["name", range],
-      ["since", iso(reply.range.since)],
-      ["until", iso(reply.range.until)],
-    ]),
+  let sessions: Map<string, LedgerSession> | undefined;
+  if (group === "session") {
+    sessions = new Map();
+    for (let i = 0; i < reply.rows.length; i += 1) {
+      const row = reply.rows[i]!;
+      sessions.set(row.sessionId, row);
+    }
+  }
+  const ranked = ledgerLines(reply, group);
+  const rows: Record<string, JsonValue>[] = [];
+  for (let i = 0; i < ranked.length; i += 1) {
+    const line = ranked[i]!;
+    const session = line.sessionId && sessions ? sessions.get(line.sessionId) : undefined;
+    const item: Record<string, JsonValue> = { key: line.key, label: line.label };
+    if (session) {
+      if (session.harness !== undefined) item.harness = session.harness;
+      if (session.vendor !== undefined) item.vendor = session.vendor;
+      if (session.models.length > 0) item.models = session.models.join(" ");
+      if (session.repo !== undefined) item.repo = session.repo;
+      if (session.branch !== undefined) item.branch = session.branch;
+      if (session.pullRequests.length > 0) item.pullRequests = session.pullRequests.join(" ");
+      if (session.person !== undefined) item.person = session.person;
+      if (session.account !== undefined) item.account = session.account;
+      const lastAt = iso(session.lastAt);
+      if (lastAt !== undefined) item.lastAt = lastAt;
+    }
+    writeJsonTotals(item, line.totals);
+    rows.push(item);
+  }
+  const rangeMeta: Record<string, JsonValue> = { name: range };
+  const since = iso(reply.range.since);
+  if (since !== undefined) rangeMeta.since = since;
+  const until = iso(reply.range.until);
+  if (until !== undefined) rangeMeta.until = until;
+  const body: Record<string, unknown> = {
+    range: rangeMeta,
     groupBy: group,
-    ...(group === "session"
-      ? { truncated: ledgerShortfall(reply, group) !== undefined, sessionsTotal: reply.totals.sessions }
-      : {}),
-    ...(reply.priceTable ? { priceTable: reply.priceTable } : {}),
-    totals: jsonTotals(reply.totals),
-    rows,
   };
+  if (group === "session") {
+    body.truncated = ledgerShortfall(reply, group) !== undefined;
+    body.sessionsTotal = reply.totals.sessions;
+  }
+  if (reply.priceTable) body.priceTable = reply.priceTable;
+  body.totals = writeJsonTotals({}, reply.totals);
+  body.rows = rows;
   return `${JSON.stringify(body, null, 2)}\n`;
 }
 
 /// A saved file's name without its extension: `cmux-costs-7d-by-repo-2026-11-09` (the range's end
 /// day, UTC).
 export function ledgerFileName(reply: LedgerReply, range: LedgerRange, group: LedgerGroup): string {
-  const day = reply.range.until !== undefined ? new Date(reply.range.until).toISOString().slice(0, 10) : undefined;
-  return ["cmux-costs", range, "by", group, day].filter(Boolean).join("-");
+  const day = reply.range.until !== undefined ? new Date(reply.range.until).toISOString().slice(0, 10) : "";
+  return day ? `cmux-costs-${range}-by-${group}-${day}` : `cmux-costs-${range}-by-${group}`;
 }

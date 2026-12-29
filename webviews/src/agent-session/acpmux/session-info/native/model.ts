@@ -134,10 +134,11 @@ const ID_KEEP = 200;
 /// A long id (a signed URL, a deep path) as `<its first 200 characters>#<hash of all of it>`: as stable
 /// across updates as the id itself, and short enough to come back.
 function boundedId(id: string): string {
-  if (id.length <= ID_KEEP) return id;
+  const len = id.length;
+  if (len <= ID_KEEP) return id;
   let low = 0x811c9dc5;
   let high = 0x01000193;
-  for (let index = 0; index < id.length; index++) {
+  for (let index = 0; index < len; index++) {
     const code = id.charCodeAt(index);
     low = Math.imul(low ^ code, 0x01000193) >>> 0;
     high = Math.imul(high ^ code, 0x85ebca6b) >>> 0;
@@ -145,16 +146,9 @@ function boundedId(id: string): string {
   // Whole code points, so an emoji at the cut is never split into half a surrogate pair.
   let cut = 0;
   let points = 0;
-  while (cut < id.length && points < ID_KEEP) {
+  while (points < ID_KEEP && cut < len) {
     const code = id.charCodeAt(cut);
-    cut +=
-      code >= 0xd800 &&
-      code <= 0xdbff &&
-      cut + 1 < id.length &&
-      id.charCodeAt(cut + 1) >= 0xdc00 &&
-      id.charCodeAt(cut + 1) <= 0xdfff
-        ? 2
-        : 1;
+    cut += code >= 0xd800 && code <= 0xdbff && cut + 1 < len && (id.charCodeAt(cut + 1) & 0xfc00) === 0xdc00 ? 2 : 1;
     points += 1;
   }
   return `${id.slice(0, cut)}#${low.toString(36)}${high.toString(36)}`;
