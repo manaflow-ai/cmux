@@ -26,35 +26,158 @@ pub const MAX_PICK: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pick<Id> {
     ids: [Option<Id>; MAX_PICK],
+    len: u8,
 }
 
 impl<Id: Copy> Pick<Id> {
     fn new() -> Self {
-        Self { ids: [None; MAX_PICK] }
+        Self { ids: [None; MAX_PICK], len: 0 }
     }
 
+    #[inline]
     fn push(&mut self, id: Id) {
-        if let Some(slot) = self.ids.iter_mut().find(|slot| slot.is_none()) {
+        let idx = usize::from(self.len);
+        if let Some(slot) = self.ids.get_mut(idx) {
             *slot = Some(id);
+            self.len = self.len.saturating_add(1);
         }
     }
 
     /// The best path, if any is alive.
     pub fn first(&self) -> Option<Id> {
-        self.ids[0]
+        let [first, ..] = self.ids;
+        first
     }
 
     pub fn iter(&self) -> impl Iterator<Item = Id> + '_ {
-        self.ids.iter().map_while(|id| *id)
+        self.ids.iter().take(usize::from(self.len)).flatten().copied()
     }
 
     pub fn len(&self) -> usize {
-        self.iter().count()
+        usize::from(self.len)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.ids[0].is_none()
+        self.len == 0
     }
+}
+
+/// Returns `true` iff `candidate` has strictly lower RTT than `current`.
+/// Measured RTTs always beat unmeasured (`None`) ones; ties keep the earlier path.
+#[inline]
+fn rtt_strictly_better(candidate: Option<Duration>, current: Option<Duration>) -> bool {
+    match (candidate, current) {
+        (Some(a), Some(b)) => a < b,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
+/// Single-pass lowest-RTT selection of a single live path.
+fn pick_best_one_rtt<Id: Copy>(paths: &[PathView<Id>]) -> Pick<Id> {
+    let mut best: Option<(Option<Duration>, Id)> = None;
+    for path in paths {
+        if !path.alive {
+            continue;
+        }
+        let replace = match best {
+            None => true,
+            Some((best_rtt, _)) => rtt_strictly_better(path.rtt, best_rtt),
+        };
+        if replace {
+            best = Some((path.rtt, path.id));
+        }
+    }
+    let mut pick = Pick::new();
+    if let Some((_, id)) = best {
+        pick.push(id);
+    }
+    pick
+}
+
+/// Single-pass lowest-RTT selection of the best two live paths.
+fn pick_best_two_rtt<Id: Copy>(paths: &[PathView<Id>]) -> Pick<Id> {
+    let mut first: Option<(Option<Duration>, Id)> = None;
+    let mut second: Option<(Option<Duration>, Id)> = None;
+    for path in paths {
+        if !path.alive {
+            continue;
+        }
+        match first {
+            None => {
+                first = Some((path.rtt, path.id));
+            }
+            Some((first_rtt, _)) if rtt_strictly_better(path.rtt, first_rtt) => {
+                second = first;
+                first = Some((path.rtt, path.id));
+            }
+            Some(_) => {
+                let replace_second = match second {
+                    None => true,
+                    Some((second_rtt, _)) => rtt_strictly_better(path.rtt, second_rtt),
+                };
+                if replace_second {
+                    second = Some((path.rtt, path.id));
+                }
+            }
+        }
+    }
+    let mut pick = Pick::new();
+    if let Some((_, id)) = first {
+        pick.push(id);
+    }
+    if let Some((_, id)) = second {
+        pick.push(id);
+    }
+    pick
+}
+
+/// Single-pass top-`MAX_PICK` highest-capacity selection (ties keep caller order).
+fn pick_bulk_capacity<Id: Copy>(paths: &[PathView<Id>]) -> Pick<Id> {
+    let mut top: [(u64, Option<Id>); MAX_PICK] = [(0, None); MAX_PICK];
+    let mut len: usize = 0;
+
+    for path in paths {
+        if !path.alive {
+            continue;
+        }
+        let cap = path.capacity.unwrap_or(0);
+        if len == MAX_PICK
+            && let Some(&(last_cap, _)) = top.last()
+            && cap <= last_cap
+        {
+            continue;
+        }
+
+        // Find the first slot whose capacity is strictly less than `cap` so ties keep caller order.
+        let mut insert_at = len;
+        for (idx, &(slot_cap, _)) in top.iter().take(len).enumerate() {
+            if cap > slot_cap {
+                insert_at = idx;
+                break;
+            }
+        }
+
+        if insert_at < MAX_PICK {
+            let new_len = if len < MAX_PICK { len.saturating_add(1) } else { MAX_PICK };
+            let shift_end = new_len.saturating_sub(1);
+            if insert_at < shift_end {
+                top.copy_within(insert_at..shift_end, insert_at.saturating_add(1));
+            }
+            if let Some(slot) = top.get_mut(insert_at) {
+                *slot = (cap, Some(path.id));
+            }
+            len = new_len;
+        }
+    }
+
+    let mut pick = Pick::new();
+    for &(_, id) in top.iter().take(len) {
+        if let Some(id) = id {
+            pick.push(id);
+        }
+    }
+    pick
 }
 
 /// The paths `class` sends on, best first, from `paths` (dead ones are skipped). Every
@@ -67,38 +190,12 @@ impl<Id: Copy> Pick<Id> {
 /// An unmeasured round trip sorts after every measured one, unmeasured capacity after every
 /// measured one. Ties keep the caller's order, so a caller that lists its current path
 /// first stays on it.
-#[allow(
-    clippy::indexing_slicing,
-    reason = "round is bounded by MAX_PICK, matching the fixed selection array"
-)]
 pub fn paths_for<Id: Copy>(class: Class, paths: &[PathView<Id>]) -> Pick<Id> {
-    let take = match class {
-        Class::Bulk => MAX_PICK,
-        _ if class.duplicates() => 2,
-        _ => 1,
-    };
-    // Lower key is better; selection keeps the earliest of equal keys.
-    let key = |p: &PathView<Id>| -> (u128, u64) {
-        match class {
-            Class::Bulk => (0, u64::MAX - p.capacity.unwrap_or(0)),
-            _ => (p.rtt.map_or(u128::MAX, |rtt| rtt.as_nanos()), 0),
-        }
-    };
-    let mut taken = [usize::MAX; MAX_PICK];
-    let mut pick = Pick::new();
-    for round in 0..take {
-        let best = paths
-            .iter()
-            .enumerate()
-            .filter(|(i, p)| p.alive && !taken.iter().take(round).any(|t| t == i))
-            .min_by_key(|(_, p)| key(p));
-        let Some((i, path)) = best else { break };
-        if let Some(slot) = taken.get_mut(round) {
-            *slot = i;
-        }
-        pick.push(path.id);
+    match class {
+        Class::Bulk => pick_bulk_capacity(paths),
+        Class::Input => pick_best_two_rtt(paths),
+        Class::State | Class::Ordered => pick_best_one_rtt(paths),
     }
-    pick
 }
 
 #[cfg(test)]

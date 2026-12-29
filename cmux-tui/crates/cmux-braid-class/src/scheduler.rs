@@ -1,21 +1,70 @@
-//! One class scheduler: strict priority across classes, each class bounded by bytes and
-//! full by its own [`DropRule`].
+//! Priority class scheduler with each class's drop rule.
 
-use std::collections::VecDeque;
+use std::collections::hash_map::RandomState;
+use std::collections::{HashMap, VecDeque};
+use std::hash::{BuildHasher, Hasher};
 
 use crate::{Class, DropRule};
 
 /// What [`Scheduler::offer`] did with an item.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Offer<T> {
-    /// Queued.
+    /// Queued at the back of its class.
     Queued,
-    /// Queued; it replaced the older state for its stream, returned here (latest wins).
+    /// Replaced an older queued item for the same stream (`DropRule::LatestWins`).
     Replaced(T),
-    /// Queued; the oldest bulk items made room and are returned here, oldest first.
+    /// Queued after dropping older items to stay within the class byte bound (`DropRule::DropOldest`).
     DroppedOldest(Vec<T>),
     /// The class is full: the item is handed back, nothing was queued.
     Refused(T),
+}
+
+/// Switch [`Class::State`] latest-wins lookup from linear scan to O(1) hash indexing once
+/// the queue holds more than this many distinct streams, avoiding heap allocation for small
+/// queues while eliminating O(N) scans for large multi-stream workloads.
+const STATE_INDEX_THRESHOLD: usize = 8;
+
+/// Per-scheduler seeded multiplicative mixer for `u64` stream keys.
+#[derive(Clone)]
+struct StreamBuildHasher(u64);
+
+impl StreamBuildHasher {
+    fn new() -> Self {
+        Self(RandomState::new().hash_one(0u64))
+    }
+}
+
+struct StreamHasher(u64);
+
+impl BuildHasher for StreamBuildHasher {
+    type Hasher = StreamHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        StreamHasher(self.0)
+    }
+}
+
+impl Hasher for StreamHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.0 = h;
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        let mixed = (self.0 ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+        self.0 = mixed ^ (mixed >> 32);
+    }
 }
 
 struct Queue<T> {
@@ -34,82 +83,166 @@ struct Queue<T> {
 ///   prevent. The excess is at most one item's growth per stream, and drains on `pop`.
 pub struct Scheduler<T> {
     queues: [Queue<T>; 4],
+    /// Bit `class.rank()` is set iff that class's queue is non-empty.
+    non_empty_mask: u8,
+    /// Monotonic sequence number of the front element in the [`Class::State`] queue.
+    state_head_seq: u64,
+    /// Maps `stream -> seq` for [`Class::State`] when `state_indexed` is true.
+    /// Current `VecDeque` index is `seq.wrapping_sub(state_head_seq)`.
+    state_index: HashMap<u64, u64, StreamBuildHasher>,
+    state_indexed: bool,
 }
 
 impl<T> Scheduler<T> {
     /// `limits` are the byte bounds per class, in [`Class::ALL`] order.
     pub fn new(limits: [usize; 4]) -> Self {
-        Self { queues: limits.map(|limit| Queue { items: VecDeque::new(), bytes: 0, limit }) }
+        Self {
+            queues: limits.map(|limit| Queue { items: VecDeque::new(), bytes: 0, limit }),
+            non_empty_mask: 0,
+            state_head_seq: 0,
+            state_index: HashMap::with_hasher(StreamBuildHasher::new()),
+            state_indexed: false,
+        }
     }
 
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "Class::rank is the discriminant for the four-element queue array"
-    )]
-    pub fn offer(&mut self, class: Class, stream: u64, len: usize, item: T) -> Offer<T> {
-        let Some(queue) = self.queues.get_mut(class.rank() as usize) else {
-            return Offer::Refused(item);
-        };
-        match class.drop_rule() {
-            DropRule::LatestWins => {
-                if let Some(slot) = queue.items.iter_mut().find(|(s, _, _)| *s == stream) {
-                    let (_, old_len, old) = std::mem::replace(slot, (stream, len, item));
-                    queue.bytes = queue.bytes - old_len + len;
-                    return Offer::Replaced(old);
-                }
-                if queue.bytes + len > queue.limit && !queue.items.is_empty() {
-                    return Offer::Refused(item);
-                }
-            }
-            DropRule::RefuseNewest => {
-                if queue.bytes + len > queue.limit && !queue.items.is_empty() {
-                    return Offer::Refused(item);
-                }
-            }
-            DropRule::DropOldest => {
-                let mut dropped = Vec::new();
-                while queue.bytes + len > queue.limit
-                    && let Some((_, old_len, old)) = queue.items.pop_front()
-                {
-                    queue.bytes -= old_len;
-                    dropped.push(old);
-                }
-                if !dropped.is_empty() {
-                    queue.bytes += len;
-                    queue.items.push_back((stream, len, item));
-                    return Offer::DroppedOldest(dropped);
-                }
-            }
+    #[inline]
+    fn class_bit(class: Class) -> u8 {
+        1u8 << class.rank()
+    }
+
+    #[inline]
+    fn queue(&self, class: Class) -> &Queue<T> {
+        let [input, state, ordered, bulk] = &self.queues;
+        match class {
+            Class::Input => input,
+            Class::State => state,
+            Class::Ordered => ordered,
+            Class::Bulk => bulk,
         }
-        queue.bytes += len;
+    }
+
+    #[inline]
+    fn queue_mut(&mut self, class: Class) -> &mut Queue<T> {
+        let [input, state, ordered, bulk] = &mut self.queues;
+        match class {
+            Class::Input => input,
+            Class::State => state,
+            Class::Ordered => ordered,
+            Class::Bulk => bulk,
+        }
+    }
+
+    fn offer_state(&mut self, stream: u64, len: usize, item: T) -> Offer<T> {
+        let [_, queue, _, _] = &mut self.queues;
+
+        if self.state_indexed {
+            if let Some(&seq) = self.state_index.get(&stream)
+                && let Ok(idx) = usize::try_from(seq.wrapping_sub(self.state_head_seq))
+                && let Some(slot) = queue.items.get_mut(idx)
+            {
+                let (_, old_len, old) = std::mem::replace(slot, (stream, len, item));
+                queue.bytes = queue.bytes.saturating_sub(old_len).saturating_add(len);
+                return Offer::Replaced(old);
+            }
+        } else if let Some(slot) = queue.items.iter_mut().find(|(s, _, _)| *s == stream) {
+            let (_, old_len, old) = std::mem::replace(slot, (stream, len, item));
+            queue.bytes = queue.bytes.saturating_sub(old_len).saturating_add(len);
+            return Offer::Replaced(old);
+        }
+
+        if queue.bytes.saturating_add(len) > queue.limit && !queue.items.is_empty() {
+            return Offer::Refused(item);
+        }
+
+        let pos = queue.items.len();
+        queue.bytes = queue.bytes.saturating_add(len);
         queue.items.push_back((stream, len, item));
+        self.non_empty_mask |= Self::class_bit(Class::State);
+
+        if self.state_indexed {
+            if let Ok(offset) = u64::try_from(pos) {
+                self.state_index.insert(stream, self.state_head_seq.wrapping_add(offset));
+            }
+        } else if queue.items.len() > STATE_INDEX_THRESHOLD {
+            self.state_index.clear();
+            self.state_index.reserve(queue.items.len());
+            for (idx, (s, _, _)) in queue.items.iter().enumerate() {
+                if let Ok(offset) = u64::try_from(idx) {
+                    self.state_index.insert(*s, self.state_head_seq.wrapping_add(offset));
+                }
+            }
+            self.state_indexed = true;
+        }
+
         Offer::Queued
     }
 
-    /// The next item to send: the highest class with anything queued, oldest first.
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "Class::rank is the discriminant for the four-element queue array"
-    )]
-    pub fn pop(&mut self) -> Option<(Class, T)> {
-        Class::ALL.into_iter().find_map(|class| {
-            let queue = self.queues.get_mut(class.rank() as usize)?;
-            let (_, len, item) = queue.items.pop_front()?;
-            queue.bytes -= len;
-            Some((class, item))
-        })
+    pub fn offer(&mut self, class: Class, stream: u64, len: usize, item: T) -> Offer<T> {
+        match class.drop_rule() {
+            DropRule::LatestWins => self.offer_state(stream, len, item),
+            DropRule::RefuseNewest => {
+                let queue = self.queue_mut(class);
+                if queue.bytes.saturating_add(len) > queue.limit && !queue.items.is_empty() {
+                    return Offer::Refused(item);
+                }
+                queue.bytes = queue.bytes.saturating_add(len);
+                queue.items.push_back((stream, len, item));
+                self.non_empty_mask |= Self::class_bit(class);
+                Offer::Queued
+            }
+            DropRule::DropOldest => {
+                let queue = self.queue_mut(class);
+                let mut dropped = Vec::new();
+                while queue.bytes.saturating_add(len) > queue.limit
+                    && let Some((_, old_len, old)) = queue.items.pop_front()
+                {
+                    queue.bytes = queue.bytes.saturating_sub(old_len);
+                    dropped.push(old);
+                }
+                queue.bytes = queue.bytes.saturating_add(len);
+                queue.items.push_back((stream, len, item));
+                self.non_empty_mask |= Self::class_bit(class);
+                if dropped.is_empty() { Offer::Queued } else { Offer::DroppedOldest(dropped) }
+            }
+        }
     }
 
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "Class::rank is the discriminant for the four-element queue array"
-    )]
+    /// The next item to send: the highest class with anything queued, oldest first.
+    pub fn pop(&mut self) -> Option<(Class, T)> {
+        if self.non_empty_mask == 0 {
+            return None;
+        }
+        let class = match self.non_empty_mask.trailing_zeros() {
+            0 => Class::Input,
+            1 => Class::State,
+            2 => Class::Ordered,
+            _ => Class::Bulk,
+        };
+        let queue = self.queue_mut(class);
+        let (stream, len, item) = queue.items.pop_front()?;
+        queue.bytes = queue.bytes.saturating_sub(len);
+        let became_empty = queue.items.is_empty();
+        if became_empty {
+            self.non_empty_mask &= !Self::class_bit(class);
+        }
+        if class == Class::State {
+            self.state_head_seq = self.state_head_seq.wrapping_add(1);
+            if self.state_indexed {
+                self.state_index.remove(&stream);
+                if became_empty {
+                    self.state_indexed = false;
+                }
+            }
+        }
+        Some((class, item))
+    }
+
     pub fn queued_bytes(&self, class: Class) -> usize {
-        self.queues.get(class.rank() as usize).map_or(0, |q| q.bytes)
+        self.queue(class).bytes
     }
 
     pub fn is_empty(&self) -> bool {
-        self.queues.iter().all(|q| q.items.is_empty())
+        self.non_empty_mask == 0
     }
 }
 

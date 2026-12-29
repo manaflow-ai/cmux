@@ -77,3 +77,62 @@ fn a_bigger_state_replacement_still_goes_in() {
     // A new stream is still held to the bound.
     assert_eq!(s.offer(Class::State, 3, 1, "c v1"), Offer::Refused("c v1"));
 }
+
+#[test]
+fn indexed_state_latest_wins_preserves_fifo_order_and_replaces_in_place() {
+    let mut s = Scheduler::new([1024, 100_000, 1024, 1024]);
+    // Push 32 distinct streams (crossing STATE_INDEX_THRESHOLD).
+    for stream in 0u64..32 {
+        assert_eq!(s.offer(Class::State, stream, 100, (stream, 1u32)), Offer::Queued);
+    }
+    assert_eq!(s.queued_bytes(Class::State), 3200);
+
+    // Replace several streams in-place with different sizes.
+    for stream in [0u64, 7, 8, 9, 15, 31] {
+        assert_eq!(s.offer(Class::State, stream, 250, (stream, 2)), Offer::Replaced((stream, 1)));
+    }
+    assert_eq!(s.queued_bytes(Class::State), 3200 + 6 * 150);
+
+    // Pop half, replace remaining, push more, then drain all and check exact FIFO order.
+    for stream in 0u64..16 {
+        let expected_ver = if matches!(stream, 0 | 7 | 8 | 9 | 15) { 2 } else { 1 };
+        assert_eq!(s.pop(), Some((Class::State, (stream, expected_ver))));
+    }
+    // Stream 0 was popped so offering it again queues at the back rather than replacing.
+    assert_eq!(s.offer(Class::State, 0, 50, (0, 3)), Offer::Queued);
+    // Stream 20 is still queued so offering it replaces in-place.
+    assert_eq!(s.offer(Class::State, 20, 300, (20, 9)), Offer::Replaced((20, 1)));
+
+    let mut remaining = Vec::new();
+    while let Some((c, item)) = s.pop() {
+        assert_eq!(c, Class::State);
+        remaining.push(item);
+    }
+    assert!(s.is_empty());
+    assert_eq!(s.queued_bytes(Class::State), 0);
+
+    let mut expected: Vec<(u64, u32)> = (16u64..32)
+        .map(|st| {
+            (
+                st,
+                if st == 31 {
+                    2
+                } else if st == 20 {
+                    9
+                } else {
+                    1
+                },
+            )
+        })
+        .collect();
+    expected.push((0, 3));
+    assert_eq!(remaining, expected);
+}
+
+#[test]
+fn offer_handles_usize_max_len_without_overflow() {
+    let mut s = Scheduler::new([1024; 4]);
+    assert_eq!(s.offer(Class::Ordered, 0, 10, "a"), Offer::Queued);
+    assert_eq!(s.offer(Class::Ordered, 0, usize::MAX, "huge"), Offer::Refused("huge"));
+    assert_eq!(s.queued_bytes(Class::Ordered), 10);
+}

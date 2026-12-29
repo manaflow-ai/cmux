@@ -64,3 +64,29 @@ fn every_path_is_considered_past_the_fourth() {
     let many: Vec<_> = (0..12).map(|i| path(i, true, None, Some(u64::from(i)))).collect();
     assert_eq!(ids(paths_for(Class::Bulk, &many)), [11, 10, 9, 8, 7, 6, 5, 4]);
 }
+
+#[test]
+fn paths_for_handles_duration_max_ties_and_large_sets() {
+    let paths = [
+        path(1, true, None, None),
+        PathView { id: 2, alive: true, rtt: Some(Duration::MAX), capacity: Some(0) },
+        path(3, true, Some(50), Some(100)),
+        path(4, true, Some(50), Some(100)),
+        path(5, true, Some(50), Some(100)),
+        path(6, false, Some(1), Some(u64::MAX)),
+    ];
+    // Measured Duration::MAX still beats None; ties keep caller order.
+    let only_max_and_none = [paths[0], paths[1]];
+    assert_eq!(ids(paths_for(Class::State, &only_max_and_none)), [2]);
+    assert_eq!(ids(paths_for(Class::Input, &only_max_and_none)), [2, 1]);
+
+    let pick_in = paths_for(Class::Input, &paths);
+    assert_eq!(ids(pick_in), [3, 4]);
+    assert_eq!(pick_in.len(), 2);
+    assert_eq!(pick_in.first(), Some(3));
+    assert!(!pick_in.is_empty());
+
+    let pick_bulk = paths_for(Class::Bulk, &paths);
+    assert_eq!(ids(pick_bulk), [3, 4, 5, 1, 2]);
+    assert_eq!(pick_bulk.len(), 5);
+}
