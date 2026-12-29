@@ -1076,7 +1076,7 @@ fn disk_merge_iter_and_merge_batch_match_in_memory_sort() {
         priority: prio,
         rec_kind: sort::REC_FILE,
         origin_kind: sort::ORIGIN_ROOT,
-        has_id: size % 2 == 0,
+        has_id: size.is_multiple_of(2),
         mode: 0o644,
         size,
         mtime_ns: 1_700_000_000 + size as i64,
