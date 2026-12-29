@@ -5,7 +5,7 @@ rust-vec-remove-zero	cmux-tui/crates/acpmux/src/agent/command.rs	let codex = wor
 rust-vec-remove-zero	cmux-tui/crates/acpmux/src/agent_host/scope.rs	let first = argv.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/acpmux/src/cli/ssh_join.rs	ran.stderr.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/pull_requests.rs	m.closed_pull_requests.remove(0);
-rust-vec-remove-zero	cmux-tui/crates/acpmux/src/store/session_meta.rs	self.retired_agent_session_ids.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux-store/src/store/session_meta.rs	self.retired_agent_session_ids.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/acpmux/src/stress/god_chat.rs	let (stalled_tx, mut stalled_rx) = watchers.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/cmux-agent-customize/src/hooks_cli.rs	Ok(self.positionals.remove(0))
 rust-vec-remove-zero	cmux-tui/crates/cmux-api-compat/src/change.rs	lca.remove(0);

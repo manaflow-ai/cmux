@@ -1,4 +1,4 @@
-public import CmuxNextPages
+public import CmuxNextPageContract
 public import CmuxNextSettings
 public import CmuxNextSidebar
 import Foundation
@@ -44,7 +44,7 @@ public final class SettingsArchivedWorkspaces: PageProvider {
             return ["available": true, "rows": .array(entries.map(Self.json))]
         case Self.runOp:
             // A person's click on a row's button in Settings, never a script (another page's, or one in Settings).
-            guard context.page == PageDescriptor.settings.id, context.userGesture || context.isConfirmedUser else {
+            guard context.page == "cmux.settings", context.userGesture || context.isConfirmedUser else {
                 throw PageError(code: PageNativeOp.userOnlyCode, message: personOnly)
             }
             guard let action = params["action"]?.stringValue.flatMap(Action.init(rawValue:)),

@@ -905,7 +905,7 @@ impl Hub {
                 "agentRequestId": agent_request_id.clone(),
             }),
         );
-        self.set_waiting(session, super::WaitReason::of_request(&request));
+        self.set_waiting(session, super::wait_reason_of_request(&request));
         self.refresh_parent_asks_below(session);
         let hub = self.clone();
         let s = session.clone();
