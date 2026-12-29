@@ -44,16 +44,17 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// The stop's writer (`finish`): atomic (a reader never sees a partial file) but not synced, so
 /// a stop never waits on the disk for its own bookkeeping. On a slow disk each synced write held
 /// the stop's runtime for hundreds of ms, past the shutdown budget. The next start syncs them
-/// ([`sync_previous_end`]); a power loss before that can only lose the end mark, which the next
+/// ([`sync_records`]); a power loss before that can only lose the end mark, which the next
 /// start then reads as a death: counted, never a lost chat.
 fn write_unsynced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::config::write_atomic_unsynced(path, bytes).map_err(std::io::Error::other)
 }
 
-/// The previous stop's end and count (written unsynced by its `finish`) made durable, with
-/// their folder, on a thread of their own: the start never waits on it.
-fn sync_previous_end(files: &Files) {
-    let paths = [files.end.clone(), files.budget.path().to_path_buf()];
+/// The previous stop's end and count (written unsynced by its `finish`) and this start's owner
+/// record ([`claim`]) made durable, with their folder once for all three, on a thread of their
+/// own: the start never waits on it.
+fn sync_records(files: &Files) {
+    let paths = [files.end.clone(), files.budget.path().to_path_buf(), files.owner.clone()];
     let spawned = std::thread::Builder::new().name("supervision-sync".into()).spawn(move || {
         for path in &paths {
             if let Ok(f) = std::fs::File::open(path) {
@@ -65,8 +66,17 @@ fn sync_previous_end(files: &Files) {
         }
     });
     if let Err(e) = spawned {
-        tracing::warn!("could not sync the previous daemon's end: {e}");
+        tracing::warn!("could not sync the daemon's start and end records: {e}");
     }
+}
+
+/// This process's owner record in place of the previous one: whole for every reader at once, on
+/// the disk a moment later ([`sync_records`]), so no client waits for the disk before it is
+/// answered. The record tells whether a process of this boot still runs. A power loss in that
+/// moment ends the process with it and leaves the earlier record, or one that cannot be read; the
+/// next start then writes its own, and at most does not count this one's end.
+fn claim(files: &Files) -> std::io::Result<OwnerRecord> {
+    record::claim_current_with(&files.owner, &write_unsynced)
 }
 
 /// After the lock, before serving: settle the previous owner's end, then write this one's
@@ -89,11 +99,11 @@ pub(super) fn start(home: &Path) {
         }
         ends::Previous::None | ends::Previous::Running(_) => {}
     }
-    sync_previous_end(&files);
-    match record::claim_current_with(&files.owner, &write) {
+    match claim(&files) {
         Ok(owner) => *OWNER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(owner),
         Err(e) => tracing::warn!("the daemon's owner record: {e}"),
     }
+    sync_records(&files);
 }
 
 /// Name why this daemon stops; the first cause stays.
@@ -226,3 +236,7 @@ mod shutdown_cause_tests {
 pub(crate) fn owner(home: &Path) -> Option<OwnerRecord> {
     record::load(&files(home).owner).record().cloned()
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "supervision_tests.rs"]
+mod tests;
