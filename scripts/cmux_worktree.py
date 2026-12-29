@@ -1032,6 +1032,10 @@ def _try_prism_materialize(path: Path, target_commit: str, store: Path, tree_has
         if not indexed:
             git(path, "read-tree", "HEAD")
             git(path, "update-index", "--refresh", "-q", check=False)
+        try:
+            (wt_gitdir / "prism-workspace-tree").write_text(f"{tree_hash}\n", encoding="utf-8")
+        except OSError:
+            pass
         return True
     except (OSError, subprocess.SubprocessError, GitError):
         _empty_except_git(path)
@@ -1081,24 +1085,96 @@ def sync_worktree(
     if reason is None and bench is not None:
         env = _prism_daemon_env()
         env["PRISM_STORE"] = str(store_dir)
-        cmd = [bench, "workspace", str(common_dir(repo)), sha, str(dest), "--git", "--sync"]
-        for p in preserve or ():
-            if p:
-                cmd.extend(["--preserve", p])
-        try:
-            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120, check=False)
-            if proc.returncode == 0:
-                return {
-                    "ok": True,
-                    "method": "prism",
-                    "path": str(dest),
-                    "commit": sha,
-                    "seconds": round(time.monotonic() - started, 3),
-                    "fallback_reason": None,
-                }
-            reason = f"prism-bench workspace --sync failed ({proc.returncode}): {proc.stderr.strip()}"
-        except (OSError, subprocess.SubprocessError) as exc:
-            reason = str(exc)
+        common_gitdir = common_dir(repo)
+        if (dest / ".git").is_file():
+            dot_git = dest / ".git"
+            wt_gitdir = _prism_resolve_wt_gitdir(dest)
+            marker_wt = dest / ".prism-workspace-tree"
+            marker_gd = wt_gitdir / "prism-workspace-tree"
+            had_wt_marker = marker_wt.is_file()
+            cur_tree = ""
+            if had_wt_marker:
+                cur_tree = marker_wt.read_text(encoding="utf-8", errors="ignore").strip()
+            elif marker_gd.is_file():
+                cur_tree = marker_gd.read_text(encoding="utf-8", errors="ignore").strip()
+            if not _prism_is_hex64(cur_tree):
+                cur_head = git(dest, "rev-parse", "--verify", "HEAD^{commit}", check=False).strip()
+                if cur_head:
+                    tbc = store_dir / "trees-by-commit" / cur_head
+                    if tbc.is_file():
+                        cur_tree = tbc.read_text(encoding="utf-8", errors="ignore").strip()
+            if not _prism_is_hex64(cur_tree):
+                reason = "registered worktree has no known prism workspace tree hash"
+            else:
+                cmd = [bench, "workspace", str(common_gitdir), sha, str(dest), "--sync", "--preserve", ".git"]
+                for p in preserve or ():
+                    if p and p != ".git":
+                        cmd.extend(["--preserve", p])
+                try:
+                    if not had_wt_marker:
+                        marker_wt.write_text(f"{cur_tree}\n", encoding="utf-8")
+                    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120, check=False)
+                    if proc.returncode == 0:
+                        if marker_wt.is_file():
+                            new_tree = marker_wt.read_text(encoding="utf-8", errors="ignore").strip()
+                            if _prism_is_hex64(new_tree):
+                                try:
+                                    marker_gd.write_text(f"{new_tree}\n", encoding="utf-8")
+                                except OSError:
+                                    pass
+                            if not had_wt_marker:
+                                marker_wt.unlink(missing_ok=True)
+                        indexed = False
+                        saved_gitfile = dest / f".prism-wt-gitfile-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+                        if (common_gitdir / "objects").is_dir():
+                            try:
+                                os.replace(dot_git, saved_gitfile)
+                                try:
+                                    indexed = _try_prism_git_index(dest, wt_gitdir, common_gitdir, sha, bench, env)
+                                finally:
+                                    shutil.rmtree(dest / ".git", ignore_errors=True)
+                                    os.replace(saved_gitfile, dot_git)
+                            except OSError:
+                                if saved_gitfile.exists() and not dot_git.exists():
+                                    os.replace(saved_gitfile, dot_git)
+                        (wt_gitdir / "HEAD").write_text(f"{sha}\n", encoding="utf-8")
+                        if not indexed:
+                            git(dest, "read-tree", "HEAD")
+                            git(dest, "update-index", "--refresh", "-q", check=False)
+                        return {
+                            "ok": True,
+                            "method": "prism",
+                            "index_method": "prism-workspace-sync+git-index" if indexed else "prism-workspace-sync+read-tree",
+                            "path": str(dest),
+                            "commit": sha,
+                            "seconds": round(time.monotonic() - started, 3),
+                            "fallback_reason": None,
+                        }
+                    reason = f"prism-bench workspace --sync failed ({proc.returncode}): {proc.stderr.strip()}"
+                except (OSError, subprocess.SubprocessError, GitError) as exc:
+                    reason = str(exc)
+                finally:
+                    if not had_wt_marker:
+                        marker_wt.unlink(missing_ok=True)
+        else:
+            cmd = [bench, "workspace", str(common_gitdir), sha, str(dest), "--git", "--sync"]
+            for p in preserve or ():
+                if p:
+                    cmd.extend(["--preserve", p])
+            try:
+                proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120, check=False)
+                if proc.returncode == 0:
+                    return {
+                        "ok": True,
+                        "method": "prism",
+                        "path": str(dest),
+                        "commit": sha,
+                        "seconds": round(time.monotonic() - started, 3),
+                        "fallback_reason": None,
+                    }
+                reason = f"prism-bench workspace --sync failed ({proc.returncode}): {proc.stderr.strip()}"
+            except (OSError, subprocess.SubprocessError) as exc:
+                reason = str(exc)
 
     if not fallback_git:
         return {
