@@ -24,6 +24,8 @@
 # Output in .build/mac-move-matrix/: run.log, one "MMM " JSON line per move, matrix.md (p50/p95/n/fail per harness,
 # direction and folder kind; each stage's p50; the three slowest stages), report.tgz (the cmux-ci artifact).
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.."
 root="$PWD"
 
@@ -66,7 +68,7 @@ pids=()
 cleanup() {
   local status=$?
   for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null; done
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${mnt:-}" ]] && measure_detach_dmg "$mnt"
   [[ -n "${daemon_pid:-}" ]] && kill "$daemon_pid" 2>/dev/null
   [[ -f "$work/ssh/sshd.pid" ]] && kill "$(cat "$work/ssh/sshd.pid")" 2>/dev/null
   for log in "$work"/home/.acpmux/daemon*.log "$work"/home/.acpmux/logs/*.log "$work"/ssh/sshd.log "$work"/*.log; do
@@ -122,7 +124,7 @@ else
       | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
   fi
   [[ "$dmg" == https://* ]] || { say "FAIL rig: no nightly DMG in the feed"; exit 3; }
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { say "FAIL rig: download $dmg"; exit 3; }
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "MMM" || { say "FAIL rig: download $dmg"; exit 3; }
   mnt="$work/mnt"; mkdir -p "$mnt"
   hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || { say "FAIL rig: attach"; exit 3; }
   app="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"
@@ -132,7 +134,7 @@ else
   [[ -n "$bin" && -f "$bin" ]] || { say "FAIL rig: no acpmux in $app"; exit 3; }
   # Out of the bundle, without quarantine: run from the mounted app over ssh it stalled in dyld (12-09).
   ditto --noqtn "$bin" "$home/.local/bin/acpmux"
-  hdiutil detach "$mnt" >/dev/null; mnt=""
+  measure_detach_dmg "$mnt"; mnt=""
   client="nightly:${dmg##*/}"
 fi
 cli="$home/.local/bin/acpmux"

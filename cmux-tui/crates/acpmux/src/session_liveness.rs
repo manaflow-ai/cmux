@@ -3,77 +3,30 @@
 //! 10 s and 60 s apart) flag an outage before the retry policy's five-minute wait.
 //! No timer: turn results update this persisted projection; a success clears it.
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const FAILED_ATTEMPTS: u32 = 3;
-/// At most this many turn results are read back to rebuild a projection an older daemon
-/// never saved: a long run of failures costs one bounded read, and the rebuilt one is saved.
-pub const RESTORE_RESULTS: usize = 32;
+pub use acpmux_store::session_liveness::{
+    FAILED_ATTEMPTS, HarnessFailures, HarnessSandbox, RESTORE_RESULTS, StuckReason,
+};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct HarnessFailures {
-    pub through_seq: u64,
-    attempts: u32,
-    since: u64,
-    reason: Option<StuckReason>,
-    error: String,
-    /// Turn results whose agent process never answered: it exited or failed to spawn
-    /// (`agent.exited`, `spawn.failed`), or the prompt never reached one (`agentStarted: false`),
-    /// counted since this field was saved. Never reset.
-    #[serde(skip_serializing_if = "is_zero")]
-    no_agent_turns: u64,
-    /// Whether any turn result since this field was saved shows the agent ran (any other
-    /// outcome). Never reset: one such turn may have called its model.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    agent_ran: bool,
+/// Record a turn result into `failures`, classifying errors and redacting credentials.
+pub fn observe_failures(failures: &mut HarnessFailures, result: &Value, seq: u64, at: u64) {
+    failures.observe_with(
+        result,
+        seq,
+        at,
+        |kind| {
+            kind == crate::recovery::kind::AGENT_EXITED
+                || kind == crate::recovery::kind::SPAWN_FAILED
+        },
+        classify,
+        redact,
+    );
 }
 
-fn is_zero(n: &u64) -> bool {
-    *n == 0
-}
-
-/// Its harness's own command sandbox (`hub/harness_sandbox.rs`), projected from the mux
-/// `harness_sandbox_failed` and `harness_sandbox_recovered` records and saved with the session,
-/// so a restart keeps it: when it first refused a command, kept for good, and whether it
-/// refuses them now.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct HarnessSandbox {
-    pub first_at: Option<u64>,
-    pub failing: bool,
-    pub error: Option<String>,
-    pub remote: bool,
-}
-
-impl HarnessSandbox {
-    pub const FAILED: &str = "harness_sandbox_failed";
-    pub const RECOVERED: &str = "harness_sandbox_recovered";
-
-    pub fn is_none(&self) -> bool {
-        self == &Self::default()
-    }
-
-    /// A mux record of `kind` appended at `at`; every other kind changes nothing.
-    pub fn observe(&mut self, kind: &str, msg: &Value, at: u64) {
-        let first = msg.get("firstAt").and_then(Value::as_u64);
-        match kind {
-            Self::FAILED => {
-                self.first_at = self.first_at.or(first).or(Some(at));
-                self.failing = true;
-                self.error = msg.get("error").and_then(Value::as_str).map(redact);
-                self.remote = msg.get("remote").and_then(Value::as_bool).unwrap_or(false);
-            }
-            Self::RECOVERED => {
-                self.first_at = self.first_at.or(first);
-                self.failing = false;
-                self.error = None;
-                self.remote = false;
-            }
-            _ => {}
-        }
-    }
+/// Record a mux sandbox event into `sandbox`, redacting credentials.
+pub fn observe_sandbox(sandbox: &mut HarnessSandbox, kind: &str, msg: &Value, at: u64) {
+    sandbox.observe_with(kind, msg, at, redact);
 }
 
 /// An agent's explicit blocked result, not an incidental mention of a blocker.
@@ -146,94 +99,6 @@ mod blocked_reply_tests {
         let blocked = json!({"preview": "BLOCKED: cannot create .git", "lastTurn": {}});
         assert!(!sandbox_failed(&blocked));
         assert_eq!(failure_error(&blocked), json!("cannot create .git"));
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "protocol-ir"), derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum StuckReason {
-    HarnessUnavailable,
-    Capacity,
-    Auth,
-    SpawnFailed,
-}
-
-impl HarnessFailures {
-    /// No failures, with every record through `seq` already accounted for.
-    pub fn after(seq: u64) -> Self {
-        Self { through_seq: seq, ..Self::default() }
-    }
-
-    pub fn observe(&mut self, result: &Value, seq: u64, at: u64) {
-        if seq <= self.through_seq {
-            return;
-        }
-        self.through_seq = seq;
-        let status = result["status"].as_str().unwrap_or_default();
-        let kind = result["errorKind"].as_str().unwrap_or_default();
-        // A turn whose prompt never reached an agent (`fail_unstarted_turn` writes
-        // `agentStarted: false`: a remote start refused, a host that did not answer) is one too,
-        // typed or not; its kind stays what it was, so `classify` reads it as before.
-        if status == "failed"
-            && (kind == crate::recovery::kind::AGENT_EXITED
-                || kind == crate::recovery::kind::SPAWN_FAILED
-                || result["agentStarted"] == false)
-        {
-            self.no_agent_turns = self.no_agent_turns.saturating_add(1);
-        } else {
-            self.agent_ran = true;
-        }
-        let kept = (self.no_agent_turns, self.agent_ran);
-        let reset = |seq| Self {
-            through_seq: seq,
-            no_agent_turns: kept.0,
-            agent_ran: kept.1,
-            ..Self::default()
-        };
-        if status == "completed" && result["stopReason"] != "cancelled" {
-            *self = reset(seq);
-            return;
-        }
-        let error = result["errorText"].as_str().or_else(|| result["error"].as_str()).unwrap_or("");
-        let reason = (status == "failed").then(|| classify(result, error)).flatten();
-        if let Some(reason) = reason {
-            self.attempts = self.attempts.saturating_add(1);
-            if self.attempts == FAILED_ATTEMPTS {
-                self.since = at;
-            }
-            self.reason = Some(reason);
-            // Scan before truncation so cutting a credential cannot hide its shape.
-            self.error = redact(error);
-        } else if self.attempts < FAILED_ATTEMPTS {
-            // A different failure or cancellation breaks a not-yet-stuck streak.
-            // Once stuck, only a successful turn proves recovery.
-            *self = reset(seq);
-        }
-    }
-
-    /// No failures through `seq`, as when its agent shows work: it ran, whatever its turns'
-    /// results said ([`Self::agent_never_ran`] is false from here on).
-    pub fn ran_after(&self, seq: u64) -> Self {
-        Self {
-            through_seq: seq,
-            no_agent_turns: self.no_agent_turns,
-            agent_ran: true,
-            ..Self::default()
-        }
-    }
-
-    /// Whether every one of the chat's `turns` ended with its agent process gone before it
-    /// answered (`agent.exited`, `spawn.failed`), so its agent never made a model call: a
-    /// Claude Code or Codex chat writes its transcript before its first call. False when any
-    /// turn ran, when none was counted, and for a chat whose earlier turns predate this count
-    /// (fewer counted than `turns`): those may have run.
-    pub fn agent_never_ran(&self, turns: u64) -> bool {
-        !self.agent_ran && self.no_agent_turns > 0 && self.no_agent_turns >= turns
-    }
-
-    pub fn stuck(&self) -> Option<(StuckReason, u64, &str)> {
-        (self.attempts >= FAILED_ATTEMPTS).then_some((self.reason?, self.since, &self.error))
     }
 }
 

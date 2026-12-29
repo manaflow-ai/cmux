@@ -124,19 +124,23 @@ final class OmniboxSuggestionPanel {
         placedReach = topReach
         let ring = !upward && (topReach > 0 || outset > 0)
         let ringHeight = ring ? anchorRect.height + topReach : 0
-        content.setFrameSize(NSSize(width: cardWidth, height: cardHeight + ringHeight))
+        let contentSize = NSSize(width: cardWidth, height: cardHeight + ringHeight)
+        if content.frame.size != contentSize { content.setFrameSize(contentSize) }
         content.cardFrame = NSRect(x: 0, y: 0, width: cardWidth, height: cardHeight)
         content.ringFrame = ring ? NSRect(x: 0, y: cardHeight, width: cardWidth, height: ringHeight) : .zero
         content.ringHole = ring ? NSRect(x: outset, y: cardHeight, width: anchorRect.width, height: anchorRect.height) : .zero
         content.opensUpward = upward
         // Rows from the top, inset (4 at the sides, 2 above each).
+        let rowWidth = cardWidth - 2 * OmnibarStyle.rowSideInset
+        let iconCenter = outset + OmnibarStyle.chipLeading + OmnibarStyle.chipSize / 2 - OmnibarStyle.rowSideInset
+        let textLead = outset + OmnibarStyle.chipLeading + OmnibarStyle.chipSize + OmnibarStyle.textLeading - OmnibarStyle.rowSideInset - OmnibarStyle.rowLabelTextInset
         for (index, row) in rows.enumerated() {
             let top = cardHeight - OmnibarStyle.rowGap - CGFloat(index) * rowStep
-            row.frame = NSRect(x: OmnibarStyle.rowSideInset, y: top - OmnibarStyle.rowHeight,
-                               width: cardWidth - 2 * OmnibarStyle.rowSideInset, height: OmnibarStyle.rowHeight)
+            let nextFrame = NSRect(x: OmnibarStyle.rowSideInset, y: top - OmnibarStyle.rowHeight, width: rowWidth, height: OmnibarStyle.rowHeight)
+            if row.frame != nextFrame { row.frame = nextFrame }
             // Icon and text line up with the bar's chip and text.
-            row.leadingIconCenter = outset + OmnibarStyle.chipLeading + OmnibarStyle.chipSize / 2 - OmnibarStyle.rowSideInset
-            row.textLeading = outset + OmnibarStyle.chipLeading + OmnibarStyle.chipSize + OmnibarStyle.textLeading - OmnibarStyle.rowSideInset - OmnibarStyle.rowLabelTextInset
+            if row.leadingIconCenter != iconCenter { row.leadingIconCenter = iconCenter }
+            if row.textLeading != textLead { row.textLeading = textLead }
         }
         content.needsLayout = true
         // The card takes the omnibar's theme scope (its room or workspace).
@@ -240,6 +244,10 @@ final class SuggestionCardView: NSView {
     private let shadowCaster = CALayer()
     private var casterShadowCache = ShadowPathCache()
     private let borderLayer = CAShapeLayer()
+    private struct RingCutKey: Equatable { let bounds: CGRect, hole: CGRect }
+    private struct BorderPathKey: Equatable { let bounds: CGRect, radius: CGFloat, lineWidth: CGFloat, opensUpward: Bool }
+    private var ringCutKey: RingCutKey?
+    private var borderPathKey: BorderPathKey?
     /// Above the bar: rounded at the top, not the bottom.
     var opensUpward = false { didSet { if opensUpward != oldValue { needsLayout = true } } }
 
@@ -285,37 +293,53 @@ final class SuggestionCardView: NSView {
         super.layout()
         let unified = OmnibarStyle.drawsUnifiedCardBorder
         let radius = OmnibarStyle.cardCornerRadius
-        card.frame = cardFrame
-        card.layer?.cornerCurve = unified ? .circular : .continuous
-        card.layer?.maskedCorners = opensUpward ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        if card.frame != cardFrame { card.frame = cardFrame }
+        let curve: CALayerCornerCurve = unified ? .circular : .continuous
+        if card.layer?.cornerCurve != curve { card.layer?.cornerCurve = curve }
+        let corners: CACornerMask = opensUpward ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        if card.layer?.maskedCorners != corners { card.layer?.maskedCorners = corners }
         // The bar's corner (it follows the look live).
-        card.layer?.cornerRadius = radius
+        if card.layer?.cornerRadius != radius { card.layer?.cornerRadius = radius }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ring.isHidden = ringFrame.isEmpty
-        ring.frame = ringFrame
-        ring.cornerRadius = OmnibarStyle.cardCornerRadius
+        if ring.isHidden != ringFrame.isEmpty { ring.isHidden = ringFrame.isEmpty }
+        if ring.frame != ringFrame { ring.frame = ringFrame }
+        if ring.cornerRadius != radius { ring.cornerRadius = radius }
         ring.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] // the top ones: the layer's y points up
-        ringCut.frame = ring.bounds
-        ringCut.path = Self.ringCutPath(ring.bounds, hole: ringHole.offsetBy(dx: -ringFrame.minX, dy: -ringFrame.minY))
+        if ringCut.frame != ring.bounds { ringCut.frame = ring.bounds }
+        let offsetHole = ringHole.offsetBy(dx: -ringFrame.minX, dy: -ringFrame.minY)
+        let nextRingKey = RingCutKey(bounds: ring.bounds, hole: offsetHole)
+        if ringCutKey != nextRingKey {
+            ringCutKey = nextRingKey
+            ringCut.path = Self.ringCutPath(ring.bounds, hole: offsetHole)
+        }
         if unified, !cardFrame.isEmpty {
             let bleed: CGFloat = 48
-            shadowClip.isHidden = false
-            shadowClip.frame = opensUpward
+            if shadowClip.isHidden { shadowClip.isHidden = false }
+            let clipFrame = opensUpward
                 ? CGRect(x: cardFrame.minX - bleed, y: cardFrame.minY, width: cardFrame.width + 2 * bleed, height: cardFrame.height + bleed)
                 : CGRect(x: cardFrame.minX - bleed, y: cardFrame.minY - bleed, width: cardFrame.width + 2 * bleed, height: cardFrame.height + bleed)
-            shadowCaster.frame = opensUpward
+            if shadowClip.frame != clipFrame { shadowClip.frame = clipFrame }
+            let casterFrame = opensUpward
                 ? CGRect(x: bleed, y: -40, width: cardFrame.width, height: cardFrame.height + 40)
                 : CGRect(x: bleed, y: bleed, width: cardFrame.width, height: cardFrame.height + 40)
+            if shadowCaster.frame != casterFrame { shadowCaster.frame = casterFrame }
             casterShadowCache.update(layer: shadowCaster, active: true, rect: shadowCaster.bounds, cornerRadius: radius)
             let lineWidth = Metrics.lineWidth(1)
-            borderLayer.frame = card.bounds
-            borderLayer.lineWidth = lineWidth
-            borderLayer.path = OmnibarStyle.openSeamBorderPath(in: card.bounds, radius: radius, lineWidth: lineWidth, openBottom: opensUpward)
+            if borderLayer.frame != card.bounds { borderLayer.frame = card.bounds }
+            if borderLayer.lineWidth != lineWidth { borderLayer.lineWidth = lineWidth }
+            let nextBorderKey = BorderPathKey(bounds: card.bounds, radius: radius, lineWidth: lineWidth, opensUpward: opensUpward)
+            if borderPathKey != nextBorderKey {
+                borderPathKey = nextBorderKey
+                borderLayer.path = OmnibarStyle.openSeamBorderPath(in: card.bounds, radius: radius, lineWidth: lineWidth, openBottom: opensUpward)
+            }
         } else {
-            shadowClip.isHidden = true
+            if !shadowClip.isHidden { shadowClip.isHidden = true }
             casterShadowCache.update(layer: shadowCaster, active: false, cornerRadius: 0)
-            borderLayer.path = nil
+            if borderPathKey != nil || borderLayer.path != nil {
+                borderPathKey = nil
+                borderLayer.path = nil
+            }
         }
         CATransaction.commit()
         refresh()

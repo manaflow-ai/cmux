@@ -62,6 +62,7 @@ impl SimStore {
     }
 }
 
+impl acpmux::store::StoreOps for SimStore {}
 impl Store for SimStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         Ok(self.0.chats.lock().unwrap().values().filter_map(|c| c.meta.clone()).collect())

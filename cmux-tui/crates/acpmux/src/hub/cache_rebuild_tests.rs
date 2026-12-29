@@ -1,4 +1,5 @@
 use super::*;
+use acpmux_claude_stdio::cache_rebuild::CallRebuilds;
 use serde_json::json;
 
 const MODEL: &str = "claude-opus-4-5";

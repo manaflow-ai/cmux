@@ -133,7 +133,10 @@ pub(super) fn public_result(record: &identity::Identity) -> Result<Value> {
     )
     .map_err(|_| invalid())?;
     if let Some(network) = status(record)? {
-        if network["state"] == "pending" || network["state"] == "confirmation_pending" {
+        if matches!(
+            network.get("state").and_then(Value::as_str),
+            Some("pending" | "confirmation_pending")
+        ) {
             value.set("state", json!("network_pending"));
         }
         value.set("network", network);

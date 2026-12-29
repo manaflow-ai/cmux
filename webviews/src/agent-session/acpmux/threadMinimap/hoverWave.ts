@@ -9,6 +9,7 @@
 // stops once the bump has reached the pointer (within 0.01 row) and the grow-in has ended, and the
 // next move asks for it again. `leave()` (the pointer leaving the ticks, Reduce Motion, unmount)
 // cancels a pending frame and clears every property it wrote.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { reducedMotion } from "./scrollMotion";
 import { listOrigin } from "./listOrigin";
 import {
@@ -101,6 +102,7 @@ class TickPartsIndex {
 
 export class HoverWave {
   private frame: number | undefined;
+  private stopVisibility: (() => void) | undefined;
   /// The bump's fractional row now, and the pointer's it eases toward.
   private focus = 0;
   private target = 0;
@@ -124,6 +126,10 @@ export class HoverWave {
   aim(clientY: number): void {
     const list = this.list();
     if (!list) return;
+    if (isPageHidden(list.ownerDocument)) {
+      if (this.active) this.leave();
+      return;
+    }
     this.aimFocus((clientY - listOrigin(list)) / this.pitch);
   }
 
@@ -137,6 +143,10 @@ export class HoverWave {
   followRow(index: number): void {
     const rail = this.rail();
     if (!this.list() || !rail) return;
+    if (isPageHidden(rail.ownerDocument)) {
+      if (this.active) this.leave();
+      return;
+    }
     if (this.active && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
     if (!this.active && reducedMotion()) return;
     const focus = Math.max(0, Math.min(this.rows(), Math.floor(index) + 0.5));
@@ -147,6 +157,7 @@ export class HoverWave {
       this.active = true;
       this.startedAt = now;
       this.lastAt = now;
+      this.watchVisibility(rail.ownerDocument);
       rail.setAttribute(WAVE_ATTRIBUTE, "");
     }
     this.lastAt = now;
@@ -167,6 +178,10 @@ export class HoverWave {
   private aimFocus(focus: number): void {
     const rail = this.rail();
     if (!this.list() || !rail) return;
+    if (isPageHidden(rail.ownerDocument)) {
+      if (this.active) this.leave();
+      return;
+    }
     // A rail that mounted again (shown again) under a pointer that never
     // left: the wave starts over on it rather than writing to the old rail's ticks.
     if (this.active && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
@@ -181,6 +196,7 @@ export class HoverWave {
       this.focus = this.target;
       this.startedAt = now;
       this.lastAt = now;
+      this.watchVisibility(rail.ownerDocument);
       rail.setAttribute(WAVE_ATTRIBUTE, "");
       this.draw(waveAmplitude(0));
     }
@@ -200,9 +216,18 @@ export class HoverWave {
   }
 
   /// The pointer left the ticks (or the wave is off): back to the rail's own transforms.
+  private watchVisibility(doc: Document): void {
+    if (this.stopVisibility || typeof doc.addEventListener !== "function") return;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) this.leave();
+    }, doc);
+  }
+
   leave(): void {
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
     this.active = false;
     const rail = this.rail();
     rail?.removeAttribute(WAVE_ATTRIBUTE);
@@ -215,6 +240,11 @@ export class HoverWave {
   private readonly step = (time: number) => {
     this.frame = undefined;
     if (!this.active) return;
+    const rail = this.rail();
+    if (!rail || isPageHidden(rail.ownerDocument)) {
+      this.leave();
+      return;
+    }
     // A frame's time can come before the event that asked for it; elapsed time is never negative.
     const now = Math.max(time, this.lastAt);
     this.focus = waveFollow(this.focus, this.target, now - this.lastAt);
@@ -274,6 +304,7 @@ function zipClock(): number {
 // cancels a pending frame and clears everything at once.
 export class ZipperWave {
   private frame: number | undefined;
+  private stopVisibility: (() => void) | undefined;
   /// The hovered row; undefined while releasing or off.
   private hovered: number | undefined;
   private on = false;
@@ -295,6 +326,10 @@ export class ZipperWave {
   aim(clientY: number): void {
     const list = this.list();
     if (!list) return;
+    if (isPageHidden(list.ownerDocument)) {
+      if (this.on) this.leave();
+      return;
+    }
     const rows = this.rows();
     if (rows <= 0) return;
     const row = Math.max(0, Math.min(rows - 1, Math.floor((clientY - listOrigin(list)) / this.pitch)));
@@ -305,6 +340,10 @@ export class ZipperWave {
   aimRow(index: number): void {
     const rail = this.rail();
     if (!this.list() || !rail) return;
+    if (isPageHidden(rail.ownerDocument)) {
+      if (this.on) this.leave();
+      return;
+    }
     // A rail that mounted again under a pointer that never left starts over on the new rail.
     if (this.on && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
     // Reduce Motion: the stepped fisheye, which switches at once, draws instead.
@@ -314,6 +353,7 @@ export class ZipperWave {
     const row = Math.max(0, Math.min(rows - 1, Math.floor(index)));
     if (!this.on) {
       this.on = true;
+      this.watchVisibility(rail.ownerDocument);
       rail.setAttribute(WAVE_ATTRIBUTE, "");
     }
     if (row === this.hovered) return;
@@ -327,6 +367,10 @@ export class ZipperWave {
   followRow(index: number): void {
     const rail = this.rail();
     if (!this.list() || !rail) return;
+    if (isPageHidden(rail.ownerDocument)) {
+      if (this.on) this.leave();
+      return;
+    }
     if (this.on && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
     if (!this.on && reducedMotion()) return;
     const rows = this.rows();
@@ -334,6 +378,7 @@ export class ZipperWave {
     const row = Math.max(0, Math.min(rows - 1, Math.floor(index)));
     if (!this.on) {
       this.on = true;
+      this.watchVisibility(rail.ownerDocument);
       rail.setAttribute(WAVE_ATTRIBUTE, "");
     }
     this.hovered = row;
@@ -353,16 +398,25 @@ export class ZipperWave {
   release(): void {
     if (!this.on) return;
     const rail = this.rail();
-    if (!rail || reducedMotion()) return this.leave();
+    if (!rail || reducedMotion() || isPageHidden(rail.ownerDocument)) return this.leave();
     this.hovered = undefined;
     zipRetarget(this.motions, undefined, this.rows(), zipClock());
     this.schedule(rail);
   }
 
   /// Off at once: back to the rail's own transforms.
+  private watchVisibility(doc: Document): void {
+    if (this.stopVisibility || typeof doc.addEventListener !== "function") return;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) this.leave();
+    }, doc);
+  }
+
   leave(): void {
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
     this.on = false;
     this.hovered = undefined;
     this.motions.clear();
@@ -401,7 +455,10 @@ export class ZipperWave {
     this.frame = undefined;
     if (!this.on) return;
     const rail = this.rail();
-    if (!rail) return;
+    if (!rail || isPageHidden(rail.ownerDocument)) {
+      this.leave();
+      return;
+    }
     this.paint(rail, zipClock());
   };
 
