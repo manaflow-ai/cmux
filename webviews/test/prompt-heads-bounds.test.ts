@@ -3,6 +3,13 @@
 // window, and the lookups the rail makes per hover stay flat from 1k to 10k turns. Operation counts, not wall
 // times, so a loaded runner cannot flake them.
 import { expect, test } from "bun:test";
+import {
+  advanceNewerPrompts,
+  boundNewerPrompts,
+  omitPromptIds,
+  omitPromptSeqs,
+  withLaterPromptPrefix,
+} from "../src/agent-session/acpmux/direct/promptHeadDedup";
 import { PromptHeads, promptHeadsStats, type PromptHead } from "../src/agent-session/acpmux/promptHeads";
 import { indexedTurn, turnRows } from "../src/agent-session/acpmux/threadMinimap/railRows";
 
@@ -73,6 +80,68 @@ test("rail key lookup finds an indexed prompt by its promptId key", () => {
   expect(rows.keyIndex("chat#prompt-missing")).toBeUndefined();
 });
 
+test("a jump inside omitted history clips rail keys and author counts at both edges", () => {
+  const all = heads(8);
+  all[1]!.others = true;
+  all[4]!.others = true;
+  const tail = PromptHeads.tail(PromptHeads.of(all), 3);
+  for (let i = 0; i <= all.length; i += 1) {
+    const cutoff = all[i]?.seq ?? Infinity;
+    const before = PromptHeads.before(tail, cutoff);
+    expect(PromptHeads.total(before)).toBe(i);
+    expect(PromptHeads.total(PromptHeads.persons(before))).toBe(all.slice(0, i).filter((h) => !h.others).length);
+    for (let j = 0; j <= i; j += 1) {
+      const slice = PromptHeads.merged(tail, [], all[j]?.seq ?? Infinity, cutoff);
+      const rows = turnRows([], 0, "chat", slice);
+      expect(rows.length).toBe(i - j);
+      for (let k = j; k < i; k += 1) expect(rows.at(k - j)!.key).toBe(`chat#prompt-p-${k}`);
+      expect(rows.keyIndex(`chat#prompt-p-${i}`)).toBeUndefined();
+    }
+  }
+  expect(PromptHeads.total(tail)).toBe(8);
+});
+
+test("bounded older prompts retain compact identity keys without text or replies", () => {
+  const bounded = PromptHeads.tail(PromptHeads.of(heads(8)), 3);
+  const rows = turnRows([], 0, "chat", bounded);
+  const older = rows.at(0)!;
+  expect(older.key).toBe("chat#prompt-p-0");
+  expect(older.prompt).toBe("");
+  expect(older.reply).toEqual([]);
+  expect(rows.keyIndex(older.key)).toBe(0);
+  expect(rows.keyIndex("chat#user-1")).toBeUndefined();
+  expect(rows.at(4)!.key).toBe("chat#prompt-p-4");
+  expect(PromptHeads.text(bounded.omitted!, 0)).toBe("");
+  expect(PromptHeads.reply(bounded.omitted!, 0)).toBe("");
+});
+
+test("deduplicating a retained prompt preserves older rail keys", () => {
+  const all = heads(8);
+  const tail = PromptHeads.tail(PromptHeads.of(all), 3);
+  for (const list of [omitPromptIds(tail, new Set(["p-6"])), omitPromptSeqs(tail, new Set([all[6]!.seq]))]) {
+    const rows = turnRows([], 0, "chat", list);
+    expect(rows.length).toBe(7);
+    expect(rows.at(0)!.key).toBe("chat#prompt-p-0");
+    expect(rows.keyIndex("chat#prompt-p-4")).toBe(4);
+    expect(rows.keyIndex("chat#prompt-p-6")).toBeUndefined();
+    expect(rows.at(-1)!.key).toBe("chat#prompt-p-7");
+  }
+});
+
+test("person-only bounded rails retain keys for known people in the omitted prefix", () => {
+  const all = heads(8, false);
+  all[0]!.others = true;
+  all[3]!.others = true;
+  all[5]!.others = true;
+  const bounded = PromptHeads.persons(PromptHeads.tail(PromptHeads.of(all), 2));
+  const rows = turnRows([], 0, "chat", bounded);
+  expect(rows.length).toBe(5);
+  expect(rows.at(0)!.key).toBe("chat#prompt-p-1");
+  expect(rows.at(1)!.key).toBe("chat#prompt-p-2");
+  expect(rows.at(2)!.key).toBe("chat#prompt-p-4");
+  expect(rows.keyIndex("chat#prompt-p-4")).toBe(2);
+});
+
 // RFD 0199 §1: a shed appends to the index without rebuilding it. Heads built a merge stay the shed's 30 at 1k and 10k.
 test("an append merge builds a head only for each shed prompt, at 1k and 10k", () => {
   for (const count of [1_000, 10_000]) {
@@ -117,4 +186,73 @@ test("a spliced merge equals the merge rebuilt from heads", () => {
       expect(PromptHeads.head(merged, at)).toEqual(PromptHeads.head(rebuilt, at));
     expect(structuredClone(merged).texts).toBe(rebuilt.texts);
   }
+});
+
+test("person-only rail counts exclude omitted non-person prompts across cuts and merges", () => {
+  const mixed = heads(8, false);
+  mixed[0]!.others = true;
+  mixed[3]!.others = true;
+  mixed[5]!.others = true;
+  const people = (list: PromptHeads) => PromptHeads.total(PromptHeads.persons(list));
+  const tail = PromptHeads.tail(PromptHeads.of(mixed), 5);
+  expect(people(tail)).toBe(5);
+  expect(people(PromptHeads.before(tail, mixed[6]!.seq))).toBe(3);
+  expect(people(omitPromptIds(tail, new Set(["p-3"])))).toBe(5);
+  expect(people(omitPromptSeqs(tail, new Set([mixed[4]!.seq])))).toBe(4);
+  const bounded = PromptHeads.tail(tail, 2);
+  expect(bounded.others).toBeUndefined();
+  expect(people(structuredClone(bounded))).toBe(5);
+  expect(people(PromptHeads.tail(bounded, 0))).toBe(5);
+  expect(people(PromptHeads.merged(bounded, [{ seq: 50, at: 50, text: "added" }]))).toBe(6);
+  expect(people(PromptHeads.merged(bounded, [], mixed[7]!.seq))).toBe(1);
+});
+
+test("newer pages consume omitted non-person prompts only until the retained tail is reached", () => {
+  const mixed = heads(7, false);
+  mixed[0]!.others = true;
+  mixed[3]!.others = true;
+  const prior = boundNewerPrompts(mixed.slice(2), 3);
+  const left = boundNewerPrompts([...mixed.slice(0, 2), ...prior.prompts], 4, prior);
+  expect(left.prompts).toEqual(prior.prompts);
+  expect(left.promptTotal).toBe(7);
+  expect(left.omittedOthers).toBe(2);
+  advanceNewerPrompts(left, mixed[1]!.seq, mixed.slice(0, 2));
+  expect(left.promptTotal).toBe(5);
+  expect(left.omittedOthers).toBe(1);
+  advanceNewerPrompts(left, mixed[5]!.seq, [mixed[5]!]);
+  expect(left.promptTotal).toBe(1);
+  expect(left.omittedOthers).toBe(0);
+});
+
+test("a bounded prompt index keeps its omitted non-person prefix out of person-only counts", () => {
+  const mixed = heads(8, false);
+  mixed[0]!.others = true;
+  mixed[3]!.others = true;
+  mixed[5]!.others = true;
+  const left = boundNewerPrompts(mixed.slice(3), 2);
+  // The index itself is a bounded tail. Its count-only prefix is prompt 3, which is another agent's prompt.
+  const index = PromptHeads.tail(PromptHeads.of(mixed.slice(3, 6)), 2);
+  const list = PromptHeads.merged(index, left.prompts, mixed[3]!.seq);
+  const bounded = withLaterPromptPrefix(list, left);
+  expect(PromptHeads.total(bounded)).toBe(5);
+  expect(PromptHeads.total(PromptHeads.persons(bounded))).toBe(3);
+});
+
+test("a bounded tail keeps logical count while range views drop omitted prefixes", () => {
+  const all = PromptHeads.of(heads(10, false));
+  const logical = { ...all, totalLength: 20 };
+  const tail = PromptHeads.tail(logical, 3);
+  expect(tail.length).toBe(3);
+  expect(PromptHeads.total(tail)).toBe(20);
+  expect(PromptHeads.seq(tail, 0)).toBe(heads(10, false)[7]!.seq);
+
+  const before = PromptHeads.before(tail, PromptHeads.seq(tail, 2));
+  expect(before.length).toBe(2);
+  expect(PromptHeads.total(before)).toBe(19);
+
+  const ranged = PromptHeads.merged(tail, [{ seq: 100, at: 100, text: "new" }], PromptHeads.seq(tail, 1));
+  expect(ranged.length).toBe(3);
+  expect(PromptHeads.total(ranged)).toBe(3);
+  expect(PromptHeads.seq(ranged, 0)).toBe(PromptHeads.seq(tail, 1));
+  expect(PromptHeads.seq(ranged, 2)).toBe(100);
 });

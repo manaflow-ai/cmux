@@ -6,6 +6,14 @@ import UIKit
 /// scroll view's indicator by class name find this one as they find UIKit's.
 final class ConversationScrollIndicatorBar: UIView {}
 
+/// Ends an active drag or deceleration before an immediate programmatic scroll.
+@MainActor
+func cancelConversationScrollMomentum(_ list: UIScrollView) {
+    list.setContentOffset(list.contentOffset, animated: false)
+    list.panGestureRecognizer.isEnabled = false
+    list.panGestureRecognizer.isEnabled = true
+}
+
 /// The transcript's own scroll indicator (`devswitch.conversation.knob`, `app`): drawn by the
 /// app, at the reader's place in the conversation reached since it opened
 /// (`ConversationScrollKnobModel`). The transcript holds a window of the conversation, and the
@@ -281,7 +289,7 @@ final class ConversationScrollKnob: NSObject {
             drag = (min(max(y - top, 0), length), top)
             stay()
             // A coast ends under the finger, as it does anywhere on the list.
-            list.setContentOffset(list.contentOffset, animated: false)
+            cancelConversationScrollMomentum(list)
             // The list's own drag runs beside the hold (`shouldRecognizeSimultaneouslyWith`); it
             // ends here, begun (a finger that caught the coast) or not, so the indicator alone
             // follows this finger.
