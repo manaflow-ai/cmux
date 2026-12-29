@@ -36,6 +36,7 @@ whose shelf was red (feat-cmux-next's shelf runs failed 2026-11-23 19:39-20:02Z)
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -156,21 +157,34 @@ def parse_pairs(text: str) -> list[dict]:
 
 def decide(pairs: list[dict], contains: Callable[[str], Optional[bool]], sha: str) -> tuple[bool, str, list[str]]:
     """(skip, reason, warnings). contains(commit) says whether commit is in sha's history (None: unknown)."""
+    bad_cache: dict[str, Optional[bool]] = {}
+    unique_bads = list(dict.fromkeys(pair["bad"] for pair in pairs))
+    if len(unique_bads) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(unique_bads))) as pool:
+            futs = {commit: pool.submit(contains, commit) for commit in unique_bads}
+            for commit in unique_bads:
+                bad_cache[commit] = futs[commit].result()
+    fix_cache: dict[str, Optional[bool]] = {}
     warnings = []
     for pair in pairs:
-        has_bad = contains(pair["bad"])
+        bad = pair["bad"]
+        has_bad = bad_cache[bad] if bad in bad_cache else contains(bad)
+        bad_cache[bad] = has_bad
         if has_bad is None:
-            warnings.append(f"could not tell whether {sha} contains {pair['bad']}; not held for it")
+            warnings.append(f"could not tell whether {sha} contains {bad}; not held for it")
             continue
         if not has_bad:
             continue
-        has_fix = contains(pair["fix"])
+        fix = pair["fix"]
+        if fix not in fix_cache:
+            fix_cache[fix] = contains(fix)
+        has_fix = fix_cache[fix]
         if has_fix is None:
-            warnings.append(f"{sha} contains {pair['bad']}, and whether it has the fix {pair['fix']} is unknown; not held for it")
+            warnings.append(f"{sha} contains {bad}, and whether it has the fix {fix} is unknown; not held for it")
             continue
         if not has_fix:
             note = f" ({pair['note']})" if pair["note"] else ""
-            return True, f"{sha} contains known-bad {pair['bad'][:12]} without its fix {pair['fix'][:12]}{note}", warnings
+            return True, f"{sha} contains known-bad {bad[:12]} without its fix {fix[:12]}{note}", warnings
     return False, f"{sha} holds no listed bad commit without its fix", warnings
 
 
@@ -315,19 +329,39 @@ class Ancestry:
 
 
 def known_bad(args: argparse.Namespace) -> tuple[bool, str, list[str]]:
-    try:
-        text = open(args.list_file, encoding="utf-8").read() if args.list_file else read_list(args.repo, args.list_ref, LIST_PATH)
-        pairs = parse_pairs(text)
-    except Exception as error:  # noqa: BLE001
-        return False, "the known-bad list is unreadable; published unchecked", [f"known-bad list unreadable: {error}"]
-    if not pairs:
-        return False, "the known-bad list is empty", []
+    need_build = not SHA.match(args.sha or "")
     sha = args.sha
-    if not SHA.match(sha or ""):
+    build_err: Exception | None = None
+    if not args.list_file and need_build:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            list_fut = pool.submit(read_list, args.repo, args.list_ref, LIST_PATH)
+            build_fut = pool.submit(build_commit, args.repo, args.build or "")
+            try:
+                text = list_fut.result()
+                pairs = parse_pairs(text)
+            except Exception as error:  # noqa: BLE001
+                return False, "the known-bad list is unreadable; published unchecked", [f"known-bad list unreadable: {error}"]
+            if not pairs:
+                return False, "the known-bad list is empty", []
+            try:
+                sha = build_fut.result()
+            except Exception as error:  # noqa: BLE001
+                build_err = error
+    else:
         try:
-            sha = build_commit(args.repo, args.build or "")
+            text = open(args.list_file, encoding="utf-8").read() if args.list_file else read_list(args.repo, args.list_ref, LIST_PATH)
+            pairs = parse_pairs(text)
         except Exception as error:  # noqa: BLE001
-            return False, "the build's commit is unreadable; published unchecked", [str(error)]
+            return False, "the known-bad list is unreadable; published unchecked", [f"known-bad list unreadable: {error}"]
+        if not pairs:
+            return False, "the known-bad list is empty", []
+        if need_build:
+            try:
+                sha = build_commit(args.repo, args.build or "")
+            except Exception as error:  # noqa: BLE001
+                build_err = error
+    if build_err is not None:
+        return False, "the build's commit is unreadable; published unchecked", [str(build_err)]
     ancestry = Ancestry(args.repo, sha, [c for pair in pairs for c in (pair["bad"], pair["fix"])])
     try:
         return decide(pairs, ancestry, sha)

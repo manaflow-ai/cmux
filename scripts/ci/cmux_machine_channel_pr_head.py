@@ -17,6 +17,7 @@ artifacts whose head has SHA's v2 tree key. Any miss prints nothing and the push
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import re
 import os
@@ -210,15 +211,23 @@ def earlier_head_run(api: Api, branch: str, head: str, mine: str, prefix: str,
     runs = (api(f"actions/workflows/{ROUTER}/runs?branch={q}&event=pull_request&per_page=30") or {}).get(
         "workflow_runs", []
     )
-    reads, keyed = 0, {}
-    for run in sorted(runs, key=lambda r: r.get("id", 0), reverse=True):
-        other = run.get("head_sha") or ""
-        if not other or other == head or keyed.get(other) is False:
+    candidates = [
+        run for run in sorted(runs, key=lambda r: r.get("id", 0), reverse=True)
+        if (run.get("head_sha") or "") and run.get("head_sha") != head
+    ][:EARLIER_ARTIFACT_READS]
+    if not candidates:
+        return None
+    if len(candidates) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+            ready_flags = [fut.result() for fut in [pool.submit(artifacts_ready, api, run["id"], prefix) for run in candidates]]
+    else:
+        ready_flags = [artifacts_ready(api, candidates[0]["id"], prefix)]
+    keyed: dict[str, bool] = {}
+    for run, ready in zip(candidates, ready_flags):
+        if not ready:
             continue
-        if reads >= EARLIER_ARTIFACT_READS:
-            break
-        reads += 1
-        if not artifacts_ready(api, run["id"], prefix):
+        other = run.get("head_sha") or ""
+        if keyed.get(other) is False:
             continue
         if other not in keyed:
             if len(keyed) >= EARLIER_KEY_READS:
@@ -238,7 +247,14 @@ def find(api: Api, repo: str, sha: str, prefix: str, wait_s: float,
     if not head:
         log(f"{sha} is not a same-repository squash merge into {BASE}")
         return None
-    mine, theirs = key(sha), key(head)
+    if head == sha:
+        mine = theirs = key(sha)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            mine_fut = pool.submit(key, sha)
+            theirs_fut = pool.submit(key, head)
+            mine = mine_fut.result()
+            theirs = theirs_fut.result()
     if not mine or mine != theirs:
         tip = train_tip(api, tree(sha))
         if not tip:
@@ -251,12 +267,22 @@ def find(api: Api, repo: str, sha: str, prefix: str, wait_s: float,
         runs = (api(f"actions/workflows/{ROUTER}/runs?head_sha={head}&event=pull_request&per_page=20") or {}).get(
             "workflow_runs", []
         )
-        waiting = False
-        for run in sorted(runs, key=lambda r: r.get("id", 0), reverse=True):
-            if artifacts_ready(api, run["id"], prefix):
+        ordered = sorted(runs, key=lambda r: r.get("id", 0), reverse=True)
+        if len(ordered) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(ordered))) as pool:
+                ready_flags = [fut.result() for fut in [pool.submit(artifacts_ready, api, run["id"], prefix) for run in ordered]]
+        else:
+            ready_flags = [artifacts_ready(api, run["id"], prefix) for run in ordered]
+        for run, ready in zip(ordered, ready_flags):
+            if ready:
                 log(f"run {run['id']} built {head} (tree key {mine})")
                 return int(run["id"])
-            waiting = waiting or still_building(api, run)
+        active = [run for run in ordered if run.get("status") != "completed"]
+        if len(active) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(active))) as pool:
+                waiting = any(fut.result() for fut in [pool.submit(still_building, api, run) for run in active])
+        else:
+            waiting = any(still_building(api, run) for run in active)
         if not waiting:
             branch = next((r.get("head_branch") or "" for r in runs if r.get("head_branch")), "")
             earlier = earlier_head_run(api, branch, head, mine, prefix, key)
