@@ -23,6 +23,7 @@ import { insertSortedUnique } from "../../ui/virtualRange";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { SplitEdge } from "../../ui/SplitEdge";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import { Avatar, ChannelMark } from "./Avatar";
 import { HomeIcon } from "./icons";
@@ -158,11 +159,30 @@ export function ConversationList({
   const measure = useCallback(
     (node: HTMLElement | null) => {
       const kind = node?.dataset.size as SizeKind | undefined;
-      if (node && kind && !sizes.current.has(kind) && node.offsetHeight > 0) sizes.current.set(kind, node.offsetHeight);
+      if (node && kind && !sizes.current.has(kind) && !isPageHidden(node.ownerDocument) && node.offsetHeight > 0) {
+        sizes.current.set(kind, node.offsetHeight);
+      }
       virtualizer.measureElement(node);
     },
     [virtualizer],
   );
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    return onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      let updated = false;
+      for (const node of el.querySelectorAll<HTMLElement>("[data-size]")) {
+        const kind = node.dataset.size as SizeKind | undefined;
+        if (kind && !sizes.current.has(kind) && node.offsetHeight > 0) {
+          sizes.current.set(kind, node.offsetHeight);
+          updated = true;
+        }
+      }
+      if (updated) virtualizer.measure();
+    }, doc);
+  }, [virtualizer]);
   // One function per handler for every render: a memo row draws again only when its own props change.
   const handlers = useStableHandlers({
     onSelect,
@@ -183,8 +203,34 @@ export function ConversationList({
   useLayoutEffect(() => {
     if (revealed.current !== undefined && !list.index.has(revealed.current)) revealed.current = undefined;
     if (selected === revealed.current || (selected !== undefined && selectedItem < 0)) return;
-    revealed.current = selected;
-    if (selectedItem >= 0) virtualizer.scrollToIndex(selectedItem, { align: "auto" });
+    if (selectedItem < 0) {
+      revealed.current = selected;
+      return;
+    }
+    const doc = scroller.current?.ownerDocument ?? document;
+    if (!isPageHidden(doc)) {
+      revealed.current = selected;
+      virtualizer.scrollToIndex(selectedItem, { align: "auto" });
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      if (revealed.current === selected) return;
+      revealed.current = selected;
+      virtualizer.scrollToIndex(selectedItem, { align: "auto" });
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   });
 
   // Only the mounted items: each row's plain values are read here, from its own conversation.
