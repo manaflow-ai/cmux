@@ -1901,7 +1901,6 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
 pub fn main() -> std::process::ExitCode {
     #[cfg(unix)]
     link::install_sync_hooks();
-    cli::install_customize_hooks();
     // A measurement build's heap profile (`dhat-heap`); nothing otherwise.
     heap_profile::start();
     // glibc builds: two malloc arenas, not eight per core (malloc_arenas.rs).

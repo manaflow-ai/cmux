@@ -4523,6 +4523,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/command/tests/*",
   "cmux-tui/crates/cmux-tui/src/cli/docs/*",
   "cmux-tui/crates/cmux-tui/src/cli/env_command/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/*",
   "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/*",
   "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/dist/*",
   "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/preview/*",

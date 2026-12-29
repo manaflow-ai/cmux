@@ -60,6 +60,8 @@ pub struct HostHooks {
     pub wallpaper_settings_edit: fn(&GlobalArgs, Value, u64) -> Result<(), Value>,
     pub wallpaper_settings_snapshot: fn(&GlobalArgs) -> Result<Value, ()>,
     pub wallpaper_app_debug_themes: fn(&GlobalArgs) -> Option<Value>,
+    pub ext_remix_fetch: fn(&Path, &str, &str) -> Result<String, String>,
+    pub ext_source_fetch_origin: fn(&Path, &str) -> Result<(), String>,
 }
 
 static HOOKS: OnceLock<HostHooks> = OnceLock::new();
@@ -354,6 +356,14 @@ pub(crate) fn wallpaper_settings_snapshot(global: &GlobalArgs) -> Result<Value, 
 
 pub(crate) fn wallpaper_app_debug_themes(global: &GlobalArgs) -> Option<Value> {
     hooks().and_then(|h| (h.wallpaper_app_debug_themes)(global))
+}
+
+pub(crate) fn ext_remix_fetch(work: &Path, url: &str, rev: &str) -> Option<Result<String, String>> {
+    hooks().map(|h| (h.ext_remix_fetch)(work, url, rev))
+}
+
+pub(crate) fn ext_source_fetch_origin(clone: &Path, url: &str) -> Option<Result<(), String>> {
+    hooks().map(|h| (h.ext_source_fetch_origin)(clone, url))
 }
 
 /// Serializes `global` back into CLI global flags for child invocations.
