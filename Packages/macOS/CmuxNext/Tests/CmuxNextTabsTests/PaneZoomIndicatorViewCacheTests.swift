@@ -53,7 +53,8 @@ import Testing
         indicator.viewDidChangeEffectiveAppearance()
         indicator.layoutSubtreeIfNeeded()
         #expect(tintApplies == afterFirstTint + 3)
-        let expectedTint = indicator.performWithTheme { ColorKey(Palette.litGlyph) }
-        #expect(indicator.button.contentTintColor.flatMap(ColorKey.init) == expectedTint)
+        let expectedTint = indicator.performWithTheme { Palette.litGlyph.usingColorSpace(.extendedSRGB) }
+        #expect(expectedTint != nil)
+        #expect(indicator.button.contentTintColor?.usingColorSpace(.extendedSRGB) == expectedTint)
     }
 }
