@@ -257,6 +257,44 @@ class CheckedInLock(unittest.TestCase):
         self.assertEqual({h: (e.sha256, e.tags, e.upstream, e.deps) for h, e in lock.entries.items()},
                          {h: (e.sha256, e.tags, e.upstream, e.deps) for h, e in again.entries.items()})
 
+    def test_check_online_downloads_and_verifies_entries_concurrently(self):
+        import hashlib  # noqa: PLC0415
+        import tarfile  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        def _make_tgz(zon_text: str) -> bytes:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                raw = zon_text.encode("utf-8")
+                info = tarfile.TarInfo("pkg/build.zig.zon")
+                info.size = len(raw)
+                tf.addfile(info, io.BytesIO(raw))
+            return buf.getvalue()
+
+        payloads = {
+            "pkg-a": _make_tgz(".{ .dependencies = .{} }\n"),
+            "pkg-b": _make_tgz(".{ .dependencies = .{} }\n"),
+            "pkg-c": _make_tgz(".{ .dependencies = .{} }\n"),
+        }
+        lock = zpm.Lock(
+            MIRROR,
+            {
+                h: zpm.Entry(h, hashlib.sha256(data).hexdigest(), {"src"}, f"https://example.invalid/{h}", [])
+                for h, data in payloads.items()
+            },
+        )
+        barrier = threading.Barrier(len(payloads), timeout=5)
+
+        def _fake_fetch(url: str) -> bytes:
+            barrier.wait()
+            name = url.rsplit("/", 1)[1][:-len(".tar.gz")]
+            return payloads[name]
+
+        with mock.patch.object(zpm, "fetch", side_effect=_fake_fetch):
+            problems = zpm.check_online(lock)
+        self.assertEqual(problems, [])
+
 
 class FetchScriptMirrorOnly(unittest.TestCase):
     """fetch-ghostty-zig-packages.sh runs Zig with no route out in mirror-only mode."""

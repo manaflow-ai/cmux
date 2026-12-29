@@ -47,6 +47,7 @@ manaflow-ai/ghostty-next).
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import io
 import os
@@ -59,6 +60,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402  - nothing is read past its bound
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / "scripts/ci/zig-packages.lock"
@@ -284,8 +287,11 @@ def check(online: bool, sources: list[str]) -> int:
         problems.append(f"the lock's mirror {lock.mirror} is not on a host we control ({', '.join(ALLOWED_PREFIXES)})")
 
     roots: dict[str, set[str]] = {}
-    trees = [(name, list(zons(ROOT / name))) for name in sources]
-    trees.append(("cmux", cmux_zons()))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(sources) + 1)) as pool:
+        f_sources = [(name, pool.submit(lambda n=name: list(zons(ROOT / n)))) for name in sources]
+        f_cmux = pool.submit(cmux_zons)
+        trees = [(name, fut.result()) for name, fut in f_sources]
+        trees.append(("cmux", f_cmux.result()))
     for name, files in trees:
         if name != "cmux" and not (ROOT / name / "build.zig.zon").is_file():
             problems.append(f"{name}/build.zig.zon is missing: run `git submodule update --init --depth 1 {name}` first")
@@ -353,9 +359,15 @@ def check(online: bool, sources: list[str]) -> int:
 
 def fetch(url: str) -> bytes:
     last: Exception | None = None
+    fn = deadline_http.request
+    use_pool = getattr(fn, "__module__", "") == deadline_http.__name__ and getattr(fn, "__name__", "") == "request"
     for _ in range(3):
         try:
-            _, body, _ = deadline_http.request(urllib.request.Request(url), 120, raise_errors=True)  # https mirror
+            req = urllib.request.Request(url)
+            if use_pool:
+                _, body, _ = _HTTP_POOL.request(req, 120, follow_redirects=True, raise_errors=True)
+            else:
+                _, body, _ = fn(req, 120, raise_errors=True)  # https mirror
             return body
         except Exception as error:  # retried
             last = error
@@ -363,23 +375,29 @@ def fetch(url: str) -> bytes:
 
 
 def check_online(lock: Lock) -> list[str]:
-    problems = []
-    for entry in sorted(lock.entries.values(), key=lambda e: e.hash):
+    entries = sorted(lock.entries.values(), key=lambda e: e.hash)
+
+    def _check_one(entry: Entry) -> str | None:
         url = f"{lock.mirror}{entry.hash}.tar.gz"
         try:
             data = fetch(url)
         except RuntimeError as error:
-            problems.append(str(error))
-            continue
+            return str(error)
         sha = hashlib.sha256(data).hexdigest()
         if sha != entry.sha256:
-            problems.append(f"{url}: sha256 {sha}, the lock pins {entry.sha256}")
-            continue
+            return f"{url}: sha256 {sha}, the lock pins {entry.sha256}"
         text = archive_zon(data)
         real = sorted(d.hash for d in url_deps(text or "") if d.hash)
         if real != sorted(entry.deps):
-            problems.append(f"{entry.hash}: its build.zig.zon names {real or '-'}, the lock records {entry.deps or '-'}")
-    return problems
+            return f"{entry.hash}: its build.zig.zon names {real or '-'}, the lock records {entry.deps or '-'}"
+        return None
+
+    if len(entries) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(entries))) as pool:
+            results = list(pool.map(_check_one, entries))
+    else:
+        results = [_check_one(entry) for entry in entries]
+    return [problem for problem in results if problem is not None]
 
 
 # ---------------------------------------------------------------- lock
