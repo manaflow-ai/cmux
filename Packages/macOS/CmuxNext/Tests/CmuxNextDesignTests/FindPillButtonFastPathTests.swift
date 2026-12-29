@@ -38,6 +38,11 @@ import Testing
         #expect(disabledState.alpha == 0.4)
         #expect(titled.alphaValue == 0.4)
 
+        // Direct attributedTitle attribute mutation invalidates cached intrinsic size even when string length is unchanged.
+        titled.attributedTitle = NSAttributedString(string: "Aa", attributes: [.font: NSFont.systemFont(ofSize: 28, weight: .bold)])
+        let enlarged = titled.intrinsicContentSize
+        #expect(enlarged.width > size1.width)
+
         // Icon-only button returns fixed square buttonSize directly without populating title cache.
         let iconOnly = FindPillButton(image: NSImage(size: NSSize(width: 12, height: 12)), title: "", target: nil, action: #selector(NSObject.description))
         let iconSize = iconOnly.intrinsicContentSize

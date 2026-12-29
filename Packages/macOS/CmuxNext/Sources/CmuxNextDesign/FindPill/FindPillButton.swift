@@ -39,7 +39,7 @@ final class FindPillButton: ClickableButton {
 
     private struct IntrinsicSizeKey: Equatable {
         let title: String
-        let attributedTitleLength: Int
+        let attributedTitle: NSAttributedString
         let font: NSFont?
     }
 
@@ -141,7 +141,7 @@ final class FindPillButton: ClickableButton {
         if title.isEmpty {
             return NSSize(width: FindPillMetrics.buttonSize, height: FindPillMetrics.buttonSize)
         }
-        let key = IntrinsicSizeKey(title: title, attributedTitleLength: attributedTitle.length, font: font)
+        let key = IntrinsicSizeKey(title: title, attributedTitle: attributedTitle, font: font)
         if cachedIntrinsicKey == key, let cachedIntrinsicSize { return cachedIntrinsicSize }
         let size = super.intrinsicContentSize
         let computed = NSSize(width: max(FindPillMetrics.buttonSize, size.width + 12), height: FindPillMetrics.buttonSize)
