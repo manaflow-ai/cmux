@@ -68,8 +68,16 @@ export function EffortPicker({
   const [open, setOpen] = useState(false);
   // The agent's implicit level is represented by the chip, not a second "Default" row. Keep the
   // real levels in the menu so the first arrow lands on an actionable choice.
-  const visibleEfforts = efforts.filter((choice) => !isDefaultChoice(choice));
-  const selectedVisible = visibleEfforts.find((choice) => choice.id === current);
+  const visibleEfforts: Choice[] = [];
+  let selectedVisible: Choice | undefined;
+  let recommended: Choice | undefined;
+  for (let i = 0; i < efforts.length; i += 1) {
+    const choice = efforts[i]!;
+    if (isDefaultChoice(choice)) continue;
+    visibleEfforts.push(choice);
+    if (!selectedVisible && choice.id === current) selectedVisible = choice;
+    if (!recommended && choice.recommended) recommended = choice;
+  }
   const level =
     ultracode && ultracode.current === ultracode.on
       ? ultracode.title
@@ -77,7 +85,6 @@ export function EffortPicker({
   // One level is nothing to slide between: the list shows it as a single checked row.
   const sliding = slider && visibleEfforts.length > 1;
   const sliderStyle = requestedSliderStyle;
-  const recommended = visibleEfforts.find((choice) => choice.recommended);
   // The level the thumb shows: the picked one, else (the agent's own default) the recommended one.
   const shown = selectedVisible ?? recommended ?? visibleEfforts[0];
   // Automation opens the menu by its label as a click does (see pickerOpeners.ts).
@@ -89,7 +96,7 @@ export function EffortPicker({
   // reasoning row on the next frame, after the popup is mounted and positioned, so ArrowDown starts
   // from the visible choice for both a click and automation opening by label.
   useEffect(() => {
-    if (!open || sliding) return;
+    if (!open || sliding || parked) return;
     const frame = requestAnimationFrame(() => {
       const reasoningGroup = document.querySelector<HTMLElement>('.acpmux-effort-menu [role="group"]');
       const selectedReasoning =
@@ -98,7 +105,7 @@ export function EffortPicker({
       selectedReasoning?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [open, sliding]);
+  }, [open, sliding, parked]);
   const levelRow = (choice: Choice) =>
     row(defaulted && choice.id === selectedVisible?.id ? { ...choice, hint: t("picker.default") } : choice);
   // One line per row, as a native menu: the label, a hint, and a short note (Ultracode) in secondary

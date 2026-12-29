@@ -709,17 +709,19 @@ fn git(
     repository.run(arguments, max_stdout).map_err(|failure| git_failed(operation, &failure))
 }
 
-/// SWAR 8-byte-at-a-time newline counter for untracked file line counting.
+/// Carry-free 8-byte-at-a-time SWAR newline counter for untracked file line counting.
+/// Each byte lane computes `(x & 0x7f) + 0x7f <= 0xfe`, so zero-byte matches never
+/// borrow or carry across adjacent lanes (e.g., `\n` next to `\x0b`).
 fn count_newlines(bytes: &[u8]) -> u64 {
-    const LO: u64 = 0x0101_0101_0101_0101;
     const HI: u64 = 0x8080_8080_8080_8080;
+    const MASK7F: u64 = 0x7f7f_7f7f_7f7f_7f7f;
     const NL: u64 = 0x0a0a_0a0a_0a0a_0a0a;
     let mut total = 0u64;
     let mut chunks = bytes.chunks_exact(8);
     for chunk in &mut chunks {
         if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
-            let word = u64::from_ne_bytes(arr) ^ NL;
-            let mask = word.wrapping_sub(LO) & !word & HI;
+            let x = u64::from_ne_bytes(arr) ^ NL;
+            let mask = !(((x & MASK7F).wrapping_add(MASK7F)) | x) & HI;
             total = total.saturating_add(u64::from(mask.count_ones()));
         }
     }
@@ -746,5 +748,16 @@ mod count_newlines_tests {
             assert_eq!(count_newlines(&buf), expected, "len={len}");
         }
         assert_eq!(count_newlines(b"\n\n\n\n\n\n\n\n\n"), 9);
+        // Adjacent `\n` + `\x0b` (vertical tab) and every byte pair must never borrow across lanes.
+        assert_eq!(count_newlines(b"\n\x0bxxxxxx"), 1);
+        assert_eq!(count_newlines(b"xxxxxx\x0b\n"), 1);
+        assert_eq!(count_newlines(b"\n\x0b\n\x0b\n\x0b\n\x0b"), 4);
+        for a in 0u8..=255 {
+            for b in [0u8, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x7f, 0x80, 0x8a, 0xff] {
+                let word = [a, b, b, a, 0x0a, b, a, 0x0b];
+                let expected = word.iter().filter(|&&x| x == b'\n').count() as u64;
+                assert_eq!(count_newlines(&word), expected, "pair ({a:#x}, {b:#x})");
+            }
+        }
     }
 }
