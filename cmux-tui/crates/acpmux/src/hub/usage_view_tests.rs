@@ -357,7 +357,7 @@ async fn a_cold_read_on_a_slow_host_answers_the_saved_stats_of_an_unwritten_chat
     std::fs::write(&transcript, format!("{record}\n")).unwrap();
 
     let store = crate::store::LocalStore::new(home.path().join("sessions"), 1 << 20).unwrap();
-    let dir = crate::store::Store::usage_tracker_dir(&store).unwrap();
+    let dir = crate::store::StoreOps::usage_tracker_dir(&store).unwrap();
     let mut env = BTreeMap::new();
     env.insert("CLAUDE_CONFIG_DIR".to_owned(), claude.display().to_string());
     let source = Source {
@@ -560,7 +560,12 @@ async fn a_chat_whose_agent_never_ran_reads_zero_tokens_not_null() {
     for (id, sid, results) in chats {
         let mut m = meta(id, "claude", sid, "idle", now - 1_000);
         for (seq, result) in results.iter().enumerate() {
-            m.harness_failures.observe(result, seq as u64 + 1, now);
+            crate::session_liveness::observe_failures(
+                &mut m.harness_failures,
+                result,
+                seq as u64 + 1,
+                now,
+            );
         }
         // A second turn still in flight has no result yet.
         m.turn_count = results.len() as u64 + u64::from(id == "still-running");
@@ -663,10 +668,10 @@ fn saved_trackers_sit_beside_the_store_and_go_with_their_chats() {
         std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let store = crate::store::LocalStore::new(home.path().join("sessions"), 1 << 20).unwrap();
-    let dir = crate::store::Store::usage_tracker_dir(&store).unwrap();
+    let dir = crate::store::StoreOps::usage_tracker_dir(&store).unwrap();
     assert_eq!(dir, home.path().join("usage-trackers"));
     assert!(
-        crate::store::Store::usage_tracker_dir(&crate::store::MemoryStore::default()).is_none()
+        crate::store::StoreOps::usage_tracker_dir(&crate::store::MemoryStore::default()).is_none()
     );
     assert_eq!(saved_path(&dir, "chat-1"), Some(dir.join("chat-1.json")));
     assert_eq!(saved_path(&dir, "../chat-1"), None);
