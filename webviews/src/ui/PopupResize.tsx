@@ -8,6 +8,7 @@
 // default.
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { sizeStore, startPopupResize, type PopupResizeAxes, type SizeStore } from "./popupResizeDrag";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** Makes a popup resizable. */
 export interface PopupResizeOptions {
@@ -158,14 +159,36 @@ export function PopupResizeGrips({
   // Where the popup opened, followed as the positioner places it.
   useLayoutEffect(() => {
     const fallback = { side, align };
-    setPlaced(placementOf(popup, fallback));
-    if (!popup || typeof MutationObserver === "undefined") return;
-    const observer = new MutationObserver(() => {
+    const sync = () => {
       const next = placementOf(popup, fallback);
       setPlaced((last) => (last.side === next.side && last.align === next.align ? last : next));
+    };
+    sync();
+    if (!popup || typeof MutationObserver === "undefined") return;
+    const doc = popup.ownerDocument;
+    let pendingSync = false;
+    const observer = new MutationObserver(() => {
+      if (isPageHidden(doc)) {
+        pendingSync = true;
+        return;
+      }
+      pendingSync = false;
+      sync();
     });
+    const stopVisibility =
+      typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (!hidden && pendingSync) {
+              pendingSync = false;
+              sync();
+            }
+          }, doc)
+        : () => {};
     observer.observe(popup, { attributes: true, attributeFilter: ["data-side", "data-align"] });
-    return () => observer.disconnect();
+    return () => {
+      stopVisibility();
+      observer.disconnect();
+    };
   }, [popup, side, align]);
   useLayoutEffect(() => {
     if (!popup || dragging.current) return;

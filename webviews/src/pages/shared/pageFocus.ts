@@ -39,13 +39,23 @@ export function nothingFocused(doc: Document): boolean {
 export function contentFocus(
   win: Window = window,
   doc: Document = document,
-  nextFrame: (run: () => void) => void = (run) => win.requestAnimationFrame(run),
+  nextFrame?: (run: () => void) => void,
 ): ContentFocus {
   let target: Focusable | null = null;
   let pending = false;
+  let disposed = false;
+  let frameId: number | undefined;
+  const cancelQueued = () => {
+    if (frameId !== undefined) {
+      win.cancelAnimationFrame?.(frameId);
+      frameId = undefined;
+    }
+  };
   const request = () => {
+    if (disposed) return;
     if (!nothingFocused(doc)) {
       pending = false;
+      cancelQueued();
       return;
     }
     target?.focus();
@@ -54,19 +64,36 @@ export function contentFocus(
     pending = nothingFocused(doc);
   };
   const retry = () => {
-    if (target && pending) request();
+    if (!disposed && target && pending) request();
+  };
+  const onFrame = () => {
+    frameId = undefined;
+    retry();
   };
   const onFocus = () => request();
   win.addEventListener("focus", onFocus);
   return {
     request,
     mount(next) {
+      if (disposed) return;
       target = next;
+      cancelQueued();
+      if (!next) return;
       retry();
-      if (next && pending) nextFrame(retry);
+      if (pending) {
+        if (nextFrame) {
+          nextFrame(retry);
+        } else {
+          frameId = win.requestAnimationFrame?.(onFrame);
+        }
+      }
     },
     retry,
     dispose() {
+      disposed = true;
+      target = null;
+      pending = false;
+      cancelQueued();
       win.removeEventListener("focus", onFocus);
     },
   };

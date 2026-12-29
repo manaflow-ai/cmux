@@ -207,7 +207,36 @@ echo "ACPMUX-OVERHEAD-MACHINE host=$(scutil --get ComputerName 2>/dev/null || ho
 
 # The build scripts run Cargo only on a build host; this step is one.
 export CI=1
-git submodule update --init --depth 1 ghostty-next
+# Lazy ghostty-next submodule init: only needed when falling back to a local Cargo build.
+ensure_ghostty_submodule() {
+  local dir="$1"
+  [[ -f "$dir/ghostty-next/build.zig" ]] && return 0
+  (cd "$dir" && git submodule update --init --depth 1 ghostty-next)
+}
+# Published-first acpmux resolution: check commit-addressed cache and the attested same-tree
+# published companion (pin-cmux-tui.sh fetch-acpmux) before compiling Release acpmux with Cargo
+# (saves ~20-45 min and ~28 GB peak RAM on exclusive Macs). Set CMUX_ACPMUX_FORCE_BUILD=1 to compile.
+fetch_or_build_acpmux() {
+  local dir="$1" out_bin="$2" cached_bin=""
+  if [[ "${CMUX_ACPMUX_FORCE_BUILD:-0}" != 1 ]]; then
+    if [[ -x "$dir/scripts/cmux-next/build-acpmux.sh" ]]       && cached_bin="$(cd "$dir" && "$dir/scripts/cmux-next/build-acpmux.sh" --cached-only --print-path 2>/dev/null)"       && [[ -x "$cached_bin" ]]; then
+      echo "ACPMUX-OVERHEAD acpmux: cached $cached_bin"
+      cp "$cached_bin" "$out_bin"
+      chmod 755 "$out_bin"
+      return 0
+    fi
+    if [[ -x "$dir/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
+      if (cd "$dir" && CMUX_TUI_TREE_WAIT_SECONDS="${CMUX_TUI_TREE_WAIT_SECONDS:-0}"           "$dir/scripts/cmux-next/pin-cmux-tui.sh" fetch-acpmux) >&2         && cached_bin="$(cd "$dir" && "$dir/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null)"         && [[ -x "$cached_bin" ]]; then
+        echo "ACPMUX-OVERHEAD acpmux: published attested companion $cached_bin"
+        cp "$cached_bin" "$out_bin"
+        chmod 755 "$out_bin"
+        return 0
+      fi
+    fi
+  fi
+  ensure_ghostty_submodule "$dir"
+  (cd "$dir" && scripts/cmux-next/build-acpmux.sh --output "$out_bin")
+}
 # acpmux gives every chat cmux's own tools (`cmux mcp serve`, found next to its executable), so
 # each acpmux build gets the cmux binary of this ref beside it: the published cmux-tui tree,
 # else built here.
@@ -219,6 +248,7 @@ if curl -fsSL --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin" -o "$work/c
   [[ "$(shasum -a 256 "$work/cmux" | awk '{print $1}')" == "$sum" ]] || { echo "ACPMUX-OVERHEAD cmux sha256 mismatch ($key)" >&2; exit 1; }
 else
   need_tools "the cmux build (no published cmux-tui tree for $key)" cargo
+  ensure_ghostty_submodule "$root"
   # One target dir and one triple for this build and acpmux's: two cold release builds in two dirs
   # (50 + 30 min on a loaded worker) ran the parity nightly past its 90 min step (run 48285313168,
   # exit 124) before a harness ran. A managed worker's warm fleet dir when it has one; build-acpmux.sh
@@ -238,7 +268,7 @@ fi
 chmod 755 "$work/cmux"
 cp "$work/cmux" "$work/after/cmux"
 cp "$work/cmux" "$work/before/cmux"
-scripts/cmux-next/build-acpmux.sh --output "$work/after/acpmux"
+fetch_or_build_acpmux "$root" "$work/after/acpmux"
 if [[ -n "$before" ]]; then
   # --depth only in an already-shallow checkout; it would make a full clone shallow.
   depth=()
@@ -246,16 +276,52 @@ if [[ -n "$before" ]]; then
   git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
   git worktree add -q --detach "$work/before-src" "$before"
   trap 'git -C "$root" worktree remove --force "$work/before-src" 2>/dev/null || true' EXIT
-  (cd "$work/before-src" && git submodule update --init --depth 1 ghostty-next && scripts/cmux-next/build-acpmux.sh --output "$work/before/acpmux")
+  fetch_or_build_acpmux "$work/before-src" "$work/before/acpmux"
 fi
 
-# The harnesses at pinned versions, under the step only; a worker without npm gets a pinned Node first.
+# Install only the npm harness CLIs requested by harness= (plus claude for build-turn), cached by
+# pinned Node + package versions so repeat runs skip npm install completely.
 . "$root/scripts/measure/pinned-node.sh"
 measure_ensure_npm "$work/node" ACPMUX-OVERHEAD
-npm install --prefix "$work/tools" --no-fund --no-audit \
-  "@anthropic-ai/claude-code@$claude_version" "@openai/codex@$codex_version" "opencode-ai@$opencode_version" \
-  "@google/gemini-cli@$gemini_version" "@earendil-works/pi-coding-agent@$pi_version" "pi-acp@$pi_acp_version" >/dev/null
-export PATH="$work/tools/node_modules/.bin:$PATH"
+req_harnesses=",$harness,"
+[[ "$bench" == build-turn ]] && req_harnesses="${req_harnesses}claude,"
+npm_pkgs=()
+[[ "$req_harnesses" == *,claude,* ]] && npm_pkgs+=("@anthropic-ai/claude-code@$claude_version")
+[[ "$req_harnesses" == *,codex,* ]] && npm_pkgs+=("@openai/codex@$codex_version")
+[[ "$req_harnesses" == *,opencode,* ]] && npm_pkgs+=("opencode-ai@$opencode_version")
+[[ "$req_harnesses" == *,gemini,* ]] && npm_pkgs+=("@google/gemini-cli@$gemini_version")
+[[ "$req_harnesses" == *,pi,* ]] && npm_pkgs+=("@earendil-works/pi-coding-agent@$pi_version" "pi-acp@$pi_acp_version")
+tools_prefix="$work/tools"
+if (( ${#npm_pkgs[@]} > 0 )); then
+  node_ver="$(node --version 2>/dev/null || echo unknown)"
+  tools_key="$(printf '%s\n' "$node_ver" ${npm_pkgs[@]+"${npm_pkgs[@]}"} | shasum -a 256 | awk '{print substr($1,1,24)}')"
+  tools_cache_root="${CMUX_ACPMUX_TOOLS_CACHE:-$HOME/Library/Caches/cmux-acpmux-overhead-tools}"
+  cached_tools="$tools_cache_root/$tools_key"
+  if [[ -f "$cached_tools/.ready" && -d "$cached_tools/node_modules/.bin" ]]; then
+    tools_prefix="$cached_tools"
+    echo "ACPMUX-OVERHEAD tools: cache hit ($tools_key)"
+  elif mkdir -p "$tools_cache_root" 2>/dev/null && tmp_tools="$(mktemp -d "$tools_cache_root/.tmp.$tools_key.XXXXXX" 2>/dev/null)"; then
+    if npm install --prefix "$tmp_tools" --no-fund --no-audit ${npm_pkgs[@]+"${npm_pkgs[@]}"} >/dev/null       && : > "$tmp_tools/.ready"; then
+      if mv "$tmp_tools" "$cached_tools" 2>/dev/null; then
+        tools_prefix="$cached_tools"
+        echo "ACPMUX-OVERHEAD tools: cached ($tools_key)"
+      else
+        rm -rf "$tmp_tools"
+        if [[ -f "$cached_tools/.ready" ]]; then
+          tools_prefix="$cached_tools"
+        else
+          npm install --prefix "$work/tools" --no-fund --no-audit ${npm_pkgs[@]+"${npm_pkgs[@]}"} >/dev/null
+        fi
+      fi
+    else
+      rm -rf "$tmp_tools"
+      exit 1
+    fi
+  else
+    npm install --prefix "$work/tools" --no-fund --no-audit ${npm_pkgs[@]+"${npm_pkgs[@]}"} >/dev/null
+  fi
+  export PATH="$tools_prefix/node_modules/.bin:$PATH"
+fi
 # Antigravity (agy) has no npm package: it runs when the worker has agy on PATH (or
 # ACPMUX_BENCH_AGY names it), and otherwise is skipped with ACPMUX-OVERHEAD-SKIP, not failed.
 agy_bin="${ACPMUX_BENCH_AGY:-agy}"
@@ -271,7 +337,13 @@ if [[ ",$harness," == *,antigravity,* ]]; then
     [[ -n "$harness" ]] || { echo "ACPMUX-OVERHEAD-MISSING-TOOL agy: harness=antigravity needs agy on PATH; run the step on a worker that has it" >&2; exit 2; }
   fi
 fi
-echo "ACPMUX-OVERHEAD-BIN claude $(claude --version) codex $(codex --version) opencode $(opencode --version) gemini $(gemini --version) pi $(pi --version)$agy_version"
+bin_versions=""
+for _h in claude codex opencode gemini pi; do
+  if [[ "$req_harnesses" == *,"$_h",* ]] && command -v "$_h" >/dev/null 2>&1; then
+    bin_versions+=" $_h $($_h --version)"
+  fi
+done
+echo "ACPMUX-OVERHEAD-BIN${bin_versions}$agy_version"
 
 status=0
 mode=overhead

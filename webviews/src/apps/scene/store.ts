@@ -198,41 +198,55 @@ export class SceneStore {
       case "create": {
         if (!op.id || this.nodes.has(op.id) || this.nodes.size >= MAX_NODES) return;
         this.departed.delete(op.id);
-        const props = Object.fromEntries(Object.entries(op.props ?? {}).filter(([, value]) => value !== null));
+        const props: Record<string, unknown> = {};
+        const rawProps = op.props;
+        if (rawProps) {
+          for (const key in rawProps) {
+            if (Object.prototype.hasOwnProperty.call(rawProps, key) && key !== "__proto__") {
+              const value = rawProps[key];
+              if (value !== null) props[key] = value;
+            }
+          }
+        }
         this.write({ id: op.id, type: op.type, props, children: [] }, changed);
         this.heights.set(op.id, 1);
         return;
       }
       case "update": {
         const node = this.nodes.get(op.id);
-        if (!node) return;
-        const props = { ...node.props };
-        let modified = false;
-        for (const [key, value] of Object.entries(op.props ?? {})) {
+        const rawProps = op.props;
+        if (!node || !rawProps) return;
+        let props: Record<string, unknown> | undefined;
+        for (const key in rawProps) {
+          if (!Object.prototype.hasOwnProperty.call(rawProps, key) || key === "__proto__") continue;
+          const value = rawProps[key];
+          const target = props ?? node.props;
           if (value === null) {
-            if (Object.hasOwn(props, key)) {
+            if (Object.hasOwn(target, key)) {
+              if (!props) props = { ...node.props };
               delete props[key];
-              modified = true;
             }
-          } else if (!Object.is(props[key], value)) {
+          } else if (!Object.hasOwn(target, key) || !Object.is(target[key], value)) {
+            if (!props) props = { ...node.props };
             props[key] = value;
-            modified = true;
           }
         }
-        if (modified) this.write({ ...node, props }, changed);
+        if (props) this.write({ ...node, props }, changed);
         return;
       }
       case "children": {
         const node = this.nodes.get(op.id);
         if (!node) return;
-        const seen = new Set<string>();
-        const children = op.children.filter((id) => {
-          if (seen.has(id) || id === op.id || !this.nodes.has(id) || this.isAncestor(id, op.id)) return false;
-          seen.add(id);
-          return true;
-        });
         const depth = this.depth(op.id);
-        if (children.some((id) => depth + (this.heights.get(id) ?? 1) > MAX_DEPTH)) return;
+        const seen = new Set<string>();
+        const children: string[] = [];
+        for (let i = 0; i < op.children.length; i += 1) {
+          const id = op.children[i]!;
+          if (seen.has(id) || id === op.id || !this.nodes.has(id) || this.isAncestor(id, op.id)) continue;
+          if (depth + (this.heights.get(id) ?? 1) > MAX_DEPTH) return;
+          seen.add(id);
+          children.push(id);
+        }
         if (children.length === node.children.length && children.every((id, index) => id === node.children[index]))
           return;
         for (const id of node.children) if (this.parents.get(id) === node.id) this.parents.delete(id);

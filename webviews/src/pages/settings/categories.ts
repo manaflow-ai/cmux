@@ -86,14 +86,21 @@ export type Category = {
 
 function build(): { categories: Category[]; homes: Map<string, { category: string; group: string }> } {
   const homes = new Map<string, { category: string; group: string }>();
-  const categories = schema.page.categories.map((category): Category => {
-    const groups = category.groups.flatMap((group): CategoryGroup[] => {
-      const rows = group.rows.map((key) => rowsByKey.get(key)).filter((row) => row !== undefined);
-      if (rows.length === 0) return [];
-      for (const row of rows) homes.set(row.key, { category: category.id, group: group.key });
-      return [{ key: group.key, title: group.title, rows }];
-    });
-    return {
+  const builtCategories: Category[] = [];
+  for (const category of schema.page.categories) {
+    const groups: CategoryGroup[] = [];
+    for (const group of category.groups) {
+      const rows: SchemaRow[] = [];
+      for (const key of group.rows) {
+        const row = rowsByKey.get(key);
+        if (row) {
+          rows.push(row);
+          homes.set(row.key, { category: category.id, group: group.key });
+        }
+      }
+      if (rows.length > 0) groups.push({ key: group.key, title: group.title, rows });
+    }
+    builtCategories.push({
       id: category.id,
       title: category.title,
       symbol: category.symbol,
@@ -102,9 +109,9 @@ function build(): { categories: Category[]; homes: Map<string, { category: strin
       trail: category.trail.filter(isCard),
       actions: category.actions,
       devOnly: category.dev_only === true,
-    };
-  });
-  return { categories, homes };
+    });
+  }
+  return { categories: builtCategories, homes };
 }
 
 const built = build();
@@ -212,10 +219,14 @@ export const homes: ReadonlyMap<string, { category: string; group: string }> = b
 
 export const defaultCategory = schema.page.default_category;
 
-const aliases: ReadonlyMap<string, string> = new Map([
-  ...schema.page.categories.flatMap((category) => category.aliases.map((alias) => [alias, category.id] as const)),
-  ["mcp", "mcpServers"],
-]);
+const aliases: ReadonlyMap<string, string> = (() => {
+  const map = new Map<string, string>();
+  for (const category of schema.page.categories) {
+    for (const alias of category.aliases) map.set(alias, category.id);
+  }
+  map.set("mcp", "mcpServers");
+  return map;
+})();
 
 export function isCategory(id: string | undefined): id is string {
   return id !== undefined && CATEGORY_BY_ID.has(id);
@@ -236,7 +247,11 @@ export function routeCard(
   category: string,
 ): CategoryCard | null {
   // `card.<card>:<N>` is the same card opened again (settingsLinks.ts resolveFocus).
-  const named = focus?.startsWith("card.") ? focus.slice("card.".length).split(":")[0] : section;
+  let named = section;
+  if (focus?.startsWith("card.")) {
+    const colon = focus.indexOf(":", 5);
+    named = colon === -1 ? focus.slice(5) : focus.slice(5, colon);
+  }
   if (!named || named === category || !isCard(named)) return null;
   const { lead, trail } = categoryById(category);
   return lead.includes(named) || trail.includes(named) ? named : null;

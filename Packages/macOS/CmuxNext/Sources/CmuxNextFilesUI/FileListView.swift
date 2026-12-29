@@ -19,7 +19,7 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
     private var applyingSelection = false
     private var renaming: FileEntry?
     private var displayedFont = Typography.body
-    private let byteFormatter: ByteCountFormatter = {
+    private static let byteFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         return formatter
@@ -157,7 +157,7 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
         case "modified":
             cell.textField?.stringValue = Self.dateFormatter.string(from: entry.modified)
         case "size":
-            cell.textField?.stringValue = entry.kind == .file ? byteFormatter.string(fromByteCount: entry.size) : "--"
+            cell.textField?.stringValue = entry.kind == .file ? Self.byteFormatter.string(fromByteCount: entry.size) : "--"
         default:
             cell.textField?.stringValue = icons.kind(for: entry)
         }

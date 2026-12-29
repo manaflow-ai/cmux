@@ -54,6 +54,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import zlib
 
@@ -314,11 +315,53 @@ def pack_entries(items, chromium: Path | None = None) -> list[tuple[str, Path | 
     return list(entries.items())
 
 
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+_ZSTD_BACKEND_LOCK = threading.Lock()
+_ZSTD_BACKEND_INFO: tuple[str | None, str] | None = None
+
+
+def _resolve_zstd_backend() -> tuple[str | None, str]:
+    global _ZSTD_BACKEND_INFO
+    cached = _ZSTD_BACKEND_INFO
+    if cached is not None:
+        return cached
+    with _ZSTD_BACKEND_LOCK:
+        if _ZSTD_BACKEND_INFO is not None:
+            return _ZSTD_BACKEND_INFO
+        cli = shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
+                                            if os.access(p, os.X_OK)), None)
+        if cli:
+            ver = subprocess.run([cli, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, check=False)
+            ver_line = (ver.stdout or "").strip().splitlines()[0] if ver.returncode == 0 and (ver.stdout or "").strip() else cli
+            info = (cli, f"cli:{ver_line}")
+        else:
+            info = (None, f"py:{sys.version_info[0]}.{sys.version_info[1]}.{sys.version_info[2]}")
+        _ZSTD_BACKEND_INFO = info
+        return info
+
+
+def zstd_cache_dir() -> Path | None:
+    """Content-addressed zstd -19 cache dir (disabled when CMUX_LANGUAGE_PACKS_CACHE=0/off/false/none)."""
+    raw = os.environ.get("CMUX_LANGUAGE_PACKS_CACHE")
+    if raw is not None:
+        val = raw.strip()
+        if not val or val.lower() in ("0", "off", "false", "none"):
+            return None
+        return Path(val)
+    shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
+    if shared:
+        return Path(shared) / "language-packs-zstd"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "cmux-language-packs-zstd"
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    return (Path(xdg) if xdg else Path.home() / ".cache") / "cmux-language-packs-zstd"
+
+
 def zstd_compress(data: bytes) -> bytes:
     """zstd -19 (no --long: the daemon's decoder keeps its default window). The zstd CLI
     (Homebrew on the signing Macs, the zstd package on Linux) or Python 3.14's compression.zstd."""
-    cli = shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
-                                        if os.access(p, os.X_OK)), None)
+    cli, _ = _resolve_zstd_backend()
     if cli:
         done = subprocess.run([cli, f"-{ZSTD_LEVEL}", "-q", "-c", "--no-progress"], input=data,
                               stdout=subprocess.PIPE, check=False)
@@ -332,22 +375,51 @@ def zstd_compress(data: bytes) -> bytes:
     return zstd.compress(data, level=ZSTD_LEVEL)
 
 
+def zstd_compress_cached(data: bytes, cache_dir: Path | None = None) -> tuple[bytes, bool]:
+    """Content-addressed zstd -19 keyed by exact tar bytes SHA-256 + length + zstd backend version + level.
+    Returns (compressed_bytes, cache_hit). Fails soft on any cache filesystem error."""
+    if cache_dir is None:
+        return zstd_compress(data), False
+    _, backend_id = _resolve_zstd_backend()
+    tar_sha = hashlib.sha256(data).hexdigest()
+    key = hashlib.sha256(f"v1\0{backend_id}\0{ZSTD_LEVEL}\0{tar_sha}\0{len(data)}".encode("utf-8")).hexdigest()
+    entry = cache_dir / key[:2] / f"{key}.tar.zst"
+    try:
+        cached = entry.read_bytes()
+        if len(cached) >= len(ZSTD_MAGIC) and cached.startswith(ZSTD_MAGIC):
+            return cached, True
+    except OSError:
+        pass
+    compressed = zstd_compress(data)
+    tmp = entry.parent / f".{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(compressed)
+        os.replace(tmp, entry)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return compressed, False
+
+
 def pack_workers() -> int:
     raw = os.environ.get("CMUX_LANGUAGE_PACKS_JOBS", "").strip()
     if raw.isdigit() and int(raw) >= 1:
         return int(raw)
-    return max(1, min(os.cpu_count() or 4, 8))
+    return max(1, min(os.cpu_count() or 4, 12))
 
 
-def pack_one_language(items, pak: Path | None) -> tuple[bytes, str, float, float]:
+def pack_one_language(items, pak: Path | None, cache_dir: Path | None = None) -> tuple[bytes, str, float, float, bool]:
     started = time.monotonic()
     archive = tar_bytes(pack_entries(items, pak))
     tar_ready = time.monotonic()
-    data = zstd_compress(archive)
+    data, hit = zstd_compress_cached(archive, cache_dir)
     del archive
     compressed = time.monotonic()
     sha = hashlib.sha256(data).hexdigest()
-    return data, sha, tar_ready - started, compressed - tar_ready
+    return data, sha, tar_ready - started, compressed - tar_ready, hit
 
 
 def mb(size: int) -> str:
@@ -357,6 +429,7 @@ def mb(size: int) -> str:
 def measure(args) -> None:
     app = Path(args.app)
     chosen, chromium, left = selection(app, args.keep)
+    cache_dir = zstd_cache_dir()
     total_files = total_bytes = total_packed = total_chromium = 0
     print(f"{'lang':<8} {'bundles':>7} {'files':>6} {'chromium':>9} {'installed':>12} {'packed':>12}")
     for lang, items in chosen.items():
@@ -364,7 +437,7 @@ def measure(args) -> None:
         files = [f for _, _, fs in items for f in fs] + ([pak / "locale.pak"] if pak else [])
         size = sum(f.stat().st_size for f in files)
         total_chromium += (pak / "locale.pak").stat().st_size if pak else 0
-        packed = len(zstd_compress(tar_bytes(pack_entries(items, pak)))) if files else 0
+        packed = len(zstd_compress_cached(tar_bytes(pack_entries(items, pak)), cache_dir)[0]) if files else 0
         catalog = pak.name[: -len(".lproj")] if pak else "-"
         print(f"{lang:<8} {len(items):>7} {len(files):>6} {catalog:>9} {size:>12} {packed:>12}")
         total_files += len(files)
@@ -410,16 +483,22 @@ def split(args) -> None:
         work_items.append((lang, items, pak))
     # Compress all selected languages concurrently before moving files out of the app.
     # Each language produces a deterministic tar + zstd -19 stream independent of others.
+    cache_dir = zstd_cache_dir()
+    if work_items:
+        _resolve_zstd_backend()
     workers = pack_workers()
     if workers > 1 and len(work_items) > 1:
         with ThreadPoolExecutor(max_workers=min(workers, len(work_items))) as pool:
-            futures = [(lang, items, pak, pool.submit(pack_one_language, items, pak))
+            futures = [(lang, items, pak, pool.submit(pack_one_language, items, pak, cache_dir))
                        for lang, items, pak in work_items]
             packed_results = [(lang, items, pak, fut.result()) for lang, items, pak, fut in futures]
     else:
-        packed_results = [(lang, items, pak, pack_one_language(items, pak))
+        packed_results = [(lang, items, pak, pack_one_language(items, pak, cache_dir))
                           for lang, items, pak in work_items]
-    for lang, items, pak, (data, sha, tar_s, zstd_s) in packed_results:
+    cache_hits = 0
+    for lang, items, pak, (data, sha, tar_s, zstd_s, hit) in packed_results:
+        if hit:
+            cache_hits += 1
         staging_started = time.monotonic()
         stage_lang = stage / lang
         moved = 0
@@ -447,9 +526,10 @@ def split(args) -> None:
         if pak is not None:
             packs[lang]["chromium"] = pak.name[: -len(".lproj")]
         total_bytes += moved
+        zstd_note = " (cached)" if hit else ""
         print(f"==> {lang}: {len(items)} bundles, Chromium {packs[lang].get('chromium', '-')}, "
               f"{moved} bytes moved, pack {len(data)} bytes ({sha[:12]}); "
-              f"tar {tar_s:.3f}s, zstd {zstd_s:.3f}s, "
+              f"tar {tar_s:.3f}s, zstd {zstd_s:.3f}s{zstd_note}, "
               f"staging {time.monotonic() - staging_started:.3f}s", flush=True)
     chromium_dir = app / "Contents" / "Resources" / CHROMIUM_DIR
     if chromium_dir.is_dir() and not any(chromium_dir.iterdir()):
@@ -458,8 +538,9 @@ def split(args) -> None:
     (out / PIN_NAME).write_text(pin)
     app_pin.write_text(pin)
     packed = sum(p["size"] for p in packs.values())
+    cache_summary = f"; zstd cache {cache_hits}/{len(packs)} hits" if cache_dir is not None else ""
     print(f"==> {len(packs)} language packs: {total_files} files, {total_bytes} bytes ({mb(total_bytes)}) "
-          f"removed from the app, {packed} bytes ({mb(packed)}) of packs; pin {app_pin}")
+          f"removed from the app, {packed} bytes ({mb(packed)}) of packs{cache_summary}; pin {app_pin}")
     if left:
         print(f"kept in the app: {', '.join(name + '.lproj' for name in left)}")
 

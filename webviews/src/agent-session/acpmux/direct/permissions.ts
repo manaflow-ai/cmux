@@ -12,10 +12,18 @@ function permissionScopeFromMessage(raw: any, toolCall: any): AcpmuxPermissionSc
   const input = objectValue(call?.rawInput);
   const app = stringValue(input?.app) ?? stringValue(input?.application) ?? stringValue(input?.appName);
   if (app) return { kind: "app", value: app };
-  const locations = (Array.isArray(call?.locations) ? call.locations : [])
-    .map((location: unknown) => stringValue(objectValue(location)?.path))
-    .filter((path: string | undefined): path is string => path !== undefined);
-  const resource = locations[0] ?? stringValue(input?.file_path) ?? stringValue(input?.path) ?? stringValue(input?.url);
+  let firstLocation: string | undefined;
+  if (Array.isArray(call?.locations)) {
+    for (const location of call.locations) {
+      const path = stringValue(objectValue(location)?.path);
+      if (path !== undefined) {
+        firstLocation = path;
+        break;
+      }
+    }
+  }
+  const resource =
+    firstLocation ?? stringValue(input?.file_path) ?? stringValue(input?.path) ?? stringValue(input?.url);
   if (resource && call?.kind !== "execute") return { kind: "resource", value: resource };
   const cwd = (subject?.type === "command" ? stringValue(subject.cwd) : undefined) ?? stringValue(input?.cwd);
   return cwd ? { kind: "directory", value: cwd } : undefined;
@@ -40,23 +48,31 @@ export function permissionFromMessage(message: any, selectedSessionId: string): 
   const subjectTool = subject?.type === "tool_call" ? objectValue(subject.toolCall) : undefined;
   const subjectCommand = subject?.type === "command" ? subject : undefined;
   const toolCall = raw.toolCall ?? subjectTool;
-  const suggestions = Array.isArray(claudeMeta?.suggestions)
-    ? claudeMeta.suggestions.flatMap((suggestion: unknown) => {
-        if (typeof suggestion === "string" && suggestion.trim()) return [suggestion.trim()];
-        if (!suggestion || typeof suggestion !== "object") return [];
-        const rules = (suggestion as { rules?: unknown }).rules;
-        return Array.isArray(rules)
-          ? rules.flatMap((rule: unknown) => {
-              if (typeof rule === "string" && rule.trim()) return [rule.trim()];
-              if (!rule || typeof rule !== "object") return [];
-              const value = rule as { toolName?: unknown; ruleContent?: unknown };
-              const tool = typeof value.toolName === "string" ? value.toolName.trim() : "";
-              const content = typeof value.ruleContent === "string" ? value.ruleContent.trim() : "";
-              return [content || tool].filter(Boolean);
-            })
-          : [];
-      })
-    : [];
+  const suggestions: string[] = [];
+  if (Array.isArray(claudeMeta?.suggestions)) {
+    for (const suggestion of claudeMeta.suggestions) {
+      if (typeof suggestion === "string") {
+        const trimmed = suggestion.trim();
+        if (trimmed) suggestions.push(trimmed);
+        continue;
+      }
+      if (!suggestion || typeof suggestion !== "object") continue;
+      const rules = (suggestion as { rules?: unknown }).rules;
+      if (!Array.isArray(rules)) continue;
+      for (const rule of rules) {
+        if (typeof rule === "string") {
+          const trimmed = rule.trim();
+          if (trimmed) suggestions.push(trimmed);
+          continue;
+        }
+        if (!rule || typeof rule !== "object") continue;
+        const value = rule as { toolName?: unknown; ruleContent?: unknown };
+        const content = typeof value.ruleContent === "string" ? value.ruleContent.trim() : "";
+        const label = content || (typeof value.toolName === "string" ? value.toolName.trim() : "");
+        if (label) suggestions.push(label);
+      }
+    }
+  }
   return {
     ...(question ? { question } : {}),
     permissionId: String(permissionId),
@@ -137,12 +153,14 @@ export function permissionPlan(
   if (claudeMeta?.tool !== "ExitPlanMode" && tool?.kind !== "switch_mode") return undefined;
   const input = stringValue(objectValue(tool?.rawInput)?.plan)?.trim();
   if (input) return input;
-  const text = Array.isArray(tool?.content)
-    ? tool.content
-        .map((item: any) => (item?.type === "content" && item.content?.type === "text" ? item.content.text : ""))
-        .filter((part: unknown): part is string => typeof part === "string" && part.trim() !== "")
-        .join("\n\n")
-        .trim()
-    : "";
-  return text || undefined;
+  let text = "";
+  if (Array.isArray(tool?.content)) {
+    for (const item of tool.content) {
+      if (item?.type === "content" && item.content?.type === "text" && typeof item.content.text === "string") {
+        if (item.content.text.trim() !== "") text = text ? `${text}\n\n${item.content.text}` : item.content.text;
+      }
+    }
+  }
+  const trimmed = text.trim();
+  return trimmed || undefined;
 }

@@ -90,6 +90,17 @@ const NO_BODIES: ReadonlyMap<string, unknown> = new Map();
 const QUEUE_HEAD_MAX = 64;
 
 const entryBytes = (entry: ChatRowEntry): number => (entry.row ? JSON.stringify(entry.row).length : 16);
+/// Exact `JSON.stringify(text).length - 2` with a zero-allocation fast path for plain text deltas.
+function jsonTextDeltaBytes(text: string): number {
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 0x20 || c === 34 || c === 92 || (c >= 0xd800 && c <= 0xdfff)) {
+      return JSON.stringify(text).length - 2;
+    }
+  }
+  return len;
+}
 const isOpen = (entry: ChatRowEntry | undefined): boolean => entry?.row?.open === true;
 
 function entryOf(row: ChatRow, bodyLen?: number): ChatRowEntry {
@@ -133,6 +144,10 @@ class SidRows {
   /// Each entry's bytes, kept so a text op adds its delta instead of measuring the row again.
   private sizes = new Map<number, number>();
   private bytes = 0;
+  /// Settled row count and bytes in `this.entries`, maintained in O(1) so `trim()` avoids scanning
+  /// every row on each streaming delta when open rows push total bytes past `STORE_MAX_BYTES`.
+  private settledRows = 0;
+  private settledBytes = 0;
   /// Open rows past the stretch (decision 243), by id.
   private apart = new Map<number, ChatRowEntry>();
   private hasBefore = false;
@@ -153,6 +168,10 @@ class SidRows {
   private apartChanged = false;
   private bodiesChanged = false;
   private changed = false;
+  /// When a batch updates only one already-present row in place (e.g. a streaming text delta),
+  /// holds its id so `build()` clones `was.rows` and patches one slot instead of walking `this.ids`.
+  /// `null` = no row change yet; `-1` = structural or multi-row change.
+  private dirtyRowId: number | null = null;
 
   constructor(sid: string, anchor: ChatAnchor) {
     this.sid = sid;
@@ -239,6 +258,7 @@ class SidRows {
     this.trim();
     this.snapshot = this.build(this.rowsChanged, this.apartChanged, this.bodiesChanged);
     this.changed = this.rowsChanged = this.apartChanged = this.bodiesChanged = false;
+    this.dirtyRowId = null;
     return this.snapshot;
   }
 
@@ -250,8 +270,13 @@ class SidRows {
     return { rows: this.ids.length + this.apart.size, bytes, blobBytes: this.bodyBytes };
   }
 
-  private touchRows(): void {
+  private touchRows(singleInPlaceId?: number): void {
     this.changed = this.rowsChanged = true;
+    if (singleInPlaceId !== undefined && (this.dirtyRowId === null || this.dirtyRowId === singleInPlaceId)) {
+      this.dirtyRowId = singleInPlaceId;
+    } else {
+      this.dirtyRowId = -1;
+    }
   }
 
   private touchApart(): void {
@@ -263,23 +288,47 @@ class SidRows {
   private put(entry: ChatRowEntry, size = entryBytes(entry)): void {
     const was = this.entries.get(entry.id);
     if (was) {
-      this.bytes -= this.sizes.get(entry.id)!;
+      const prevSize = this.sizes.get(entry.id)!;
+      this.bytes -= prevSize;
+      if (!isOpen(was)) {
+        this.settledRows -= 1;
+        this.settledBytes -= prevSize;
+      }
       if (was.gapBefore && !entry.gapBefore) entry = marked(entry, true);
-    } else this.ids.splice(lowerBound(this.ids, entry.id), 0, entry.id);
+    } else {
+      const len = this.ids.length;
+      if (len === 0 || entry.id > this.ids[len - 1]!) this.ids.push(entry.id);
+      else this.ids.splice(lowerBound(this.ids, entry.id), 0, entry.id);
+    }
     if (this.apart.delete(entry.id)) this.touchApart();
     this.entries.set(entry.id, entry);
     if (entry.gapBefore && !was?.gapBefore) this.indexGap(entry.id, true);
     this.sizes.set(entry.id, size);
     this.bytes += size;
-    this.touchRows();
+    if (!isOpen(entry)) {
+      this.settledRows += 1;
+      this.settledBytes += size;
+    }
+    this.touchRows(was ? entry.id : undefined);
   }
 
   private remove(id: number): void {
-    const at = lowerBound(this.ids, id);
-    if (this.ids[at] !== id) return;
-    this.ids.splice(at, 1);
-    if (this.entries.get(id)?.gapBefore) this.indexGap(id, false);
-    this.bytes -= this.sizes.get(id)!;
+    const len = this.ids.length;
+    if (len > 0 && this.ids[len - 1] === id) {
+      this.ids.pop();
+    } else {
+      const at = lowerBound(this.ids, id);
+      if (this.ids[at] !== id) return;
+      this.ids.splice(at, 1);
+    }
+    const prev = this.entries.get(id);
+    if (prev?.gapBefore) this.indexGap(id, false);
+    const prevSize = this.sizes.get(id)!;
+    this.bytes -= prevSize;
+    if (prev && !isOpen(prev)) {
+      this.settledRows -= 1;
+      this.settledBytes -= prevSize;
+    }
     this.sizes.delete(id);
     this.entries.delete(id);
     this.assemblies.delete(`row:${id}`);
@@ -287,10 +336,20 @@ class SidRows {
   }
 
   private indexGap(id: number, gap: boolean): void {
-    const at = lowerBound(this.gapIds, id);
+    const len = this.gapIds.length;
     if (gap) {
+      if (len === 0 || id > this.gapIds[len - 1]!) {
+        this.gapIds.push(id);
+        return;
+      }
+      const at = lowerBound(this.gapIds, id);
       if (this.gapIds[at] !== id) this.gapIds.splice(at, 0, id);
-    } else if (this.gapIds[at] === id) this.gapIds.splice(at, 1);
+    } else if (len > 0 && this.gapIds[len - 1] === id) {
+      this.gapIds.pop();
+    } else {
+      const at = lowerBound(this.gapIds, id);
+      if (this.gapIds[at] === id) this.gapIds.splice(at, 1);
+    }
   }
 
   private setGap(id: number, gap: boolean): void {
@@ -336,29 +395,56 @@ class SidRows {
     for (const id of window.refused ?? []) incoming.push(hole(id, this.entries.get(id)));
     if (replaces || !this.ready) {
       // In one step: the old rows are there until the new ones are.
-      this.entries = new Map(incoming.map((entry) => [entry.id, entry]));
-      this.ids = [...this.entries.keys()].sort((a, b) => a - b);
-      this.gapIds = [];
-      this.sizes = new Map();
-      this.bytes = 0;
-      for (const entry of this.entries.values()) {
-        const size = entryBytes(entry);
-        this.sizes.set(entry.id, size);
-        this.bytes += size;
+      const entries = new Map<number, ChatRowEntry>();
+      for (let i = 0; i < incoming.length; i += 1) {
+        const entry = incoming[i]!;
+        entries.set(entry.id, entry);
       }
+      this.entries = entries;
+      const ids: number[] = [];
+      const sizes = new Map<number, number>();
+      let bytes = 0;
+      let settledRows = 0;
+      let settledBytes = 0;
+      let prevId = -Infinity;
+      let sorted = true;
+      for (const entry of entries.values()) {
+        const id = entry.id;
+        if (id < prevId) sorted = false;
+        prevId = id;
+        ids.push(id);
+        const size = entryBytes(entry);
+        sizes.set(id, size);
+        bytes += size;
+        if (!isOpen(entry)) {
+          settledRows += 1;
+          settledBytes += size;
+        }
+      }
+      if (!sorted) ids.sort((a, b) => a - b);
+      this.ids = ids;
+      this.gapIds = [];
+      this.sizes = sizes;
+      this.bytes = bytes;
+      this.settledRows = settledRows;
+      this.settledBytes = settledBytes;
       if (this.apart.size) this.touchApart();
       this.apart.clear();
       this.hasBefore = window.hasBefore;
       this.hasAfter = window.hasAfter;
       this.page = null;
     } else {
-      const ids = incoming.map((entry) => entry.id);
-      const lo = ids.length ? Math.min(...ids) : Infinity;
-      const hi = ids.length ? Math.max(...ids) : -Infinity;
-      const fresh = new Set(ids);
-      // A window that holds none of the rows held does not reach them: what lies between is
-      // missing, unless the window says nothing does.
-      const reaches = ids.some((id) => this.entries.has(id));
+      let lo = Infinity;
+      let hi = -Infinity;
+      let reaches = false;
+      const fresh = new Set<number>();
+      for (let i = 0; i < incoming.length; i += 1) {
+        const id = incoming[i]!.id;
+        if (id < lo) lo = id;
+        if (id > hi) hi = id;
+        fresh.add(id);
+        if (!reaches && this.entries.has(id)) reaches = true;
+      }
       const below = this.ids.length > 0 && this.ids[0]! < lo;
       const aboveAt = lowerBound(this.ids, hi + 1);
       const above = aboveAt < this.ids.length ? this.ids[aboveAt]! : undefined;
@@ -366,7 +452,7 @@ class SidRows {
       for (const [id, entry] of this.entries)
         if (!fresh.has(id) && !entry.unconfirmed) this.entries.set(id, { ...entry, unconfirmed: true });
       for (const entry of incoming) this.put(entry);
-      if (ids.length && !reaches) {
+      if (incoming.length && !reaches) {
         if (below && window.hasBefore) this.setGap(lo, true);
         if (above !== undefined && window.hasAfter) this.setGap(above, true);
       }
@@ -435,7 +521,7 @@ class SidRows {
         const next = { ...held, row: { ...row, body: { ...body, text: body.text + op.text } } };
         if (!inStretch) return this.holdApart(next);
         // JSON escapes each character alone, so the row grows by the piece's escaped length.
-        this.put(next, this.sizes.get(op.rowId)! + JSON.stringify(op.text).length - 2);
+        this.put(next, this.sizes.get(op.rowId)! + jsonTextDeltaBytes(op.text));
         return;
       }
       case "queue": {
@@ -459,10 +545,27 @@ class SidRows {
     const ask = this.page;
     this.page = null;
     if (!ask || !this.ready) return;
-    const given = [...page.rows.map((row) => row.id), ...(page.refused ?? [])];
-    const reaches = given.some((id) => this.entries.has(id));
-    const low = given.length ? Math.min(...given) : undefined;
-    const high = given.length ? Math.max(...given) : undefined;
+    const kept = new Set<number>();
+    let reaches = false;
+    let low: number | undefined;
+    let high: number | undefined;
+    for (let i = 0; i < page.rows.length; i += 1) {
+      const id = page.rows[i]!.id;
+      kept.add(id);
+      if (!reaches && this.entries.has(id)) reaches = true;
+      if (low === undefined || id < low) low = id;
+      if (high === undefined || id > high) high = id;
+    }
+    const refused = page.refused;
+    if (refused) {
+      for (let i = 0; i < refused.length; i += 1) {
+        const id = refused[i]!;
+        kept.add(id);
+        if (!reaches && this.entries.has(id)) reaches = true;
+        if (low === undefined || id < low) low = id;
+        if (high === undefined || id > high) high = id;
+      }
+    }
     // What the page speaks for: a fold's page its own rows; a page before, from its first row up
     // to the row asked from; a page after, from that row to its last.
     let lo: number;
@@ -479,7 +582,6 @@ class SidRows {
     }
     // A row held there that the page neither gives nor refuses is gone, unless a window or page
     // since has held it.
-    const kept = new Set(given);
     const stale: number[] = [];
     for (let at = lowerBound(this.ids, lo); at < this.ids.length && this.ids[at]! <= hi; at += 1) {
       const id = this.ids[at]!;
@@ -503,7 +605,7 @@ class SidRows {
     }
     if (ask.fold === undefined) {
       // A page runs on from the row asked from: nothing is missing inside it.
-      for (const id of given) this.setGap(id, false);
+      for (const id of kept) this.setGap(id, false);
       if (ask.side === "before") {
         if (low !== undefined || !page.hasBefore) this.setGap(ask.rowId, false);
         const edge = low ?? ask.rowId;
@@ -573,15 +675,9 @@ class SidRows {
   /// Past the cap on settled rows, lets go of the end farthest from the anchor and marks that side
   /// to page. An open row is never let go of (decision 243): one past the end is held apart.
   private trim(): void {
-    if (this.ids.length <= STORE_MAX_ROWS && this.bytes <= STORE_MAX_BYTES) return;
-    let rows = 0;
-    let bytes = 0;
-    for (const id of this.ids) {
-      if (isOpen(this.entries.get(id))) continue;
-      rows += 1;
-      bytes += this.sizes.get(id)!;
-    }
-    if (rows <= STORE_MAX_ROWS && bytes <= STORE_MAX_BYTES) return;
+    if (this.settledRows <= STORE_MAX_ROWS && this.settledBytes <= STORE_MAX_BYTES) return;
+    let rows = this.settledRows;
+    let bytes = this.settledBytes;
     const anchor = this.anchor;
     const at =
       anchor === "end" ? this.ids.length - 1 : Math.min(lowerBound(this.ids, anchor.rowId), this.ids.length - 1);
@@ -608,23 +704,54 @@ class SidRows {
       }
       rows -= 1;
       bytes -= size;
+      this.settledRows -= 1;
+      this.settledBytes -= size;
       this.assemblies.delete(`row:${id}`);
     }
     this.ids = this.ids.slice(lo, hi + 1);
     // Nothing is held before the first row now: what is missing there is `hasBefore`'s.
     if (this.ids.length) this.setGap(this.ids[0]!, false);
     this.rowsChanged = true;
+    this.dirtyRowId = -1;
   }
 
   private build(rows: boolean, apart: boolean, bodies: boolean): ChatRowsSnapshot {
     const was = this.snapshot as ChatRowsSnapshot | undefined;
     let list = was?.rows ?? NO_ENTRIES;
-    if (rows) list = this.ids.map((id) => this.entries.get(id)!);
+    if (rows) {
+      const len = this.ids.length;
+      if (len === 0) {
+        list = NO_ENTRIES;
+      } else if (this.dirtyRowId !== null && this.dirtyRowId >= 0 && was && was.rows.length === len) {
+        const id = this.dirtyRowId;
+        const at = this.ids[len - 1] === id ? len - 1 : lowerBound(this.ids, id);
+        if (this.ids[at] === id) {
+          const built = was.rows.slice();
+          built[at] = this.entries.get(id)!;
+          list = built;
+        } else {
+          const built: ChatRowEntry[] = [];
+          for (let i = 0; i < len; i += 1) built.push(this.entries.get(this.ids[i]!)!);
+          list = built;
+        }
+      } else {
+        const built: ChatRowEntry[] = [];
+        for (let i = 0; i < len; i += 1) built.push(this.entries.get(this.ids[i]!)!);
+        list = built;
+      }
+    }
     let apartList = was?.apart ?? NO_ENTRIES;
     if (apart) apartList = this.apart.size ? [...this.apart.values()].sort((a, b) => a.id - b.id) : NO_ENTRIES;
     let bodyMap = was?.bodies ?? NO_BODIES;
-    if (bodies)
-      bodyMap = this.bodies.size ? new Map([...this.bodies].map(([key, body]) => [key, body.value])) : NO_BODIES;
+    if (bodies) {
+      if (this.bodies.size) {
+        const nextBodies = new Map<string, unknown>();
+        for (const [key, body] of this.bodies) nextBodies.set(key, body.value);
+        bodyMap = nextBodies;
+      } else {
+        bodyMap = NO_BODIES;
+      }
+    }
     return Object.freeze({
       sid: this.sid,
       rows: list,

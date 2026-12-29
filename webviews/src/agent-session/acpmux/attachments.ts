@@ -72,21 +72,32 @@ export type AttachmentSource = { name: string; bundleId?: string; site?: string 
 const BUNDLE_ID = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.[A-Za-z0-9._-]+$/;
 const SITE = /^[a-z0-9.-]+$/;
 
+function codePointsExceed(text: string, max: number): boolean {
+  if (text.length <= max) return false;
+  let count = 0;
+  for (let i = 0; i < text.length;) {
+    const cp = text.codePointAt(i)!;
+    i += cp > 0xffff ? 2 : 1;
+    count += 1;
+    if (count > max) return true;
+  }
+  return false;
+}
+
 /// A host- or acpmux-sent source, fields validated; undefined otherwise.
 export function attachmentSource(value: unknown): AttachmentSource | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { name, bundleId, site } = value as Record<string, unknown>;
   if (typeof name !== "string") return undefined;
   const trimmed = name.trim();
-  if (!trimmed || Array.from(trimmed).length > 64) return undefined;
+  if (!trimmed || codePointsExceed(trimmed, 64)) return undefined;
   if (bundleId !== undefined && (typeof bundleId !== "string" || bundleId.length > 255 || !BUNDLE_ID.test(bundleId)))
     return undefined;
   if (site !== undefined && (typeof site !== "string" || site.length > 253 || !SITE.test(site))) return undefined;
-  return {
-    name: trimmed,
-    ...(bundleId !== undefined ? { bundleId: bundleId as string } : {}),
-    ...(site !== undefined ? { site: site as string } : {}),
-  };
+  const out: AttachmentSource = { name: trimmed };
+  if (bundleId !== undefined) out.bundleId = bundleId;
+  if (site !== undefined) out.site = site;
+  return out;
 }
 
 /// Page-made files that already know their source (a cmux capture): their chips show it.

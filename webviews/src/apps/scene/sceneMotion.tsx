@@ -120,8 +120,13 @@ export function useSceneChildren(store: SceneStore, ids: readonly string[]): Sce
       () => {
         for (const id of leavingNow.keys()) store.forgetDeparted(id);
         setSeen((previous) => {
-          const leaving = new Map([...previous.leaving].filter(([id]) => !leavingNow.has(id)));
-          return { ...previous, leaving: leaving.size ? leaving : NONE_LEAVING };
+          let leaving: Map<string, number> | undefined;
+          for (const [id, at] of previous.leaving) {
+            if (leavingNow.has(id)) continue;
+            if (!leaving) leaving = new Map();
+            leaving.set(id, at);
+          }
+          return { ...previous, leaving: leaving ?? NONE_LEAVING };
         });
       },
       leavingSetMs(store, leavingNow),
@@ -132,20 +137,59 @@ export function useSceneChildren(store: SceneStore, ids: readonly string[]): Sce
   // One array per change of the children or the leaving set, so a windowed LazyVStack (which draws again per
   // scroll step) does no pass over all its children per step.
   return useMemo(() => {
-    const out: SceneChild[] = ids.map((id) => ({ id, leaving: false }));
-    if (!leavingNow.size) return out;
-    for (const [id, at] of [...leavingNow].sort((a, b) => a[1] - b[1])) {
+    const out: SceneChild[] = [];
+    for (let i = 0; i < ids.length; i += 1) out.push({ id: ids[i]!, leaving: false });
+    if (leavingNow.size === 0) return out;
+    if (leavingNow.size === 1) {
+      const [id, at] = leavingNow.entries().next().value!;
+      out.splice(Math.min(at, out.length), 0, { id, leaving: true });
+      return out;
+    }
+    const ordered: Array<[string, number]> = [];
+    for (const entry of leavingNow) ordered.push(entry);
+    ordered.sort((a, b) => a[1] - b[1]);
+    for (let i = 0; i < ordered.length; i += 1) {
+      const [id, at] = ordered[i]!;
       out.splice(Math.min(at, out.length), 0, { id, leaving: true });
     }
     return out;
   }, [ids, leavingNow]);
 }
 
+type GraphemeSegmenter = { segment(input: string): Iterable<{ segment: string }> };
+let cachedGraphemeSegmenter: GraphemeSegmenter | null | undefined;
+
+function getGraphemeSegmenter(): GraphemeSegmenter | null {
+  if (cachedGraphemeSegmenter !== undefined) return cachedGraphemeSegmenter;
+  const Segmenter = (globalThis as { Intl?: typeof Intl }).Intl?.Segmenter;
+  cachedGraphemeSegmenter =
+    typeof Segmenter === "function" ? new Segmenter(undefined, { granularity: "grapheme" }) : null;
+  return cachedGraphemeSegmenter;
+}
+
 /** `text`'s user-perceived characters (an emoji or accented letter stays whole). */
 function graphemes(text: string): string[] {
-  const Segmenter = (globalThis as { Intl?: typeof Intl }).Intl?.Segmenter;
-  if (typeof Segmenter === "function") {
-    return Array.from(new Segmenter(undefined, { granularity: "grapheme" }).segment(text), (part) => part.segment);
+  const len = text.length;
+  if (len === 0) return [];
+  // Printable ASCII (0x20..0x7E) always breaks between every code unit per UAX #29 (excludes CR/LF).
+  let ascii = true;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 0x20 || c > 0x7e) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) {
+    const out: string[] = [];
+    for (let i = 0; i < len; i += 1) out.push(text[i]!);
+    return out;
+  }
+  const segmenter = getGraphemeSegmenter();
+  if (segmenter) {
+    const out: string[] = [];
+    for (const part of segmenter.segment(text)) out.push(part.segment);
+    return out;
   }
   return Array.from(text);
 }
