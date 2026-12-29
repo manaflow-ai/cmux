@@ -23,7 +23,7 @@ export function unseenHatQuestions(
   for (let i = 0; i < len; i += 1) {
     const question = questions[i]!;
     if (dismissed.has(hatSeenKey(question))) {
-      kept ??= questions.slice(0, i);
+      if (kept === undefined) kept = questions.slice(0, i);
     } else if (kept !== undefined) {
       kept.push(question);
     }
@@ -67,7 +67,7 @@ export function hatQuestionsShown(
   for (let i = 0; i < len; i += 1) {
     const question = questions[i]!;
     if ((hasDismissed && dismissed.has(hatSeenKey(question))) || (hasOnStack && onStack.has(hatCardKey(question)))) {
-      kept ??= questions.slice(0, i);
+      if (kept === undefined) kept = questions.slice(0, i);
     } else if (kept !== undefined) {
       kept.push(question);
     }
