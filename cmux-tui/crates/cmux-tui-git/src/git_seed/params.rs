@@ -300,7 +300,7 @@ fn check_promisors(promisors: &[String], url: &str) -> Result<(), SeedRefusal> {
         if promisor != url {
             check_local_path("a promisor other than url", promisor)?;
         }
-        if promisors[..at].contains(promisor) {
+        if promisors.get(..at).is_some_and(|seen| seen.contains(promisor)) {
             return Err(SeedRefusal::bad_request("a promisor is named twice"));
         }
     }

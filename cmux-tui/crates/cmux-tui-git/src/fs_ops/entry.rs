@@ -45,9 +45,10 @@ impl Meta {
             EntryKind::Other
         };
         let (seconds, nanos) = (i64::from(stat.st_mtime), i64::from(stat.st_mtime_nsec));
-        let millis = u64::try_from(nanos / 1_000_000).unwrap_or(0);
-        let mtime =
-            u64::try_from(seconds).ok().map(|seconds| seconds.saturating_mul(1000) + millis);
+        let millis = u64::try_from(nanos.checked_div(1_000_000).unwrap_or(0)).unwrap_or(0);
+        let mtime = u64::try_from(seconds)
+            .ok()
+            .map(|seconds| seconds.saturating_mul(1000).saturating_add(millis));
         Self { kind, size: u64::try_from(stat.st_size).unwrap_or(0), mtime, mode, uid: stat.st_uid }
     }
 
@@ -86,12 +87,18 @@ pub struct Entry {
 
 impl Entry {
     pub(crate) fn new(name: &str, meta: &Meta) -> Self {
+        Self::from_owned(name.to_owned(), meta)
+    }
+
+    #[inline]
+    pub(crate) fn from_owned(name: String, meta: &Meta) -> Self {
+        let hidden = name.starts_with('.');
         Self {
-            name: name.to_owned(),
+            name,
             kind: meta.kind,
             size: (meta.kind != EntryKind::Dir).then_some(meta.size),
             mtime: meta.mtime,
-            hidden: name.starts_with('.'),
+            hidden,
             target_kind: None,
             revision: None,
         }
@@ -155,10 +162,14 @@ pub fn check_name(name: &str) -> Result<(), FsError> {
 #[must_use]
 pub(crate) fn temporary_name(name: &str) -> String {
     let random = sys::random_hex(8);
-    let fixed = ".".len() + ".cmux-".len() + random.len() + ".tmp".len();
-    let mut keep = name.len().min(MAX_NAME_BYTES - fixed);
-    while !name.is_char_boundary(keep) {
-        keep -= 1;
+    let fixed = "."
+        .len()
+        .saturating_add(".cmux-".len())
+        .saturating_add(random.len())
+        .saturating_add(".tmp".len());
+    let mut keep = name.len().min(MAX_NAME_BYTES.saturating_sub(fixed));
+    while keep > 0 && !name.is_char_boundary(keep) {
+        keep = keep.saturating_sub(1);
     }
-    format!(".{}.cmux-{random}.tmp", &name[..keep])
+    format!(".{}.cmux-{random}.tmp", name.get(..keep).unwrap_or_default())
 }

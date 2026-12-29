@@ -119,17 +119,18 @@ final class AppSceneNativeView: NSView {
             reloadMarker.isHidden = true
             return showFailure { $0.show(disconnected: reason) }
         case .loading, .ready:
-            failure.isHidden = true
+            if !failure.isHidden { failure.isHidden = true }
         }
         if let reason = model.reloadFailure, model.status == .ready {
             reloadMarker.show(reason)
-            reloadMarker.isHidden = false
+            if reloadMarker.isHidden { reloadMarker.isHidden = false }
         } else {
-            reloadMarker.isHidden = true
+            if !reloadMarker.isHidden { reloadMarker.isHidden = true }
         }
         var live = Set<String>()
+        live.reserveCapacity(views.count)
         let next = model.scene.root.flatMap { view(for: $0, live: &live) }
-        views = views.filter { live.contains($0.key) }
+        if live.count != views.count { views = views.filter { live.contains($0.key) } }
         if next !== rootView {
             rootView?.removeFromSuperview()
             if let next { addSubview(next) }
@@ -229,21 +230,23 @@ final class AppSceneNativeView: NSView {
         NSSize(width: NSView.noIntrinsicMetric, height: preferredHeight(width: bounds.width))
     }
 
+    private func place(_ view: NSView, _ rect: CGRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         redrawIfNeeded()
         super.layout()
         if !failure.isHidden {
-            failure.frame = CGRect(x: 0, y: 0, width: bounds.width, height: ceil(failure.height(width: bounds.width)))
+            place(failure, CGRect(x: 0, y: 0, width: bounds.width, height: ceil(failure.height(width: bounds.width))))
         }
         guard let rootView else { return }
         if fillsBounds {
-            rootView.frame = bounds
+            place(rootView, bounds)
         } else {
             let width = min(rootView.naturalWidth ?? bounds.width, bounds.width)
-            rootView.frame = CGRect(x: 0, y: 0, width: width, height: rootView.height(width: width))
+            place(rootView, CGRect(x: 0, y: 0, width: width, height: rootView.height(width: width)))
         }
         if !reloadMarker.isHidden {
-            reloadMarker.frame = CGRect(x: 0, y: rootView.frame.maxY, width: bounds.width, height: reloadMarker.height)
+            place(reloadMarker, CGRect(x: 0, y: rootView.frame.maxY, width: bounds.width, height: reloadMarker.height))
         }
     }
 

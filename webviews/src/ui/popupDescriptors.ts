@@ -14,9 +14,27 @@ function optionIds(
   reserved: readonly string[] = [],
 ): Map<string, string> {
   const result = new Map<string, string>();
+  if (values.length === 0) return result;
   const used = new Set(reserved);
   // Sorting makes collision suffixes independent of the caller's display order.
-  for (const value of [...new Set(values)].sort()) {
+  let ordered: readonly string[];
+  if (values.length === 1) {
+    ordered = values;
+  } else {
+    const unique = new Set<string>();
+    const list: string[] = [];
+    for (let i = 0; i < values.length; i += 1) {
+      const value = values[i]!;
+      if (!unique.has(value)) {
+        unique.add(value);
+        list.push(value);
+      }
+    }
+    list.sort();
+    ordered = list;
+  }
+  for (let i = 0; i < ordered.length; i += 1) {
+    const value = ordered[i]!;
     let first = 0x811c9dc5;
     let second = 0x9e3779b9;
     for (let index = 0; index < value.length; index++) {
@@ -37,12 +55,18 @@ function optionIds(
 export function popupSearchId(model: PopupDescription): string {
   const reserved: string[] = [];
   const visit = (rows: readonly PopupRow[]) => {
-    for (const row of rows) {
-      reserved.push(row.id, ...(row.actions?.map((action) => action.id) ?? []));
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      reserved.push(row.id);
+      if (row.actions) {
+        for (let a = 0; a < row.actions.length; a += 1) reserved.push(row.actions[a]!.id);
+      }
       if (row.children) visit(row.children);
     }
   };
-  visit([...(model.rail ?? []), ...model.rows, ...(model.footer ?? [])]);
+  if (model.rail) visit(model.rail);
+  visit(model.rows);
+  if (model.footer) visit(model.footer);
   return optionIds(["query"], "search", reserved).get("query")!;
 }
 
@@ -63,17 +87,22 @@ function findPopupAction(
   includeAuxiliary = true,
 ): ResolvedAction | undefined {
   function find(rows: readonly PopupRow[]): ResolvedAction | undefined {
-    for (const row of rows) {
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
       if (row.disabled) continue;
       if (row.kind === "action" && matches(row)) return row;
-      const action = includeAuxiliary && row.actions?.find((candidate) => !candidate.disabled && matches(candidate));
-      if (action) return action;
+      if (includeAuxiliary && row.actions) {
+        for (let a = 0; a < row.actions.length; a += 1) {
+          const candidate = row.actions[a]!;
+          if (!candidate.disabled && matches(candidate)) return candidate;
+        }
+      }
       const child = row.children && find(row.children);
       if (child) return child;
     }
     return undefined;
   }
-  return find([...(model.rail ?? []), ...model.rows, ...(model.footer ?? [])]);
+  return (model.rail && find(model.rail)) || find(model.rows) || (model.footer && find(model.footer));
 }
 
 export interface PopupActionInput {
@@ -151,27 +180,30 @@ export interface ComboboxDescriptorInput {
 }
 export function comboboxDescription(input: ComboboxDescriptorInput): PopupDescription {
   const ids = optionIds(input.suggestions, "suggestion");
-  const pinned = new Set(input.pinnedSuggestions ?? []);
-  const ordered = [
-    ...input.suggestions.filter((value) => !pinned.has(value)),
-    ...input.suggestions.filter((value) => pinned.has(value)),
-  ];
+  const pinned = input.pinnedSuggestions?.length ? new Set(input.pinnedSuggestions) : null;
+  const unpinnedRows: PopupRow[] = [];
+  const pinnedRows: PopupRow[] = [];
+  for (let i = 0; i < input.suggestions.length; i += 1) {
+    const value = input.suggestions[i]!;
+    const row = choiceRow({
+      // Keep search identity stable across filtering, in a separate ID namespace.
+      id: ids.get(value)!,
+      value,
+      label: value,
+      checked: input.current?.(value) ?? false,
+      disabled: input.disabled?.(value) ?? false,
+    });
+    if (pinned?.has(value)) pinnedRows.push(row);
+    else unpinnedRows.push(row);
+  }
+  for (let i = 0; i < pinnedRows.length; i += 1) unpinnedRows.push(pinnedRows[i]!);
   return {
     side: "bottom",
     align: "start",
     width: input.width ?? 280,
     ...(input.label ? { title: input.label } : {}),
     search: { id: "query", value: input.query ?? "", placeholder: input.placeholder ?? input.label ?? "Search" },
-    rows: ordered.map((value) =>
-      choiceRow({
-        // Keep search identity stable across filtering, in a separate ID namespace.
-        id: ids.get(value)!,
-        value,
-        label: value,
-        checked: input.current?.(value) ?? false,
-        disabled: input.disabled?.(value) ?? false,
-      }),
-    ),
+    rows: unpinnedRows,
   };
 }
 export interface ContextDescriptorInput {
