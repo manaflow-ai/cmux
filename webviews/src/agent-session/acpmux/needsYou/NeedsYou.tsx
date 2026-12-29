@@ -412,7 +412,7 @@ const NeedsYouRow = memo(function NeedsYouRow({
   const itemId = item.id;
   const onSent = useCallback(() => onSentId(itemId), [onSentId, itemId]);
   const onRefused = useCallback(() => onRefusedId(itemId), [onRefusedId, itemId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (focused) row.current?.scrollIntoView({ block: "nearest" });
   }, [focused]);
   const sendingRef = useRef(false);
