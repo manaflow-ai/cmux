@@ -19,9 +19,11 @@ import tempfile
 import concurrent.futures
 import math
 import multiprocessing
+import multiprocessing.util
 import threading
 import time
 import unittest
+from unittest import mock
 import zipfile
 
 
@@ -164,67 +166,124 @@ def repo_references(start="scripts/ci/cmux-next-ios-sim.sh", source=None):
     return sorted(found)
 
 
+_GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+_GIT_ENV_ON = False
+_IOS_TPL = None
+_IOS_TPL_PID = None
+
+
+def _ensure_ios_tpl():
+    global _IOS_TPL, _IOS_TPL_PID
+    if _IOS_TPL is not None and _IOS_TPL[0].exists():
+        return _IOS_TPL
+    tpl = Path(tempfile.mkdtemp(prefix="ios-release-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda d=tpl, owner=owner_pid: shutil.rmtree(d, True) if os.getpid() == owner else None,
+        exitpriority=0,
+    )
+    script = tpl / "scripts/ci/cmux-next-ios-sim.sh"
+    script.parent.mkdir(parents=True)
+    shutil.copyfile(SCRIPT, script)
+    guard = tpl / "scripts/cmux-next/lib/fleet-only.sh"
+    guard.parent.mkdir(parents=True)
+    guard.write_text("cmux_next_require_fleet() { :; }\n", encoding="utf-8")
+    ffi = tpl / "cmux-next-ios/rust/scripts/build-xcframework.sh"
+    ffi.parent.mkdir(parents=True)
+    ffi.write_text('printf \'["ffi"]\\n\' >> "$FIXTURE_ROOT/calls.jsonl"\nprintf "fixture FFI built\\n"\nexit "${FIXTURE_FFI_FAILURE:-0}"\n', encoding="utf-8")
+    cache = tpl / "scripts/ci/ios_ffi_cache.py"
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(CACHE_TOOL, encoding="utf-8")
+    (script.parent / "lib").mkdir()
+    for lib in ("ios-sim-reduce-motion.sh", "ios-sim-appearance.sh", "ios-sim-keyboard.sh"):
+        shutil.copyfile(SCRIPT.parent / "lib" / lib, script.parent / "lib" / lib)
+    # The pinned XcodeGen fetch (fetch-xcodegen.sh, #58050) as a double: the fixture's xcodegen, no download.
+    (script.parent / "fetch-xcodegen.sh").write_text(
+        'mkdir -p "$3/xcodegen/bin"\n'
+        "printf '#!/usr/bin/env bash\\nfixture_tool xcodegen \"$@\"\\n' >\"$3/xcodegen/bin/xcodegen\"\n"
+        'chmod +x "$3/xcodegen/bin/xcodegen"\n'
+        'echo "$3/xcodegen/bin/xcodegen"\n',
+        encoding="utf-8",
+    )
+    (script.parent / "ios_sim_runtime.py").write_text(
+        "import json, sys\njson.load(sys.stdin)\nprint('fixture-runtime fixture-device')\n",
+        encoding="utf-8",
+    )
+    for rel in repo_references(source=SCRIPT):
+        if not (tpl / rel).exists():
+            (tpl / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, tpl / rel)
+    (tpl / "developer").mkdir()
+    (tpl / "tool.py").write_text(TOOL, encoding="utf-8")
+    sha = re.search(r"^xcodegen_sha256=(\w+)$", SCRIPT.read_text(encoding="utf-8"), re.MULTILINE).group(1)
+    _IOS_TPL = (tpl, sha)
+    _IOS_TPL_PID = owner_pid
+    return _IOS_TPL
+
+
+def setUpModule():
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+    _ensure_ios_tpl()
+
+
+def tearDownModule():
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV_PATCH.stop()
+
+
 class ReleaseBuildTests(unittest.TestCase):
     def setUp(self):
+        tpl, xcodegen_sha = _ensure_ios_tpl()
         self.temp = tempfile.TemporaryDirectory(prefix="ios-release-route-test-")
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name) / "ws"
+        shutil.copytree(tpl, self.root)
         self.script = self.root / "scripts/ci/cmux-next-ios-sim.sh"
-        self.script.parent.mkdir(parents=True)
-        shutil.copyfile(SCRIPT, self.script)
-        guard = self.root / "scripts/cmux-next/lib/fleet-only.sh"
-        guard.parent.mkdir(parents=True)
-        guard.write_text("cmux_next_require_fleet() { :; }\n")
-        ffi = self.root / "cmux-next-ios/rust/scripts/build-xcframework.sh"
-        ffi.parent.mkdir(parents=True)
-        ffi.write_text("fixture_tool ffi\n")
-        cache = self.root / "scripts/ci/ios_ffi_cache.py"
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(CACHE_TOOL)
-        (self.script.parent / "lib").mkdir()
-        for lib in ("ios-sim-reduce-motion.sh", "ios-sim-appearance.sh", "ios-sim-keyboard.sh"):
-            shutil.copyfile(SCRIPT.parent / "lib" / lib, self.script.parent / "lib" / lib)
-        # The pinned XcodeGen fetch (fetch-xcodegen.sh, #58050) as a double: the fixture's xcodegen, no download.
-        (self.script.parent / "fetch-xcodegen.sh").write_text(
-            'mkdir -p "$3/xcodegen/bin"\n'
-            "printf '#!/usr/bin/env bash\\nfixture_tool xcodegen \"$@\"\\n' >\"$3/xcodegen/bin/xcodegen\"\n"
-            'chmod +x "$3/xcodegen/bin/xcodegen"\n'
-            'echo "$3/xcodegen/bin/xcodegen"\n'
-        )
-        (self.script.parent / "ios_sim_runtime.py").write_text(
-            "import json, sys\njson.load(sys.stdin)\nprint('fixture-runtime fixture-device')\n"
-        )
-        # Every other file the entrypoint loads, as it is in the repo (the doubles above stay doubles).
-        for rel in repo_references(source=SCRIPT):
-            if not (self.root / rel).exists():
-                (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / rel, self.root / rel)
         self.developer = self.root / "developer"
-        self.developer.mkdir()
         self.tool = self.root / "tool.py"
-        self.tool.write_text(TOOL)
         self.bash_env = self.root / "bash-env.sh"
-        self.bash_env.write_text(
-            "fixture_tool() { "
-            + shlex.quote(sys.executable)
-            + " "
-            + shlex.quote(str(self.tool))
-            + ' "$@"; }\n'
-            + "".join(
-                f'{name}() {{ fixture_tool {name} "$@"; }}\n'
-                for name in (
-                    "curl", "shasum", "unzip", "git", "hostname", "sysctl",
-                    "sw_vers", "xcodegen", "xcodebuild", "ditto", "zip", "xcrun",
-                )
+        def _make_bash_env(tool_path):
+            py_cmd = shlex.quote(sys.executable) + " -IS " + shlex.quote(str(tool_path))
+            fast = (
+                f'fixture_tool() {{ {py_cmd} "$@"; }}\n'
+                + r'''hostname() { if [ "$#" -eq 0 ]; then printf '["hostname"]
+' >> "$FIXTURE_ROOT/calls.jsonl"; printf 'fixture
+'; else fixture_tool hostname "$@"; fi; }
+sysctl() { if [ "$#" -eq 2 ] && [ "$1" = "-n" ] && [ "$2" = "hw.ncpu" ]; then printf '["sysctl", "-n", "hw.ncpu"]
+' >> "$FIXTURE_ROOT/calls.jsonl"; printf '8
+'; else fixture_tool sysctl "$@"; fi; }
+sw_vers() { if [ "$#" -eq 1 ] && [ "$1" = "-productVersion" ]; then printf '["sw_vers", "-productVersion"]
+' >> "$FIXTURE_ROOT/calls.jsonl"; printf '26.0
+'; else fixture_tool sw_vers "$@"; fi; }
+git() { if [ "$#" -eq 2 ] && [ "$1" = "rev-parse" ] && [ "$2" = "HEAD" ]; then printf '["git", "rev-parse", "HEAD"]
+' >> "$FIXTURE_ROOT/calls.jsonl"; printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+'; elif [ "$#" -eq 3 ] && [ "$1" = "rev-parse" ] && [ "$2" = "--short=8" ] && [ "$3" = "HEAD" ]; then printf '["git", "rev-parse", "--short=8", "HEAD"]
+' >> "$FIXTURE_ROOT/calls.jsonl"; printf 'aaaaaaaa
+'; else fixture_tool git "$@"; fi; }
+xcodegen() { if [ "$#" -eq 2 ] && [ "$1" = "generate" ] && [ "$2" = "-q" ]; then printf '["xcodegen", "generate", "-q"]
+' >> "$FIXTURE_ROOT/calls.jsonl"; printf 'fixture project generated
+'; return "${FIXTURE_XCODEGEN_FAILURE:-0}"; else fixture_tool xcodegen "$@"; fi; }
+'''
             )
-        )
+            return fast + "".join(
+                f'{name}() {{ fixture_tool {name} "$@"; }}\n'
+                for name in ("curl", "shasum", "unzip", "xcodebuild", "ditto", "zip", "xcrun")
+            )
+        self._make_bash_env = _make_bash_env
+        self.bash_env.write_text(_make_bash_env(self.tool), encoding="utf-8")
         self.env = {
             **os.environ,
             "BASH_ENV": str(self.bash_env),
             "FIXTURE_ROOT": str(self.root),
-            "FIXTURE_XCODEGEN_SHA": re.search(
-                r"^xcodegen_sha256=(\w+)$", SCRIPT.read_text(), re.MULTILINE
-            ).group(1),
+            "FIXTURE_XCODEGEN_SHA": xcodegen_sha,
             "DEVELOPER_DIR": str(self.developer),
             "TMPDIR": str(self.root),
             "CMUX_CI_CACHE_DIR": str(self.root / "cache"),
@@ -377,21 +436,51 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assert_evidence(result, 1, ["ffi.log", "xcodegen.log"])
         self.assertFalse(any(c[-1] == "build" for c in self.calls()))
 
+    def _run_isolated_case(self, idx, args, extra_env, setup_fn=None):
+        tpl, _ = _ensure_ios_tpl()
+        sub_root = Path(self.temp.name) / f"sub-{idx}"
+        shutil.copytree(tpl, sub_root)
+        sub_script = sub_root / "scripts/ci/cmux-next-ios-sim.sh"
+        sub_tool = sub_root / "tool.py"
+        sub_bash_env = sub_root / "bash-env.sh"
+        sub_bash_env.write_text(self._make_bash_env(sub_tool), encoding="utf-8")
+        if setup_fn is not None:
+            setup_fn(sub_root, sub_script)
+        env = {
+            **self.env,
+            "BASH_ENV": str(sub_bash_env),
+            "FIXTURE_ROOT": str(sub_root),
+            "DEVELOPER_DIR": str(sub_root / "developer"),
+            "TMPDIR": str(sub_root),
+            "CMUX_CI_CACHE_DIR": str(sub_root / "cache"),
+            **extra_env,
+        }
+        result = subprocess.run(
+            ["bash", str(sub_script), *args], cwd=sub_root,
+            env=env, capture_output=True, text=True, timeout=30,
+        )
+        calls_path = sub_root / "calls.jsonl"
+        calls = [json.loads(line) for line in calls_path.read_text(encoding="utf-8").splitlines()] if calls_path.exists() else []
+        return sub_root, result, calls
+
     def test_existing_modes_still_build_demo(self):
-        for args in [(), ("build",), ("test",), ("bench",), ("all",),
-                     ("pair-e2e",), ("shots", "settings=-cmux-mobile-tab,settings")]:
+        cases = [(), ("build",), ("test",), ("bench",), ("all",),
+                 ("pair-e2e",), ("shots", "settings=-cmux-mobile-tab,settings")]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(cases)) as ex:
+            rows = list(ex.map(lambda item: self._run_isolated_case(item[0], item[1], {"FIXTURE_BUILD_FAILURE": "65"}),
+                               enumerate(cases)))
+        for args, (_sub_root, result, calls) in zip(cases, rows):
             with self.subTest(args=args):
-                trace = self.root / "calls.jsonl"
-                if trace.exists():
-                    trace.unlink()
                 # Stop deliberately at the build, before the legacy launch path.
-                result = self.run_script(*args, FIXTURE_BUILD_FAILURE="65")
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                command = self.build_call()
+                builds = [c for c in calls if c[0] == "xcodebuild" and c[1:] != ["-version"]
+                          and "-resolvePackageDependencies" not in c]
+                self.assertEqual(len(builds), 1, calls)
+                command = builds[0]
                 self.assertEqual(command[command.index("-configuration") + 1], "Demo")
                 self.assertIn("SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO", command)
                 self.assertNotIn("CODE_SIGNING_ALLOWED=NO", command)
-                self.assertIn(["xcrun", "simctl", "list", "-j", "runtimes", "devicetypes"], self.calls())
+                self.assertIn(["xcrun", "simctl", "list", "-j", "runtimes", "devicetypes"], calls)
 
     def fake_runtime_helper(self):
         """The runtime helper records its arguments and refuses device=nope as the real one would."""
@@ -414,18 +503,31 @@ class ReleaseBuildTests(unittest.TestCase):
         return self.root / "helper-argv.json"
 
     def test_device_and_reducemotion_are_taken_out_for_every_simulator_mode(self):
-        argv = self.fake_runtime_helper()
-        for args in [("build", "device=iPhone,16e"), ("test", "only=A/B", "reducemotion=1", "device=iPhone 16e"),
-                     ("shots", "device=iPhone-SE-(3rd-generation)", "settings=-cmux-mobile-tab,settings"),
-                     ("listperf", "reps=1", "device=iPhone,17,Pro,Max"), ("energy", "device=iPhone,16e", "seconds=10")]:
+        self.fake_runtime_helper()
+        helper_src = (self.script.parent / "ios_sim_runtime.py").read_text(encoding="utf-8")
+
+        def _prep(sub_root, sub_script):
+            (sub_script.parent / "ios_sim_runtime.py").write_text(helper_src, encoding="utf-8")
+            for rel in ("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListStressRig.swift",
+                        "cmux-next-ios/verify/feedperf/summarize.py"):
+                (sub_root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (sub_root / rel).write_text("# fixture\n", encoding="utf-8")
+
+        cases = [("build", "device=iPhone,16e"), ("test", "only=A/B", "reducemotion=1", "device=iPhone 16e"),
+                 ("shots", "device=iPhone-SE-(3rd-generation)", "settings=-cmux-mobile-tab,settings"),
+                 ("listperf", "reps=1", "device=iPhone,17,Pro,Max"), ("energy", "device=iPhone,16e", "seconds=10")]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(cases)) as ex:
+            rows = list(ex.map(lambda item: self._run_isolated_case(100 + item[0], item[1], {"FIXTURE_HELPER_STOP": "1"}, _prep),
+                               enumerate(cases)))
+        for args, (sub_root, result, _calls) in zip(cases, rows):
             with self.subTest(args=args):
                 # Each mode's own parsing accepted what was left (it refuses with exit 2 before the
                 # helper runs), so the step reached the simulator choice with the device named.
-                result = self.run_script(*args, FIXTURE_HELPER_STOP="1")
                 self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
                 self.assertIn("fixture: stop at the simulator choice", result.stderr)
                 device = next(a for a in args if a.startswith("device="))[len("device="):]
-                self.assertEqual(json.loads(argv.read_text()), ["--with-name", "--device", device])
+                self.assertEqual(json.loads((sub_root / "helper-argv.json").read_text(encoding="utf-8")),
+                                 ["--with-name", "--device", device])
 
     def test_the_log_names_the_chosen_device(self):
         self.fake_runtime_helper()
@@ -663,6 +765,7 @@ def _maybe_run_parallel() -> None:
     workers = min(_available_cpus(), 8, len(work))
     if workers <= 1 or len(work) < 4:
         return
+    setUpModule()
     started = time.monotonic()
     total_run = 0
     all_failures: list[tuple[str, str]] = []
