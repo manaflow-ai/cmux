@@ -98,7 +98,11 @@ pub fn parse<'a>(lines: impl IntoIterator<Item = &'a str>) -> Patterns {
             Ok(Some(pattern)) => parsed.patterns.push(pattern),
             Ok(None) => {}
             Err(reason) => {
-                parsed.problems.push(format!("line {}: {}: {reason}", index + 1, line.trim()));
+                parsed.problems.push(format!(
+                    "line {}: {}: {reason}",
+                    index.saturating_add(1),
+                    line.trim()
+                ));
             }
         }
     }
@@ -238,14 +242,18 @@ pub fn copy(
             ),
         );
     }
+    let has_negations = patterns.patterns.iter().any(|p| p.negated);
     let mut copier = Copier {
         source,
         destination,
         source_root,
         report,
         patterns: &patterns.patterns,
+        has_negations,
         cancelled,
         folders_left: MAX_VISITED_DIRECTORIES,
+        copy_buf: Vec::new(),
+        cached_parent: None,
     };
     for path in paths {
         copier.entry(&path);
@@ -408,7 +416,7 @@ fn children(root: &Path, relative: &Path, budget: &mut Budget) -> Vec<(String, b
         budget.ran_out = true;
         return Vec::new();
     }
-    budget.left -= 1;
+    budget.left = budget.left.saturating_sub(1);
     let Ok(entries) = fs::read_dir(root.join(relative)) else { return Vec::new() };
     let mut listed: Vec<(String, bool)> = entries
         .flatten()
@@ -500,21 +508,22 @@ fn glob(pattern: &[u8], name: &[u8]) -> bool {
         match pattern.get(p) {
             Some(b'*') => {
                 star = Some((p, n));
-                p += 1;
+                p = p.saturating_add(1);
             }
             Some(b'?') => {
-                p += 1;
-                n += 1;
+                p = p.saturating_add(1);
+                n = n.saturating_add(1);
             }
             Some(byte) if Some(byte) == name.get(n) => {
-                p += 1;
-                n += 1;
+                p = p.saturating_add(1);
+                n = n.saturating_add(1);
             }
             _ => match star {
                 Some((star_p, star_n)) => {
-                    p = star_p + 1;
-                    n = star_n + 1;
-                    star = Some((star_p, star_n + 1));
+                    let next_n = star_n.saturating_add(1);
+                    p = star_p.saturating_add(1);
+                    n = next_n;
+                    star = Some((star_p, next_n));
                 }
                 None => return false,
             },
@@ -532,9 +541,14 @@ struct Copier<'a> {
     report: Report,
     /// A `!` pattern takes a path back inside a selected folder too.
     patterns: &'a [Pattern],
+    has_negations: bool,
     cancelled: &'a dyn Fn() -> bool,
     /// The folders a selected folder's copy may still walk into.
     folders_left: usize,
+    /// Reusable file copy buffer (avoids allocating 1 MiB per file).
+    copy_buf: Vec<u8>,
+    /// Cached open `(parent, source_parent, dest_parent)` for consecutive siblings.
+    cached_parent: Option<(PathBuf, at::Folder, Option<at::Folder>)>,
 }
 
 impl Copier<'_> {
@@ -564,45 +578,31 @@ impl Copier<'_> {
         }
         let Some(name) = relative.file_name() else { return };
         let parent = relative.parent().unwrap_or(Path::new(""));
-        // A source folder swapped for a link since the walk fails here.
-        let Ok(source_parent) = self.source.folder(parent, None) else { return };
+        let cache_hit = self.cached_parent.as_ref().is_some_and(|(p, _, _)| p == parent);
+        if !cache_hit {
+            let Ok(source_parent) = self.source.folder(parent, None) else { return };
+            self.cached_parent = Some((parent.to_path_buf(), source_parent, None));
+        }
+        let Some((_, source_parent, _)) = &self.cached_parent else { return };
         let Ok(kind) = source_parent.kind(name) else { return };
-        if deciding(self.patterns, relative, kind == at::Kind::Folder)
-            .is_some_and(|last| last.negated)
+        if self.has_negations
+            && deciding(self.patterns, relative, kind == at::Kind::Folder)
+                .is_some_and(|last| last.negated)
         {
             return;
         }
+        if kind == at::Kind::Folder {
+            self.copy_folder(relative);
+            return;
+        }
+        if kind == at::Kind::Other {
+            let entry = format!("{}: not a regular file", relative.display());
+            Report::note(&mut self.report.problems, entry);
+            return;
+        }
         let made = match kind {
-            at::Kind::Folder => {
-                let Some(left) = self.folders_left.checked_sub(1) else {
-                    let note = format!(
-                        "stopped copying after {MAX_VISITED_DIRECTORIES} folders: some files are not copied"
-                    );
-                    if !self.report.problems.contains(&note) {
-                        Report::note(&mut self.report.problems, note);
-                    }
-                    return;
-                };
-                self.folders_left = left;
-                if let Err(error) = self.destination.folder(relative, Some(&self.source)) {
-                    self.problem(relative, &error);
-                    return;
-                }
-                let Ok(entries) = fs::read_dir(self.source_root.join(relative)) else { return };
-                let mut names: Vec<_> = entries.flatten().map(|entry| entry.file_name()).collect();
-                names.sort();
-                for name in names.into_iter().filter(|name| name != ".git") {
-                    self.entry(&relative.join(name));
-                }
-                return;
-            }
-            at::Kind::Other => {
-                let entry = format!("{}: not a regular file", relative.display());
-                Report::note(&mut self.report.problems, entry);
-                return;
-            }
             at::Kind::Link => {
-                // The target is read once, and that value is both checked and copied.
+                let Some((_, source_parent, _)) = &self.cached_parent else { return };
                 let target = match source_parent.read_link(name) {
                     Ok(target) => target,
                     Err(error) => {
@@ -614,21 +614,78 @@ impl Copier<'_> {
                     Report::note(&mut self.report.outside, relative.display().to_string());
                     return;
                 }
-                self.destination
-                    .folder(parent, Some(&self.source))
-                    .and_then(|folder| folder.link(name, &target))
+                self.ensure_dest_cached(parent).and_then(|dst| dst.link(name, &target))
             }
             at::Kind::File => {
-                self.destination.folder(parent, Some(&self.source)).and_then(|destination| {
-                    destination.copy_from(&source_parent, name, self.cancelled)
-                })
+                let mut cached = self.cached_parent.take();
+                let res = if let Some((_, ref src_dir, ref mut dst_slot)) = cached {
+                    let dst_res = match dst_slot {
+                        Some(dst) => Ok(dst),
+                        None => match self.destination.folder(parent, Some(&self.source)) {
+                            Ok(dst) => Ok(dst_slot.insert(dst)),
+                            Err(e) => Err(e),
+                        },
+                    };
+                    dst_res.and_then(|dst| {
+                        dst.copy_from(src_dir, name, self.cancelled, &mut self.copy_buf)
+                    })
+                } else {
+                    Err(std::io::Error::other("missing cached parent"))
+                };
+                self.cached_parent = cached;
+                res
+            }
+            at::Kind::Folder | at::Kind::Other => return,
+        };
+        self.record_outcome(relative, made);
+    }
+
+    fn ensure_dest_cached(&mut self, parent: &Path) -> std::io::Result<&at::Folder> {
+        if let Some((_, _, dst_slot)) = &mut self.cached_parent {
+            if dst_slot.is_none() {
+                *dst_slot = Some(self.destination.folder(parent, Some(&self.source))?);
+            }
+            if let Some(dst) = dst_slot.as_ref() {
+                return Ok(dst);
+            }
+        }
+        Err(std::io::Error::other("missing cached parent"))
+    }
+
+    fn copy_folder(&mut self, relative: &Path) {
+        let Some(left) = self.folders_left.checked_sub(1) else {
+            let note = format!(
+                "stopped copying after {MAX_VISITED_DIRECTORIES} folders: some files are not copied"
+            );
+            if !self.report.problems.contains(&note) {
+                Report::note(&mut self.report.problems, note);
+            }
+            return;
+        };
+        self.folders_left = left;
+        let Ok(src_dir) = self.source.folder(relative, None) else { return };
+        let dst_dir = match self.destination.folder(relative, Some(&self.source)) {
+            Ok(dir) => dir,
+            Err(error) => {
+                self.problem(relative, &error);
+                return;
             }
         };
+        self.cached_parent = Some((relative.to_path_buf(), src_dir, Some(dst_dir)));
+        let Ok(entries) = fs::read_dir(self.source_root.join(relative)) else { return };
+        let mut names: Vec<_> = entries.flatten().map(|entry| entry.file_name()).collect();
+        names.sort();
+        for name in names.into_iter().filter(|name| name != ".git") {
+            self.entry(&relative.join(name));
+        }
+    }
+
+    fn record_outcome(&mut self, relative: &Path, made: std::io::Result<()>) {
         match made {
-            Ok(()) => self.report.copied += 1,
+            Ok(()) => self.report.copied = self.report.copied.saturating_add(1),
             // The worktree's own file (one saved since the walk began too).
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                self.report.kept += 1;
+                self.report.kept = self.report.kept.saturating_add(1);
             }
             Err(error) => self.problem(relative, &error),
         }
@@ -644,316 +701,8 @@ impl Copier<'_> {
     }
 }
 
-/// Files and folders reached one name at a time from a folder handle,
-/// never through a link: a folder swapped for a link fails the step
-/// instead of carrying a read or a write out of its tree.
-#[cfg(unix)]
-mod at {
-    use std::ffi::{CString, OsStr};
-    use std::fs::File;
-    use std::io;
-    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
-    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-    use std::os::unix::fs::PermissionsExt as _;
-    use std::path::{Component, Path};
-
-    const FOLDER_FLAGS: libc::c_int =
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Kind {
-        Folder,
-        File,
-        Link,
-        Other,
-    }
-
-    /// An open folder.
-    pub struct Folder(OwnedFd);
-
-    fn c_name(name: &OsStr) -> io::Result<CString> {
-        CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
-    }
-
-    fn opened(fd: libc::c_int) -> io::Result<OwnedFd> {
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: a descriptor the system just returned, owned by no one else.
-        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-    }
-
-    /// A folder's permission bits.
-    fn mode_of(folder: &OwnedFd) -> io::Result<u32> {
-        Ok(File::from(folder.try_clone()?).metadata()?.permissions().mode() & 0o7777)
-    }
-
-    fn checked(result: libc::c_int) -> io::Result<()> {
-        if result < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-    }
-
-    /// The folder at `path` (canonical), held for the whole copy. Each part
-    /// is opened through its parent and refuses a link, so a folder swapped
-    /// for a link after the path was resolved fails here.
-    pub fn root(path: &Path) -> io::Result<Folder> {
-        let relative =
-            path.strip_prefix("/").map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-        let slash = c_name(OsStr::new("/"))?;
-        // SAFETY: a NUL-terminated path; the result is checked.
-        let top = opened(unsafe { libc::open(slash.as_ptr(), FOLDER_FLAGS) }).map(Folder)?;
-        top.folder(relative, None)
-    }
-
-    impl Folder {
-        /// The folder `relative` names under this one. With `like`, the
-        /// missing ones are made, each private at first and then given the
-        /// mode of the folder at the same place under `like`, so a copy never
-        /// opens up a folder the repository keeps private.
-        pub fn folder(&self, relative: &Path, like: Option<&Folder>) -> io::Result<Folder> {
-            let dot = c_name(OsStr::new("."))?;
-            let reopen = |folder: &OwnedFd| {
-                // SAFETY: a live descriptor and a NUL-terminated name.
-                opened(unsafe { libc::openat(folder.as_raw_fd(), dot.as_ptr(), FOLDER_FLAGS) })
-            };
-            let mut folder = reopen(&self.0)?;
-            let mut source = like.map(|like| reopen(&like.0)).transpose()?;
-            for component in relative.components() {
-                let Component::Normal(part) = component else {
-                    return Err(io::ErrorKind::InvalidInput.into());
-                };
-                let part = c_name(part)?;
-                let mut made = false;
-                if let Some(parent) = &source {
-                    // SAFETY: as above; O_NOFOLLOW refuses a link in the folder's place.
-                    let next = opened(unsafe {
-                        libc::openat(parent.as_raw_fd(), part.as_ptr(), FOLDER_FLAGS)
-                    })?;
-                    // SAFETY: as above.
-                    match checked(unsafe {
-                        libc::mkdirat(folder.as_raw_fd(), part.as_ptr(), 0o700)
-                    }) {
-                        Ok(()) => made = true,
-                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                        Err(error) => return Err(error),
-                    }
-                    source = Some(next);
-                }
-                // SAFETY: as above; O_NOFOLLOW refuses a link in the folder's place.
-                folder = opened(unsafe {
-                    libc::openat(folder.as_raw_fd(), part.as_ptr(), FOLDER_FLAGS)
-                })?;
-                if let Some(source) = &source {
-                    let there = mode_of(source)?;
-                    // A folder made here takes the repository's mode, and the owner keeps
-                    // writing into it, so a read-only folder still gets its files; one the
-                    // worktree already has only loses what the repository denies others.
-                    let mode =
-                        if made { there | 0o700 } else { mode_of(&folder)? & (there | 0o7700) };
-                    // SAFETY: a live descriptor.
-                    checked(unsafe { libc::fchmod(folder.as_raw_fd(), mode as libc::mode_t) })?;
-                }
-            }
-            Ok(Folder(folder))
-        }
-
-        /// Takes all access from others, so a file the repository keeps
-        /// private by any folder above it (the repository's or its
-        /// parents') stays private in the worktree.
-        pub fn make_private(&self) -> io::Result<()> {
-            let here = mode_of(&self.0)?;
-            let narrowed = here & 0o7700;
-            if narrowed == here {
-                return Ok(());
-            }
-            // SAFETY: a live descriptor; the mode only narrows.
-            checked(unsafe { libc::fchmod(self.0.as_raw_fd(), narrowed as libc::mode_t) })
-        }
-
-        /// What `name` is here, without following a link.
-        pub fn kind(&self, name: &OsStr) -> io::Result<Kind> {
-            let name = c_name(name)?;
-            // SAFETY: plain data the call fills.
-            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-            // SAFETY: a live descriptor, a NUL-terminated name and a live buffer.
-            checked(unsafe {
-                libc::fstatat(
-                    self.0.as_raw_fd(),
-                    name.as_ptr(),
-                    &raw mut stat,
-                    libc::AT_SYMLINK_NOFOLLOW,
-                )
-            })?;
-            Ok(match stat.st_mode & libc::S_IFMT {
-                libc::S_IFDIR => Kind::Folder,
-                libc::S_IFREG => Kind::File,
-                libc::S_IFLNK => Kind::Link,
-                _ => Kind::Other,
-            })
-        }
-
-        /// Where the link `name` points.
-        pub fn read_link(&self, name: &OsStr) -> io::Result<std::path::PathBuf> {
-            let name = c_name(name)?;
-            let mut buffer = vec![0_u8; libc::PATH_MAX as usize];
-            // SAFETY: a live descriptor, a NUL-terminated name and a buffer of that length.
-            let length = unsafe {
-                libc::readlinkat(
-                    self.0.as_raw_fd(),
-                    name.as_ptr(),
-                    buffer.as_mut_ptr().cast(),
-                    buffer.len(),
-                )
-            };
-            let length = usize::try_from(length).map_err(|_| io::Error::last_os_error())?;
-            buffer.truncate(length);
-            Ok(std::path::PathBuf::from(std::ffi::OsString::from_vec(buffer)))
-        }
-
-        /// A new link `name` to `target`; one already there is kept.
-        pub fn link(&self, name: &OsStr, target: &Path) -> io::Result<()> {
-            let (name, target) = (c_name(name)?, c_name(target.as_os_str())?);
-            // SAFETY: a live descriptor and NUL-terminated strings.
-            checked(unsafe { libc::symlinkat(target.as_ptr(), self.0.as_raw_fd(), name.as_ptr()) })
-        }
-
-        /// A new file `name` here with the bytes and mode of `name` in
-        /// `source`. It is written under a name of its own and then linked
-        /// into place, which fails when a file is there: one already there,
-        /// or saved meanwhile, is kept, and a failed copy removes only its
-        /// own file.
-        /// Copies `name` from `source`, a chunk at a time, so a removal
-        /// stops even a large file's copy at once.
-        pub fn copy_from(
-            &self,
-            source: &Folder,
-            name: &OsStr,
-            cancelled: &dyn Fn() -> bool,
-        ) -> io::Result<()> {
-            use std::io::{Read as _, Write as _};
-            let c = c_name(name)?;
-            // Non-blocking, so a FIFO put in the file's place cannot hang the copy.
-            let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
-            // SAFETY: a live descriptor and a NUL-terminated name.
-            let mut reader = File::from(opened(unsafe {
-                libc::openat(source.0.as_raw_fd(), c.as_ptr(), flags)
-            })?);
-            let metadata = reader.metadata()?;
-            if !metadata.is_file() {
-                return Err(io::Error::other("not a regular file"));
-            }
-            let mut bytes = [0_u8; 6];
-            getrandom::fill(&mut bytes).map_err(|_| io::Error::other("no random bytes"))?;
-            let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-            let staged = c_name(OsStr::new(&format!(".cmux-copy-{hex}")))?;
-            let mode = metadata.permissions().mode() & 0o7777;
-            let flags =
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-            // SAFETY: as above; the result is checked.
-            let mut writer = File::from(opened(unsafe {
-                libc::openat(self.0.as_raw_fd(), staged.as_ptr(), flags, mode as libc::c_uint)
-            })?);
-            let mut chunk = vec![0_u8; 1 << 20];
-            let copied = loop {
-                if cancelled() {
-                    break Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
-                }
-                match reader.read(&mut chunk) {
-                    Ok(0) => break Ok(()),
-                    Ok(read) => {
-                        if let Err(error) = writer.write_all(chunk.get(..read).unwrap_or_default())
-                        {
-                            break Err(error);
-                        }
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                    Err(error) => break Err(error),
-                }
-            };
-            let installed = copied.and_then(|()| {
-                drop(writer);
-                // SAFETY: a live descriptor and NUL-terminated names.
-                checked(unsafe {
-                    libc::linkat(
-                        self.0.as_raw_fd(),
-                        staged.as_ptr(),
-                        self.0.as_raw_fd(),
-                        c.as_ptr(),
-                        0,
-                    )
-                })
-            });
-            // SAFETY: as above; removes only the file this copy made.
-            unsafe { libc::unlinkat(self.0.as_raw_fd(), staged.as_ptr(), 0) };
-            installed
-        }
-    }
-
-    /// The error a link where a folder should be gives.
-    pub fn is_link_error(error: &io::Error) -> bool {
-        matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR))
-    }
-}
-
-/// Copying needs folder handles that refuse links; elsewhere nothing is
-/// copied.
-#[cfg(not(unix))]
-mod at {
-    use std::ffi::OsStr;
-    use std::io;
-    use std::path::{Path, PathBuf};
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Kind {
-        Folder,
-        File,
-        Link,
-        Other,
-    }
-
-    pub struct Folder;
-
-    pub fn root(_path: &Path) -> io::Result<Folder> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "files are not copied into a worktree on this platform",
-        ))
-    }
-
-    impl Folder {
-        pub fn folder(&self, _relative: &Path, _like: Option<&Folder>) -> io::Result<Folder> {
-            Err(io::ErrorKind::Unsupported.into())
-        }
-
-        pub fn make_private(&self) -> io::Result<()> {
-            Err(io::ErrorKind::Unsupported.into())
-        }
-
-        pub fn kind(&self, _name: &OsStr) -> io::Result<Kind> {
-            Err(io::ErrorKind::Unsupported.into())
-        }
-
-        pub fn read_link(&self, _name: &OsStr) -> io::Result<PathBuf> {
-            Err(io::ErrorKind::Unsupported.into())
-        }
-
-        pub fn link(&self, _name: &OsStr, _target: &Path) -> io::Result<()> {
-            Err(io::ErrorKind::Unsupported.into())
-        }
-
-        pub fn copy_from(
-            &self,
-            _source: &Folder,
-            _name: &OsStr,
-            _cancelled: &dyn Fn() -> bool,
-        ) -> io::Result<()> {
-            Err(io::ErrorKind::Unsupported.into())
-        }
-    }
-
-    pub fn is_link_error(_error: &io::Error) -> bool {
-        false
-    }
-}
+#[path = "worktree_include_at.rs"]
+mod at;
 
 #[cfg(test)]
 #[path = "worktree_include_tests.rs"]
