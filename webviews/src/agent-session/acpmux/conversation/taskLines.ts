@@ -1,6 +1,6 @@
 // The sub-sessions a finished turn started, kept in sight once its work folds (taskLine.experiment.ts):
 // a `start_session` call of the cmux-subsessions tools (subsessionCalls.ts) that named the session it
-// started. The line itself (TaskLine.tsx) reads each one\x27s title and state live from the session list.
+// started. The line itself (TaskLine.tsx) reads each one's title and state live from the session list.
 import type { AcpmuxRow } from "../model";
 import { subsessionCall } from "./subsessionCalls";
 import type { StartedTask } from "./taskLineKind";

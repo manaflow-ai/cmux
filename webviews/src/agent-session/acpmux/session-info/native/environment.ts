@@ -1,4 +1,4 @@
-// Session Info\x27s Environment, drawn by the App (EnvironmentSection.tsx): where the chat runs,
+// Session Info's Environment, drawn by the App (EnvironmentSection.tsx): where the chat runs,
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
 import { machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
@@ -34,6 +34,8 @@ const MACHINE_SYMBOLS = {
   cloud: "cloud",
 } as const;
 
+const EMPTY_GRANTS: readonly { id: string; label: string; onRemove: () => void }[] = [];
+
 function encodeBranchPath(branch: string): string {
   const firstSlash = branch.indexOf("/");
   if (firstSlash === -1) return encodeURIComponent(branch);
@@ -54,12 +56,12 @@ export type EnvironmentInput = {
   summary?: Summary;
   machineName?: string;
   peerKinds?: Readonly<Record<string, "ssh" | "cloud">>;
-  /// The page\x27s route to the chat (chatMachine.ts `chatPlace`).
+  /// The page's route to the chat (chatMachine.ts `chatPlace`).
   place?: ChatPlace;
-  /// The chat folder\x27s GitHub repository, `owner/name`.
+  /// The chat folder's GitHub repository, `owner/name`.
   repository?: string;
   remoteControl?: { on: boolean; set: (on: boolean) => void };
-  /// The chat\x27s cloud controls (RFD 0075); where present they stand in Remote Control\x27s row.
+  /// The chat's cloud controls (RFD 0075); where present they stand in Remote Control's row.
   cloud?: SessionInfoCloudControl;
   grants?: readonly { id: string; label: string; onRemove: () => void }[];
   cloudRepositoryAvailable?: boolean;
@@ -69,7 +71,7 @@ export type EnvironmentInput = {
   onAddCloudRepository?: (rect?: NativeInfoRect) => void;
   onOpenFolder?: (path: string) => void;
   projectLook?: ProjectRowLook;
-  /// Opens the repository\x27s and the branch\x27s GitHub links (the web rows\x27 `href`).
+  /// Opens the repository's and the branch's GitHub links (the web rows' `href`).
   onOpenUrl?: (url: string) => void;
   onShareScreen?: () => void;
   /// Share (this Mac) or View screen (a Cloud machine): the row is drawn only with one.
@@ -78,22 +80,22 @@ export type EnvironmentInput = {
   /// Whether the machine row offers moving the chat (its menu and the place choices); off by default
   /// (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
   machineMoves?: boolean;
-  /// The machine row\x27s menu: the composer machine chip\x27s menu as a flat list (sessionMachineMoves.ts `machineMenuEntries`).
+  /// The machine row's menu: the composer machine chip's menu as a flat list (sessionMachineMoves.ts `machineMenuEntries`).
   machineMenu?: readonly MachineMenuEntry[];
-  /// The machine\x27s name on screen (useMachineName: never a raw id); the raw id goes to the row\x27s tooltip.
+  /// The machine's name on screen (useMachineName: never a raw id); the raw id goes to the row's tooltip.
   machineTitle?: string;
-  /// The machine row\x27s tooltip when it is not the machine\x27s raw name: a Cloud v2 machine\x27s id.
+  /// The machine row's tooltip when it is not the machine's raw name: a Cloud v2 machine's id.
   machineHelp?: string;
-  /// True while a move is in flight for this chat: draws the row\x27s working indicator.
+  /// True while a move is in flight for this chat: draws the row's working indicator.
   machineWorking?: boolean;
   /// Active move/machine state word (e.g. "Moving", "Copying files") replacing the static kind word.
   machineStateWord?: string;
-  /// A Cloud chat\x27s machine card (useMachineCard\x27s `model` and `wake`), the composer chip\x27s own data.
+  /// A Cloud chat's machine card (useMachineCard's `model` and `wake`), the composer chip's own data.
   machineCard?: { model: MachineCardModel; wake?: () => void };
 };
 
-/// The machine area under the machine row, as the web\x27s (SessionInfoCloud.tsx `MachinePlaceStatus` and the machine
-/// card): the gate\x27s line, the chat\x27s move (`place.move`, the composer\x27s state) and the Cloud machine\x27s card.
+/// The machine area under the machine row, as the web's (SessionInfoCloud.tsx `MachinePlaceStatus` and the machine
+/// card): the gate's line, the chat's move (`place.move`, the composer's state) and the Cloud machine's card.
 function appendMachineAreaRows(
   rows: NativeInfoRow[],
   cloud: SessionInfoCloudControl | undefined,
@@ -102,7 +104,7 @@ function appendMachineAreaRows(
   t: Translate,
   moves: boolean,
 ): void {
-  // The gate\x27s line says what a move to Cloud needs: none while the row offers no move.
+  // The gate's line says what a move to Cloud needs: none while the row offers no move.
   const gate = moves ? machinePlaceGate(cloud?.blocked) : undefined;
   if (gate) {
     rows.push({
@@ -137,7 +139,7 @@ function appendMachineAreaRows(
     let subtitle: string | undefined;
     if (move.state === "failed") {
       const stillRunning = t("place.move.stillRunning", { place: runsAtName(move) });
-      subtitle = move.reason ? `${move.reason} · ${stillRunning}` : stillRunning;
+      subtitle = move.reason ? (stillRunning ? `${move.reason} · ${stillRunning}` : move.reason) : stillRunning;
     } else if (move.state === "moving") {
       subtitle = t(stepKey(move.step, move.direction));
     }
@@ -233,7 +235,7 @@ export function environmentSection(
     onOpenFolder,
     onOpenUrl,
     projectLook = "name",
-    grants = [],
+    grants = EMPTY_GRANTS,
   } = input;
   const openUrl = nativeExternalUrl(onOpenUrl);
   const machine = chatMachine(sessionInfoMachineSource(summary), input.machineName, input.peerKinds, input.place);
@@ -243,7 +245,7 @@ export function environmentSection(
   const branchUrl = repositoryUrl && branch ? `${repositoryUrl}/tree/${encodeBranchPath(branch)}` : undefined;
   const rows: NativeInfoRow[] = [];
   const moves = input.machineMoves ?? SESSION_INFO_MACHINE_MOVES;
-  // The composer chip\x27s menu on the row, when the page built it; else the symmetric move menu below.
+  // The composer chip's menu on the row, when the page built it; else the symmetric move menu below.
   let menu: NativeInfoButton[] | undefined;
   if (moves && input.machineMenu && input.machineMenu.length > 0) {
     menu = [];
@@ -258,7 +260,7 @@ export function environmentSection(
       menu.push(btn);
     }
   } else if (moves && cloud?.modes && cloud.modes.length > 0) {
-    // Symmetric, OS-neutral machine dropdown: never leak AutoCloud ("auto") into Session Info\x27s machine menu.
+    // Symmetric, OS-neutral machine dropdown: never leak AutoCloud ("auto") into Session Info's machine menu.
     const wantPin = machine.kind === "local" ? "cloud" : "local";
     for (const mode of machinePlaceModes(cloud.modes)) {
       if (mode !== wantPin) continue;
@@ -287,7 +289,7 @@ export function environmentSection(
     machineRow.menuLabel = t("place.label");
   }
   if (machine.kind !== "local" && machine.name) machineRow.symbolColor = machineHue(machine.name);
-  // What a Cloud machine is and how long its files last, as the web panel\x27s note says it
+  // What a Cloud machine is and how long its files last, as the web panel's note says it
   // (EnvironmentSection.tsx, data-note="cloud-lifetime").
   if (machine.kind === "cloud") machineRow.subtitle = t("cloudRepository.lifetime");
   rows.push(machineRow);
@@ -389,7 +391,7 @@ export function environmentSection(
   if (remoteControl) {
     // The machine row owns Cloud/Local moves; Remote Control keeps its switch row.
     const label = t("sessionInfo.environment.remoteControl");
-    // The web\x27s switch: a checkbox button that flips it.
+    // The web's switch: a checkbox button that flips it.
     const toggle = actions.add("environment.remoteControl", () => remoteControl.set(!remoteControl.on));
     rows.push({
       id: "remoteControl",

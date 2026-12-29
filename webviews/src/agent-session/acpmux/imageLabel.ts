@@ -6,17 +6,17 @@
 import type { Translate } from "./i18n";
 
 export type ImageFacts = {
-  /** The attachment\x27s file name, if any. */
+  /** The attachment's file name, if any. */
   name?: string;
   /** The app the image was copied from, when the host knows it. */
   source?: string;
-  /** The image\x27s natural size, once it has loaded. */
+  /** The image's natural size, once it has loaded. */
   width?: number;
   height?: number;
 };
 
-/// Names a clipboard or the pane gives an image that has no name of its own: WebKit\x27s
-/// "image.png" for pasted data, macOS\x27s "Pasted Graphic", "Untitled", the composer\x27s "file", and
+/// Names a clipboard or the pane gives an image that has no name of its own: WebKit's
+/// "image.png" for pasted data, macOS's "Pasted Graphic", "Untitled", the composer's "file", and
 /// the "image-2" a Retry or Edit gives a sent image acpmux kept no name for.
 const PLACEHOLDER_NAME = /^(?:image|pasted ?(?:image|graphic)|untitled|file|blob)(?:[ _-]?\d+)?(?:\.[a-z0-9]{2,5})?$/i;
 const PLACEHOLDER_CACHE_LIMIT = 256;
@@ -58,7 +58,7 @@ export function imageLabel(t: Translate, { name, source, width, height }: ImageF
   return width && height ? t("image.withSize", { label, width, height }) : label;
 }
 
-/// A list\x27s name for each image in it, in the order given (Leo, 2026-11-05, on Session Info\x27s
+/// A list's name for each image in it, in the order given (Leo, 2026-11-05, on Session Info's
 /// Sources reading "image.png" five times: "instead of, like screenshot number one, two, three,
 /// four"): an image with no name of its own is "Screenshot 1", "Screenshot 2", ... (or
 /// "<source> screenshot 3") counting only those, so two pasted images never read alike; a real

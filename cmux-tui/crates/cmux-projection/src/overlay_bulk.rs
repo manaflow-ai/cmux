@@ -47,7 +47,10 @@ pub fn batch_cap(rate: u64, inflight: usize, window: Option<Duration>) -> u64 {
     let Some(window) = window else { return BATCH_BYTES };
     let millis = u64::try_from(window.as_millis()).unwrap_or(u64::MAX);
     let round = rate.saturating_mul(millis) / 1000;
-    (round / inflight.max(1) as u64).clamp(BATCH_FLOOR, BATCH_BYTES)
+    round
+        .checked_div(u64::try_from(inflight.max(1)).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+        .clamp(BATCH_FLOOR, BATCH_BYTES)
 }
 /// Bulk asks in flight at once by default: half the Mac's answer workers, so the agent's faults
 /// always find one free.
@@ -69,7 +72,7 @@ pub const DEFAULT_DISK_CEILING: u64 = 16 * 1024 * 1024 * 1024;
 #[must_use]
 pub fn disk_cap(total: u64, share: u64, ceiling: u64) -> u64 {
     // In u128, multiplied first: dividing first lost up to 99 bytes a percent.
-    let share = u128::from(total) * u128::from(share.min(100)) / 100;
+    let share = u128::from(total).saturating_mul(u128::from(share.min(100))) / 100;
     u64::try_from(share).unwrap_or(u64::MAX).min(ceiling)
 }
 
@@ -191,7 +194,7 @@ impl Overlay {
                 let cap = disk_cap(content.disk_total(), options.disk_share, options.disk_ceiling);
                 (room.min(cap), cap < room)
             }
-            None => (self.cache_max / 100 * options.fill.min(100), false),
+            None => ((self.cache_max / 100).saturating_mul(options.fill.min(100)), false),
         }
     }
 
@@ -253,7 +256,7 @@ impl Overlay {
         let send = |job: Job| !halted() && jobs.send(job).is_ok();
         let (mut batch, mut batch_bytes) = (Vec::new(), 0u64);
         let mut projected = if run.to_disk { self.bulk_held() } else { self.cache_bytes() };
-        for index in 0..self.manifest.len() as u32 {
+        for index in 0..u32::try_from(self.manifest.len()).unwrap_or(u32::MAX) {
             if halted() {
                 return (false, false);
             }
@@ -278,11 +281,12 @@ impl Overlay {
                     if self.cache_path(key).exists() || self.in_content(key) {
                         continue;
                     }
-                    let len = CHUNK.min(entry.size - u64::from(chunk) * CHUNK);
-                    if projected + len > limit {
+                    let len = CHUNK
+                        .min(entry.size.saturating_sub(u64::from(chunk).saturating_mul(CHUNK)));
+                    if projected.saturating_add(len) > limit {
                         return (false, true);
                     }
-                    projected += len;
+                    projected = projected.saturating_add(len);
                     if !send(Job::Chunk { index, chunk, len, first }) {
                         return (false, false);
                     }
@@ -293,7 +297,7 @@ impl Overlay {
             if self.cache_path((index, WHOLE)).exists() || self.in_content((index, WHOLE)) {
                 continue;
             }
-            if projected + entry.size > limit {
+            if projected.saturating_add(entry.size) > limit {
                 if !batch.is_empty() {
                     send(Job::Batch(batch));
                 }
@@ -305,15 +309,15 @@ impl Overlay {
                 run.options.window,
             );
             if batch.len() >= wire::MAX_BATCH as usize
-                || (!batch.is_empty() && batch_bytes + entry.size > cap)
+                || (!batch.is_empty() && batch_bytes.saturating_add(entry.size) > cap)
             {
                 if !send(Job::Batch(std::mem::take(&mut batch))) {
                     return (false, false);
                 }
                 batch_bytes = 0;
             }
-            projected += entry.size;
-            batch_bytes += entry.size;
+            projected = projected.saturating_add(entry.size);
+            batch_bytes = batch_bytes.saturating_add(entry.size);
             batch.push(index);
         }
         if !batch.is_empty() && !send(Job::Batch(batch)) {
@@ -351,9 +355,9 @@ impl Overlay {
                 let live = self.replay_batch_with(batch, &mut sent, &keep);
                 self.sync.bulk.moved(sent.bytes, Instant::now());
                 let mut report = run.report.lock().unwrap_or_else(PoisonError::into_inner);
-                report.files += sent.fetched;
-                report.bytes += sent.bytes;
-                report.requests += sent.batches;
+                report.files = report.files.saturating_add(sent.fetched);
+                report.bytes = report.bytes.saturating_add(sent.bytes);
+                report.requests = report.requests.saturating_add(sent.batches);
                 report.away |= sent.away;
                 if !live {
                     run.halt.store(true, Ordering::Relaxed);
@@ -380,10 +384,10 @@ impl Overlay {
                 self.count(len);
                 let kept = self.bulk_keep(run, key, &bytes, generation);
                 let mut report = run.report.lock().unwrap_or_else(PoisonError::into_inner);
-                report.requests += 1;
+                report.requests = report.requests.saturating_add(1);
                 if kept {
-                    report.bytes += len;
-                    report.files += u64::from(first);
+                    report.bytes = report.bytes.saturating_add(len);
+                    report.files = report.files.saturating_add(u64::from(first));
                     drop(report);
                     self.sync.bulk.moved(len, Instant::now());
                 }
@@ -403,7 +407,7 @@ impl Overlay {
         let before = run.seen.swap(now, Ordering::Relaxed);
         let busy = now.saturating_sub(before) > 0;
         let pause = run.options.pause;
-        std::thread::sleep(if busy { pause * 10 } else { pause });
+        std::thread::sleep(if busy { pause.saturating_mul(10) } else { pause });
     }
 }
 

@@ -1,9 +1,9 @@
-// Who a message to another agent went to, as a name a person reads (Leo 2026-10-21: the card\x27s
-// "→ a39e817af38ddf5e7" was a raw id). Claude Code\x27s SendMessage names a subagent by the agentId
-// its Agent call answered with; the chat\x27s subagents (subagents/subagentFold.ts) carry that id
-// with the Agent call\x27s description, so the row shows the description. A name the call gives
-// (a teammate\x27s, an acpmux session\x27s) shows as it is; an id nothing names (its Agent call is not
-// in the loaded transcript) reads as a short id. The full id is the chip\x27s tooltip
+// Who a message to another agent went to, as a name a person reads (Leo 2026-10-21: the card's
+// "→ a39e817af38ddf5e7" was a raw id). Claude Code's SendMessage names a subagent by the agentId
+// its Agent call answered with; the chat's subagents (subagents/subagentFold.ts) carry that id
+// with the Agent call's description, so the row shows the description. A name the call gives
+// (a teammate's, an acpmux session's) shows as it is; an id nothing names (its Agent call is not
+// in the loaded transcript) reads as a short id. The full id is the chip's tooltip
 // (MessageCard.tsx), so it is still there to copy or match against a log.
 import { createContext } from "react";
 import type { Subagent } from "../subagents/subagentFold";
@@ -30,10 +30,10 @@ function isHexCode(code: number): boolean {
   return lo >= 97 && lo <= 102;
 }
 
-/// Each subagent\x27s agentId to the name its row shows, for the chat the pane draws (App.tsx).
+/// Each subagent's agentId to the name its row shows, for the chat the pane draws (App.tsx).
 export const AgentNamesContext = createContext<ReadonlyMap<string, string>>(EMPTY_MAP);
 
-/// The names of the chat\x27s subagents by agentId: the Agent call\x27s description, else its name.
+/// The names of the chat's subagents by agentId: the Agent call's description, else its name.
 export function agentNames(agents: readonly Subagent[]): ReadonlyMap<string, string> {
   const len = agents.length;
   if (len === 0) return EMPTY_MAP;
@@ -51,15 +51,15 @@ export function agentNames(agents: readonly Subagent[]): ReadonlyMap<string, str
   return names ?? EMPTY_MAP;
 }
 
-/// The chat\x27s subagents its sent-message rows can open, by the agentId a SendMessage names: the
-/// subagent\x27s view id (`Subagent.id`) and what shows it (App.tsx `showSubagent`), so "Sent to
+/// The chat's subagents its sent-message rows can open, by the agentId a SendMessage names: the
+/// subagent's view id (`Subagent.id`) and what shows it (App.tsx `showSubagent`), so "Sent to
 /// <subagent>" goes to that subagent as its row in the summary card does (Leo, 2026-10-31: "i NEED
 /// TO BE ABEL TO CLICK THAT LABEL TO GO TO THE CHAT").
 export const AgentOpenContext = createContext<
   { views: ReadonlyMap<string, string>; open(viewId: string): void } | undefined
 >(undefined);
 
-/// Each subagent\x27s agentId to its view id, for AgentOpenContext.
+/// Each subagent's agentId to its view id, for AgentOpenContext.
 export function agentViews(agents: readonly Subagent[]): ReadonlyMap<string, string> {
   const len = agents.length;
   if (len === 0) return EMPTY_MAP;
@@ -74,7 +74,7 @@ export function agentViews(agents: readonly Subagent[]): ReadonlyMap<string, str
   return views ?? EMPTY_MAP;
 }
 
-/// An opaque id rather than a name: Claude Code\x27s agentIds (`a39e817af38ddf5e7`), hex digests, UUIDs.
+/// An opaque id rather than a name: Claude Code's agentIds (`a39e817af38ddf5e7`), hex digests, UUIDs.
 export function looksLikeId(value: string): boolean {
   const text = fastTrim(value);
   const len = text.length;
@@ -89,7 +89,7 @@ export function looksLikeId(value: string): boolean {
   return result;
 }
 
-/// The recipient as the row shows it: the subagent\x27s description for its agentId, the name the
+/// The recipient as the row shows it: the subagent's description for its agentId, the name the
 /// call gave, or undefined for an id nothing names (the caller shows ``shortId``).
 export function recipientName(to: string | undefined, names: ReadonlyMap<string, string>): string | undefined {
   if (!to) return undefined;

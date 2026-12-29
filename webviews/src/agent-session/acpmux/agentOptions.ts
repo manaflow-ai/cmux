@@ -117,10 +117,10 @@ function isPromptSuggestionsName(name: string): boolean {
 }
 
 /// The config options the composer has no control of its own for: what the Options chip lists.
-/// A harness can advertise any select option (a custom harness\x27s `thinking` or `sandbox`); Codex\x27s
+/// A harness can advertise any select option (a custom harness's `thinking` or `sandbox`); Codex's
 /// `collaboration_mode` stays on its command/mode paths instead of becoming a composer chip. The
 /// model, effort level, Ultracode and fast mode have their own chips, and a `mode` option
-/// duplicates the Access chip when the session also reports modes. acpmux\x27s per-chat usage switches
+/// duplicates the Access chip when the session also reports modes. acpmux's per-chat usage switches
 /// for Claude Code stay out of the composer: the session recap (`session-recap`, Settings > Chats >
 /// Session Recap; Leo, 2026-11-04: "this should NOT be in the bottom composer area") and prompt
 /// suggestions (`prompt-suggestions`, cmux.json `agents.promptSuggestions`; Leo, 2026-11-03: "why is
@@ -136,12 +136,12 @@ export function extraConfigOptions(summary: AcpmuxSnapshot["summary"]): ConfigOp
     const option = options[i]!;
     if (option.options.length < 2) continue;
     const id = option.id;
-    // A Cloud v2 chat\x27s place options (machine size) are picks of the start, in the New Tab\x27s Cloud menu: a
-    // started chat\x27s machine keeps its size, so the footer draws no picker for them.
+    // A Cloud v2 chat's place options (machine size) are picks of the start, in the New Tab's Cloud menu: a
+    // started chat's machine keeps its size, so the footer draws no picker for them.
     if (isCloudV2 && id.startsWith("cloud_")) continue;
-    // The machine\x27s Claude adaptor also lists its `agent` option (which of the machine\x27s agent definitions answers:
+    // The machine's Claude adaptor also lists its `agent` option (which of the machine's agent definitions answers:
     // "Agent: Default"). Claude Code on this Mac and a v1 Cloud chat list no such option, and its choices are the
-    // machine image\x27s files, nothing the person made: a Cloud v2 chat draws no chip for it either (2026-12-05).
+    // machine image's files, nothing the person made: a Cloud v2 chat draws no chip for it either (2026-12-05).
     if (isCloudV2 && id === "agent") continue;
     const category = option.category;
     if (isCodex && (id === "collaboration_mode" || category === "collaboration_mode")) continue;
@@ -156,7 +156,7 @@ export function extraConfigOptions(summary: AcpmuxSnapshot["summary"]): ConfigOp
   return out;
 }
 
-/// An option\x27s current choice name ("Plan"), else its value as the agent wrote it.
+/// An option's current choice name ("Plan"), else its value as the agent wrote it.
 export function optionValueName(option: ConfigOption): string | undefined {
   const currentValue = option.currentValue;
   const choices = option.options;

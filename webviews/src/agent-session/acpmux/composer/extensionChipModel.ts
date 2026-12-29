@@ -1,7 +1,7 @@
-// Extension context chips (`cmux.composer.chip/1`) in a row over the composer\x27s prompt. The daemon
+// Extension context chips (`cmux.composer.chip/1`) in a row over the composer's prompt. The daemon
 // decides which there are (cmux-tui-core apps/composer.rs `chips`, in `apps.composer.list` through
-// the page host\x27s `cmux.apps.panels.composer`); this file only reads its answer, which lists again
-// when the installed apps change, so a save of a local extension\x27s manifest redraws the row.
+// the page host's `cmux.apps.panels.composer`); this file only reads its answer, which lists again
+// when the installed apps change, so a save of a local extension's manifest redraws the row.
 import { useComposerContribution } from "./extensionCommands";
 import type { PageClient } from "../../../pages/shared/pageClient";
 
