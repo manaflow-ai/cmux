@@ -13,11 +13,14 @@ reads share a 45 s budget), logs and raises after one attempt, as before.
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import importlib
 import io
 import sys
+import threading
 import unittest
 import urllib.error
+import urllib.parse
 from email.message import Message
 from pathlib import Path
 from unittest import mock
@@ -226,6 +229,128 @@ class RefusalDetailTests(unittest.TestCase):
             with self.subTest(client=name):
                 result, calls, sleeps, _ = self.call(module, fn, [refused(404, "{}", Retry_After="1")])
                 self.assertEqual((result.code, calls, sleeps), (404, 1, []))
+
+
+class PoolAndHeadTierConcurrencyTests(unittest.TestCase):
+    def test_pull_request_routes_since_fetches_run_routes_concurrently(self):
+        client = pool.GitHub("t", "o/r")
+        now = dt.datetime(2026, 12, 29, 18, 0, tzinfo=dt.timezone.utc)
+        created = (now - dt.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fake_runs = [
+            {"id": 101, "event": "pull_request", "status": "in_progress", "created_at": created,
+             "head_repository": {"id": 42}, "repository": {"id": 42}, "run_attempt": 1},
+            {"id": 102, "event": "pull_request", "status": "in_progress", "created_at": created,
+             "head_repository": {"id": 42}, "repository": {"id": 42}, "run_attempt": 1},
+            {"id": 103, "event": "pull_request", "status": "in_progress", "created_at": created,
+             "head_repository": {"id": 42}, "repository": {"id": 42}, "run_attempt": 1},
+        ]
+        barrier = threading.Barrier(3, timeout=5.0)
+        answers = {101: ("glaeda-std-xcode-26.6", 4), 102: "ephemeral", 103: RuntimeError("boom")}
+
+        def fake_route(run):
+            barrier.wait()
+            ans = answers[run["id"]]
+            if isinstance(ans, Exception):
+                raise ans
+            return ans
+
+        with mock.patch.object(client, "runs_since", return_value=fake_runs), \
+                mock.patch.object(client, "run_route", side_effect=fake_route):
+            routed = client.pull_request_routes_since(created, exclude_run_id=None, now=now)
+        self.assertEqual(routed.owned, {"glaeda-std-xcode-26.6": 4})
+        self.assertEqual(routed.ephemeral, 1)
+        self.assertEqual(routed.unknown, 1)
+
+    def test_runners_fetches_approved_org_groups_concurrently(self):
+        client = pool.GitHub("t", "o/r")
+        barrier = threading.Barrier(len(pool.APPROVED_RUNNER_GROUPS), timeout=5.0)
+        groups = [{"id": 10 + i, "name": name} for i, name in enumerate(pool.APPROVED_RUNNER_GROUPS)]
+
+        def fake_get_api(path):
+            if "/runner-groups?" in path:
+                return {"runner_groups": groups}
+            raise AssertionError(f"unexpected get_api: {path}")
+
+        def fake_pages(path):
+            if "/runner-groups/" in path:
+                barrier.wait()
+                gid = int(path.split("/runner-groups/")[1].split("/")[0])
+                return [{"id": gid * 100, "name": f"r-{gid}", "status": "online"}]
+            return [{"id": 1, "name": "repo-runner", "status": "online"}]
+
+        with mock.patch.object(client, "get_api", side_effect=fake_get_api), \
+                mock.patch.object(client, "_runner_pages", side_effect=fake_pages):
+            found = client.runners(use_state=False)
+        ids = {r["id"] for r in found}
+        self.assertIn(1, ids)
+        for i in range(len(pool.APPROVED_RUNNER_GROUPS)):
+            self.assertIn((10 + i) * 100, ids)
+
+    def test_head_tier_checks_at_api_parallel_pages_and_early_abort(self):
+        head_tier = load("head_tier")
+        sha = "a" * 40
+        barrier = threading.Barrier(2, timeout=5.0)
+        seen_pages = []
+
+        def fake_get_json(url, token):
+            page = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["page"][0])
+            seen_pages.append(page)
+            if page == 1:
+                return {"total_count": 250, "check_runs": [{"id": i} for i in range(100)]}
+            barrier.wait()
+            count = 100 if page == 2 else 50
+            return {"total_count": 250, "check_runs": [{"id": page * 100 + i} for i in range(count)]}
+
+        with mock.patch.object(head_tier, "_get_json", side_effect=fake_get_json):
+            got = head_tier._checks_at_api("o/r", sha, "tok")
+        self.assertIsNotNone(got)
+        self.assertEqual(len(got), 250)
+        self.assertEqual(sorted(seen_pages), [1, 2, 3])
+
+        # Early abort when total_count exceeds CHECK_PAGES * 100 (only page 1 is read).
+        overflow_pages = []
+
+        def fake_overflow(url, token):
+            overflow_pages.append(url)
+            return {"total_count": head_tier.CHECK_PAGES * 100 + 1, "check_runs": [{"id": i} for i in range(100)]}
+
+        with mock.patch.object(head_tier, "_get_json", side_effect=fake_overflow):
+            self.assertIsNone(head_tier._checks_at_api("o/r", sha, "tok"))
+        self.assertEqual(len(overflow_pages), 1)
+
+    def test_head_tier_same_head_reuses_checks_for_in_flight(self):
+        head_tier = load("head_tier")
+        sha = "b" * 40
+        event = {
+            "action": "labeled",
+            "label": {"name": head_tier.LAND_LABEL},
+            "pull_request": {
+                "draft": False,
+                "updated_at": "2026-12-29T18:00:00Z",
+                "base": {"ref": head_tier.LAND_BASE, "repo": {"full_name": "o/r"}},
+                "head": {"sha": sha, "repo": {"full_name": "o/r"}},
+                "labels": [{"name": head_tier.LAND_LABEL}],
+            },
+        }
+        statuses = [{"context": head_tier.LAND_STATUS, "state": "success", "updated_at": "2026-12-29T17:55:00Z"}]
+        checks = [{"id": 1, "name": "ci-check", "status": "in_progress", "conclusion": None,
+                   "started_at": "2026-12-29T17:56:00Z"}]
+        runs = [{"id": 999, "path": f".github/workflows/{head_tier.PR_ROUTER_WORKFLOW}",
+                 "status": "in_progress", "created_at": "2026-12-29T17:54:00Z"}]
+        env = {
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_TOKEN": "tok",
+            "GITHUB_RUN_ID": "1000",
+            "GITHUB_WORKFLOW_REF": f"o/r/.github/workflows/{head_tier.PR_ROUTER_WORKFLOW}@refs/heads/main",
+        }
+        with mock.patch.dict(head_tier.os.environ, env, clear=False), \
+                mock.patch.object(head_tier, "statuses_at", return_value=statuses), \
+                mock.patch.object(head_tier, "runs_at", return_value=runs), \
+                mock.patch.object(head_tier, "checks_at", return_value=checks) as checks_mock:
+            decided, facts = head_tier.decide_with_facts("pull_request", event)
+        self.assertEqual(decided[0], "none")
+        self.assertTrue(facts.get("same_head_in_flight"))
+        self.assertEqual(checks_mock.call_count, 1)
 
 
 if __name__ == "__main__":

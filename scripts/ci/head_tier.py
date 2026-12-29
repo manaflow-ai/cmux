@@ -218,6 +218,7 @@ landing head runs the full tier again). Stdlib only; anything unreadable gives
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import re
@@ -397,18 +398,32 @@ def green_previous(runs: list | None) -> bool:
                                 for run in newest.values())
 
 
+_HTTP_POOL = None
+_ORIG_DEADLINE_REQUEST = None
+
+
+def _http_request(req: urllib.request.Request, timeout: float):
+    global _HTTP_POOL, _ORIG_DEADLINE_REQUEST
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import deadline_http  # the router's sparse checkout carries it beside this file
+    if _HTTP_POOL is None:
+        _ORIG_DEADLINE_REQUEST = deadline_http.request
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
+    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+        return _HTTP_POOL.request(req, timeout)
+    return deadline_http.request(req, timeout)
+
+
 def _runs_at_api(repo: str, sha: str, token: str) -> list | None:
     """The Actions runs at commit SHA (up to 100, newest first), or None when they cannot be read."""
     if not (re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and re.fullmatch(r"[0-9a-f]{40}", sha) and token):
         return None
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     try:
-        import deadline_http  # the router's sparse checkout carries it beside this file
         query = urllib.parse.urlencode({"head_sha": sha, "per_page": 100, "exclude_pull_requests": "true"})
         req = urllib.request.Request(f"{API}/repos/{repo}/actions/runs?{query}", headers={
             "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
             "X-GitHub-Api-Version": "2022-11-28"})
-        status, body, _ = read_with_spares(req, lambda r: deadline_http.request(r, VERDICT_SECONDS))
+        status, body, _ = read_with_spares(req, lambda r: _http_request(r, VERDICT_SECONDS))
         data = json.loads(body) if status == 200 else None
     except Exception:  # fail open: an unread verdict keeps the usual tier
         return None
@@ -529,13 +544,11 @@ def _land_status_at_api(repo: str, sha: str, token: str) -> str | None:
     when it cannot be read."""
     if not (re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and re.fullmatch(r"[0-9a-f]{40}", sha) and token):
         return None
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     try:
-        import deadline_http  # the router's sparse checkout carries it beside this file
         req = urllib.request.Request(f"{API}/repos/{repo}/commits/{sha}/status?per_page=100", headers={
             "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
             "X-GitHub-Api-Version": "2022-11-28"})
-        status, body, _ = read_with_spares(req, lambda r: deadline_http.request(r, VERDICT_SECONDS))
+        status, body, _ = read_with_spares(req, lambda r: _http_request(r, VERDICT_SECONDS))
         data = json.loads(body) if status == 200 else None
     except Exception:  # fail open: an unread status keeps the full tier
         return None
@@ -847,16 +860,37 @@ def _checks_at_api(repo: str, sha: str, token: str) -> list | None:
     """Every check run at commit SHA (up to CHECK_PAGES pages), or None when they cannot all be read."""
     if not (re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and re.fullmatch(r"[0-9a-f]{40}", sha) and token):
         return None
-    runs: list = []
-    for page in range(1, CHECK_PAGES + 1):
+
+    def fetch_page(page: int) -> object | None:
         query = urllib.parse.urlencode({"filter": "all", "per_page": 100, "page": page})
-        data = _get_json(f"{API}/repos/{repo}/commits/{sha}/check-runs?{query}", token)
+        return _get_json(f"{API}/repos/{repo}/commits/{sha}/check-runs?{query}", token)
+
+    first = fetch_page(1)
+    if not isinstance(first, dict) or not isinstance(first.get("check_runs"), list):
+        return None
+    runs: list = list(first["check_runs"])
+    total = int(first.get("total_count") or 0)
+    if len(runs) >= total or not runs:
+        return runs if len(runs) >= total else None
+    page_size = len(runs)
+    if total > CHECK_PAGES * max(page_size, 100):
+        return None  # more check runs than CHECK_PAGES can hold: avoid wasted page reads
+    pages_needed = min(CHECK_PAGES, (total + page_size - 1) // page_size)
+    remaining = list(range(2, pages_needed + 1))
+    if len(remaining) == 1:
+        pages = [fetch_page(remaining[0])]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(remaining))) as pool:
+            pages = list(pool.map(fetch_page, remaining))
+    for data in pages:
         if not isinstance(data, dict) or not isinstance(data.get("check_runs"), list):
             return None
-        runs.extend(data["check_runs"])
-        if len(runs) >= int(data.get("total_count") or 0) or not data["check_runs"]:
-            return runs if len(runs) >= int(data.get("total_count") or 0) else None
-    return None
+        batch = data["check_runs"]
+        runs.extend(batch)
+        total = max(total, int(data.get("total_count") or 0))
+        if len(runs) >= total or not batch:
+            return runs if len(runs) >= total else None
+    return runs if len(runs) >= total else None
 
 
 def _statuses_at_api(repo: str, sha: str, token: str) -> list | None:
@@ -935,7 +969,8 @@ def land_status_at(repo: str, sha: str, token: str) -> str | None:
                        lambda state: state in ("success", "failure", "error"))
 
 
-def same_head_facts(event: dict, _statuses: list | None = None) -> dict:
+def same_head_facts(event: dict, _statuses: list | None = None,
+                    _checks_out: list | None = None) -> dict:
     """{"same_head_landed"}: whether the event's head passed its land tier and everything else before this event
     (head_green_before at the payload's pull_request.updated_at, when the label went on)."""
     pr = event.get("pull_request") or {}
@@ -951,6 +986,8 @@ def same_head_facts(event: dict, _statuses: list | None = None) -> dict:
     if not _land_statuses_green(statuses):
         return {"same_head_landed": False}
     checks = checks_at(repo, sha, token)
+    if _checks_out is not None:
+        _checks_out.append(checks)
     return {"same_head_landed": head_green_before(checks, statuses, cutoff)}
 
 
@@ -968,7 +1005,8 @@ def _overlap_wait_needed(land_item: dict | None, in_flight: list[dict]) -> bool:
     return run_at is not None and status_at is not None and run_at > status_at
 
 
-def same_head_in_flight_facts(event: dict, statuses: list | None = None) -> dict:
+def same_head_in_flight_facts(event: dict, statuses: list | None = None,
+                              _checks: list | None = None) -> dict:
     """{"same_head_in_flight", "same_head_run_id"}: whether an earlier pr-router.yml run at this exact head already
     posted cmux/land-tier success and is still in flight (or completed green with every pr-router status green) with no
     red/cancelled checks. Never waits: when an earlier in-flight pr-router run started after the last cmux/land-tier post
@@ -1021,7 +1059,7 @@ def same_head_in_flight_facts(event: dict, statuses: list | None = None) -> dict
         chosen = newest
     else:
         return {"same_head_in_flight": False}
-    checks = checks_at(repo, sha, token)
+    checks = checks_at(repo, sha, token) if _checks is None else _checks
     if not head_no_red_checks(checks):
         return {"same_head_in_flight": False}
     return {"same_head_in_flight": True, "same_head_run_id": int(chosen["id"])}
@@ -1493,12 +1531,15 @@ def decide_with_facts(event_name: str, event: dict) -> tuple[tuple[str, str], di
             sha_ev = str((pr_ev.get("head") or {}).get("sha") or "")
             statuses_ev = statuses_at(os.environ.get("GITHUB_REPOSITORY", ""), sha_ev,
                                       os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "")
-            facts = same_head_facts(event, _statuses=statuses_ev)
+            checks_cache: list = []
+            facts = same_head_facts(event, _statuses=statuses_ev, _checks_out=checks_cache)
             if facts.get("same_head_landed") is True:
                 return tier(event_name, event, switch, facts, None, idle_switch, land_switch, sync_switch, green_switch,
                             carry_switch, land_full_switch, labelled_switch, rerun_switch, "0", heavy_at_land_switch,
                             one_shot, same_head_switch), facts
-            in_flight = same_head_in_flight_facts(event, statuses=statuses_ev)
+            in_flight = same_head_in_flight_facts(
+                event, statuses=statuses_ev,
+                _checks=checks_cache[0] if checks_cache else None)
             if in_flight.get("same_head_in_flight") is True:
                 return tier(event_name, event, switch, in_flight, None, idle_switch, land_switch, sync_switch, green_switch,
                             carry_switch, land_full_switch, labelled_switch, rerun_switch, "0", heavy_at_land_switch,

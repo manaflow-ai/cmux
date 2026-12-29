@@ -309,6 +309,7 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
 
 import argparse
 import base64
+import concurrent.futures
 import gzip
 import dataclasses
 import datetime as dt
@@ -319,6 +320,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -332,6 +334,9 @@ import github_spend  # noqa: E402 - per-token request counts, reported when the 
 import deadline_http  # noqa: E402 - every GitHub call ends by its bound, nothing sent past it
 from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 DEFAULT_RUNNER = "blacksmith-6vcpu-macos-26"
 LARGE_RUNNER = "blacksmith-12vcpu-macos-26"
@@ -2456,6 +2461,14 @@ def kept_snapshot_path(branch: str) -> Path | None:
 class RetryBudget:
     """Retries left to the clients that share it: one for a whole step, not one per client or read."""
     left: int = 1
+    _lock: threading.Lock = dataclasses.field(default_factory=threading.Lock, init=False, repr=False, compare=False)
+
+    def consume(self) -> bool:
+        with self._lock:
+            if self.left > 0:
+                self.left -= 1
+                return True
+            return False
 
 
 # Repository variables arrive through trusted workflow context, without a token or
@@ -2674,6 +2687,7 @@ class GitHub:
         self.repo = repo
         # X-RateLimit-Remaining of the last answer, when GitHub sent it (runners() keeps ROUTE_QUOTA_RESERVE).
         self.remaining: int | None = None
+        self._lock = threading.Lock()
         self.headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -2699,8 +2713,12 @@ class GitHub:
         for attempt in (1, 2):
             try:
                 # The whole call ends within its bound (the time left, at most 15 s), a peer that drips
-                # one byte at a time included (deadline_http).
-                status, body, headers = deadline_http.request(request, self._timeout(15), raise_errors=True)
+                # one byte at a time included (deadline_http). Reuse keep-alive connections via _HTTP_POOL
+                # unless tests patch deadline_http.request directly.
+                if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                    status, body, headers = _HTTP_POOL.request(request, self._timeout(15), raise_errors=True)
+                else:
+                    status, body, headers = deadline_http.request(request, self._timeout(15), raise_errors=True)
                 github_spend.record(self.headers["Authorization"], headers, status)
                 self._note_remaining(headers)
                 return json.loads(body)
@@ -2709,8 +2727,9 @@ class GitHub:
                 self._note_remaining(error.headers)
                 wait = (retry_wait(error, self.retry_cap)
                         if attempt == 1 and self.retry_cap > 0 and self.retries.left > 0 else None)
+                if wait is not None and not self.retries.consume():
+                    wait = None
                 if wait is not None:
-                    self.retries.left -= 1
                     if self.deadline is not None:
                         remaining = self.deadline - time.monotonic()
                         if remaining <= wait:
@@ -2725,7 +2744,10 @@ class GitHub:
     def _note_remaining(self, headers: Any) -> None:
         try:
             value = (headers or {}).get("X-RateLimit-Remaining")
-            self.remaining = int(value) if value is not None else self.remaining
+            if value is not None:
+                parsed = int(value)
+                with self._lock:
+                    self.remaining = parsed
         except (TypeError, ValueError, AttributeError):
             pass
 
@@ -2790,7 +2812,10 @@ class GitHub:
         # The download answers with a redirect to signed blob storage, which must
         # not receive the token, so follow it by hand.
         download = urllib.request.Request(str(artifact["archive_download_url"]), headers=self.headers)
-        status, _, headers = deadline_http.request(download, self._timeout(15), follow_redirects=False)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            status, _, headers = _HTTP_POOL.request(download, self._timeout(15), follow_redirects=False)
+        else:
+            status, _, headers = deadline_http.request(download, self._timeout(15), follow_redirects=False)
         github_spend.record(self.headers["Authorization"], headers, status)
         if 200 <= status < 300:
             raise RuntimeError("artifact download did not redirect")
@@ -2798,6 +2823,8 @@ class GitHub:
         if not location:
             raise RuntimeError(f"artifact download failed ({status})")
         blob = urllib.request.Request(location, headers={"User-Agent": self.headers["User-Agent"]})
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            return _HTTP_POOL.request(blob, self._timeout(30), raise_errors=True)[1]
         return deadline_http.request(blob, self._timeout(30), raise_errors=True)[1]
 
     def runs_since(self, workflow: str, since: str, **filters: str) -> list[Mapping[str, Any]]:
@@ -2833,6 +2860,14 @@ class GitHub:
         def young(run: Mapping[str, Any]) -> bool:
             age = run_age_minutes(run, clock)
             return age is not None and age < LIVE_WINDOW_MINUTES
+
+        def safe_route(run: Mapping[str, Any]) -> tuple[str, int] | str | None:
+            try:
+                return self.run_route(run)
+            except Exception:  # noqa: BLE001 - one unreadable run is only replayed
+                return None
+
+        to_lookup: list[Mapping[str, Any]] = []
         for run in runs:
             if not may_hold_owned_pool(run):
                 ephemeral += 1
@@ -2842,10 +2877,15 @@ class GitHub:
                 live_unknown += young(run)
                 continue
             looked_up += 1
-            try:
-                route = self.run_route(run)
-            except Exception:  # noqa: BLE001 - one unreadable run is only replayed
-                route = None
+            to_lookup.append(run)
+        if len(to_lookup) == 1:
+            routes = [safe_route(to_lookup[0])]
+        elif to_lookup:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(to_lookup))) as pool:
+                routes = list(pool.map(safe_route, to_lookup))
+        else:
+            routes = []
+        for run, route in zip(to_lookup, routes):
             if isinstance(route, tuple):
                 owned[route[0]] = owned.get(route[0], 0) + route[1]
                 owned_runs[route[0]] = owned_runs.get(route[0], 0) + 1
@@ -2918,7 +2958,7 @@ class GitHub:
             group = by_name.get(RUNNER_GROUP)
             if not isinstance(group, Mapping) or not isinstance(group.get("id"), int):
                 raise RuntimeError(f"no runner group {RUNNER_GROUP} is visible to {self.repo}")
-            org: list[Mapping[str, Any]] = []
+            group_paths: list[str] = []
             for group_name in APPROVED_RUNNER_GROUPS:
                 group = by_name.get(group_name)
                 if group_name != RUNNER_GROUP and group is None:
@@ -2927,7 +2967,14 @@ class GitHub:
                     continue
                 if not isinstance(group, Mapping) or not isinstance(group.get("id"), int):
                     raise RuntimeError(f"no runner group {group_name} is visible to {self.repo}")
-                org.extend(self._runner_pages(f"/orgs/{owner}/actions/runner-groups/{group.get('id')}/runners"))
+                group_paths.append(f"/orgs/{owner}/actions/runner-groups/{group.get('id')}/runners")
+            org: list[Mapping[str, Any]] = []
+            if len(group_paths) == 1:
+                org.extend(self._runner_pages(group_paths[0]))
+            elif group_paths:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=len(group_paths)) as pool:
+                    for batch in pool.map(self._runner_pages, group_paths):
+                        org.extend(batch)
         except urllib.error.HTTPError as error:
             if rate_limited(error):
                 raise RateLimited(f"approved org runner groups unread: the routing token's GitHub quota is "
