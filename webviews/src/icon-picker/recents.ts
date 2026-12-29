@@ -37,10 +37,14 @@ export function frecency(entry: RecentEntry, now: number): number {
 export function recordUse(prefs: PickerPrefs, key: string, now: number): PickerPrefs {
   const scored: Array<{ entry: RecentEntry; score: number }> = [];
   let count = 0;
+  let found = false;
   for (let i = 0; i < prefs.recents.length; i += 1) {
     const entry = prefs.recents[i]!;
     if (entry.key === key) {
-      if (count === 0) count = entry.count;
+      if (!found) {
+        count = entry.count;
+        found = true;
+      }
       continue;
     }
     scored.push({ entry, score: frecency(entry, now) });

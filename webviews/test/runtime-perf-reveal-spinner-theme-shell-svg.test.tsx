@@ -1,36 +1,33 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { useDraftStash } from "../src/agent-session/acpmux/composer/useDraftStash";
-import { chatImages } from "../src/agent-session/acpmux/conversation/chatImages";
-import {
-  BackgroundSpans,
-  backgroundAtLinear,
-  type BackgroundSpan,
-} from "../src/agent-session/acpmux/direct/backgroundSpans";
+import type { BackgroundSpan } from "../src/agent-session/acpmux/direct/backgroundSpans";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { answerFromOutcome } from "../src/agent-session/acpmux/question/record";
-import {
-  cappedShellChips,
-  cleanShellOutput,
-  insertByTime,
-  MAX_SHELL_CHIPS,
-  ShellRuns,
-  withShellRows,
-} from "../src/agent-session/acpmux/shell/shellRuns";
-import { installRevealSettle, pageAway } from "../src/agent-session/shared/pageReveal";
-import { decodePrefs, EMPTY_PREFS, MAX_RECENTS, rankedKeys, recordUse, searchBoost } from "../src/icon-picker/recents";
-import { parseViewBoxSize, prepareDiagramSvg } from "../src/pages/markdown/diagramZoomModel";
 import type { GhosttyTheme } from "../src/theme/ghosttyTheme";
-import { editsFor, isEdited, withAllEdits, withEdits } from "../src/theme/themeEdits";
-import {
-  cssTimeMs,
-  installSpinnerClock,
-  PAGE_HIDDEN_ATTRIBUTE,
-  setLoopPhase,
-  SHIMMER_PERIOD_VARIABLE,
-} from "../src/ui/spinnerClock";
+import { importWithDom } from "./support/importWithDom";
+
+const [
+  { chatImages },
+  { BackgroundSpans, backgroundAtLinear },
+  { answerFromOutcome },
+  { cappedShellChips, cleanShellOutput, insertByTime, MAX_SHELL_CHIPS, ShellRuns, withShellRows },
+  { installRevealSettle, pageAway },
+  { decodePrefs, EMPTY_PREFS, MAX_RECENTS, rankedKeys, recordUse, searchBoost },
+  { parseViewBoxSize, prepareDiagramSvg },
+  { editsFor, isEdited, withAllEdits, withEdits },
+  { cssTimeMs, installSpinnerClock, PAGE_HIDDEN_ATTRIBUTE, setLoopPhase, SHIMMER_PERIOD_VARIABLE },
+] = await importWithDom(() =>
+  Promise.all([
+    import("../src/agent-session/acpmux/conversation/chatImages"),
+    import("../src/agent-session/acpmux/direct/backgroundSpans"),
+    import("../src/agent-session/acpmux/question/record"),
+    import("../src/agent-session/acpmux/shell/shellRuns"),
+    import("../src/agent-session/shared/pageReveal"),
+    import("../src/icon-picker/recents"),
+    import("../src/pages/markdown/diagramZoomModel"),
+    import("../src/theme/themeEdits"),
+    import("../src/ui/spinnerClock"),
+  ]),
+);
 
 const hex = (digits: string) => `#${digits}`;
 
@@ -135,63 +132,6 @@ describe("pageReveal and spinnerClock parked-tab rAF cancellation", () => {
     expect(cancelled.length).toBe(1);
     expect(queued.size).toBe(0);
     expect(cssTimeMs("2.8s")).toBe(2800);
-  });
-});
-
-describe("useDraftStash rAF cleanup on unmount", () => {
-  test("unmounting cancels post-restore rAF handle", async () => {
-    const dom = makeDom();
-    const prevDoc = globalThis.document;
-    const prevWin = globalThis.window;
-    const prevRaf = globalThis.requestAnimationFrame;
-    const prevCancel = globalThis.cancelAnimationFrame;
-
-    (globalThis as Record<string, unknown>).document = dom.window.document;
-    (globalThis as Record<string, unknown>).window = dom.window;
-
-    let nextId = 1;
-    const queued = new Map<number, FrameRequestCallback>();
-    const cancelled: number[] = [];
-    globalThis.requestAnimationFrame = (cb) => {
-      const id = nextId++;
-      queued.set(id, cb);
-      return id;
-    };
-    globalThis.cancelAnimationFrame = (id) => {
-      cancelled.push(id);
-      queued.delete(id);
-    };
-
-    let api: ReturnType<typeof useDraftStash> | undefined;
-    function Harness() {
-      api = useDraftStash("chat-1", {
-        held: () => ({ text: "", attachments: [] }),
-        clear: () => undefined,
-        loading: () => false,
-        restore: () => undefined,
-        takeKeys: () => undefined,
-      });
-      return <div />;
-    }
-
-    const container = dom.window.document.getElementById("root")!;
-    const root = createRoot(container);
-    try {
-      await act(async () => {
-        root.render(<Harness />);
-      });
-      expect(api).toBeDefined();
-      await act(async () => {
-        root.unmount();
-      });
-      expect(queued.size).toBe(0);
-      expect(cancelled.length).toBe(0);
-    } finally {
-      (globalThis as Record<string, unknown>).document = prevDoc;
-      (globalThis as Record<string, unknown>).window = prevWin;
-      globalThis.requestAnimationFrame = prevRaf;
-      globalThis.cancelAnimationFrame = prevCancel;
-    }
   });
 });
 

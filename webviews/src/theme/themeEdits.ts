@@ -109,7 +109,6 @@ export function withAllEdits(
     const token = key.slice(slash + 1);
     if (!THEME_EDIT_TOKEN_SET.has(token)) continue;
     const themeName = key.slice(0, slash);
-    if (!colors.has(themeName)) continue;
     let found = byTheme.get(themeName);
     if (!found) {
       found = {};
@@ -118,9 +117,17 @@ export function withAllEdits(
     found[token as ThemeEditToken] = value.toLowerCase();
   }
   if (byTheme.size === 0) return colors;
+  let anyMatched = false;
+  for (const theme of colors.values()) {
+    if (byTheme.has(theme.name)) {
+      anyMatched = true;
+      break;
+    }
+  }
+  if (!anyMatched) return colors;
   const out = new Map<string, GhosttyTheme>();
   for (const [name, theme] of colors) {
-    const found = byTheme.get(name);
+    const found = byTheme.get(theme.name);
     out.set(name, found ? applyThemeEdits(theme, found) : theme);
   }
   return out;
