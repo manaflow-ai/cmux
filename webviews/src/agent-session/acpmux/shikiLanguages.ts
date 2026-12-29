@@ -42,7 +42,10 @@ for (const id in HIGHLIGHTED_LANGUAGES) {
 export const isHighlighted = (lang: string) => highlighted.has(lang);
 
 /// Names whose language is not their extension.
-const BY_NAME: Record<string, string> = { makefile: "make", dockerfile: "dockerfile" };
+const BY_NAME_MAP = new Map<string, string>([
+  ["makefile", "make"],
+  ["dockerfile", "dockerfile"],
+]);
 /// Extensions that name a bundled language under another id; any other extension that is one of
 /// the bundle's ids or aliases is its own language.
 const BY_EXTENSION: Record<string, string> = {
@@ -57,10 +60,11 @@ const BY_EXTENSION: Record<string, string> = {
   bash: "shellscript",
 };
 
-const BY_NAME_MAP = new Map<string, string>(Object.entries(BY_NAME));
 const EXTENSION_LANG_MAP = new Map<string, string>();
 for (const lang of highlighted) EXTENSION_LANG_MAP.set(lang, lang);
-for (const [ext, lang] of Object.entries(BY_EXTENSION)) {
+for (const ext in BY_EXTENSION) {
+  if (!Object.hasOwn(BY_EXTENSION, ext)) continue;
+  const lang = BY_EXTENSION[ext]!;
   if (highlighted.has(lang)) EXTENSION_LANG_MAP.set(ext, lang);
 }
 
