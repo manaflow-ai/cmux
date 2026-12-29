@@ -389,7 +389,11 @@ export function ComputerUseCard({ focus = null }: { focus?: string | null }) {
     focus === COMPUTER_USE_MENUS ||
     (focus !== null && extraSwitches.includes(focus as (typeof COMPUTER_USE_SWITCHES)[number]));
   const [showMore, setShowMore] = useState(focusInMore);
-  if (focusInMore && !showMore) setShowMore(true);
+  const [prevFocus, setPrevFocus] = useState(focus);
+  if (prevFocus !== focus) {
+    setPrevFocus(focus);
+    if (focusInMore) setShowMore(true);
+  }
   const expanded = showMore;
   const approvals = state?.approvals ?? [];
   const row = (key: string) => {
