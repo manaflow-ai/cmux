@@ -18,9 +18,7 @@ extension ChiefComputerControlClient {
     public func actEffect(_ invocation: ActionInvocation) -> ActionEffect {
         let chief = invocation["chief"]?.stringValue.map { $0.hasPrefix("chief:") ? String($0.dropFirst("chief:".count)) : $0 } ?? ""
         let op = invocation["op"]?.stringValue ?? ""
-        guard let key = HomeChiefComputerRoute.localKey(chief), Self.actOps.contains(op) else {
-            return .refused(String(localized: "cloud.chiefComputer.invalid", defaultValue: "Name the Chief's computer (chief:<id>) and one of its ops.", table: "HostedChief", bundle: .localizedModule))
-        }
+        guard let key = HomeChiefComputerRoute.localKey(chief), Self.actOps.contains(op) else { return .refused(String(localized: "cloud.chiefComputer.invalid", defaultValue: "Name the Chief's computer (chief:<id>) and one of its ops.", table: "HostedChief", bundle: .localizedModule)) }
         let rawArgs = invocation["args"]?.stringValue.map { Data($0.utf8) }
         return .applied(result: {
             do {
