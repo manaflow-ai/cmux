@@ -39,16 +39,36 @@ export function ChiefWorkPanel({
   const { t } = strings;
   const experimentPlans = useExperimentArm(chiefPlans);
   const arm = plans ?? experimentPlans;
-  const agents = [...(snapshot?.agents ?? [])].sort(
-    (a, b) => agentRank[a.state] - agentRank[b.state] || (a.startedAt ?? 0) - (b.startedAt ?? 0),
-  );
-  const tasks = [...(snapshot?.tasks ?? [])].sort(
-    (a, b) =>
-      taskRank[a.status] - taskRank[b.status] ||
-      (a.status === "running" ? (a.startedAt ?? 0) - (b.startedAt ?? 0) : (b.endedAt ?? 0) - (a.endedAt ?? 0)),
-  );
-  const activeTasks = tasks.filter((task) => task.status === "running" || task.status === "unknown");
-  const finishedTasks = tasks.filter((task) => task.status !== "running" && task.status !== "unknown");
+  const rawAgents = snapshot?.agents;
+  const agents =
+    !rawAgents || rawAgents.length === 0
+      ? []
+      : rawAgents.length === 1
+        ? rawAgents
+        : [...rawAgents].sort(
+            (a, b) => agentRank[a.state] - agentRank[b.state] || (a.startedAt ?? 0) - (b.startedAt ?? 0),
+          );
+  const rawTasks = snapshot?.tasks;
+  const activeTasks: HomeChiefWork["tasks"][number][] = [];
+  const finishedTasks: HomeChiefWork["tasks"][number][] = [];
+  if (rawTasks) {
+    for (let i = 0; i < rawTasks.length; i += 1) {
+      const task = rawTasks[i]!;
+      if (task.status === "running" || task.status === "unknown") activeTasks.push(task);
+      else finishedTasks.push(task);
+    }
+    if (activeTasks.length > 1) {
+      activeTasks.sort(
+        (a, b) =>
+          taskRank[a.status] - taskRank[b.status] ||
+          (a.status === "running" ? (a.startedAt ?? 0) - (b.startedAt ?? 0) : (b.endedAt ?? 0) - (a.endedAt ?? 0)),
+      );
+    }
+    if (finishedTasks.length > 1) {
+      finishedTasks.sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
+    }
+  }
+  const hasTasks = activeTasks.length > 0 || finishedTasks.length > 0;
   const commands = snapshot?.taskSources?.length === 1 && snapshot.taskSources[0] === "harness";
   return (
     <KeyboardScope
@@ -84,7 +104,7 @@ export function ChiefWorkPanel({
                   ? t("work.partial")
                   : null}
           </output>
-          {snapshot && agents.length === 0 && tasks.length === 0 && !snapshot.truncated && !stillTrying ? (
+          {snapshot && agents.length === 0 && !hasTasks && !snapshot.truncated && !stillTrying ? (
             <p className="hc-chief-work__empty">{t("work.empty")}</p>
           ) : (
             <>
@@ -119,7 +139,7 @@ export function ChiefWorkPanel({
                   </ul>
                 </section>
               )}
-              {tasks.length > 0 && (
+              {hasTasks && (
                 <section aria-label={t(commands ? "work.backgroundCommands" : "work.backgroundTasks")}>
                   <h3>{t(commands ? "work.backgroundCommands" : "work.backgroundTasks")}</h3>
                   {activeTasks.length > 0 && (
@@ -163,9 +183,18 @@ function PlansSection({
   strings: Strings;
 }) {
   const { t } = strings;
-  const rows = [...(snapshot?.plans ?? []), ...agents].filter(
-    (row): row is HomeChiefAgent & { plan: HomeChiefPlan } => !!row.plan && row.plan.total > 0,
-  );
+  const rows: Array<HomeChiefAgent & { plan: HomeChiefPlan }> = [];
+  const topPlans = snapshot?.plans;
+  if (topPlans) {
+    for (let i = 0; i < topPlans.length; i += 1) {
+      const row = topPlans[i]!;
+      if (row.plan && row.plan.total > 0) rows.push(row as HomeChiefAgent & { plan: HomeChiefPlan });
+    }
+  }
+  for (let i = 0; i < agents.length; i += 1) {
+    const row = agents[i]!;
+    if (row.plan && row.plan.total > 0) rows.push(row as HomeChiefAgent & { plan: HomeChiefPlan });
+  }
   if (rows.length === 0) return null;
   return (
     <section aria-label={t("work.plans")} className="hc-chief-work__plans">

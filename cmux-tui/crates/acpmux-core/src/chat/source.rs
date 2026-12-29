@@ -273,12 +273,12 @@ impl RawWriter {
             let mut index =
                 OpenOptions::new().create(true).read(true).append(true).open(index_path)?;
             let length = index.metadata()?.len();
-            let mut valid_length = length - length % 16;
+            let mut valid_length = length.saturating_sub(length % 16);
             let last_mark = loop {
                 if valid_length == 0 {
                     break None;
                 }
-                index.seek(SeekFrom::Start(valid_length - 16))?;
+                index.seek(SeekFrom::Start(valid_length.saturating_sub(16)))?;
                 let mut seq = [0; 8];
                 let mut mark = [0; 8];
                 index.read_exact(&mut seq)?;
@@ -287,7 +287,7 @@ impl RawWriter {
                 if mark < offset {
                     break Some((u64::from_le_bytes(seq), mark));
                 }
-                valid_length -= 16;
+                valid_length = valid_length.saturating_sub(16);
             };
             if valid_length != length {
                 index.set_len(valid_length)?;
@@ -304,7 +304,7 @@ impl RawWriter {
                 }
                 index.write_all(&bytes)?;
                 index.sync_all()?;
-                valid_length += bytes.len() as u64;
+                valid_length = valid_length.saturating_add(bytes.len() as u64);
                 last_index_offset = *start;
             }
             (Some(index), valid_length, last_index_offset)
@@ -365,7 +365,7 @@ impl RawWriter {
             {
                 return Err(self.rollback(start, index_start, error));
             }
-            self.index_len += 16;
+            self.index_len = self.index_len.saturating_add(16);
             self.last_index_offset = start;
         }
         self.unsynced = true;
@@ -444,7 +444,7 @@ fn repair_torn_tail(file: &mut File) -> io::Result<()> {
     if length == 0 {
         return Ok(());
     }
-    file.seek(SeekFrom::Start(length - 1))?;
+    file.seek(SeekFrom::Start(length.saturating_sub(1)))?;
     let mut last = [0u8; 1];
     file.read_exact(&mut last)?;
     if last == [b'\n'] {
@@ -454,10 +454,11 @@ fn repair_torn_tail(file: &mut File) -> io::Result<()> {
     loop {
         let start = end.saturating_sub(REPAIR_BLOCK_BYTES);
         file.seek(SeekFrom::Start(start))?;
-        let mut bytes = vec![0; usize::try_from(end - start).map_err(io::Error::other)?];
+        let mut bytes =
+            vec![0; usize::try_from(end.saturating_sub(start)).map_err(io::Error::other)?];
         file.read_exact(&mut bytes)?;
         if let Some(newline) = bytes.iter().rposition(|byte| *byte == b'\n') {
-            file.set_len(start + newline as u64 + 1)?;
+            file.set_len(start.saturating_add(newline as u64).saturating_add(1))?;
             return file.sync_all();
         }
         if start == 0 {
@@ -536,10 +537,11 @@ fn last_line_start(file: &mut File, end: u64, floor: u64) -> io::Result<u64> {
     while at > floor {
         let start = at.saturating_sub(REPAIR_BLOCK_BYTES).max(floor);
         file.seek(SeekFrom::Start(start))?;
-        let mut block = vec![0; usize::try_from(at - start).map_err(io::Error::other)?];
+        let mut block =
+            vec![0; usize::try_from(at.saturating_sub(start)).map_err(io::Error::other)?];
         file.read_exact(&mut block)?;
         if let Some(newline) = block.iter().rposition(|byte| *byte == b'\n') {
-            return Ok(start + newline as u64 + 1);
+            return Ok(start.saturating_add(newline as u64).saturating_add(1));
         }
         at = start;
     }
@@ -573,25 +575,25 @@ fn missing_index_marks(
     let mut block = vec![0; usize::try_from(REPAIR_BLOCK_BYTES).map_err(io::Error::other)?];
     file.seek(SeekFrom::Start(from))?;
     while at < end {
-        let count =
-            usize::try_from((end - at).min(REPAIR_BLOCK_BYTES)).map_err(io::Error::other)?;
+        let count = usize::try_from(end.saturating_sub(at).min(REPAIR_BLOCK_BYTES))
+            .map_err(io::Error::other)?;
         let bytes = block.get_mut(..count).ok_or_else(|| invalid("index rebuild block"))?;
         file.read_exact(bytes)?;
         for (position, byte) in bytes.iter().enumerate() {
             if *byte != b'\n' {
                 continue;
             }
-            let line_end = at + position as u64 + 1;
+            let line_end = at.saturating_add(position as u64).saturating_add(1);
             // The line at a good mark is marked already.
             let marked_already = last_mark.is_some() && ordinal == 0;
-            if !marked_already && line_end - last >= RAW_INDEX_BYTES {
+            if !marked_already && line_end.saturating_sub(last) >= RAW_INDEX_BYTES {
                 marks.push((ordinal, line_start));
                 last = line_start;
             }
             line_start = line_end;
-            ordinal += 1;
+            ordinal = ordinal.saturating_add(1);
         }
-        at += count as u64;
+        at = at.saturating_add(count as u64);
     }
     let first_seq = match last_mark {
         Some((seq, _)) => seq,
@@ -671,8 +673,7 @@ impl FileSource {
     }
 
     fn read_exact_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
-        self.file.seek(SeekFrom::Start(offset))?;
-        self.file.read_exact(bytes)?;
+        crate::encode::file_read_exact_at(&mut self.file, offset, bytes)?;
         self.stats.bytes = self.stats.bytes.saturating_add(bytes.len() as u64);
         Ok(())
     }
@@ -687,30 +688,30 @@ impl RawSource for FileSource {
         let length = self.hint()?;
         let mut budget = CHUNK_BYTES;
         if place != self.cursor || length < self.looked {
-            if !self.holds(place)? {
+            if place > length
+                || (place != 0 && {
+                    let mut b = [0];
+                    self.read_exact_at(place.saturating_sub(1), &mut b)?;
+                    self.stats.holds_bytes = self.stats.holds_bytes.saturating_add(1);
+                    b != [b'\n']
+                })
+            {
                 return Err(invalid("raw cursor no longer exists"));
             }
-            budget -= usize::from(place != 0);
-            self.cursor = place;
-            self.looked = place;
+            budget = budget.saturating_sub(usize::from(place != 0));
+            (self.cursor, self.looked) = (place, place);
         }
         if place > length {
             return Err(invalid("raw cursor past file"));
         }
+        let stamp = self.stamp();
         if self.looked == length {
-            return Ok(Chunk::with_stamp(
-                Vec::new(),
-                place,
-                byte_places,
-                true,
-                length,
-                self.stamp(),
-            ));
+            return Ok(Chunk::with_stamp(Vec::new(), place, byte_places, true, length, stamp));
         }
-        let prefix = self.looked - place;
+        let prefix = self.looked.saturating_sub(place);
         let base = self.looked;
-        let count =
-            usize::try_from((length - base).min(budget as u64)).map_err(io::Error::other)?;
+        let count = usize::try_from(length.saturating_sub(base).min(budget as u64))
+            .map_err(io::Error::other)?;
         let mut bytes = vec![0; count];
         self.read_exact_at(base, &mut bytes)?;
         // With an unfinished prefix, finish just that line. With none, return every
@@ -720,9 +721,10 @@ impl RawSource for FileSource {
         } else {
             bytes.iter().rposition(|byte| *byte == b'\n')
         };
-        let scanned = if prefix != 0 { newline.map_or(count, |at| at + 1) } else { count };
+        let scanned =
+            if prefix != 0 { newline.map_or(count, |at| at.saturating_add(1)) } else { count };
         self.stats.scanned = self.stats.scanned.saturating_add(scanned as u64);
-        self.looked = base + scanned as u64;
+        self.looked = base.saturating_add(scanned as u64);
         let Some(newline) = newline else {
             return Ok(Chunk::with_stamp(
                 Vec::new(),
@@ -730,14 +732,14 @@ impl RawSource for FileSource {
                 byte_places,
                 self.looked == length,
                 length,
-                self.stamp(),
+                stamp,
             ));
         };
-        let end = base + newline as u64 + 1;
+        let end = base.saturating_add(newline as u64).saturating_add(1);
         if prefix != 0 {
             // Reconstitute the completed line in the same allocation. Oversized lines
             // allocate only here; every prior scan yielded to the actor's mailbox.
-            let size = usize::try_from(end - place).map_err(io::Error::other)?;
+            let size = usize::try_from(end.saturating_sub(place)).map_err(io::Error::other)?;
             bytes.resize(size, 0);
             self.read_exact_at(place, &mut bytes)?;
             if size > CHUNK_BYTES {
@@ -745,17 +747,10 @@ impl RawSource for FileSource {
                 self.stats.oversized_bytes = self.stats.oversized_bytes.saturating_add(size as u64);
             }
         } else {
-            bytes.truncate(newline + 1);
+            bytes.truncate(newline.saturating_add(1));
         }
         self.cursor = end;
-        Ok(Chunk::with_stamp(
-            bytes,
-            place,
-            byte_places,
-            self.looked == length,
-            length,
-            self.stamp(),
-        ))
+        Ok(Chunk::with_stamp(bytes, place, byte_places, self.looked == length, length, stamp))
     }
 
     fn holds(&mut self, place: u64) -> io::Result<bool> {
@@ -766,7 +761,7 @@ impl RawSource for FileSource {
             return Ok(true);
         }
         let mut byte = [0];
-        self.read_exact_at(place - 1, &mut byte)?;
+        self.read_exact_at(place.saturating_sub(1), &mut byte)?;
         self.stats.holds_bytes = self.stats.holds_bytes.saturating_add(1);
         Ok(byte == [b'\n'])
     }
@@ -795,9 +790,12 @@ impl RawSource for FileSource {
         if at > length {
             return Err(invalid("a part of a line past the file"));
         }
-        let count = usize::try_from((length - at).min(max as u64)).map_err(io::Error::other)?;
+        let count =
+            usize::try_from(length.saturating_sub(at).min(max as u64)).map_err(io::Error::other)?;
         let mut bytes = vec![0; count];
-        self.read_exact_at(at, &mut bytes)?;
+        if count != 0 {
+            self.read_exact_at(at, &mut bytes)?;
+        }
         let ends = match bytes.iter().position(|byte| *byte == b'\n') {
             Some(newline) => {
                 bytes.truncate(newline);

@@ -10,6 +10,13 @@ import type { HomeConversation, HomeParticipant } from "./types";
 
 type Json = Record<string, unknown>;
 
+const LOCALIZE_USER_FIELDS: ReadonlySet<string> = new Set([
+  "author",
+  "mention",
+  "participant",
+  "owner_user",
+  "dm_peer",
+]);
 export const WS_CLOUD_CAPABILITY = "ws-cloud-conversations-v1";
 const LOCAL_USER = "user_local";
 /** Snapshot reads that name an inbox entry's people run at most this many at once. */
@@ -116,15 +123,30 @@ export class CloudHome {
     if (!me) return value;
     const swap = (id: unknown) => (id === me ? LOCAL_USER : id);
     const walk = (node: unknown, key?: string): unknown => {
-      if (Array.isArray(node)) return node.map((item) => walk(item, key));
+      if (Array.isArray(node)) {
+        const out: unknown[] = [];
+        for (let i = 0; i < node.length; i += 1) out.push(walk(node[i], key));
+        return out;
+      }
       if (!node || typeof node !== "object") return node;
+      const obj = node as Json;
       const result: Json = {};
-      for (const [field, child] of Object.entries(node as Json)) {
+      for (const field in obj) {
+        if (!Object.hasOwn(obj, field)) continue;
+        const child = obj[field];
         if (field === "authors" && Array.isArray(child)) {
-          result[field] = child.map(swap);
+          const authors: unknown[] = [];
+          for (let i = 0; i < child.length; i += 1) authors.push(swap(child[i]));
+          result[field] = authors;
         } else if (field === "read_cursors" && child && typeof child === "object") {
-          result[field] = Object.fromEntries(Object.entries(child as Json).map(([id, seq]) => [swap(id), seq]));
-        } else if (["author", "mention", "participant", "owner_user", "dm_peer"].includes(field)) {
+          const cursors = child as Json;
+          const mapped: Json = {};
+          for (const id in cursors) {
+            if (!Object.hasOwn(cursors, id)) continue;
+            mapped[String(swap(id))] = cursors[id];
+          }
+          result[field] = mapped;
+        } else if (LOCALIZE_USER_FIELDS.has(field)) {
           result[field] = swap(child);
         } else if (field === "id" && key === "participants") {
           result[field] = swap(child);

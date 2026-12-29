@@ -11,6 +11,7 @@
 // with them; a reference it cannot resolve is someone else's (a link opens its web page) or no
 // session at all (a name stays plain code).
 
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { appHref, safeHref } from "../replyHref";
 
 export type SessionRefTarget = {
@@ -301,16 +302,52 @@ export function resetSessionRefs(): void {
 /// How long a name waits for an idle moment before it is resolved anyway.
 export const NAME_RESOLVE_IDLE_MS = 1500;
 
-/// Runs `run` once the page is idle; returns its cancel.
+/// Runs `run` once the page is idle (pausing while parked/hidden); returns its cancel.
 export function whenIdle(run: () => void): () => void {
   const scope = globalThis as {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
     cancelIdleCallback?: (handle: number) => void;
   };
-  if (scope.requestIdleCallback && scope.cancelIdleCallback) {
-    const handle = scope.requestIdleCallback(run, { timeout: NAME_RESOLVE_IDLE_MS });
-    return () => scope.cancelIdleCallback!(handle);
-  }
-  const timer = setTimeout(run, 50);
-  return () => clearTimeout(timer);
+  let cancelled = false;
+  let idleHandle: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopVisibility: (() => void) | undefined;
+  const clearPending = () => {
+    if (idleHandle !== undefined) {
+      scope.cancelIdleCallback?.(idleHandle);
+      idleHandle = undefined;
+    }
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  const fire = () => {
+    idleHandle = undefined;
+    timer = undefined;
+    if (cancelled || isPageHidden()) return;
+    stopVisibility?.();
+    stopVisibility = undefined;
+    run();
+  };
+  const arm = () => {
+    if (cancelled || idleHandle !== undefined || timer !== undefined || isPageHidden()) return;
+    if (scope.requestIdleCallback && scope.cancelIdleCallback) {
+      idleHandle = scope.requestIdleCallback(fire, { timeout: NAME_RESOLVE_IDLE_MS });
+    } else {
+      timer = setTimeout(fire, 50);
+    }
+  };
+  stopVisibility = onPageVisibilityChange((hidden) => {
+    if (cancelled) return;
+    if (hidden) clearPending();
+    else arm();
+  });
+  arm();
+  return () => {
+    cancelled = true;
+    clearPending();
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
 }

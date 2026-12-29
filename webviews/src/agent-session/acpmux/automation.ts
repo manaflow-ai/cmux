@@ -78,14 +78,93 @@ const TRANSCRIPT_CHARS = 500;
 /// What a script needs to decide its next step, as plain JSON.
 export function automationState(host: AutomationHost) {
   const snapshot = host.snapshot();
-  const assistant = [...snapshot.rows].reverse().find((row) => row.kind === "assistant");
+  const rows = snapshot.rows;
+  let assistant: AcpmuxRow | undefined;
+  const transcript: Array<{ kind: AcpmuxRow["kind"]; text: string }> = [];
+  const prompts: Array<{ text: string; pending: boolean; delivery: string | null; slow: boolean }> = [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i]!;
+    const kind = row.kind;
+    if (kind === "assistant") {
+      if (assistant === undefined) assistant = row;
+      if (transcript.length < TRANSCRIPT_ROWS && typeof row.text === "string") {
+        const text = row.text;
+        transcript.push({ kind, text: text.length > TRANSCRIPT_CHARS ? text.slice(0, TRANSCRIPT_CHARS) : text });
+      }
+    } else if (kind === "user") {
+      if (transcript.length < TRANSCRIPT_ROWS && typeof row.text === "string") {
+        const text = row.text;
+        transcript.push({ kind, text: text.length > TRANSCRIPT_CHARS ? text.slice(0, TRANSCRIPT_CHARS) : text });
+      }
+      if (prompts.length < TRANSCRIPT_ROWS) {
+        const text = row.text ?? "";
+        prompts.push({
+          text: text.length > TRANSCRIPT_CHARS ? text.slice(0, TRANSCRIPT_CHARS) : text,
+          pending: row.pending === true,
+          delivery: row.delivery?.state ?? null,
+          slow: row.delivery?.slow === true,
+        });
+      }
+    }
+    if (assistant !== undefined && transcript.length === TRANSCRIPT_ROWS && prompts.length === TRANSCRIPT_ROWS) {
+      break;
+    }
+  }
+  if (transcript.length > 1) transcript.reverse();
+  if (prompts.length > 1) prompts.reverse();
   const groups = snapshot.permissionGroups;
+  const rawGroups = groups?.groups;
+  const permissionGroups: Array<{
+    groupId: string;
+    revision: number;
+    state: string;
+    decisions: PermissionDecision[];
+    items: number;
+  }> = [];
+  if (rawGroups) {
+    for (let i = 0; i < rawGroups.length; i += 1) {
+      const group = rawGroups[i]!;
+      if (group.state === "pending" || group.state === "collecting") {
+        permissionGroups.push({
+          groupId: group.groupId,
+          revision: group.revision,
+          state: group.state,
+          decisions: group.decisions,
+          items: group.items.length,
+        });
+      }
+    }
+  }
+  const rawQueue = snapshot.queue;
+  const queued: string[] = [];
+  for (let i = 0; i < rawQueue.length; i += 1) {
+    const prompt = rawQueue[i]!.prompt;
+    queued.push(prompt.length > TRANSCRIPT_CHARS ? prompt.slice(0, TRANSCRIPT_CHARS) : prompt);
+  }
+  const rawSessions = snapshot.sessions;
+  const sessions: Array<{
+    sessionId: string;
+    title: string | null;
+    harness: string | null;
+    status: string | null;
+    unread: boolean;
+  }> = [];
+  for (let i = 0; i < rawSessions.length; i += 1) {
+    const session = rawSessions[i]!;
+    sessions.push({
+      sessionId: session.sessionId,
+      title: session.displayTitle ?? session.title ?? session.name ?? null,
+      harness: session.harness ?? null,
+      status: session.status ?? null,
+      unread: session.unread === true,
+    });
+  }
   return {
     connection: snapshot.connection,
     sessionId: snapshot.sessionId ?? null,
     harness: snapshot.summary?.harness ?? null,
     isWorking: snapshot.isWorking,
-    rows: snapshot.rows.length,
+    rows: rows.length,
     /// Whether the chat's first frame drew from a kept tail (tailCache.ts, a fork's forkTail.ts):
     /// on the frame it opened, with no cold fade (scripts/cmux-next/fork-open-bench.py).
     drewKeptTail: snapshot.drewKeptTail === true,
@@ -98,30 +177,13 @@ export function automationState(host: AutomationHost) {
     unavailable: snapshot.unavailable ?? null,
     /// The chat as the pane shows it: the last TRANSCRIPT_ROWS user and assistant rows, each cut
     /// at TRANSCRIPT_CHARS, so a live proof checks the real text, not only a row count.
-    transcript: snapshot.rows
-      .filter((row) => (row.kind === "user" || row.kind === "assistant") && typeof row.text === "string")
-      .slice(-TRANSCRIPT_ROWS)
-      .map((row) => ({ kind: row.kind, text: (row.text ?? "").slice(0, TRANSCRIPT_CHARS) })),
+    transcript,
     lastAssistant: assistant ? { text: assistant.text ?? "", streaming: assistant.streaming === true } : null,
     /// The last prompts as the pane draws them, with their way to the agent (composer-delivery-DESIGN.md):
     /// a live proof of a send that stays "Still sending" reads it here.
-    prompts: snapshot.rows
-      .filter((row) => row.kind === "user")
-      .slice(-TRANSCRIPT_ROWS)
-      .map((row) => ({
-        text: (row.text ?? "").slice(0, TRANSCRIPT_CHARS),
-        pending: row.pending === true,
-        delivery: row.delivery?.state ?? null,
-        slow: row.delivery?.slow === true,
-      })),
-    queued: snapshot.queue.map((entry) => entry.prompt.slice(0, TRANSCRIPT_CHARS)),
-    sessions: snapshot.sessions.map((session) => ({
-      sessionId: session.sessionId,
-      title: session.displayTitle ?? session.title ?? session.name ?? null,
-      harness: session.harness ?? null,
-      status: session.status ?? null,
-      unread: session.unread === true,
-    })),
+    prompts,
+    queued,
+    sessions,
     permission: snapshot.permission?.pending
       ? {
           permissionId: snapshot.permission.permissionId,
@@ -129,19 +191,11 @@ export function automationState(host: AutomationHost) {
           options: snapshot.permission.options,
         }
       : null,
-    permissionGroups: (groups?.groups ?? [])
-      .filter((group) => group.state === "pending" || group.state === "collecting")
-      .map((group) => ({
-        groupId: group.groupId,
-        revision: group.revision,
-        state: group.state,
-        decisions: group.decisions,
-        items: group.items.length,
-      })),
+    permissionGroups,
     /// Every file the chat's edits changed: those with counts, then those listed without (an edit
     /// with no diff, a Write whose old contents are unknown), as the edited-files card lists them:
     /// once per file (model.ts `pathKey`), as its first path names it.
-    changedFiles: changedFiles(snapshot.rows),
+    changedFiles: changedFiles(rows),
     /// What has the page's focus: composer, none, or the focused element.
     focus: focusedArea(typeof document === "undefined" ? null : document.activeElement),
   };
@@ -149,10 +203,28 @@ export function automationState(host: AutomationHost) {
 
 /// The chat's changed files for `changedFiles`: those with counts, then those without, each once.
 function changedFiles(rows: readonly AcpmuxRow[]): string[] {
-  const byKey = new Map<string, string>();
-  for (const file of [...turnFiles([...rows]), ...turnPathsOnly(rows)])
-    if (!byKey.has(pathKey(file))) byKey.set(pathKey(file), file.path);
-  return [...byKey.values()];
+  const counted = turnFiles(rows);
+  const pathsOnly = turnPathsOnly(rows);
+  if (counted.length === 0 && pathsOnly.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = 0; i < counted.length; i += 1) {
+    const file = counted[i]!;
+    const key = pathKey(file);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(file.path);
+    }
+  }
+  for (let i = 0; i < pathsOnly.length; i += 1) {
+    const file = pathsOnly[i]!;
+    const key = pathKey(file);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(file.path);
+    }
+  }
+  return out;
 }
 
 /// `{error}` when the chat never made `method` ready (host.ready), else undefined. A verb that reports
@@ -317,10 +389,23 @@ export function models(host: AutomationHost) {
 /// Opens the changes view of the latest turn that edited files, as its card's Open in Changes does.
 export function openChanges(host: AutomationHost) {
   const rows = host.snapshot().rows;
-  const edited = [...rows]
-    .reverse()
-    .find((row) => row.kind === "activity" && (row.items ?? []).some((item) => item.tool?.diffs?.length));
+  let edited: AcpmuxRow | undefined;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i]!;
+    if (row.kind !== "activity" || !row.items) continue;
+    const items = row.items;
+    for (let j = 0; j < items.length; j += 1) {
+      if (items[j]!.tool?.diffs?.length) {
+        edited = row;
+        break;
+      }
+    }
+    if (edited !== undefined) break;
+  }
   if (!edited) return { error: "no turn with edited files" };
   host.openDiff(edited.id);
-  return { opened: edited.id, files: turnFiles([edited]).map((file) => file.path) };
+  const turned = turnFiles([edited]);
+  const files: string[] = [];
+  for (let i = 0; i < turned.length; i += 1) files.push(turned[i]!.path);
+  return { opened: edited.id, files };
 }

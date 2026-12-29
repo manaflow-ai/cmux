@@ -107,34 +107,25 @@ struct SidebarBottomCardSlot {
             let across = NSRect(x: inset, y: 0, width: width, height: 1).integral
             return NSRect(x: across.minX, y: (2 * (bottom - Metrics.space2 - height)).rounded(.down) / 2, width: across.width, height: height)
         }
-        nowPlaying.isHidden = shown != .nowPlaying
-        nowPlaying.frame = frame(.nowPlaying, height: nowPlaying.nowPlaying.map(SidebarNowPlayingCardView.height(for:)) ?? 0)
-        updated.isHidden = shown != .updated
+        func setFrame(_ view: NSView, _ next: NSRect) { if view.frame != next { view.frame = next } }
+        let hideNowPlaying = shown != .nowPlaying
+        if nowPlaying.isHidden != hideNowPlaying { nowPlaying.isHidden = hideNowPlaying }
+        setFrame(nowPlaying, frame(.nowPlaying, height: nowPlaying.nowPlaying.map(SidebarNowPlayingCardView.height(for:)) ?? 0))
+        let hideUpdated = shown != .updated
+        if updated.isHidden != hideUpdated { updated.isHidden = hideUpdated }
         if shown == .updated {
-            placeUpdated(area: (top + Metrics.space2)...max(top + Metrics.space2, bottom - Metrics.space2), x: inset, width: width,
-                         in: sidebar ?? updated)
-        } else {
-            updated.frame = .zero
-        }
+            placeUpdated(area: (top + Metrics.space2)...max(top + Metrics.space2, bottom - Metrics.space2), x: inset, width: width, in: sidebar ?? updated)
+        } else { setFrame(updated, .zero) }
         // A card playing its exit (``SidebarCardPresence``) keeps its place until it has gone, unless
         // another card takes that place: then it goes at once, so the two never draw over each other.
         // The download's notice under the Update Ready card stayed half shown: each progress change
         // showed it again (its configure), which cancelled its exit, and the next layout started a new one.
         if let shown, shown != .update, update.isLeaving { update.presence.hideAtOnce() }
-        if shown == .update || !update.isLeaving {
-            update.frame = frame(.update, height: update.card.map(SidebarUpdateCardView.height(for:)) ?? 0)
-        }
-        if let shown, shown != .notice {
-            notice.presence.hideAtOnce()
-        } else {
-            notice.presence.setShown(shown == .notice)
-        }
+        if shown == .update || !update.isLeaving { setFrame(update, frame(.update, height: update.card.map(SidebarUpdateCardView.height(for:)) ?? 0)) }
+        if let shown, shown != .notice { notice.presence.hideAtOnce() } else { notice.presence.setShown(shown == .notice) }
         // Measured only when it shows: a hidden notice's progress changes would measure its text each layout.
-        if shown == .notice {
-            notice.frame = frame(.notice, height: notice.notice.map { notice.height(for: $0, width: width) } ?? 0)
-        } else if !notice.isLeaving {
-            notice.frame = .zero
-        }
+        if shown == .notice { setFrame(notice, frame(.notice, height: notice.notice.map { notice.height(for: $0, width: width) } ?? 0)) }
+        else if !notice.isLeaving { setFrame(notice, .zero) }
     }
 
     /// The Updated card at its anchor's end of `area`. Its open hover preview stands over the list
@@ -147,6 +138,7 @@ struct SidebarBottomCardSlot {
         // Downward from the top place, never past the area; upward from the slot, never past the sidebar's top.
         let grow = atTop ? min(extra, max(0, area.upperBound - rest.maxY)) : min(extra, max(0, rest.minY - Metrics.space2))
         let grown = NSRect(x: rest.minX, y: atTop ? rest.minY : rest.minY - grow, width: rest.width, height: rest.height + grow)
-        updated.frame = updated.displaced(grown, in: sidebar)
+        let target = updated.displaced(grown, in: sidebar)
+        if updated.frame != target { updated.frame = target }
     }
 }

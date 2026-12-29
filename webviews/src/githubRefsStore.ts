@@ -13,6 +13,7 @@
 //   a number is never bound to a repository without evidence (Leo: "this was erroneously marked hq
 //   instead of infra"; "like this became cmux instead of cmuxterm-hq for some reason").
 import { utf8Decoder, utf8Encoder } from "./ui/utf8";
+import { isPageHidden, onPageVisibilityChange } from "./ui/visibleInterval";
 import { GITHUB_REFS_WASM } from "./githubRefs.wasm";
 
 type Exports = {
@@ -73,7 +74,9 @@ let scannedWith = -1;
 
 function instance(): Exports {
   if (wasm) return wasm;
-  const bytes = Uint8Array.from(atob(GITHUB_REFS_WASM), (c) => c.charCodeAt(0));
+  const binary = atob(GITHUB_REFS_WASM);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
   // 70 KB: compiled at once, so the first reply draws its links (WebKit compiles any size on the page).
   wasm = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports as unknown as Exports;
   const saved = storage()?.getItem(SAVED);
@@ -159,19 +162,60 @@ function repoName(id: number): string {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
-/** Saves the app-wide part a while after it changed (one write for a burst of rows). */
-function scheduleSave() {
-  if (saveTimer !== undefined || !storage()) return;
+let savePending = false;
+let saveStart = 0;
+let unsubscribeSaveVisibility: (() => void) | undefined;
+
+function clearPendingSave(): void {
+  savePending = false;
+  unsubscribeSaveVisibility?.();
+  unsubscribeSaveVisibility = undefined;
+  if (saveTimer !== undefined) {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+  }
+}
+
+function flushSave(): void {
+  clearPendingSave();
+  const saved = answer(instance().gr_export());
+  const store = storage();
+  if (saved && store) {
+    try {
+      if (store.getItem(SAVED) !== saved) store.setItem(SAVED, saved);
+    } catch {}
+  }
+}
+
+function armSave(now = Date.now(), initial = false): void {
+  if (!savePending || saveTimer !== undefined || isPageHidden()) return;
+  const remaining = Math.max(0, SAVE_AFTER_MS - Math.max(0, now - saveStart));
+  if (remaining === 0 && !initial) return flushSave();
+  // timeout: debounce githubRefs localStorage export while visible (hibernates while hidden).
   saveTimer = setTimeout(() => {
     saveTimer = undefined;
-    const saved = answer(instance().gr_export());
-    const store = storage();
-    if (saved && store) {
-      try {
-        if (store.getItem(SAVED) !== saved) store.setItem(SAVED, saved);
-      } catch {}
-    }
-  }, SAVE_AFTER_MS);
+    if (savePending && !isPageHidden()) flushSave();
+  }, remaining);
+}
+
+/** Saves the app-wide part a while after it changed (one write for a burst of rows). */
+function scheduleSave() {
+  if (savePending || !storage()) return;
+  savePending = true;
+  saveStart = Date.now();
+  armSave(saveStart, true);
+  if (savePending && !unsubscribeSaveVisibility) {
+    unsubscribeSaveVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (saveTimer !== undefined) {
+          clearTimeout(saveTimer);
+          saveTimer = undefined;
+        }
+        return;
+      }
+      armSave();
+    });
+  }
 }
 
 /** A chat's folder remote (`owner/repo`), or none. */
@@ -191,24 +235,33 @@ export function rememberRepository(repository: string): void {
 /** Where nothing bounds a read (Rust's `u32::MAX`). */
 const LAST = 0xffff_ffff;
 
+const MAY_NAME_RE = /#|github\.com|-R|--repo/;
+
 /** Whether `text` can name a repository at all; most rows (a command's output, prose) do not, and
  *  never reach the store. */
-export const mayName = (text: string) => /#|github\.com|-R|--repo/.test(text);
+export const mayName = (text: string) => MAY_NAME_RE.test(text);
 
 /** Reads the texts a chat showed, each at its row (`chat` undefined: app-wide only), in one call;
  *  returns the chat's version after ([`chatVersion`]). */
 export function observeTexts(chat: string | undefined, texts: readonly (readonly [number, string])[]): number {
   let units = 0;
-  for (const [, text] of texts) if (mayName(text)) units += 4 + text.length;
-  if (!units) return chat === undefined ? 0 : chatVersion(chat);
+  let matching: (readonly [number, string])[] | undefined;
+  for (let i = 0; i < texts.length; i += 1) {
+    const entry = texts[i]!;
+    if (!MAY_NAME_RE.test(entry[1])) continue;
+    if (!matching) matching = [];
+    matching.push(entry);
+    units += 4 + entry[1].length;
+  }
+  if (!matching) return chat === undefined ? 0 : chatVersion(chat);
   const exports = instance();
   const id = chat === undefined ? NO_CHAT : chatId(chat);
   const version = withUnits(
     units,
     (into) => {
       let at = 0;
-      for (const [row, text] of texts) {
-        if (!mayName(text)) continue;
+      for (let i = 0; i < matching.length; i += 1) {
+        const [row, text] = matching[i]!;
         const where = Math.min(row, LAST);
         into[at] = where & 0xffff;
         into[at + 1] = where >>> 16;
@@ -317,8 +370,7 @@ export function resetGithubRefs(): void {
   scanned = new Map();
   scannedChars = 0;
   scannedWith = -1;
-  if (saveTimer !== undefined) clearTimeout(saveTimer);
-  saveTimer = undefined;
+  clearPendingSave();
 }
 
 /** Forgets the scanned texts, so the next scan reads each again (benches). */

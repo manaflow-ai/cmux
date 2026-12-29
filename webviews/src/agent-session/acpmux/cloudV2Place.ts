@@ -149,7 +149,7 @@ export function cloudV2MoveView(
   now: number,
 ): MoveView {
   const toCloud = move.kind === "move";
-  return {
+  const view: { -readonly [K in keyof MoveView]: MoveView[K] } = {
     session,
     direction: toCloud ? "toCloud" : "toLocal",
     trigger: "person",
@@ -168,9 +168,10 @@ export function cloudV2MoveView(
     runsAt: toCloud ? "local" : "cloud",
     carries: [],
     interruptsTurn: false,
-    ...(reason ? { reason } : {}),
     canRetry: move.state === "failed",
   };
+  if (reason) view.reason = reason;
+  return view;
 }
 
 /// The chat's place with Cloud v2 on. A bridge chat is in Cloud unless the bridge says it came back; it offers Local
@@ -190,22 +191,24 @@ export function cloudV2PlaceState(
     // `lab` remains in the options shape for older callers. AutoCloud is now a normal Cloud placement choice.
     const modes: PlaceMode[] = moved ? ["local", "cloud", "auto"] : [];
     const policy = moved ? POLICY_MODE[moved.policy] : "cloud";
-    return {
+    const out: { -readonly [K in keyof PlaceState]: PlaceState[K] } = {
       mode: policy,
       at: moved?.place ?? "cloud",
       modes,
-      ...(view ? { move: view } : {}),
     };
+    if (view) out.move = view;
+    return out;
   }
   // A chat of this computer: the app's own state without its Cloud's gate, and never its AutoCloud (the bridge
   // has none for a chat it has not moved).
-  return {
+  const out: { -readonly [K in keyof PlaceState]: PlaceState[K] } = {
     mode: "local",
     at: "local",
-    ...(place?.cloudName ? { cloudName: place.cloudName } : {}),
     modes: ["local", "cloud"],
-    ...(view ? { move: view } : {}),
   };
+  if (place?.cloudName) out.cloudName = place.cloudName;
+  if (view) out.move = view;
+  return out;
 }
 
 function subscribe(listener: () => void) {

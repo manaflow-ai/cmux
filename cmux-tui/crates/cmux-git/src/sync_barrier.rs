@@ -81,7 +81,7 @@ pub enum BarrierState {
 /// caller that must serialize a write itself should retain [`Ready`] from
 /// [`probe`] through its mutation instead.
 pub fn wait_ready(path: &Path, timeout: Duration) -> io::Result<()> {
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now().checked_add(timeout);
     loop {
         match probe_with(path, deadline, false, |_, _| Ok(false))? {
             Probe::Ready(ready) => {
@@ -92,7 +92,7 @@ pub fn wait_ready(path: &Path, timeout: Duration) -> io::Result<()> {
                 return Err(io::Error::other("repository synchronization failed; retry the sync"));
             }
             Probe::HeadReady | Probe::Syncing => {
-                if Instant::now() >= deadline {
+                if deadline.is_some_and(|end| Instant::now() >= end) {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "repository synchronization did not finish",
@@ -444,13 +444,13 @@ pub fn reopen_ended(folder: &Path) -> io::Result<Reopen> {
     // A reader's probe holds the marker shared for a moment, which fails an exclusive take as
     // a producer's would. Only while a shared take still succeeds (readers alone) is it worth
     // another try; a producer that began meanwhile holds it exclusively, and its sync decides.
-    let until = Instant::now() + Duration::from_secs(2);
+    let until = Instant::now().checked_add(Duration::from_secs(2));
     loop {
         match Sync::begin(folder) {
             Ok(sync) => return sync.complete().map(|()| Reopen::Marked),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 let readers_only = try_take(open(&marker(folder)?, false)?, Kind::Shared)?.is_ok();
-                if !readers_only || Instant::now() >= until {
+                if !readers_only || until.is_some_and(|end| Instant::now() >= end) {
                     return Ok(Reopen::Held);
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -487,14 +487,14 @@ fn resolved(path: &Path) -> io::Result<PathBuf> {
 /// returns immediately, so a running sync never blocks a reader thread.
 /// No marker means an ordinary local repository, which needs no sync wait.
 pub fn probe(path: &Path) -> io::Result<Probe> {
-    probe_within(path, Instant::now() + LOCK_WAIT)
+    probe_with(path, Instant::now().checked_add(LOCK_WAIT), true, |_, _| Ok(false))
 }
 
 /// [`probe`], whose creation-lease waits all end by `deadline`: one shared budget for every
 /// ancestor, not a full wait each, so a caller with its own deadline (a hook answered within its
 /// registered timeout) is never held past it. A wait that runs out is a [`LockWaitElapsed`].
 pub fn probe_within(path: &Path, deadline: Instant) -> io::Result<Probe> {
-    probe_with(path, deadline, true, |_, _| Ok(false))
+    probe_with(path, Some(deadline), true, |_, _| Ok(false))
 }
 
 /// Non-leasing barrier observation for callers that only check whether a sync is
@@ -503,7 +503,7 @@ pub fn probe_within(path: &Path, deadline: Instant) -> io::Result<Probe> {
 /// [`Sync::begin`] markers are always caught because `Sync::begin` creates and
 /// locks the repository marker before taking the creation lock.
 pub fn observe(path: &Path) -> io::Result<BarrierState> {
-    match probe_with(path, Instant::now() + LOCK_WAIT, false, |_, _| Ok(false))? {
+    match probe_with(path, Instant::now().checked_add(LOCK_WAIT), false, |_, _| Ok(false))? {
         Probe::Ready(_) => Ok(BarrierState::Ready),
         Probe::HeadReady => Ok(BarrierState::HeadReady),
         Probe::Syncing => Ok(BarrierState::Syncing),
@@ -517,7 +517,7 @@ pub fn observe(path: &Path) -> io::Result<BarrierState> {
 /// locks are still acquired shared, but missing ones are not created in `/tmp`.
 fn probe_with(
     path: &Path,
-    deadline: Instant,
+    deadline: Option<Instant>,
     create_lease: bool,
     mut held_there: impl FnMut(&Path, &Path) -> io::Result<bool>,
 ) -> io::Result<Probe> {
@@ -526,7 +526,6 @@ fn probe_with(
     let mut head_only = false;
     for folder in path.ancestors().filter(|folder| folder.parent().is_some()) {
         if folder != path.as_path() || leases_itself(folder) {
-            let budget = deadline.saturating_duration_since(Instant::now());
             let lock_file = if create_lease {
                 Some(creation_lock(folder)?)
             } else {
@@ -537,6 +536,8 @@ fn probe_with(
                 }
             };
             if let Some(lock_file) = lock_file {
+                let budget = deadline
+                    .map_or(Duration::MAX, |end| end.saturating_duration_since(Instant::now()));
                 held.push(wait_take(lock_file, Kind::Shared, budget)?);
             }
         }
@@ -588,7 +589,7 @@ pub fn wait_filled_shallow(path: &Path, timeout: Duration) -> io::Result<()> {
 }
 
 fn wait_filled_mode(path: &Path, timeout: Duration, shallow: bool) -> io::Result<()> {
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now().checked_add(timeout);
     let mut asked: Option<Instant> = None;
     loop {
         let ask = asked.is_none_or(|at| at.elapsed() >= Duration::from_millis(500));
@@ -627,7 +628,7 @@ fn wait_filled_mode(path: &Path, timeout: Duration, shallow: bool) -> io::Result
                 return Err(io::Error::other("repository synchronization failed; retry the sync"));
             }
             Probe::HeadReady | Probe::Syncing => {
-                if Instant::now() >= deadline {
+                if deadline.is_some_and(|end| Instant::now() >= end) {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "repository synchronization did not finish",

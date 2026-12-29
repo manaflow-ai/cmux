@@ -5,6 +5,7 @@
 // color with its reason when the chat cannot take what is dragged; on a drop it fades as the files
 // become chips. The state comes from the one document-level drop contract (attachments.ts
 // installFileDropLifecycle), so the overlay and the intake never disagree about a drag.
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { dragHasFiles } from "../attachments";
 
 /// What the dragged files are, for the overlay's hint.
@@ -37,16 +38,29 @@ type TransferLike = { types: readonly string[] | DOMStringList; items?: ArrayLik
 export function summarizeDrag(transfer: TransferLike | null, allowImages: boolean): DragSummary | undefined {
   if (!dragHasFiles(transfer as DataTransfer | null)) return undefined;
   const list = transfer?.items;
-  const items = list ? Array.from(list).filter((item) => item.kind === "file") : [];
-  const types = items.map((item) => item.type.toLowerCase());
-  const known = types.length > 0 && types.every(Boolean);
-  const kind: DragKind =
-    known && types.every((type) => type.startsWith("image/"))
-      ? "photos"
-      : known && types.every((type) => type === "application/pdf")
-        ? "pdfs"
-        : "files";
-  return { count: items.length, kind, refused: !allowImages && kind === "photos" };
+  let count = 0;
+  let allKnown = true;
+  let allPhotos = true;
+  let allPdfs = true;
+  if (list) {
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i]!;
+      if (item.kind !== "file") continue;
+      count += 1;
+      const rawType = item.type;
+      if (!rawType) {
+        allKnown = false;
+        allPhotos = false;
+        allPdfs = false;
+      } else if (allKnown) {
+        const lower = rawType.toLowerCase();
+        if (allPhotos && !lower.startsWith("image/")) allPhotos = false;
+        if (allPdfs && lower !== "application/pdf") allPdfs = false;
+      }
+    }
+  }
+  const kind: DragKind = count > 0 && allKnown ? (allPhotos ? "photos" : allPdfs ? "pdfs" : "files") : "files";
+  return { count, kind, refused: !allowImages && kind === "photos" };
 }
 
 /// The overlay's state for a drag at a point: `summary` of what it holds, `inside` whether the
@@ -70,6 +84,7 @@ export function sameDropState(a: DropOverlayState, b: DropOverlayState): boolean
 /// Whether a point is over `zone`'s box (the chat column), in client coordinates.
 export function pointInside(zone: Element | null | undefined, x: number, y: number): boolean {
   if (!zone) return true;
+  if (isPageHidden(zone.ownerDocument)) return false;
   return insideBox(zone.getBoundingClientRect(), x, y);
 }
 
@@ -85,7 +100,7 @@ function insideBox(box: DOMRect, x: number, y: number): boolean {
 /// intake hears the same document drag, so without this its ring drew over the empty, unseen chat
 /// area beside New Tab's own box (cmux#66531). No box: nothing here takes a drop.
 export function shownForDrop(box: Element | null | undefined): boolean {
-  if (!box?.isConnected) return false;
+  if (!box?.isConnected || isPageHidden(box.ownerDocument)) return false;
   if (box.closest("[inert]")) return false;
   const check = (box as Element & { checkVisibility?(options?: { visibilityProperty?: boolean }): boolean })
     .checkVisibility;
@@ -150,11 +165,13 @@ export class DragMemo {
 
   inside(zone: Element | null | undefined, x: number, y: number): boolean {
     if (!zone) return true;
+    if (isPageHidden(zone.ownerDocument)) return false;
     if (this.zoneBox?.zone !== zone) this.zoneBox = { zone, box: zone.getBoundingClientRect() };
     return insideBox(this.zoneBox.box, x, y);
   }
 
   shown(box: Element | null | undefined): boolean {
+    if (!box || isPageHidden(box.ownerDocument)) return false;
     if (!this.shownBox || this.shownBox.box !== box) this.shownBox = { box, shown: shownForDrop(box) };
     return this.shownBox.shown;
   }

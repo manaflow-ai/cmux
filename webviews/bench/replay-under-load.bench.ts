@@ -58,6 +58,7 @@ import type { CDPSession } from "playwright";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
 import { parseLog, type ReplayLog, longLog, rowsIn } from "./replayLogs";
 import { printProfile, type CpuProfile } from "./support/profile";
+import { sharedPaneDir } from "./support/sharedBuilds";
 import { DOM_FLOOR_HTML, PAINTER_WORKER_JS, workerOverlay } from "./support/viewportPainter";
 
 const argv = process.argv.slice(2);
@@ -303,10 +304,11 @@ async function run(): Promise<Reading> {
     };
 
     // ---------- the pane, built as production React ----------
-    const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "replay-under-load-"));
-    releases.push(() => fs.rmSync(out, { recursive: true, force: true }));
-    const { build } = await import("vite");
-    if (PAINTER !== "dom-floor")
+    const prebuilt = PAINTER !== "dom-floor" ? sharedPaneDir({ variant: Boolean(PROFILE || TRACE) }) : undefined;
+    const out = prebuilt ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "replay-under-load-"));
+    if (!prebuilt) releases.push(() => fs.rmSync(out, { recursive: true, force: true }));
+    if (PAINTER !== "dom-floor" && !prebuilt) {
+      const { build } = await import("vite");
       await build({
         configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
         build: {
@@ -316,6 +318,7 @@ async function run(): Promise<Reading> {
         },
         logLevel: "error",
       });
+    }
     const statics = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",

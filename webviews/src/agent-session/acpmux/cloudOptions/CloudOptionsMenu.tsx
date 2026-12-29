@@ -49,21 +49,26 @@ function projectFocusToken(environment: string | undefined, part: ProjectSetupPa
 
 /** Encodes a selected folder or repo that does not yet have a saved Cloud environment as an ASCII focus token
  *  (`project__<name>` or `repo__<owner>__<name>`) accepted by Swift `AgentPaneModel.settingsRoute`. */
+const FOCUS_BAD_CHARS_RE = /[^A-Za-z0-9_-]+/g;
+const FOCUS_EDGE_UNDERSCORE_RE = /^_+|_+$/g;
+
+function cleanFocusPart(raw: string): string {
+  return raw.trim().replace(FOCUS_BAD_CHARS_RE, "_").replace(FOCUS_EDGE_UNDERSCORE_RE, "");
+}
+
 function unconfiguredProjectFocus(cwd: string | undefined, repo: string | undefined): string | undefined {
-  const cleanPart = (raw: string) =>
-    raw
-      .trim()
-      .replace(/[^A-Za-z0-9_-]+/g, "_")
-      .replace(/^_+|_+$/g, "");
-  if (repo?.includes("/")) {
-    const [owner, name] = repo.split("/");
-    const cleanOwner = cleanPart(owner ?? "");
-    const cleanName = cleanPart(name ?? "");
-    if (cleanOwner && cleanName) return `repo__${cleanOwner}__${cleanName}`.slice(0, 100);
+  if (repo) {
+    const slash = repo.indexOf("/");
+    if (slash >= 0) {
+      const nextSlash = repo.indexOf("/", slash + 1);
+      const cleanOwner = cleanFocusPart(repo.slice(0, slash));
+      const cleanName = cleanFocusPart(nextSlash < 0 ? repo.slice(slash + 1) : repo.slice(slash + 1, nextSlash));
+      if (cleanOwner && cleanName) return `repo__${cleanOwner}__${cleanName}`.slice(0, 100);
+    }
   }
   const folder = folderDisplayName(cwd);
   if (folder) {
-    const clean = cleanPart(folder);
+    const clean = cleanFocusPart(folder);
     if (clean) return `project__${clean}`.slice(0, 100);
   }
   return undefined;
@@ -98,9 +103,17 @@ export function CloudOptionsMenu({
   const handleChange = (patch: Partial<CloudOptionsState>) => {
     onChange(patch);
   };
-  const currentTeam =
-    (value.team ? teams.find((team) => team.id === value.team)?.name : undefined) ??
-    teams.find((team) => team.active)?.name;
+  let currentTeam: string | undefined;
+  let activeTeam: string | undefined;
+  for (let i = 0; i < teams.length; i += 1) {
+    const team = teams[i]!;
+    if (value.team && team.id === value.team) {
+      currentTeam = team.name;
+      break;
+    }
+    if (activeTeam === undefined && team.active) activeTeam = team.name;
+  }
+  if (currentTeam === undefined) currentTeam = activeTeam;
   // The size the chat starts with when it picks none (Settings > Machines > Default Machine Size).
   const defaultSize = useDefaultCloudSize();
   const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
@@ -140,7 +153,9 @@ export function CloudOptionsMenu({
   // `environment`: Settings > Environments opens directly on that project's subpage and exact section (`?focus=<token>`).
   const openSettings = (section: SettingsSection, environment?: string) => {
     setOpen(false);
-    call("action.run", { id: "openSettings", section, ...(environment ? { environment } : {}) }).catch(() =>
+    const params: Record<string, unknown> = { id: "openSettings", section };
+    if (environment) params.environment = environment;
+    call("action.run", params).catch(() =>
       openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section])),
     );
   };

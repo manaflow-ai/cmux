@@ -94,7 +94,7 @@ async function renderOndine(libraries: DiagramLibraries, source: string): Promis
   await libraries.load("ondine");
   const ondine = (globalThis as { ondine?: OndineAPI }).ondine;
   if (!ondine) throw new DiagramLoadError("ondine", "did not load");
-  ondineRenderer ??= ondine.create({ modules: { all: ondine.wasm } });
+  if (ondineRenderer === null) ondineRenderer = ondine.create({ modules: { all: ondine.wasm } });
   return ondineRenderer.render(source).svg;
 }
 
@@ -212,7 +212,7 @@ export async function renderVega(
   const vega = globals.vega;
   if (!vega) throw new DiagramLoadError("vega", "did not load");
   // The chart sits on the page backdrop (no white card), with readable axes in dark mode.
-  const config = { background: "transparent", ...(darkScheme() ? darkVegaConfig : {}) };
+  const config = darkScheme() ? { background: "transparent", ...darkVegaConfig } : { background: "transparent" };
   let vegaSpec: Record<string, unknown> = spec;
   if (mode === "vega-lite") {
     if (!globals.vegaLite) throw new DiagramLoadError("vega-lite", "did not load");

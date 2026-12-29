@@ -11,6 +11,7 @@
 import {
   memo,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,6 +21,7 @@ import {
   type MouseEvent,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
 import { PageMenu, pageMenuKey, type PageMenuItem } from "../shared/PageMenu";
 import type { Strings } from "../shared/i18n";
@@ -38,10 +40,13 @@ import {
 import type { StashNotice, StashStore } from "./store";
 import type { StashGroup, StashMember } from "./types";
 import { intl } from "../../ui/intl";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
 
 /** Row and group-header heights before the first of their kind is measured (styles.css). */
 const ROW_ESTIMATE = 28;
+const NARROW_LIST_OPTS: Intl.ListFormatOptions = { style: "narrow" };
+const EMPTY_TABS: readonly string[] = [];
 const HEADER_ESTIMATE = 40;
 /** About one viewport of rows above and below the visible ones. */
 const OVERSCAN = 24;
@@ -136,23 +141,44 @@ export function StashPage({ store, strings }: { store: StashStore; strings: Stri
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
       const last = range.count - 1;
-      const neighbours = focusedItem >= 0 ? [focusedItem - 1, focusedItem + 1] : [];
-      for (const kept of [focusedItem, menuItem, 0, last, ...neighbours])
-        if (kept >= 0 && kept <= last && !indexes.includes(kept)) {
-          indexes.push(kept);
-          indexes.sort((a, b) => a - b);
-        }
+      if (last < 0) return indexes;
+      insertSortedUnique(indexes, 0, last);
+      insertSortedUnique(indexes, last, last);
+      insertSortedUnique(indexes, focusedItem, last);
+      insertSortedUnique(indexes, menuItem, last);
+      if (focusedItem >= 0) {
+        insertSortedUnique(indexes, focusedItem - 1, last);
+        insertSortedUnique(indexes, focusedItem + 1, last);
+      }
       return indexes;
     },
   });
   const measure = useCallback(
     (node: HTMLElement | null) => {
       const kind = node?.dataset.size as SizeKind | undefined;
-      if (node && kind && !sizes.current.has(kind) && node.offsetHeight > 0) sizes.current.set(kind, node.offsetHeight);
+      if (node && kind && !sizes.current.has(kind) && !isPageHidden(node.ownerDocument) && node.offsetHeight > 0) {
+        sizes.current.set(kind, node.offsetHeight);
+      }
       virtualizer.measureElement(node);
     },
     [virtualizer],
   );
+  useLayoutEffect(() => {
+    if (!scroller) return;
+    const doc = scroller.ownerDocument;
+    return onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      let updated = false;
+      for (const node of scroller.querySelectorAll<HTMLElement>("[data-size]")) {
+        const kind = node.dataset.size as SizeKind | undefined;
+        if (kind && !sizes.current.has(kind) && node.offsetHeight > 0) {
+          sizes.current.set(kind, node.offsetHeight);
+          updated = true;
+        }
+      }
+      if (updated) virtualizer.measure();
+    }, doc);
+  }, [scroller, virtualizer]);
 
   const showMenu = (key: string, x: number, y: number, returnFocus: HTMLElement | null, items: PageMenuItem[]) =>
     setMenu({ session: ++menuSession.current, x, y, items, returnFocus, key });
@@ -472,11 +498,11 @@ const StashRow = memo(function StashRow({
   onMenu,
   onMenuKey,
 }: RowProps) {
-  const tabs = workspaceTabs(member);
   const workspace = isWorkspace(member);
+  const tabs = workspace ? workspaceTabs(member) : EMPTY_TABS;
   const aside = workspace
     ? tabs.length
-      ? intl.ListFormat(language, { style: "narrow" }).format(tabs)
+      ? intl.ListFormat(language, NARROW_LIST_OPTS).format(tabs)
       : undefined
     : memberHost(member);
   return (

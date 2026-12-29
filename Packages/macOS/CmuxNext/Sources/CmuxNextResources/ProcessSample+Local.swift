@@ -1,4 +1,4 @@
-import CmuxNextWakeups
+import CmuxNextCompat
 import Foundation
 
 extension ProcessSample {

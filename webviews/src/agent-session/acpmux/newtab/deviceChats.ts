@@ -7,37 +7,47 @@ import { useSyncExternalStore } from "react";
 /// `parent`: the chat whose agent started this one; such a chat folds under it, never on its own.
 export type DeviceChat = { key: string; harness: string; title?: string; updatedAt: number; parent?: string };
 
-let chats: DeviceChat[] = [];
+const EMPTY_CHATS: DeviceChat[] = [];
+let chats: DeviceChat[] = EMPTY_CHATS;
 let pushes = 0;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// Replaces the list from a host push; anything malformed is dropped.
 export function setDeviceChats(value: unknown): void {
-  const next = Array.isArray(value)
-    ? value.flatMap((item): DeviceChat[] => {
-        const chat = item as Partial<DeviceChat> | null;
-        if (!chat || typeof chat.key !== "string" || typeof chat.harness !== "string") return [];
-        const updatedAt = typeof chat.updatedAt === "number" ? chat.updatedAt : 0;
-        return [
-          {
-            key: chat.key,
-            harness: chat.harness,
-            updatedAt,
-            ...(typeof chat.title === "string" && chat.title ? { title: chat.title } : {}),
-            ...(typeof chat.parent === "string" && chat.parent ? { parent: chat.parent } : {}),
-          },
-        ];
-      })
-    : [];
-  chats = next;
+  if (!Array.isArray(value) || value.length === 0) {
+    chats = EMPTY_CHATS;
+  } else {
+    const out: DeviceChat[] = [];
+    for (let i = 0; i < value.length; i += 1) {
+      const chat = value[i] as Partial<DeviceChat> | null;
+      if (!chat || typeof chat.key !== "string" || typeof chat.harness !== "string") continue;
+      const next: DeviceChat = {
+        key: chat.key,
+        harness: chat.harness,
+        updatedAt: typeof chat.updatedAt === "number" ? chat.updatedAt : 0,
+      };
+      if (typeof chat.title === "string" && chat.title) next.title = chat.title;
+      if (typeof chat.parent === "string" && chat.parent) next.parent = chat.parent;
+      out.push(next);
+    }
+    chats = out.length > 0 ? out : EMPTY_CHATS;
+  }
   pushes += 1;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// A new page's start (tests): no chats pushed yet. A test that pushes the list calls this in its
 /// teardown, so a later file's New Tab is not drawn as a Mac that already has chats.
 export function resetDeviceChatsForTests(): void {
-  chats = [];
+  chats = EMPTY_CHATS;
   pushes = 0;
 }
 
@@ -59,7 +69,10 @@ export function subscribeDeviceChats(listener: () => void): () => void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 export function useDeviceChats(): DeviceChat[] {

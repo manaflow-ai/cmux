@@ -3,8 +3,7 @@
 
 use super::*;
 use crate::config::{Config, StoreMode};
-use std::path::Path;
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 /// A purge that has deleted the chat's records but not yet left the session map (its cleanup,
 /// `purge_seam`) holds the close lock: a restore that comes then waits for it, and is refused,
@@ -387,7 +386,7 @@ struct RefusingStore {
     inner: Box<dyn crate::store::Store>,
     fail: Arc<std::sync::atomic::AtomicBool>,
 }
-
+impl crate::store::StoreOps for RefusingStore {}
 impl crate::store::Store for RefusingStore {
     fn list(&self) -> anyhow::Result<Vec<crate::store::SessionMeta>> {
         self.inner.list()
@@ -772,7 +771,7 @@ impl CrashingStore {
         Ok(())
     }
 }
-
+impl crate::store::StoreOps for CrashingStore {}
 impl crate::store::Store for CrashingStore {
     fn list(&self) -> anyhow::Result<Vec<crate::store::SessionMeta>> {
         self.inner.list()
@@ -1581,7 +1580,7 @@ async fn tab_recovery_restore_requires_a_successful_result() {
         ]);
         hub.journal_restore(&restore_params(&session, records)).await.unwrap();
         let meta = session.meta();
-        let turn = meta.last_turn.as_ref().unwrap();
+        let turn = meta.last_turn.as_ref().unwrap().to_value();
         assert_eq!(turn.get("status"), Some(&json!("failed")), "{result}");
         assert_eq!(turn.get("recoveredAt"), recovered.then_some(&json!(200)), "{result}");
     }

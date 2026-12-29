@@ -25,8 +25,10 @@ export const ATTENTION_OPEN_OP = "chat.attention.open";
 const MAX_TEXT = 512;
 
 const EMPTY: readonly AttentionTab[] = [];
+const NOOP = () => {};
 let tabs: readonly AttentionTab[] = EMPTY;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 const text = (value: unknown) => (typeof value === "string" ? value.slice(0, MAX_TEXT) : "");
 
@@ -34,7 +36,10 @@ const text = (value: unknown) => (typeof value === "string" ? value.slice(0, MAX
 export function parseAttentionTabs(value: unknown): AttentionTab[] {
   if (!Array.isArray(value)) return [];
   const parsed: AttentionTab[] = [];
-  for (const raw of value as unknown[]) {
+  let sorted = true;
+  let prevAtMs = Infinity;
+  for (let i = 0; i < value.length; i += 1) {
+    const raw = value[i];
     if (!raw || typeof raw !== "object") continue;
     const entry = raw as Record<string, unknown>;
     const tabId = text(entry.tabId);
@@ -43,6 +48,8 @@ export function parseAttentionTabs(value: unknown): AttentionTab[] {
     const atMs = entry.atMs;
     if (entry.kind !== "tab" || !tabId || !reason) continue;
     if (typeof atMs !== "number" || !Number.isSafeInteger(atMs) || atMs < 0) continue;
+    if (atMs > prevAtMs) sorted = false;
+    prevAtMs = atMs;
     parsed.push({
       tabId,
       reason,
@@ -51,14 +58,29 @@ export function parseAttentionTabs(value: unknown): AttentionTab[] {
       atMs,
     });
   }
-  return parsed.sort((a, b) => b.atMs - a.atMs);
+  if (!sorted && parsed.length > 1) parsed.sort((a, b) => b.atMs - a.atMs);
+  return parsed;
 }
 
 /// Replaces the list from a host push; anything malformed is dropped.
 export function setAttentionTabs(value: unknown): void {
   const next = parseAttentionTabs(value);
   tabs = next.length === 0 ? EMPTY : next;
-  for (const listener of listeners) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 }
 
 export function attentionTabs(): readonly AttentionTab[] {
@@ -67,11 +89,14 @@ export function attentionTabs(): readonly AttentionTab[] {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 function subscribeNone(): () => void {
-  return () => {};
+  return NOOP;
 }
 
 function noTabs(): readonly AttentionTab[] {

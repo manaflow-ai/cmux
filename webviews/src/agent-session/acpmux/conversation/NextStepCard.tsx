@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import React, {
   memo,
   useEffect,
@@ -252,16 +253,36 @@ export const NextStepCard = memo(function NextStepCard({
   useLayoutEffect(() => {
     const element = textRef.current;
     if (!element || whole) return;
+    const doc = element.ownerDocument;
     const readClipped = () =>
       Array.from(element.children).some(
         (child) => child.clientHeight > 0 && child.scrollHeight > child.clientHeight + 1,
       );
     let lastClipped: boolean | undefined;
-    if (element.clientHeight > 0) {
-      lastClipped = readClipped();
-      setClipped(lastClipped);
+    let pendingHidden = false;
+    const syncNow = () => {
+      if (element.clientHeight <= 0) return;
+      const next = readClipped();
+      if (next === lastClipped) return;
+      lastClipped = next;
+      setClipped(next);
+    };
+    if (isPageHidden(doc)) {
+      pendingHidden = true;
+    } else {
+      syncNow();
     }
-    return observeElementResize(element, () => {
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pendingHidden) {
+        pendingHidden = false;
+        syncNow();
+      }
+    }, doc);
+    const stopResize = observeElementResize(element, () => {
+      if (isPageHidden(doc)) {
+        pendingHidden = true;
+        return;
+      }
       if (element.clientHeight <= 0) return;
       const next = readClipped();
       if (next === lastClipped) return;
@@ -270,6 +291,10 @@ export const NextStepCard = memo(function NextStepCard({
         setClipped(next);
       };
     });
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [ask.question, ask.detail, whole, settled]);
   const send = (text: string, typed = false) => {
     const label = text.trim();

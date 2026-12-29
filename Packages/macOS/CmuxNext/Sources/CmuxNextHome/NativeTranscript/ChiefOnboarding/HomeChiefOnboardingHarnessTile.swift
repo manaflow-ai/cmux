@@ -7,6 +7,31 @@ import CmuxNextDesign
 /// (Default), a radio mark at the end, and one line under them (11). The picked one sits on
 /// the selection fill with a lit ring. A click picks it.
 final class HomeChiefOnboardingHarnessTile: NSView {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedPaintKey: Equatable {
+        let bg, border, ringBorder, fill: ColorKey
+        let borderWidth, ringWidth: CGFloat
+        let isOn, radioHidden: Bool
+    }
+
+    private struct DetailHeightKey: Equatable {
+        let text: String
+        let scale: CGFloat
+        let width: CGFloat
+    }
+
+    private struct SetupKey: Equatable {
+        let state: SetupState?
+        let line: String
+    }
+
     let id: String
     private let mark = NSImageView()
     private let markTile = NSView()
@@ -28,8 +53,14 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     private let fill = CALayer()
     private let dot = CALayer()
     private var scale: CGFloat = 1
+    private var appliedScale: CGFloat?
     private var ink: HomeChiefOnboardingInk?
     private var accent = NSColor.systemBlue
+    private var appliedPaintKey: AppliedPaintKey?
+    private var appliedSetupKey: SetupKey?
+    private var cachedDetailHeight: (key: DetailHeightKey, height: CGFloat)?
+    var onPaint: (@MainActor () -> Void)?
+    var onMeasureDetailHeight: (@MainActor () -> Void)?
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var tracking: NSTrackingArea?
     var onClick: () -> Void = {}
@@ -83,6 +114,8 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     /// The harnesses whose lab mark is in the brand's own colours (Claude's orange, Antigravity's Gemini star);
     /// the others draw in the text colour (`currentColor`).
     private static let colouredMarks: Set<String> = ["claude", "gemini"]
+    private static let checkmarkImage = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+    private static let infoCircleImage = NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
 
     /// The harness's mark, filling its 13 point box as the lab's SVG does: in the brand's colours for `dark` or
     /// light surfaces, or a template the tile tints.
@@ -106,6 +139,8 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     nonisolated override var isFlipped: Bool { true }
 
     func applyScale(_ scale: CGFloat) {
+        guard appliedScale != scale else { return }
+        appliedScale = scale
         self.scale = scale
         layer?.cornerRadius = Self.radius * scale
         markTile.layer?.cornerRadius = 5 * scale
@@ -115,6 +150,7 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         detail.font = .systemFont(ofSize: TypeScale.Base.caption * scale)
         stateLabel.font = .systemFont(ofSize: TypeScale.Base.caption * scale, weight: TypeScale.regular)
         stateCheck.symbolConfiguration = .init(pointSize: 9.5 * scale, weight: TypeScale.emphasis)
+        paint()
         needsLayout = true
     }
 
@@ -134,21 +170,27 @@ final class HomeChiefOnboardingHarnessTile: NSView {
 
     /// Shows the harness's setup at the trailing edge (nil: the radio) and `line` under its name.
     func showSetup(_ state: SetupState?, line: String?) {
-        if detail.stringValue != line ?? "" { detail.stringValue = line ?? "" }
+        let nextLine = line ?? ""
+        let setupKey = SetupKey(state: state, line: nextLine)
+        guard appliedSetupKey != setupKey else { return }
+        appliedSetupKey = setupKey
+        if detail.stringValue != nextLine { detail.stringValue = nextLine }
         setupState = state
-        stateLabel.stringValue = switch state {
+        let nextLabel = switch state {
         case .ready: HomeChiefOnboardingStrings.stateReady
         case .setUp: HomeChiefOnboardingStrings.stateSetUp
         case .installing: HomeChiefOnboardingStrings.stateInstalling
         case .signingIn: HomeChiefOnboardingStrings.stateSigningIn
         case nil: ""
         }
-        stateLabel.isHidden = state == nil
-        stateCheck.image = switch state {
-        case .ready: NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
-        case .setUp: NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
+        if stateLabel.stringValue != nextLabel { stateLabel.stringValue = nextLabel }
+        if stateLabel.isHidden != (state == nil) { stateLabel.isHidden = state == nil }
+        let nextCheck: NSImage? = switch state {
+        case .ready: Self.checkmarkImage
+        case .setUp: Self.infoCircleImage
         default: nil
         }
+        if stateCheck.image !== nextCheck { stateCheck.image = nextCheck }
         stateCheck.isHidden = state != .ready && state != .setUp
         let busy = state == .installing || state == .signingIn
         stateSpinner.spin(busy)
@@ -168,26 +210,43 @@ final class HomeChiefOnboardingHarnessTile: NSView {
 
     private func paint() {
         guard let ink else { return }
+        let bg = isOn ? ink.selection : isHovered ? ink.hover : ink.inset
+        let border = isOn ? ink.ring : ink.separator
+        let borderWidth = hairline
+        let ringWidth = 1.5 * scale
+        let radioHidden = setupState != nil
+        let key = AppliedPaintKey(
+            bg: ColorKey(bg), border: ColorKey(border), ringBorder: ColorKey(ink.tertiary), fill: ColorKey(accent),
+            borderWidth: borderWidth, ringWidth: ringWidth, isOn: isOn, radioHidden: radioHidden
+        )
+        guard appliedPaintKey != key else { return }
+        appliedPaintKey = key
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.backgroundColor = (isOn ? ink.selection : isHovered ? ink.hover : ink.inset).cgColor
-        layer?.borderColor = (isOn ? ink.ring : ink.separator).cgColor
-        layer?.borderWidth = hairline
-        ring.borderWidth = 1.5 * scale
+        layer?.backgroundColor = bg.cgColor
+        layer?.borderColor = border.cgColor
+        layer?.borderWidth = borderWidth
+        ring.borderWidth = ringWidth
         ring.borderColor = ink.tertiary.cgColor
         fill.backgroundColor = accent.cgColor
         dot.backgroundColor = NSColor.white.cgColor
         // At rest: the disc and its dot whole when on, gone when off (`animateRadio` plays the change).
-        radio.isHidden = setupState != nil
+        radio.isHidden = radioHidden
         let shown = isOn ? CATransform3DIdentity : CATransform3DMakeScale(0.001, 0.001, 1)
         fill.transform = shown
         dot.transform = shown
         dot.opacity = isOn ? 1 : 0
         CATransaction.commit()
+        onPaint?()
     }
 
     private func textHeight(_ label: ChromeLabel, width: CGFloat) -> CGFloat {
-        ceil(label.size(forWidth: width + 2 * Self.labelInset * scale).height)
+        let key = DetailHeightKey(text: label.stringValue, scale: scale, width: width)
+        if let cached = cachedDetailHeight, cached.key == key { return cached.height }
+        let measured = ceil(label.size(forWidth: width + 2 * Self.labelInset * scale).height)
+        cachedDetailHeight = (key, measured)
+        onMeasureDetailHeight?()
+        return measured
     }
 
     /// The tile's height when `width` wide.
@@ -198,61 +257,60 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         return ceil(2 * Self.padY * scale + top + below)
     }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
         let s = scale, x0 = Self.padX * s, inner = max(0, bounds.width - 2 * x0)
-        let top = max(Self.markSide * s, ceil(title.intrinsicContentSize.height)), y0 = Self.padY * s
+        let titleSize = title.intrinsicContentSize
+        let top = max(Self.markSide * s, ceil(titleSize.height)), y0 = Self.padY * s
         let side = Self.markSide * s
-        markTile.frame = CGRect(x: x0, y: y0 + (top - side) / 2, width: side, height: side)
+        place(markTile, CGRect(x: x0, y: y0 + (top - side) / 2, width: side, height: side))
         let glyph = Self.markGlyph * s
-        mark.frame = CGRect(x: markTile.frame.midX - glyph / 2, y: markTile.frame.midY - glyph / 2, width: glyph, height: glyph)
-        let radioSide = Self.radioSide * s
-        let radioX = bounds.width - x0 - radioSide
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        radio.frame = CGRect(x: radioX, y: y0 + (top - radioSide) / 2, width: radioSide, height: radioSide)
-        radio.cornerRadius = radioSide / 2
-        for part in [ring, fill] {
-            part.bounds = CGRect(x: 0, y: 0, width: radioSide, height: radioSide)
-            part.position = CGPoint(x: radioSide / 2, y: radioSide / 2)
-            part.cornerRadius = radioSide / 2
+        place(mark, CGRect(x: markTile.frame.midX - glyph / 2, y: markTile.frame.midY - glyph / 2, width: glyph, height: glyph))
+        let radioSide = Self.radioSide * s, radioX = bounds.width - x0 - radioSide
+        let radioFrame = CGRect(x: radioX, y: y0 + (top - radioSide) / 2, width: radioSide, height: radioSide)
+        let dotSide = 5 * s, dotBounds = CGRect(x: 0, y: 0, width: dotSide, height: dotSide)
+        if radio.frame != radioFrame || radio.cornerRadius != radioSide / 2 || dot.bounds != dotBounds {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            radio.frame = radioFrame
+            radio.cornerRadius = radioSide / 2
+            let partBounds = CGRect(x: 0, y: 0, width: radioSide, height: radioSide)
+            let center = CGPoint(x: radioSide / 2, y: radioSide / 2)
+            for part in [ring, fill] { part.bounds = partBounds; part.position = center; part.cornerRadius = radioSide / 2 }
+            dot.bounds = dotBounds; dot.position = center; dot.cornerRadius = dotSide / 2
+            CATransaction.commit()
         }
-        let dotSide = 5 * s
-        dot.bounds = CGRect(x: 0, y: 0, width: dotSide, height: dotSide)
-        dot.position = CGPoint(x: radioSide / 2, y: radioSide / 2)
-        dot.cornerRadius = dotSide / 2
-        CATransaction.commit()
         // The setup state in the radio's place: its text at the trailing edge, a check or spinner before it.
         var accessoryX = radioX
         if !stateLabel.isHidden {
             let size = stateLabel.intrinsicContentSize
             let labelX = bounds.width - x0 - ceil(size.width)
-            stateLabel.frame = CGRect(x: labelX - Self.labelInset * s, y: y0 + (top - ceil(size.height)) / 2,
-                                      width: ceil(size.width) + 2 * Self.labelInset * s, height: ceil(size.height))
-            accessoryX = labelX
+            place(stateLabel, CGRect(x: labelX - Self.labelInset * s, y: y0 + (top - ceil(size.height)) / 2,
+                                     width: ceil(size.width) + 2 * Self.labelInset * s, height: ceil(size.height)))
             let glyph = 10 * s, glyphFrame = CGRect(x: labelX - 3 * s - glyph, y: y0 + (top - glyph) / 2, width: glyph, height: glyph)
-            stateCheck.frame = glyphFrame
-            stateSpinner.frame = glyphFrame
+            place(stateCheck, glyphFrame)
+            place(stateSpinner, glyphFrame)
             accessoryX = glyphFrame.minX
         }
-        let titleSize = title.intrinsicContentSize
         let titleX = markTile.frame.maxX + 7 * s
         let tagSize = tagLabel.isHidden ? .zero : tagLabel.intrinsicContentSize
         // A label's intrinsic width is its text alone; its frame adds the 2 pt padding each side. The tag is the text
         // with the lab's 5 pt each side (`.tag-pill` padding 0 5px).
         let tagWidth = tagLabel.isHidden ? 0 : ceil(tagSize.width) + 10 * s
         let titleWidth = min(ceil(titleSize.width), max(0, accessoryX - 6 * s - titleX - (tagLabel.isHidden ? 0 : tagWidth + 7 * s)))
-        title.frame = CGRect(x: titleX - Self.labelInset * s, y: y0 + (top - titleSize.height) / 2,
-                             width: titleWidth + 2 * Self.labelInset * s, height: ceil(titleSize.height))
+        place(title, CGRect(x: titleX - Self.labelInset * s, y: y0 + (top - titleSize.height) / 2,
+                            width: titleWidth + 2 * Self.labelInset * s, height: ceil(titleSize.height)))
         if !tagLabel.isHidden {
             let tagHeight = 16 * s
-            tagFill.frame = CGRect(x: title.frame.maxX + 7 * s - Self.labelInset * s, y: y0 + (top - tagHeight) / 2, width: tagWidth, height: tagHeight)
-            tagLabel.frame = CGRect(x: tagFill.frame.minX + 5 * s - Self.labelInset * s, y: tagFill.frame.midY - ceil(tagSize.height) / 2,
-                                    width: ceil(tagSize.width) + 2 * Self.labelInset * s, height: ceil(tagSize.height))
+            place(tagFill, CGRect(x: title.frame.maxX + 7 * s - Self.labelInset * s, y: y0 + (top - tagHeight) / 2, width: tagWidth, height: tagHeight))
+            place(tagLabel, CGRect(x: tagFill.frame.minX + 5 * s - Self.labelInset * s, y: tagFill.frame.midY - ceil(tagSize.height) / 2,
+                                   width: ceil(tagSize.width) + 2 * Self.labelInset * s, height: ceil(tagSize.height)))
         }
         if !detail.stringValue.isEmpty {
             let h = textHeight(detail, width: inner)
-            detail.frame = CGRect(x: x0 - Self.labelInset * s, y: y0 + top + Self.rowGap * s, width: inner + 2 * Self.labelInset * s, height: h)
+            place(detail, CGRect(x: x0 - Self.labelInset * s, y: y0 + top + Self.rowGap * s, width: inner + 2 * Self.labelInset * s, height: h))
         }
     }
 

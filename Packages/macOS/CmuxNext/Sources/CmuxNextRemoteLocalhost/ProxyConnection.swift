@@ -1,5 +1,4 @@
 import CmuxEgress
-import CmuxNextWakeups
 import Foundation
 import Network
 import CmuxNextCompat

@@ -35,20 +35,23 @@ export function readClockStyle(value: unknown): NewTabClockStyle | undefined {
   };
 }
 
+const CLOCK_TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const CLOCK_DATE_OPTS: Intl.DateTimeFormatOptions = { weekday: "long", month: "long", day: "numeric" };
+
 /// The time as the Lock Screen shows it: hours and minutes in the locale's 12- or 24-hour form,
 /// without the AM/PM mark.
 export function clockTime(at: Date, locale?: string): string {
-  return intl
-    .DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" })
-    .formatToParts(at)
-    .filter((part) => part.type !== "dayPeriod")
-    .map((part) => part.value)
-    .join("")
-    .trim();
+  const parts = intl.DateTimeFormat(locale, CLOCK_TIME_OPTS).formatToParts(at);
+  let out = "";
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (part.type !== "dayPeriod") out += part.value;
+  }
+  return out.trim();
 }
 
 export function clockDate(at: Date, locale?: string): string {
-  return intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric" }).format(at);
+  return intl.DateTimeFormat(locale, CLOCK_DATE_OPTS).format(at);
 }
 
 /// Milliseconds from `now` to the next minute boundary: the clock redraws once a minute, on the minute.

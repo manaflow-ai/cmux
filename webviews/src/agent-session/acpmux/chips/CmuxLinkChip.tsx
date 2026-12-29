@@ -17,6 +17,7 @@
 // A Markdown link (`[label](cmux://…)`) passes its `label`: the chip draws the author's words in
 // place of the title (the card still names the title), and copies as the label it shows, as its
 // plain anchor did.
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AnchoredCard } from "../../../ui/Tooltip";
 import { experimentArm } from "../../../experiments/experiment";
@@ -145,6 +146,7 @@ function LinkSlot({ swap, children }: { swap: "chip" | "link"; children: ReactNo
     const anchor = slot?.querySelector<HTMLAnchorElement>("a[href]");
     if (!slot || !anchor) return;
     const owner = slot.ownerDocument;
+    if (isPageHidden(owner)) return;
     const lost = !owner.activeElement || owner.activeElement === owner.body;
     if (held.current.focused && lost) anchor.focus({ preventScroll: true });
     else if (held.current.hovered && !held.current.focused) {

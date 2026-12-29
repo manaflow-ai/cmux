@@ -62,7 +62,6 @@ public final class HarnessIconArtwork {
         return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
 
-    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
     private static let singleLetterFont: CTFont = CTFontCreateUIFontForLanguage(.emphasizedSystem, CGFloat(pixels) * 0.58, nil)
         ?? CTFontCreateWithName("Helvetica-Bold" as CFString, CGFloat(pixels) * 0.5, nil)
     private static let multiLetterFont: CTFont = CTFontCreateUIFontForLanguage(.emphasizedSystem, CGFloat(pixels) * 0.46, nil)
@@ -73,6 +72,8 @@ public final class HarnessIconArtwork {
 
     /// `letters` in white on a rounded square of `hue` (the pages' light-surface color, which
     /// reads on both themes).
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     static func monogram(_ letters: String, hue: Int) -> CGImage? {
         let side = CGFloat(pixels)
         guard let space = srgbSpace,

@@ -9,6 +9,7 @@
 // lines (a JSON file it read) stays as it was printed.
 
 /// What the opened call draws.
+import { sameJson } from "../../../sameJson";
 import { createTwoGenCache } from "./hiddenStringCache";
 import { createStringLru } from "./jsonParseCache";
 
@@ -264,14 +265,12 @@ function peelBlock(block: Block, into: Peeled, imageSet?: ReadonlySet<string>) {
 /// it could match a structured copy that lost the digit, and the text is the exact one.
 function repeated(texts: string[], structured: unknown): number {
   if (texts.length === 0 || !printable(structured)) return -1;
-  let printed: string | undefined;
   for (let i = 0; i < texts.length; i += 1) {
     const text = texts[i]!;
     if (losesNumbers(text)) continue;
     const parsed = parseJSONValue(text);
     if (parsed === undefined) continue;
-    printed ??= JSON.stringify(structured);
-    if (JSON.stringify(parsed) === printed) return i;
+    if (sameJson(parsed, structured)) return i;
   }
   return -1;
 }

@@ -25,16 +25,29 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 PROC_CGROUP = Path("/proc/self/cgroup")
 
 
+def _env_cpu_budget() -> int | None:
+    raw = (os.environ.get("CMUX_CI_CPU_BUDGET") or "").strip()
+    if raw.isdigit():
+        value = int(raw)
+        if value > 0:
+            return value
+    return None
+
+
 def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT) -> int:
     """The CPUs this process may run on: its affinity set, under every cgroup v2 cpu.max quota on its path (a pool
-    slot's cmux-ci.slice CPUQuota), not the host's thread count os.cpu_count() reads. Size worker pools with this:
-    a two-slot 8-vCPU pool VM reports 8 to each slot, and steps that each took os.cpu_count() workers ran 32+ test
-    processes at once and hit their budgets with exit 124 (cmux#81673 job 150752143446, cmux-infra#6550). A Mac, or a
-    host with no cgroup v2, gets its affinity or os.cpu_count()."""
+    slot's cmux-ci.slice CPUQuota) and any CMUX_CI_CPU_BUDGET grant the fleet worker sets, not the host's thread count
+    os.cpu_count() reads. Size worker pools with this: a two-slot 8-vCPU pool VM reports 8 to each slot, and an owned
+    host without cgroup cpu.max reports 32-64 threads, so steps that ignore the slot budget ran 32+ test processes at
+    once and hit their budgets with exit 124 (cmux#81673 job 150752143446, cmux-infra#6550; land-gates a2d6d4557e5c).
+    A Mac, or a host with no cgroup v2, gets the tightest of its affinity/os.cpu_count() and CMUX_CI_CPU_BUDGET."""
     try:
         cpus = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
         cpus = os.cpu_count() or 1
+    budget = _env_cpu_budget()
+    if budget is not None:
+        cpus = min(cpus, budget)
     try:
         rel = next(line.split(":", 2)[2] for line in proc_cgroup.read_text().splitlines() if line.startswith("0::"))
     except (OSError, StopIteration, IndexError):
@@ -294,3 +307,4 @@ def run_bounded(
 if __name__ == "__main__":
     # `python3 -I scripts/ci/ci_process_tree.py` prints usable_cpus(): the shell scripts' worker count.
     print(usable_cpus())
+

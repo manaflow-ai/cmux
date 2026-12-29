@@ -38,13 +38,13 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
         ("stand_in_tests/chief_builtin_presets.rs", "std::fs::canonicalize(daemon_env::bin())"),
         // The agent host launcher: its stand-in child gets the hermetic
         // `SpawnSpec.env` (the host process itself only runs that child).
-        ("agent_host.rs", "HostLauncher { exe: daemon_env::bin().into()"),
+        ("stand_in_env_tests/agent_host.rs", "HostLauncher { exe: daemon_env::bin().into()"),
         // The same launcher for a pinned harness; its stand-in child gets the hermetic
         // `SpawnSpec.env` too.
         ("stand_in_tests/cwd_pin.rs", "HostLauncher { exe: daemon_env::bin().into()"),
         // The same launcher for the CPU-class check; its stand-in child gets the hermetic
         // `SpawnSpec.env` too.
-        ("cpu_class.rs", "HostLauncher { exe: daemon_env::bin().into()"),
+        ("stand_in_env_tests/cpu_class.rs", "HostLauncher { exe: daemon_env::bin().into()"),
         // Every start goes through `acpmux(exe, home)`, which calls `apply`.
         ("deny_tests/windows_daemon.rs", "daemon_env::bin().to_path_buf()"),
         // A disposable-account run swaps in a relocated build; the next line calls `apply`.
@@ -63,7 +63,8 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
         ("deny_tests/linux_sandbox_init.rs", "Command::new(daemon_env::bin())"),
         ("stand_in_keep_tests/remote_sandbox_linux.rs", "PathBuf::from(daemon_env::bin())"),
         // The binary `Daemon::start` runs after `apply`, and the copy of it a test replaces.
-        ("durable_agents.rs", "let exe = daemon_env::bin().to_path_buf();"),
+        ("stand_in_keep_tests/durable_agents.rs", "let exe = daemon_env::bin().to_path_buf();"),
+        ("stand_in_tests/daemon_lifecycle.rs", "std::fs::copy(daemon_env::bin(), &copy)"),
         ("deny_tests/antigravity_steer_restart.rs", "let exe = daemon_env::bin().to_path_buf();"),
         ("durable_agents/bg_replaced_binary.rs", "std::fs::copy(daemon_env::bin(), &copy)"),
         ("durable_agents/streaming_restart_gap.rs", "std::fs::copy(daemon_env::bin(), &copy)"),

@@ -102,6 +102,20 @@ impl Tint {
         Tint::Unread,
         Tint::Working,
     ];
+
+    /// The camelCase wire key matching serde serialization.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Tint::Loading => "loading",
+            Tint::Attention => "attention",
+            Tint::Danger => "danger",
+            Tint::Success => "success",
+            Tint::Accent => "accent",
+            Tint::Spinner => "spinner",
+            Tint::Unread => "unread",
+            Tint::Working => "working",
+        }
+    }
 }
 
 /// `StatusIndicatorPlan`.
@@ -356,7 +370,7 @@ struct StillRequest {
 /// set's `staticPlan` beside it.
 pub(super) fn op_plan_still(request: &Value) -> OpResult {
     let r: StillRequest = parse(request)?;
-    reply(&serde_json::json!({
+    Ok(serde_json::json!({
         "plan": static_look_plan(r.state, r.style, r.shapes),
         "still": still_plan(r.state, r.style),
         "dots": static_plan(r.state, r.style),
@@ -375,7 +389,7 @@ struct WorkingLookRequest {
 /// `status.working_look`: `restyle(_:for:)`, plus the look's title.
 pub(super) fn op_working_look(request: &Value) -> OpResult {
     let r: WorkingLookRequest = parse(request)?;
-    reply(&serde_json::json!({
+    Ok(serde_json::json!({
         "plan": r.look.restyle(r.plan, r.state),
         "look": r.look,
         "title": r.look.title(),

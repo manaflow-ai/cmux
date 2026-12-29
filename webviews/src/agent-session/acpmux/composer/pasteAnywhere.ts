@@ -9,6 +9,7 @@
 // a modal dialog.
 import { useEffect, useRef, useLayoutEffect } from "react";
 import { carryPlainPaste } from "./plainPaste";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// Elements that take a paste themselves.
 const EDITABLE =
@@ -99,13 +100,29 @@ export function installPasteAnywhere(take: () => TakePaste | undefined, doc: Doc
     event.preventDefault();
     pasteInto(field, data, event);
   };
-  doc.addEventListener("keydown", key);
-  doc.addEventListener("beforepaste", before);
-  doc.addEventListener("paste", paste);
-  return () => {
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    doc.addEventListener("keydown", key);
+    doc.addEventListener("beforepaste", before);
+    doc.addEventListener("paste", paste);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
     doc.removeEventListener("keydown", key);
     doc.removeEventListener("beforepaste", before);
     doc.removeEventListener("paste", paste);
+  };
+  if (!isPageHidden(doc)) attach();
+  const unsubscribe = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return () => {
+    unsubscribe();
+    detach();
   };
 }
 

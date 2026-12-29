@@ -226,8 +226,9 @@ impl Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self::try_from_env_or_default_session("main")
-            .expect("the built-in main session name is valid")
+        Self::try_from_env_or_default_session("main").unwrap_or_else(|_| {
+            Self::from_socket_path(std::env::temp_dir().join("cmux-tui-main.sock"))
+        })
     }
 }
 
@@ -593,8 +594,8 @@ impl Client {
                         connection.close();
                         return Err(stream_overflow_error());
                     }
-                    initial_items += 1;
-                    initial_bytes += size;
+                    initial_items = initial_items.saturating_add(1);
+                    initial_bytes = initial_bytes.saturating_add(size);
                     initial_envelopes.push_back((envelope, size));
                 }
                 Some("stream_end")
@@ -1093,10 +1094,7 @@ fn random_stream_id() -> Result<StreamId> {
         .map_err(|error| Error::Connection(format!("cannot allocate stream ID: {error}")))?;
     let mut value = String::with_capacity(39);
     value.push_str("stream_");
-    for byte in bytes {
-        use std::fmt::Write;
-        write!(&mut value, "{byte:02x}").expect("writing to String cannot fail");
-    }
+    super::options::push_hex(&mut value, &bytes);
     StreamId::parse(value)
 }
 

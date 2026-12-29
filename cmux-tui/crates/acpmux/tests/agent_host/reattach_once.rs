@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_reattach_never_logs_an_entry_the_old_reader_still_logs() {
+    let _env = crate::env_guard::read().await;
     const LINES: u64 = 40;
     let dir = scratch("reattach-once");
     let mut launch = spec(&dir, "s-reattach-once");

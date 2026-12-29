@@ -385,17 +385,33 @@ export function environmentPatch(original: CloudEnvironment, draft: EnvironmentD
   if (draft.script !== original.setup_script) patch.setup_script = draft.script;
   // Rows' ids are the editor's own: never compared, never sent.
   if (!sameEnvVars(draft.variables, original.env_vars)) {
-    patch.env_vars = draft.variables.map(({ name, value }) => ({ name, value }));
+    const envVars: EnvironmentVariable[] = [];
+    for (let i = 0; i < draft.variables.length; i += 1) {
+      const row = draft.variables[i]!;
+      envVars.push({ name: row.name, value: row.value });
+    }
+    patch.env_vars = envVars;
   }
   if (draft.files !== undefined && !sameEnvFiles(draft.files, original.files ?? [])) {
-    patch.files = draft.files.map((file) => ({
-      path: file.path,
-      ...(file.content !== undefined ? { content: file.content } : {}),
-    }));
+    const files: EnvironmentFile[] = [];
+    for (let i = 0; i < draft.files.length; i += 1) {
+      const file = draft.files[i]!;
+      files.push(file.content !== undefined ? { path: file.path, content: file.content } : { path: file.path });
+    }
+    patch.files = files;
+  }
+  const seenDomains = new Set<string>();
+  const domains: string[] = [];
+  for (let i = 0; i < draft.network.domains.length; i += 1) {
+    const trimmed = draft.network.domains[i]!.trim();
+    if (trimmed && !seenDomains.has(trimmed)) {
+      seenDomains.add(trimmed);
+      domains.push(trimmed);
+    }
   }
   const network = {
     ...draft.network,
-    domains: [...new Set(draft.network.domains.map((domain) => domain.trim()).filter(Boolean))],
+    domains,
   };
   if (!sameNetwork(network, original.network)) patch.network = network;
   // An entry only for a secret whose value, hosts or header changed; each states its delivery in full.

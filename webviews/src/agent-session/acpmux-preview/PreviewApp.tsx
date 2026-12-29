@@ -4,6 +4,9 @@ import { applyAgentTheme } from "../shared/theme";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../acpmux/model";
 import { previewFixtures, type PreviewFixture } from "./fixtures";
 import { rangeDrag } from "../../ui/rangeRelease";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
+const FPS_WINDOW = 60;
 
 type BridgeMessage = { id?: string; method?: string; params?: Record<string, unknown> };
 
@@ -140,23 +143,64 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
   const [dark, setDark] = useState(true);
   const [width, setWidth] = useState(900);
   const [fps, setFps] = useState("—");
-  const frameTimes = useRef<number[]>([]);
   const previousFrame = useRef(performance.now());
   const fixture = previewFixtures.find((candidate) => candidate.id === fixtureId) ?? previewFixtures[0];
   useEffect(() => {
+    const doc = typeof document === "undefined" ? undefined : document;
+    const samples = new Float64Array(FPS_WINDOW);
+    let sampleCount = 0;
+    let sampleIndex = 0;
     let frame = 0;
-    const tick = (now: number) => {
-      frameTimes.current.push(now - previousFrame.current);
-      previousFrame.current = now;
-      if (frame++ % 30 === 0) {
-        const values = frameTimes.current.slice(-60);
-        const average = values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
-        setFps(`${(1000 / average).toFixed(0)} FPS · ${average.toFixed(2)} ms`);
+    let frameId: number | undefined;
+    let stopped = false;
+    const cancelFrame = () => {
+      if (frameId !== undefined) {
+        cancelAnimationFrame(frameId);
+        frameId = undefined;
       }
-      requestAnimationFrame(tick);
     };
-    const id = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(id);
+    const tick = (now: number) => {
+      frameId = undefined;
+      if (stopped || isPageHidden(doc)) return;
+      if (Number.isFinite(now)) {
+        const delta = now - previousFrame.current;
+        previousFrame.current = now;
+        if (delta > 0 && Number.isFinite(delta)) {
+          samples[sampleIndex] = delta;
+          sampleIndex = (sampleIndex + 1) % FPS_WINDOW;
+          if (sampleCount < FPS_WINDOW) sampleCount += 1;
+        }
+      }
+      const frameStep = frame;
+      frame += 1;
+      if (frameStep % 30 === 0 && sampleCount > 0) {
+        let sum = 0;
+        for (let i = 0; i < sampleCount; i += 1) sum += samples[i]!;
+        const average = sum / sampleCount;
+        if (average > 0 && Number.isFinite(average)) {
+          setFps(`${(1000 / average).toFixed(0)} FPS · ${average.toFixed(2)} ms`);
+        }
+      }
+      if (!stopped && !isPageHidden(doc)) frameId = requestAnimationFrame(tick);
+    };
+    const arm = () => {
+      if (stopped || frameId !== undefined || isPageHidden(doc)) return;
+      previousFrame.current = performance.now();
+      frameId = requestAnimationFrame(tick);
+    };
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) cancelFrame();
+            else arm();
+          }, doc)
+        : () => {};
+    arm();
+    return () => {
+      stopped = true;
+      cancelFrame();
+      stopVisibility();
+    };
   }, []);
   const applyThemeFile = (css: string) => {
     let style = document.getElementById("acpmux-user-theme") as HTMLStyleElement | null;

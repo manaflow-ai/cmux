@@ -8,6 +8,7 @@ use super::*;
 
 #[tokio::test]
 async fn an_adoption_does_not_wait_for_acknowledged_entries_the_log_kept_nowhere() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("unlogged-tail");
     let quiet = dir.join("agent");
     write_executable(&quiet, "#!/bin/sh\necho one >&2\necho two >&2\nexec sleep 60\n");

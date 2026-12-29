@@ -94,4 +94,21 @@ struct BrowserDRMFallbackTests {
         }
         #expect(BrowserEngineSwapCookies.sent(to: "open.spotify.com", from: cookies).map(\.name) == ["sp_dc", "sp_t"])
     }
+
+    @Test func swapCookiesParityAcrossDotCaseAndUnicodeEdges() {
+        let domains = ["", ".", "..", ".spotify.com", "..spotify.com", "SPOTIFY.COM", "open.SPOTIFY.com",
+                       "notspotify.com", ".open.spotify.com", "caf\u{00E9}.example", ".CAF\u{00C9}.example", "com", ".com"]
+        let cookies = domains.enumerated().map { idx, dom in
+            BrowserCookie(name: "c\(idx)", value: "v", domain: dom, path: "/", expires: nil, secure: true, httpOnly: true, sameSite: nil)
+        }
+        for host in ["open.spotify.com", "OPEN.SPOTIFY.COM", "spotify.com", "sub.caf\u{00E9}.example", "", "a.com"] {
+            let lowered = host.lowercased()
+            let expected = cookies.filter { c in
+                var d = c.domain.lowercased()
+                if d.hasPrefix(".") { d.removeFirst() }
+                return !d.isEmpty && (lowered == d || lowered.hasSuffix("." + d))
+            }.map(\.name)
+            #expect(BrowserEngineSwapCookies.sent(to: host, from: cookies).map(\.name) == expected, "host=\(host)")
+        }
+    }
 }

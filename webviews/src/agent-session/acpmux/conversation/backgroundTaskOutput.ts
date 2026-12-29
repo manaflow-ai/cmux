@@ -8,6 +8,7 @@
 import { utf8Decoder } from "../../../ui/utf8";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { visibleInterval } from "../../../ui/pageClock";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { stripAnsi } from "./toolOutputModel";
 import { useKept } from "../session-info/keptValue";
 
@@ -92,14 +93,15 @@ function processFor(
       processId !== undefined ? raw.id === processId : toolCallId !== undefined && raw.toolCallId === toolCallId;
     if (!matches) continue;
     if (typeof raw.id !== "string" || !raw.id) continue;
-    return {
+    const found: { id: string; exitCode?: number; codex: boolean; running: boolean } = {
       id: raw.id,
-      ...(Number.isInteger(raw.exitCode) ? { exitCode: raw.exitCode as number } : {}),
       // A task acpmux's daemon runs keeps its output in acpmux's own spool, whatever the chat's
       // harness (acpmux hub/bg_registry.rs): only a Codex harness's own process has none.
       codex: raw.harness === "codex" && raw.daemonTask !== true,
       running: raw.state === "running",
     };
+    if (Number.isInteger(raw.exitCode)) found.exitCode = raw.exitCode as number;
+    return found;
   }
   return undefined;
 }
@@ -134,14 +136,20 @@ export async function readBackgroundTaskOutput(
 ): Promise<BackgroundTaskOutput> {
   const process = processFor(await reader.source.listProcesses(reader.sessionId), toolCallId, processId);
   if (!process) return {};
-  const exit = {
-    ...(process.exitCode !== undefined ? { exitCode: process.exitCode } : {}),
-    ...(process.running ? { running: true } : {}),
-  };
+  const result: BackgroundTaskOutput = {};
+  if (process.exitCode !== undefined) result.exitCode = process.exitCode;
+  if (process.running) result.running = true;
   // acpmux keeps no output for a Codex process yet; it refuses the read.
-  if (process.codex) return { ...exit, unavailable: true };
+  if (process.codex) {
+    result.unavailable = true;
+    return result;
+  }
   const tail = tailText(await reader.source.tailProcess(process.id, BACKGROUND_TAIL_BYTES));
-  return tail && tail.output ? { ...exit, output: tail.output, cut: tail.cut } : exit;
+  if (tail && tail.output) {
+    result.output = tail.output;
+    result.cut = tail.cut;
+  }
+  return result;
 }
 
 /// Reads of finished tasks, per registry source and chat: a note's output is final once its task
@@ -248,17 +256,54 @@ export function useBackgroundTaskOutput(toolCallId: string, wanted: boolean): Ba
   useKept(retries, (last) => (last.key !== key ? { key, count: 0 } : last));
   useEffect(() => {
     if (!wanted) return;
-    if (missing) {
-      const timer = setTimeout(request, BACKGROUND_PREFETCH_DELAY_MS);
-      return () => clearTimeout(timer);
-    }
-    if (!unsettled || retries.current.count >= BACKGROUND_REREAD_LIMIT) return;
-    const delay = BACKGROUND_REREAD_MS * 2 ** retries.current.count;
-    const timer = setTimeout(() => {
-      retries.current.count += 1;
+    const isPrefetch = missing;
+    if (!isPrefetch && (!unsettled || retries.current.count >= BACKGROUND_REREAD_LIMIT)) return;
+    const delay = isPrefetch ? BACKGROUND_PREFETCH_DELAY_MS : BACKGROUND_REREAD_MS * 2 ** retries.current.count;
+    const start = Date.now();
+    const dueAt = start + delay;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      if (!isPrefetch) retries.current.count += 1;
       void request();
-    }, delay);
-    return () => clearTimeout(timer);
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        fire();
+        return;
+      }
+      // timeout: prefetch or reread unsettled background task output; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        fire();
+      }, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [wanted, missing, unsettled, output, request]);
   // A read that failed, or found the process still running (the harness said it ended before the
   // registry wrote its exit), is not final: a click reads again rather than opening what it has.

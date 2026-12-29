@@ -25,14 +25,20 @@ pub(crate) fn css_hex(text: &str) -> Option<(u8, u8, u8, f64)> {
     let mut value = u64::from_str_radix(digits, 16).ok()?;
     if digits.len() == 3 {
         let (r, g, b) = ((value >> 8) & 0xF, (value >> 4) & 0xF, value & 0xF);
-        value = ((r * 17) << 16) | ((g * 17) << 8) | (b * 17);
+        value =
+            ((r.saturating_mul(17)) << 16) | ((g.saturating_mul(17)) << 8) | b.saturating_mul(17);
     }
     let mut alpha = 1.0;
     if digits.len() == 8 {
         alpha = (value & 0xFF) as f64 / 255.0;
         value >>= 8;
     }
-    Some(((value >> 16) as u8, (value >> 8) as u8, value as u8, alpha))
+    Some((
+        u8::try_from((value >> 16) & 0xFF).unwrap_or(0),
+        u8::try_from((value >> 8) & 0xFF).unwrap_or(0),
+        u8::try_from(value & 0xFF).unwrap_or(0),
+        alpha,
+    ))
 }
 
 /// `#RRGGBB` or `#RRGGBBAA` (the `#` optional, no spaces): the pane border color.
@@ -60,7 +66,11 @@ fn points(
     if number < range.0 || number > range.1 {
         diags.push(Diag::invalid(
             path,
-            format!("clamped to {}...{} points", range.0 as i64, range.1 as i64),
+            format!(
+                "clamped to {}...{} points",
+                crate::value::f64_to_i64_saturating(range.0),
+                crate::value::f64_to_i64_saturating(range.1),
+            ),
         ));
     }
     Some(number.max(range.0).min(range.1))

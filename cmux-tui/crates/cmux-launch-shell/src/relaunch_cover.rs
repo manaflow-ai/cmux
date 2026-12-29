@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::plan::{Display, Frame, png_size};
+use crate::plan::{Display, Frame, pixel_matches, png_size};
 
 /// The manifest format this build writes. It reads every version from 1 up to this one, and a
 /// newer one whose writer says this version can read it (`readable_by`).
@@ -133,19 +133,38 @@ pub struct CoverManifest {
 impl CoverManifest {
     /// Whether every name in it is safe to join to the cover folder and every number usable.
     pub fn is_well_formed(&self) -> bool {
-        let mut ids = BTreeSet::new();
-        self.readable_here()
-            && self.windows.iter().all(|w| {
-                is_component(&w.id)
-                    && is_component(&w.image)
-                    && ids.insert(w.id.as_str())
-                    && w.frame.usable()
-                    && w.screen_frame.usable()
-                    && w.scale.is_finite()
-                    && w.scale > 0.0
-                    && w.surfaces.iter().all(|s| !s.id.is_empty() && s.rect.usable())
-            })
-            && self.windows.iter().filter(|w| w.key).count() <= 1
+        if !self.readable_here() {
+            return false;
+        }
+        let mut keys = 0usize;
+        let small = self.windows.len() <= 16;
+        let mut ids = if small { None } else { Some(BTreeSet::new()) };
+        for (idx, w) in self.windows.iter().enumerate() {
+            let unique = match &mut ids {
+                Some(set) => set.insert(w.id.as_str()),
+                None => {
+                    self.windows.get(..idx).is_none_or(|prev| prev.iter().all(|p| p.id != w.id))
+                }
+            };
+            if !unique
+                || !is_component(&w.id)
+                || !is_component(&w.image)
+                || !w.frame.usable()
+                || !w.screen_frame.usable()
+                || !w.scale.is_finite()
+                || w.scale <= 0.0
+                || !w.surfaces.iter().all(|s| !s.id.is_empty() && s.rect.usable())
+            {
+                return false;
+            }
+            if w.key {
+                keys = keys.saturating_add(1);
+                if keys > 1 {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// Whether this build reads this manifest's version: any version from 1 to
@@ -177,15 +196,34 @@ pub fn write(dir: &Path, manifest: &CoverManifest) -> std::io::Result<PathBuf> {
     {
         let mut file = fs::File::create(&temporary)?;
         // This build's version says which older readers can read it (an app that writes
-        // through the FFI sends no `readable_by`).
-        let stamped;
-        let manifest = if manifest.version == MANIFEST_VERSION && manifest.readable_by.is_none() {
-            stamped = CoverManifest { readable_by: Some(MANIFEST_READABLE_BY), ..manifest.clone() };
-            &stamped
+        // through the FFI sends no `readable_by`). Borrow all fields to avoid deep-cloning the
+        // manifest just to stamp `readable_by`.
+        #[derive(Serialize)]
+        struct StampedManifest<'a> {
+            version: u32,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            readable_by: Option<u32>,
+            cause: CoverCause,
+            written_at_ms: u64,
+            build: &'a str,
+            windows: &'a [CoverWindow],
+        }
+        let readable_by = if manifest.version == MANIFEST_VERSION && manifest.readable_by.is_none()
+        {
+            Some(MANIFEST_READABLE_BY)
         } else {
-            manifest
+            manifest.readable_by
         };
-        file.write_all(manifest.to_json().as_bytes())?;
+        let wire = StampedManifest {
+            version: manifest.version,
+            readable_by,
+            cause: manifest.cause,
+            written_at_ms: manifest.written_at_ms,
+            build: &manifest.build,
+            windows: &manifest.windows,
+        };
+        let bytes = serde_json::to_vec(&wire).unwrap_or_default();
+        file.write_all(&bytes)?;
         file.sync_all()?;
     }
     fs::rename(&temporary, &path)?;
@@ -283,14 +321,13 @@ pub fn cover_plan(manifest: Option<&CoverManifest>, dir: &Path, now: &CoverNow<'
     if m.windows.is_empty() {
         return CoverPlan::none(CoverReason::NoWindows, None);
     }
-    if now.now_ms < m.written_at_ms || now.now_ms - m.written_at_ms > now.max_age_ms {
+    if now.now_ms.checked_sub(m.written_at_ms).is_none_or(|age| age > now.max_age_ms) {
         return CoverPlan::none(CoverReason::Stale, None);
     }
-    let saved: BTreeSet<&str> = m.windows.iter().map(|w| w.id.as_str()).collect();
-    let restoring: BTreeSet<&str> = now.restoring.iter().copied().collect();
-    if saved != restoring {
+    if !same_window_set(&m.windows, now.restoring) {
         return CoverPlan::none(CoverReason::WindowSetChanged, None);
     }
+    let tol = IMAGE_SIZE_TOLERANCE_PX as f64;
     let mut windows = Vec::with_capacity(m.windows.len());
     for w in &m.windows {
         if w.fullscreen {
@@ -307,9 +344,8 @@ pub fn cover_plan(manifest: Option<&CoverManifest>, dir: &Path, now: &CoverNow<'
         let Some((width, height)) = png_size(&path) else {
             return CoverPlan::none(CoverReason::ImageUnreadable, Some(&w.id));
         };
-        let expected = |points: f64| (points * w.scale).round() as i64;
-        if (i64::from(width) - expected(w.frame.width)).abs() > IMAGE_SIZE_TOLERANCE_PX
-            || (i64::from(height) - expected(w.frame.height)).abs() > IMAGE_SIZE_TOLERANCE_PX
+        if !pixel_matches(width, w.frame.width, w.scale, tol)
+            || !pixel_matches(height, w.frame.height, w.scale, tol)
         {
             return CoverPlan::none(CoverReason::ImageSizeDiffers, Some(&w.id));
         }
@@ -324,6 +360,16 @@ pub fn cover_plan(manifest: Option<&CoverManifest>, dir: &Path, now: &CoverNow<'
     }
     windows.sort_by_key(|w| w.order);
     CoverPlan { reason: CoverReason::Show, failed_window: None, windows }
+}
+
+fn same_window_set(saved: &[CoverWindow], restoring: &[&str]) -> bool {
+    if saved.len() <= 16 && restoring.len() <= 16 {
+        return saved.iter().all(|w| restoring.contains(&w.id.as_str()))
+            && restoring.iter().all(|id| saved.iter().any(|w| w.id == *id));
+    }
+    let saved_set: BTreeSet<&str> = saved.iter().map(|w| w.id.as_str()).collect();
+    let restoring_set: BTreeSet<&str> = restoring.iter().copied().collect();
+    saved_set == restoring_set
 }
 
 /// How a window's cover gives way to its live content (the debug setting
@@ -399,6 +445,22 @@ impl Reveal {
         Self { style, deadline_ms: opened_ms.saturating_add(REVEAL_DEADLINE_MS), windows }
     }
 
+    pub(crate) fn from_owned_windows(
+        style: SwapStyle,
+        windows: impl IntoIterator<Item = (String, Vec<CoverSurface>)>,
+        opened_ms: u64,
+    ) -> Self {
+        let windows = windows
+            .into_iter()
+            .map(|(id, surfaces)| WindowReveal {
+                id,
+                pending: surfaces.into_iter().map(|s| s.id).collect(),
+                done: false,
+            })
+            .collect();
+        Self { style, deadline_ms: opened_ms.saturating_add(REVEAL_DEADLINE_MS), windows }
+    }
+
     pub fn style(&self) -> SwapStyle {
         self.style
     }
@@ -439,15 +501,18 @@ impl Reveal {
         if !w.pending.remove(surface) {
             return Vec::new();
         }
-        let mut steps = Vec::new();
-        if style == SwapStyle::Progressive {
+        let emit_surface = style == SwapStyle::Progressive;
+        let emit_window = w.pending.is_empty();
+        let cap = usize::from(emit_surface).saturating_add(usize::from(emit_window));
+        let mut steps = Vec::with_capacity(cap);
+        if emit_surface {
             steps.push(RevealStep::Surface {
                 window: w.id.clone(),
                 surface: surface.to_owned(),
                 fade_ms: PROGRESSIVE_FADE_MS,
             });
         }
-        if w.pending.is_empty() {
+        if emit_window {
             w.done = true;
             steps
                 .push(RevealStep::Window { window: w.id.clone(), fade_ms: style.window_fade_ms() });

@@ -69,7 +69,8 @@ impl ListState {
             .highlighted
             .and_then(|h| pickable.iter().position(|&i| i == h))
             .map_or(-1, |p| p as i64);
-        let next = (at + offset).clamp(0, pickable.len() as i64 - 1) as usize;
+        let last = i64::try_from(pickable.len().saturating_sub(1)).unwrap_or(i64::MAX);
+        let next = usize::try_from(at.saturating_add(offset).clamp(0, last)).unwrap_or(0);
         if let Some(&row) = pickable.get(next) {
             self.highlighted = Some(row);
         }
@@ -131,7 +132,7 @@ pub fn typed_rows(
     if let (Some(team), Some(address)) = (invite_team, email) {
         let row =
             SuggestionRow::Recipient { recipient: Recipient::Address { address: address.clone() } };
-        let at = rows.iter().position(|r| *r == row).map_or(rows.len(), |i| i + 1);
+        let at = rows.iter().position(|r| *r == row).map_or(rows.len(), |i| i.saturating_add(1));
         rows.insert(at, SuggestionRow::InviteToTeam { address, team: team.to_owned() });
     }
     rows
@@ -524,7 +525,7 @@ pub fn lines(rows: &[Option<LineInput>]) -> Vec<Option<String>> {
     for group in collisions(&result) {
         for (number, index) in group.into_iter().enumerate().skip(1) {
             if let Some(Some(detail)) = result.get_mut(index) {
-                detail.push_str(&format!("{DOT}{}", number + 1));
+                detail.push_str(&format!("{DOT}{}", number.saturating_add(1)));
             }
         }
     }

@@ -34,7 +34,8 @@ const METADATA_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x025
 
 /// Whether `name` (any case, trailing dot or not) is a cloud metadata name.
 pub fn is_metadata_name(name: &str) -> bool {
-    METADATA_NAMES.contains(&name.trim_end_matches('.').to_ascii_lowercase().as_str())
+    let trimmed = name.trim_end_matches('.');
+    METADATA_NAMES.iter().any(|candidate| trimmed.eq_ignore_ascii_case(candidate))
 }
 
 /// The class of an address that the range rule limits.
@@ -114,10 +115,16 @@ pub fn host_range(url: &Url) -> Option<Range> {
         Host::Ipv4(ip) => v4_range(ip),
         Host::Ipv6(ip) => v6_range(ip),
         Host::Domain(name) => {
-            let name = name.trim_end_matches('.').to_ascii_lowercase();
-            if is_metadata_name(&name) {
+            let trimmed = name.trim_end_matches('.');
+            if is_metadata_name(trimmed) {
                 Some(Range::LinkLocal)
-            } else if name == "localhost" || name.ends_with(".localhost") {
+            } else if trimmed.eq_ignore_ascii_case("localhost")
+                || trimmed
+                    .len()
+                    .checked_sub(".localhost".len())
+                    .and_then(|start| trimmed.get(start..))
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(".localhost"))
+            {
                 Some(Range::Private)
             } else {
                 None

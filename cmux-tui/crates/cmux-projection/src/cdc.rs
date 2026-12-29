@@ -59,7 +59,7 @@ const GEAR: [u64; 256] = make_gear();
 
 /// The top `bits` bits of a u64.
 const fn top(bits: u32) -> u64 {
-    !0u64 << (64 - bits)
+    !0u64 << 64u32.saturating_sub(bits)
 }
 
 /// Where the first chunk of `data` ends. `data` is the rest of the file, or at least
@@ -84,13 +84,13 @@ pub fn cut(params: &Params, data: &[u8]) -> usize {
     for (at, byte) in (params.min..).zip(hard) {
         hash = roll(hash, byte);
         if hash & hard_mask == 0 {
-            return at + 1;
+            return at.saturating_add(1);
         }
     }
     for (at, byte) in (normal..).zip(easy) {
         hash = roll(hash, byte);
         if hash & easy_mask == 0 {
-            return at + 1;
+            return at.saturating_add(1);
         }
     }
     end
@@ -99,12 +99,13 @@ pub fn cut(params: &Params, data: &[u8]) -> usize {
 /// The `(offset, length)` of every chunk of `data`, in order, covering it exactly.
 #[must_use]
 pub fn spans(params: &Params, data: &[u8]) -> Vec<(usize, usize)> {
-    let mut out = Vec::with_capacity(data.len() / params.avg + 1);
+    let mut out =
+        Vec::with_capacity(data.len().checked_div(params.avg).unwrap_or(0).saturating_add(1));
     let mut at = 0;
     while let Some(rest) = data.get(at..).filter(|rest| !rest.is_empty()) {
         let size = cut(params, rest);
         out.push((at, size));
-        at += size;
+        at = at.saturating_add(size);
     }
     out
 }

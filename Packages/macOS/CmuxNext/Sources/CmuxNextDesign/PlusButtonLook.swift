@@ -57,6 +57,25 @@ public final class PlusButtonLook {
     public let glyphLayer = CAShapeLayer()
     private weak var host: NSView?
 
+    struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let scale: CGFloat
+        let geometry: Geometry
+        let cornerCurve: CALayerCornerCurve
+        let showsChevron: Bool
+        let glyphLean: CGFloat
+        let addGlyphExtent: CGFloat
+        let space3: CGFloat
+    }
+    struct PaintState: Equatable {
+        let fillColor: CGColor?
+        let strokeColor: CGColor
+        let lineWidth: CGFloat
+    }
+
+    private(set) var cachedLayoutKey: LayoutKey?
+    private(set) var appliedPaintState: PaintState?
+
     /// The hover look: ``defaultHoverStyle`` unless the host's row sets its own.
     public var hoverStyle: ChromeHoverStyle = PlusButtonLook.defaultHoverStyle {
         didSet { if oldValue != hoverStyle { host?.needsLayout = true; refresh(animated: false) } }
@@ -111,13 +130,20 @@ public final class PlusButtonLook {
     /// Lays the fill and the glyph out in `bounds` (the host's), on the device pixels of `scale`. Call from the
     /// host's `layout()`.
     public func layout(in bounds: CGRect, scale: CGFloat) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         let geometry = Self.geometry(in: bounds, segment: segment, hoverStyle: hoverStyle, showsChevron: showsChevron,
                                      roundsAsTabBarControl: roundsAsTabBarControl, trailingFillInset: trailingFillInset, scale: scale)
+        let cornerCurve = Metrics.tabCornerCurve
+        let addGlyphExtent = Metrics.addGlyphExtent
+        let space3 = Metrics.space3
+        let key = LayoutKey(bounds: bounds, scale: scale, geometry: geometry, cornerCurve: cornerCurve,
+                            showsChevron: showsChevron, glyphLean: glyphLean, addGlyphExtent: addGlyphExtent, space3: space3)
+        if cachedLayoutKey == key, glyphLayer.path != nil { return }
+        cachedLayoutKey = key
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         fillLayer.frame = geometry.fill
         fillLayer.cornerRadius = geometry.cornerRadius
-        fillLayer.cornerCurve = Metrics.tabCornerCurve
+        fillLayer.cornerCurve = cornerCurve
         fillLayer.maskedCorners = geometry.corners
         glyphLayer.frame = bounds
         glyphLayer.contentsScale = scale
@@ -126,7 +152,7 @@ public final class PlusButtonLook {
         let glyphCenter = CGPoint(x: geometry.glyphCenter.x - lean, y: geometry.glyphCenter.y)
         path.addPath(CGPath.addGlyph(center: glyphCenter, scale: scale)) // plus-button-allow: the look itself
         if showsChevron {
-            let x = glyphCenter.x + Metrics.addGlyphExtent / 2 + Metrics.space3
+            let x = glyphCenter.x + addGlyphExtent / 2 + space3
             let half = Self.chevronHalfWidth, rise = Self.chevronRise
             path.move(to: CGPoint(x: x - half, y: glyphCenter.y - rise / 2))
             path.addLine(to: CGPoint(x: x, y: glyphCenter.y + rise / 2))
@@ -146,22 +172,36 @@ public final class PlusButtonLook {
     /// Repaints the current state in the host's theme (an appearance change, a token change).
     public func refresh(animated: Bool = false) {
         let token = animated ? ChromeHover.fade(showing: state.lit || state.down, pressed: state.down) : nil
-        // An instant change also ends a fill still easing in.
-        if (token.map(motion.duration) ?? 0) == 0 { fillLayer.removeAnimation(forKey: "backgroundColor") }
-        let paint = { [self] in
-            fillLayer.backgroundColor = Self.fill(state, hoverStyle: hoverStyle, segment: segment)?.cgColor
+        let duration = token.map(motion.duration) ?? 0
+        let resolve = { [self] () -> PaintState in
+            let fillCG = Self.fill(state, hoverStyle: hoverStyle, segment: segment)?.cgColor
             // A held + keeps its hover ink; only the fill changes (design/pressed-state.md, Lawrence 2026-11-15). An open
             // menu is an "on" state and lights the ink.
             // On a popover's glass the secondary and primary inks are fit to the glass over any page.
             let onGlass = state.menuOpen ? nil
                 : host?.glassInk(state.hovering || state.pressed ? \.textPrimary : \.textSecondary,
                                  minimum: CmuxDialogButtonLook.minimumContrast)
-            glyphLayer.strokeColor = (inkOverride ?? onGlass ?? Self.ink(state)).cgColor
-            glyphLayer.lineWidth = Metrics.addGlyphLineWidth
+            let strokeCG = (inkOverride ?? onGlass ?? Self.ink(state)).cgColor
+            return PaintState(fillColor: fillCG, strokeColor: strokeCG, lineWidth: Metrics.addGlyphLineWidth)
         }
+        let nextState = host.map { $0.performWithTheme(resolve) } ?? resolve()
+        let animRunning = fillLayer.animation(forKey: "backgroundColor") != nil
+        if !animated,
+           !animRunning,
+           appliedPaintState == nextState,
+           fillLayer.backgroundColor == nextState.fillColor,
+           glyphLayer.strokeColor == nextState.strokeColor,
+           glyphLayer.lineWidth == nextState.lineWidth {
+            return
+        }
+        // An instant change also ends a fill still easing in.
+        if duration == 0, animRunning { fillLayer.removeAnimation(forKey: "backgroundColor") }
         motion.transaction(token) {
-            if let host { host.performWithTheme(paint) } else { paint() }
+            if fillLayer.backgroundColor != nextState.fillColor { fillLayer.backgroundColor = nextState.fillColor }
+            if glyphLayer.strokeColor != nextState.strokeColor { glyphLayer.strokeColor = nextState.strokeColor }
+            if glyphLayer.lineWidth != nextState.lineWidth { glyphLayer.lineWidth = nextState.lineWidth }
         }
+        appliedPaintState = nextState
     }
 
     // MARK: The look, as values (tests and the Spaces strip read these)

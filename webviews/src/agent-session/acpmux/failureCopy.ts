@@ -176,32 +176,78 @@ const ACCOUNT_DISABLED = /\b(?:organization|account) (?:has been|is|was) (?:disa
 /// A used-up limit's reset in words: after "resets" (Claude Code) or "try again at/in" (Codex), to the sentence end, without an unopened bracket.
 const RESET_WORDS = /\b(?:resets|reset at|try again (?:at|in|after))\s+([^\n|"`]+)/i;
 
+const FAILURE_WS_RE = /\s/;
+const SETUP_TOKEN_RE = /\bsetup[- ]token\b/i;
+const OAUTH_TOKEN_REJECTED_RE = /\boauth token (?:has been |has |is )?(?:expired|revoked|invalid)\b/i;
+const TRUST_PENDING_RE = /\btrust\.pending\b/i;
+const TRUST_UNTRUSTED_RE = /\btrust\.untrusted\b/i;
+const MODEL_NOT_FOUND_RE = /model[_ ]not[_ ]found/i;
+
+const EXACT_TYPED: Record<string, FailureKind> = {
+  "daemon.login_session_ended": "login-ended",
+  model_not_found: "model-not-found",
+  "subscription.no_supergrok_access": "no-supergrok-access",
+};
+
+function typedFailureKind(code: string): FailureKind | undefined {
+  const exact = Object.hasOwn(EXACT_TYPED, code) ? EXACT_TYPED[code] : undefined;
+  if (exact) return exact;
+  if (code.length === 11 || code.length === 16) {
+    const lower = code.toLowerCase();
+    if (lower === "usage.limit") return "usage-limit";
+    if (lower === "account.disabled") return "account-disabled";
+  }
+  for (let i = 5; i < TYPED.length; i += 1) {
+    const entry = TYPED[i]!;
+    if (entry[0].test(code)) return entry[1];
+  }
+  return undefined;
+}
+
+function isFailureWsAt(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c <= 32) return c === 32 || (c >= 9 && c <= 13);
+  if (c < 128) return false;
+  return c === 0x00a0 || c === 0xfeff || (c >= 0x2000 && c <= 0x200a) || FAILURE_WS_RE.test(text[index]!);
+}
+
+function harnessLeaf(harness: string | undefined, fallback: string): string {
+  if (!harness) return fallback;
+  const slash = harness.lastIndexOf("/");
+  return slash < 0 ? harness : harness.slice(slash + 1);
+}
+
 /// The reset `message` states in words ("Nov 27, 7am (UTC)", "6:43 PM", "in 3h"), or undefined.
 export function limitResetWords(message: string | undefined): string | undefined {
   const found = message ? RESET_WORDS.exec(message)?.[1] : undefined;
   if (!found) return undefined;
   let depth = 0;
   let end = found.length;
-  for (let i = 0; i < found.length; i++) {
-    const c = found[i];
-    if (c === "(") depth++;
-    else if (c === ")") {
+  for (let i = 0; i < end; i += 1) {
+    const c = found.charCodeAt(i);
+    if (c === 40 /* ( */) depth += 1;
+    else if (c === 41 /* ) */) {
       if (depth === 0) {
         end = i;
         break;
       }
-      depth--;
-    } else if (c === "." && depth === 0 && found[i + 1] === " ") {
+      depth -= 1;
+    } else if (c === 46 /* . */ && depth === 0 && i + 1 < end && found.charCodeAt(i + 1) === 32) {
       end = i;
       break;
     }
   }
-  const words = found
-    .slice(0, end)
-    .trim()
-    .replace(/[.,;]+$/, "")
-    .trim();
-  return words && words.length <= 80 ? words : undefined;
+  let start = 0;
+  while (start < end && isFailureWsAt(found, start)) start += 1;
+  while (end > start && isFailureWsAt(found, end - 1)) end -= 1;
+  while (end > start) {
+    const c = found.charCodeAt(end - 1);
+    if (c === 46 /* . */ || c === 44 /* , */ || c === 59 /* ; */) end -= 1;
+    else break;
+  }
+  while (end > start && isFailureWsAt(found, end - 1)) end -= 1;
+  const outLen = end - start;
+  return outLen > 0 && outLen <= 80 ? found.slice(start, end) : undefined;
 }
 
 /// When a used-up limit resets, if stated as a time: Claude Code's "Claude AI usage limit reached|1764000000" (epoch seconds) or a JSON `resets_at` / `resetsAt` (ISO or epoch seconds). A wait like "in 3h" gives no time to show.
@@ -211,15 +257,18 @@ const RESET_FIELD = /"resets?_?[aA]t"\s*:\s*(?:"([^"]+)"|(\d{10}))/;
 /// The reset time (epoch seconds) a rate-limited `message` names, or undefined.
 export function limitResetsAt(message: string | undefined): number | undefined {
   if (!message) return undefined;
-  const epoch = RESET_EPOCH.exec(message)?.[1];
-  const field = RESET_FIELD.exec(message);
-  const seconds = epoch
-    ? Number(epoch)
-    : field?.[2]
-      ? Number(field[2])
-      : field?.[1]
-        ? Date.parse(field[1]) / 1000
-        : Number.NaN;
+  let seconds = Number.NaN;
+  if (message.includes("|")) {
+    const epoch = RESET_EPOCH.exec(message)?.[1];
+    if (epoch) seconds = Number(epoch);
+  }
+  if (Number.isNaN(seconds) && message.includes('"')) {
+    const field = RESET_FIELD.exec(message);
+    if (field) {
+      if (field[2]) seconds = Number(field[2]);
+      else if (field[1]) seconds = Date.parse(field[1]) / 1000;
+    }
+  }
   return Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : undefined;
 }
 
@@ -236,21 +285,17 @@ export function isAuthenticationFailure(message: string | undefined): boolean {
 }
 
 export function cloudClaudeTokenRejected(message?: string, route?: FailureRoute, code?: string): boolean {
-  if (
-    route?.hostKind !== "cloud" ||
-    route.teamMachine ||
-    agentKey(route.harness?.split("/").pop() ?? "") !== "claude"
-  ) {
+  if (route?.hostKind !== "cloud" || route.teamMachine || agentKey(harnessLeaf(route.harness, "")) !== "claude") {
     return false;
   }
   if (code === "claude_cloud_token_rejected") return true;
-  const detail = message ?? "";
+  if (!message) return false;
   // Older Cloud daemons keep the provider's OAuth rejection in their explanation.
   return (
-    !UNREACHABLE.test(detail) &&
-    !saysRateLimited(detail) &&
-    /\bsetup[- ]token\b/i.test(detail) &&
-    /\boauth token (?:has been |has |is )?(?:expired|revoked|invalid)\b/i.test(detail)
+    SETUP_TOKEN_RE.test(message) &&
+    OAUTH_TOKEN_REJECTED_RE.test(message) &&
+    !UNREACHABLE.test(message) &&
+    !saysRateLimited(message)
   );
 }
 
@@ -260,82 +305,146 @@ export function isTeamMachineSignIn(kind: FailureKind, route?: FailureRoute): bo
     route?.hostKind === "cloud" &&
     route.teamMachine === true &&
     (kind === "auth" || kind === "subscription-login") &&
-    agentKey(route.harness?.split("/").pop() ?? "claude") === "claude"
+    agentKey(harnessLeaf(route.harness, "claude")) === "claude"
   );
 }
 
 /// The proxy or endpoint a failure names: a non-provider host in the message, else the profile's known proxy. Undefined for a direct route.
 export function failureVia(message: string | undefined, route?: FailureRoute): string | undefined {
-  const host = message ? URL_HOST.exec(message)?.[1] : undefined;
+  const host = message && message.includes("://") ? URL_HOST.exec(message)?.[1] : undefined;
   if (host && !PROVIDER_HOSTS.test(host)) return host;
   return route?.harness ? PROXY_PROFILES[route.harness] : undefined;
 }
 
-/// `code`: acpmux's typed reason (the turn's `errorCode`), when given.
-export function failureKind(message: string | undefined, route?: FailureRoute, code?: string): FailureKind {
-  if (TEAM_CAP.test(message ?? "") || TEAM_CAP.test(code ?? "")) return "team-cap";
+function failureKindCore(
+  message: string | undefined,
+  route: FailureRoute | undefined,
+  code: string | undefined,
+  skipCloudTokenCheck: boolean,
+): FailureKind {
+  const lower = message ? message.toLowerCase() : "";
+  if ((lower.includes("team") && TEAM_CAP.test(lower)) || (code && TEAM_CAP.test(code))) return "team-cap";
   // Before every sign-in kind: no sign-in helps; the owner's Mac sends it.
-  if (NEEDS_MAC.test(message ?? "")) return "needs-mac";
+  if (lower.includes("mac") && NEEDS_MAC.test(lower)) return "needs-mac";
   // Before every sign-in kind: the agent's own words under it say "Not logged in".
-  if (LOGIN_ENDED.test(message ?? "")) return "login-ended";
-  if (cloudClaudeTokenRejected(message, route, code)) return "auth";
-  const typed = code ? TYPED.find(([words]) => words.test(code))?.[1] : undefined;
+  if (lower.includes("login") && LOGIN_ENDED.test(lower)) return "login-ended";
+  if (!skipCloudTokenCheck && cloudClaudeTokenRejected(message, route, code)) return "auth";
+  const typed = code ? typedFailureKind(code) : undefined;
   // The router types its own limits `insufficient_quota` too: its code in the text makes it a limit.
-  if (typed === "no-credit" && message && ROUTER_CODE.test(message)) return "rate-limited";
+  if (typed === "no-credit" && message && message.includes(".") && ROUTER_CODE.test(lower)) return "rate-limited";
   if (typed) return typed;
   if (!message) return "other";
-  if (/\btrust\.pending\b/i.test(message)) return "trust-pending";
-  if (/\btrust\.untrusted\b/i.test(message)) return "trust-untrusted";
+  const hasDot = lower.includes(".");
+  if (hasDot && lower.includes("trust.")) {
+    if (TRUST_PENDING_RE.test(lower)) return "trust-pending";
+    if (TRUST_UNTRUSTED_RE.test(lower)) return "trust-untrusted";
+  }
   // Before capacity and sign-in: waiting, another model or a sign-in fixes nothing.
-  if (NO_TEAM_ACCOUNT.test(message) && ADD_COMMAND.test(message)) return "no-team-account";
+  if (lower.includes("team") && NO_TEAM_ACCOUNT.test(lower) && ADD_COMMAND.test(message)) return "no-team-account";
   // Before capacity and keys: the router's words name an API key and its 402 reads as quota.
-  if (NEEDS_CREDITS.test(message)) return "needs-credits";
-  if (DISK_FULL.test(message)) return "disk-full";
+  if ((lower.includes("credit") || lower.includes("plan_required")) && NEEDS_CREDITS.test(lower))
+    return "needs-credits";
+  if (
+    (lower.includes("disk") || lower.includes("space") || lower.includes("enospc") || lower.includes("edquot")) &&
+    DISK_FULL.test(lower)
+  )
+    return "disk-full";
   // Before capacity: a refused request's body can name the quota it was measured against.
-  if (CONTEXT_FULL.test(message)) return "context-full";
+  if ((lower.includes("context") || lower.includes("too long")) && CONTEXT_FULL.test(lower)) return "context-full";
+  let routerCodeChecked: boolean | undefined;
+  const isRouterCode = () => (routerCodeChecked ??= hasDot && ROUTER_CODE.test(lower));
   // Before capacity: OpenAI's out-of-credit answer is a 429 naming a quota.
   if (
-    !ROUTER_CODE.test(message) &&
-    (NO_CREDIT.test(message) || (INSUFFICIENT_QUOTA.test(message) && !ROUTER_LIMIT.test(message)))
+    (lower.includes("credit") ||
+      lower.includes("quota") ||
+      lower.includes("billing") ||
+      lower.includes("balance") ||
+      lower.includes("resource package") ||
+      lower.includes("1113") ||
+      lower.includes("payment")) &&
+    (NO_CREDIT.test(lower) || (INSUFFICIENT_QUOTA.test(lower) && !ROUTER_LIMIT.test(lower))) &&
+    !isRouterCode()
   )
     return "no-credit";
   // Before capacity: an account out of usage until a reset, or turned off, is no momentary limit.
-  if (!ROUTER_CODE.test(message) && ACCOUNT_DISABLED.test(message)) return "account-disabled";
-  if (!ROUTER_CODE.test(message) && USAGE_LIMIT.test(message)) return "usage-limit";
-  if (cloudSignIn(message)) return "cloud-auth-expired";
+  if ((lower.includes("organization") || lower.includes("account")) && ACCOUNT_DISABLED.test(lower) && !isRouterCode())
+    return "account-disabled";
+  if ((lower.includes("limit") || lower.includes("usage")) && USAGE_LIMIT.test(lower) && !isRouterCode())
+    return "usage-limit";
+  if (
+    (lower.includes("token") ||
+      lower.includes("credential") ||
+      lower.includes("invalid_") ||
+      lower.includes("reauthentication") ||
+      lower.includes("sso session") ||
+      lower.includes("unrecognizedclientexception")) &&
+    cloudSignIn(message)
+  )
+    return "cloud-auth-expired";
   // Before capacity: the gateway's own deadline is a 503 `overloaded_error`, not a model refusal.
-  if (GATEWAY_STALLED.test(message)) return "gateway-stalled";
+  if (lower.includes("gateway") && GATEWAY_STALLED.test(lower)) return "gateway-stalled";
   // Capacity and network first: their messages often mention auth or keys in passing.
-  if (/model[_ ]not[_ ]found/i.test(message) || MODEL_ACCESS.test(message) || UNKNOWN_MODEL.test(message))
+  if (
+    lower.includes("model") &&
+    (MODEL_NOT_FOUND_RE.test(lower) || MODEL_ACCESS.test(lower) || UNKNOWN_MODEL.test(lower))
+  )
     return "model-not-found";
   if (saysRateLimited(message)) return "rate-limited";
   // Connection words count only outside addresses: a URL's path or query (`…/oauth/token`,
   // `?error=ETIMEDOUT`) names what was asked.
-  const words = message.replace(ADDRESSES, " ");
+  const hasProto = lower.includes("://");
+  const hasTsNet = hasDot && lower.includes(".ts.net");
+  const words = hasProto || hasTsNet ? message.replace(ADDRESSES, " ") : message;
+  const wordsLower = words === message ? lower : words.toLowerCase();
   // An HTTP refusal means a host answered, so the tailnet reached it; a failed dial outranks it.
-  const dialFailed = DIAL_FAILED.test(words);
-  const answered = !dialFailed && ANSWERED.test(words);
-  if (TAILSCALE.test(message) && !answered && (dialFailed || UNREACHABLE.test(words) || TAILNET_DOWN.test(words)))
-    return "tailscale";
-  if (UNREACHABLE.test(words)) return "unreachable";
-  const signIn = [INVALID_KEY, SUBSCRIPTION, AUTH, MISSING_CREDENTIAL, EXPIRED_CREDENTIAL].some((re) => re.test(words));
-  if (DROPPED.test(words) && !signIn) return "unreachable";
-  // After the network: a timed-out cloud config bundle is a connection, not the file.
-  if (CODEX_CONFIG.test(message) && !signIn) return "codex-config";
-  const via = failureVia(message, route);
+  let unreachableChecked: boolean | undefined;
+  if ((hasTsNet || lower.includes("tail")) && TAILSCALE.test(lower)) {
+    const dialFailed = DIAL_FAILED.test(wordsLower);
+    const answered = !dialFailed && ANSWERED.test(wordsLower);
+    if (!answered) {
+      if (dialFailed) return "tailscale";
+      unreachableChecked = UNREACHABLE.test(wordsLower);
+      if (unreachableChecked || TAILNET_DOWN.test(wordsLower)) return "tailscale";
+    }
+  }
+  if (unreachableChecked === undefined ? UNREACHABLE.test(wordsLower) : unreachableChecked) return "unreachable";
+  const dropped = DROPPED.test(wordsLower);
+  const codexConfig = !dropped && lower.includes("workspace requirements") && CODEX_CONFIG.test(lower);
+  if (dropped || codexConfig) {
+    const signIn =
+      (wordsLower.includes("api") && INVALID_KEY.test(wordsLower)) ||
+      SUBSCRIPTION.test(wordsLower) ||
+      AUTH.test(wordsLower) ||
+      (wordsLower.includes("credential") && MISSING_CREDENTIAL.test(wordsLower)) ||
+      ((wordsLower.includes("expired") || wordsLower.includes("revoked")) && EXPIRED_CREDENTIAL.test(wordsLower));
+    // After the network: a timed-out cloud config bundle is a connection, not the file.
+    if (!signIn) return dropped ? "unreachable" : "codex-config";
+  }
+  let viaCached: string | undefined | null = null;
+  const getVia = () => (viaCached === null ? (viaCached = failureVia(message, route)) : viaCached);
+  let subscriptionChecked: boolean | undefined;
   // A signed-out Claude CLI says "Invalid API key · Please run /login": its way out is the login.
-  if (INVALID_KEY.test(message) && !(SUBSCRIPTION.test(message) && !via)) return "invalid-key";
-  if (MISSING_CREDENTIAL.test(message)) return "auth";
+  if (lower.includes("api") && INVALID_KEY.test(lower)) {
+    subscriptionChecked = SUBSCRIPTION.test(lower);
+    if (!subscriptionChecked || getVia()) return "invalid-key";
+  }
+  if (lower.includes("credential") && MISSING_CREDENTIAL.test(lower)) return "auth";
   // Before a proxy: a refresh naming its token endpoint is still the agent's own login.
-  if (OAUTH_REFRESH.test(message)) return "subscription-login";
-  if (AUTH.test(message) && via) return "proxy-auth";
-  if (SUBSCRIPTION.test(message)) return "subscription-login";
-  if (EXPIRED_CREDENTIAL.test(message)) return "auth";
-  if (AUTH.test(message)) return "auth";
+  if (lower.includes("invalid_") && OAUTH_REFRESH.test(lower)) return "subscription-login";
+  const isAuth = AUTH.test(lower);
+  if (isAuth && getVia()) return "proxy-auth";
+  if (subscriptionChecked === undefined ? SUBSCRIPTION.test(lower) : subscriptionChecked) return "subscription-login";
+  if ((lower.includes("expired") || lower.includes("revoked")) && EXPIRED_CREDENTIAL.test(lower)) return "auth";
+  if (isAuth) return "auth";
   // Last: a cause named in an agent's stderr beats "it quit", which beats a start failure's words (maybe a tool's).
-  if (AGENT_EXITED.test(message)) return "agent-exited";
-  if (SPAWN_FAILED.test(message)) return "spawn-failed";
+  if (AGENT_EXITED.test(lower)) return "agent-exited";
+  if (SPAWN_FAILED.test(lower)) return "spawn-failed";
   return "other";
+}
+
+/// `code`: acpmux's typed reason (the turn's `errorCode`), when given.
+export function failureKind(message: string | undefined, route?: FailureRoute, code?: string): FailureKind {
+  return failureKindCore(message, route, code, false);
 }
 
 /// The expired cloud credentials `message` names, with the refresh command when it says which; undefined if none.
@@ -397,20 +506,21 @@ export function failureRecovery(kind: FailureKind): "retry" | "switch-model" | "
 /// prettier errors", Leo 2026-10-22).
 export function failureCopy(t: Translate, message: string | undefined, route?: FailureRoute, code?: string): string {
   if (cloudClaudeTokenRejected(message, route, code)) return t("turn.failure.claudeCloudSetup");
-  const kind = failureKind(message, route, code);
+  const kind = failureKindCore(message, route, code, true);
   if (!message && kind === "other") return t("turn.failed");
   const harness = route?.name || route?.harness || t("turn.failure.theAgent");
-  const via = failureVia(message, route);
-  const status = message ? STATUS.exec(message)?.[1] : undefined;
   if (isTeamMachineSignIn(kind, route)) return t("turn.failure.cloudTeamMachineNoLogin", { harness });
   if (route?.hostKind === "cloud" && (kind === "auth" || kind === "subscription-login")) {
-    const cause = LOST_CREDENTIAL.test(message ?? "")
-      ? t("turn.failure.cloudAuthLost", { harness })
-      : [MISSING_CREDENTIAL, NO_CREDENTIAL].some((re) => re.test(message ?? ""))
-        ? t("turn.failure.cloudAuthMissing", { harness })
-        : EXPIRED_CREDENTIAL.test(message ?? "")
-          ? t("turn.failure.cloudAuthExpired", { harness })
-          : t("turn.failure.cloudAuthRejected", { harness, status: status ? ` (HTTP ${status})` : "" });
+    const msg = message ?? "";
+    let cause: string;
+    if (LOST_CREDENTIAL.test(msg)) cause = t("turn.failure.cloudAuthLost", { harness });
+    else if (MISSING_CREDENTIAL.test(msg) || NO_CREDENTIAL.test(msg))
+      cause = t("turn.failure.cloudAuthMissing", { harness });
+    else if (EXPIRED_CREDENTIAL.test(msg)) cause = t("turn.failure.cloudAuthExpired", { harness });
+    else {
+      const status = message ? STATUS.exec(message)?.[1] : undefined;
+      cause = t("turn.failure.cloudAuthRejected", { harness, status: status ? ` (HTTP ${status})` : "" });
+    }
     // An older machine signs in via Sign in again's terminal there, not the card: say so.
     return route.terminalSignIn ? `${cause} ${t("turn.failure.cloudSignInInTerminal", { harness })}` : cause;
   }
@@ -461,16 +571,23 @@ export function failureCopy(t: Translate, message: string | undefined, route?: F
       const time = message ? GATEWAY_STALLED.exec(message)?.[1] : undefined;
       return t("turn.failure.gatewayStalled", { harness, time: time ?? "60s" });
     }
-    case "unreachable":
+    case "unreachable": {
+      const via = failureVia(message, route);
       return via ? t("turn.failure.unreachableVia", { harness, via }) : t("turn.failure.unreachable", { harness });
+    }
     case "invalid-key":
       return t("turn.failure.invalidKey", { harness });
-    case "proxy-auth":
+    case "proxy-auth": {
+      const via = failureVia(message, route);
+      const status = message ? STATUS.exec(message)?.[1] : undefined;
       return t("turn.failure.proxyAuth", { harness, via: via ?? "", status: status ?? "401" });
+    }
     case "subscription-login":
       return t("turn.failure.signedOut", { harness });
-    case "auth":
+    case "auth": {
+      const status = message ? STATUS.exec(message)?.[1] : undefined;
       return t("turn.failure.auth", { harness, status: status ?? "401" });
+    }
     case "disk-full":
       return t("turn.failure.diskFull", { harness });
     case "context-full":

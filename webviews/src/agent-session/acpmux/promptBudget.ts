@@ -33,7 +33,8 @@ const BLOCK_OVERHEAD = 64;
 /// About the bytes `blocks` take in the prompt's JSON: base64 as it is, text as escaped UTF-8.
 export function inlineBytes(blocks: readonly PromptBlock[]): number {
   let total = 0;
-  for (const block of blocks) {
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!;
     total += BLOCK_OVERHEAD;
     if (block.type === "text") total += jsonBytes(block.text);
     else if (block.type === "resource_link") total += jsonBytes(block.uri) + jsonBytes(block.name);
@@ -46,18 +47,99 @@ export function inlineBytes(blocks: readonly PromptBlock[]): number {
 /// The UTF-8 bytes of `text` as a JSON string's contents: a quote, a backslash or a control
 /// character is escaped (two bytes, or six for `\uXXXX`).
 function jsonBytes(text: string): number {
-  let bytes = 0;
-  for (let index = 0; index < text.length; index++) {
+  const len = text.length;
+  let extra = 0;
+  for (let index = 0; index < len; index += 1) {
     const code = text.charCodeAt(index);
-    if (code === 0x22 || code === 0x5c) bytes += 2;
-    else if (code < 0x20) bytes += code === 0x0a || code === 0x0d || code === 0x09 ? 2 : 6;
-    else if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    // A surrogate pair is one four-byte character: two UTF-16 units of two bytes each.
-    else if (code >= 0xd800 && code <= 0xdfff) bytes += 2;
-    else bytes += 3;
+    if (code >= 0x20 && code < 0x80) {
+      if (code === 0x22 || code === 0x5c) extra += 1;
+    } else if (code < 0x20) {
+      extra += code === 0x0a || code === 0x0d || code === 0x09 ? 1 : 5;
+    } else if (code < 0x800) {
+      extra += 1;
+    } else if (code >= 0xd800 && code <= 0xdfff) {
+      // A surrogate pair is one four-byte character: two UTF-16 units of two bytes each.
+      extra += 1;
+    } else {
+      extra += 2;
+    }
   }
-  return bytes;
+  return len + extra;
+}
+
+function fitPromptBudgetInternal(
+  input: string,
+  attachments: ComposerAttachment[],
+  options: InlineReadOptions,
+  budget: number,
+): { fitted: ComposerAttachment[]; total: number; exact: boolean } {
+  let total = inlineBytes(promptBlocks(input, attachments, options));
+  if (total <= budget) return { fitted: attachments, total, exact: true };
+  const previews: ComposerAttachment[] = [];
+  const byOriginalPath = new Map<string, ComposerAttachment[]>();
+  for (let i = 0; i < attachments.length; i += 1) {
+    const chip = attachments[i]!;
+    if (chip.kind === "image" && chip.data && chip.originalPath) {
+      previews.push(chip);
+      const group = byOriginalPath.get(chip.originalPath);
+      if (group) group.push(chip);
+      else byOriginalPath.set(chip.originalPath, [chip]);
+    }
+  }
+  if (previews.length > 1) previews.sort((a, b) => b.data!.length - a.data!.length);
+  const linked = new Map<string, ComposerAttachment>();
+  for (let i = 0; i < previews.length; i += 1) {
+    if (total <= budget) break;
+    const image = previews[i]!;
+    if (linked.has(image.id)) continue;
+    // Its copies in the draft (attachments.ts `inlineCopyId`) share its original, and go with it: the
+    // sent bubble would hide a link whose path a kept preview names as its own original.
+    const copies = byOriginalPath.get(image.originalPath!)!;
+    for (let j = 0; j < copies.length; j += 1) {
+      const copy = copies[j]!;
+      if (linked.has(copy.id)) continue;
+      linked.set(copy.id, originalLink(copy));
+      total -= copy.data!.length + copy.mimeType.length + jsonBytes(copy.name) + BLOCK_OVERHEAD;
+    }
+  }
+  let fitted = attachments;
+  if (linked.size > 0) {
+    fitted = [];
+    for (let i = 0; i < attachments.length; i += 1) {
+      const chip = attachments[i]!;
+      fitted.push(linked.get(chip.id) ?? chip);
+    }
+  }
+  // Still too large: the videos keep fewer frames, an equal share of the room left each, spread over
+  // the video (videoFramePick.ts `fitFrames`); with no room, each goes as its link alone
+  // (composer/videoPrompt.ts).
+  if (total > budget) {
+    let videos = 0;
+    for (let i = 0; i < fitted.length; i += 1) {
+      if (fitted[i]!.video?.frames.length) videos += 1;
+    }
+    if (videos > 0) {
+      const bare = withoutFrames(fitted);
+      const bareTotal = inlineBytes(promptBlocks(input, bare, options));
+      // Each frame's own label and note lines, besides its base64, take a little of the share.
+      const share = Math.floor((budget - bareTotal) / videos) - FRAME_SLACK;
+      if (share > 0) {
+        const fewer: ComposerAttachment[] = [];
+        for (let i = 0; i < fitted.length; i += 1) {
+          const chip = fitted[i]!;
+          fewer.push(
+            chip.video?.frames.length
+              ? { ...chip, video: { ...chip.video, frames: fitFrames(chip.video.frames, share) } }
+              : chip,
+          );
+        }
+        const fewerTotal = inlineBytes(promptBlocks(input, fewer, options));
+        if (fewerTotal <= budget) return { fitted: fewer, total: fewerTotal, exact: true };
+      }
+      if (bareTotal < total) return { fitted: bare, total: bareTotal, exact: true };
+    }
+  }
+  return { fitted, total, exact: linked.size === 0 };
 }
 
 /// `attachments` with the largest image previews going as the links to their originals, largest
@@ -71,44 +153,7 @@ export function fitPromptBudget(
   options: InlineReadOptions = {},
   budget = PROMPT_INLINE_BUDGET,
 ): ComposerAttachment[] {
-  let total = inlineBytes(promptBlocks(input, attachments, options));
-  if (total <= budget) return attachments;
-  const previews = attachments
-    .filter((chip) => chip.kind === "image" && chip.data && chip.originalPath)
-    .sort((a, b) => b.data!.length - a.data!.length);
-  const linked = new Map<string, ComposerAttachment>();
-  for (const image of previews) {
-    if (total <= budget) break;
-    if (linked.has(image.id)) continue;
-    // Its copies in the draft (attachments.ts `inlineCopyId`) share its original, and go with it: the
-    // sent bubble would hide a link whose path a kept preview names as its own original.
-    for (const copy of previews) {
-      if (copy.originalPath !== image.originalPath || linked.has(copy.id)) continue;
-      linked.set(copy.id, originalLink(copy));
-      total -= copy.data!.length + copy.mimeType.length + jsonBytes(copy.name) + BLOCK_OVERHEAD;
-    }
-  }
-  const fitted = attachments.map((chip) => linked.get(chip.id) ?? chip);
-  // Still too large: the videos keep fewer frames, an equal share of the room left each, spread over
-  // the video (videoFramePick.ts `fitFrames`); with no room, each goes as its link alone
-  // (composer/videoPrompt.ts).
-  if (total > budget && fitted.some((chip) => chip.video?.frames.length)) {
-    const bare = withoutFrames(fitted);
-    const bareTotal = inlineBytes(promptBlocks(input, bare, options));
-    const videos = fitted.filter((chip) => chip.video?.frames.length).length;
-    // Each frame's own label and note lines, besides its base64, take a little of the share.
-    const share = Math.floor((budget - bareTotal) / videos) - FRAME_SLACK;
-    if (share > 0) {
-      const fewer = fitted.map((chip) =>
-        chip.video?.frames.length
-          ? { ...chip, video: { ...chip.video, frames: fitFrames(chip.video.frames, share) } }
-          : chip,
-      );
-      if (inlineBytes(promptBlocks(input, fewer, options)) <= budget) return fewer;
-    }
-    if (bareTotal < total) return bare;
-  }
-  return fitted;
+  return fitPromptBudgetInternal(input, attachments, options, budget).fitted;
 }
 
 /// What a video's frames add besides their base64 (each frame's label and image block, the note).
@@ -127,13 +172,18 @@ export function awaitsOriginals(
   budget = PROMPT_INLINE_BUDGET,
   needsOriginal: (id: string) => boolean = () => false,
 ): boolean {
-  const waiting = attachments.filter(
-    (chip) => chip.kind === "image" && chip.data && !chip.originalPath && uploading(chip.id),
-  );
-  if (waiting.length === 0) return false;
-  if (waiting.some((chip) => needsOriginal(chip.id))) return true;
-  const fitted = fitPromptBudget(input, [...attachments], options, budget);
-  return inlineBytes(promptBlocks(input, fitted, options)) > budget;
+  let hasWaiting = false;
+  for (let i = 0; i < attachments.length; i += 1) {
+    const chip = attachments[i]!;
+    if (chip.kind === "image" && chip.data && !chip.originalPath && uploading(chip.id)) {
+      if (needsOriginal(chip.id)) return true;
+      hasWaiting = true;
+    }
+  }
+  if (!hasWaiting) return false;
+  const res = fitPromptBudgetInternal(input, attachments.slice(), options, budget);
+  const finalTotal = res.exact ? res.total : inlineBytes(promptBlocks(input, res.fitted, options));
+  return finalTotal > budget;
 }
 
 /// An image as the link to its original on the chat's machine, in its place: its id stays, so it
@@ -142,16 +192,17 @@ export function awaitsOriginals(
 function originalLink(image: ComposerAttachment): ComposerAttachment {
   const path = image.originalPath!;
   const name = image.originalName || path.slice(path.lastIndexOf("/") + 1) || image.name;
-  return {
+  const link: ComposerAttachment = {
     id: image.id,
     kind: "link",
-    ...(image.inline ? { inline: true } : {}),
     name,
     mimeType: "",
     size: 0,
     path,
     saved: true,
   };
+  if (image.inline) link.inline = true;
+  return link;
 }
 
 /// The attachments that must upload at the Send for the prompt to fit `budget` once the saved
@@ -164,22 +215,31 @@ export function uploadsToFit(
   options: InlineReadOptions = {},
   budget = PROMPT_INLINE_BUDGET,
 ): ComposerAttachment[] {
-  const fitted = fitPromptBudget(input, attachments, options, budget);
-  let total = inlineBytes(promptBlocks(input, fitted, options));
+  const res = fitPromptBudgetInternal(input, attachments, options, budget);
+  const fitted = res.fitted;
+  let total = res.exact ? res.total : inlineBytes(promptBlocks(input, fitted, options));
   if (total <= budget) return [];
   // A text file's or a large paste's contents go inline as text, so they can be what is too large too.
-  const carried = (chip: ComposerAttachment) =>
-    (chip.kind === "image" || chip.kind === "document" || chip.kind === "audio") && chip.data
-      ? chip.data.length + chip.mimeType.length
-      : (chip.kind === "text" || chip.kind === "pasted") && chip.text
-        ? jsonBytes(chip.text)
-        : 0;
-  const inline = fitted.filter((chip) => carried(chip) > 0).sort((a, b) => carried(b) - carried(a));
+  // Precompute each chip's carried bytes once before sorting so multi-MB text/paste chips are not
+  // scanned by jsonBytes() O(N log N) times inside the comparator.
+  const inline: { chip: ComposerAttachment; bytes: number }[] = [];
+  for (let i = 0; i < fitted.length; i += 1) {
+    const chip = fitted[i]!;
+    const bytes =
+      (chip.kind === "image" || chip.kind === "document" || chip.kind === "audio") && chip.data
+        ? chip.data.length + chip.mimeType.length
+        : (chip.kind === "text" || chip.kind === "pasted") && chip.text
+          ? jsonBytes(chip.text)
+          : 0;
+    if (bytes > 0) inline.push({ chip, bytes });
+  }
+  if (inline.length > 1) inline.sort((a, b) => b.bytes - a.bytes);
   const picked: ComposerAttachment[] = [];
-  for (const chip of inline) {
+  for (let i = 0; i < inline.length; i += 1) {
     if (total <= budget) break;
-    picked.push(chip);
-    total -= carried(chip) + jsonBytes(chip.name) + BLOCK_OVERHEAD;
+    const entry = inline[i]!;
+    picked.push(entry.chip);
+    total -= entry.bytes + jsonBytes(entry.chip.name) + BLOCK_OVERHEAD;
   }
   return picked;
 }

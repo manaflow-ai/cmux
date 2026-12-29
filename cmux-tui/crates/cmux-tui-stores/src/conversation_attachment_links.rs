@@ -47,7 +47,7 @@ impl Attachments {
 fn new_token() -> anyhow::Result<String> {
     let mut random = [0_u8; 32];
     getrandom::fill(&mut random).map_err(|_| anyhow::anyhow!("link token randomness"))?;
-    Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(crate::sqlite_open::hex_lower(&random))
 }
 
 /// A token is 64 lowercase hex digits; anything else is never looked up.

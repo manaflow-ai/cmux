@@ -49,7 +49,11 @@ stalled_status=124
 # Before ending a stalled build, the wrapper samples its build service's stacks
 # into this directory: run 43673773157's deadlock was diagnosed only from a
 # `sample` someone took by hand on the runner. The error names the file.
-stall_dir="${CMUX_XCODEBUILD_STALL_DIR:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcodebuild-stall}"
+# RUNNER_TEMP can name a directory that is gone. The evidence goes elsewhere then: with no output directory the FIFO
+# below was made at / and every build failed before xcodebuild ran.
+temp_root="${RUNNER_TEMP:-}"
+[[ -n "$temp_root" && -d "$temp_root" && -w "$temp_root" ]] || temp_root="${TMPDIR:-/tmp}"
+stall_dir="${CMUX_XCODEBUILD_STALL_DIR:-$temp_root/xcodebuild-stall}"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
 # The package graph xcodebuild resolves first clones from github.com with
@@ -75,10 +79,40 @@ collect_process_tree() {
   done
 }
 
+collect_process_tree_bottom_up() {
+  local pid="$1"
+  local descendant
+  for descendant in $(pgrep -P "$pid" 2>/dev/null); do
+    collect_process_tree_bottom_up "$descendant"
+  done
+  printf '%s\n' "$pid"
+}
+
+pid_is_live() {
+  local pid="$1"
+  kill -0 "$pid" 2>/dev/null || return 1
+  if [[ -r "/proc/$pid/stat" ]]; then
+    local stat_line
+    stat_line="$(cat "/proc/$pid/stat" 2>/dev/null)" || return 1
+    case "${stat_line#*) }" in
+      Z*) return 1 ;;
+    esac
+    return 0
+  fi
+  local pstat
+  pstat="$(ps -o stat= -p "$pid" 2>/dev/null)" || return 1
+  case "${pstat#"${pstat%%[![:space:]]*}"}" in
+    ""|Z*) return 1 ;;
+  esac
+  return 0
+}
+
 terminate_child() {
   local process_tree
   local pid
-  process_tree="$(collect_process_tree "$child_pid")"
+  # Signal descendants before $child_pid so leaf build services are terminated
+  # before $child_pid can exit and unblock the parent shell's wait.
+  process_tree="$(collect_process_tree_bottom_up "$child_pid")"
   for pid in $process_tree; do
     kill -TERM "$pid" 2>/dev/null || true
   done
@@ -86,7 +120,7 @@ terminate_child() {
   while :; do
     local alive=0
     for pid in $process_tree; do
-      if kill -0 "$pid" 2>/dev/null; then
+      if pid_is_live "$pid"; then
         alive=1
         break
       fi
@@ -96,6 +130,19 @@ terminate_child() {
       for pid in $process_tree; do
         kill -KILL "$pid" 2>/dev/null || true
       done
+      local settle=0
+      while [[ "$settle" -lt 10 ]]; do
+        local still=0
+        for pid in $process_tree; do
+          if pid_is_live "$pid"; then
+            still=1
+            break
+          fi
+        done
+        [[ "$still" -eq 0 ]] && break
+        sleep 0.1
+        settle=$((settle + 1))
+      done
       break
     fi
     sleep 0.1
@@ -103,11 +150,24 @@ terminate_child() {
 }
 
 # One line per live process in the build's tree: "pid cpu_seconds", sorted by
-# pid. ps prints CPU time as [DD-][HH:]MM:SS[.ss] on both macOS and Linux.
+# pid. ps prints CPU time as [DD-][HH:]MM:SS[.ss] on both macOS and Linux, but
+# Linux ps drops the fraction: a busy process's CPU then reads the same whole
+# second for up to a second, and a loaded runner read that as a stall (status
+# 124, tests/test_ci_xcodebuild_with_diagnostics.sh). Where /proc exists its
+# utime+stime clock ticks give the fraction.
 build_tree_snapshot() {
   local pids
   pids="$(collect_process_tree "$child_pid" | sort -n | paste -sd, -)"
   [[ -n "$pids" ]] || return 0
+  if [[ -r /proc/self/stat ]]; then
+    local tck stats=() pid
+    tck="$(getconf CLK_TCK 2>/dev/null || echo 100)"
+    for pid in ${pids//,/ }; do stats+=("/proc/$pid/stat"); done
+    # Fields after "pid (comm) ": state is $1, so utime (field 14) is $12 and stime (15) is $13.
+    awk -v tck="$tck" '{ f = FILENAME; gsub(/[^0-9]/, "", f); sub(/^.*\) /, "")
+      printf "%d %.2f\n", f, ($12 + $13) / tck }' "${stats[@]}" 2>/dev/null | sort -n
+    return 0
+  fi
   ps -o pid=,time= -p "$pids" 2>/dev/null | awk '
     { t = $2; d = 0
       if (index(t, "-")) { split(t, a, "-"); d = a[1]; t = a[2] }
@@ -164,7 +224,10 @@ sample_stalled_build() {
 # thousands of lines before "** BUILD FAILED **", and `gh run view
 # --log-failed` cuts long logs, so without this an exit 65 looks silent. A FIFO
 # (not process substitution) lets bash 3.2 wait for tee to drain.
-output_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcodebuild-output.XXXXXX")"
+output_dir="$(mktemp -d "$temp_root/xcodebuild-output.XXXXXX")" || {
+  echo "::error::no directory for the build output under $temp_root; xcodebuild did not run" >&2
+  exit 1
+}
 output_log="${CMUX_XCODEBUILD_OUTPUT_LOG:-$output_dir/xcodebuild.log}"
 output_fifo="$output_dir/xcodebuild.fifo"
 mkfifo "$output_fifo"
@@ -256,7 +319,9 @@ status=$?
 if [[ "$interrupted_signal" -ne 0 ]]; then
   status=$((128 + interrupted_signal))
 fi
-kill "$heartbeat_pid" 2>/dev/null || true
+if [[ ! -f "$output_dir/stalled" ]]; then
+  kill "$heartbeat_pid" 2>/dev/null || true
+fi
 wait "$heartbeat_pid" 2>/dev/null || true
 build_stalled=0
 if [[ -f "$output_dir/stalled" && "$interrupted_signal" -eq 0 ]]; then
@@ -285,6 +350,33 @@ clear_result_bundle() {
     fi
     prev_arg="$arg"
   done
+}
+
+# A failed build can leave Xcode's build database unreadable. The wrapper only
+# removes the database tree under the caller's explicit -derivedDataPath so the
+# retry keeps compiled objects and SwiftPM checkouts while giving xcodebuild a
+# fresh plan. This is a host/build-service failure, not a source diagnostic.
+derived_data_path() {
+  local prev_arg="" arg
+  for arg in "$@"; do
+    if [[ "$prev_arg" == "-derivedDataPath" && -n "$arg" ]]; then
+      printf '%s\n' "$arg"
+      return 0
+    fi
+    if [[ "$arg" == -derivedDataPath=* && -n "${arg#-derivedDataPath=}" ]]; then
+      printf '%s\n' "${arg#-derivedDataPath=}"
+      return 0
+    fi
+    prev_arg="$arg"
+  done
+  return 1
+}
+
+clear_derived_data_build_database() {
+  local derived
+  derived="$(derived_data_path "$@" || true)"
+  [[ -n "$derived" ]] || return 0
+  rm -rf -- "$derived/Build/Intermediates.noindex/XCBuildData"
 }
 
 if [[ "$status" -ne 0 && "$build_stalled" -eq 0 && "$interrupted_signal" -eq 0 ]] \
@@ -363,6 +455,23 @@ if [[ "$status" -ne 0 && "$build_stalled" -eq 0 && "$interrupted_signal" -eq 0 ]
   rm -rf "$output_dir"
   clear_result_bundle "$@"
   CMUX_XCODEBUILD_SERVICE_CRASH_RETRIED=1 exec "$script_dir/$(basename "$0")" -- "${rerun[@]}"
+fi
+
+# Xcode 27.2 can also fail with a disk I/O error while opening its build.db,
+# followed by "unexpected incomplete target". The golden compile hit this on
+# 2026-12-12 (run 48938910540) and a later clean run passed with the same source
+# track. Retry once after dropping only XCBuildData, which is the damaged state.
+if [[ "$status" -ne 0 && "$build_stalled" -eq 0 && "$interrupted_signal" -eq 0 ]] \
+  && [[ "${CMUX_XCODEBUILD_DATABASE_RETRIED:-0}" != 1 ]] \
+  && grep -qE 'accessing build database .*: disk I/O error|unexpected incomplete target' "$output_log" 2>/dev/null; then
+  derived="$(derived_data_path "$@" || true)"
+  if [[ -n "$derived" ]]; then
+    clear_derived_data_build_database "$@"
+    echo "::warning::xcodebuild: its build database failed (status=$status); removed $derived/Build/Intermediates.noindex/XCBuildData and building once more"
+    rm -rf "$output_dir"
+    clear_result_bundle "$@"
+    CMUX_XCODEBUILD_DATABASE_RETRIED=1 exec "$script_dir/$(basename "$0")" -- "$@"
+  fi
 fi
 set -e
 

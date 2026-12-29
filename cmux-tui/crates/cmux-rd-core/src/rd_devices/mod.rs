@@ -41,20 +41,31 @@ impl Words {
         Words { key: None, text: text.into(), table: None, args: Vec::new() }
     }
 
-    /// The English as shown (each `%@` takes the next arg's English).
-    pub fn english(&self) -> String {
-        let mut out = String::new();
+    fn push_english(&self, out: &mut String) {
+        if self.args.is_empty() {
+            out.push_str(&self.text);
+            return;
+        }
         let mut args = self.args.iter();
         let mut rest = self.text.as_str();
-        while let Some(at) = rest.find("%@") {
-            out.push_str(&rest[..at]);
+        while let Some((head, tail)) = rest.split_once("%@") {
+            out.push_str(head);
             match args.next() {
-                Some(arg) => out.push_str(&arg.english()),
+                Some(arg) => arg.push_english(out),
                 None => out.push_str("%@"),
             }
-            rest = &rest[at + 2..];
+            rest = tail;
         }
         out.push_str(rest);
+    }
+
+    /// The English as shown (each `%@` takes the next arg's English).
+    pub fn english(&self) -> String {
+        if self.args.is_empty() {
+            return self.text.clone();
+        }
+        let mut out = String::with_capacity(self.text.len());
+        self.push_english(&mut out);
         out
     }
 }

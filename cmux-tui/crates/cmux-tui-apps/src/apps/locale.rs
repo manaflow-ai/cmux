@@ -47,32 +47,47 @@ pub(super) fn bcp47(raw: &str) -> Option<String> {
     let base = base.split('.').next().unwrap_or_default();
     let mut parts = base.split(['_', '-']).filter(|p| !p.is_empty());
     let language = parts.next()?;
-    let alpha = |s: &str| s.chars().all(|c| c.is_ascii_alphabetic());
+    let alpha = |s: &str| s.bytes().all(|b| b.is_ascii_alphabetic());
     if !(2..=3).contains(&language.len()) || !alpha(language) {
         return None;
     }
-    let mut tag = language.to_ascii_lowercase();
+    let region_override = modifiers
+        .split(';')
+        .find_map(|m| m.strip_prefix("rg="))
+        .filter(|rg| rg.len() == 6 && rg.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let cap = base.len() + if region_override.is_some() { 12 } else { 0 };
+    let mut tag = String::with_capacity(cap);
+    for b in language.bytes() {
+        tag.push(char::from(b.to_ascii_lowercase()));
+    }
     for part in parts {
-        let subtag = match part.len() {
-            4 if alpha(part) => {
-                let (first, rest) = part.split_at(1);
-                format!("{}{}", first.to_ascii_uppercase(), rest.to_ascii_lowercase())
-            }
-            2 if alpha(part) => part.to_ascii_uppercase(),
-            3 if part.chars().all(|c| c.is_ascii_digit()) => part.to_string(),
-            _ => return None,
-        };
         tag.push('-');
-        tag.push_str(&subtag);
+        match part.len() {
+            4 if alpha(part) => {
+                let mut bytes = part.bytes();
+                if let Some(first) = bytes.next() {
+                    tag.push(char::from(first.to_ascii_uppercase()));
+                }
+                for b in bytes {
+                    tag.push(char::from(b.to_ascii_lowercase()));
+                }
+            }
+            2 if alpha(part) => {
+                for b in part.bytes() {
+                    tag.push(char::from(b.to_ascii_uppercase()));
+                }
+            }
+            3 if part.bytes().all(|b| b.is_ascii_digit()) => tag.push_str(part),
+            _ => return None,
+        }
     }
     // Apple's region override (Language & Region > Region differs from the
     // language's region): the Unicode extension says the same thing.
-    let region_override = modifiers.split(';').find_map(|m| m.strip_prefix("rg="));
-    if let Some(rg) =
-        region_override.filter(|rg| rg.len() == 6 && rg.chars().all(|c| c.is_ascii_alphanumeric()))
-    {
+    if let Some(rg) = region_override {
         tag.push_str("-u-rg-");
-        tag.push_str(&rg.to_ascii_lowercase());
+        for b in rg.bytes() {
+            tag.push(char::from(b.to_ascii_lowercase()));
+        }
     }
     Some(tag)
 }

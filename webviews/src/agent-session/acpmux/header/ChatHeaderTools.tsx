@@ -5,6 +5,7 @@
 // starts with the quick actions not shown as buttons. Before them: the branch's pull request with its
 // checks (cx-tcwj; PullRequestChip.tsx), when found. Every control renders at final size from the
 // first frame; data fills in place.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { sameJson } from "../sameJson";
 import { KeyHint } from "../../../ui/KeyHint";
 import {
@@ -551,9 +552,20 @@ function ChatHeaderToolsView({
   const morphs = motionMorphs(style);
   const [preview, setPreview] = useState<HeaderToolPreviewTarget>();
   const intent = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(intent.current), []);
+  const previewStopVisibility = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      clearTimeout(intent.current);
+      previewStopVisibility.current?.();
+      previewStopVisibility.current = null;
+    },
+    [],
+  );
   const endPreview = () => {
     clearTimeout(intent.current);
+    intent.current = undefined;
+    previewStopVisibility.current?.();
+    previewStopVisibility.current = null;
     setPreview(undefined);
   };
   // With every quick action folded the group is not rendered: an empty group still took a row gap.
@@ -577,21 +589,30 @@ function ChatHeaderToolsView({
         onPointerEnter={
           morphs
             ? (event) => {
+                const doc = event.currentTarget.ownerDocument;
+                if (isPageHidden(doc)) return;
                 const box = event.currentTarget.getBoundingClientRect();
                 clearTimeout(intent.current);
-                intent.current = setTimeout(
-                  () =>
-                    setPreview({
-                      id: tool.id,
-                      icon: tool.icon,
-                      label: tool.label,
-                      title: tool.title,
-                      shortcut: shortcuts[tool.id],
-                      pressed: tool.pressed,
-                      box: { left: box.left, right: box.right, bottom: box.bottom },
-                    }),
-                  PREVIEW_INTENT_DELAY,
-                );
+                previewStopVisibility.current?.();
+                previewStopVisibility.current = onPageVisibilityChange((hidden) => {
+                  if (hidden) endPreview();
+                }, doc);
+                intent.current = setTimeout(() => {
+                  intent.current = undefined;
+                  if (isPageHidden(doc)) {
+                    endPreview();
+                    return;
+                  }
+                  setPreview({
+                    id: tool.id,
+                    icon: tool.icon,
+                    label: tool.label,
+                    title: tool.title,
+                    shortcut: shortcuts[tool.id],
+                    pressed: tool.pressed,
+                    box: { left: box.left, right: box.right, bottom: box.bottom },
+                  });
+                }, PREVIEW_INTENT_DELAY);
               }
             : undefined
         }

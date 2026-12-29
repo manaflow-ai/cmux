@@ -26,37 +26,72 @@ pub fn enabled() -> bool {
 
 /// The proxy's base URL from `path`, when it names a loopback HTTP listener.
 pub fn read_base(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let base = text.trim().trim_end_matches('/');
+    let mut text = std::fs::read_to_string(path).ok()?;
+    let trimmed_start = text.trim_start();
+    let lead = text.len().saturating_sub(trimmed_start.len());
+    let base = trimmed_start.trim_end().trim_end_matches('/');
     let port = base.strip_prefix("http://127.0.0.1:")?;
-    (!port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())).then(|| base.to_owned())
+    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let len = base.len();
+    if lead != 0 {
+        text.drain(..lead);
+    }
+    text.truncate(len);
+    Some(text)
+}
+
+#[inline]
+fn valid_segment(s: &str) -> bool {
+    !s.is_empty() && s != "." && s != ".." && !s.bytes().any(|b| b == b'?' || b == b'#')
 }
 
 /// `url` without `https://` when it is a GitHub release asset or archive the proxy caches.
 pub fn cacheable(url: &str) -> Option<&str> {
     let rest = url.strip_prefix("https://")?;
-    if rest.contains(['?', '#']) || rest.split('/').any(|s| s.is_empty() || s == "." || s == "..") {
+    let (is_github, after_host) = if let Some(after) = rest.strip_prefix("github.com/") {
+        (true, after)
+    } else if let Some(after) = rest.strip_prefix("codeload.github.com/") {
+        (false, after)
+    } else {
+        return None;
+    };
+    let mut segs = after_host.split('/');
+    let owner = segs.next()?;
+    let repo = segs.next()?;
+    let kind = segs.next()?;
+    if !valid_segment(owner) || !valid_segment(repo) {
         return None;
     }
-    let mut parts = rest.splitn(5, '/');
-    let (host, _owner, _repo, kind, tail) =
-        (parts.next()?, parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-    let ok = match host {
-        "github.com" => {
-            (kind == "releases" && tail.starts_with("download/") && tail.matches('/').count() == 2)
-                || kind == "archive"
+    let ok = if is_github {
+        match kind {
+            "releases" => {
+                segs.next() == Some("download")
+                    && segs.next().is_some_and(valid_segment)
+                    && segs.next().is_some_and(valid_segment)
+                    && segs.next().is_none()
+            }
+            "archive" => segs.next().is_some_and(valid_segment) && segs.all(valid_segment),
+            _ => false,
         }
-        "codeload.github.com" => {
-            matches!(kind, "tar.gz" | "zip" | "legacy.tar.gz" | "legacy.zip")
-        }
-        _ => false,
+    } else {
+        matches!(kind, "tar.gz" | "zip" | "legacy.tar.gz" | "legacy.zip")
+            && segs.next().is_some_and(valid_segment)
+            && segs.all(valid_segment)
     };
     ok.then_some(rest)
 }
 
 /// The proxied URL of `url` for a proxy at `base`, if it caches `url`.
 pub fn rewrite(url: &str, base: &str) -> Option<String> {
-    cacheable(url).map(|rest| format!("{}/{rest}", base.trim_end_matches('/')))
+    let rest = cacheable(url)?;
+    let trimmed = base.trim_end_matches('/');
+    let mut out = String::with_capacity(trimmed.len().saturating_add(1).saturating_add(rest.len()));
+    out.push_str(trimmed);
+    out.push('/');
+    out.push_str(rest);
+    Some(out)
 }
 
 /// The proxied URL of `url` on this machine: `None` when the switch is off, no proxy listens
@@ -70,9 +105,10 @@ pub fn cached_url(url: &str) -> Option<String> {
 
 /// The URLs to try in order: the proxied one first (when there is one), then `url` itself.
 pub fn fetch_order(url: &str) -> Vec<String> {
-    let mut order: Vec<String> = cached_url(url).into_iter().collect();
-    order.push(url.to_owned());
-    order
+    match cached_url(url) {
+        Some(proxied) => vec![proxied, url.to_owned()],
+        None => vec![url.to_owned()],
+    }
 }
 
 #[cfg(test)]

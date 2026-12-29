@@ -6,6 +6,7 @@
 // it do anything when a reply is streaming"): the rows above the reply draw once, the reply's place is
 // a placeholder with a shimmer (chatMinimap.css), and it draws once when the reply ends. The box then
 // moves only for the person's own scrolling, never for the transcript following the reply. Every listener, observer and timer goes on unmount.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import React, { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { layoutGeometry, transcriptColumn, type AcpmuxRow, type TranscriptLayout } from "../model";
@@ -197,7 +198,7 @@ const Minimap = memo(function Minimap({
     painted: undefined as Source | undefined, boxHeight: "", transform: "", ariaValueNow: "0", scrolledAt: -Infinity, atLatest: false, box: { top: 0, height: 0 }, boxScrolled: false,
   });
   type Timer = ReturnType<typeof setTimeout> | 0;
-  const pending = useRef({ frame: 0, timer: 0 as Timer, post: 0 as Timer, sized: false });
+  const pending = useRef({ frame: 0, timer: 0 as Timer, post: 0 as Timer, sized: false, deferred: false });
 
   // The view box follows the scroll by transform alone, written only when its rounded value changes.
   /// The control's value: the share of the scroller's own range scrolled, written when it changes.
@@ -238,6 +239,10 @@ const Minimap = memo(function Minimap({
       state.post = 0;
       const node = canvas.current;
       if (!node) return;
+      if (isPageHidden(node.ownerDocument)) {
+        state.deferred = true;
+        return;
+      }
       const record = drawn.current;
       const now = performance.now();
       const resting = now - record.scrolledAt;
@@ -303,6 +308,12 @@ const Minimap = memo(function Minimap({
     return (soon: boolean) => {
       const state = pending.current;
       if (!soon) state.sized = true;
+      const doc = canvas.current?.ownerDocument ?? scroller.current?.ownerDocument;
+      if (isPageHidden(doc)) {
+        state.deferred = true;
+        return;
+      }
+      state.deferred = false;
       if (state.frame || state.post) return;
       const wait = soon ? drawn.current.at + REDRAW_MS - performance.now() : 0;
       if (wait > 0) {
@@ -345,8 +356,32 @@ const Minimap = memo(function Minimap({
   useEffect(() => {
     const node = scroller.current;
     if (streaming < 0 || !node) return;
-    drawn.current.atLatest = node.scrollHeight - node.clientHeight - node.scrollTop <= LATEST_PX;
-    placeView();
+    const doc = node.ownerDocument;
+    const sync = () => {
+      if (isPageHidden(doc) || !node.isConnected) return;
+      drawn.current.atLatest = node.scrollHeight - node.clientHeight - node.scrollTop <= LATEST_PX;
+      placeView();
+    };
+    if (!isPageHidden(doc)) {
+      sync();
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      sync();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [streaming, scroller, placeView]);
 
   useEffect(() => {
@@ -376,8 +411,14 @@ const Minimap = memo(function Minimap({
       } else record.atLatest = false;
       placeView();
     };
+    const doc = node?.ownerDocument ?? canvas.current?.ownerDocument ?? document;
     let boxFrame = 0;
+    let pendingFollow = false;
     const queueFollow = () => {
+      if (isPageHidden(doc)) {
+        pendingFollow = true;
+        return;
+      }
       if (!boxFrame) boxFrame = requestAnimationFrame(follow);
     };
     const scrolled = () => {
@@ -386,10 +427,44 @@ const Minimap = memo(function Minimap({
       queueFollow();
     };
     valueFrame.current = queueFollow;
-    const stopTheme = observeRootAttributes(document, ["class", "style", "data-theme"], recolor);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (state.frame) {
+          cancelAnimationFrame(state.frame);
+          state.frame = 0;
+          state.deferred = true;
+        }
+        if (state.post) {
+          clearTimeout(state.post);
+          state.post = 0;
+          state.deferred = true;
+        }
+        if (state.timer) {
+          clearTimeout(state.timer);
+          state.timer = 0;
+          state.deferred = true;
+        }
+        if (boxFrame) {
+          cancelAnimationFrame(boxFrame);
+          boxFrame = 0;
+          pendingFollow = true;
+        }
+        return;
+      }
+      if (state.deferred) {
+        state.deferred = false;
+        schedule(!state.sized);
+      }
+      if (pendingFollow) {
+        pendingFollow = false;
+        queueFollow();
+      }
+    }, doc);
+    const stopTheme = observeRootAttributes(doc, ["class", "style", "data-theme"], recolor);
     window.addEventListener("resize", resize, { passive: true });
     node?.addEventListener("scroll", scrolled, { passive: true });
     return () => {
+      stopVisibility();
       stopTheme();
       window.removeEventListener("resize", resize);
       node?.removeEventListener("scroll", scrolled);
@@ -401,6 +476,7 @@ const Minimap = memo(function Minimap({
       state.frame = 0;
       state.timer = 0;
       state.post = 0;
+      state.deferred = false;
     };
   }, [scroller, placeView, placeValue, schedule]);
 

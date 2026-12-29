@@ -19,6 +19,8 @@
 # Prints TAB_RAM_PREVIEW {json}; report.tgz keeps result.json and the PNGs. The copy and the stand-in harness file
 # are removed at the end.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/tab-ram-preview-shot"
@@ -58,7 +60,7 @@ for dir in cmux-next cmux; do
 done
 cleanup() {
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${mnt:-}" ]] && measure_detach_dmg "$mnt"
   for file in ${harness_files[@]+"${harness_files[@]}"}; do
     [[ -f "$file" ]] && grep -q "^id = \"$harness\"" "$file" && rm -f "$file"
   done
@@ -76,11 +78,11 @@ for file in ${harness_files[@]+"${harness_files[@]}"}; do
     "$harness" "$fake" >"$file"
 done
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "TRP download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "TRP" || { echo "TRP download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux tab RAM preview" >&2 || exit 3
 app="$("$side" path "$name")"
 eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux

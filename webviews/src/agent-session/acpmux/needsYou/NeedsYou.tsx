@@ -28,6 +28,7 @@ import { Icon } from "../icons/Icon";
 import { NeedsYouMark } from "./NeedsYouMark";
 import { useAnswerHoldSet } from "../answerHold";
 import { KeyHint } from "../../../ui/KeyHint";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { nextShortAge, shortAge } from "../sessionList";
 import { Popover } from "../../../ui/Popover";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
@@ -412,8 +413,31 @@ const NeedsYouRow = memo(function NeedsYouRow({
   const itemId = item.id;
   const onSent = useCallback(() => onSentId(itemId), [onSentId, itemId]);
   const onRefused = useCallback(() => onRefusedId(itemId), [onRefusedId, itemId]);
-  useEffect(() => {
-    if (focused) row.current?.scrollIntoView({ block: "nearest" });
+  useLayoutEffect(() => {
+    if (!focused) return;
+    const el = row.current;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    if (!isPageHidden(doc)) {
+      el.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const reveal = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      if (el.isConnected) el.scrollIntoView?.({ block: "nearest" });
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) reveal();
+    }, doc);
+    if (!isPageHidden(doc)) reveal();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [focused]);
   const sendingRef = useRef(false);
   const answer = (choice: NeedsYouAnswer) => {

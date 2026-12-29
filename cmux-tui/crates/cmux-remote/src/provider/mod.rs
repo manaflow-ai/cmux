@@ -365,12 +365,59 @@ pub enum ProviderError {
     },
 }
 
+/// Zero-alloc ASCII case-insensitive byte substring search (`lower_needle` must be lowercase ASCII).
+#[inline]
+pub(super) fn contains_ascii_icase(haystack: &[u8], lower_needle: &[u8]) -> bool {
+    let Some((&first_lo, rest_needle)) = lower_needle.split_first() else {
+        return true;
+    };
+    let Some(search_end) = haystack.len().checked_sub(lower_needle.len()) else {
+        return false;
+    };
+    let Some(prefix) = haystack.get(..=search_end) else {
+        return false;
+    };
+    if first_lo.is_ascii_lowercase() {
+        let mut pos = 0;
+        while let Some(rel) =
+            prefix.get(pos..).and_then(|s| s.iter().position(|&b| (b | 0x20) == first_lo))
+        {
+            let idx = pos + rel;
+            if haystack
+                .get(idx + 1..idx + lower_needle.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+            {
+                return true;
+            }
+            pos = idx + 1;
+        }
+    } else {
+        let mut pos = 0;
+        while let Some(rel) = prefix.get(pos..).and_then(|s| s.iter().position(|&b| b == first_lo))
+        {
+            let idx = pos + rel;
+            if haystack
+                .get(idx + 1..idx + lower_needle.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+            {
+                return true;
+            }
+            pos = idx + 1;
+        }
+    }
+    false
+}
+
 impl ProviderError {
     /// Distinguishes a live route whose daemon port is not listening from a
     /// provider shutdown. Callers can use the supported daemon recovery path
     /// without treating a refused port as VM destruction.
     pub fn is_connection_refused(&self) -> bool {
-        matches!(self, Self::Link(LinkError::Transport(message)) if message.to_ascii_lowercase().contains("connection refused"))
+        matches!(
+            self,
+            Self::Link(LinkError::Transport(message))
+                if contains_ascii_icase(message.as_bytes(), b"connection refused")
+        )
     }
 
     /// Whether a provider failed because its current carrier path disappeared

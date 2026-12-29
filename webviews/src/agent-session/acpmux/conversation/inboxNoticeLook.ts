@@ -10,24 +10,35 @@ import { useSyncExternalStore } from "react";
 /// in every look. The native host sends no value, so the default holds there.
 export type InboxNoticeLook = "group" | "group-chevron" | "group-count" | "lines" | "card";
 
-const LOOKS: readonly InboxNoticeLook[] = ["group", "group-chevron", "group-count", "lines", "card"];
-
 /// Whether a look folds the threads under one head row.
-export const foldsThreads = (look: InboxNoticeLook): boolean => look.startsWith("group");
+export const foldsThreads = (look: InboxNoticeLook): boolean =>
+  look === "group" || look === "group-chevron" || look === "group-count";
 let current: InboxNoticeLook = "group";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The theme carried a look: the transcript follows at once. Anything else keeps the default.
 export function configureInboxNoticeLook(value: unknown): void {
-  const next = LOOKS.find((look) => look === value) ?? "group";
+  const next: InboxNoticeLook =
+    value === "group-chevron" || value === "group-count" || value === "lines" || value === "card" ? value : "group";
   if (next === current) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 

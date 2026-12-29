@@ -53,6 +53,12 @@ public final class ShortcutHintChipView: NSView {
     private let reduceTransparency: ReduceTransparency
     private var shadowPathCache = ShadowPathCache()
     private var cachedFittingSize: (text: String, size: Size, font: NSFont, result: NSSize)?
+    struct LabelHeightKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+    private(set) var cachedLabelHeight: (key: LabelHeightKey, height: CGFloat)?
     var measureTextSize: @MainActor (String, NSFont) -> NSSize = { text, font in
         (text as NSString).size(withAttributes: [.font: font])
     }
@@ -113,8 +119,9 @@ public final class ShortcutHintChipView: NSView {
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
         super.setFrameSize(newSize)
-        needsLayout = true
+        if changed { needsLayout = true }
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -146,33 +153,53 @@ public final class ShortcutHintChipView: NSView {
         super.layout()
         let radius = bounds.height / 2
         let opaque = material == .opaque
-        let height = label.intrinsicContentSize.height
-        label.frame = CGRect(x: 0, y: ((bounds.height - height) / 2).rounded(), width: bounds.width, height: height)
+        let heightKey = LabelHeightKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        let height: CGFloat
+        if let cached = cachedLabelHeight, cached.key == heightKey {
+            height = cached.height
+        } else {
+            height = label.intrinsicContentSize.height
+            cachedLabelHeight = (heightKey, height)
+        }
+        let labelFrame = CGRect(x: 0, y: ((bounds.height - height) / 2).rounded(), width: bounds.width, height: height)
+        if label.frame != labelFrame { label.frame = labelFrame }
         // Colors of the theme scope the chip sits in (room, workspace or terminal theme).
         performWithTheme {
-            label.textColor = Palette.textPrimary
+            let primaryInk = Palette.textPrimary
+            if label.textColor != primaryInk { label.textColor = primaryInk }
             if opaque {
-                glass?.isHidden = true
-                fill.isHidden = false
-                fill.frame = bounds
-                fill.layer?.cornerRadius = radius
-                fill.layer?.backgroundColor = Palette.popupSurface.cgColor
-                fill.layer?.borderColor = Palette.separator.cgColor
-                fill.layer?.borderWidth = Metrics.lineWidth(1 / max(window?.backingScaleFactor ?? 2, 1))
-                layer?.shadowOpacity = 1
-                layer?.shadowColor = Palette.shadow.withAlphaComponent(0.22).cgColor
-                if let layer { shadowPathCache.update(layer: layer, active: true, rect: bounds, cornerRadius: radius) }
+                if let glass, !glass.isHidden { glass.isHidden = true }
+                if fill.isHidden { fill.isHidden = false }
+                if fill.frame != bounds { fill.frame = bounds }
+                if let fillLayer = fill.layer {
+                    if fillLayer.cornerRadius != radius { fillLayer.cornerRadius = radius }
+                    let surfaceCG = Palette.popupSurface.cgColor
+                    if fillLayer.backgroundColor != surfaceCG { fillLayer.backgroundColor = surfaceCG }
+                    let borderCG = Palette.separator.cgColor
+                    if fillLayer.borderColor != borderCG { fillLayer.borderColor = borderCG }
+                    let borderW = Metrics.lineWidth(1 / max(window?.backingScaleFactor ?? 2, 1))
+                    if fillLayer.borderWidth != borderW { fillLayer.borderWidth = borderW }
+                }
+                if let layer {
+                    if layer.shadowOpacity != 1 { layer.shadowOpacity = 1 }
+                    let shadowCG = Palette.shadow.withAlphaComponent(0.22).cgColor
+                    if layer.shadowColor != shadowCG { layer.shadowColor = shadowCG }
+                    shadowPathCache.update(layer: layer, active: true, rect: bounds, cornerRadius: radius)
+                }
             } else {
                 // Glass draws its own edge light; a layer shadow under it would darken the see-through center.
                 let glass = self.glass ?? makeGlass()
-                glass.isHidden = false
-                glass.frame = bounds
-                glass.cornerRadius = radius
+                if glass.isHidden { glass.isHidden = false }
+                if glass.frame != bounds { glass.frame = bounds }
+                if glass.cornerRadius != radius { glass.cornerRadius = radius }
                 // The chip glass level (the theme tint at 1.5 times its alpha): see-through, yet the 10 pt text keeps its contrast over bright content.
-                glass.tintColor = GlassLevel.chip.tint(Palette.glassTint)
-                fill.isHidden = true
-                layer?.shadowOpacity = 0
-                if let layer { shadowPathCache.update(layer: layer, active: false, cornerRadius: 0) }
+                let nextTint = GlassLevel.chip.tint(Palette.glassTint)
+                if glass.tintColor != nextTint { glass.tintColor = nextTint }
+                if !fill.isHidden { fill.isHidden = true }
+                if let layer {
+                    if layer.shadowOpacity != 0 { layer.shadowOpacity = 0 }
+                    shadowPathCache.update(layer: layer, active: false, cornerRadius: 0)
+                }
             }
         }
     }

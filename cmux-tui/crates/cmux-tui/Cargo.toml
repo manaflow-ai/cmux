@@ -304,37 +304,16 @@ path = "tests/it/main.rs"
 # list of `it` leaves out every file named here.
 # The hermetic environment of acpmux/tests/support/daemon_env.rs, installed before main:
 [[test]]
-name = "acp_subsession_mcp"
-path = "tests/acp_subsession_mcp.rs"
-[[test]]
-name = "acpmux_bin_cmux_layout"
-path = "tests/acpmux_bin_cmux_layout.rs"
-[[test]]
-name = "agent_cli_job_journey"
-path = "tests/agent_cli_job_journey.rs"
-[[test]]
-name = "chief_work_daemons"
-path = "tests/chief_work_daemons.rs"
+name = "it_stand_in"
+path = "tests/it_stand_in.rs"
 [[test]]
 name = "inventory_refresh_journey"
 path = "tests/inventory_refresh_journey.rs"
+# Consolidated env-mutating suites serialized via env_guard:
 [[test]]
-name = "native_workflow"
-path = "tests/native_workflow.rs"
-# The process environment (std::env::set_var), one test per binary:
-[[test]]
-name = "agent_message_launch_credential"
-path = "tests/agent_message_launch_credential.rs"
-[[test]]
-name = "spill_first_path"
-path = "tests/spill_first_path.rs"
-[[test]]
-name = "spill_to_cloud"
-path = "tests/spill_to_cloud.rs"
-# Windows only: the Windows CI job builds and runs just these for x86_64-pc-windows-gnu.
-[[test]]
-name = "windows_daemon_start"
-path = "tests/windows_daemon_start.rs"
+name = "it_env"
+path = "tests/it_env.rs"
+# Windows only: the Windows CI job builds and runs this directly for x86_64-pc-windows-gnu.
 [[test]]
 name = "windows_terminal_hosts"
 path = "tests/windows_terminal_hosts.rs"

@@ -259,7 +259,7 @@ fn encode(
 ) -> io::Result<()> {
     output.write_all(MAGIC)?;
     output.write_all(&VERSION.to_le_bytes())?;
-    output.write_all(&(entries.len() as u32).to_le_bytes())?;
+    output.write_all(&u32::try_from(entries.len()).unwrap_or(u32::MAX).to_le_bytes())?;
     output.write_all(&[u8::from(floor.is_some()); 4])?;
     output.write_all(&floor.unwrap_or_default().to_le_bytes())?;
     output.write_all(&through.to_le_bytes())?;

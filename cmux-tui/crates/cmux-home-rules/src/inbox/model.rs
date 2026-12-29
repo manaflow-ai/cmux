@@ -105,7 +105,7 @@ pub fn initials_of(name: &str) -> String {
             } else {
                 out.extend(c.to_uppercase());
             }
-            count += 1;
+            count = count.saturating_add(1);
             if count == 2 {
                 break;
             }
@@ -257,7 +257,7 @@ fn fold_char(c: char, out: &mut String) {
         return;
     }
     let c = match c as u32 {
-        0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        0xFF01..=0xFF5E => char::from_u32((c as u32).saturating_sub(0xFEE0)).unwrap_or(c),
         0x3000 => ' ',
         _ => c,
     };
@@ -418,8 +418,8 @@ pub(crate) fn standard_compare_folded(orig_a: &str, orig_b: &str) -> Ordering {
                 if order != Ordering::Equal {
                     return order;
                 }
-                let consumed_a = a.len() - ab.len();
-                let consumed_b = b.len() - bb.len();
+                let consumed_a = a.len().saturating_sub(ab.len());
+                let consumed_b = b.len().saturating_sub(bb.len());
                 a = a.get(consumed_a..).unwrap_or_default();
                 b = b.get(consumed_b..).unwrap_or_default();
             }

@@ -643,6 +643,8 @@ RATCHET_BASELINES = {
     "visible-only-baseline.tsv": ((0, 1), 2),
     # check-native-scroll-edges.py: path, rule, hits (Aziz 2026-12-05: no hand-drawn scroll edges).
     "native-scroll-edges-baseline.tsv": ((0, 1), 2),
+    # check-dev-build-state.py: path, count, reason (per-build isolation S7; carries renamed rows across R100 moves).
+    "dev-build-state-baseline.tsv": ((0,), 1),
 }
 
 

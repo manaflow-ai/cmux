@@ -7,6 +7,26 @@ import CmuxNextDesignTokens
 /// the chrome's hover and pressed look are the same in the sidebar, pane toolbars and cards; the host
 /// gives it the frame of its row of buttons and says what a press does.
 public final class OverflowButton: ClickableButton {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct TintKey: Equatable {
+        let ink: ColorKey
+        let drawsInGlyphView: Bool
+    }
+
     /// The glyph every more button draws.
     public static let glyph: IconName = .actionMoreVertical
     /// The glyph's point size, read at layout time so density changes apply live.
@@ -24,6 +44,7 @@ public final class OverflowButton: ClickableButton {
             guard drawsPaneGlyph != oldValue else { return }
             renderedSize = 0
             renderGlyph()
+            applyTheme()
             needsLayout = true
         }
     }
@@ -57,7 +78,13 @@ public final class OverflowButton: ClickableButton {
     public var menuProvider: (() -> NSMenu?)?
     /// A fixed glyph color on a colored surface (a group header's ink); nil uses the secondary
     /// text color, primary while hovered or pressed.
-    public var tintOverride: NSColor? { didSet { if tintOverride != oldValue { needsDisplay = true } } }
+    public var tintOverride: NSColor? {
+        didSet {
+            guard tintOverride != oldValue else { return }
+            applyTheme()
+            needsDisplay = true
+        }
+    }
     /// What the button opens, for VoiceOver and the themed tooltip.
     public var label: String {
         didSet {
@@ -80,6 +107,7 @@ public final class OverflowButton: ClickableButton {
         didSet {
             guard hoverStyle != oldValue else { return }
             hover.paintsFill = hoverStyle.paintsFill
+            applyTheme()
             needsDisplay = true
         }
     }
@@ -90,6 +118,10 @@ public final class OverflowButton: ClickableButton {
         didSet { if plateCornerRadius != oldValue { needsDisplay = true } }
     }
     private var renderedSize: CGFloat = 0
+    private var appliedTintKey: TintKey?
+    private var appliedCornerRadius: CGFloat?
+    var themeApplyCount = 0
+    var cornerRadiusUpdateCount = 0
     /// The ⋮'s side where the host sizes it with the controls beside it (a sidebar row's, `SidebarStyle.rowSymbolSide`);
     /// nil draws ``glyphSize``. Read at layout time so density changes apply live.
     public var glyphSide: (() -> CGFloat)? {
@@ -117,8 +149,12 @@ public final class OverflowButton: ClickableButton {
         refusesFirstResponder = true
         focusRingType = .none
         renderGlyph()
+        applyTheme()
         // Hover follows the pointer and the button's frame (cx-3wu5).
-        hover.followPointer(onChange: { [weak self] in self?.needsDisplay = true })
+        hover.followPointer(onChange: { [weak self] in
+            self?.applyTheme()
+            self?.needsDisplay = true
+        })
     }
 
     @available(*, unavailable)
@@ -131,6 +167,7 @@ public final class OverflowButton: ClickableButton {
             guard isEnabled != oldValue else { return }
             renderedSize = 0
             renderGlyph()
+            applyTheme()
             needsLayout = true
             needsDisplay = true
         }
@@ -174,26 +211,50 @@ public final class OverflowButton: ClickableButton {
     override public func layout() {
         super.layout()
         renderGlyph()
-        if drawsInGlyphView { paneGlyphView.frame = bounds }
+        if drawsInGlyphView, paneGlyphView.frame != bounds { paneGlyphView.frame = bounds }
+    }
+
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyTheme()
+    }
+
+    override public func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTheme()
+        needsDisplay = true
     }
 
     nonisolated override public var wantsUpdateLayer: Bool { true }
 
-    override public func updateLayer() {
-        let side = min(bounds.width, bounds.height)
-        // The opt-in circle look (ChromeHoverStyle.circle) is a circle; every other plate takes the tab's ratio on its
-        // own side (Lucas 2026-11-15: one shape at every density), or the concentric plate a set corner gives it.
-        layer?.cornerRadius = hoverStyle == .circle ? side / 2 // radius-allow: circle look
-            : min(plateCornerRadius ?? Metrics.buttonCornerRadius(proportionalTo: side), side / 2)
+    private func applyTheme() {
         performWithTheme {
             // Without a fill, a press or an open menu shows in the glyph's own ink, as the tab bar's + does.
             let pressedInk = hoverStyle == .glyph ? Palette.litGlyph : Palette.textPrimary
             // On a popover's glass the glyph's ink is fit to the glass over any page (``NSView/glassInk(_:minimum:)``).
             let hoverInk = glassInk(\.textPrimary, minimum: CmuxDialogButtonLook.minimumContrast) ?? Palette.textPrimary
             let restInk = glassInk(\.textSecondary, minimum: CmuxDialogButtonLook.minimumContrast) ?? Palette.textSecondary
-            contentTintColor = !isEnabled ? disabledInk
+            let ink = !isEnabled ? disabledInk
                 : tintOverride ?? (hover.state.pressed ? pressedInk : hover.state.hovering ? hoverInk : restInk)
-            if drawsInGlyphView { paneGlyphView.contentTintColor = contentTintColor }
+            let key = TintKey(ink: ColorKey(ink), drawsInGlyphView: drawsInGlyphView)
+            guard appliedTintKey != key else { return }
+            appliedTintKey = key
+            themeApplyCount += 1
+            contentTintColor = ink
+            if drawsInGlyphView { paneGlyphView.contentTintColor = ink }
+        }
+    }
+
+    override public func updateLayer() {
+        let side = min(bounds.width, bounds.height)
+        // The opt-in circle look (ChromeHoverStyle.circle) is a circle; every other plate takes the tab's ratio on its
+        // own side (Lucas 2026-11-15: one shape at every density), or the concentric plate a set corner gives it.
+        let radius = hoverStyle == .circle ? side / 2 // radius-allow: circle look
+            : min(plateCornerRadius ?? Metrics.buttonCornerRadius(proportionalTo: side), side / 2)
+        if appliedCornerRadius != radius {
+            appliedCornerRadius = radius
+            cornerRadiusUpdateCount += 1
+            layer?.cornerRadius = radius
         }
         hover.refresh(animated: false)
     }
@@ -215,6 +276,7 @@ public final class OverflowButton: ClickableButton {
 
     private func changeHover(_ change: (inout ChromeHover.State) -> Void) {
         change(&hover.state)
+        applyTheme()
         needsDisplay = true
     }
 

@@ -117,6 +117,37 @@ extension HoverCardAccessory {
 /// text wraps keeps them on its first line (Lawrence 2026-10-21).
 @MainActor
 public final class HoverCardRowView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ConfigureKey: Equatable {
+        let content: HoverCardRowContent
+        let imageID: ObjectIdentifier?
+        let font: NSFont
+        let wrapWidth: CGFloat
+        let truncation: NSLineBreakMode
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let iconTint: ColorKey
+        let statusColor: ColorKey
+        let textColor: ColorKey
+        let additionsColor: ColorKey
+        let deletionsColor: ColorKey
+    }
+
     /// The default icon column: 13 pt, a step above the 10.5 pt caption.
     public static var iconSize: CGFloat { 13 }
     /// The gap from the icon column to the text: `Metrics.space2` in whole points. A density scale (#44449) can make
@@ -145,6 +176,10 @@ public final class HoverCardRowView: NSView {
     public let accessoryView = HoverCardAccessoryView()
     private let stack = NSStackView()
     public private(set) var content = HoverCardRowContent(text: "")
+    private var appliedConfigureKey: ConfigureKey?
+    private var appliedColorKey: AppliedColorKey?
+    var onConfigure: (@MainActor () -> Void)?
+    var onApplyColors: (@MainActor () -> Void)?
 
     public init() {
         icon = iconView
@@ -192,23 +227,29 @@ public final class HoverCardRowView: NSView {
     /// sizes in one pass); `font` the text's (a running time takes digits of one width).
     public func configure(_ content: HoverCardRowContent, image: NSImage?, font: NSFont = Typography.body,
                           wrapWidth: CGFloat = 0, truncation: NSLineBreakMode = .byTruncatingTail) {
-        self.content = content
-        icon.image = image
-        icon.isHidden = image == nil
-        statusLabel.stringValue = content.status ?? ""
-        statusLabel.isHidden = (content.status ?? "").isEmpty
-        textLabel.stringValue = content.text
-        textLabel.font = font
-        textLabel.maximumNumberOfLines = content.lines
-        textLabel.truncatesLastVisibleLine = true
-        textLabel.lineBreakMode = content.lines > 1 ? .byWordWrapping : truncation
-        textLabel.preferredMaxLayoutWidth = content.lines > 1 ? wrapWidth : 0
-        additionsLabel.stringValue = content.additionsText ?? ""
-        additionsLabel.isHidden = content.additions == nil
-        deletionsLabel.stringValue = content.deletionsText ?? ""
-        deletionsLabel.isHidden = content.deletions == nil
-        accessoryView.accessory = content.accessory
-        accessoryView.isHidden = content.accessory == nil
+        let key = ConfigureKey(content: content, imageID: image.map(ObjectIdentifier.init), font: font,
+                               wrapWidth: wrapWidth, truncation: truncation)
+        if appliedConfigureKey != key {
+            appliedConfigureKey = key
+            self.content = content
+            icon.image = image
+            icon.isHidden = image == nil
+            statusLabel.stringValue = content.status ?? ""
+            statusLabel.isHidden = (content.status ?? "").isEmpty
+            textLabel.stringValue = content.text
+            textLabel.font = font
+            textLabel.maximumNumberOfLines = content.lines
+            textLabel.truncatesLastVisibleLine = true
+            textLabel.lineBreakMode = content.lines > 1 ? .byWordWrapping : truncation
+            textLabel.preferredMaxLayoutWidth = content.lines > 1 ? wrapWidth : 0
+            additionsLabel.stringValue = content.additionsText ?? ""
+            additionsLabel.isHidden = content.additions == nil
+            deletionsLabel.stringValue = content.deletionsText ?? ""
+            deletionsLabel.isHidden = content.deletions == nil
+            accessoryView.accessory = content.accessory
+            accessoryView.isHidden = content.accessory == nil
+            onConfigure?()
+        }
         applyColors()
     }
 
@@ -223,12 +264,27 @@ public final class HoverCardRowView: NSView {
     /// Recolors the row in its theme scope; the card runs it on adopt and on every theme change.
     public func applyColors() {
         performWithTheme {
-            icon.contentTintColor = content.iconTone?.color
+            let iconTint = content.iconTone?.color
                 ?? content.iconMachine.flatMap { MachineColor(name: $0).pickedColor } ?? Palette.textSecondary
-            statusLabel.textColor = content.statusTone.color
-            textLabel.textColor = content.ink.color
-            additionsLabel.textColor = HoverCardTone.success.color
-            deletionsLabel.textColor = HoverCardTone.danger.color
+            let statusColor = content.statusTone.color
+            let textColor = content.ink.color
+            let additionsColor = HoverCardTone.success.color
+            let deletionsColor = HoverCardTone.danger.color
+            let key = AppliedColorKey(
+                iconTint: ColorKey(iconTint),
+                statusColor: ColorKey(statusColor),
+                textColor: ColorKey(textColor),
+                additionsColor: ColorKey(additionsColor),
+                deletionsColor: ColorKey(deletionsColor)
+            )
+            guard appliedColorKey != key else { return }
+            appliedColorKey = key
+            icon.contentTintColor = iconTint
+            statusLabel.textColor = statusColor
+            textLabel.textColor = textColor
+            additionsLabel.textColor = additionsColor
+            deletionsLabel.textColor = deletionsColor
+            onApplyColors?()
         }
         accessoryView.applyColors()
     }
@@ -243,136 +299,6 @@ public final class HoverCardRowView: NSView {
 
 private extension Array where Element == String {
     func appending(_ element: String?) -> [String] { element.map { self + [$0] } ?? self }
-}
-
-/// The trailing mark of a hover card row (`HoverCardAccessory`), drawn in layers in the card's
-/// theme: an 8 pt dot, a 13 pt ring with its percentage, or up to 12 bars 11 pt high.
-@MainActor
-public final class HoverCardAccessoryView: NSView {
-    public static let maxBars = 12
-    public static let dotSize: CGFloat = 8
-    private static let ringSize: CGFloat = 13
-    private static let ringWidth: CGFloat = 2
-    private static let barWidth: CGFloat = 2
-    private static let barGap: CGFloat = 1
-    private static let barsHeight: CGFloat = 11
-
-    private let track = CAShapeLayer()
-    private let mark = CAShapeLayer()
-    public let percentLabel = ChromeLabel(labelWithString: "")
-    /// The row's text: on a first-baseline row the mark centers on its first line's capitals.
-    public weak var line: (any ShownText)?
-
-    public var accessory: HoverCardAccessory? {
-        didSet {
-            guard accessory != oldValue else { return }
-            invalidateIntrinsicContentSize()
-            needsLayout = true
-            percentLabel.stringValue = accessory?.label ?? ""
-            percentLabel.isHidden = accessory?.label == nil
-            applyColors()
-        }
-    }
-
-    public override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        for shape in [track, mark] {
-            shape.fillColor = nil
-            shape.lineCap = .round
-            layer?.addSublayer(shape)
-        }
-        percentLabel.font = Typography.system(.monospacedDigit, size: Typography.caption.pointSize, weight: .regular)
-        percentLabel.isHidden = true
-        addSubview(percentLabel)
-    }
-
-    @available(*, unavailable)
-    public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    /// The mark's own width (the ring adds its percentage).
-    public override var intrinsicContentSize: NSSize {
-        switch accessory {
-        case .dot?: NSSize(width: Self.dotSize, height: Self.dotSize)
-        case .ring?:
-            NSSize(width: Self.ringSize + Metrics.space1 + percentSize.width, height: Self.ringSize)
-        case .bars?: NSSize(width: CGFloat(Self.maxBars) * (Self.barWidth + Self.barGap) - Self.barGap, height: Self.barsHeight)
-        case nil: NSSize(width: 0, height: 0)
-        }
-    }
-
-    public override var firstBaselineOffsetFromTop: CGFloat {
-        guard let font = line?.font else { return super.firstBaselineOffsetFromTop }
-        return font.iconBaselineOffsetFromTop(iconHeight: intrinsicContentSize.height)
-    }
-
-    /// The percentage's natural size, rounded up so its last digit is never clipped.
-    private var percentSize: NSSize {
-        let size = percentLabel.attributedStringValue.size()
-        return NSSize(width: ceil(size.width) + 2, height: ceil(size.height))
-    }
-
-    public override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        track.frame = bounds
-        mark.frame = bounds
-        let midY = bounds.midY
-        track.path = nil
-        mark.path = nil
-        switch accessory {
-        case .dot?:
-            mark.path = CGPath(ellipseIn: CGRect(x: 0, y: midY - Self.dotSize / 2, width: Self.dotSize, height: Self.dotSize), transform: nil)
-        case .ring(let fraction, _)?:
-            let center = CGPoint(x: Self.ringSize / 2, y: midY)
-            let radius = (Self.ringSize - Self.ringWidth) / 2
-            track.path = CGPath(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius), transform: nil)
-            let arc = CGMutablePath()
-            // From the top, clockwise on screen (y grows up, so the angle falls).
-            let start = CGFloat.pi / 2
-            arc.addArc(center: center, radius: radius, startAngle: start,
-                       endAngle: start - 2 * .pi * CGFloat(min(max(fraction, 0), 1)), clockwise: true)
-            mark.path = arc
-            let size = percentSize
-            percentLabel.frame = CGRect(x: Self.ringSize + Metrics.space1, y: midY - size.height / 2, width: size.width, height: size.height)
-        case .bars(let samples, _)?:
-            // Bars stand on one baseline (the view is not flipped: y grows up), newest on the right.
-            let path = CGMutablePath()
-            let baseline = midY - Self.barsHeight / 2
-            for (index, sample) in samples.suffix(Self.maxBars).enumerated() {
-                let height = max(1, Self.barsHeight * CGFloat(min(max(sample, 0), 1)))
-                let x = CGFloat(Self.maxBars - min(samples.count, Self.maxBars) + index) * (Self.barWidth + Self.barGap)
-                path.addRect(CGRect(x: x, y: baseline, width: Self.barWidth, height: height))
-            }
-            mark.path = path
-        case nil:
-            break
-        }
-    }
-
-    public func applyColors() {
-        performWithTheme {
-            let tone = accessory?.tone.color ?? Palette.textSecondary
-            switch accessory {
-            case .dot?, .bars?:
-                mark.fillColor = tone.cgColor
-                mark.strokeColor = nil
-                track.strokeColor = nil
-            case .ring?:
-                mark.fillColor = nil
-                mark.strokeColor = tone.cgColor
-                mark.lineWidth = Self.ringWidth
-                track.strokeColor = Palette.textTertiary.withAlphaComponent(0.35).cgColor
-                track.lineWidth = Self.ringWidth
-            case nil:
-                break
-            }
-            percentLabel.textColor = Palette.textSecondary
-        }
-        needsLayout = true
-    }
 }
 
 #if DEBUG

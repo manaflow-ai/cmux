@@ -42,7 +42,7 @@ export const GAP_MS = 400;
 export const now = () => globalThis.performance?.now() ?? Date.now();
 
 export function newSlotMemory(scope?: string): SlotMemory {
-  return { ...(scope !== undefined ? { scope } : {}), since: now() };
+  return scope !== undefined ? { scope, since: now() } : { since: now() };
 }
 
 /// A scope change (chat switch, chat read) starts a new settle window and forgets the last glyph.

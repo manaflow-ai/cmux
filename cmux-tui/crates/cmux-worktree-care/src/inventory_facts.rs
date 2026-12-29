@@ -36,25 +36,34 @@ pub(crate) fn parse_worktree_list(bytes: &[u8]) -> Vec<ListEntry> {
     let mut entries = Vec::new();
     let mut current: Option<ListEntry> = None;
     for record in bytes.split(|b| *b == 0) {
-        let text = String::from_utf8_lossy(record);
-        if text.is_empty() {
+        if record.is_empty() {
             entries.extend(current.take());
             continue;
         }
-        let (key, value) = text.split_once(' ').unwrap_or((&text, ""));
-        if key == "worktree" {
+        if record == b"worktree" || record.starts_with(b"worktree ") {
             entries.extend(current.take());
-            current = Some(ListEntry { path: PathBuf::from(value), ..ListEntry::default() });
+            let rest = record.strip_prefix(b"worktree ").unwrap_or_default();
+            let path = PathBuf::from(String::from_utf8_lossy(rest).into_owned());
+            current = Some(ListEntry { path, ..ListEntry::default() });
             continue;
         }
         let Some(entry) = current.as_mut() else { continue };
-        match key {
-            "HEAD" if is_object_id(value) => entry.head = Some(value.to_string()),
-            "branch" => entry.branch = value.strip_prefix("refs/heads/").map(str::to_string),
-            "bare" => entry.bare = true,
-            "locked" => entry.locked = true,
-            "prunable" => entry.prunable = true,
-            _ => {}
+        if let Some(rest) = record.strip_prefix(b"HEAD ") {
+            if let Ok(value) = std::str::from_utf8(rest)
+                && is_object_id(value)
+            {
+                entry.head = Some(value.to_owned());
+            }
+        } else if let Some(rest) = record.strip_prefix(b"branch refs/heads/") {
+            entry.branch = Some(String::from_utf8_lossy(rest).into_owned());
+        } else if record == b"branch" || record.starts_with(b"branch ") {
+            entry.branch = None;
+        } else if record == b"bare" || record.starts_with(b"bare ") {
+            entry.bare = true;
+        } else if record == b"locked" || record.starts_with(b"locked ") {
+            entry.locked = true;
+        } else if record == b"prunable" || record.starts_with(b"prunable ") {
+            entry.prunable = true;
         }
     }
     entries.extend(current);
@@ -223,18 +232,33 @@ pub(crate) fn remote_facts(
 /// or a `skip-worktree` one whose file is on disk (outside a sparse
 /// checkout's patterns, it is not). Their edits would go unarchived, so
 /// such a worktree is kept.
+pub(crate) fn find_hidden_change(root: &Path, listing: &[u8]) -> Option<String> {
+    for record in records(listing) {
+        // Fast byte check: normal `H ` entries (99.9%+ of a repository) skip UTF-8 validation and
+        // splitting completely. Only lowercase tags (assume-unchanged) or `S ` (skip-worktree) match.
+        let Some(&first) = record.first() else { continue };
+        let assumed = first.is_ascii_lowercase();
+        let maybe_skipped = first == b'S' && record.get(1) == Some(&b' ');
+        if !assumed && !maybe_skipped {
+            continue;
+        }
+        let Some(space) = record.iter().position(|&b| b == b' ') else { continue };
+        let path_bytes = record.get(space + 1..).unwrap_or_default();
+        let path = String::from_utf8_lossy(path_bytes);
+        if assumed {
+            return Some(format!("{path} is marked assume-unchanged"));
+        }
+        if space == 1 && std::fs::symlink_metadata(root.join(path.as_ref())).is_ok() {
+            return Some(format!("{path} is marked skip-worktree"));
+        }
+    }
+    None
+}
+
 fn hidden_changes(root: &Path, overrides: &[Override], facts: &mut Facts) -> Result<(), String> {
     let listing = git::read(root, overrides, &["ls-files", "-v", "-z"])?;
-    for record in records(&listing) {
-        let text = String::from_utf8_lossy(record);
-        let Some((tag, path)) = text.split_once(' ') else { continue };
-        let assumed = tag.chars().next().is_some_and(|c| c.is_ascii_lowercase());
-        let skipped = tag == "S" && std::fs::symlink_metadata(root.join(path)).is_ok();
-        if assumed || skipped {
-            let flag = if assumed { "assume-unchanged" } else { "skip-worktree" };
-            facts.unarchivable.get_or_insert(format!("{path} is marked {flag}"));
-            return Ok(());
-        }
+    if let Some(reason) = find_hidden_change(root, &listing) {
+        facts.unarchivable.get_or_insert(reason);
     }
     Ok(())
 }
@@ -512,20 +536,30 @@ fn sparse(root: &Path, overrides: &[Override], git_dir: &Path) -> Option<Sparse>
     Some(Sparse { cone, patterns })
 }
 
+pub(crate) fn parse_gitlink_paths(out: &[u8]) -> Vec<String> {
+    records(out)
+        .filter_map(|record| {
+            // Fast byte filter: skip all non-gitlink stage entries (100644/100755/120000) without
+            // UTF-8 validation or tab scanning.
+            if !record.starts_with(b"160000") {
+                return None;
+            }
+            let tab = record.iter().position(|&b| b == b'\t')?;
+            let path = record.get(tab + 1..)?;
+            Some(String::from_utf8_lossy(path).into_owned())
+        })
+        .collect()
+}
+
 fn populated_submodules(root: &Path, overrides: &[Override]) -> Result<Vec<String>, String> {
     if !root.join(".gitmodules").exists() {
         return Ok(Vec::new());
     }
     // Gitlinks in the index whose folder is a checkout.
     let out = git::read(root, overrides, &["ls-files", "-z", "--stage"])?;
-    Ok(records(&out)
-        .filter_map(|record| {
-            let text = String::from_utf8_lossy(record);
-            let (meta, path) = text.split_once('\t')?;
-            meta.starts_with("160000").then(|| path.to_string())
-        })
-        .filter(|path| root.join(path).join(".git").exists())
-        .collect())
+    let mut paths = parse_gitlink_paths(&out);
+    paths.retain(|path| root.join(path).join(".git").exists());
+    Ok(paths)
 }
 
 /// The newest of HEAD's last reflog entry, the index, the top folder,

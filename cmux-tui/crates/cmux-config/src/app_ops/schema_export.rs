@@ -115,7 +115,7 @@ fn write(value: &Value, pretty: bool, indent: usize, out: &mut String) -> Result
         Value::String(text) => quote(text, out),
         Value::Array(items) => {
             container(('[', ']'), items.iter(), pretty, indent, out, |item, out| {
-                write(item, pretty, indent + 1, out)
+                write(item, pretty, indent.saturating_add(1), out)
             })?;
         }
         Value::Object(members) => {
@@ -124,7 +124,7 @@ fn write(value: &Value, pretty: bool, indent: usize, out: &mut String) -> Result
             container(('{', '}'), entries.into_iter(), pretty, indent, out, |(key, val), out| {
                 quote(key, out);
                 out.push_str(if pretty { " : " } else { ":" });
-                write(val, pretty, indent + 1, out)
+                write(val, pretty, indent.saturating_add(1), out)
             })?;
         }
     }
@@ -146,7 +146,7 @@ fn container<T>(
     mut element: impl FnMut(T, &mut String) -> Result<(), OpError>,
 ) -> Result<(), OpError> {
     let empty = items.len() == 0;
-    let inner = indent + 1;
+    let inner = indent.saturating_add(1);
     out.push(open);
     for (index, item) in items.enumerate() {
         if index > 0 {
@@ -203,7 +203,7 @@ fn write_double(value: f64, out: &mut String) -> Result<(), OpError> {
         return Err(OpError::Invalid("JSON has no form for NaN or infinity".to_owned()));
     }
     if value == value.round() && value.abs() < 1e15 {
-        let _ = write!(out, "{}", value as i64);
+        let _ = write!(out, "{}", crate::value::f64_to_i64_saturating(value));
         return Ok(());
     }
     let magnitude = value.abs();

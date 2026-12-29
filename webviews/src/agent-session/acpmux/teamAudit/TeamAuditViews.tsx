@@ -74,25 +74,49 @@ const TILES: Tile[] = [
   },
 ];
 
+const LOADING_TILE_LABELS = new Set<StringKey>([
+  "teamAudit.total.tokens",
+  "ledger.total.time",
+  "teamAudit.total.hitRate",
+]);
+const LOADING_TILES: readonly { tile: Tile; value: string }[] = TILES.filter((tile) =>
+  LOADING_TILE_LABELS.has(tile.label),
+).map((tile) => ({ tile, value: "–" }));
+const EMPTY_DAYS: readonly TeamAuditRow[] = [];
+
+function orderedDays(rows: readonly TeamAuditRow[]): readonly TeamAuditRow[] {
+  if (rows.length <= 1) return rows;
+  for (let i = 1; i < rows.length; i += 1) {
+    if (rows[i - 1]!.key > rows[i]!.key) {
+      return [...rows].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    }
+  }
+  return rows;
+}
+
 export function OverviewView({ read, locale, t }: { read: AuditRead; locale: string; t: Translate }) {
   const reply = read.reply;
   // Day keys are YYYY-MM-DD, so their text order is their day order.
-  const days = reply ? [...reply.rows].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) : [];
-  const tiles = reply
-    ? TILES.flatMap((tile) => {
-        const value = tile.total(reply.totals, locale);
-        return value === undefined ? [] : [{ tile, value }];
-      })
-    : // Before the first answer the audit's tiles hold their place with dashes.
-      TILES.filter((tile) =>
-        ["teamAudit.total.tokens", "ledger.total.time", "teamAudit.total.hitRate"].includes(tile.label),
-      ).map((tile) => ({ tile, value: "–" }));
+  const days = reply ? orderedDays(reply.rows) : EMPTY_DAYS;
+  let tiles: readonly { tile: Tile; value: string }[];
+  if (reply) {
+    const resolved: { tile: Tile; value: string }[] = [];
+    for (let i = 0; i < TILES.length; i += 1) {
+      const tile = TILES[i]!;
+      const value = tile.total(reply.totals, locale);
+      if (value !== undefined) resolved.push({ tile, value });
+    }
+    tiles = resolved;
+  } else {
+    // Before the first answer the audit's tiles hold their place with dashes.
+    tiles = LOADING_TILES;
+  }
   const status = readStatus(read, t);
   return (
     <div className="cst-scroll tma-scroll">
       <dl className="tma-kpis">
         {tiles.map(({ tile, value }) => (
-          <div key={tile.label} className="cst-tile tma-kpi">
+          <div key={String(tile.label)} className="cst-tile tma-kpi">
             <dt>{t(tile.label)}</dt>
             <dd>{value}</dd>
             {days.length > 1 && (
@@ -156,24 +180,32 @@ export function EfficiencyView({
 type PerPrLine = { row: TeamAuditRow; prs: number; agent?: number; cost?: number; outlier: boolean };
 
 function perPrLines(rows: readonly TeamAuditRow[], team: number | undefined): PerPrLine[] {
-  const lines = rows.map((row): PerPrLine => {
+  const lines: PerPrLine[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     const prs = row.prsLanded ?? 0;
     const agent = perPr(row.agentMinutes ?? row.wallMs / MINUTE, prs);
     const cost = perPr(row.costAsTimeMinutes, prs);
     const outlier =
       row.outlier === true || (agent !== undefined && team !== undefined && team > 0 && agent >= team * 2);
-    return { row, prs, outlier, ...(agent !== undefined ? { agent } : {}), ...(cost !== undefined ? { cost } : {}) };
-  });
+    const entry: PerPrLine = { row, prs, outlier };
+    if (agent !== undefined) entry.agent = agent;
+    if (cost !== undefined) entry.cost = cost;
+    lines.push(entry);
+  }
   // Longest agent time per PR first; rows with no landed PR after them, by agent time.
-  return lines.sort((a, b) =>
-    a.agent !== undefined && b.agent !== undefined
-      ? b.agent - a.agent
-      : a.agent !== undefined
-        ? -1
-        : b.agent !== undefined
-          ? 1
-          : agentMs(b.row) - agentMs(a.row),
-  );
+  if (lines.length > 1) {
+    lines.sort((a, b) =>
+      a.agent !== undefined && b.agent !== undefined
+        ? b.agent - a.agent
+        : a.agent !== undefined
+          ? -1
+          : b.agent !== undefined
+            ? 1
+            : agentMs(b.row) - agentMs(a.row),
+    );
+  }
+  return lines;
 }
 
 function PerPrTable({ title, read, locale, t }: { title: StringKey; read: AuditRead; locale: string; t: Translate }) {

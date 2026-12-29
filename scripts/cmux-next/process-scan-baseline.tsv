@@ -13,7 +13,7 @@ cmux-tui/crates/acpmux/src/daemon/term_sender.rs	3	keep	one pid the kernel named
 cmux-tui/crates/acpmux/src/hub/created_by.rs	1	keep	the peer of one connected socket and its ancestors only (sender_harness::ancestors, one pid at a time, no enumeration): each one's /proc/<pid>/cgroup on Linux to name the service unit a script creator ran under, as provenance (createdBy.via), never a proof (#77179)
 cmux-tui/crates/acpmux/src/worker_term.rs	1	keep	one pid the kernel named (si_pid of a SIGTERM a worker received), one ps -p row read once to tell a macOS loginwindow app-exit subordinate sweep from launchd or a user stop; no enumeration (#81277, hq#6338)
 cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/session_cleanup.rs	2	remove	cx-t2sqm.4
-cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/host_scope.rs	2	remove	cx-t2sqm.4
+cmux-tui/crates/cmux-tui-runtime/src/terminal_host_unix/host_scope.rs	2	remove	cx-t2sqm.4
 cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/adopted_child.rs	1	keep	one held child (the holder's own adopted child), single pid, zombie check
 cmux-tui/crates/cmux-tui-platform/src/platform.rs	9	remove	cx-t2sqm.5 (+3 moved from resource_router/content.rs: descendant pids)
 cmux-tui/crates/cmux-tui-platform/src/process_resources.rs	7	remove	cx-t2sqm.6
@@ -32,7 +32,7 @@ cmux-tui/crates/cmux-tui-platform/src/platform/peer_process.rs	2	keep	peer authe
 cmux-tui/crates/cmux-browser-host/src/egress_listeners.rs	5	keep	security egress guard (loopback listener holders); decision pending in cx-t2sqm
 cmux-tui/crates/cmux-browser-host/src/egress_holders.rs	4	keep	security egress guard (loopback listener holders); decision pending in cx-t2sqm
 cmux-tui/crates/cmux-browser-host/src/egress_services.rs	5	keep	security egress guard (loopback listener holders); decision pending in cx-t2sqm
-Packages/macOS/CmuxNext/Sources/CmuxNextWakeups/ProcessUsage.swift	7	remove	cx-t2sqm.11
+Packages/macOS/CmuxNext/Sources/CmuxNextCompat/Wakeups/ProcessUsage.swift	7	remove	cx-t2sqm.11
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefHostStop.swift	1	remove	cx-t2sqm.11
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxVersionHandoff.swift	1	remove	cx-t2sqm.11
 Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhost/PeerProcess.swift	4	keep	peer authentication of one proxy connection (this app and its own children)

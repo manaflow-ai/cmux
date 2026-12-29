@@ -17,6 +17,7 @@
 // Transcript View menus) never moved again when the setting changed, and Settings > Chat Detail seemed
 // to do nothing in it. A pick stored before (a bare level) and the old maps' choices count as picked
 // under Normal, the setting's default.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useSyncExternalStore } from "react";
 import { DETAIL_KEY, isChatDetail, isTranscriptView, type ChatDetail } from "../chatDetail";
 import { changeChatDisplay, defaultChatDetail, onDefaultChatDetail, useDefaultChatDetail } from "../chatDisplay";
@@ -92,8 +93,11 @@ function storedOwn(): Map<string, Entry> | undefined {
   try {
     const storage = globalThis.localStorage;
     if (!storage) return undefined;
+    const raw = readMap(storage, STORAGE_KEY);
     const levels = new Map<string, Entry>();
-    for (const [sessionId, value] of Object.entries(readMap(storage, STORAGE_KEY))) {
+    for (const sessionId in raw) {
+      if (!Object.hasOwn(raw, sessionId)) continue;
+      const value = raw[sessionId];
       if (value === null) levels.set(sessionId, null);
       else {
         const pick = readPick(value);
@@ -109,21 +113,29 @@ function storedOwn(): Map<string, Entry> | undefined {
 
 /// The old maps' choices for chats the new map does not name, each a pick under Normal.
 function legacy(): Map<string, Pick> {
-  const levels = new Map<string, ChatDetail>();
+  const picks = new Map<string, Pick>();
   try {
     const storage = globalThis.localStorage;
-    if (!storage) return new Map();
+    if (!storage) return picks;
     const presentations = readMap(storage, LEGACY_PRESENTATION_KEY);
-    for (const [sessionId, view] of Object.entries(readMap(storage, LEGACY_VIEW_KEY)))
-      if (isTranscriptView(view)) levels.set(sessionId, view);
-    for (const [sessionId, presentation] of Object.entries(presentations)) {
-      if (presentation === "messages") levels.set(sessionId, "messages");
-      else if (presentation === "transcript" && !levels.has(sessionId)) levels.set(sessionId, "normal");
+    const views = readMap(storage, LEGACY_VIEW_KEY);
+    for (const sessionId in views) {
+      if (!Object.hasOwn(views, sessionId)) continue;
+      const view = views[sessionId];
+      if (isTranscriptView(view)) picks.set(sessionId, { level: view, under: LEGACY_UNDER });
+    }
+    for (const sessionId in presentations) {
+      if (!Object.hasOwn(presentations, sessionId)) continue;
+      const presentation = presentations[sessionId];
+      if (presentation === "messages") picks.set(sessionId, { level: "messages", under: LEGACY_UNDER });
+      else if (presentation === "transcript" && !picks.has(sessionId)) {
+        picks.set(sessionId, { level: "normal", under: LEGACY_UNDER });
+      }
     }
   } catch {
     // Nothing old to read.
   }
-  return new Map([...levels].map(([sessionId, level]) => [sessionId, { level, under: LEGACY_UNDER }]));
+  return picks;
 }
 
 /// What storage holds now (else this page's last copy): the old choices under the new ones, with the
@@ -139,7 +151,7 @@ function reread(): Map<string, Pick> {
 
 /// The new map now: storage's (else this page's last copy), with the refused choices over it.
 function entries(): Map<string, Entry> {
-  const mine = storedOwn() ?? new Map(ownEntries ?? []);
+  const mine = storedOwn() ?? (ownEntries ? new Map(ownEntries) : new Map<string, Entry>());
   for (const [sessionId, level] of unsaved) {
     mine.delete(sessionId);
     mine.set(sessionId, level);
@@ -213,9 +225,16 @@ function writeAll(changes: ReadonlyMap<string, Pick | undefined>): void {
     const storage = globalThis.localStorage;
     // l10n-allow: an internal bug message, not shown
     if (!storage) throw new Error("no storage");
-    const serialized = JSON.stringify(
-      Object.fromEntries([...mine].map(([id, entry]) => [id, entry && storedPick(entry)])),
-    );
+    const out: Record<string, unknown> = {};
+    for (const [id, entry] of mine) {
+      const value = entry && storedPick(entry);
+      if (id === "__proto__") {
+        Object.defineProperty(out, id, { value, writable: true, enumerable: true, configurable: true });
+      } else {
+        out[id] = value;
+      }
+    }
+    const serialized = JSON.stringify(out);
     storage.setItem(STORAGE_KEY, serialized);
     rawMapCache.delete(STORAGE_KEY);
     unsaved.clear();
@@ -231,9 +250,14 @@ function writeAll(changes: ReadonlyMap<string, Pick | undefined>): void {
 /// them. Run on each default the host sends (chatDisplay.ts `onDefaultChatDetail`), its first included,
 /// so a page opened after the change drops them as well.
 function dropSuperseded(fallback: ChatDetail): void {
-  const stale = new Map<string, undefined>();
-  for (const [sessionId, pick] of reread()) if (pick.under !== fallback) stale.set(sessionId, undefined);
-  if (stale.size === 0) return;
+  let stale: Map<string, undefined> | undefined;
+  for (const [sessionId, pick] of reread()) {
+    if (pick.under !== fallback) {
+      stale ??= new Map();
+      stale.set(sessionId, undefined);
+    }
+  }
+  if (!stale) return;
   for (const sessionId of stale.keys()) beforeVerbose.delete(sessionId);
   writeAll(stale);
   for (const listener of listeners) listener();
@@ -251,13 +275,42 @@ function onStorage(event: StorageEvent): void {
 /// Set while a switch opens or closes the rows on screen: their folds snap instead of playing
 /// (useAnchoredCollapse.ts). Cleared on the next frame, after the switch has drawn.
 let switching = false;
+let clearFrame: number | undefined;
+let clearTimer: ReturnType<typeof setTimeout> | undefined;
+let stopClearVisibility: (() => void) | undefined;
+
+function cancelSnapClear(): void {
+  if (clearFrame !== undefined) {
+    globalThis.cancelAnimationFrame?.(clearFrame);
+    clearFrame = undefined;
+  }
+  if (clearTimer !== undefined) {
+    clearTimeout(clearTimer);
+    clearTimer = undefined;
+  }
+  stopClearVisibility?.();
+  stopClearVisibility = undefined;
+}
+
 function snapNextDraw(): void {
+  cancelSnapClear();
   switching = true;
   const clear = () => {
+    cancelSnapClear();
     switching = false;
   };
-  if (typeof globalThis.requestAnimationFrame === "function") globalThis.requestAnimationFrame(clear);
-  else setTimeout(clear, 0);
+  const doc = typeof document === "undefined" ? undefined : document;
+  if (!isPageHidden(doc) && typeof globalThis.requestAnimationFrame === "function") {
+    clearFrame = globalThis.requestAnimationFrame(clear);
+    if (doc && typeof doc.addEventListener === "function") {
+      stopClearVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) clear();
+      }, doc);
+      if (isPageHidden(doc)) clear();
+    }
+  } else {
+    clearTimer = setTimeout(clear, 0);
+  }
 }
 
 /// Whether a fold plays now: not while a level switch draws.
