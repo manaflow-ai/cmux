@@ -7,8 +7,10 @@ compare-and-swap that never moves the feed to an older build.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -205,6 +207,36 @@ class RewriteTests(unittest.TestCase):
         self.assertIn(f'url="{GH}cmux-nightly-next-macos-arm64-200-100.delta"', text)
         self.assertIn(f'url="{GH}cmux-nightly-next-macos-arm64-100.dmg"', text)
 
+    def test_public_checks_overlap_and_only_probe_eligible_unique_urls(self) -> None:
+        good = "cmux-nightly-next-macos-arm64-200.dmg"
+        wrong = "cmux-nightly-next-macos-arm64-200-100.delta"
+        rejected = "cmux-nightly-next-macos-arm64-200-90.delta"
+        other = "https://example.invalid/other"
+        original = feed((200, GH + good, 5), (199, GH + good, 5),
+                        (150, GH + wrong, 3), (90, GH + rejected, 4), (80, other, 1))
+        path = self.write(original)
+        both = threading.Barrier(2, timeout=5)
+
+        def served(url, attempts=5):
+            self.assertEqual(attempts, 1)
+            self.assertIn(url, {f"{BASE}/{good}", f"{BASE}/{wrong}"})
+            both.wait()
+            return 5 if url.endswith(good) else 999
+
+        with mock.patch.object(r2, "public_length", side_effect=served) as probe:
+            self.assertEqual(r2.rewrite(path, set(), True, keep=lambda name: name != rejected), 0)
+        self.assertCountEqual([call.args[0] for call in probe.call_args_list],
+                              [f"{BASE}/{good}", f"{BASE}/{wrong}"])
+        self.assertEqual(path.read_text(), original.replace(GH + good, f"{BASE}/{good}"))
+
+    def test_public_rewrite_with_no_eligible_urls_does_no_network_work(self) -> None:
+        original = feed((200, GH + "cmux-nightly-next-macos-arm64-200.dmg", 5))
+        path = self.write(original)
+        with mock.patch.object(r2, "public_length") as probe:
+            self.assertEqual(r2.rewrite(path, {"different-name"}, True), 0)
+        probe.assert_not_called()
+        self.assertEqual(path.read_text(), original)
+
     def test_other_downloads_are_never_rewritten(self) -> None:
         other = "https://github.com/manaflow-ai/cmux/releases/download/nightly/cmux-nightly-macos-arm64-1.dmg"
         path = self.write(feed((1, other, 1)))
@@ -362,6 +394,105 @@ class WriteFeedTests(FeedWriteCase):
         self.assertIn("tag_status=unpublished", self.output.read_text())
         self.assertNotIn("tag_status=updated", self.output.read_text())
 
+    def test_a_source_refusal_hands_the_live_source_on_with_no_extra_read(self) -> None:
+        # Run 48542727643: the live feed served 7543f5568d, a descendant of the candidate 6062c241e2.
+        candidate, live_source = "a" * 40, "b" * 40
+        self.path.write_text(feed((300, "x", 1), source={300: candidate}), encoding="utf-8")
+        live = feed((200, "x", 1), source={200: live_source}).encode()
+        with mock.patch.object(r2, "source_order", side_effect=[False]) as order:
+            self.assertEqual(self.run_with([live], [], source_sha=candidate), 0)
+        order.assert_called_once_with(live_source, candidate)
+        self.assertEqual(self.calls, [])
+        out = self.output.read_text()
+        self.assertIn("publication_refused=true", out)
+        self.assertIn(f"publication_live_source={live_source}", out)
+
+    def test_a_build_number_refusal_hands_the_live_source_on_with_no_read(self) -> None:
+        candidate, live_source = "a" * 40, "b" * 40
+        live = feed((300, "x", 1), source={300: live_source}).encode()
+        with mock.patch.object(r2, "source_order") as order:
+            self.assertEqual(self.run_with([live], [], source_sha=candidate), 0)
+        order.assert_not_called()
+        self.assertEqual(self.calls, [])
+        self.assertIn(f"publication_live_source={live_source}", self.output.read_text())
+        # A markerless live build has no source to hand on: the upload step keeps that refusal red.
+        self.output.write_text("")
+        self.assertEqual(self.run_with([feed((300, "x", 1)).encode()], [], source_sha=candidate), 0)
+        self.assertNotIn("publication_live_source", self.output.read_text())
+
+    def test_superseded_means_the_same_or_a_newer_live_source(self) -> None:
+        candidate, live_source = "a" * 40, "b" * 40
+        with mock.patch.object(r2, "source_order") as order:
+            self.assertTrue(r2.superseded(candidate.upper(), candidate))
+            order.assert_not_called()
+        for answer, want in ((True, True), (False, False), (RuntimeError("no compare"), False)):
+            with self.subTest(answer=answer), mock.patch.object(r2, "source_order", side_effect=[answer]) as order:
+                self.assertIs(r2.superseded(live_source, candidate), want)
+                order.assert_called_once_with(candidate, live_source)
+        self.assertFalse(r2.superseded(None, candidate))
+        with mock.patch.object(r2, "source_order", side_effect=[True, False]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(r2.main(["superseded", "--live", live_source, "--live", "c" * 40,
+                                      "--source-sha", candidate]), 1)
+        with mock.patch.object(r2, "source_order", side_effect=[True]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(r2.main(["superseded", "--live", live_source, "--source-sha", candidate]), 0)
+
+    def run_fail_step(self, refusal: str | None, reason: str) -> subprocess.CompletedProcess:
+        env = {k: v for k, v in os.environ.items() if k != "NEXT_FEED_REFUSAL"}
+        env.update(NIGHTLY_BUILD="4854272764301", BUILD_SHA="a" * 40, REASON=reason)
+        if refusal is not None:
+            env["NEXT_FEED_REFUSAL"] = refusal
+        return subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/inline-28-fail-when-this-build-s-publica.sh")],
+                              env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def test_a_superseded_refusal_ends_the_job_with_a_notice_not_red(self) -> None:
+        done = self.run_fail_step("superseded", "the R2 feed write refused this build")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("::notice title=Nothing to publish::", done.stdout)
+        for refusal, reason in ((None, "the R2 feed write refused this build"),
+                                ("superseded", "the final publication gate refused it")):
+            with self.subTest(refusal=refusal, reason=reason):
+                failed = self.run_fail_step(refusal, reason)
+                self.assertEqual(failed.returncode, 1)
+                self.assertIn("::error title=Nothing published::", failed.stdout)
+
+    def test_the_upload_step_hands_a_superseded_refusal_to_the_fail_step(self) -> None:
+        work = Path(self.dir.name) / "upload"
+        (work / "tooling" / "ci").mkdir(parents=True)
+        (work / "nightly-out").mkdir()
+        for name, lines in (("appcast-arm64.xml", "publication_live_source=" + "b" * 40), ("appcast-x86.xml", "")):
+            (work / "nightly-out" / name).write_text(lines)
+        (work / "tooling" / "ci" / "nightly-next-guard.py").write_text("")
+        (work / "tooling" / "ci" / "publish-nightly-next-r2.py").write_text(
+            "import os, sys, pathlib\n"
+            "args = sys.argv\n"
+            "if args[1] == 'superseded':\n"
+            "    pathlib.Path(os.environ['ASKED']).write_text(' '.join(args[2:]))\n"
+            "    sys.exit(0 if os.environ['STALE'] == '1' else 1)\n"
+            "feed = pathlib.Path(args[args.index('--feed') + 1]).read_text()\n"
+            "out = args[args.index('--github-output') + 1]\n"
+            "open(out, 'a').write('feed_written=false\\npublication_refused=true\\n' + (feed + '\\n' if feed else ''))\n")
+
+        def upload(feeds: str, stale: str = "1") -> tuple[dict, str, str]:
+            output, github_env, asked = work / "out", work / "env", work / "asked"
+            output.write_text(""), github_env.write_text(""), asked.write_text("")
+            env = {**os.environ, "SOURCE_SHA": "a" * 40, "NIGHTLY_FEEDS": feeds, "PUBLISH_TOOLING": str(work / "tooling"),
+                   "GITHUB_OUTPUT": str(output), "GITHUB_ENV": str(github_env), "RELEASE_POKE_URL": "",
+                   "ASKED": str(asked), "STALE": stale}
+            subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-upload-next-appcasts.sh")], cwd=work,
+                           env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            return dict(line.split("=", 1) for line in output.read_text().splitlines()), github_env.read_text(), asked.read_text()
+
+        out, github_env, asked = upload("appcast-arm64.xml")
+        self.assertEqual(out, {"feed_written": "false", "feed_current": "false", "publication_refused": "true"})
+        self.assertEqual(asked, f"--live {'b' * 40} --source-sha {'a' * 40}")
+        self.assertEqual(github_env, "NEXT_FEED_REFUSAL=superseded\n")
+        # A diverged or unreadable order keeps the refusal red.
+        self.assertEqual(upload("appcast-arm64.xml", stale="0")[1], "")
+        # One feed refused with no live source to compare keeps the whole refusal red, with no order read.
+        out, github_env, asked = upload("appcast-arm64.xml appcast-x86.xml")
+        self.assertEqual((github_env, asked), ("", ""))
+
     def test_rerun_reuses_an_already_accepted_build_and_source_for_metadata_repair(self) -> None:
         source = "a" * 40
         live = feed((200, "accepted-download", 1), source={200: source}).encode()
@@ -391,7 +522,7 @@ class WriteFeedTests(FeedWriteCase):
         recheck = run_recheck(200, (200,), source="own", attempt=2)
         self.assertEqual(recheck.returncode, 0, recheck.stderr)
 
-        job = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]["publish-nightly"]
+        job = yaml.load((ROOT / ".github/workflows/nightly.yml").read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["jobs"]["publish-nightly"]
         values = {"needs.decide.outputs.should_publish": "true", "needs.decide.outputs.track": "nightly-next",
                   "steps.recheck.outputs.already_published": recheck.output.get("already_published", ""),
                   "steps.gate.outputs.refused": ""}
@@ -536,6 +667,70 @@ class WriteFeedTests(FeedWriteCase):
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
             r2.main(["write-feed", "--feed", str(self.path)])
         self.assertEqual(self.calls, [])
+
+    def test_the_cli_refuses_a_new_build_write_that_does_not_account_for_its_packs(self) -> None:
+        # 2026-12-10, build 4848082832201: the feed named a build whose pinned packs were not on the public base.
+        for extra in ([], ["--pack-pins", "pins.json", "--no-pack-pins"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+                r2.main(["write-feed", "--feed", str(self.path), "--source-sha", "a" * 40, *extra])
+        self.assertEqual(self.calls, [])
+
+    def pins(self) -> list[str]:
+        directory = Path(self.dir.name)
+        (directory / "language-packs.json").write_text(json.dumps({"version": 1, "packs": {
+            "de": {"sha256": "1" * 64, "size": 11, "strings": True, "url": f"{BASE}/language-packs/1/de.tar.zst"}}}))
+        (directory / "tool-packs.json").write_text(json.dumps({"version": 1, "tools": {"cmux-mobile-host": {
+            "file_sha256": "3" * 64, "file_size": 99, "sha256": "2" * 64, "size": 22,
+            "url": f"{BASE}/tool-packs/2/cmux-mobile-host.tar.zst"}}}))
+        return ["--pack-pins", str(directory / "language-packs.json"), "--pack-pins", str(directory / "tool-packs.json")]
+
+    def write_with_packs(self, served: dict[str, int | None], pins: list[str]) -> tuple[int, list[str]]:
+        asked: list[str] = []
+
+        def length(url: str, attempts: int = 5) -> int | None:
+            asked.append(url)
+            return served.get(url)
+
+        def fake_run(args, *rest, **kwargs):
+            self.calls.append(args)
+            return subprocess.CompletedProcess(args, 0)
+
+        with mock.patch.object(r2, "public_length", length), mock.patch.object(r2, "read_live", lambda key: None), \
+                mock.patch.object(r2.subprocess, "run", fake_run), mock.patch("sys.stderr"):
+            code = r2.main(["write-feed", "--feed", str(self.path), "--source-sha", "a" * 40,
+                            "--github-output", str(self.output), *pins])
+        return code, sorted(asked)
+
+    def test_a_new_build_is_not_written_while_a_pinned_pack_is_not_public(self) -> None:
+        language, tool = f"{BASE}/language-packs/1/de.tar.zst", f"{BASE}/tool-packs/2/cmux-mobile-host.tar.zst"
+        for served in ({language: 11}, {language: 11, tool: None}, {language: 11, tool: 21}, {tool: 22}):
+            with self.subTest(served=served):
+                code, asked = self.write_with_packs(served, self.pins())
+                self.assertEqual(code, 1)
+                self.assertEqual(asked, [language, tool])
+                self.assertEqual(self.calls, [], "no feed upload before every pinned pack answers")
+                self.assertFalse(self.output.exists() and "feed_written=true" in self.output.read_text())
+
+    def test_a_new_build_is_written_once_every_pinned_pack_is_public(self) -> None:
+        language, tool = f"{BASE}/language-packs/1/de.tar.zst", f"{BASE}/tool-packs/2/cmux-mobile-host.tar.zst"
+        code, asked = self.write_with_packs({language: 11, tool: 22}, self.pins())
+        self.assertEqual(code, 0)
+        self.assertEqual(asked, [language, tool])
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("feed_written=true", self.output.read_text())
+
+    def test_a_build_that_pins_no_pack_says_so_and_is_written(self) -> None:
+        code, asked = self.write_with_packs({}, ["--no-pack-pins"])
+        self.assertEqual((code, asked, len(self.calls)), (0, [], 1))
+
+    def test_unreadable_or_malformed_pins_refuse_the_write(self) -> None:
+        directory = Path(self.dir.name)
+        (directory / "bad.json").write_text(json.dumps({"tools": {"x": {"url": "http://plain/x", "size": 1}}}))
+        for pin in ("absent.json", "bad.json"):
+            with self.subTest(pin=pin):
+                code, _ = self.write_with_packs({}, ["--pack-pins", str(directory / pin)])
+                self.assertEqual(code, 1)
+                self.assertEqual(self.calls, [])
 
     def test_same_build_delta_preserves_live_source_metadata_on_each_cas_read(self) -> None:
         first, second = "a" * 40, "b" * 40
@@ -688,7 +883,7 @@ class CompiledSourceMigrationTests(unittest.TestCase):
 
 class PublicationBoundaryTests(unittest.TestCase):
     def test_source_refusal_reaches_every_followup_and_handoff_uses_written_bytes(self) -> None:
-        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+        jobs = yaml.load((ROOT / ".github/workflows/nightly.yml").read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["jobs"]
         publish = jobs["publish-nightly"]
         self.assertIn("steps.upload_next_appcasts.outputs.publication_refused == 'true'", publish["outputs"]["refused"])
         for name in ("publish-nightly-next-github", "generate-nightly-deltas", "republish-nightly-deltas",
@@ -717,21 +912,75 @@ class PublicationBoundaryTests(unittest.TestCase):
                 "import json, os, pathlib, sys\n"
                 "args=sys.argv\n"
                 "name=pathlib.Path(args[args.index('--feed')+1]).name\n"
-                "pathlib.Path(args[args.index('--github-output')+1]).write_text(json.loads(os.environ['FEED_RESULTS'])[name])\n")
+                "pathlib.Path(args[args.index('--github-output')+1]).write_text(json.loads(os.environ['FEED_RESULTS'])[name])\n"
+                "open(os.environ['ARGS_LOG'], 'a').write(' '.join(a for a in args if 'pack-pins' in a or a.endswith('.json')) + '\\n')\n")
             accepted = "feed_written=true\nfeed_current=true\n"
             refused = "feed_written=false\npublication_refused=true\n"
             output = directory / "out"
             env = {**os.environ, "PUBLISH_TOOLING": temp, "SOURCE_SHA": "a" * 40,
                    "GITHUB_OUTPUT": str(output), "RELEASE_POKE_URL": "",
-                   "FEED_RESULTS": json.dumps({"accepted.xml": accepted, "refused.xml": refused})}
+                   "FEED_RESULTS": json.dumps({"accepted.xml": accepted, "refused.xml": refused}),
+                   "ARGS_LOG": str(directory / "args.log")}
             for feeds in ("accepted.xml refused.xml", "refused.xml accepted.xml"):
                 with self.subTest(feeds=feeds):
                     output.write_text("")
                     env["NIGHTLY_FEEDS"] = feeds
                     subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-upload-next-appcasts.sh")],
-                                   env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                                   env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                   cwd=directory)
                     self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
                                      {"feed_written": "true", "feed_current": "false", "publication_refused": "true"})
+            # No pack in this job's workspace: the step says so. With the downloaded pins, it names both.
+            self.assertEqual(set((directory / "args.log").read_text().splitlines()), {"--no-pack-pins"})
+            (directory / "language-packs/tools").mkdir(parents=True)
+            (directory / "language-packs/language-packs.json").write_text("{}")
+            (directory / "language-packs/tools/tool-packs.json").write_text("{}")
+            (directory / "args.log").write_text("")
+            subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-upload-next-appcasts.sh")],
+                           env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=directory)
+            self.assertEqual(set((directory / "args.log").read_text().splitlines()),
+                             {"--pack-pins language-packs/language-packs.json "
+                              "--pack-pins language-packs/tools/tool-packs.json"})
+
+    def test_the_whole_local_feed_batch_is_validated_before_the_first_write(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            ci = directory / "ci"
+            ci.mkdir()
+            calls = directory / "calls"
+            output = directory / "out"
+            (ci / "nightly-next-guard.py").write_text(
+                "import os, pathlib, sys\n"
+                "name=pathlib.Path(sys.argv[2]).name\n"
+                "with open(os.environ['CALLS'], 'a') as f: f.write('guard '+name+'\\n')\n"
+                "sys.exit(1 if name == os.environ['BAD_FEED'] else 0)\n")
+            (ci / "publish-nightly-next-r2.py").write_text(
+                "import os, pathlib, sys\n"
+                "args=sys.argv\n"
+                "name=pathlib.Path(args[args.index('--feed')+1]).name\n"
+                "with open(os.environ['CALLS'], 'a') as f: f.write('write '+name+'\\n')\n"
+                "pathlib.Path(args[args.index('--github-output')+1]).write_text('feed_written=true\\nfeed_current=true\\n')\n")
+            env = {**os.environ, "PUBLISH_TOOLING": temp, "SOURCE_SHA": "a" * 40,
+                   "GITHUB_OUTPUT": str(output), "RELEASE_POKE_URL": "",
+                   "CALLS": str(calls), "NIGHTLY_FEEDS": "first.xml second.xml"}
+            step = ROOT / "scripts/ci/nightly-steps/publish-upload-next-appcasts.sh"
+            for bad, feeds, expected, success in (
+                ("second.xml", "first.xml second.xml", ["guard first.xml", "guard second.xml"], False),
+                ("", "first.xml second.xml", ["guard first.xml", "guard second.xml", "write first.xml", "write second.xml"], True),
+                ("", "   ", [], False),
+            ):
+                with self.subTest(bad=bad, feeds=feeds):
+                    calls.write_text("")
+                    output.write_text("")
+                    result = subprocess.run(["bash", str(step)], cwd=directory,
+                                            env={**env, "BAD_FEED": bad, "NIGHTLY_FEEDS": feeds},
+                                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                    self.assertEqual(result.returncode == 0, success, result.stderr)
+                    self.assertEqual(calls.read_text().splitlines(), expected)
+                    if success:
+                        self.assertIn("feed_current=true", output.read_text())
+                    else:
+                        self.assertEqual(output.read_text(), "")
 
     def test_github_writers_require_the_exact_build_on_the_live_feed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -806,6 +1055,44 @@ class PublicationHistoryTests(FeedWriteCase):
         self.assertEqual([entry["build"] for entry in self.receipts()], ["200", "180", "150"])
         digest = self.calls[-1][self.calls[-1].index("--replace-sha256") + 1]
         self.assertEqual(digest, hashlib.sha256(winner).hexdigest())
+
+    def test_bundle_size_report_uses_the_successful_cas_predecessor(self) -> None:
+        prefix = "cmux-nightly-next-macos-arm64"
+        old = self.published(150, 100)
+        winner = self.published(180, 150).replace(f"{BASE}/180.dmg".encode(),
+                                                 f"{BASE}/{prefix}-180.dmg".encode())
+        # The candidate contains a newer-looking item that has never been public.
+        self.path.write_bytes(self.published(200, 190))
+        with mock.patch.object(r2, "source_order", return_value=True):
+            self.assertEqual(self.run_with([old, winner], [r2.CONFLICT, 0], source_sha="a" * 40), 0)
+        args = ["previous-nightly-dmg", "--feed", str(self.path), "--build", "200", "--dmg-prefix", prefix]
+        result = subprocess.run([sys.executable, str(SCRIPT), *args], env={**os.environ, **ENV},
+                                check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        url = f"{BASE}/{prefix}-180.dmg"
+        # The feed keeps two items and the local item for 190 takes the second slot, so use a HEAD
+        # on the receipt's immutable URL for the baseline length.
+        self.assertEqual(result.stdout.split(), [url])
+        with mock.patch.dict(os.environ, ENV):
+            self.assertIsNone(r2.previous_nightly_dmg(self.path, 190, prefix))
+            self.assertIsNone(r2.previous_nightly_dmg(self.path, 200, "cmux-nightly-next-macos-x86_64"))
+
+    def test_bundle_size_report_uses_length_only_from_the_matching_enclosure(self) -> None:
+        prefix = "cmux-nightly-next-macos-arm64"
+        url = f"{BASE}/{prefix}-150.dmg"
+        live = self.published(150).replace(f"{BASE}/150.dmg".encode(), url.encode())
+        candidate = self.published(200, 150).replace(f"{BASE}/150.dmg".encode(), url.encode())
+        published = r2.add_publication_history(candidate, live, False)
+        self.path.write_bytes(published)
+        with mock.patch.dict(os.environ, ENV):
+            self.assertEqual(r2.previous_nightly_dmg(self.path, 200, prefix), (url, "1"))
+            self.path.write_bytes(candidate)
+            self.assertIsNone(r2.previous_nightly_dmg(self.path, 200, prefix))
+            # Use the receipt's immutable URL for the fallback when the feed item uses a mirror.
+            self.path.write_bytes(published.replace(f'url="{url}"'.encode(), b'url="https://mirror.example/a.dmg"'))
+            self.assertEqual(r2.previous_nightly_dmg(self.path, 200, prefix), (url, ""))
+            self.path.write_bytes(published.replace(f'enclosure="{url}"'.encode(),
+                                                    b'enclosure="https://mirror.example/a.dmg"'))
+            self.assertIsNone(r2.previous_nightly_dmg(self.path, 200, prefix))
 
     def test_missing_or_invalid_provenance_stops_the_window(self) -> None:
         for field, invalid in [(b"<cmux:sourceCommit>" + b"a" * 40 + b"</cmux:sourceCommit>", b""),
@@ -1027,6 +1314,32 @@ class ReadbackTests(unittest.TestCase):
             self.assertIn("SHA-256", r2.upload_one(self.path))
         self.assertEqual(calls, 2)
 
+    def upload_proving(self, proof: dict) -> str:
+        def fake_run(args, *rest, **kwargs):
+            self.calls.append(args)
+            if "--proof-to" in args:
+                Path(args[args.index("--proof-to") + 1]).write_text(json.dumps(proof), encoding="utf-8")
+            if "--download-to" in args:
+                Path(args[args.index("--download-to") + 1]).write_bytes(b"the built dmg")
+            return subprocess.CompletedProcess(args, 0)
+
+        r2.WRITE_PROOFS.clear()
+        self.addCleanup(r2.WRITE_PROOFS.clear)
+        with mock.patch.object(r2.subprocess, "run", fake_run), \
+                mock.patch.object(r2, "public_length", lambda url, attempts=5: len(b"the built dmg")):
+            return r2.upload_one(self.path)
+
+    def test_a_write_r2_checked_byte_for_byte_is_not_read_back(self) -> None:
+        digest = hashlib.sha256(b"the built dmg").hexdigest()
+        line = self.upload_proving({"sha256": digest, "size": len(b"the built dmg"), "proof": "signed-parts"})
+        self.assertIn("R2 signed-parts proof", line)
+        self.assertFalse([args for args in self.calls if "--download-to" in args])
+
+    def test_a_proof_of_other_bytes_still_reads_back(self) -> None:
+        line = self.upload_proving({"sha256": "0" * 64, "size": len(b"the built dmg"), "proof": "signed-put"})
+        self.assertIn("R2 read-back", line)
+        self.assertEqual(len([args for args in self.calls if "--download-to" in args]), 1)
+
     def test_a_failed_readback_fails(self) -> None:
         def fake_run(args, *rest, **kwargs):
             if "--download-to" in args:
@@ -1107,6 +1420,41 @@ class DownloadBatchTests(unittest.TestCase):
             urls = [el.attrib["url"] for el in ET.parse(path).iter("enclosure")]
             self.assertEqual(urls, [BASE + "/" + name for name in (self.dmg.name, self.good.name, self.carried)])
 
+    def test_all_delta_uploads_can_overlap_required_dmg_readback(self) -> None:
+        # One worker verifies the large DMG while both delta writes use the
+        # upload path. The previous two-worker pool serialized one delta.
+        overlap = threading.Barrier(3, timeout=5)
+        dmg_written = threading.Event()
+        signature_verified = threading.Event()
+
+        def write(args, *, check):
+            name = Path(args[args.index("--file") + 1]).name
+            if name == self.dmg.name:
+                dmg_written.set()
+            elif name in {self.good.name, self.bad.name}:
+                self.assertTrue(dmg_written.is_set())
+                self.assertTrue(signature_verified.is_set())
+                overlap.wait()
+
+        def readback(key):
+            if key.endswith("/" + self.dmg.name):
+                overlap.wait()
+            return 4, hashlib.sha256(b"good").hexdigest()
+
+        def served(url, attempts=5):
+            if url.endswith(self.signature.name):
+                signature_verified.set()
+            return 4
+
+        with mock.patch.object(r2, "guard_key"), mock.patch.object(r2.subprocess, "run", side_effect=write), \
+                mock.patch.object(r2, "stored_digest", side_effect=readback), \
+                mock.patch.object(r2, "public_length", side_effect=served):
+            self.assertEqual(self.batch(), 0)
+        for path in self.feeds:
+            urls = [el.attrib["url"] for el in ET.parse(path).iter("enclosure")]
+            self.assertEqual(urls, [BASE + "/" + name for name in
+                                    (self.dmg.name, self.good.name, self.bad.name, self.carried)])
+
     def test_required_write_and_readback_failures_leave_feeds_unchanged(self) -> None:
         original = [path.read_bytes() for path in self.feeds]
         for asset in (self.dmg, self.signature):
@@ -1130,6 +1478,96 @@ class DownloadBatchTests(unittest.TestCase):
                         self.assertEqual(writes.call_count, 2)
                     self.assertEqual([path.read_bytes() for path in self.feeds], original)
 
+    def test_dmg_local_hash_overlaps_dmg_write_in_download_batch(self) -> None:
+        overlap = threading.Barrier(2, timeout=5)
+        hash_calls: list[str] = []
+        orig_sha = r2.file_sha256
+
+        def counting_sha(path: Path) -> str:
+            hash_calls.append(path.name)
+            if path == self.dmg:
+                overlap.wait()
+            return orig_sha(path)
+
+        def write(args, *, check):
+            name = Path(args[args.index("--file") + 1]).name
+            if name == self.dmg.name:
+                overlap.wait()
+
+        with mock.patch.object(r2, "guard_key"), \
+                mock.patch.object(r2, "file_sha256", side_effect=counting_sha), \
+                mock.patch.object(r2.subprocess, "run", side_effect=write), \
+                mock.patch.object(r2, "stored_digest", return_value=(4, hashlib.sha256(b"good").hexdigest())), \
+                mock.patch.object(r2, "public_length", return_value=4):
+            self.assertEqual(self.batch(), 0)
+        self.assertEqual(hash_calls.count(self.dmg.name), 1)
+
+    def test_compiled_artifact_source_and_signed_notes_fetch_in_parallel(self) -> None:
+        prov_barrier = threading.Barrier(3, timeout=5)
+        sha = "a" * 40
+        run_id = 123456
+        attempt = 1
+
+        def fake_prov(path: str, token: str) -> dict:
+            prov_barrier.wait()
+            if path.endswith(f"/attempts/{attempt}"):
+                return {
+                    "id": run_id,
+                    "run_attempt": attempt,
+                    "head_sha": sha,
+                    "head_branch": "nightly-next",
+                    "event": "push",
+                    "path": ".github/workflows/nightly.yml",
+                    "repository": {"full_name": "manaflow-ai/cmux", "id": 7},
+                    "head_repository": {"full_name": "manaflow-ai/cmux"},
+                }
+            if "/jobs?" in path:
+                return {
+                    "total_count": 1,
+                    "jobs": [{
+                        "name": "build-nightly-app",
+                        "run_attempt": attempt,
+                        "conclusion": "success",
+                        "started_at": "2026-12-29T00:00:00Z",
+                        "completed_at": "2026-12-29T01:00:00Z",
+                    }],
+                }
+            return {
+                "total_count": 1,
+                "artifacts": [{
+                    "id": 9,
+                    "name": f"nightly-next-dsyms-{sha}",
+                    "expired": False,
+                    "created_at": "2026-12-29T00:30:00Z",
+                    "digest": "sha256:" + "b" * 64,
+                    "workflow_run": {
+                        "id": run_id,
+                        "head_sha": sha,
+                        "head_branch": "nightly-next",
+                        "repository_id": 7,
+                        "head_repository_id": 7,
+                    },
+                }],
+            }
+
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "NIGHTLY_NEXT_PROVENANCE_TOKEN": "tok"}), \
+                mock.patch.object(r2, "provenance_json", side_effect=fake_prov):
+            self.assertEqual(r2.compiled_artifact_source(int(f"{run_id}{attempt:02d}")), sha)
+
+        notes_barrier = threading.Barrier(2, timeout=5)
+        notes_payload = json.dumps({"build": "200", "head": sha}).encode()
+
+        def fake_pool_request(req, timeout, raise_errors=True):
+            notes_barrier.wait()
+            if req.full_url.endswith(".json"):
+                return 200, notes_payload, {}
+            return 200, b"sig-bytes", {}
+
+        with mock.patch.dict(os.environ, {"NIGHTLY_NEXT_FEED_BASE": BASE, "NIGHTLY_NEXT_CONTENT_PUBLIC_KEY": "pk"}), \
+                mock.patch.object(r2._HTTP_POOL, "request", side_effect=fake_pool_request), \
+                mock.patch.object(r2.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            self.assertEqual(r2.signed_notes_source(200), sha)
+
 
 class GitHubBlockedSourceOrderTests(unittest.TestCase):
     """RFD 0265 (GitHub Zero): the feed CAS orders sources from the host's git mirror.
@@ -1138,37 +1576,42 @@ class GitHubBlockedSourceOrderTests(unittest.TestCase):
     dead proxy, so any fall-through to api.github.com fails the test.
     """
 
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        root = Path(self.tmp.name)
-        self.mirror = root / "cmux.git"
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        root = Path(cls._tmp.name)
+        cls.mirror = root / "cmux.git"
         work = root / "work"
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
 
         def git(*args: str, cwd: Path = work) -> str:
-            return subprocess.run(["git", *args], cwd=cwd, env=env, check=True,
-                                  capture_output=True, text=True).stdout.strip()
+            return subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=cwd, env=env, check=True,
+                                  capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL).stdout.strip()
 
         work.mkdir()
         git("init", "-q", "-b", "main")
         git("commit", "-q", "--allow-empty", "-m", "a")
-        self.a = git("rev-parse", "HEAD")
+        cls.a = git("rev-parse", "HEAD")
         git("commit", "-q", "--allow-empty", "-m", "b")
-        self.b = git("rev-parse", "HEAD")
-        git("checkout", "-q", "-b", "side", self.a)
+        cls.b = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "side", cls.a)
         git("commit", "-q", "--allow-empty", "-m", "c")
-        self.c = git("rev-parse", "HEAD")
-        git("clone", "-q", "--bare", str(work), str(self.mirror), cwd=root)
-        (self.mirror / "glaeda-verified").touch()
-        bin_dir = root / "bin"
-        bin_dir.mkdir()
-        self.gh_log = root / "gh-calls"
-        (bin_dir / "gh").write_text(f'#!/bin/sh\necho "$@" >> {self.gh_log}\nexit 1\n')
-        (bin_dir / "gh").chmod(0o755)
+        cls.c = git("rev-parse", "HEAD")
+        git("clone", "-q", "--bare", str(work), str(cls.mirror), cwd=root)
+        (cls.mirror / "glaeda-verified").touch()
+        cls._bin_dir = root / "bin"
+        cls._bin_dir.mkdir()
+        cls.gh_log = root / "gh-calls"
+        (cls._bin_dir / "gh").write_text(f'#!/bin/sh\necho "$@" >> {cls.gh_log}\nexit 1\n')
+        (cls._bin_dir / "gh").chmod(0o755)
+
+    def setUp(self) -> None:
+        self.gh_log.unlink(missing_ok=True)
+        (self.mirror / "glaeda-repair-pending").unlink(missing_ok=True)
         blocked = {k: v for k, v in os.environ.items() if k not in {"GH_TOKEN", "GITHUB_TOKEN"}}
-        blocked.update({"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        blocked.update({"PATH": f"{self._bin_dir}{os.pathsep}{os.environ['PATH']}",
                         "GITHUB_REPOSITORY": "manaflow-ai/cmux",
                         "NIGHTLY_NEXT_SOURCE_MIRRORS": str(self.mirror),
                         "https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9"})
@@ -1184,7 +1627,9 @@ class GitHubBlockedSourceOrderTests(unittest.TestCase):
         self.assertFalse(self.gh_log.exists(), "source_order called GitHub")
 
     def test_an_unready_mirror_is_not_trusted(self) -> None:
-        (self.mirror / "glaeda-repair-pending").touch()
+        pending = self.mirror / "glaeda-repair-pending"
+        pending.touch()
+        self.addCleanup(pending.unlink, True)
         with self.assertRaises(RuntimeError):
             r2.source_order(self.a, self.b)
 
@@ -1198,5 +1643,144 @@ class GitHubBlockedSourceOrderTests(unittest.TestCase):
         self.assertIsNone(r2.mirror_source_order("--output=/tmp/x", self.b))
 
 
+def _available_cpus():
+    import os as _os
+    from pathlib import Path as _Path
+    try:
+        cpus = len(_os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = _os.cpu_count() or 1
+    try:
+        raw = _Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(_Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(_Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_parallel_unit(item):
+    cls_name, method_names = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(m) for m in method_names])
+    result = unittest.TestResult()
+    suite.run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main(grouped_classes=(), priority_classes=()):
+    import multiprocessing as _mp
+    import time as _time
+    t0 = _time.monotonic()
+    loader = unittest.defaultTestLoader
+    grouped_set = set(grouped_classes)
+    prio_rank = {c: i for i, c in enumerate(priority_classes)}
+    units = []
+    seen = set()
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+            and globals().get(obj.__name__) is obj
+            and obj not in seen
+        ):
+            seen.add(obj)
+            methods = list(loader.getTestCaseNames(obj))
+            if not methods:
+                continue
+            if obj.__name__ in grouped_set:
+                units.append((prio_rank.get(obj.__name__, 999), obj.__name__, tuple(methods)))
+            else:
+                for m in methods:
+                    units.append((prio_rank.get(obj.__name__, 999), obj.__name__, (m,)))
+    units.sort(key=lambda row: (row[0], row[1], row[2]))
+    work = [(cls_name, methods) for _, cls_name, methods in units]
+    workers = min(len(work), min(_available_cpus(), 8))
+    if workers < 2:
+        unittest.main()
+        return 0
+    ctx = _mp.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        outcomes = list(pool.imap_unordered(_run_one_parallel_unit, work, chunksize=1))
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: fork workers run finite unit tests
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: fork workers run finite unit tests
+    total_run = sum(r[0] for r in outcomes)
+    all_failures = [x for r in outcomes for x in r[1]]
+    all_errors = [x for r in outcomes for x in r[2]]
+    total_skipped = sum(r[3] for r in outcomes)
+    total_xfail = sum(r[4] for r in outcomes)
+    total_xpass = sum(r[5] for r in outcomes)
+    elapsed = _time.monotonic() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    import multiprocessing as _mp, os as _os, threading as _th
+    if (
+        unittest.main is unittest.TestProgram
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and _os.environ.get("TEST_PUBLISH_NIGHTLY_NEXT_R2_SERIAL") != "1"
+        and _available_cpus() > 1
+        and _th.active_count() == 1
+        and not _mp.current_process().daemon
+        and "fork" in _mp.get_all_start_methods()
+    ):
+        sys.exit(_run_parallel_main(grouped_classes=('GitHubBlockedSourceOrderTests',), priority_classes=('GitHubBlockedSourceOrderTests', 'SignatureTests', 'WriteFeedTests', 'PublicationBoundaryTests')))
     unittest.main(verbosity=2)

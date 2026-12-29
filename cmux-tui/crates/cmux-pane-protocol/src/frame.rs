@@ -122,7 +122,13 @@ pub fn decode(bytes: &[u8]) -> Result<Option<(Message, usize)>, FrameError> {
     let Some(body) = rest.get(..length) else { return Ok(None) };
     // `length` is at most MAX_MESSAGE (16 MiB), so the sum cannot overflow.
     let consumed = length.saturating_add(4);
-    Ok(Some((to_message(binary, body.to_vec())?, consumed)))
+    let message = if binary {
+        Message::Binary(Bytes::copy_from_slice(body))
+    } else {
+        let text = std::str::from_utf8(body).map_err(|_| FrameError::NotUtf8)?;
+        Message::Text(text.to_owned())
+    };
+    Ok(Some((message, consumed)))
 }
 
 fn to_message(binary: bool, body: Vec<u8>) -> Result<Message, FrameError> {
@@ -156,12 +162,27 @@ pub async fn write_message<W: AsyncWrite + Unpin>(
     writer: &mut W,
     message: &Message,
 ) -> Result<(), FrameError> {
+    const COALESCE_MAX: usize = 4096;
     let body: &[u8] = match message {
         Message::Text(text) => text.as_bytes(),
         Message::Binary(bytes) => bytes,
         Message::Close(..) => return Ok(()),
     };
-    writer.write_all(&header(message)?).await?;
+    let hdr = header(message)?;
+    if body.len() <= COALESCE_MAX {
+        let mut stack = [0u8; 4 + COALESCE_MAX];
+        if let Some((h_dst, rest)) = stack.split_at_mut_checked(4)
+            && let Some(b_dst) = rest.get_mut(..body.len())
+        {
+            h_dst.copy_from_slice(&hdr);
+            b_dst.copy_from_slice(body);
+            if let Some(frame) = stack.get(..4 + body.len()) {
+                writer.write_all(frame).await?;
+                return Ok(());
+            }
+        }
+    }
+    writer.write_all(&hdr).await?;
     writer.write_all(body).await?;
     Ok(())
 }

@@ -131,11 +131,12 @@ export class PaneBoundary extends Component<Props, State> {
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     this.stopStable?.();
-    window.__cmuxPaneFailure = {
+    const failure: NonNullable<Window["__cmuxPaneFailure"]> = {
       message: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-      ...(error instanceof Error && error.stack ? { stack: error.stack } : {}),
-      ...(info.componentStack ? { componentStack: info.componentStack } : {}),
     };
+    if (error instanceof Error && error.stack) failure.stack = error.stack;
+    if (info.componentStack) failure.componentStack = info.componentStack;
+    window.__cmuxPaneFailure = failure;
     console.error(paneFailureLine(error, info.componentStack ?? undefined), error, info.componentStack ?? "");
     // The reload copy of the snapshot would paint the rows that threw again on Retry's reload and
     // fail the same way: the reloaded pane starts empty and draws from its live client. Saves stop for

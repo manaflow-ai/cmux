@@ -148,8 +148,10 @@ impl Manifest {
 
     /// Every chunk it names, in order, each once.
     pub fn chunk_ids(&self) -> Result<Vec<Id>> {
-        let mut seen = std::collections::HashSet::new();
-        let mut ids = Vec::new();
+        let cap = self.segments.len().saturating_mul(3);
+        let mut seen =
+            crate::store::IdSet::with_capacity_and_hasher(cap, crate::store::Blake3BuildHasher);
+        let mut ids = Vec::with_capacity(cap);
         for s in &self.segments {
             for id in s.chunk_ids()? {
                 if seen.insert(id) {
@@ -175,7 +177,7 @@ impl Manifest {
         if turns == 0 {
             return self.lines;
         }
-        self.marks().rev().nth(turns - 1).unwrap_or(0)
+        self.marks().rev().nth(turns.saturating_sub(1)).unwrap_or(0)
     }
 }
 

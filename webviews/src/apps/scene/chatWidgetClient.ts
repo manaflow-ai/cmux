@@ -34,6 +34,7 @@ function readAnswer(value: unknown): RouteAnswer | undefined {
 export class ChatWidgetMount {
   private snapshot: MountedPanel | undefined;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private active = false;
   /** Bumped by every start and stop, so a run that a stop and a new start overtook while it awaited
    * gives up instead of mounting next to the new run. */
@@ -53,10 +54,21 @@ export class ChatWidgetMount {
   getSnapshot = (): MountedPanel | undefined => this.snapshot;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     return () => {
       this.listeners.delete(listener);
+      this.listenersSnapshot = null;
     };
   };
+
+  private notifyListeners(): void {
+    if (this.listeners.size === 0) return;
+    if (this.listenersSnapshot === null) {
+      this.listenersSnapshot = Array.from(this.listeners);
+    }
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+  }
 
   start(): void {
     if (this.active || !this.client) return;
@@ -76,7 +88,7 @@ export class ChatWidgetMount {
     }
     if (this.snapshot) {
       this.snapshot = undefined;
-      for (const listener of this.listeners) listener();
+      this.notifyListeners();
     }
   }
 
@@ -151,7 +163,7 @@ export class ChatWidgetMount {
         },
         resolveAsset: (path) => (this.assetBase ? bundleAssetURL(this.assetBase, path) : undefined),
       };
-      for (const listener of this.listeners) listener();
+      this.notifyListeners();
       this.sendLayout();
     } catch {
       // A refused mount (the extension went away between route and mount) shows nothing.

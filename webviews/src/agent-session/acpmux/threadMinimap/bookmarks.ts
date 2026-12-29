@@ -4,7 +4,7 @@
 // record, which is also its row id (`user-<seq>`, direct.ts). The pane keeps a copy per session:
 // loaded once from acpmux, changed at once on a toggle (taken back when acpmux refuses it), and
 // replaced by acpmux's answer and by the `bookmarks` record another pane's change logs.
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 /// The mux record acpmux logs when a session's marks change; the pane attaches with it (attachParams.ts).
 export { BOOKMARKS_KIND } from "../attachParams";
@@ -27,9 +27,24 @@ let loaded = new Set<string>();
 /// Toggles acpmux has not answered yet, by session: an older answer or record leaves them shown.
 const pending = new Map<string, Map<number, boolean>>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 const emit = () => {
-  for (const listener of listeners) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 };
 
 /// The seqs in a reply or record, or undefined when it holds no list.
@@ -37,7 +52,12 @@ function seqs(value: unknown): number[] | undefined {
   const list =
     value && typeof value === "object" && "bookmarks" in value ? (value as { bookmarks: unknown }).bookmarks : value;
   if (!Array.isArray(list)) return undefined;
-  return list.filter((seq): seq is number => Number.isSafeInteger(seq) && seq > 0);
+  const out: number[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const seq = list[i];
+    if (typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0) out.push(seq);
+  }
+  return out;
 }
 
 /// The marks acpmux holds for `sessionId`, with this pane's unanswered toggles over them.
@@ -188,19 +208,23 @@ export function useBookmarks(
   useEffect(() => {
     if (sessionId) load(sessionId);
   }, [sessionId, connected]);
-  const snapshot = () => (sessionId ? (marks.get(sessionId) ?? NONE) : NONE);
+  const snapshot = useCallback(() => (sessionId ? (marks.get(sessionId) ?? NONE) : NONE), [sessionId]);
   const shown = useSyncExternalStore(subscribe, snapshot, snapshot);
-  return {
-    marks: shown,
-    toggle: (seq) => {
+  const toggle = useCallback(
+    (seq: number) => {
       if (sessionId && transport) toggleWith(transport, sessionId, seq, !shown.has(seq));
     },
-  };
+    [sessionId, shown],
+  );
+  return { marks: shown, toggle };
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 const currentVersion = () => version;
@@ -227,8 +251,19 @@ let cachedLocalMarks: { raw: string | null; list: readonly string[] } | undefine
 function forgetLocalMark(key: string): void {
   try {
     const existing = readLocalMarks();
-    if (!existing.includes(key)) return;
-    const rest = existing.filter((kept) => kept !== key);
+    let found = false;
+    for (let i = 0; i < existing.length; i += 1) {
+      if (existing[i] === key) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return;
+    const rest: string[] = [];
+    for (let i = 0; i < existing.length; i += 1) {
+      const kept = existing[i]!;
+      if (kept !== key) rest.push(kept);
+    }
     const storage = globalThis.localStorage;
     if (!storage) return;
     if (rest.length) {
@@ -255,8 +290,13 @@ function readLocalMarks(): readonly string[] {
     let list: readonly string[] = EMPTY_LOCAL_MARKS;
     try {
       const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        list = parsed.filter((key): key is string => typeof key === "string");
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const clean: string[] = [];
+        for (let i = 0; i < parsed.length; i += 1) {
+          const item = parsed[i];
+          if (typeof item === "string") clean.push(item);
+        }
+        list = clean.length > 0 ? clean : EMPTY_LOCAL_MARKS;
       }
     } catch {
       list = EMPTY_LOCAL_MARKS;

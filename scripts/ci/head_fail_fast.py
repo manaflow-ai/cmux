@@ -39,6 +39,7 @@ HEAD_SHA (the pull request head), GITHUB_STEP_SUMMARY (optional), GITHUB_SERVER_
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -49,6 +50,9 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import base_red_skip  # noqa: E402
 import deadline_http  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 DEADLINE_S = 60.0
@@ -86,7 +90,10 @@ def _request(method: str, path: str, token: str, deadline: deadline_http.Deadlin
         "Authorization": f"Bearer {token}",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    status, body, headers = deadline_http.request(req, deadline=deadline)
+    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+        status, body, headers = _HTTP_POOL.request(req, deadline=deadline)
+    else:
+        status, body, headers = deadline_http.request(req, deadline=deadline)
     if status in (403, 429):
         from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
         print(f"head fail-fast: {method} {path}: HTTP {status} ({refusal(body, headers)})", file=sys.stderr)
@@ -196,6 +203,7 @@ def cancel(args, env=os.environ, read=None, post=None) -> tuple[int, str]:
             if status != 200:
                 raise RuntimeError(f"GET {path}: HTTP {status}")
             return json.loads(body)
+    default_post = post is None
     if post is None:
         def post(path):
             return _request("POST", path, token, deadline)[0]
@@ -203,25 +211,40 @@ def cancel(args, env=os.environ, read=None, post=None) -> tuple[int, str]:
     if not failed:
         return 0, "### Head fail-fast\n\nNo failed blocking job in this run: nothing cancelled.\n"
     events = tuple(e.strip() for e in (args.base_events or "push").split(",") if e.strip()) or ("push",)
-    own, shared = own_reds(failed, lambda name: base_red_skip.base_verdict(
-        repo, args.workflow, name, args.base, 6, read, events=events, dispatch_title=args.dispatch_title or ""))
+    # Batch base verdicts across all failed jobs in one workflow-runs + jobs walk instead of repeating the walk per job.
+    try:
+        batched = base_red_skip.base_verdicts(
+            repo, args.workflow, failed, args.base, 6, read, events=events, dispatch_title=args.dispatch_title or ""
+        )
+    except Exception:  # noqa: BLE001 - unread base is no excuse: every failed job is this head's own red
+        batched = {}
+    own, shared = own_reds(failed, lambda name: batched.get(name, (None, "")))
     if not own:
         return 0, summary(head, args.base, own, shared, [], [], args.dry_run)
+    to_cancel = targets(head_runs(repo, head, read), run_id)
     done: list[dict] = []
     refused: list[tuple[dict, str]] = []
-    for run in targets(head_runs(repo, head, read), run_id):
-        if args.dry_run:
-            done.append(run)
-            continue
-        try:
-            status = post(f"/repos/{repo}/actions/runs/{run['id']}/cancel")
-        except Exception as err:  # noqa: BLE001  (fail open: the failed check is still the verdict)
-            refused.append((run, str(err)))
-            continue
-        if status in (202, 200):
-            done.append(run)
-        elif status != 409:  # 409: it finished meanwhile
-            refused.append((run, f"HTTP {status}"))
+    if args.dry_run:
+        done = list(to_cancel)
+    else:
+        def cancel_one(run: dict) -> tuple[int | None, str | None]:
+            try:
+                return post(f"/repos/{repo}/actions/runs/{run['id']}/cancel"), None
+            except Exception as err:  # noqa: BLE001  (fail open: the failed check is still the verdict)
+                return None, str(err)
+
+        if default_post and len(to_cancel) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(to_cancel))) as executor:
+                outcomes = list(executor.map(cancel_one, to_cancel))
+        else:
+            outcomes = [cancel_one(run) for run in to_cancel]
+        for run, (status, err) in zip(to_cancel, outcomes):
+            if err is not None:
+                refused.append((run, err))
+            elif status in (202, 200):
+                done.append(run)
+            elif status != 409:  # 409: it finished meanwhile
+                refused.append((run, f"HTTP {status}"))
     return len(done), summary(head, args.base, own, shared, done, refused, args.dry_run)
 
 
