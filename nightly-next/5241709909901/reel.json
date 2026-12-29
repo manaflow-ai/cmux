@@ -1,0 +1,245 @@
+{
+  "version": 1,
+  "build": "5241709909901",
+  "notes": "notes/5241709909901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90768,
+      "title": "perf(webviews): optimize Files search, ChatRowStore streaming, Agent Activity, RecentChats, subsessions & Bookmarks hot paths (Wave 36C)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90768/hv-2f249bcd6ac6-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90775,
+      "title": "perf(webviews): Wave 75 — cached sceneMotion Segmenter & sceneDate timeZone, zero-alloc adoption equality, lastPick tail trim, attachments codepoints, and single-pass cubicBezier",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90775/hv-a575ff883b92-flow-before.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90763,
+      "title": "perf(webviews): PR #2bf — cancel stale focus rAFs & eliminate hot-path object/array churn",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90773,
+      "title": "ci(measure): resolve published acpmux first and cache scoped npm CLIs in acpmux-overhead.sh",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90737,
+      "title": "perf(macos): cache hot PaletteKeycaps glyph ink, TabHoverCard widths, emoji CTFont/keys & FilesUI ByteCountFormatter (wave 35)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90702,
+      "title": "perf(rust): Wave 64 — consolidate 55 acpmux env-mutating test binaries into 2 (~-11.2 GiB, ~25x CPU)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90770,
+      "title": "perf(dev): add APFS CoW tree cache (0.31s) & workspace --sync to cmux_worktree, PRISM_ARTIFACT_BIN Rule #0, and bench telemetry",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90736,
+      "title": "perf(webviews): eliminate Phase-1 reflows and hidden-tab thrash across composer, backdrop, scrollers, skeleton, and session-info (Wave 13)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90736/hv-30ebd2be7710-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90756,
+      "title": "perf(cmux-tui-stores): zero-alloc SVG sanitizer fast paths, precompiled GlobPattern, split FastRegex, and bitmask rule verdicts (Wave 77)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90765,
+      "title": "perf(webviews): Wave 74 — zero-alloc promptText keystrokes, zero-JSON McpCallRows keys, single-pass chatUnavailable/planScopeDrift/cloudV2Inference/statusVerbs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90755,
+      "title": "perf(webviews): Wave 73 — O(N log K) snapshotCache heap, single-pass perf summaries, O(1) MarkdownField EchoRing, and zero-alloc participants/chatFind/acpmuxSends",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90762,
+      "title": "ci(steps): mark 3 pure-tree cargo test steps reads_diff = false",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90752,
+      "title": "perf(macos): cache UnreadBadge & SidebarAgentPill CoreText widths and reuse immutable CGColorSpace instances (wave 36)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90757,
+      "title": "fix(cmux-tui-git): use carry-free SWAR mask in count_newlines",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90701,
+      "title": "perf(webviews): PR #2bc — defer parked findPaint repaints & cut min-scan, sort, and lookup churn",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90701/hv-cdf43397bddc-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90663,
+      "title": "perf(webviews): defer parked caret/resize rAFs and trim regex/spread churn (PR #2av)",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90663/hv-e61b3a79d5f8-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90749,
+      "title": "ci(measure): supersede/cancel split-table detached steps and skip draft scale-fixture runs",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90681,
+      "title": "perf(webviews): defer parked PopupResize observer and trim dispatch/catalog/status churn (PR #2az)",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90681/hv-a2bef7a3644c-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90706,
+      "title": "perf(webviews): eliminate post-paint shifts and hidden-tab thrash across chat and pages (Wave 11)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90706/hv-ed9e4390deb9-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90746,
+      "title": "perf(cmux-tui-git): ASCII fast-path fuzzy scorer, precompiled worktree include segments, SWAR newline count, and zero-alloc fingerprinting (Wave 76)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90747,
+      "title": "perf(dev): batch-preflight verify-local AC via /v1/ac/has and hydrate cmux_worktree seeds from local Prism CAS",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90573,
+      "title": "perf(macos): optimize CmuxNextLayout and CmuxNextHomeEngine runtime hot paths (Wave 34A)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90573/hv-bc556aa49be5-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90707,
+      "title": "perf(webviews): cut streaming delta allocations, batch guest prompt snapshots, and trim storage churn (PR #2be)",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90707/hv-bf15ca5d3cd8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90705,
+      "title": "perf(webviews): hibernate parked scheduled clocks, precompute OKLab/Fleet/top-K sorts (PR #2bd)",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90705/hv-9bcf0821a54e-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90697,
+      "title": "perf(swift): decouple 7 module edges in Wave 26 (layer_hard -1, layer_soft -2)",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90697/hv-a9ff6604a52f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90684,
+      "title": "perf(webviews): cut O(N^2) merges, eager diff find folding, and color/palette allocations (PR #2ba)",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90684/hv-174dafe3049f-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90669,
+      "title": "build(rust): consolidate 9 Rust crate integration test suites from 51 to 28 binaries (wave 62)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90669/hv-d390681660bf-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90677,
+      "title": "CI copy: sync scripts/ci/cmux-next-ios-sim.sh to ci-infra/stable (afbeeb81)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90683,
+      "title": "perf(webviews): two-phase resize and hidden-tab 0-size guards for lists, trees, and pages (Wave 10)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90683/hv-c9e04d96c248-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90742,
+      "title": "perf(webviews): Wave 72 — zero-JSON sessionAuth hooks, O(1) highlightWatchdog replay, zero-alloc presence diff, and storage write dedup",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90742/hv-c101b832a7ec-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90693,
+      "title": "perf(cmux-mobile-host): slim push _acpmux/watch and _acpmux/sessions scans with fields, closed filter, and follow cursor",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90733,
+      "title": "perf(cmux-cloud-client): streaming ApiError::from_answer, SWAR zero-copy TranscriptTail::take, borrowed mutation envelope check, zero-alloc Backend::parse (Wave 74)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90735,
+      "title": "perf(cmux-browser-sync): stack LUT RecoveryKey display/parse, in-place AEAD open/seal, O(N+M) sorted outgoing/merge, zero-clone sync_once & direct HttpTransport serde (Wave 75)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90646,
+      "title": "perf(macos): offload MainActor JSON/CGWindowList/probe paths & zero-alloc layout z-order (wave 34)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90646/hv-90f68e85b85b-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    }
+  ]
+}
