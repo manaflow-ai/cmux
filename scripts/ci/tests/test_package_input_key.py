@@ -218,6 +218,30 @@ class UnrelatedPrefixesSafetyTests(unittest.TestCase):
         self.assertIn("scripts/ci/swift_test_product.py", selector.GLOBAL_INPUTS)
         self.assertEqual(len(selector.GLOBAL_INPUTS), len(set(selector.GLOBAL_INPUTS)))
 
+    def test_fast_skip_and_dir_cache_match_reference_on_mixed_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            self._make_repo(root)
+            names = ["CmuxDeviceHub", "CmuxNext", "Loner", "Dependent"]
+            entries = {
+                "docs/a.md": "1",
+                "docs/deep/b.md": "2",
+                "cmux-tui/crates/foo/src/lib.rs": "3",
+                "tests/test_x.py": "4",
+                "cloud-ts/apps/api/index.ts": "5",
+                "images/cmux-vm/auto-roll.json": "6",
+                "webviews/src/ui/deviceGlyphKinds.json": "7",
+                "webviews/src/pages/home/main.tsx": "8",
+                "webviews/src/pages/home/other.ts": "9",
+                "Packages/macOS/CmuxNext/Sources/A.swift": "10",
+                "Packages/macOS/CmuxNext/Sources/B.swift": "11",
+                "Packages/Shared/CmuxDeviceHub/Sources/H.swift": "12",
+                "scripts/ci/swift_test_product.py": "13",
+                "unclassified/custom.dat": "14",
+            }
+            actual = self._keys_for(root, entries, names)
+            self.assertEqual(actual, reference(root, names, entries, ["swift=6.4"]))
+
 
 if __name__ == "__main__":
     unittest.main()
