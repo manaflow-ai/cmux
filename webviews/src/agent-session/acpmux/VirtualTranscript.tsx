@@ -511,25 +511,58 @@ function holdUnderStack(
 ): void {
   const hold = [{ translate: `0 ${-stack.from}px` }, { translate: "0 0" }];
   const hostTop = host.getBoundingClientRect().top;
-  const rows = [...host.children] as HTMLElement[];
+  const children = host.children;
+  const count = children.length;
+  // Single read pass before any animation writes (avoids repeated getBoundingClientRect calls per row).
+  const tops = new Float64Array(count);
+  const bottoms = new Float64Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const rect = (children[i] as HTMLElement).getBoundingClientRect();
+    tops[i] = rect.top;
+    bottoms[i] = rect.bottom;
+  }
   if (stack.line === undefined) {
-    const still = rows.filter((each) => {
+    const halfFrom = Math.abs(stack.from) / 2;
+    const still: HTMLElement[] = [];
+    let minStillTop = Infinity;
+    let maxBottom = 0;
+    for (let i = 0; i < count; i += 1) {
+      const each = children[i] as HTMLElement;
+      const top = tops[i]!;
+      const bottom = bottoms[i]! - hostTop;
+      if (bottom > maxBottom) maxBottom = bottom;
       const was = stack.drawn.get(each);
       // Opening moves rows above up (`from` > 0), closing moves them down (`from` < 0): rows that kept
       // their place either way are under the line.
-      return was !== undefined && Math.abs(was - each.getBoundingClientRect().top) < Math.abs(stack.from) / 2;
-    });
-    stack.line = still.length
-      ? Math.min(...still.map((each) => each.getBoundingClientRect().top - hostTop))
-      : Math.max(0, ...rows.map((each) => each.getBoundingClientRect().bottom - hostTop));
-    stack.held = still.map((each) => each.animate(hold, { ...timing, composite: "add" }));
+      if (was !== undefined && Math.abs(was - top) < halfFrom) {
+        still.push(each);
+        const relTop = top - hostTop;
+        if (relTop < minStillTop) minStillTop = relTop;
+      }
+    }
+    stack.line = still.length ? minStillTop : maxBottom;
+    const heldAnimations: Animation[] = [];
+    const addTiming: KeyframeAnimationOptions = { ...timing, composite: "add" };
+    for (let i = 0; i < still.length; i += 1) heldAnimations.push(still[i]!.animate(hold, addTiming));
+    stack.held = heldAnimations;
     stack.cuts = new Map();
-  } else for (const held of stack.held ?? []) setEffectKeyframes(held.effect as KeyframeEffect, hold);
-  const heldRows = new Set(stack.held?.map((held) => (held.effect as KeyframeEffect).target));
-  for (const each of rows) {
-    if (heldRows.has(each)) continue;
+  } else if (stack.held) {
+    for (let i = 0; i < stack.held.length; i += 1) {
+      setEffectKeyframes(stack.held[i]!.effect as KeyframeEffect, hold);
+    }
+  }
+  let heldRows: Set<Element | null> | undefined;
+  if (stack.held && stack.held.length > 0) {
+    heldRows = new Set();
+    for (let i = 0; i < stack.held.length; i += 1) {
+      heldRows.add((stack.held[i]!.effect as KeyframeEffect).target);
+    }
+  }
+  for (let i = 0; i < count; i += 1) {
+    const each = children[i] as HTMLElement;
+    if (heldRows?.has(each)) continue;
     // A row rising with the thread moves with it, so its box reads its settled place.
-    const frames = pushUpCut(each.getBoundingClientRect().bottom - hostTop - stack.line, stack.from);
+    const frames = pushUpCut(bottoms[i]! - hostTop - stack.line, stack.from);
     const cut = stack.cuts?.get(each);
     if (cut) setEffectKeyframes(cut.effect as KeyframeEffect, frames);
     else if (frames.length) {
@@ -762,7 +795,10 @@ class TranscriptPropStabilizer {
     // transcript's layout effects use this render's function.
     this.latest = props;
     const stable: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(props)) {
+    const record = props as unknown as Record<string, unknown>;
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue;
+      const value = record[key];
       if (typeof value === "function") {
         let call = this.calls.get(key);
         if (!call) {
@@ -1895,13 +1931,22 @@ function TranscriptView({
   /// Notes the stack's queued prompts; called first by each size observer (the stack's, and the view's for a stack under the transcript) and on each queue change (below). A prompt the queue's fold hides (ComposerQueue `data-folded-ids`) is still queued: closing the fold is not a card leaving, and no room is kept for it (Leo 2026-10-21: the queue closed left a hole over the stack, then the rows dropped).
   const noteQueue = useCallback(() => {
     const dock = dockRef.current;
-    const now = new Set([
-      ...[...(dock?.querySelectorAll<HTMLElement>(".acpmux-queued") ?? [])].map((card) => card.dataset.promptId ?? ""),
-      ...[...(dock?.querySelectorAll<HTMLElement>("[data-folded-ids]") ?? [])].flatMap((list) =>
-        (list.dataset.foldedIds ?? "").split(" "),
-      ),
-      ...(queueIds ?? []),
-    ]);
+    const now = new Set<string>();
+    if (dock) {
+      const queuedCards = dock.querySelectorAll<HTMLElement>(".acpmux-queued");
+      for (let i = 0; i < queuedCards.length; i += 1) {
+        now.add(queuedCards[i]!.dataset.promptId ?? "");
+      }
+      const foldedLists = dock.querySelectorAll<HTMLElement>("[data-folded-ids]");
+      for (let i = 0; i < foldedLists.length; i += 1) {
+        const raw = foldedLists[i]!.dataset.foldedIds ?? "";
+        const ids = raw.split(" ");
+        for (let j = 0; j < ids.length; j += 1) now.add(ids[j]!);
+      }
+    }
+    if (queueIds) {
+      for (let i = 0; i < queueIds.length; i += 1) now.add(queueIds[i]!);
+    }
     // Another chat's queue, or another stack, starts over: the last one's prompts never left this one (#24182: after switching chats, the last chat's prompts read as cards that left, and a later withdrawn prompt kept room as a sent one).
     if (notedIn.current.sessionId !== queueSession.current || notedIn.current.dock !== dock) {
       notedIn.current = { sessionId: queueSession.current, dock };
@@ -1911,10 +1956,15 @@ function TranscriptView({
       return;
     }
     // A card whose prompt's row already landed above (possible a pass before the card leaves) brings nothing more: no room is held for it.
-    const left = [...queuedIds.current].filter((id) => !now.has(id) && !promptLanded(landedRows.current, id));
+    let anyLeft = false;
+    for (const id of queuedIds.current) {
+      if (!now.has(id) && !promptLanded(landedRows.current, id)) {
+        heldFor.current.add(id);
+        anyLeft = true;
+      }
+    }
     queuedIds.current = now;
-    if (!left.length) return;
-    for (const id of left) heldFor.current.add(id);
+    if (!anyLeft) return;
     if (queueLeft.current) return;
     queueLeft.current = true;
     // Only the size change of this frame is the card leaving.
@@ -2617,7 +2667,9 @@ function TranscriptView({
   // Keyed by frame (model.ts `rowFrameKey`): a row in an already-drawn frame is not new.
   if (knownRows.current === null || sessionChanged) {
     const mounting = knownRows.current === null;
-    knownRows.current = new Set(rows.map(rowFrameKey));
+    const nextKnown = new Set<string>();
+    for (let i = 0; i < rows.length; i += 1) nextKnown.add(rowFrameKey(rows[i]!));
+    knownRows.current = nextKnown;
     // An empty chat draws no transcript: it mounts with the first prompt just sent (and its thinking
     // line), entering on the send's clock like later prompts (conversation.css SEND-ENTRANCE). A
     // transcript remounted over an older chat does not. A prompt drawn while its chat still starts
@@ -2690,7 +2742,11 @@ function TranscriptView({
     // by every row a chat ever had (20,000 keys, 0.6 MB a page at 10,000 turns; Leo 2026-11-14:
     // "memory and cpu staying flat on infinite chats"). A shed row returning is older history (above
     // `oldFirst`, drawn in place) or one this page drew (`redrawn`). Rebuilt only past twice the rows held: amortized O(1).
-    if (knownRows.current.size > 2 * rows.length + KNOWN_ROWS_SLACK) knownRows.current = new Set(rows.map(rowFrameKey));
+    if (knownRows.current.size > 2 * rows.length + KNOWN_ROWS_SLACK) {
+      const trimmed = new Set<string>();
+      for (let i = 0; i < rows.length; i += 1) trimmed.add(rowFrameKey(rows[i]!));
+      knownRows.current = trimmed;
+    }
     // A row arriving while the chat is hidden, or before its first frame back, came while the user was away:
     // it draws in place. WebKit suspends a hidden page's animations, so its entrance would play on return
     // (shared/pageReveal.ts). Rows a reader-opened "Worked for" reveals fade in with its fold (turnFold.ts).
