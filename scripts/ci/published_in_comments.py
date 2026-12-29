@@ -102,7 +102,7 @@ def read_feed(url: str) -> str:
     if opener is not _STDLIB_URLOPEN:
         with opener(request, timeout=30) as response:
             return response.read().decode("utf-8")
-    _, raw, _ = _HTTP_POOL.request(request, 30, raise_errors=True)
+    _, raw, _ = _HTTP_POOL.request(request, 30, follow_redirects=True, raise_errors=True)
     return raw.decode("utf-8")
 
 

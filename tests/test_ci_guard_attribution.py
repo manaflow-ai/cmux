@@ -21,6 +21,7 @@ import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -530,6 +531,80 @@ class Reporting(unittest.TestCase):
     def test_the_issue_carries_its_state_for_the_next_run(self) -> None:
         body = ga.render_issue(self.red_report(), {"S": {"culprit": {"pr": 14724}}}, {})
         self.assertEqual(ga.issue_data({"body": body})["steps"]["S"]["culprit"]["pr"], 14724)
+
+    def test_tree_workflows_batches_git_cat_file_and_analyze_overlaps_reads(self) -> None:
+        import http.server
+        import threading
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "maintenance.auto", "false"], check=True)
+            wf = repo / ".github/workflows"
+            wf.mkdir(parents=True)
+            (wf / "a.yml").write_text("name: A\n", encoding="utf-8")
+            (wf / "b.yaml").write_text("name: B\n", encoding="utf-8")
+            (wf / "README.md").write_text("ignore\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@e",
+                            "commit", "-q", "-m", "init"], check=True)
+            rev = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                                 check=True, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(ga.Tree(repo, rev).workflows(), {"a.yml": "name: A\n", "b.yaml": "name: B\n"})
+
+            # GitHub.request follows 302 redirects (e.g. job logs) without forwarding Authorization.
+            blob_auths: list[str | None] = []
+
+            class BlobHandler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+                def log_message(self, *a): pass
+                def do_GET(self):
+                    blob_auths.append(self.headers.get("Authorization"))
+                    body = b"job log text\n"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            blob_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), BlobHandler)
+            threading.Thread(target=blob_srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+            self.addCleanup(blob_srv.shutdown)
+            self.addCleanup(blob_srv.server_close)
+            blob_url = f"http://127.0.0.1:{blob_srv.server_address[1]}/log"
+
+            class ApiHandler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+                def log_message(self, *a): pass
+                def do_GET(self):
+                    self.send_response(302)
+                    self.send_header("Location", blob_url)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+
+            api_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ApiHandler)
+            threading.Thread(target=api_srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+            self.addCleanup(api_srv.shutdown)
+            self.addCleanup(api_srv.server_close)
+            api_base = f"http://127.0.0.1:{api_srv.server_address[1]}"
+
+            gh_client = ga.GitHub("o/r", "secret-tok", api=api_base)
+            self.assertEqual(gh_client.request("GET", "repos/o/r/actions/jobs/1/logs", text=True), "job log text\n")
+            self.assertEqual(blob_auths, [None])
+
+            # analyze_fast_main overlaps open_issues() and main_runs().
+            bar = threading.Barrier(2, timeout=5.0)
+            class ParallelGH(FakeGitHub):
+                def open_issues(self):
+                    bar.wait()
+                    return []
+                def main_runs(self, workflow, extra=""):
+                    bar.wait()
+                    return []
+
+            out = ga.analyze_fast_main(ParallelGH(), {"id": 1, "head_sha": rev, "conclusion": "failure"},
+                                       repo, "", rev)
+            self.assertEqual(out["state"], "red")
 
     def test_a_pr_report_is_the_guards_line_of_the_status_comment(self) -> None:
         report = {"branch": "pr", "state": "red", "pr": 7, "sha": "abc", "run_url": "u", "steps": []}

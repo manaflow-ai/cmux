@@ -98,7 +98,7 @@ _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=6)
 def _request_bytes(request: urllib.request.Request, timeout: float) -> bytes:
     fn = deadline_http.request
     if getattr(fn, "__module__", "") == deadline_http.__name__ and getattr(fn, "__name__", "") == "request":
-        return _HTTP_POOL.request(request, timeout, raise_errors=True)[1]
+        return _HTTP_POOL.request(request, timeout, follow_redirects=True, raise_errors=True)[1]
     return fn(request, timeout, raise_errors=True)[1]
 
 

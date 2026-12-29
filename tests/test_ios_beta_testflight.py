@@ -549,6 +549,41 @@ class Plan(unittest.TestCase):
         self.assertLessEqual(len(number), 18)
         self.assertRegex(number, b.LANE_BUILD)
 
+    def test_parallel_people_invites_and_newest_beta_ref(self):
+        import threading
+
+        role_barrier = threading.Barrier(2, timeout=5.0)
+        def role_of(login: str) -> str:
+            role_barrier.wait()
+            return "admin" if login == "alice" else "triage"
+
+        problems = b.check_people(["alice", "bob"], role_of)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("bob", problems[0])
+
+        inv_barrier = threading.Barrier(3, timeout=5.0)
+        asc = FakeAsc(testers=[("t1", "NOT_INVITED"), ("t2", "NOT_INVITED"), ("t3", "NOT_INVITED"), ("t4", "INSTALLED")])
+        real_call = asc.call
+        def gated_call(method, path, body=None, seconds=90):
+            if path == "/v1/betaTesterInvitations":
+                inv_barrier.wait()
+            return real_call(method, path, body, seconds)
+        asc.call = gated_call
+        self.assertEqual(b.invite_team(asc, b.APP_ID, asc.groups[0]), (3, 0, 1))
+
+        wave_barrier = threading.Barrier(4, timeout=5.0)
+        want_sha = "a" * 40
+        def fake_api(path: str):
+            if "/workflows/" in path:
+                return {"workflow_runs": [{"id": 10}, {"id": 9}, {"id": 8}, {"id": 7}]}
+            wave_barrier.wait()
+            if "/runs/9/" in path:
+                return {"jobs": [{"name": f"Archive Beta configuration (unsigned, no secrets) | source 20261206041500.1 {want_sha}"}]}
+            return {"jobs": []}
+
+        got = b.newest_beta_ref({"data": [{"attributes": {"version": "20261206041500.1"}}]}, api=fake_api)
+        self.assertEqual(got, want_sha)
+
 
 class FakeAsc:
     """cmux β in App Store Connect, answered by path; records every call."""

@@ -44,6 +44,7 @@ as a comment on the culprit PR. The rule it serves: a PR that broke the base, it
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -92,8 +93,9 @@ def feed_items(text: str) -> list[dict]:
 
 
 def read_feeds(feeds) -> list[dict]:
-    items: list[dict] = []
-    for url in feeds:
+    feed_list = list(feeds)
+
+    def _read_one(url: str) -> tuple[list[dict], str | None]:
         try:
             if url.startswith(("http://", "https://")):
                 req = urllib.request.Request(url, headers={"User-Agent": "app-build-bisect"})
@@ -102,9 +104,20 @@ def read_feeds(feeds) -> list[dict]:
             else:
                 text = Path(url).read_text()
         except (OSError, ValueError) as err:
-            print(f"app_build_bisect: feed {url} unreadable: {err}", file=sys.stderr)
-            continue
-        items += feed_items(text)
+            return [], f"app_build_bisect: feed {url} unreadable: {err}"
+        return feed_items(text), None
+
+    if len(feed_list) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(feed_list))) as pool:
+            results = [fut.result() for fut in [pool.submit(_read_one, url) for url in feed_list]]
+    else:
+        results = [_read_one(url) for url in feed_list]
+    items: list[dict] = []
+    for parsed, err in results:
+        if err is not None:
+            print(err, file=sys.stderr)
+        else:
+            items += parsed
     return items
 
 
@@ -292,15 +305,29 @@ def text(v: dict) -> str:
 
 
 def tell(v: dict, tell_cmd: str | None, comment: bool) -> list[str]:
-    done, body = [], text(v)
-    if tell_cmd:
+    body = text(v)
+    want_comment = bool(comment and v["kind"] == "culprit" and v["culprit"]["pr"])
+
+    def _run_tell() -> str:
         sent = subprocess.run(["bash", "-c", tell_cmd], input=body, text=True, capture_output=True)
-        done.append(f"told `{tell_cmd}` (rc {sent.returncode}){': ' + sent.stderr.strip()[-300:] if sent.returncode else ''}")
-    if comment and v["kind"] == "culprit" and v["culprit"]["pr"]:
+        return f"told `{tell_cmd}` (rc {sent.returncode}){': ' + sent.stderr.strip()[-300:] if sent.returncode else ''}"
+
+    def _run_comment() -> str:
         pr = str(v["culprit"]["pr"])
         rc = subprocess.run(["gh", "pr", "comment", pr, "-R", REPO, "--body-file", "-"], input=body, text=True,
                             capture_output=True).returncode
-        done.append(f"commented on #{pr} (rc {rc})")
+        return f"commented on #{pr} (rc {rc})"
+
+    if tell_cmd and want_comment:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            t_fut = pool.submit(_run_tell)
+            c_fut = pool.submit(_run_comment)
+            return [t_fut.result(), c_fut.result()]
+    done: list[str] = []
+    if tell_cmd:
+        done.append(_run_tell())
+    if want_comment:
+        done.append(_run_comment())
     return done
 
 

@@ -448,6 +448,51 @@ class MigratedHttpPoolTests(unittest.TestCase):
         with mock.patch.object(pub_mod.urllib.request, "urlopen", return_value=fake_resp):
             self.assertEqual(pub_mod.read_feed("https://example.invalid/feed.xml"), "<mocked/>")
 
+    def test_pooled_cdn_and_download_callers_follow_redirects(self) -> None:
+        heal_mod = _load_script("cmux_tui_channel_heal_redir", "cmux_tui_channel_heal.py")
+        pub_mod = _load_script("published_in_comments_redir", "published_in_comments.py")
+        art_mod = _load_script("nightly_next_artifact_check_redir", "nightly_next_artifact_check.py")
+        reds_mod = _load_script("test_reds_redir", "test_reds.py")
+        fleet_mod = _load_script("fleet_client_fetch_redir", "fleet_client_fetch.py")
+
+        class RedirHandler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                if self.path.startswith("/redir/"):
+                    target = self.path[len("/redir"):]
+                    self.send_response(302)
+                    self.send_header("Location", target)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if self.path.startswith("/channel"):
+                    body = json.dumps({"commit": "b" * 40}).encode("utf-8")
+                elif self.path.startswith("/tap"):
+                    body = json.dumps({"schema": "tap-tests/v1", "entries": {}}).encode("utf-8")
+                elif self.path.startswith("/feed"):
+                    body = b"<rss>ok</rss>"
+                else:
+                    body = b"payload-ok"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server, base, _ = _start_keepalive_server(RedirHandler)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        self.assertEqual(heal_mod.channel_commit(f"{base}/redir/channel.json"), "b" * 40)
+        self.assertEqual(pub_mod.read_feed(f"{base}/redir/feed"), "<rss>ok</rss>")
+        self.assertEqual(art_mod.fetch_url(f"{base}/redir/notes.json"), b"payload-ok")
+        self.assertEqual(fleet_mod._get(f"{base}/redir/client.py", 10.0), b"payload-ok")
+        with mock.patch.object(reds_mod, "TAP_STATE_URL", f"{base}/redir/tap"):
+            self.assertEqual(reds_mod.load_flake_state(fetch=True), {"schema": "tap-tests/v1", "entries": {}})
+
     def test_ios_internal_builder_parallel_runs_prefixes_and_release_changes(self) -> None:
         ib = _load_script("ios_internal_builder", "ios_internal_builder.py")
         sha1, sha2, sha3 = "1" * 40, "2" * 40, "3" * 40

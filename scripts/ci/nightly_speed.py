@@ -479,7 +479,7 @@ def signed_head(build: str, fetch: Optional[Callable[[str], bytes]] = None,
             opener = urllib.request.urlopen
             with opener(req, timeout=NOTES_TIMEOUT_S) as resp:
                 return resp.read(1 << 20)
-        _, raw, _ = pool.request(req, NOTES_TIMEOUT_S, max_bytes=1 << 20, raise_errors=True)
+        _, raw, _ = pool.request(req, NOTES_TIMEOUT_S, follow_redirects=True, max_bytes=1 << 20, raise_errors=True)
         return raw
 
     if not re.fullmatch(r"[0-9]{1,24}", build or ""):

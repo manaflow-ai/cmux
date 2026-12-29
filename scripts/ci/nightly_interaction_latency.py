@@ -269,7 +269,7 @@ def _download(url: str, token: str) -> bytes:
         location = headers.get("location") or headers.get("Location")
         if not location:
             raise urllib.error.HTTPError(url, status, "redirect without Location", headers, io.BytesIO(body))
-        _, data, _ = _DOWNLOAD_POOL.request(location, 120, raise_errors=True)
+        _, data, _ = _DOWNLOAD_POOL.request(location, 120, follow_redirects=True, raise_errors=True)
         return data
     if status >= 400:
         raise urllib.error.HTTPError(url, status, f"HTTP {status}", headers, io.BytesIO(body))

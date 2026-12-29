@@ -157,7 +157,7 @@ def fetch_url(url: str) -> bytes | None:
         except ImportError:
             with opener(request, timeout=60) as response:
                 return response.read()
-        _, raw, _ = pool.request(request, 60, raise_errors=True)
+        _, raw, _ = pool.request(request, 60, follow_redirects=True, raise_errors=True)
         return raw
     except urllib.error.HTTPError as error:
         if error.code == 404:
