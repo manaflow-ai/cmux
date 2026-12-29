@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52455852628",
+  "recorded_at": "2026-12-29T05:35:41Z",
+  "reason": "cmux-tui 3b21911fb278 changes the image's cmux-tui (pinned e345843e6e35)",
+  "dry_run": false,
+  "cmux_tui": "3b21911fb278ffe9b7006e62385f000f52c38f4c",
+  "fixes": [
+    {
+      "sha": "54abd5548fb0f61fa84302411374b1ae305a856c",
+      "mergedAt": "2026-12-29T04:51:14Z",
+      "subject": "perf(rust): optimize hot paths in cmux-server-core, cmux-usage-share, and cmux-tui-hooks (Wave 38C) (#90831)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T05:35:41Z",
+    "snapshot_id": "sh-3c0b5672bc9f46adb8d5c87fdad28909",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52455852628): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "294a717c12388e5adf8b1b4523734f91f05493bf",
+    "image": "cloud-native-auto-3b21911f-52455852628-1",
+    "revision": "ci-52455852628-1",
+    "at": "2026-12-29T05:35:41Z"
+  },
+  "rolled_back": false
+}
