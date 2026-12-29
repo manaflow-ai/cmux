@@ -55,7 +55,7 @@ fn ends_with_domain_suffix(host: &str, suffix: &str) -> bool {
     if !tail.eq_ignore_ascii_case(s) {
         return false;
     }
-    split == 0 || h.get(split - 1) == Some(&b'.')
+    split.checked_sub(1).is_none_or(|prev| h.get(prev) == Some(&b'.'))
 }
 
 #[inline]
@@ -75,9 +75,9 @@ fn publisher_slice(trimmed: &str) -> &str {
     let mut start = 0usize;
     for (idx, b) in trimmed.bytes().enumerate().rev() {
         if b == b'.' {
-            dots += 1;
+            dots = dots.saturating_add(1);
             if dots == take {
-                start = idx + 1;
+                start = idx.saturating_add(1);
                 break;
             }
         }

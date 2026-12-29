@@ -626,38 +626,56 @@ pub fn public_jwk(x963: &[u8]) -> Result<Value, Error> {
 #[must_use]
 pub fn environment_in_prefix(prefix: &str, install: &str, team: Option<&str>) -> Option<String> {
     let head = if team.is_none() { "cmux-auth-v1\n" } else { "cmux-auth-team-v1\n" };
-    let tail = format!("\n{install}\n{}", team.map(|team| format!("{team}\n")).unwrap_or_default());
-    if prefix.len() <= head.len() + tail.len() {
-        return None;
+    let mut rest = prefix.strip_prefix(head)?;
+    if let Some(team) = team {
+        rest = rest.strip_suffix('\n')?.strip_suffix(team)?;
     }
-    let name = prefix.strip_prefix(head)?.strip_suffix(tail.as_str())?;
-    let mut chars = name.chars();
-    let first = chars.next()?;
-    let valid = name.chars().count() <= 32
-        && first.is_ascii_lowercase()
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let name = rest.strip_suffix('\n')?.strip_suffix(install)?.strip_suffix('\n')?;
+    let bytes = name.as_bytes();
+    let valid = !bytes.is_empty()
+        && bytes.len() <= 32
+        && bytes.first().is_some_and(u8::is_ascii_lowercase)
+        && bytes.iter().all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     valid.then(|| name.to_owned())
 }
 
 /// 16 to 128 of ASCII letters, digits, `-` and `_`.
 #[must_use]
 pub fn is_nonce(value: &str) -> bool {
-    (16..=128).contains(&value.chars().count())
-        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    (16..=128).contains(&value.len())
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+#[inline]
+fn utf16_len(s: &str) -> usize {
+    let mut units = 0usize;
+    for b in s.bytes() {
+        // UTF-8 continuation bytes (10xxxxxx) contribute 0 units;
+        // 1..=3-byte lead bytes contribute 1 UTF-16 unit;
+        // 4-byte lead bytes (>= 0xF0, surrogate pairs) contribute 2 UTF-16 units.
+        if (b & 0xC0) != 0x80 {
+            units = units.saturating_add(if b >= 0xF0 { 2 } else { 1 });
+        }
+    }
+    units
 }
 
 /// 1 to 80 UTF-16 units (the owner's display-name limit), cut on a character boundary;
 /// `fallback` when nothing is left.
 #[must_use]
 pub fn display_name(name: &str, fallback: &str) -> String {
-    let mut result = String::new();
-    let mut units = 0;
+    if name.is_ascii() && name.len() <= 80 {
+        return if name.is_empty() { fallback.to_owned() } else { name.to_owned() };
+    }
+    let mut result = String::with_capacity(name.len().min(80));
+    let mut units = 0usize;
     for character in name.graphemes(true) {
-        let width = character.encode_utf16().count();
-        if units + width > 80 {
+        let width = utf16_len(character);
+        let next = units.saturating_add(width);
+        if next > 80 {
             break;
         }
-        units += width;
+        units = next;
         result.push_str(character);
     }
     if result.is_empty() { fallback.to_owned() } else { result }
@@ -665,15 +683,32 @@ pub fn display_name(name: &str, fallback: &str) -> String {
 
 /// A JWT's payload claims (read only; the owner verifies the token).
 fn claims(token: &str) -> Option<Map<String, Value>> {
-    let parts: Vec<&str> = token.split('.').collect();
-    let [_, payload, _] = parts.as_slice() else {
+    let mut parts = token.split('.');
+    let (Some(_), Some(payload), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return None;
     };
-    let mut base: String = payload.replace('-', "+").replace('_', "/");
-    while !base.len().is_multiple_of(4) {
-        base.push('=');
+    if !payload.is_ascii() {
+        return None;
     }
-    match serde_json::from_slice(&STANDARD.decode(base).ok()?).ok()? {
+    let decoded = if !payload.bytes().any(|b| matches!(b, b'+' | b'/' | b'=')) {
+        URL_SAFE_NO_PAD.decode(payload.as_bytes()).ok()?
+    } else {
+        let mut base = String::with_capacity(payload.len().saturating_add(3));
+        for b in payload.bytes() {
+            base.push(match b {
+                b'-' => '+',
+                b'_' => '/',
+                other => char::from(other),
+            });
+        }
+        while !base.len().is_multiple_of(4) {
+            base.push('=');
+        }
+        STANDARD.decode(base).ok()?
+    };
+    match serde_json::from_slice(&decoded).ok()? {
         Value::Object(claims) => Some(claims),
         _ => None,
     }
@@ -687,21 +722,21 @@ fn team_token_matches(
     team: &str,
     record: &Record,
 ) -> bool {
-    let text = |map: Option<&Map<String, Value>>, name: &str| {
-        map.and_then(|m| m.get(name)).and_then(Value::as_str).map(str::to_owned)
-    };
+    fn text<'a>(map: Option<&'a Map<String, Value>>, name: &str) -> Option<&'a str> {
+        map.and_then(|m| m.get(name)).and_then(Value::as_str)
+    }
     let Some(grant) = text(Some(answer), "grant").filter(|grant| !grant.is_empty()) else {
         return false;
     };
     let absent = |name: &str| claims.is_some_and(|c| !c.contains_key(name));
-    text(Some(answer), "team").as_deref() == Some(team)
-        && text(Some(answer), "user").as_deref() == Some(record.user.as_str())
-        && text(Some(answer), "install").as_deref() == Some(record.install.as_str())
-        && text(claims, "team").as_deref() == Some(team)
-        && text(claims, "sub").as_deref() == Some(record.user.as_str())
-        && text(claims, "inst").as_deref() == Some(record.install.as_str())
-        && text(claims, "grant").as_deref() == Some(grant.as_str())
-        && text(claims, "aud").as_deref() == Some("api")
+    text(Some(answer), "team") == Some(team)
+        && text(Some(answer), "user") == Some(record.user.as_str())
+        && text(Some(answer), "install") == Some(record.install.as_str())
+        && text(claims, "team") == Some(team)
+        && text(claims, "sub") == Some(record.user.as_str())
+        && text(claims, "inst") == Some(record.install.as_str())
+        && text(claims, "grant") == Some(grant)
+        && text(claims, "aud") == Some("api")
         && absent("agt")
         && absent("vm")
         && absent("tvm")
@@ -709,26 +744,80 @@ fn team_token_matches(
 
 /// JSON with every object's keys sorted, as the Swift client sent it.
 fn sorted_json(value: &Value) -> String {
-    fn sort(value: &Value) -> Value {
+    fn write_sorted(value: &Value, out: &mut Vec<u8>) {
         match value {
             Value::Object(map) => {
-                let sorted: BTreeMap<&String, Value> =
-                    map.iter().map(|(key, value)| (key, sort(value))).collect();
-                Value::Object(sorted.into_iter().map(|(k, v)| (k.clone(), v)).collect())
+                out.push(b'{');
+                let mut already_sorted = true;
+                if map.len() > 1 {
+                    let mut prev: Option<&str> = None;
+                    for k in map.keys() {
+                        if let Some(p) = prev
+                            && p > k.as_str()
+                        {
+                            already_sorted = false;
+                            break;
+                        }
+                        prev = Some(k.as_str());
+                    }
+                }
+                if already_sorted {
+                    for (idx, (k, v)) in map.iter().enumerate() {
+                        if idx > 0 {
+                            out.push(b',');
+                        }
+                        let _ = serde_json::to_writer(&mut *out, k);
+                        out.push(b':');
+                        write_sorted(v, out);
+                    }
+                } else {
+                    let mut entries: Vec<(&str, &Value)> =
+                        map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+                    entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+                    for (idx, (k, v)) in entries.into_iter().enumerate() {
+                        if idx > 0 {
+                            out.push(b',');
+                        }
+                        let _ = serde_json::to_writer(&mut *out, k);
+                        out.push(b':');
+                        write_sorted(v, out);
+                    }
+                }
+                out.push(b'}');
             }
-            Value::Array(items) => Value::Array(items.iter().map(sort).collect()),
-            other => other.clone(),
+            Value::Array(items) => {
+                out.push(b'[');
+                for (idx, item) in items.iter().enumerate() {
+                    if idx > 0 {
+                        out.push(b',');
+                    }
+                    write_sorted(item, out);
+                }
+                out.push(b']');
+            }
+            other => {
+                let _ = serde_json::to_writer(&mut *out, other);
+            }
         }
     }
-    sort(value).to_string()
+    let mut out = Vec::with_capacity(128);
+    write_sorted(value, &mut out);
+    String::from_utf8(out).unwrap_or_default()
 }
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
 fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        if let (Some(&hi), Some(&lo)) =
+            (HEX_LOWER.get(usize::from(byte >> 4)), HEX_LOWER.get(usize::from(byte & 0x0f)))
+        {
+            out.push(char::from(hi));
+            out.push(char::from(lo));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
