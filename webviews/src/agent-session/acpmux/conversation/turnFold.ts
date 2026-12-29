@@ -393,9 +393,17 @@ export function playTurnFold(
     return animation;
   };
   const all = mountedRows(thread);
-  const rows = all.filter((row) => row.index > at && placed.idAt(row.index) === row.id);
-  const mounted = new Set(all.map((row) => row.node));
-  const mountedIds = new Set(rows.map((row) => row.id));
+  const rows: typeof all = [];
+  const mounted = new Set<HTMLElement>();
+  const mountedIds = new Set<string>();
+  for (let i = 0; i < all.length; i += 1) {
+    const row = all[i]!;
+    mounted.add(row.node);
+    if (row.index > at && placed.idAt(row.index) === row.id) {
+      rows.push(row);
+      mountedIds.add(row.id);
+    }
+  }
   for (const row of rows) {
     // The row is drawn again: its copy goes.
     const copy = fold.copies.get(row.id);
@@ -432,12 +440,12 @@ export function playTurnFold(
     if (mounted.has(node)) continue;
     fold.moving.delete(node);
     if (mountedIds.has(row.id) || fold.copies.has(row.id)) continue;
-    index ??= new Map(
-      Array.from({ length: Math.max(0, placed.count - at - 1) }, (_, step) => [
-        placed.idAt(at + 1 + step)!,
-        at + 1 + step,
-      ]),
-    );
+    if (!index) {
+      index = new Map<string, number>();
+      for (let pos = at + 1; pos < placed.count; pos += 1) {
+        index.set(placed.idAt(pos)!, pos);
+      }
+    }
     const place = index.get(row.id);
     // A live clock is replaced by Worked for or the activity line, rather than folded work.
     // Keeping its old words as a fading copy draws two clocks while the replacement is present.
@@ -448,20 +456,24 @@ export function playTurnFold(
     const to = place === undefined ? 0 : topAt(placed, place) - topAt(placed, at) - row.top;
     const first: Keyframe = {};
     const end: Keyframe = {};
+    let hasMotion = false;
     if (Math.abs(row.delta) >= 0.5 || Math.abs(to) >= 0.5) {
       first.translate = `0 ${row.delta}px`;
       end.translate = `0 ${to}px`;
+      hasMotion = true;
     }
     // Gone (the close hid it): its text leaves on the exit lead, before anything moves over its place.
     const exits = place === undefined && fold.lead > 0;
     if (place === undefined && !exits) {
       first.opacity = 1;
       end.opacity = 0;
+      hasMotion = true;
     } else if (place !== undefined && row.reveal) {
       first.opacity = 0;
       end.opacity = 1;
+      hasMotion = true;
     }
-    if (Object.keys(first).length === 0 && !exits) continue;
+    if (!hasMotion && !exits) continue;
     const ghost = ghostOf(node);
     placeCopy(thread, ghost, below);
     ghosts.add(ghost);
@@ -472,7 +484,7 @@ export function playTurnFold(
       ghost.remove();
     };
     // The copy lasts its move, or its exit when it only fades; either ending drops it.
-    const motion = Object.keys(first).length > 0 ? play(ghost, [first, end], "forwards") : undefined;
+    const motion = hasMotion ? play(ghost, [first, end], "forwards") : undefined;
     const faded = exits ? exit(ghost) : undefined;
     const last = motion ?? faded!;
     last.onfinish = drop;

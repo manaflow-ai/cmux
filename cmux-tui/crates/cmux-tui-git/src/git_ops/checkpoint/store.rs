@@ -268,7 +268,11 @@ pub fn mint(prefix: &str) -> String {
             bytes.copy_from_slice(head);
         }
     }
-    format!("{prefix}_{}", hex(&bytes))
+    let mut out = String::with_capacity(prefix.len() + 1 + 32);
+    out.push_str(prefix);
+    out.push('_');
+    crate::push_hex_lower(&mut out, &bytes);
+    out
 }
 
 pub fn well_formed(prefix: &str, id: &str) -> bool {
@@ -278,7 +282,7 @@ pub fn well_formed(prefix: &str, id: &str) -> bool {
 }
 
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::hex_lower(bytes)
 }
 
 pub fn io_failed(operation: &'static str, error: &io::Error) -> GitOpError {

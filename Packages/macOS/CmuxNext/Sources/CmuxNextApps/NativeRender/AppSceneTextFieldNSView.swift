@@ -34,14 +34,18 @@ final class AppSceneTextFieldNSView: AppSceneNodeNSView, NSTextFieldDelegate {
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        field.placeholderString = node.string("placeholder")
-        field.isEnabled = !node.flag("disabled")
+        let placeholder = node.string("placeholder")
+        if field.placeholderString != placeholder {
+            field.placeholderString = placeholder
+            field.setAccessibilityLabel(placeholder)
+        }
+        let enabled = !node.flag("disabled")
+        if field.isEnabled != enabled { field.isEnabled = enabled }
         let text = node.string("text") ?? ""
         if text != appliedText {
             appliedText = text
             if field.stringValue != text { field.stringValue = text }
         }
-        field.setAccessibilityLabel(node.string("placeholder"))
     }
 
     override func viewDidMoveToWindow() {
@@ -90,7 +94,8 @@ final class AppSceneTextFieldNSView: AppSceneNodeNSView, NSTextFieldDelegate {
 
     override func layoutContent(in rect: CGRect) {
         let height = fieldHeight()
-        field.frame = CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height).integral
+        let nextFrame = CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height).integral
+        if field.frame != nextFrame { field.frame = nextFrame }
     }
 
     override func paint() { field.applyThemeColors() }
