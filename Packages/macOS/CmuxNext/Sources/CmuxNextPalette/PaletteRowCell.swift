@@ -81,7 +81,26 @@ final class PaletteRowCell: NSTableCellView {
     private let keycaps = PaletteKeycapsView()
     /// An on/off command's state (``PaletteItem/toggleState``), left of the keycaps.
     let toggleBadge = PaletteToggleBadgeView()
+    private struct SymbolKey: Hashable { let name: String, size: CGFloat }
+    private struct ColorKey: Equatable {
+        let red, green, blue, alpha: CGFloat
+        init(_ c: NSColor) { red = c.redComponent; green = c.greenComponent; blue = c.blueComponent; alpha = c.alphaComponent }
+    }
+    private struct TitleRenderKey: Equatable {
+        let text: String, highlights: [Int], baseFont: NSFont, emphasizedFont: NSFont, primary: ColorKey
+    }
+    private struct SubtitleRenderKey: Equatable {
+        let text: String, highlights: [Int], font: NSFont, primary: ColorKey, secondary: ColorKey
+    }
+    private static let symbolCacheLimit = 32
     private var symbolName: String?
+    private var cachedSymbols: [SymbolKey: NSImage] = [:]
+    private var renderedTitleKey: TitleRenderKey?
+    private var renderedSubtitleKey: SubtitleRenderKey?
+    private var subtitleIsAttributed = false
+    var resolveSymbol: @MainActor (String, CGFloat) -> NSImage? = { PaletteText.symbol($0, size: $1) }
+    var buildHighlightedTitle: @MainActor (String, [Int], NSFont?) -> NSAttributedString = { PaletteRowCell.highlighted($0, $1, face: $2) }
+    var buildHighlightedSubtitle: @MainActor (String, [Int]) -> NSAttributedString = { PaletteRowCell.highlightedSubtitle($0, $1) }
     private var titleText = ""
     private var titleFace: NSFont?
     private var highlights: [Int] = []
@@ -122,9 +141,11 @@ final class PaletteRowCell: NSTableCellView {
             // A page's favicon draws as is; an agent row draws its brand mark as a template,
             // tinted like the symbols.
             let favicon = item.imageFillsTile ? PaletteLayout.iconBox : PaletteLayout.faviconSize
-            icon.image = item.image.map { NSImage(cgImage: $0, size: NSSize(width: favicon, height: favicon)) }
+            let nextImage = item.image.map { NSImage(cgImage: $0, size: NSSize(width: favicon, height: favicon)) }
                 ?? item.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: glyph) }
-                ?? PaletteText.symbol(item.symbol ?? "command", size: PaletteLayout.tileSymbolPointSize)
+                ?? cachedSymbol(item.symbol ?? "command", size: PaletteLayout.tileSymbolPointSize)
+            icon.image = nextImage
+            if nextImage == nil { symbolName = nil }
         }
         showsFavicon = item.image != nil
         imageFillsTile = item.imageFillsTile
@@ -152,10 +173,10 @@ final class PaletteRowCell: NSTableCellView {
         // The kind label: the row's own, else, with no shortcut to show, what kind of row it is (Raycast's
         // "Command", "Application"). Drawn only: search and ranking read `item.accessory`, unchanged.
         let kind = item.accessory ?? (item.keycaps == nil && item.toggleState == nil ? Self.kindLabel(for: item) : nil)
-        accessory.stringValue = kind ?? ""
+        let kindText = kind ?? ""
+        if accessory.stringValue != kindText { accessory.stringValue = kindText }
         accessory.isHidden = kind == nil
         keycaps.keycaps = item.keycaps ?? []
-        keycaps.needsDisplay = true
         keycaps.isHidden = item.keycaps == nil
         let toggleStyle = PaletteTunables.toggleStyle.value
         toggleBadge.style = toggleStyle
@@ -193,18 +214,55 @@ final class PaletteRowCell: NSTableCellView {
         applyColors()
     }
 
+    private func cachedSymbol(_ name: String, size: CGFloat) -> NSImage? {
+        let key = SymbolKey(name: name, size: size)
+        if let cached = cachedSymbols[key] { return cached }
+        guard let image = resolveSymbol(name, size) else { return nil }
+        if cachedSymbols.count >= Self.symbolCacheLimit { cachedSymbols.removeAll(keepingCapacity: true) }
+        cachedSymbols[key] = image
+        return image
+    }
+
     private func applyColors() {
         performWithTheme {
             // Glyphs in the ink, selected or not (Yab's IconWell glyphs).
-            icon.contentTintColor = Palette.textPrimary
+            let primary = Palette.textPrimary
+            icon.contentTintColor = primary
             // The well: Yab's labelColor 0.04 fill and its 0.12 to 0.025 rim, here the theme's hover fill and separator.
             tile.layer?.backgroundColor = Palette.hoverFill.cgColor
             tile.layer?.borderColor = Palette.separator.cgColor
-            title.attributedStringValue = Self.highlighted(titleText, highlights, face: titleFace)
+            var resolvedPrimary: NSColor?, resolvedSecondary: NSColor?
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                resolvedPrimary = primary.usingColorSpace(.extendedSRGB)
+                resolvedSecondary = Palette.textSecondary.usingColorSpace(.extendedSRGB)
+            }
+            let baseFont = titleFace ?? PaletteLayout.rowFont
+            let emphasizedFont = titleFace ?? PaletteLayout.rowEmphasizedFont
+            let titleKey = resolvedPrimary.map {
+                TitleRenderKey(text: titleText, highlights: highlights, baseFont: baseFont, emphasizedFont: emphasizedFont, primary: ColorKey($0))
+            }
+            if titleKey == nil || renderedTitleKey != titleKey || title.attributedStringValue.string != titleText {
+                title.attributedStringValue = buildHighlightedTitle(titleText, highlights, titleFace)
+                renderedTitleKey = titleKey
+            }
             if subtitleHighlights.isEmpty {
-                subtitle.stringValue = subtitleText
+                renderedSubtitleKey = nil
+                if subtitleIsAttributed || subtitle.stringValue != subtitleText {
+                    subtitle.stringValue = subtitleText
+                    subtitleIsAttributed = false
+                }
             } else {
-                subtitle.attributedStringValue = Self.highlightedSubtitle(subtitleText, subtitleHighlights)
+                let rowFont = PaletteLayout.rowFont
+                let subKey = resolvedPrimary.flatMap { p in
+                    resolvedSecondary.map { s in
+                        SubtitleRenderKey(text: subtitleText, highlights: subtitleHighlights, font: rowFont, primary: ColorKey(p), secondary: ColorKey(s))
+                    }
+                }
+                if subKey == nil || renderedSubtitleKey != subKey || subtitle.attributedStringValue.string != subtitleText {
+                    subtitle.attributedStringValue = buildHighlightedSubtitle(subtitleText, subtitleHighlights)
+                    renderedSubtitleKey = subKey
+                    subtitleIsAttributed = true
+                }
             }
             swatch.colors = ball.map { [$0.color.ballRGB] } ?? swatches
         }
@@ -270,21 +328,34 @@ final class PaletteRowCell: NSTableCellView {
 
     /// A subtitle snippet with the words it was found by in full label color and a heavier weight,
     /// the rest in the subtitle's own tone. theme-scoped: called inside `performWithTheme`.
-    static func highlightedSubtitle(_ text: String, _ positions: [Int]) -> NSAttributedString {
-        let font = PaletteLayout.rowFont
-        let result = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: Palette.textSecondary])
-        let emphasized: [NSAttributedString.Key: Any] = [
-            .font: Typography.system(.default, size: font.pointSize, weight: .semibold), .foregroundColor: Palette.textPrimary,
-        ]
+    private static func applyHighlightRuns(to result: NSMutableAttributedString, text: String, positions: [Int],
+                                           attributes: [NSAttributedString.Key: Any]) {
         let wanted = Set(positions)
-        var utf16Offset = 0
+        var utf16Offset = 0, runStart = -1, runLength = 0
         for (offset, scalar) in text.unicodeScalars.enumerated() {
             let length = scalar.utf16.count
             if wanted.contains(offset) {
-                result.addAttributes(emphasized, range: NSRange(location: utf16Offset, length: length))
+                if runStart < 0 { runStart = utf16Offset }
+                runLength += length
+            } else if runStart >= 0 {
+                result.addAttributes(attributes, range: NSRange(location: runStart, length: runLength))
+                runStart = -1
+                runLength = 0
             }
             utf16Offset += length
         }
+        if runStart >= 0 { result.addAttributes(attributes, range: NSRange(location: runStart, length: runLength)) }
+    }
+
+    static func highlightedSubtitle(_ text: String, _ positions: [Int]) -> NSAttributedString {
+        let font = PaletteLayout.rowFont
+        let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Palette.textSecondary]
+        guard !positions.isEmpty else { return NSAttributedString(string: text, attributes: base) }
+        let result = NSMutableAttributedString(string: text, attributes: base)
+        let emphasized: [NSAttributedString.Key: Any] = [
+            .font: Typography.system(.default, size: font.pointSize, weight: .semibold), .foregroundColor: Palette.textPrimary,
+        ]
+        applyHighlightRuns(to: result, text: text, positions: positions, attributes: emphasized)
         return result
     }
 
@@ -297,18 +368,10 @@ final class PaletteRowCell: NSTableCellView {
             .font: face ?? PaletteLayout.rowFont,
             .foregroundColor: positions.isEmpty ? Palette.textPrimary : Palette.textPrimary.withAlphaComponent(0.78),
         ]
+        guard !positions.isEmpty else { return NSAttributedString(string: text, attributes: base) }
         let result = NSMutableAttributedString(string: text, attributes: base)
-        guard !positions.isEmpty else { return result }
         let emphasized: [NSAttributedString.Key: Any] = [.font: face ?? PaletteLayout.rowEmphasizedFont, .foregroundColor: Palette.textPrimary]
-        let wanted = Set(positions)
-        var utf16Offset = 0
-        for (offset, scalar) in text.unicodeScalars.enumerated() {
-            let length = scalar.utf16.count
-            if wanted.contains(offset) {
-                result.addAttributes(emphasized, range: NSRange(location: utf16Offset, length: length))
-            }
-            utf16Offset += length
-        }
+        applyHighlightRuns(to: result, text: text, positions: positions, attributes: emphasized)
         return result
     }
 }

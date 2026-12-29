@@ -135,6 +135,7 @@ final class HomeChiefPictureCropCanvas: NSView {
     private(set) var crop: HomeChiefPictureCrop
     /// The zoom changed from the canvas (a scroll or a pinch): the slider follows.
     var onZoom: (CGFloat) -> Void = { _ in }
+    private var cachedOverlayPaths: (bounds: NSRect, circle: NSRect, outside: NSBezierPath, ring: NSBezierPath)?
 
     init(image: CGImage) {
         self.image = image
@@ -176,18 +177,28 @@ final class HomeChiefPictureCropCanvas: NSView {
         context.interpolationQuality = .high
         context.draw(image, in: drawn)
         context.restoreGState()
+        let (outside, ring) = overlayPaths(for: circle)
         performWithTheme {
             // Dim everything outside the circle, then ring it.
-            let outside = NSBezierPath(rect: bounds)
-            outside.append(NSBezierPath(ovalIn: circle))
-            outside.windingRule = .evenOdd
             NSColor.black.withAlphaComponent(0.55).setFill()
             outside.fill()
             Palette.separator.setStroke()
-            let ring = NSBezierPath(ovalIn: circle.insetBy(dx: 0.5, dy: 0.5))
-            ring.lineWidth = 1
             ring.stroke()
         }
+    }
+
+    func overlayPaths(for circle: NSRect? = nil) -> (outside: NSBezierPath, ring: NSBezierPath) {
+        let circle = circle ?? circleRect
+        if let cached = cachedOverlayPaths, cached.bounds == bounds, cached.circle == circle {
+            return (cached.outside, cached.ring)
+        }
+        let outside = NSBezierPath(rect: bounds)
+        outside.append(NSBezierPath(ovalIn: circle))
+        outside.windingRule = .evenOdd
+        let ring = NSBezierPath(ovalIn: circle.insetBy(dx: 0.5, dy: 0.5))
+        ring.lineWidth = 1
+        cachedOverlayPaths = (bounds, circle, outside, ring)
+        return (outside, ring)
     }
 
     override func resetCursorRects() {

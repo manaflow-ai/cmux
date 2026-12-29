@@ -37,7 +37,9 @@ export class BackgroundSpans {
 
   /// The spans in the order they were heard.
   spans(): BackgroundSpan[] {
-    return this.heard.map((entry) => entry.span);
+    const out: BackgroundSpan[] = [];
+    for (let i = 0; i < this.heard.length; i += 1) out.push(this.heard[i]!.span);
+    return out;
   }
 
   get(id: string): BackgroundSpan | undefined {
@@ -70,7 +72,12 @@ export class BackgroundSpans {
 
   /// The ids of the spans still open that start before `seq`, in the order heard.
   openBefore(seq: number): string[] {
-    return this.open.filter((entry) => entry.span.from < seq).map((entry) => entry.span.id);
+    const out: string[] = [];
+    for (let i = 0; i < this.open.length; i += 1) {
+      const span = this.open[i]!.span;
+      if (span.from < seq) out.push(span.id);
+    }
+    return out;
   }
 
   /// The background turn an event at `order` belongs to: the newest-heard span holding it (as `backgroundAtLinear`).
@@ -94,13 +101,33 @@ export class BackgroundSpans {
 
   /// Keeps the spans `keep` says to (in the order heard) and indexes them again.
   retain(keep: (span: BackgroundSpan) => boolean): void {
-    const kept = this.heard.filter((entry) => keep(entry.span));
+    const kept: Entry[] = [];
+    const open: Entry[] = [];
+    const closed: Entry[] = [];
+    let closedSorted = true;
+    let lastFrom = -Infinity;
+    for (let i = 0; i < this.heard.length; i += 1) {
+      const entry = this.heard[i]!;
+      if (!keep(entry.span)) continue;
+      kept.push(entry);
+      if (entry.span.to === undefined) {
+        open.push(entry);
+      } else {
+        if (entry.span.from < lastFrom) closedSorted = false;
+        lastFrom = entry.span.from;
+        closed.push(entry);
+      }
+    }
     if (kept.length === this.heard.length) return;
     this.heard = kept;
     this.byId.clear();
-    for (const entry of kept) this.byId.set(entry.span.id, entry);
-    this.open = kept.filter((entry) => entry.span.to === undefined);
-    this.closed = kept.filter((entry) => entry.span.to !== undefined).sort((a, b) => a.span.from - b.span.from);
+    for (let i = 0; i < kept.length; i += 1) {
+      const entry = kept[i]!;
+      this.byId.set(entry.span.id, entry);
+    }
+    this.open = open;
+    if (!closedSorted && closed.length > 1) closed.sort((a, b) => a.span.from - b.span.from);
+    this.closed = closed;
     this.maxTo = [];
     this.runningMaxFrom(0);
   }

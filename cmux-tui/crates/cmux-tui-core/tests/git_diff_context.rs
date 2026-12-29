@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! `git.diff`'s `context_lines` over a real session socket (cx-ncc.85, Show
 //! more lines): the changes view asks for one file's patch with enough
 //! unchanged lines around each change to hold the whole file, and rebuilds

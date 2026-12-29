@@ -4,15 +4,49 @@ import CmuxNextDesign
 /// Primary (inverted) or tactile secondary action button for the V3 Computer gate card and control bar.
 @MainActor
 final class HomeChiefActionButton: HomeChiefCardButton {
+    struct TitleRenderKey: Equatable {
+        let text: String
+        let font: NSFont
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(text: String, font: NSFont, ink: NSColor, appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = ink.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            self.text = text
+            self.font = font
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    static let centeredStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        return (style.copy() as? NSParagraphStyle) ?? style
+    }()
+
     var isPrimary: Bool {
         didSet { if isPrimary != oldValue { applyTheme() } }
     }
     private var plainTitle = ""
     private var cachedTitleWidth: (title: String, font: NSFont, width: CGFloat)?
+    private var renderedTitleKey: TitleRenderKey?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor, NSParagraphStyle) -> NSAttributedString = { text, font, ink, style in
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
+    }
 
     override var title: String {
         get { plainTitle }
         set {
+            guard newValue != plainTitle else { return }
             plainTitle = newValue
             setAccessibilityLabel(newValue)
             applyTheme()
@@ -21,7 +55,7 @@ final class HomeChiefActionButton: HomeChiefCardButton {
     }
 
     override var isEnabled: Bool {
-        didSet { applyTheme() }
+        didSet { if isEnabled != oldValue { applyTheme() } }
     }
 
     init(title: String = "", primary: Bool = false, height: CGFloat = 28, target: AnyObject? = nil, action: Selector? = nil) {
@@ -96,10 +130,13 @@ final class HomeChiefActionButton: HomeChiefCardButton {
             layer?.backgroundColor = fill.cgColor
             layer?.borderColor = border?.cgColor
             layer?.borderWidth = border == nil ? 0 : Metrics.lineWidth(1 / scale)
-            attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: Self.centeredStyle])
+            let titleKey = HomeChiefActionButton.TitleRenderKey(text: text, font: font, ink: ink, appearance: effectiveAppearance)
+            if titleKey == nil || renderedTitleKey != titleKey || attributedTitle.string != text {
+                attributedTitle = makeAttributedTitle(text, font, ink, HomeChiefActionButton.centeredStyle)
+                renderedTitleKey = titleKey
+            }
         }
     }
-    private static let centeredStyle: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.alignment = .center; return s }()
 }
 
 /// Quiet inline button for V3 Connections (`Connect` / `Disconnect`) and Automations (`Pause` / `Resume` / `Delete`).
@@ -111,6 +148,7 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
     var actionTitle: String {
         get { plainTitle }
         set {
+            guard newValue != plainTitle else { return }
             plainTitle = newValue
             setAccessibilityLabel(newValue)
             applyTheme()
@@ -119,6 +157,10 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
     }
     private var plainTitle: String
     private var cachedTitleWidth: (title: String, font: NSFont, width: CGFloat)?
+    private var renderedTitleKey: HomeChiefActionButton.TitleRenderKey?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor, NSParagraphStyle) -> NSAttributedString = { text, font, ink, style in
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
+    }
 
     init(title: String, destructive: Bool = false, target: AnyObject? = nil, action: Selector? = nil) {
         plainTitle = title
@@ -165,10 +207,13 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
             } else {
                 Palette.textSecondary
             }
-            attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: Self.centeredStyle])
+            let titleKey = HomeChiefActionButton.TitleRenderKey(text: text, font: font, ink: ink, appearance: effectiveAppearance)
+            if titleKey == nil || renderedTitleKey != titleKey || attributedTitle.string != text {
+                attributedTitle = makeAttributedTitle(text, font, ink, HomeChiefActionButton.centeredStyle)
+                renderedTitleKey = titleKey
+            }
         }
     }
-    private static let centeredStyle: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.alignment = .center; return s }()
 }
 
 /// The `More settings…` button: a quiet text button, or (`card`) the popover's last card, one row

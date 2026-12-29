@@ -67,18 +67,66 @@ enum LabelText {
         return text
     }
 
+    private struct ParagraphStyleKey: Hashable {
+        let alignment: Int
+        let lineBreak: UInt
+        let strategy: UInt
+        let tightens: Bool
+    }
+
+    private static let commonParagraphStyles: [ParagraphStyleKey: NSParagraphStyle] = {
+        var table: [ParagraphStyleKey: NSParagraphStyle] = [:]
+        let alignments: [NSTextAlignment] = [.natural, .left, .center, .right]
+        let breaks: [NSLineBreakMode] = [.byClipping, .byTruncatingTail, .byTruncatingMiddle, .byWordWrapping, .byCharWrapping]
+        let strategies: [NSParagraphStyle.LineBreakStrategy] = [[], .pushOut]
+        for alignment in alignments {
+            for lineBreak in breaks {
+                for strategy in strategies {
+                    for tightens in [false, true] {
+                        let style = NSParagraphStyle.default.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+                        style.alignment = alignment
+                        style.lineBreakMode = lineBreak
+                        style.lineBreakStrategy = strategy
+                        style.allowsDefaultTighteningForTruncation = tightens
+                        let key = ParagraphStyleKey(alignment: alignment.rawValue, lineBreak: lineBreak.rawValue,
+                                                    strategy: strategy.rawValue, tightens: tightens)
+                        table[key] = (style.copy() as? NSParagraphStyle) ?? style
+                    }
+                }
+            }
+        }
+        return table
+    }()
+
+    private static func sharedParagraphStyle(alignment: NSTextAlignment, lineBreak: NSLineBreakMode,
+                                             strategy: NSParagraphStyle.LineBreakStrategy, tightens: Bool) -> NSParagraphStyle {
+        let key = ParagraphStyleKey(alignment: alignment.rawValue, lineBreak: lineBreak.rawValue,
+                                    strategy: strategy.rawValue, tightens: tightens)
+        if let cached = commonParagraphStyles[key] { return cached }
+        let style = NSParagraphStyle.default.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+        style.alignment = alignment
+        style.lineBreakMode = lineBreak
+        style.lineBreakStrategy = strategy
+        style.allowsDefaultTighteningForTruncation = tightens
+        return (style.copy() as? NSParagraphStyle) ?? style
+    }
+
     /// `text` with the paragraph settings of `shape`: alignment (a run's own wins over
     /// `.natural`), the line break of a line, tightening.
     static func paragraphed(_ text: NSAttributedString, shape: Shape) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: text)
         let all = NSRange(location: 0, length: result.length)
         let lineBreak: NSLineBreakMode = shape.wraps ? (shape.lineBreak == .byCharWrapping ? .byCharWrapping : .byWordWrapping) : shape.lineBreak
+        let shared = sharedParagraphStyle(alignment: shape.alignment, lineBreak: lineBreak,
+                                          strategy: shape.strategy, tightens: shape.tightens)
         result.enumerateAttribute(.paragraphStyle, in: all) { value, range, _ in
-            let own = value as? NSParagraphStyle
-            let style = (own ?? .default).mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
-            if own == nil || shape.alignment != .natural { style.alignment = shape.alignment }
+            guard let own = value as? NSParagraphStyle else {
+                result.addAttribute(.paragraphStyle, value: shared, range: range)
+                return
+            }
+            let style = own.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+            if shape.alignment != .natural { style.alignment = shape.alignment }
             style.lineBreakMode = lineBreak
-            if own == nil { style.lineBreakStrategy = shape.strategy }
             style.allowsDefaultTighteningForTruncation = shape.tightens
             result.addAttribute(.paragraphStyle, value: style, range: range)
         }
@@ -117,12 +165,13 @@ enum LabelText {
         // needs no layout (REOPEN-F7: a window's sidebar makes about 100 empty labels before its
         // first frame, and laying each out cost 22 to 25 ms profiled).
         if text.length == 0, width == nil {
-            let line = emptyLine(font: font)
-            if let metrics = WholePointLines.metrics(of: line, in: NSRange(location: 0, length: line.length)) {
+            let resolved = font ?? .systemFont(ofSize: NSFont.systemFontSize)
+            let m = WholePointLines.metrics(of: resolved)
+            if m.ascent > 0 {
                 let scale = max(scale, 1)
-                let height = (metrics.height * scale).rounded(.up) / scale
-                return Metrics(size: NSSize(width: 0, height: height), firstBaseline: metrics.ascent,
-                               lastBaselineFromBottom: height - metrics.ascent)
+                let height = ((m.ascent + m.descent + m.leading) * scale).rounded(.up) / scale
+                return Metrics(size: NSSize(width: 0, height: height), firstBaseline: m.ascent,
+                               lastBaselineFromBottom: height - m.ascent)
             }
         }
         return layOut(text, font, shape, width, scale)
@@ -150,10 +199,15 @@ enum LabelText {
         let range = lay(paragraphed(shown, shape: measuring), shape: measuring, width: width.map { $0 + padding * 2 }, height: nil)
         guard range.length > 0 else { return Metrics(size: .zero, firstBaseline: 0, lastBaselineFromBottom: 0) }
         var used = CGRect.null
-        var baselines: [CGFloat] = []
+        var lineCount = 0
+        var firstBaseline: CGFloat = 0
+        var lastBaseline: CGFloat = 0
         manager.enumerateLineFragments(forGlyphRange: range) { rect, usedRect, _, glyphs, stop in
-            baselines.append(rect.minY + reportedAscent(of: glyphs))
-            let last = baselines.count >= shownLines
+            let baseline = rect.minY + reportedAscent(of: glyphs)
+            if lineCount == 0 { firstBaseline = baseline }
+            lastBaseline = baseline
+            lineCount += 1
+            let last = lineCount >= shownLines
             // The last line a field shows, when more text follows it, ends at its last visible
             // glyph: its trailing spaces do not count (they push a full line to the edge).
             used = used.union(last && NSMaxRange(glyphs) < NSMaxRange(range) ? withoutTrailingSpaces(usedRect, glyphs: glyphs) : usedRect)
@@ -164,18 +218,25 @@ enum LabelText {
         let scale = max(scale, 1)
         let textWidth = text.length > 0 ? max(used.maxX - padding * 2, 0) : 0
         let size = NSSize(width: (textWidth * scale).rounded(.up) / scale, height: (used.maxY * scale).rounded(.up) / scale)
-        return Metrics(size: size, firstBaseline: baselines.first ?? 0, lastBaselineFromBottom: size.height - (baselines.last ?? 0))
+        return Metrics(size: size, firstBaseline: firstBaseline, lastBaselineFromBottom: size.height - lastBaseline)
     }
 
     /// `usedRect` of the laid-out line `glyphs` without its trailing spaces, tabs and line break:
     /// its right edge at the right edge of the glyphs before them (a field measures "short   \n"
     /// as "short"). A line whose kept glyphs reach as far right keeps its rect (right-to-left
     /// text, where the trailing spaces sit on the left).
+    private static func isTrailingSpace(_ ch: unichar) -> Bool {
+        switch ch {
+        case 0x20, 0x09, 0x0A, 0x0D, 0x2028, 0x2029: true
+        default: false
+        }
+    }
+
     private static func withoutTrailingSpaces(_ usedRect: CGRect, glyphs: NSRange) -> CGRect {
         let characters = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         let string = storage.string as NSString
         var end = NSMaxRange(characters)
-        while end > characters.location, [0x20, 0x09, 0x0A, 0x0D, 0x2028, 0x2029].contains(string.character(at: end - 1)) { end -= 1 }
+        while end > characters.location, Self.isTrailingSpace(string.character(at: end - 1)) { end -= 1 }
         guard end < NSMaxRange(characters), end > characters.location else { return usedRect }
         let kept = manager.glyphRange(forCharacterRange: NSRange(location: characters.location, length: end - characters.location),
                                       actualCharacterRange: nil)

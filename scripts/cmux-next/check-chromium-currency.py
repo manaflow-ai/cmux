@@ -14,6 +14,7 @@ manifest; they are printed, never counted as currency.
 
 Exit 0: current enough. Exit 1: too old. Exit 2: the check could not run.
 """
+from __future__ import annotations
 import argparse
 import json
 import pathlib

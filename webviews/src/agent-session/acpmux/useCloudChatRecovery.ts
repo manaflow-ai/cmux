@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { cloudChatState, type CloudChatIdentity, type CloudChatState } from "./cloudChatRecovery";
 import { postNative } from "./native";
 import { NativeError } from "./nativeError";
@@ -113,14 +114,58 @@ export function useCloudChatRecovery({
   useEffect(() => {
     setSlow(false);
     if (!resuming) return;
-    const timer = setTimeout(() => setSlow(true), RESUME_SLOW_MS);
-    return () => clearTimeout(timer);
+    const deadline = Date.now() + RESUME_SLOW_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const clearSlowTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = () => {
+      if (done) return;
+      if (isPageHidden()) {
+        clearSlowTimer();
+        return;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        done = true;
+        clearSlowTimer();
+        setSlow(true);
+        return;
+      }
+      clearSlowTimer();
+      timer = setTimeout(() => {
+        timer = undefined;
+        done = true;
+        setSlow(true);
+      }, remaining);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearSlowTimer();
+      else arm();
+    });
+    arm();
+    return () => {
+      done = true;
+      clearSlowTimer();
+      stopVisibility();
+    };
   }, [resuming, resumeRound]);
   useEffect(() => {
     let disposed = false;
+    let paused = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const left = new AbortController();
     if (!resuming) setState(undefined);
+    const clearRetryTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
     const finishResume = (failed = false) => {
       // Late attach failures no longer own the card after recovery stops.
       resumeAttempt.current += 1;
@@ -132,7 +177,17 @@ export function useCloudChatRecovery({
     // Keep the paused card while the machine reconnects.
     const retry = () => {
       if (disposed || !resuming) return;
-      timer = setTimeout(() => void read(), 1_000);
+      if (isPageHidden()) {
+        clearRetryTimer();
+        paused = true;
+        return;
+      }
+      paused = false;
+      clearRetryTimer();
+      timer = setTimeout(() => {
+        timer = undefined;
+        void read();
+      }, 1_000);
     };
     // One deadline per read, shared by its list and its recheck. A read past it is let go and the
     // next one starts (`retry`): a slow machine is never a terminal resume failure, and a call that
@@ -189,11 +244,27 @@ export function useCloudChatRecovery({
         },
       );
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (disposed) return;
+      if (hidden) {
+        if (timer !== undefined) {
+          clearRetryTimer();
+          paused = true;
+        }
+        return;
+      }
+      if (paused && resuming) {
+        paused = false;
+        void read();
+      }
+    });
     void read();
     return () => {
       disposed = true;
+      paused = false;
       left.abort();
-      if (timer !== undefined) clearTimeout(timer);
+      clearRetryTimer();
+      stopVisibility();
     };
   }, [identity, session, active, resuming, recheck, readRevision, readMs]);
 

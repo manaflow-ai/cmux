@@ -82,27 +82,25 @@ function sameNormalizedCanonical(a: unknown, b: unknown, inArray: boolean, skipT
   }
   const ao = a as Record<string, unknown>;
   const bo = b as Record<string, unknown>;
-  const aKeys = Object.keys(ao);
   let aCount = 0;
-  for (let i = 0; i < aKeys.length; i += 1) {
-    const k = aKeys[i]!;
+  for (const k in ao) {
+    if (!Object.hasOwn(ao, k)) continue;
     if (skipTopNumber && k === "number") continue;
     const rawA = ao[k];
     if (k === "annotation" && rawA === "") continue;
     const normA = normalizeJsonValue(rawA, k);
     if (isOmittedJsonProp(normA)) continue;
     aCount += 1;
-    if (!Object.prototype.hasOwnProperty.call(bo, k)) return false;
+    if (!Object.hasOwn(bo, k)) return false;
     const rawB = bo[k];
     if (k === "annotation" && rawB === "") return false;
     const normB = normalizeJsonValue(rawB, k);
     if (isOmittedJsonProp(normB)) return false;
     if (!sameNormalizedCanonical(normA, normB, false, false)) return false;
   }
-  const bKeys = Object.keys(bo);
   let bCount = 0;
-  for (let i = 0; i < bKeys.length; i += 1) {
-    const k = bKeys[i]!;
+  for (const k in bo) {
+    if (!Object.hasOwn(bo, k)) continue;
     if (skipTopNumber && k === "number") continue;
     const rawB = bo[k];
     if (k === "annotation" && rawB === "") continue;
@@ -140,7 +138,9 @@ export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: s
       if (item) byId.set(id, item);
       else byId.delete(id);
     }
-    snapshot = [...byId.values()];
+    const nextSnapshot: A[] = [];
+    for (const item of byId.values()) nextSnapshot.push(item);
+    snapshot = nextSnapshot;
     for (const listener of listeners) listener();
   };
 
@@ -228,7 +228,11 @@ export function useViewerOverlayStore<
   const [focusTick, setFocusTick] = useState(0);
   // An annotation that left (sent or removed in the chat) closes its editor.
   useEffect(() => {
-    if (editing && !annotations.some((item) => item.id === editing.id)) setEditing(undefined);
+    if (!editing) return;
+    for (let i = 0; i < annotations.length; i += 1) {
+      if (annotations[i]!.id === editing.id) return;
+    }
+    setEditing(undefined);
   }, [annotations, editing]);
 
   const put = (annotation: A) => {
@@ -244,7 +248,13 @@ export function useViewerOverlayStore<
       setEditing({ id: annotation.id, mode: "create" });
     },
     setComment: (id, comment) => {
-      const item = annotations.find((one) => one.id === id);
+      let item: A | undefined;
+      for (let i = 0; i < annotations.length; i += 1) {
+        if (annotations[i]!.id === id) {
+          item = annotations[i];
+          break;
+        }
+      }
       if (!item) return;
       const { annotation: _, number: __, ...rest } = item;
       const trimmed = comment.trim();

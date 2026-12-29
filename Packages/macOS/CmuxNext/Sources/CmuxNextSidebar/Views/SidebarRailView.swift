@@ -13,11 +13,26 @@ public import CmuxNextDesign
 public final class SidebarRailView: NSView {
     /// The rail's hover card source; the pointer goes to it.
     weak var cards: SidebarRailHoverCards?
+    /// The workspace whose rail mark is under the pointer (nil when leaving, hidden, or over a gap/group).
+    var onHoverWorkspace: ((WorkspaceID?) -> Void)?
+    private var hoveredWorkspace: WorkspaceID?
+    private var lastPointerLocation: NSPoint?
+
+    override public var isHidden: Bool {
+        didSet { if isHidden { clearHoveredWorkspace() } }
+    }
     private(set) weak var model: SidebarModel?
     private var observation: Task<Void, Never>?
     private var trackingArea: NSTrackingArea?
+    struct TickPathsKey: Equatable {
+        let layout: SidebarRailLayout
+        let width: CGFloat
+        let hugsTrailingEdge: Bool
+    }
+
     /// The ticks drawn now, in this view's (flipped) coordinates.
     private(set) var railLayout = SidebarRailLayout(groups: [], top: 0, available: 0)
+    private(set) var cachedTickPaths: (key: TickPathsKey, entries: [(rect: CGRect, path: NSBezierPath)])?
     private var marks: [[SidebarRailMark]] = []
 
     override public var isFlipped: Bool { true }
@@ -102,25 +117,48 @@ public final class SidebarRailView: NSView {
         let next = SidebarRailLayout(groups: marks, top: topInset, available: max(0, bounds.height - topInset - Metrics.space4))
         guard next != railLayout else { return }
         railLayout = next
+        if let point = lastPointerLocation {
+            updateHoveredWorkspace(at: point)
+        } else if hoveredWorkspace != nil {
+            clearHoveredWorkspace()
+        }
         needsDisplay = true
     }
 
-    override public func draw(_ dirtyRect: NSRect) {
-        performWithTheme {
-            for tick in railLayout.ticks {
-                var rect = tick.rect
-                if hugsTrailingEdge { rect.origin.x = bounds.width - rect.maxX }
-                guard rect.intersects(dirtyRect) else { continue }
-                Self.color(tick.mark).setFill()
-                NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
-            }
+    private func currentTickPaths() -> [(rect: CGRect, path: NSBezierPath)] {
+        let key = TickPathsKey(layout: railLayout, width: bounds.width, hugsTrailingEdge: hugsTrailingEdge)
+        if let cached = cachedTickPaths, cached.key == key { return cached.entries }
+        let entries = railLayout.ticks.map { tick -> (rect: CGRect, path: NSBezierPath) in
+            var rect = tick.rect
+            if hugsTrailingEdge { rect.origin.x = bounds.width - rect.maxX }
+            return (rect, NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2))
         }
+        cachedTickPaths = (key, entries)
+        return entries
     }
 
-    private static func color(_ mark: SidebarRailMark) -> NSColor {
-        if mark.state == .unread { return Palette.notificationBlue }
-        if mark.isSelected { return Palette.textPrimary }
-        return mark.state == .working ? Palette.textSecondary : Palette.textTertiary.withAlphaComponent(0.6)
+    override public func draw(_ dirtyRect: NSRect) {
+        let entries = currentTickPaths()
+        guard !entries.isEmpty else { return }
+        performWithTheme {
+            let unread = Palette.notificationBlue
+            let selected = Palette.textPrimary
+            let working = Palette.textSecondary
+            let idle = Palette.textTertiary.withAlphaComponent(0.6)
+            for (index, tick) in railLayout.ticks.enumerated() {
+                let entry = entries[index]
+                guard entry.rect.intersects(dirtyRect) else { continue }
+                let fill: NSColor = if tick.mark.state == .unread {
+                    unread
+                } else if tick.mark.isSelected {
+                    selected
+                } else {
+                    tick.mark.state == .working ? working : idle
+                }
+                fill.setFill()
+                entry.path.fill()
+            }
+        }
     }
 
     override public func viewDidChangeEffectiveAppearance() {
@@ -135,9 +173,46 @@ public final class SidebarRailView: NSView {
         keepVisibleRectTrackingArea(&trackingArea, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways])
     }
 
-    override public func mouseMoved(with event: NSEvent) { pointer(event) }
-    override public func mouseEntered(with event: NSEvent) { pointer(event) }
-    override public func mouseExited(with event: NSEvent) { pointer(event) }
+    override public func mouseMoved(with event: NSEvent) {
+        updateHoveredWorkspace(at: convert(event.locationInWindow, from: nil))
+        pointer(event)
+    }
+    override public func mouseEntered(with event: NSEvent) {
+        updateHoveredWorkspace(at: convert(event.locationInWindow, from: nil))
+        pointer(event)
+    }
+    override public func mouseExited(with event: NSEvent) {
+        clearHoveredWorkspace()
+        pointer(event)
+    }
+    override public func viewDidHide() {
+        super.viewDidHide()
+        clearHoveredWorkspace()
+    }
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { clearHoveredWorkspace() }
+    }
+
+    func updateHoveredWorkspace(at point: CGPoint?) {
+        lastPointerLocation = point
+        let next: WorkspaceID? = point.flatMap { p in
+            guard let tick = tick(at: p), case let .workspace(id) = tick.mark.target else { return nil }
+            return id
+        }
+        setHoveredWorkspace(next)
+    }
+
+    func clearHoveredWorkspace() {
+        lastPointerLocation = nil
+        setHoveredWorkspace(nil)
+    }
+
+    private func setHoveredWorkspace(_ next: WorkspaceID?) {
+        guard next != hoveredWorkspace else { return }
+        hoveredWorkspace = next
+        onHoverWorkspace?(next)
+    }
 
     private func pointer(_ event: NSEvent) {
         cards?.pointerMoved(to: window.map { $0.convertPoint(toScreen: event.locationInWindow) })

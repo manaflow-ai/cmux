@@ -38,12 +38,15 @@ function readAll<T extends { at: number }>(key: string): Record<string, T> {
 
 /// Writes `next`, dropping the oldest past KEEP.
 function writeAll<T extends { at: number }>(key: string, next: Record<string, T>): void {
-  const ids = Object.keys(next);
-  if (ids.length > KEEP) {
-    ids
-      .sort((a, b) => (next[a]!.at ?? 0) - (next[b]!.at ?? 0))
-      .slice(0, ids.length - KEEP)
-      .forEach((id) => delete next[id]);
+  let count = 0;
+  for (const id in next) {
+    if (Object.prototype.hasOwnProperty.call(next, id)) count += 1;
+  }
+  if (count > KEEP) {
+    const ids = Object.keys(next);
+    ids.sort((a, b) => (next[a]!.at ?? 0) - (next[b]!.at ?? 0));
+    const excess = ids.length - KEEP;
+    for (let i = 0; i < excess; i += 1) delete next[ids[i]!];
   }
   const raw = JSON.stringify(next);
   caches.set(key, { raw, all: next });

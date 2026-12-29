@@ -85,13 +85,53 @@ export function timeLeft(resetsAt: number, nowSeconds: number): string {
  * stay in the full usage card, so a row keeps to two meters.
  */
 export function rowWindows(windows: readonly UsageWindow[] | undefined): UsageWindow[] {
-  const plain = (windows ?? []).filter((window) => !window.group && !window.id.includes("_"));
-  const rank = (id: string) => (id === "session" ? 0 : id === "weekly" ? 1 : 2);
-  return [...plain].sort((a, b) => rank(a.id) - rank(b.id)).slice(0, 2);
+  if (!windows?.length) return [];
+  let r0a: UsageWindow | undefined;
+  let r0b: UsageWindow | undefined;
+  let r1a: UsageWindow | undefined;
+  let r1b: UsageWindow | undefined;
+  let r2a: UsageWindow | undefined;
+  let r2b: UsageWindow | undefined;
+  for (let i = 0; i < windows.length; i += 1) {
+    const window = windows[i]!;
+    if (window.group || window.id.includes("_")) continue;
+    if (window.id === "session") {
+      if (!r0a) r0a = window;
+      else if (!r0b) r0b = window;
+    } else if (window.id === "weekly") {
+      if (!r1a) r1a = window;
+      else if (!r1b) r1b = window;
+    } else if (!r2a) {
+      r2a = window;
+    } else if (!r2b) {
+      r2b = window;
+    }
+  }
+  const out: UsageWindow[] = [];
+  if (r0a) out.push(r0a);
+  if (r0b) out.push(r0b);
+  if (out.length < 2 && r1a) out.push(r1a);
+  if (out.length < 2 && r1b) out.push(r1b);
+  if (out.length < 2 && r2a) out.push(r2a);
+  if (out.length < 2 && r2b) out.push(r2b);
+  return out;
 }
 
 /** One of a row's two usage numbers: a window's share used (0 once its reset passed), tone and reset. */
 export type UsageCell = { id: "session" | "weekly"; used: number; tone: BarTone; resetsAt?: number; out: boolean };
+
+function buildUsageCell(id: "session" | "weekly", window: UsageWindow | undefined, nowSeconds: number): UsageCell {
+  if (!window) return { id, used: 0, tone: "normal", out: false };
+  const passed = window.resetsAt !== undefined && window.resetsAt <= nowSeconds;
+  const used = passed ? 0 : Math.round(Math.min(100, Math.max(0, window.usedPercent)));
+  return {
+    id,
+    used,
+    tone: barTone(used),
+    ...(window.resetsAt !== undefined && !passed ? { resetsAt: window.resetsAt } : {}),
+    out: used >= 100,
+  };
+}
 
 /**
  * The two bars an account row shows, always both and in the same order, so every row reads the
@@ -100,21 +140,17 @@ export type UsageCell = { id: "session" | "weekly"; used: number; tone: BarTone;
  * neither window, no bars.
  */
 export function usageCells(windows: readonly UsageWindow[] | undefined, nowSeconds: number): UsageCell[] {
-  const reported = (["session", "weekly"] as const).some((id) => windows?.some((candidate) => candidate.id === id));
-  if (!reported) return [];
-  return (["session", "weekly"] as const).map((id): UsageCell => {
-    const window = windows?.find((candidate) => candidate.id === id);
-    if (!window) return { id, used: 0, tone: "normal", out: false };
-    const passed = window.resetsAt !== undefined && window.resetsAt <= nowSeconds;
-    const used = passed ? 0 : Math.round(Math.min(100, Math.max(0, window.usedPercent)));
-    return {
-      id,
-      used,
-      tone: barTone(used),
-      ...(window.resetsAt !== undefined && !passed ? { resetsAt: window.resetsAt } : {}),
-      out: used >= 100,
-    };
-  });
+  if (!windows?.length) return [];
+  let sessionWin: UsageWindow | undefined;
+  let weeklyWin: UsageWindow | undefined;
+  for (let i = 0; i < windows.length; i += 1) {
+    const candidate = windows[i]!;
+    if (!sessionWin && candidate.id === "session") sessionWin = candidate;
+    else if (!weeklyWin && candidate.id === "weekly") weeklyWin = candidate;
+    if (sessionWin && weeklyWin) break;
+  }
+  if (!sessionWin && !weeklyWin) return [];
+  return [buildUsageCell("session", sessionWin, nowSeconds), buildUsageCell("weekly", weeklyWin, nowSeconds)];
 }
 
 /**

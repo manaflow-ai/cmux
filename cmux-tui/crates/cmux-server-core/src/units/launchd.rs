@@ -27,47 +27,102 @@ enum Value {
     Dict(BTreeMap<&'static str, Value>),
 }
 
-fn xml_escape(value: &str) -> Result<String, UnitError> {
+fn push_indent(out: &mut String, depth: usize) {
+    const TABS: &str = "\t\t\t\t\t\t\t\t";
+    let mut rem = depth;
+    while rem >= TABS.len() {
+        out.push_str(TABS);
+        rem = rem.saturating_sub(TABS.len());
+    }
+    if let Some(slice) = TABS.get(..rem) {
+        out.push_str(slice);
+    }
+}
+
+fn push_xml_escaped(out: &mut String, value: &str) -> Result<(), UnitError> {
     if value.chars().any(|c| c.is_control()) {
         return Err(UnitError::UnsafePath("control character"));
     }
-    Ok(value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;"))
+    let bytes = value.as_bytes();
+    let mut start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        let repl = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            _ => continue,
+        };
+        if let Some(chunk) = value.get(start..i) {
+            out.push_str(chunk);
+        }
+        out.push_str(repl);
+        start = i.saturating_add(1);
+    }
+    if let Some(tail) = value.get(start..) {
+        out.push_str(tail);
+    }
+    Ok(())
 }
 
 fn write(out: &mut String, value: &Value, depth: usize) -> Result<(), UnitError> {
-    let pad = "\t".repeat(depth);
+    use std::fmt::Write as _;
     match value {
-        Value::Str(s) => out.push_str(&format!("{pad}<string>{}</string>\n", xml_escape(s)?)),
-        Value::Bool(true) => out.push_str(&format!("{pad}<true/>\n")),
-        Value::Bool(false) => out.push_str(&format!("{pad}<false/>\n")),
-        Value::Int(n) => out.push_str(&format!("{pad}<integer>{n}</integer>\n")),
-        Value::Array(items) if items.is_empty() => out.push_str(&format!("{pad}<array/>\n")),
+        Value::Str(s) => {
+            push_indent(out, depth);
+            out.push_str("<string>");
+            push_xml_escaped(out, s)?;
+            out.push_str("</string>\n");
+        }
+        Value::Bool(true) => {
+            push_indent(out, depth);
+            out.push_str("<true/>\n");
+        }
+        Value::Bool(false) => {
+            push_indent(out, depth);
+            out.push_str("<false/>\n");
+        }
+        Value::Int(n) => {
+            push_indent(out, depth);
+            let _ = writeln!(out, "<integer>{n}</integer>");
+        }
+        Value::Array(items) if items.is_empty() => {
+            push_indent(out, depth);
+            out.push_str("<array/>\n");
+        }
         Value::Array(items) => {
-            out.push_str(&format!("{pad}<array>\n"));
+            push_indent(out, depth);
+            out.push_str("<array>\n");
             for item in items {
-                write(out, item, depth + 1)?;
+                write(out, item, depth.saturating_add(1))?;
             }
-            out.push_str(&format!("{pad}</array>\n"));
+            push_indent(out, depth);
+            out.push_str("</array>\n");
         }
         Value::Dict(entries) => {
-            out.push_str(&format!("{pad}<dict>\n"));
+            push_indent(out, depth);
+            out.push_str("<dict>\n");
+            let child_depth = depth.saturating_add(1);
             for (key, item) in entries {
-                out.push_str(&format!("{pad}\t<key>{key}</key>\n"));
-                write(out, item, depth + 1)?;
+                push_indent(out, child_depth);
+                out.push_str("<key>");
+                out.push_str(key);
+                out.push_str("</key>\n");
+                write(out, item, child_depth)?;
             }
-            out.push_str(&format!("{pad}</dict>\n"));
+            push_indent(out, depth);
+            out.push_str("</dict>\n");
         }
     }
     Ok(())
 }
 
 fn document(root: BTreeMap<&'static str, Value>) -> Result<String, UnitError> {
-    let mut out = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<plist version=\"1.0\">
-",
-    );
+    const HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n";
+    let mut out = String::with_capacity(1024);
+    out.push_str(HEADER);
     write(&mut out, &Value::Dict(root), 0)?;
     out.push_str("</plist>\n");
     Ok(out)

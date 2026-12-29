@@ -24,13 +24,18 @@ function App() {
     };
   }, []);
   const projectedGroups = groups(state);
-  const followIDs =
-    state.layout === "split"
-      ? state.selectedSessionID
-        ? [state.selectedSessionID]
-        : []
-      : projectedGroups.flatMap((group) => group.sessions).map((session) => session.id);
-  const followKey = followIDs.join(",");
+  let followKey = "";
+  if (state.layout === "split") {
+    followKey = state.selectedSessionID ?? "";
+  } else {
+    for (let i = 0; i < projectedGroups.length; i += 1) {
+      const sessions = projectedGroups[i]!.sessions;
+      for (let j = 0; j < sessions.length; j += 1) {
+        const id = sessions[j]!.id;
+        followKey = followKey ? `${followKey},${id}` : id;
+      }
+    }
+  }
   useEffect(() => {
     const ids = followKey ? followKey.split(",") : [];
     void native.request("follow", { ids }).catch(() => undefined);

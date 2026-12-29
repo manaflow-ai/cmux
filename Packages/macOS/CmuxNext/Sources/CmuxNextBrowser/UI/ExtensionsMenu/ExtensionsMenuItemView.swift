@@ -21,6 +21,7 @@ final class ExtensionsMenuItemView: NSView {
     private(set) var hasSidePanel: Bool
     private let style: ExtensionsMenuStyle
     private var tracking: NSTrackingArea?
+    private var cachedHighlightPath: (bounds: NSRect, radius: CGFloat, path: NSBezierPath)?
     private var isRowHovered = false { didSet { if oldValue != isRowHovered { needsDisplay = true } } }
 
     var onRun: (() -> Void)?
@@ -134,19 +135,29 @@ final class ExtensionsMenuItemView: NSView {
         var trailing = bounds.width - (style.rowInset - (square - style.buttonIcon) / 2)
         for button in [moreButton, pinButton, sidePanelButton] where !button.isHidden {
             trailing -= square
-            button.frame = NSRect(x: trailing, y: y, width: square, height: square)
+            let nextFrame = NSRect(x: trailing, y: y, width: square, height: square)
+            if button.frame != nextFrame { button.frame = nextFrame }
             trailing -= style.buttonSpacing
         }
-        primary.frame = NSRect(x: 0, y: 0, width: max(0, trailing), height: bounds.height)
+        let primaryFrame = NSRect(x: 0, y: 0, width: max(0, trailing), height: bounds.height)
+        if primary.frame != primaryFrame { primary.frame = primaryFrame }
     }
 
     // MARK: Highlight
 
     /// The row's highlight: under the pointer anywhere in the row, or while its primary button
     /// has the keyboard focus or a press.
+    func highlightPath() -> NSBezierPath {
+        let radius = style.highlightRadius
+        if let cached = cachedHighlightPath, cached.bounds == bounds, cached.radius == radius { return cached.path }
+        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        cachedHighlightPath = (bounds, radius, path)
+        return path
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard primary.isEnabled, isRowHovered || primary.isHighlighted else { return }
-        let path = NSBezierPath(roundedRect: bounds, xRadius: style.highlightRadius, yRadius: style.highlightRadius)
+        let path = highlightPath()
         performWithTheme {
             (primary.isPressed ? Palette.pressedFill : Palette.hoverFill).setFill()
             path.fill()

@@ -43,8 +43,11 @@ public nonisolated struct IconPixelGrid {
     }
 
     func fit(_ layers: [IconLayer]) -> [FittedIconLayer] {
-        let parsed = layers.compactMap { layer in
-            CGPath.icon(layer.d).map { (layer, Subpath.split($0.copy(using: [toDevice]) ?? $0)) }
+        let parsed: [(IconLayer, [(Subpath, Bool)])] = layers.compactMap { layer in
+            CGPath.icon(layer.d).map { path in
+                let subpaths = Subpath.split(path, transform: toDevice).map { ($0, $0.isClosedCurve) }
+                return (layer, subpaths)
+            }
         }
         // Shapes center on the grid of the icon's first ink stroke, so a
         // ring and the cross inside it share one center.
@@ -52,7 +55,7 @@ public nonisolated struct IconPixelGrid {
         var xStems: [CGFloat: CGFloat] = [:], yStems: [CGFloat: CGFloat] = [:]
         for (layer, subpaths) in parsed {
             let edge = phase(of: layer)
-            for subpath in subpaths where !subpath.isClosedCurve {
+            for (subpath, isClosedCurve) in subpaths where !isClosedCurve {
                 subpath.stems(x: &xStems, y: &yStems, snap: { Self.snap($0, phase: edge) })
             }
         }
@@ -60,14 +63,13 @@ public nonisolated struct IconPixelGrid {
         return parsed.map { layer, subpaths in
             let edge = phase(of: layer)
             let path = CGMutablePath()
-            for subpath in subpaths {
-                let move: (CGPoint) -> CGPoint
-                if subpath.isClosedCurve {
-                    move = subpath.shapeFit(edge: edge, center: center)
+            for (subpath, isClosedCurve) in subpaths {
+                if isClosedCurve {
+                    let move = subpath.shapeFit(edge: edge, center: center)
+                    subpath.add(to: path, moving: { move($0).applying(fromDevice) })
                 } else {
-                    move = { CGPoint(x: mapX($0.x), y: mapY($0.y)) }
+                    subpath.add(to: path, moving: { CGPoint(x: mapX($0.x), y: mapY($0.y)).applying(fromDevice) })
                 }
-                subpath.add(to: path, moving: { move($0).applying(fromDevice) })
             }
             let width = layer.op.strokes ? CGFloat(pixels(layer.width)) / scale : layer.width
             return FittedIconLayer(layer: layer, path: path, width: width)
@@ -99,15 +101,23 @@ public nonisolated struct IconPixelGrid {
         let stems: [(from: CGFloat, to: CGFloat)]
 
         init(stems: [CGFloat: CGFloat]) {
-            self.stems = stems.sorted { $0.key < $1.key }.map { (from: $0.key, to: $0.value) }
+            var sorted: [(from: CGFloat, to: CGFloat)] = []
+            sorted.reserveCapacity(stems.count)
+            for (from, to) in stems { sorted.append((from: from, to: to)) }
+            sorted.sort { $0.from < $1.from }
+            self.stems = sorted
         }
 
         func callAsFunction(_ value: CGFloat) -> CGFloat {
             guard let first = stems.first, let last = stems.last else { return value }
             if value <= first.from { return value + first.to - first.from }
-            for (low, high) in zip(stems, stems.dropFirst()) where value <= high.from {
-                let t = (value - low.from) / (high.from - low.from)
-                return low.to + t * (high.to - low.to)
+            for index in 1..<stems.count {
+                let high = stems[index]
+                if value <= high.from {
+                    let low = stems[index - 1]
+                    let t = (value - low.from) / (high.from - low.from)
+                    return low.to + t * (high.to - low.to)
+                }
             }
             return value + last.to - last.from
         }
@@ -127,7 +137,7 @@ private nonisolated struct Subpath {
 
     private static let epsilon: CGFloat = 1e-3
 
-    static func split(_ path: CGPath) -> [Subpath] {
+    static func split(_ path: CGPath, transform: CGAffineTransform) -> [Subpath] {
         var subpaths: [Subpath] = []
         var current: CGPoint = .zero
         path.applyWithBlock { pointer in
@@ -135,19 +145,26 @@ private nonisolated struct Subpath {
             let points = element.points
             switch element.type {
             case .moveToPoint:
-                subpaths.append(Subpath(start: points[0]))
-                current = points[0]
+                let p0 = points[0].applying(transform)
+                subpaths.append(Subpath(start: p0))
+                current = p0
             case .addLineToPoint:
-                subpaths[subpaths.count - 1].elements.append(.line(points[0]))
-                current = points[0]
+                let p0 = points[0].applying(transform)
+                subpaths[subpaths.count - 1].elements.append(.line(p0))
+                current = p0
             case .addQuadCurveToPoint:
-                let c1 = CGPoint(x: current.x + 2 / 3 * (points[0].x - current.x), y: current.y + 2 / 3 * (points[0].y - current.y))
-                let c2 = CGPoint(x: points[1].x + 2 / 3 * (points[0].x - points[1].x), y: points[1].y + 2 / 3 * (points[0].y - points[1].y))
-                subpaths[subpaths.count - 1].elements.append(.curve(c1, c2, points[1]))
-                current = points[1]
+                let q0 = points[0].applying(transform)
+                let q1 = points[1].applying(transform)
+                let c1 = CGPoint(x: current.x + 2 / 3 * (q0.x - current.x), y: current.y + 2 / 3 * (q0.y - current.y))
+                let c2 = CGPoint(x: q1.x + 2 / 3 * (q0.x - q1.x), y: q1.y + 2 / 3 * (q0.y - q1.y))
+                subpaths[subpaths.count - 1].elements.append(.curve(c1, c2, q1))
+                current = q1
             case .addCurveToPoint:
-                subpaths[subpaths.count - 1].elements.append(.curve(points[0], points[1], points[2]))
-                current = points[2]
+                let p0 = points[0].applying(transform)
+                let p1 = points[1].applying(transform)
+                let p2 = points[2].applying(transform)
+                subpaths[subpaths.count - 1].elements.append(.curve(p0, p1, p2))
+                current = p2
             case .closeSubpath:
                 subpaths[subpaths.count - 1].closed = true
                 current = subpaths[subpaths.count - 1].start
@@ -158,41 +175,40 @@ private nonisolated struct Subpath {
         return subpaths
     }
 
-    /// The straight segments, including the closing one.
-    private var segments: [(CGPoint, CGPoint)] {
-        var result: [(CGPoint, CGPoint)] = []
+    private func forEachStraightSegment(_ body: (CGPoint, CGPoint) -> Void) {
         var current = start
         for element in elements {
             switch element {
             case .line(let point):
-                result.append((current, point))
+                body(current, point)
                 current = point
             case .curve(_, _, let point):
                 current = point
             }
         }
-        if closed { result.append((current, start)) }
-        return result
-    }
-
-    private var end: CGPoint {
-        switch elements.last {
-        case .line(let point)?, .curve(_, _, let point)?: point
-        case nil: start
-        }
+        if closed { body(current, start) }
     }
 
     /// A closed shape drawn only with curves: a circle or oval.
     var isClosedCurve: Bool {
-        let curves = elements.contains { if case .curve = $0 { true } else { false } }
-        let straight = segments.contains { hypot($1.x - $0.x, $1.y - $0.y) > Self.epsilon }
-        let ends = hypot(end.x - start.x, end.y - start.y) <= Self.epsilon
-        return curves && !straight && (closed || ends)
+        var hasCurve = false
+        var current = start
+        for element in elements {
+            switch element {
+            case .line(let point):
+                if hypot(point.x - current.x, point.y - current.y) > Self.epsilon { return false }
+                current = point
+            case .curve(_, _, let point):
+                hasCurve = true
+                current = point
+            }
+        }
+        return hasCurve && hypot(current.x - start.x, current.y - start.y) <= Self.epsilon
     }
 
     /// Records the snapped position of each horizontal and vertical line.
     func stems(x: inout [CGFloat: CGFloat], y: inout [CGFloat: CGFloat], snap: (CGFloat) -> CGFloat) {
-        for (a, b) in segments {
+        forEachStraightSegment { a, b in
             let dx = abs(b.x - a.x), dy = abs(b.y - a.y)
             if dx <= Self.epsilon, dy > Self.epsilon, x[a.x] == nil {
                 x[a.x] = snap(a.x)

@@ -83,6 +83,7 @@ impl SubscriptionControl {
 }
 #[derive(Debug)]
 pub(super) struct SubscriptionState {
+    sid: Arc<str>,
     sent: u64,
     consumed: u64,
     pub cursor: Cursor,
@@ -98,38 +99,78 @@ enum NoticeKind {
 #[derive(Debug)]
 enum Queued {
     Data(FrameLease),
-    Notice { sid: String, control: Arc<SubscriptionControl>, held: usize, kind: NoticeKind },
+    Notice { sid: Arc<str>, control: Arc<SubscriptionControl>, held: usize, kind: NoticeKind },
 }
 #[derive(Debug)]
 pub struct FrameLease {
-    sid: Option<String>,
+    sid: Option<Arc<str>>,
     pub(super) control: Option<Arc<SubscriptionControl>>,
     cursor: Cursor,
     exact: bool,
-    pub(super) bytes: Vec<u8>,
+    pub(super) header: [u8; 5],
+    pub(super) frame: Frame,
     notice: bool,
     outside: usize,
 }
 impl FrameLease {
+    fn from_frame(
+        sid: Option<Arc<str>>,
+        control: Option<Arc<SubscriptionControl>>,
+        cursor: Cursor,
+        exact: bool,
+        frame: Frame,
+        notice: bool,
+        outside: usize,
+    ) -> Self {
+        let body_len = 1usize.saturating_add(frame.payload().len());
+        let [b0, b1, b2, b3] = u32::try_from(body_len).unwrap_or(u32::MAX).to_be_bytes();
+        let kind = match frame.kind {
+            FrameKind::Hello => 1,
+            FrameKind::Window => 2,
+            FrameKind::Delta => 3,
+            FrameKind::Page => 4,
+            FrameKind::Blob => 5,
+            FrameKind::Ack => 6,
+            FrameKind::Dropped => 7,
+            FrameKind::Error => 8,
+            FrameKind::Request => 9,
+            FrameKind::Unknown(kind) => kind,
+        };
+        Self { sid, control, cursor, exact, header: [b0, b1, b2, b3, kind], frame, notice, outside }
+    }
     pub(super) fn ended(&self) -> bool {
         !self.notice && self.control.as_ref().is_some_and(|c| c.ended())
+    }
+    #[inline]
+    pub(super) fn encoded_len(&self) -> usize {
+        self.frame.encoded_len()
+    }
+    #[cfg(test)]
+    pub(super) fn raw(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.encoded_len());
+        out.extend_from_slice(&self.header);
+        out.extend_from_slice(self.frame.payload());
+        out
     }
 }
 
 #[derive(Debug)]
 pub struct ConnectionState {
     queue: VecDeque<Queued>,
-    pub(super) subscriptions: HashMap<String, SubscriptionState>,
+    pub(super) subscriptions: HashMap<Arc<str>, SubscriptionState>,
     queued_bytes: usize,
     budget: usize,
     notices: usize,
     outside: usize,
+    peak_queued: usize,
+    peak_outside: usize,
+    peak_unanswered: usize,
     pub(super) metrics: Arc<ConnectionMetrics>,
-    ended: Vec<String>,
+    ended: Vec<Arc<str>>,
     /// The sids this connection ended itself (`dropped`, `source_failed`) that the client has
     /// not unsubscribed or reused, at most [`MAX_SUBSCRIPTIONS`]: a client's `unsub` or `credit`
     /// may be on the wire when the end is queued, and is not an error.
-    ended_here: VecDeque<String>,
+    ended_here: VecDeque<Arc<str>>,
     reserved: usize,
     /// The room a request answered later holds for its reply until the reply is queued.
     held: usize,
@@ -160,6 +201,9 @@ impl ConnectionState {
             budget,
             notices: 0,
             outside: 0,
+            peak_queued: 0,
+            peak_outside: 0,
+            peak_unanswered: 0,
             metrics: Arc::new(ConnectionMetrics::default()),
             ended: Vec::new(),
             ended_here: VecDeque::new(),
@@ -174,14 +218,27 @@ impl ConnectionState {
             wake: Arc::new(Notify::new()),
         }
     }
-    fn publish_metrics(&self) {
+    #[inline]
+    fn publish_queued(&mut self) {
         self.metrics.queued.store(self.queued_bytes, Ordering::Relaxed);
+        if self.queued_bytes > self.peak_queued {
+            self.peak_queued = self.queued_bytes;
+            self.metrics.peak_queued.store(self.queued_bytes, Ordering::Relaxed);
+        }
+    }
+    fn publish_metrics(&mut self) {
+        self.publish_queued();
         self.metrics.outside.store(self.outside, Ordering::Relaxed);
         self.metrics.notices.store(self.notices, Ordering::Relaxed);
-        self.metrics.peak_queued.fetch_max(self.queued_bytes, Ordering::Relaxed);
-        self.metrics.peak_outside.fetch_max(self.outside, Ordering::Relaxed);
+        if self.outside > self.peak_outside {
+            self.peak_outside = self.outside;
+            self.metrics.peak_outside.store(self.outside, Ordering::Relaxed);
+        }
         self.metrics.unanswered.store(self.unanswered, Ordering::Relaxed);
-        self.metrics.peak_unanswered.fetch_max(self.unanswered, Ordering::Relaxed);
+        if self.unanswered > self.peak_unanswered {
+            self.peak_unanswered = self.unanswered;
+            self.metrics.peak_unanswered.store(self.unanswered, Ordering::Relaxed);
+        }
     }
     pub fn queued_bytes(&self) -> usize {
         self.queued_bytes
@@ -209,24 +266,26 @@ impl ConnectionState {
     ) -> Result<(), ConnError> {
         // Pending notices reserve their old subscription's slot until written,
         // so repeated sub/drop cycles cannot grow the out-of-budget notice queue.
-        if self.subscriptions.len() + self.notices >= MAX_SUBSCRIPTIONS {
+        if self.subscriptions.len().saturating_add(self.notices) >= MAX_SUBSCRIPTIONS {
             return Err(ConnError::TooManySubscriptions);
         }
         let sid = sid.into();
         if !crate::wire::identifier_fits(&sid) {
             return Err(ConnError::IdentifierTooLong);
         }
-        if self.subscriptions.contains_key(&sid) {
+        if self.subscriptions.contains_key(sid.as_str()) {
             return Err(ConnError::DuplicateSubscription(sid));
         }
-        self.ended_here.retain(|ended| *ended != sid);
+        self.ended_here.retain(|ended| ended.as_ref() != sid.as_str());
         let control = Arc::new(SubscriptionControl::default());
         control.known.store(cursor.is_some(), Ordering::Release);
         let cursor = cursor.unwrap_or_default();
         control.written.store(cursor.0, Ordering::Release);
+        let sid: Arc<str> = Arc::from(sid);
         self.subscriptions.insert(
-            sid,
+            sid.clone(),
             SubscriptionState {
+                sid,
                 sent: 0,
                 consumed: 0,
                 cursor,
@@ -244,7 +303,7 @@ impl ConnectionState {
         if let Some(sub) = self.subscriptions.remove(sid) {
             sub.control.end();
             self.remove_queued_for(&sub.control);
-            self.publish_metrics();
+            self.publish_queued();
             true
         } else {
             false
@@ -252,12 +311,12 @@ impl ConnectionState {
     }
     /// A sid this connection ended itself and still keeps.
     pub(super) fn ended_here(&self, sid: &str) -> bool {
-        self.ended_here.iter().any(|ended| ended == sid)
+        self.ended_here.iter().any(|ended| ended.as_ref() == sid)
     }
     /// The client's `unsub` of a sid this connection ended itself: it is forgotten, and the
     /// request is answered with nothing. False for a sid the connection never ended.
     pub(super) fn unsubscribe_ended(&mut self, sid: &str) -> bool {
-        let Some(at) = self.ended_here.iter().position(|ended| ended == sid) else {
+        let Some(at) = self.ended_here.iter().position(|ended| ended.as_ref() == sid) else {
             return false;
         };
         self.ended_here.remove(at);
@@ -267,14 +326,13 @@ impl ConnectionState {
     /// Returns a cursor only when new credit revives a stopped source. Credit for a sid this
     /// connection ended itself is taken and does nothing.
     pub fn credit(&mut self, credit: Credit) -> Result<Option<Cursor>, ConnError> {
-        if !self.subscriptions.contains_key(&credit.sid) && self.ended_here.contains(&credit.sid) {
-            self.metrics.after_end.fetch_add(1, Ordering::Relaxed);
-            return Ok(None);
-        }
-        let sub = self
-            .subscriptions
-            .get_mut(&credit.sid)
-            .ok_or_else(|| ConnError::UnknownSubscription(credit.sid.clone()))?;
+        let Some(sub) = self.subscriptions.get_mut(credit.sid.as_str()) else {
+            if self.ended_here(credit.sid.as_str()) {
+                self.metrics.after_end.fetch_add(1, Ordering::Relaxed);
+                return Ok(None);
+            }
+            return Err(ConnError::UnknownSubscription(credit.sid));
+        };
         // A client may report consumption ahead of a whole socket write. Credit
         // is bounded by frames taken, not by the writer's current progress.
         let consumed = credit.consumed.min(sub.sent).max(sub.consumed);
@@ -321,20 +379,21 @@ impl ConnectionState {
         if exact {
             sub.taken = cursor;
         }
-        self.queued_bytes += bytes;
+        let lease_sid = sub.sid.clone();
+        self.queued_bytes = self.queued_bytes.saturating_add(bytes);
         if own_reply {
             self.reserved = self.reserved.saturating_sub(bytes);
         }
-        self.queue.push_back(Queued::Data(FrameLease {
-            sid: Some(sid.to_owned()),
-            control: Some(control.clone()),
+        self.queue.push_back(Queued::Data(FrameLease::from_frame(
+            Some(lease_sid),
+            Some(control.clone()),
             cursor,
             exact,
-            bytes: frame.encode(),
-            notice: false,
-            outside: 0,
-        }));
-        self.publish_metrics();
+            frame,
+            false,
+            0,
+        )));
+        self.publish_queued();
         self.wake.notify_one();
         Offer::Taken
     }
@@ -380,7 +439,7 @@ impl ConnectionState {
             return false;
         }
         let room = max_bytes.min(self.reserved);
-        self.reserved -= room;
+        self.reserved = self.reserved.saturating_sub(room);
         self.relay_held = room;
         self.relay_waiting = true;
         true
@@ -397,21 +456,22 @@ impl ConnectionState {
         self.queue_later(frame)
     }
     fn queue_later(&mut self, frame: Frame) -> Result<(), ConnError> {
-        let result = if self.queued_bytes.saturating_add(frame.encoded_len()) > self.budget {
+        let len = frame.encoded_len();
+        let result = if self.queued_bytes.saturating_add(len) > self.budget {
             self.broken = true;
             self.metrics.failed_replies.fetch_add(1, Ordering::Relaxed);
             Err(ConnError::ReplyBudget)
         } else {
-            self.queued_bytes += frame.encoded_len();
-            self.queue.push_back(Queued::Data(FrameLease {
-                sid: None,
-                control: None,
-                cursor: Cursor(0),
-                exact: false,
-                bytes: frame.encode(),
-                notice: false,
-                outside: 0,
-            }));
+            self.queued_bytes = self.queued_bytes.saturating_add(len);
+            self.queue.push_back(Queued::Data(FrameLease::from_frame(
+                None,
+                None,
+                Cursor(0),
+                false,
+                frame,
+                false,
+                0,
+            )));
             Ok(())
         };
         self.publish_metrics();
@@ -441,27 +501,28 @@ impl ConnectionState {
         self.reply_control = None;
     }
     pub fn offer_reply(&mut self, frame: Frame) -> Result<(), ConnError> {
-        if self.queued_bytes.saturating_add(frame.encoded_len()) > self.budget {
+        let len = frame.encoded_len();
+        if self.queued_bytes.saturating_add(len) > self.budget {
             return Err(ConnError::ReplyBudget);
         }
-        self.queued_bytes += frame.encoded_len();
+        self.queued_bytes = self.queued_bytes.saturating_add(len);
         // A source on another runtime thread may offer before release_reply.
         // The bytes now queued have consumed this much of the request's reserve.
-        self.reserved = self.reserved.saturating_sub(frame.encoded_len());
-        self.queue.push_back(Queued::Data(FrameLease {
-            sid: None,
-            control: None,
-            cursor: Cursor(0),
-            exact: false,
-            bytes: frame.encode(),
-            notice: false,
-            outside: 0,
-        }));
-        self.publish_metrics();
+        self.reserved = self.reserved.saturating_sub(len);
+        self.queue.push_back(Queued::Data(FrameLease::from_frame(
+            None,
+            None,
+            Cursor(0),
+            false,
+            frame,
+            false,
+            0,
+        )));
+        self.publish_queued();
         self.wake.notify_one();
         Ok(())
     }
-    pub(super) fn take_ended(&mut self) -> Vec<String> {
+    pub(super) fn take_ended(&mut self) -> Vec<Arc<str>> {
         std::mem::take(&mut self.ended)
     }
 
@@ -476,15 +537,15 @@ impl ConnectionState {
                     .load(Ordering::Acquire)
                     .then(|| Cursor(control.written.load(Ordering::Acquire)));
                 let frame = notice_frame(&sid, cursor, &kind).ok()?;
-                Some(FrameLease {
-                    sid: Some(sid),
-                    control: Some(control),
-                    cursor: cursor.unwrap_or_default(),
-                    exact: false,
-                    bytes: frame.encode(),
-                    notice: true,
-                    outside: held,
-                })
+                Some(FrameLease::from_frame(
+                    Some(sid),
+                    Some(control),
+                    cursor.unwrap_or_default(),
+                    false,
+                    frame,
+                    true,
+                    held,
+                ))
             }
         }
     }
@@ -492,8 +553,9 @@ impl ConnectionState {
         if lease.notice {
             self.notices = self.notices.saturating_sub(1);
             self.outside = self.outside.saturating_sub(lease.outside);
+            self.publish_metrics();
         } else {
-            self.queued_bytes = self.queued_bytes.saturating_sub(lease.bytes.len());
+            self.queued_bytes = self.queued_bytes.saturating_sub(lease.encoded_len());
             if lease.exact
                 && let Some(control) = &lease.control
             {
@@ -502,17 +564,17 @@ impl ConnectionState {
             }
             if lease.exact
                 && let Some(sid) = &lease.sid
-                && let Some(sub) = self.subscriptions.get_mut(sid)
+                && let Some(sub) = self.subscriptions.get_mut(sid.as_ref())
                 && lease.control.as_ref().is_some_and(|c| Arc::ptr_eq(c, &sub.control))
             {
                 sub.cursor = lease.cursor;
             }
+            self.publish_queued();
         }
-        self.publish_metrics();
     }
     pub(super) fn abandon(&mut self, lease: &FrameLease) {
-        self.queued_bytes = self.queued_bytes.saturating_sub(lease.bytes.len());
-        self.publish_metrics();
+        self.queued_bytes = self.queued_bytes.saturating_sub(lease.encoded_len());
+        self.publish_queued();
     }
 
     pub(super) fn fail_from(&mut self, sid: &str, control: &Arc<SubscriptionControl>) {
@@ -529,22 +591,17 @@ impl ConnectionState {
         sub.control.end();
         self.remove_queued_for(&sub.control);
         let cursor = Cursor(sub.control.written.load(Ordering::Acquire));
-        self.notices += 1;
-        self.ended.push(sid.to_owned());
+        self.notices = self.notices.saturating_add(1);
+        self.ended.push(sub.sid.clone());
         if self.ended_here.len() == MAX_SUBSCRIPTIONS {
             self.ended_here.pop_front();
             self.metrics.ends_forgotten.fetch_add(1, Ordering::Relaxed);
         }
-        self.ended_here.push_back(sid.to_owned());
+        self.ended_here.push_back(sub.sid.clone());
         let held =
-            notice_frame(sid, Some(Cursor(u64::MAX)), &kind).map_or(0, |frame| frame.encoded_len());
+            notice_frame(&sub.sid, Some(Cursor(u64::MAX)), &kind).map_or(0, |f| f.encoded_len());
         self.outside = self.outside.saturating_add(held);
-        self.queue.push_back(Queued::Notice {
-            sid: sid.to_owned(),
-            control: sub.control,
-            held,
-            kind,
-        });
+        self.queue.push_back(Queued::Notice { sid: sub.sid, control: sub.control, held, kind });
         self.publish_metrics();
         cursor
     }
@@ -553,7 +610,7 @@ impl ConnectionState {
             if let Queued::Data(lease) = queued
                 && lease.control.as_ref().is_some_and(|c| Arc::ptr_eq(c, control))
             {
-                self.queued_bytes = self.queued_bytes.saturating_sub(lease.bytes.len());
+                self.queued_bytes = self.queued_bytes.saturating_sub(lease.encoded_len());
                 false
             } else {
                 true

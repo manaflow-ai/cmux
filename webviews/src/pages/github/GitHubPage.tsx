@@ -112,9 +112,15 @@ type Check = LinkedPullRequest["checkList"][number];
 
 /** The checks by outcome: failing, then running, then passed. */
 export function groupChecks(list: readonly Check[]) {
-  const failed = list.filter((check) => check.state === "failed");
-  const pending = list.filter((check) => check.state === "pending");
-  const passed = list.filter((check) => check.state !== "failed" && check.state !== "pending");
+  const failed: (typeof list)[number][] = [];
+  const pending: (typeof list)[number][] = [];
+  const passed: (typeof list)[number][] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const check = list[i]!;
+    if (check.state === "failed") failed.push(check);
+    else if (check.state === "pending") pending.push(check);
+    else passed.push(check);
+  }
   return { failed, pending, passed };
 }
 
@@ -123,7 +129,13 @@ export function fileCells(add: number, del: number): ("add" | "del" | "none")[] 
   const total = add + del;
   const filled = Math.min(5, total);
   const adds = total ? Math.round((filled * add) / total) : 0;
-  return Array.from({ length: 5 }, (_, at) => (at < adds ? "add" : at < filled ? "del" : "none"));
+  return [
+    0 < adds ? "add" : 0 < filled ? "del" : "none",
+    1 < adds ? "add" : 1 < filled ? "del" : "none",
+    2 < adds ? "add" : 2 < filled ? "del" : "none",
+    3 < adds ? "add" : 3 < filled ? "del" : "none",
+    4 < adds ? "add" : 4 < filled ? "del" : "none",
+  ];
 }
 
 export function GitHubPage({

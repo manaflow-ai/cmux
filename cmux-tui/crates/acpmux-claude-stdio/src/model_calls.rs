@@ -19,12 +19,16 @@
 //! `call_usage`), the record that already marks one main-loop call. Unix ms, on the daemon's clock,
 //! the clock every record's `at` is on. A subagent's calls are not timed: its stream is its own.
 
+use cmux_json::JsonSet as JsonExt;
 use serde_json::{Value, json};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Default)]
 pub(super) struct ModelClock {
     state: Mutex<State>,
+    /// True while a call is in flight and has not yet recorded a `thinking_delta`.
+    awaiting_thought: AtomicBool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -48,6 +52,7 @@ impl ModelClock {
     /// usage leaves nothing behind for the next one.
     pub(super) fn requested(&self, at: u64) {
         let mut state = self.state();
+        self.awaiting_thought.store(false, Ordering::Release);
         *state = State {
             requested_at: Some(at),
             last_ended_at: state.last_ended_at,
@@ -66,27 +71,34 @@ impl ModelClock {
             thought: false,
             last_ended_at: state.last_ended_at,
         };
+        self.awaiting_thought.store(true, Ordering::Release);
     }
 
     /// The call streamed thinking.
+    #[inline]
     pub(super) fn thought(&self) {
+        if !self.awaiting_thought.load(Ordering::Acquire) {
+            return;
+        }
         let mut state = self.state();
         if state.first_token_at.is_some() {
             state.thought = true;
         }
+        self.awaiting_thought.store(false, Ordering::Release);
     }
 
     /// The call's last token and usage (`message_delta`) at `at`: its timing, once, or None for a
     /// call whose start was not seen.
     pub(super) fn ended(&self, at: u64) -> Option<Value> {
         let mut state = self.state();
+        self.awaiting_thought.store(false, Ordering::Release);
         let first = state.first_token_at?;
         let mut timing = json!({"firstTokenAt": first, "lastTokenAt": at.max(first)});
         if let Some(requested) = state.requested_at {
-            timing["requestAt"] = json!(requested);
+            timing.set("requestAt", json!(requested));
         }
         if state.thought {
-            timing["thought"] = json!(true);
+            timing.set("thought", json!(true));
         }
         *state = State { last_ended_at: Some(at), ..State::default() };
         Some(timing)

@@ -1036,6 +1036,9 @@ alone = true
 # Its ** globs retain the whole-tree route when the table is used by a pull-request caller; the post-merge static
 # check always runs it at the merged tip.
 pr_scope = false
+# reads_diff = false: pure-tree export-settings-linux.sh + gen-strings.mjs check over tracked xcstrings and settings schemas
+# (never reads git diff, HEAD^1, or CI_PATHS_FILE).
+reads_diff = false
 title = "Page strings generate with no missing translation"
 about = "the settings export the pull request's sources make, then every React page's strings table, strict (webviews/scripts/pages/gen-strings.mjs)"
 needs = ["node"]
@@ -1569,6 +1572,7 @@ inputs = [
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
+  "cmux-tui/crates/cmux-lifeline/**",
   "workers/cmux-vm/sdk/**",
   "skills/cmux-cloud-vm/references/headless.md",
   "cmux-tui/rust-toolchain.toml",
@@ -3922,6 +3926,7 @@ inputs = [
   "cmux-tui/bindings/rust/tests/cases/*",
   "cmux-tui/bindings/rust/tests/common/*",
   "cmux-tui/bindings/rust/tests/it/*",
+  "cmux-tui/bindings/rust/tests/it_live/*",
   "cmux-tui/crates/cmux-json/*",
   "cmux-tui/crates/cmux-json/src/*",
   "cmux-tui/crates/cmux-link/*",
@@ -3930,9 +3935,11 @@ inputs = [
   "cmux-tui/crates/cmux-link/src/caller/supervised/*",
   "cmux-tui/crates/cmux-link/src/root_bootstrap/*",
   "cmux-tui/crates/cmux-link/tests/*",
+  "cmux-tui/crates/cmux-link/tests/it/*",
   "cmux-tui/crates/cmux-process/*",
   "cmux-tui/crates/cmux-process/src/*",
   "cmux-tui/crates/cmux-process/tests/*",
+  "cmux-tui/crates/cmux-process/tests/it/*",
   "cmux-tui/crates/cmux-process/tests/support/*",
   "cmux-tui/crates/cmux-pty/*",
   "cmux-tui/crates/cmux-pty/src/*",
@@ -4413,8 +4420,9 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/workspace_registry/session_journal/*",
   "cmux-tui/crates/cmux-tui-core/src/workspace_registry/tests/*",
   "cmux-tui/crates/cmux-tui-core/tests/*",
-  "cmux-tui/crates/cmux-tui-core/tests/it/*",
   "cmux-tui/crates/cmux-tui-core/tests/fixtures/*",
+  "cmux-tui/crates/cmux-tui-core/tests/it/*",
+  "cmux-tui/crates/cmux-tui-core/tests/it_env/*",
   "cmux-tui/crates/cmux-tui-core/tests/support/*",
   "cmux-tui/persisted-formats/*",
   "cmux-tui/persisted-formats/agent-host-record/*",
@@ -4646,6 +4654,8 @@ inputs = [
   "cmux-tui/crates/cmux-tui/tests/holder_terminals/*",
   "cmux-tui/crates/cmux-tui/tests/it/*",
   "cmux-tui/crates/cmux-tui/tests/it/modules/*",
+  "cmux-tui/crates/cmux-tui/tests/it_env/*",
+  "cmux-tui/crates/cmux-tui/tests/it_stand_in/*",
   "cmux-tui/crates/cmux-tui/tests/journey_support/*",
   "cmux-tui/crates/cmux-tui/tests/link_sync/*",
   "cmux-tui/crates/cmux-tui/tests/projection_roundtrip_matrix/*",
@@ -5090,6 +5100,9 @@ job = "linux"
 tier = "push"
 timeout = 900
 alone = true
+# reads_diff = false: pure-tree rustfmt, clippy, cargo test, and musl build of cmux-cloud-cli and cmux-cloud-wire;
+# never reads git diff, HEAD^1, or CI_PATHS_FILE.
+reads_diff = false
 title = "cmux cloud CLI"
 about = "cmux-cloud-cli and cmux-cloud-wire are rustfmt-clean, pass clippy and their tests, and the CLI builds for x86_64 musl"
 needs = ["rust"]
@@ -5101,6 +5114,7 @@ inputs = [
   "backend/catalog/cloud-operations.json",
   "backend/catalog/cloud-vectors.json",
   "cmux-tui/Cargo.*",
+  "cmux-tui/rust-toolchain.toml",
   ".github/actions/setup-cmux-tui-rust/action.yml",
   "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-cloud-cli.yml",
@@ -5159,6 +5173,7 @@ rustup toolchain install "$channel" --profile minimal
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC=""
 unset CMUX_ZIG ZIG
+export ACPMUX_BUILD_OVERRIDE="${ACPMUX_BUILD_OVERRIDE:-clippy-seed}" CMUX_TUI_BUILD_COMMIT="${CMUX_TUI_BUILD_COMMIT:-clippy-seed}" CMUX_TUI_BUILD_TIME="${CMUX_TUI_BUILD_TIME:-0}"
 bash scripts/ci/app-store-shelf-check.sh
 '''
 
@@ -5226,6 +5241,9 @@ job = "linux"
 tier = "push"
 timeout = 1800
 alone = true
+# reads_diff = false: pure-tree toolchain parity, provider grep, clippy, cargo test, and openapi regenerate check
+# over the standalone workers/cmux-vm/cli workspace; never reads git diff, HEAD^1, or CI_PATHS_FILE.
+reads_diff = false
 title = "cmux VM Rust clients"
 about = "the cmux VM CLI workspace's toolchain pin matches cmux-tui's, it passes clippy and its tests, its generated client matches openapi.json, and the clients never name the upstream provider"
 needs = ["rust"]
@@ -5234,6 +5252,7 @@ inputs = [
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
+  "cmux-tui/crates/cmux-lifeline/**",
   "workers/cmux-vm/sdk/**",
   "skills/cmux-cloud-vm/references/headless.md",
   "cmux-tui/rust-toolchain.toml",
@@ -5942,6 +5961,9 @@ job = "ios"
 # After the kit, on the same simulator; it has the fleet build the xcframework when the kit did not run.
 alone = true
 timeout = 2700
+# reads_diff = false: pure-tree CmuxMobileLinkFFI + CmuxMobileKit phone reliability matrix tests on iOS simulator
+# (same ios_link_ffi.sh + ios_sim_udid.py + xcodebuild test pattern as ios-kit; never reads git diff, HEAD^1, or CI_PATHS_FILE).
+reads_diff = false
 title = "iOS matrix: phone cells (iOS simulator)"
 about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iPhone simulator (scripts/ci/ios_sim_udid.py), then the matrix report for the ios suite"
 needs = ["rust"]
@@ -6198,7 +6220,7 @@ land_gate = true
 timeout = 900
 title = "Swift typecheck (changed targets)"
 about = "swift build --target of every SwiftPM target the change reaches, Swift 6 mode: actor-isolation errors and a missing await fail here in minutes (scripts/cmux-next/swift-isolation-typecheck.sh)"
-inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh"]
+inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh", "scripts/cmux-next/swift_typecheck_prism_cache.py"]
 run = '''
 [ "${CI_STEP_NAMED:-}" = swift-isolation-typecheck ] || { echo "runs only by name: cmux-ci run --step swift-isolation-typecheck"; exit 0; }
 bash scripts/cmux-next/swift-isolation-typecheck.sh
