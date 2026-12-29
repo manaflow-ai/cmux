@@ -5,7 +5,6 @@ import CmuxNextCompat
 import CmuxNextDesign
 public import CmuxNextImportSuggestions
 public import CmuxNextPageContract
-import CmuxNextWakeups
 import Observation
 
 /// The import suggestion cards for the whole app: it scans this Mac off the

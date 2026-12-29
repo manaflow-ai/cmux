@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// One browser profile (plans/cmux-next/data-model.md section 5): a name, an

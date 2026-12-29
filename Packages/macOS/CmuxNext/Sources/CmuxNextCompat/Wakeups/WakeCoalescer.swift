@@ -1,5 +1,4 @@
 import Foundation
-import CmuxNextCompat
 
 /// Runs deadlines that may come a little early on a wake that already happened, so an idle app's periodic
 /// checks share one wake instead of each taking its own (plans/cmux-next/idle-wakeups.md).

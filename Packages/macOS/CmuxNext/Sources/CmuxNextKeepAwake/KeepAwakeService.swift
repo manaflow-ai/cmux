@@ -1,5 +1,4 @@
 public import CmuxNextCompat
-import CmuxNextWakeups
 import Foundation
 
 /// Holds off idle system sleep while an agent on this Mac works
