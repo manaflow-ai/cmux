@@ -13,6 +13,28 @@ import CmuxNextWakeups
 /// Leo, 2026-11-22: "vacuous decisions like that should be just done". Try Again shows only when loading again would
 /// send a form (``BrowserLoadError/sentForm``), which the person chooses.
 final class LoadErrorView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let background: ColorKey
+        let primary: ColorKey
+        let secondary: ColorKey
+        let scale: CGFloat
+    }
+
     var onRetry: (() -> Void)?
     /// The page came into sight or left it: shown (not hidden), in a window not covered or minimized.
     var onSightChanged: ((Bool) -> Void)?
@@ -32,6 +54,10 @@ final class LoadErrorView: NSView {
     private let density = DensityBinding()
     private weak var followedWindow: NSWindow?
     private var reportedSight: Bool?
+    private var appliedError: BrowserLoadError?
+    private var appliedThemeKey: ThemeKey?
+    var onShowWrite: (@MainActor () -> Void)?
+    var onUpdateColors: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -52,12 +78,16 @@ final class LoadErrorView: NSView {
             density.bind(stack.widthAnchor.constraint(lessThanOrEqualToConstant: 0)) { BrowserMetrics.promptMaxWidth },
         ])
         density.update { [titleLabel, messageLabel, detailsLabel] in
-            titleLabel.font = BrowserMetrics.errorTitleFont
-            messageLabel.font = BrowserMetrics.bodyFont
-            messageLabel.preferredMaxLayoutWidth = BrowserMetrics.promptMaxWidth
-            detailsLabel.font = BrowserMetrics.bodyFont
-            detailsLabel.preferredMaxLayoutWidth = BrowserMetrics.promptMaxWidth
-            stack.spacing = BrowserMetrics.overlayPadding
+            if titleLabel.font != BrowserMetrics.errorTitleFont { titleLabel.font = BrowserMetrics.errorTitleFont }
+            if messageLabel.font != BrowserMetrics.bodyFont { messageLabel.font = BrowserMetrics.bodyFont }
+            if messageLabel.preferredMaxLayoutWidth != BrowserMetrics.promptMaxWidth {
+                messageLabel.preferredMaxLayoutWidth = BrowserMetrics.promptMaxWidth
+            }
+            if detailsLabel.font != BrowserMetrics.bodyFont { detailsLabel.font = BrowserMetrics.bodyFont }
+            if detailsLabel.preferredMaxLayoutWidth != BrowserMetrics.promptMaxWidth {
+                detailsLabel.preferredMaxLayoutWidth = BrowserMetrics.promptMaxWidth
+            }
+            if stack.spacing != BrowserMetrics.overlayPadding { stack.spacing = BrowserMetrics.overlayPadding }
         }
         density.start()
         updateColors()
@@ -67,24 +97,35 @@ final class LoadErrorView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func show(_ error: BrowserLoadError) {
+        if appliedError == error, !isHidden, !showsDetails {
+            updateColors()
+            return
+        }
+        appliedError = error
         let host = error.failingURL?.host()
         isCertificateInterstitial = error.isCertificateError && host != nil
         if isCertificateInterstitial, let host {
-            titleLabel.stringValue = Strings.certificateTitle
-            messageLabel.stringValue = Strings.certificateMessage(host: host)
-            proceedButton.title = Strings.certificateProceed(host: host)
-            detailsLabel.stringValue = Strings.certificateDetails(host: host, reason: error.message)
+            if titleLabel.stringValue != Strings.certificateTitle { titleLabel.stringValue = Strings.certificateTitle }
+            let msg = Strings.certificateMessage(host: host)
+            if messageLabel.stringValue != msg { messageLabel.stringValue = msg }
+            let proceedTitle = Strings.certificateProceed(host: host)
+            if proceedButton.title != proceedTitle { proceedButton.title = proceedTitle }
+            let details = Strings.certificateDetails(host: host, reason: error.message)
+            if detailsLabel.stringValue != details { detailsLabel.stringValue = details }
         } else {
-            titleLabel.stringValue = Strings.loadFailedTitle
-            messageLabel.stringValue = error.message
+            if titleLabel.stringValue != Strings.loadFailedTitle { titleLabel.stringValue = Strings.loadFailedTitle }
+            if messageLabel.stringValue != error.message { messageLabel.stringValue = error.message }
         }
         // retry-prompt-ok: loading again would send a form or reload a form's result (BR-R1); every other failure
         // reloads by itself (a network failure) or is the toolbar Reload's.
-        retryButton.isHidden = isCertificateInterstitial || !error.sentForm
-        backButton.isHidden = !isCertificateInterstitial
+        let retryHidden = isCertificateInterstitial || !error.sentForm
+        if retryButton.isHidden != retryHidden { retryButton.isHidden = retryHidden }
+        let backHidden = !isCertificateInterstitial
+        if backButton.isHidden != backHidden { backButton.isHidden = backHidden }
         showsDetails = false
         applyDetails()
-        isHidden = false
+        if isHidden { isHidden = false }
+        onShowWrite?()
         updateColors()
     }
 
@@ -94,6 +135,7 @@ final class LoadErrorView: NSView {
         followedWindow = window
         // The app's one occlusion observer tells this view (minimizing changes occlusion too).
         if let window { FrameScheduler.followSight(of: window, owner: self) { [weak self] in self?.reportSight() } }
+        updateColors()
         reportSight()
     }
 
@@ -122,11 +164,26 @@ final class LoadErrorView: NSView {
 
     /// Opaque theme color: the failed page must not show through.
     private func updateColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            layer?.backgroundColor = Palette.pageBackground.cgColor
-            titleLabel.textColor = Palette.textPrimary
-            messageLabel.textColor = Palette.textSecondary
-            detailsLabel.textColor = Palette.textSecondary
+            let background = Palette.pageBackground
+            let primary = Palette.textPrimary
+            let secondary = Palette.textSecondary
+            let key: ThemeKey?
+            if let bgKey = ColorKey(background),
+               let primaryKey = ColorKey(primary),
+               let secondaryKey = ColorKey(secondary) {
+                key = ThemeKey(background: bgKey, primary: primaryKey, secondary: secondaryKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            layer?.backgroundColor = background.cgColor
+            titleLabel.textColor = primary
+            messageLabel.textColor = secondary
+            detailsLabel.textColor = secondary
+            appliedThemeKey = key
+            onUpdateColors?()
         }
     }
 
@@ -146,10 +203,13 @@ final class LoadErrorView: NSView {
 
     /// Proceed and the details show only on the interstitial, after Show Details.
     private func applyDetails() {
-        detailsButton.isHidden = !isCertificateInterstitial
-        detailsButton.title = showsDetails ? Strings.certificateHideDetails : Strings.certificateShowDetails
-        detailsLabel.isHidden = !(isCertificateInterstitial && showsDetails)
-        proceedButton.isHidden = detailsLabel.isHidden
+        let detailsHidden = !isCertificateInterstitial
+        if detailsButton.isHidden != detailsHidden { detailsButton.isHidden = detailsHidden }
+        let buttonTitle = showsDetails ? Strings.certificateHideDetails : Strings.certificateShowDetails
+        if detailsButton.title != buttonTitle { detailsButton.title = buttonTitle }
+        let labelHidden = !(isCertificateInterstitial && showsDetails)
+        if detailsLabel.isHidden != labelHidden { detailsLabel.isHidden = labelHidden }
+        if proceedButton.isHidden != labelHidden { proceedButton.isHidden = labelHidden }
     }
 
     /// Return on the interstitial goes Back to Safety. A key handler on the
