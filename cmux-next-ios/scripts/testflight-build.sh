@@ -441,10 +441,14 @@ Import one of their .p12 files into the login keychain (see verify/testflight-re
   # are signed in only when the profile carries Associated Domains: the build
   # then gets CMUX_MOBILE_ASSOCIATED_DOMAINS=YES (project.yml), and
   # check_entitlements and the --from-archive signing expect exactly this set.
-  read -r profile_time_sensitive profile_associated_domains < <(python3 -I -c '
+  # Declared Age Range (docs/AGE-RANGE.md) is in every TestFlight entitlements file too, and the
+  # capability can be turned on only on the developer website: without it an internal build is
+  # signed without the key (the app then never learns a range), and a build App Review may take is
+  # refused.
+  read -r profile_time_sensitive profile_associated_domains profile_age_range < <(python3 -I -c '
 import plistlib,sys
 have=plistlib.load(open(sys.argv[1],"rb")).get("Entitlements",{})
-print(int("com.apple.developer.usernotifications.time-sensitive" in have), int("com.apple.developer.associated-domains" in have))' \
+print(int("com.apple.developer.usernotifications.time-sensitive" in have), int("com.apple.developer.associated-domains" in have), int("com.apple.developer.declared-age-range" in have))' \
     "$private/profile.plist") || die "could not read the capabilities of \"$profile_name\""
   [[ "$profile_time_sensitive" == 1 ]] || die "\"$profile_name\" lacks Time Sensitive notifications. Turn on USERNOTIFICATIONS_TIMESENSITIVE for $bundle_id (scripts/asc_ensure_signing.py does it for the App Store profile) and regenerate the profile."
   if [[ "$profile_associated_domains" == 1 ]]; then
@@ -454,12 +458,22 @@ print(int("com.apple.developer.usernotifications.time-sensitive" in have), int("
     echo "::warning::\"$profile_name\" lacks Associated Domains: https cmux links open Safari, not this build. Turn on ASSOCIATED_DOMAINS for $bundle_id and regenerate the profile (verify/deep-links.md)." >&2
     notes+=("Signed without universal links: \"$profile_name\" lacks the Associated Domains capability.")
   fi
+  if [[ "$profile_age_range" == 1 ]]; then
+    echo "ok: profile carries Declared Age Range"
+  elif [[ $submittable == 1 ]]; then
+    die "\"$profile_name\" lacks Declared Age Range, which California's age signal law needs from 2027-01-01. Turn the capability on for $bundle_id on developer.apple.com (Identifiers) and regenerate the profile (cmux-next-ios/docs/AGE-RANGE.md)."
+  else
+    echo "::warning::\"$profile_name\" lacks Declared Age Range: this build never learns an age range. Turn the capability on for $bundle_id on developer.apple.com and regenerate the profile (cmux-next-ios/docs/AGE-RANGE.md)." >&2
+    notes+=("Signed without Declared Age Range: \"$profile_name\" lacks the capability.")
+  fi
   python3 -I - "$script_dir/../App/CmuxMobileApp-TestFlight-Links.entitlements" "$associated_domains" \
-      "$private/optional-ent.plist" <<'PY' || die "could not write the optional entitlements"
+      "$private/optional-ent.plist" "$profile_age_range" <<'PY' || die "could not write the optional entitlements"
 import plistlib,sys
 out={"com.apple.developer.usernotifications.time-sensitive":True}
 if sys.argv[2]=="YES":
     out["com.apple.developer.associated-domains"]=plistlib.load(open(sys.argv[1],"rb"))["com.apple.developer.associated-domains"]
+if sys.argv[4]=="1":
+    out["com.apple.developer.declared-age-range"]=True
 plistlib.dump(out,open(sys.argv[3],"wb"))
 PY
 fi
@@ -664,6 +678,15 @@ else
          CMUX_MOBILE_APP_PROFILE="$profile_uuid" CMUX_MOBILE_CONTENT_EXTENSION_PROFILE="$ext_profile_uuid"
          CMUX_MOBILE_SERVICE_EXTENSION_PROFILE="$svc_profile_uuid"
          CMUX_MOBILE_ASSOCIATED_DOMAINS="$associated_domains")
+  if [[ "$profile_age_range" != 1 ]]; then
+    # The checked-in files without the key the profile lacks (signing fails on one it does not carry).
+    for pair in ENTITLEMENTS_NO:TestFlight ENTITLEMENTS_YES:TestFlight-Links \
+                GROUP_ENTITLEMENTS_NO:TestFlight-Group GROUP_ENTITLEMENTS_YES:TestFlight-Links-Group; do
+      cp "$work/src/cmux-next-ios/App/CmuxMobileApp-${pair#*:}.entitlements" "$private/${pair#*:}.entitlements"
+      plutil -remove 'com\.apple\.developer\.declared-age-range' "$private/${pair#*:}.entitlements"
+      args+=("CMUX_MOBILE_DISTRIBUTION_${pair%%:*}=$private/${pair#*:}.entitlements")
+    done
+  fi
 fi
 # Swift packages: resolve on their own, with bounded backoff, then archive with
 # no package fetch. On 11-26 GitHub answered a fleet Mac's clones of

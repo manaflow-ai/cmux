@@ -58,6 +58,10 @@ What stays, and why:
 - **Consent the phone shows for itself.** Chief's AI consent, the informational alert on a
   Mac's folders' first use, and the phone's own per-Mac choice to use a Mac's sign-ins in its
   browser (`site-data`).
+- **The age law's answer.** Where an age law applies and iOS shares a range under 18, the app closes
+  and signs out on that device (docs/AGE-RANGE.md, 2026-12-26). It refuses the person, not the phone:
+  nothing on the Mac changes, and no request an approved phone sends is judged by it. The range never
+  leaves the device.
 - **Not phone policy.** macOS privacy (TCC: a phone never raises a macOS prompt, and never has fewer
   of the app's grants than the Mac app; "macOS privacy from an approved phone" below),
   the phone's own DNS-rebinding guard on `localhost`, secret redaction and sealing of what leaves

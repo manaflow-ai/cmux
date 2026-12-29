@@ -85,6 +85,13 @@ public struct RootView: View {
     @State private var billing: BillingModel?
     /// DEBUG `devswitch.billing.enabled` (``BillingGate``); release builds ignore it.
     @AppStorage(BillingGate.switchKey) private var billingSwitch: String?
+    /// Closes the app to a person whose shared age range is under 18 (docs/AGE-RANGE.md).
+    @State private var age = AgeRangeSystem.makeGate()
+    @Environment(\.scenePhase) private var scenePhase
+    #if DEBUG
+    /// DEBUG `devswitch.age.signal` (`AgeRangeSystem.picked`).
+    @AppStorage(DevSwitch.ageSignal.key) private var ageSwitch: String?
+    #endif
     private let options: ShellLaunchOptions
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, options: ShellLaunchOptions = ShellLaunchOptions()) {
@@ -106,7 +113,7 @@ public struct RootView: View {
         #endif
     }
 
-    private enum Destination: Hashable { case welcome, setup, shell }
+    private enum Destination: Hashable { case underage, welcome, setup, shell }
 
     /// The screen changed (sign-in, sign-out, setup's end), in place and settled (the `.transaction`
     /// on the screens). The motion over it: when the email sheet's code signed in, the sheet slides
@@ -133,6 +140,7 @@ public struct RootView: View {
     }
 
     private var destination: Destination {
+        if age.isBlocked { return .underage }
         guard auth.isSignedIn else { return .welcome }
         if setupFinished { return .shell }
         return accountSetupComplete && !options.forceSetup ? .shell : .setup
@@ -156,6 +164,8 @@ public struct RootView: View {
             if launchFinished {
                 Group {
                     switch destination {
+                    case .underage:
+                        UnderageView(isChecking: age.isChecking, stillBlocked: age.stillBlocked) { Task { await age.checkAgain() } }
                     case .welcome:
                         WelcomeView(auth: auth, showsEmail: $showsEmail, playsLaunchIntro: welcomeCut, initialEmail: options.initialEmail)
                     case .setup:
@@ -207,6 +217,22 @@ public struct RootView: View {
         // so the old screen was gone and the new one faded in from the bare background (T48).
         .transaction(value: destination) { $0.disablesAnimations = true }
         .onChange(of: destination) { handOff() }
+        // The app is in front, drawn and unlocked: iOS can show its age range sheet. Its own Task, since that sheet
+        // makes the scene inactive, which would cancel a `.task(id:)` before the person answers.
+        .onChange(of: canAskAge, initial: true) { _, can in
+            if can { Task { await age.check() } }
+        }
+        // Closed for age: the account leaves this device, so no push, link, shortcut or live data outlives the screen.
+        .onChange(of: age.isBlocked && auth.isResolved && auth.isSignedIn, initial: true) { _, leaves in
+            guard leaves else { return }
+            machineInvite = nil
+            Task { await auth.signOut() }
+        }
+        #if DEBUG
+        .onChange(of: ageSwitch) { _, _ in
+            Task { await age.restart(system: AgeRangeSystem.picked(), store: AgeRangeSystem.pickedStore()) }
+        }
+        #endif
         .environment(\.mobileKeyboardFrameTracker, keyboard)
         // A fold or unfold changes the window's size classes with no rotation: the app's
         // orientations follow its layout class.
@@ -358,7 +384,11 @@ public struct RootView: View {
         }
     }
 
+    private var canAskAge: Bool { launchFinished && scenePhase == .active && !NotificationRouter.shared.appLocked }
+
     private func open(_ opened: OpenedURL) {
+        // Closed for age: only a developer switch (DEBUG) still applies.
+        if age.isBlocked, !opened.isDevSwitch { return }
         switch opened {
         case .machineInvite(let invite):
             log.info("opening a Mac's invite for a new machine")

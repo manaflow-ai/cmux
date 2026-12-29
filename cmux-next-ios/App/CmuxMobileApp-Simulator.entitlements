@@ -22,5 +22,9 @@
 		<string>applinks:cmux.com</string>
 		<string>applinks:www.cmux.com</string>
 	</array>
+	<!-- Declared Age Range: AgeGate asks iOS for the person's age range where an age law applies
+	     (docs/AGE-RANGE.md). -->
+	<key>com.apple.developer.declared-age-range</key>
+	<true/>
 </dict>
 </plist>
