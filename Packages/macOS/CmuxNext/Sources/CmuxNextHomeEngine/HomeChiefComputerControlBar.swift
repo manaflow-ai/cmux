@@ -104,6 +104,7 @@ public final class HomeChiefComputerControlBar: NSStackView {
         let failed: Bool
         let isBusy: Bool
         let language: String?
+        let takeOverTitle: String
     }
     private(set) var appliedFillKey: AppliedFillKey?
     private var appliedRedrawKey: AppliedRedrawKey?
@@ -199,7 +200,8 @@ public final class HomeChiefComputerControlBar: NSStackView {
         let currentState = hasSource ? state : nil
         let chiefName = hasSource ? chief() : ""
         let inputKey = RedrawInputKey(hasSource: hasSource, state: currentState, chief: chiefName,
-                                      failed: failed, isBusy: busy != nil, language: DesignSettings.shared.appLanguage)
+                                      failed: failed, isBusy: busy != nil, language: DesignSettings.shared.appLanguage,
+                                      takeOverTitle: HomeEngineStrings.computerTakeOver)
         guard appliedRedrawInputKey != inputKey else { return }
         appliedRedrawInputKey = inputKey
         let line = hasSource ? Self.line(currentState, chief: chiefName) : nil
