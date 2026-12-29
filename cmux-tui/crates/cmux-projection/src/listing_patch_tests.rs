@@ -204,3 +204,61 @@ fn in_place_and_structural_patches_handle_hashes_kept_implicit_prune_and_case_co
     };
     assert!(old.patched(&patch_below_file).is_err());
 }
+
+#[test]
+fn child_first_journal_patch_replacing_file_with_dir_succeeds() {
+    let old = base();
+    // Old has file `README.md`; journal patch lists new child BEFORE replacing `README.md` with a Dir.
+    let patch = Patch {
+        from: 1,
+        to: 2,
+        changes: vec![
+            Change::Put {
+                path: "README.md/nested.txt".into(),
+                kind: Kind::File,
+                mode: 0o644,
+                size: 12,
+                mtime_ns: 9,
+                link: None,
+                hash: Some([7; 32]),
+                kept: None,
+            },
+            Change::Put {
+                path: "README.md".into(),
+                kind: Kind::Dir,
+                mode: 0o755,
+                size: 0,
+                mtime_ns: 9,
+                link: None,
+                hash: None,
+                kept: None,
+            },
+        ],
+    };
+    let out = old.patched(&patch).unwrap();
+    let dir_idx = out.resolve("README.md").unwrap();
+    assert_eq!(out.entry(dir_idx).unwrap().kind, Kind::Dir);
+    let child_idx = out.resolve("README.md/nested.txt").unwrap();
+    assert_eq!(out.entry(child_idx).unwrap().size, 12);
+    assert_eq!(out.hash(child_idx), Some(&[7; 32]));
+}
+
+#[test]
+fn untouched_empty_directory_matches_fresh_build_bytes_exactly() {
+    let empty_dir = Item {
+        path: "empty".into(),
+        kind: Kind::Dir,
+        mode: 0o755,
+        size: 0,
+        mtime_ns: 7,
+        link: None,
+    };
+    let old =
+        Manifest::build(1, vec![empty_dir.clone(), file("keep/a.rs", 2), file("drop/b.rs", 3)])
+            .unwrap();
+    let expected = Manifest::build(1, vec![empty_dir, file("keep/a.rs", 2)]).unwrap();
+    let patch = Patch { from: 1, to: 2, changes: vec![Change::Remove { path: "drop".into() }] };
+    let patched = old.patched(&patch).unwrap();
+    assert_eq!(patched, expected);
+    assert_eq!(patched.encode().unwrap(), expected.encode().unwrap());
+}

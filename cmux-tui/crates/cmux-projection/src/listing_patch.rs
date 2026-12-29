@@ -344,11 +344,7 @@ impl Manifest {
                     if let Some(above) = above {
                         for comp in above.split('/') {
                             check_name(comp).map_err(|error| anyhow::anyhow!("{path}: {error}"))?;
-                            let cur_kind = node_kind(self, &nodes, cur);
-                            anyhow::ensure!(
-                                matches!(cur_kind, None | Some(Kind::Dir)),
-                                "{path} is below a file"
-                            );
+
                             let existing_patch =
                                 nodes.get(cur).and_then(|n| n.children.get(comp).copied());
                             cur = if let Some(child_idx) = existing_patch {
@@ -391,11 +387,7 @@ impl Manifest {
                             };
                         }
                     }
-                    let parent_kind = node_kind(self, &nodes, cur);
-                    anyhow::ensure!(
-                        matches!(parent_kind, None | Some(Kind::Dir)),
-                        "{path} is below a file"
-                    );
+
                     let existing_patch = nodes.get(cur).and_then(|n| n.children.get(last).copied());
                     let target_idx = if let Some(child_idx) = existing_patch {
                         child_idx
@@ -465,6 +457,19 @@ impl Manifest {
             }
         }
 
+        // Validate final tree: no live non-directory may have live children (matches Manifest::build
+        // while allowing child-first journal patches such as `[Put("a/b", File), Put("a", Dir)]`).
+        for idx in 1..nodes.len() {
+            let has_live_children = nodes.get(idx).is_some_and(|n| {
+                !n.removed
+                    && n.children.values().any(|&c| nodes.get(c).is_some_and(|cn| !cn.removed))
+            });
+            if has_live_children {
+                let kind = node_kind(self, &nodes, idx);
+                anyhow::ensure!(matches!(kind, None | Some(Kind::Dir)), "a path is below a file");
+            }
+        }
+
         let has_hashes = self.hashed_count() > 0;
         let has_kept = self.kept_count() > 0;
         let old_hashes = self.hashes_map();
@@ -525,7 +530,7 @@ impl Manifest {
                             if has_kept && let Some(w) = old_kept.get(&old_child_idx) {
                                 new_kept.insert(new_idx, w.clone());
                             }
-                        } else if child.kind == Kind::Dir && child.children > 0 {
+                        } else if child.kind == Kind::Dir {
                             queue.push_back((new_idx, EmitNode::Untouched(old_child_idx)));
                         }
                     }
@@ -594,7 +599,7 @@ impl Manifest {
                                     if has_kept && let Some(w) = old_kept.get(&old_child_idx) {
                                         new_kept.insert(new_idx, w.clone());
                                     }
-                                } else if child.kind == Kind::Dir && child.children > 0 {
+                                } else if child.kind == Kind::Dir {
                                     queue.push_back((new_idx, EmitNode::Untouched(old_child_idx)));
                                 }
                             }
