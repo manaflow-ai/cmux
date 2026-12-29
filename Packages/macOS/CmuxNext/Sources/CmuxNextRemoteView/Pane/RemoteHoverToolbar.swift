@@ -37,7 +37,12 @@ final class RemoteHoverToolbar: NSView {
     let takeOverButton = RemoteChromeButton(title: RemoteViewStrings.takeOver, symbol: RemoteHoverToolbar.takeOverSymbol)
     /// The mode the take-over button asks for when pressed.
     private var takeOverTarget = RemoteControlMode.control
-    private var lastTakeOverHolding: Bool?
+    private struct TakeOverState: Equatable {
+        let holding: Bool
+        let title: String
+        let help: String
+    }
+    private var lastTakeOverState: TakeOverState?
     private static let takeOverIcon = NSImage.icon(symbol: takeOverSymbol, size: .iconRowSize(forLabelPointSize: 11))
     private static let handBackIcon = NSImage.icon(symbol: handBackSymbol, size: .iconRowSize(forLabelPointSize: 11))
     private let displayButton = RemoteChromeButton(title: RemoteViewStrings.display(1), symbol: "chevron.down")
@@ -173,13 +178,15 @@ final class RemoteHoverToolbar: NSView {
     /// Hand back through the restart into control too.
     private func updateTakeOver(state: RemotePaneState, colors: RemotePaneColors) {
         let holding = state.requestedMode == .control
-        if lastTakeOverHolding != holding {
-            lastTakeOverHolding = holding
+        let title = holding ? RemoteViewStrings.handBack : RemoteViewStrings.takeOver
+        let help = holding ? RemoteViewStrings.handBackHelp : RemoteViewStrings.takeOverHelp
+        let nextState = TakeOverState(holding: holding, title: title, help: help)
+        if lastTakeOverState != nextState {
+            lastTakeOverState = nextState
             takeOverTarget = holding ? .view : .control
-            let title = holding ? RemoteViewStrings.handBack : RemoteViewStrings.takeOver
             takeOverButton.title = title
-            takeOverButton.image = holding ? Self.handBackIcon : Self.takeOverIcon
-            let help = holding ? RemoteViewStrings.handBackHelp : RemoteViewStrings.takeOverHelp
+            let nextIcon = holding ? Self.handBackIcon : Self.takeOverIcon
+            if takeOverButton.image !== nextIcon { takeOverButton.image = nextIcon }
             takeOverButton.setAccessibilityLabel(title)
             takeOverButton.setAccessibilityHelp(help)
             takeOverButton.themedToolTip = help

@@ -101,10 +101,12 @@ final class WorkspaceHoverCardTimelineView: NSView {
         laidOut = (entries, width, textLines)
         let textX = Self.timeColumn + Self.iconSize + 2 * Metrics.space2
         let textWidth = max(0, width - textX)
-        let iconBaseline = Typography.body.iconBaselineOffsetFromTop(iconHeight: Self.iconSize)
+        let bodyFont = Typography.body
+        let iconBaseline = bodyFont.iconBaselineOffsetFromTop(iconHeight: Self.iconSize)
         var y: CGFloat = 0
         for (index, entry) in entries.enumerated() {
             let row = rows[index]
+            if row.text.font != bodyFont { row.text.font = bodyFont }
             let nextIcon = iconImage(for: entry.kind)
             if row.icon.image !== nextIcon { row.icon.image = nextIcon }
             row.text.stringValue = Strings.timelineText(entry)

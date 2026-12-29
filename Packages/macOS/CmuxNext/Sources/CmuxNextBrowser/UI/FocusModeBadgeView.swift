@@ -10,6 +10,7 @@ final class FocusModeBadgeView: NSView {
     private let label = ChromeLabel(labelWithString: "")
     private let glyph = NSImageView()
     private(set) var isArmed: Bool?
+    private var appliedHelp: String?
     /// Runs on click: the host leaves focus mode.
     var onPress: (() -> Void)?
     /// The text shown now (tests).
@@ -58,11 +59,13 @@ final class FocusModeBadgeView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func show(armed: Bool) {
-        guard isArmed != armed else { return }
-        isArmed = armed
-        label.stringValue = armed ? Strings.focusModeArmed : Strings.focusModeActive
+        let nextText = armed ? Strings.focusModeArmed : Strings.focusModeActive
         let help = Strings.focusModeExitHelp(Strings.focusModeEscapeHint)
-        setAccessibilityLabel(label.stringValue)
+        guard isArmed != armed || label.stringValue != nextText || appliedHelp != help else { return }
+        isArmed = armed
+        appliedHelp = help
+        label.stringValue = nextText
+        setAccessibilityLabel(nextText)
         setAccessibilityHelp(help) // it shows its words: no tooltip (a1315's cut 2)
         needsDisplay = true
     }
