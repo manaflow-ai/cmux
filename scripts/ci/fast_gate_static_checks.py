@@ -324,39 +324,64 @@ def concurrency_key(repo: Path, base: str, head: str, guards: list[Guard]) -> st
     image = runner_image()
     if not image or bootstrap is None:
         return ""
-    if git(repo, "rev-parse", "HEAD") != git(repo, "rev-parse", head):
+    # Wave 1: run all 6 hygiene checks concurrently (combining rev-parse HEAD + head into one call).
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        f_revs = pool.submit(git, repo, "rev-parse", "HEAD", head)
+        f_status = pool.submit(
+            git, repo, "status", "--porcelain", "--untracked-files=all", "--ignored=matching",
+            "--", *CONCURRENCY_INPUTS,
+        )
+        f_index = pool.submit(git, repo, "ls-files", "-v", "-z", "--", *CONCURRENCY_INPUTS)
+        f_attr_info = pool.submit(git, repo, "rev-parse", "--git-path", "info/attributes")
+        f_attr_global = pool.submit(git, repo, "var", "GIT_ATTR_GLOBAL")
+        f_attr_system = pool.submit(git, repo, "var", "GIT_ATTR_SYSTEM")
+        revs = f_revs.result().splitlines()
+        status_out = f_status.result()
+        index = f_index.result()
+        attr_info = f_attr_info.result().strip()
+        attr_global = f_attr_global.result().splitlines()
+        attr_system = f_attr_system.result().splitlines()
+    if len(revs) != 2 or revs[0] != revs[1]:
         return ""
-    if git(repo, "status", "--porcelain", "--untracked-files=all", "--ignored=matching",
-           "--", *CONCURRENCY_INPUTS):
+    if status_out:
         return ""
-    index = git(repo, "ls-files", "-v", "-z", "--", *CONCURRENCY_INPUTS)
     if any(not row.startswith("H ") for row in index.split("\0") if row):
         return ""
-    attributes = [git(repo, "rev-parse", "--git-path", "info/attributes").strip()]
-    for var in ("GIT_ATTR_GLOBAL", "GIT_ATTR_SYSTEM"):
-        attributes.extend(git(repo, "var", var).splitlines())
+    attributes = [attr_info, *attr_global, *attr_system]
     if any((repo / path).exists() for path in attributes):
         return ""
-    trees = []
-    for rev in (base, head):
-        entries = git(repo, "ls-tree", "-r", "-z", rev, "--", *CONCURRENCY_INPUTS)
+    # Wave 2: run base/head tree listings, .gitattributes checks, and 4 runtime version probes concurrently.
+    tools = ("python3", "bash", "git", "tar")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        f_trees = [pool.submit(git, repo, "ls-tree", "-r", "-z", rev, "--", *CONCURRENCY_INPUTS) for rev in (base, head)]
+        f_greps = [
+            pool.submit(
+                run_bounded,
+                ["git", "-C", str(repo), "grep", "-q", "-e", "export-subst",
+                 "-e", "working-tree-encoding", "-e", "filter=", rev, "--",
+                 ".gitattributes", ":(glob)**/.gitattributes"],
+                timeout=10,
+            )
+            for rev in (base, head)
+        ]
+        f_runtime = [
+            pool.submit(
+                run_bounded, [exe, "--version"], cwd=repo, text=True, timeout=5,
+                stdout=subprocess.PIPE, check=True,
+            )
+            for exe in tools
+        ]
+        trees = [fut.result() for fut in f_trees]
+        greps = [fut.result() for fut in f_greps]
+        runtime_res = [fut.result() for fut in f_runtime]
+    for entries, check in zip(trees, greps):
         if any(not row.startswith(("100644 blob ", "100755 blob ")) for row in entries.split("\0") if row):
             return ""  # A symlink or gitlink could read objects outside the declared inputs.
         # Export substitution can make archived bytes depend on the commit SHA
         # even with identical blobs. Checkout filters can read outside the tree.
-        check = run_bounded(
-            ["git", "-C", str(repo), "grep", "-q", "-e", "export-subst",
-             "-e", "working-tree-encoding", "-e", "filter=", rev, "--",
-             ".gitattributes", ":(glob)**/.gitattributes"],
-            timeout=10,
-        )
         if check.returncode != 1:  # Only Git's definite no-match is reusable.
             return ""
-        trees.append(entries)
-    runtime = [
-        run_bounded([exe, "--version"], cwd=repo, text=True, timeout=5, stdout=subprocess.PIPE, check=True).stdout
-        for exe in ("python3", "bash", "git", "tar")
-    ]
+    runtime = [res.stdout for res in runtime_res]
     payload = (image, platform.machine(), runtime, bootstrap, commands, trees)
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
@@ -402,7 +427,9 @@ def runner_image() -> list[str]:
         if not executable:
             return []
         files.append(Path(executable))
-    return ["installed", platform.release(), *(hashlib.sha256(file.read_bytes()).hexdigest() for file in files)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(files)) as pool:
+        digests = list(pool.map(lambda f: hashlib.sha256(f.read_bytes()).hexdigest(), files))
+    return ["installed", platform.release(), *digests]
 
 
 def concurrency_completed(name: str, result: tuple[int, str, float]) -> bool:

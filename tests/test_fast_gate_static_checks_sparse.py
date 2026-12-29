@@ -237,6 +237,53 @@ class SparseCheckoutIsNoRed(unittest.TestCase):
         self.assertIn("run again on a full export", out)
         self.assertIn("heavy bad", out)
 
+    def test_concurrency_key_parallel_probes_match_formula_and_reject_dirty(self):
+        import hashlib
+        import json
+        import platform
+
+        (self.repo / "scripts" / "cmux-next").mkdir(parents=True, exist_ok=True)
+        (self.repo / "scripts" / "cmux-next" / "check-concurrency.py").write_text("print('ok')\n")
+        git(self.repo, "add", "scripts/cmux-next/check-concurrency.py")
+        git(self.repo, "commit", "-q", "-m", "add concurrency input")
+        head = git(self.repo, "rev-parse", "HEAD").strip()
+        guards = [("Main-thread concurrency", ["python3", "scripts/cmux-next/check-concurrency.py"], ("scripts/cmux-next/",))]
+        clean_env = {
+            "HOME": self.tmp.name,
+            "XDG_CONFIG_HOME": self.tmp.name,
+            "ImageOS": "ubuntu24",
+            "ImageVersion": "20260101.1",
+            "BASH_ENV": "",
+            "PYTHONPATH": "",
+            "ENV": "",
+            "CDPATH": "",
+            "LD_PRELOAD": "",
+            "LD_LIBRARY_PATH": "",
+            "PYTHONHOME": "",
+            "PYTHONUSERBASE": "",
+            "CHECK_CONCURRENCY_ONLY": "",
+            "CHECK_CONCURRENCY_CALLER_PENDING": "",
+        }
+        with unittest.mock.patch.dict(os.environ, clean_env):
+            got = mod.concurrency_key(self.repo, self.base, head, guards)
+            self.assertEqual(len(got), 64)
+            # Verify exact payload parity against the reference formula.
+            trees = [git(self.repo, "ls-tree", "-r", "-z", rev, "--", *mod.CONCURRENCY_INPUTS) for rev in (self.base, head)]
+            runtime = [
+                subprocess.run([exe, "--version"], cwd=self.repo, text=True, capture_output=True, check=True).stdout
+                for exe in ("python3", "bash", "git", "tar")
+            ]
+            expected = hashlib.sha256(
+                json.dumps((["ubuntu24", "20260101.1"], platform.machine(), runtime, "default",
+                            [(guards[0][0], guards[0][1])], trees)).encode()
+            ).hexdigest()
+            self.assertEqual(got, expected)
+            # Non-HEAD revision must fail closed.
+            self.assertEqual(mod.concurrency_key(self.repo, self.base, self.base, guards), "")
+            # Dirty tracked input under CONCURRENCY_INPUTS must fail closed.
+            (self.repo / "scripts" / "cmux-next" / "check-concurrency.py").write_text("print('dirty')\n")
+            self.assertEqual(mod.concurrency_key(self.repo, self.base, head, guards), "")
+
 
 
 
