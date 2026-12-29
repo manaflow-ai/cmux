@@ -21,7 +21,7 @@ final class PlainPastePTYFixture {
     private let workerClient: TerminalPastePreparationWorkerClient
     var view: GhosttyNSView { surface.hostedView.surfaceView }
 
-    init(optimized: Bool, workerStartupDelay: Double = 0) throws {
+    init(optimized: Bool, workerStartupDelay: Double = 0, preparedText: String? = nil) throws {
         previousMenu = NSApp.mainMenu
         root = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-paste-pty-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -44,7 +44,12 @@ final class PlainPastePTYFixture {
         )
         workerClient = client
         let service = TerminalImageTransferPreparationService(
-            operation: { try await client.prepare($0) },
+            operation: { request in
+                // Dictation tests exercise the native request and PTY without
+                // replacing the user's clipboard or launching a reader.
+                if let preparedText { return .terminal(.insertText(preparedText)) }
+                return try await client.prepare(request)
+            },
             cleanup: { $0.cleanupTransferredTemporaryFiles(using: owner) }
         )
         let live = GhosttyApp.terminalSurfaceRuntimeDependencies

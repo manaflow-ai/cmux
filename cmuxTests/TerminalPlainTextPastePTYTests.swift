@@ -1,5 +1,6 @@
 import AppKit
 import CmuxTerminal
+import CmuxTerminalCore
 import Foundation
 import Testing
 
@@ -14,7 +15,7 @@ import Testing
 extension TerminalPlainTextPasteStartupTests {
     enum DictationCase: CaseIterable {
         case value, range, queued, interveningText, differentPaste
-        case keyBeforeWrite, keyAfterWrite
+        case keyBeforeWrite, keyAfterWrite, undoBeforeWrite, socketAfterWrite
     }
 
     private func dictationRetry(in window: NSWindow) throws -> NSEvent {
@@ -64,28 +65,24 @@ extension TerminalPlainTextPasteStartupTests {
 
     @Test("Only a matching dictation fallback is redundant", arguments: DictationCase.allCases)
     func dictationPasteAfterUnchangedReadback(_ scenario: DictationCase) async throws {
-        defer { NSPasteboard.general.clearContents() }
-        let fixture = try PlainPastePTYFixture(optimized: true)
+        let words = "dictated words"
+        let clipboard = scenario == .differentPaste ? "other words" : words
+        let fixture = try PlainPastePTYFixture(optimized: true, preparedText: clipboard)
         defer { fixture.close() }
         try await fixture.waitUntilReady()
-        try await fixture.warmWorkerLaunchPath()
         try #require(fixture.window.makeFirstResponder(fixture.view))
         let retry = try dictationRetry(in: fixture.window)
 
         // The raw receiver never echoes. A client verifying its AX write
         // immediately sees the old screen and retries with Cmd+V (#21815).
-        let words = "dictated words"
-        let clipboard = scenario == .differentPaste ? "other words" : words
         let generation = fixture.surface.clipboardReadGeneration
-        NSPasteboard.general.clearContents()
-        try #require(NSPasteboard.general.setString(clipboard, forType: .string))
         if scenario == .queued {
             fixture.view.paste(nil)
             try #require(fixture.view.hasClipboardInputDeferral)
         }
         // Hold the queue until both inputs have arrived. A key that arrived
         // before the write must not cancel it when the queue drains.
-        let bufferedKey = scenario == .keyBeforeWrite || scenario == .keyAfterWrite
+        let bufferedKey = [.keyBeforeWrite, .keyAfterWrite, .undoBeforeWrite].contains(scenario)
         let physical = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime,
@@ -97,6 +94,13 @@ extension TerminalPlainTextPasteStartupTests {
                 id: 1, epoch: fixture.surface.runtimeSurfaceGeneration
             )
             if scenario == .keyBeforeWrite { fixture.view.keyDown(with: physical) }
+            if scenario == .undoBeforeWrite {
+                // Replay the same binding that an unbound Cmd+Z invokes at a prompt.
+                let queued = fixture.view.deferRuntimeInputDuringClipboardRead(estimatedBytes: 1) {
+                    _ = fixture.view.performBindingAction(TerminalLineEditorUndo.bindingAction)
+                }
+                try #require(queued)
+            }
         }
         func readback() -> String? {
             if scenario == .range {
@@ -109,8 +113,11 @@ extension TerminalPlainTextPasteStartupTests {
         fixture.view.setAccessibilitySelectedText(words)
         try #require(readback() == before)
         if scenario == .keyAfterWrite { fixture.view.keyDown(with: physical) }
-        if scenario == .keyBeforeWrite { fixture.view.completeClipboardRead(1, confirmed: false) }
+        if scenario == .keyBeforeWrite || scenario == .undoBeforeWrite {
+            fixture.view.completeClipboardRead(1, confirmed: false)
+        }
         if scenario == .interveningText { fixture.view.insertText(" / ") }
+        if scenario == .socketAfterWrite { try #require(fixture.surface.sendInputResult(" / ") == .sent) }
         if scenario == .range {
             try #require(fixture.view.performKeyEquivalent(with: retry))
         } else {
@@ -120,7 +127,7 @@ extension TerminalPlainTextPasteStartupTests {
         // The first bracketed paste ends the receipt. A separator before an
         // intentional repeat distinguishes it from the earlier fallback.
         if scenario == .keyAfterWrite { fixture.view.completeClipboardRead(1, confirmed: false) }
-        let expectsRetry = ![.interveningText, .differentPaste, .keyAfterWrite].contains(scenario)
+        let expectsRetry = ![.interveningText, .differentPaste, .keyAfterWrite, .socketAfterWrite].contains(scenario)
         if expectsRetry {
             fixture.view.insertText(" / ")
             fixture.view.paste(nil)
@@ -128,7 +135,7 @@ extension TerminalPlainTextPasteStartupTests {
         let priorPastes = scenario == .queued ? 1 : 0
         let receipt = try await fixture.receipt(trial: priorPastes)
         let bytes = try #require(receipt["hex"] as? String)
-        let prefix = scenario == .keyBeforeWrite ? "x" : ""
+        let prefix = scenario == .keyBeforeWrite ? "x" : (scenario == .undoBeforeWrite ? "\u{1f}" : "")
         let separator = scenario == .differentPaste ? "" : (scenario == .keyAfterWrite ? "x" : " / ")
         let expected = prefix + words + separator + "\u{1b}[200~" + clipboard + "\u{1b}[201~"
         #expect(bytes == expected.utf8.map { String($0, radix: 16).leftPaddedByte }.joined())
@@ -137,17 +144,13 @@ extension TerminalPlainTextPasteStartupTests {
 
     @Test("The next paste follows normalized dictation and its Return without a duplicate")
     func normalizedDictationPaste() async throws {
-        defer { NSPasteboard.general.clearContents() }
-        let fixture = try PlainPastePTYFixture(optimized: true)
+        let raw = "\u{1b}[31mone\u{7}\ntwo\n"
+        let fixture = try PlainPastePTYFixture(optimized: true, preparedText: raw)
         defer { fixture.close() }
         try await fixture.waitUntilReady()
-        try await fixture.warmWorkerLaunchPath()
         let view = fixture.view
         try #require(fixture.window.makeFirstResponder(view))
         let retry = try dictationRetry(in: fixture.window)
-        let raw = "\u{1b}[31mone\u{7}\ntwo\n"
-        NSPasteboard.general.clearContents()
-        try #require(NSPasteboard.general.setString(raw, forType: .string))
         let generation = fixture.surface.clipboardReadGeneration
         let before = try #require(view.accessibilityValue() as? String)
         view.setAccessibilitySelectedText(raw)
