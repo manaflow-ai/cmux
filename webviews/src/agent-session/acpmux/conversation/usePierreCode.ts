@@ -73,7 +73,9 @@ export function usePierreCode(code: string, lang: string, unsafeCSS: string, wra
     const cacheKey = codeCacheKey(code, shown, open);
     file.render({
       fileContainer: el,
-      file: { name, contents: code, lang: shown as never, ...(cacheKey ? { cacheKey } : {}) },
+      file: cacheKey
+        ? { name, contents: code, lang: shown as never, cacheKey }
+        : { name, contents: code, lang: shown as never },
     });
   }, [code, lang, unsafeCSS, pool, wrap, name, workerAvailable, open]);
   return { host, painted, workerAvailable };

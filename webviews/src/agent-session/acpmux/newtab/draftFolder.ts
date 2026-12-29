@@ -36,10 +36,10 @@ export function withCloudStartFolder(snapshot: AcpmuxSnapshot, startCwd: string 
 /// (a page with no session, or the empty local chat it replaces): the model chip names what was sent (cmux#45774).
 export function withCloudStartPick(snapshot: AcpmuxSnapshot, pick: CloudStartPick | undefined): AcpmuxSnapshot {
   if (!pick) return snapshot;
-  return {
-    ...snapshot,
-    summary: { ...snapshot.summary, harness: pick.harness, ...(pick.model ? { model: pick.model } : {}) },
-  } as AcpmuxSnapshot;
+  const summary = pick.model
+    ? { ...snapshot.summary, harness: pick.harness, model: pick.model }
+    : { ...snapshot.summary, harness: pick.harness };
+  return { ...snapshot, summary } as AcpmuxSnapshot;
 }
 
 /// The agent and model a Cloud start sent, and what the chat under it named then (`over`: its own summary, before
@@ -58,8 +58,8 @@ export function shownCloudStartPick(
 ): CloudStartPick | undefined {
   const pick = shown ? start?.pick : undefined;
   if (!pick || start?.state === "starting") return pick;
-  const over = pick.over ?? {};
-  return over.harness === current.harness && over.model === current.model ? pick : undefined;
+  const over = pick.over;
+  return over?.harness === current.harness && over?.model === current.model ? pick : undefined;
 }
 
 /// The harness and model a pick on this sessionless page holds (a switch that has not failed), for
