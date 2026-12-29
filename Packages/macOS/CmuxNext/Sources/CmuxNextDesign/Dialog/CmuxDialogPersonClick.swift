@@ -103,7 +103,7 @@ public final class CmuxDialogPersonClick {
             // An Allow drawn again has left the window: the mouse-up refuses and names it (``endClick(_:allows:in:)``).
             if let held = personDown, held.allow.window != nil, !Self.isStill(held.allow, at: held.place) { drop(Self.moved) }
             if !Self.keepsClick(event, leftButtonHeld: leftButtonHeld) {
-                drop(event.type == .mouseMoved ? "the button came up during it, with no mouse-up sent"
+                drop(Self.pointerEvents.contains(event.type) ? "the button came up during it, with no mouse-up sent"
                     : "input of type \(event.type.rawValue) came between its two halves")
             }
             body()
@@ -115,7 +115,7 @@ public final class CmuxDialogPersonClick {
     /// anything; the click still needs the person's own mouse-down and mouse-up on the same enabled Allow, in the same
     /// place (``takePersonClick(on:up:in:)``). Any other event, and any type not known here, ends the click.
     /// - The held button's own: a drag, its pressure.
-    /// - The pointer's tracking: entered, exited, cursor. A move only while the button is held (`leftButtonHeld`): with
+    /// - The pointer's tracking (moved, entered, exited, cursor), only while the button is held (`leftButtonHeld`): with
     ///   it up, the mouse-up was lost and that click is over.
     /// - A trackpad's touches: a finger rests on it all through a click. A gesture made of them (magnify, swipe, rotate)
     ///   is an input of its own and ends it.
@@ -124,14 +124,14 @@ public final class CmuxDialogPersonClick {
     ///   (another button's press is also an event of its own, which ends it). Its other kinds carry input (media keys).
     public static func keepsClick(_ event: NSEvent, leftButtonHeld: @MainActor (NSEvent) -> Bool) -> Bool {
         switch event.type {
-        case .leftMouseDragged, .pressure, .mouseEntered, .mouseExited, .cursorUpdate, .gesture, .beginGesture, .endGesture,
-             .appKitDefined, .applicationDefined, .periodic: true
-        case .mouseMoved: leftButtonHeld(event)
+        case .leftMouseDragged, .pressure, .gesture, .beginGesture, .endGesture, .appKitDefined, .applicationDefined, .periodic: true
+        case _ where pointerEvents.contains(event.type): leftButtonHeld(event)
         case .systemDefined: event.subtype.rawValue == mouseButtonsNotice
         default: false
         }
     }
 
+    private static let pointerEvents: Set<NSEvent.EventType> = [.mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate]
     /// IOKit's `NX_SUBTYPE_AUX_MOUSE_BUTTONS`.
     private static let mouseButtonsNotice: Int16 = 7
 
@@ -154,6 +154,8 @@ public final class CmuxDialogPersonClick {
     }
 
     /// Whether `view` is where it was at `place`, to the point (a prompt that moved is not what the person aimed at).
+    /// An Allow in no window has no place: still while it stays in none (a sheet's content not yet shown, as its tests
+    /// drive it; no event of a window's reaches one).
     public static func isStill(_ view: NSView, at place: NSPoint?) -> Bool {
         guard let place, let now = Self.place(of: view) else { return place == nil && view.window == nil }
         return abs(now.x - place.x) < 1 && abs(now.y - place.y) < 1
