@@ -463,13 +463,18 @@ describe("PR #2bo runtime perf — parked-tab intersection/hold hibernation & ho
               kind: "edit",
               title: "Write",
               status: "completed",
-              writes: [{ path: "/tmp/a.md", text: "# Hi" }],
+              diffs: [{ path: "/tmp/a.html", newText: "<!doctype html><html><body>Hi</body></html>" }],
             },
           },
         ],
       },
     ] as unknown as AcpmuxRow[];
-    expect(writtenArtifactsMod.writtenArtifacts(artRows).length).toBeGreaterThanOrEqual(0);
+    const written = writtenArtifactsMod.writtenArtifacts(artRows);
+    expect(written.map((a) => a.path)).toEqual(["/tmp/a.html"]);
+    expect(historyModelMod.siteHost({ kind: "page", url: "https://example.com:65536/x" } as never)).toBeUndefined();
+    expect(historyModelMod.siteHost({ kind: "page", url: "https://example.com:65535/x" } as never)).toBe("example.com");
+    expect(sessionInfoMod.pushedRoom(1000, 260, undefined, Number.NaN)).toBe(2);
+    expect(holdApproveMod.holdTitle("Allow", "")).toBe("Allow");
 
     const now = Date.parse("2026-12-28T12:00:00Z");
     const futureIso = "2027-03-02T00:00:00Z";

@@ -207,7 +207,7 @@ export const pushedRoom = (paneWidth: number, panel: number, column?: ChatColumn
   // Closed-form O(1) solution for the least even room >= 2 with pinnedColumnEnd(paneWidth - room) <= end,
   // with boundary adjustment so floating-point cases match step-by-2 search exactly.
   const minRoom = Math.min(paneWidth - edge - end, paneWidth + pinned - 2 * end);
-  const raw = Math.max(2, Math.ceil(minRoom));
+  const raw = Number.isFinite(minRoom) && minRoom <= Number.MAX_SAFE_INTEGER ? Math.max(2, Math.ceil(minRoom)) : 2;
   let room = raw % 2 === 0 ? raw : raw + 1;
   while (room > 2 && pinnedColumnEnd(paneWidth - (room - 2), pinned, edge) <= end) room -= 2;
   while (room < all && pinnedColumnEnd(paneWidth - room, pinned, edge) > end) room += 2;

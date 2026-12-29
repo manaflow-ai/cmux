@@ -96,9 +96,7 @@ export class NearCodeBlocks {
     if (!hasIntersectionObserver(element)) return;
     this.disposed = false;
     // Observing anew delivers the element's current state, so a re-armed block in view reports.
-    this.stops.get(element)?.();
-    this.stops.delete(element);
-    this.deferred.delete(element);
+    this.forget(element);
     this.positions.set(element, position);
     const stop = observeElementIntersection(
       element,

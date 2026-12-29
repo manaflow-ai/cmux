@@ -268,13 +268,13 @@ export function menuItems(entry: HistoryEntry): MenuItem[] {
 
 // Punycode-safe fast path for clean ASCII http(s) hostnames without allocating `new URL()`.
 const FAST_SITE_HOST_RE =
-  /^https?:\/\/((?:localhost|(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*))(?::\d{1,5})?(?:[/?#]|$)/i;
+  /^https?:\/\/((?:localhost|(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*))(?::(\d{1,5}))?(?:[/?#]|$)/i;
 
 /** The host of a page entry's URL, for "Remove All from This Site". */
 export function siteHost(entry: HistoryEntry): string | undefined {
   if (entry.kind !== "page" || !entry.url) return undefined;
   const fast = FAST_SITE_HOST_RE.exec(entry.url);
-  if (fast) return fast[1]!.toLowerCase();
+  if (fast && (fast[2] === undefined || Number(fast[2]) <= 65_535)) return fast[1]!.toLowerCase();
   try {
     return new URL(entry.url).hostname || undefined;
   } catch {

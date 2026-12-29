@@ -71,9 +71,7 @@ export class NearRunBlocks {
   }
 
   watch(element: Element, mount: () => void): void {
-    this.stops.get(element)?.();
-    this.stops.delete(element);
-    this.deferred.delete(element);
+    this.forget(element);
     if (!hasIntersectionObserver(element)) {
       if (isPageHidden(element.ownerDocument)) {
         this.mounts.set(element, mount);

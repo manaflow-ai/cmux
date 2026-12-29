@@ -298,4 +298,4 @@ export function holdButtonProps(hold: HoldControl, description: string) {
 
 /// A held button's tooltip: its own title, then "Hold to allow".
 export const holdTitle = (title: string | undefined, description: string) =>
-  title ? `${title}\n${description}` : description;
+  title && description ? `${title}\n${description}` : title || description;
