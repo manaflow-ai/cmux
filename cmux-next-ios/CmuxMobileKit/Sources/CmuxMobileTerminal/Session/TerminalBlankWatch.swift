@@ -21,6 +21,8 @@ public struct TerminalBlankWatch: Equatable, Sendable {
     /// Uncovered stretches that reached the deadline, and the longest one.
     public private(set) var events = 0
     public private(set) var longest: TimeInterval = 0
+    /// Whether rows are currently uncovered and waiting for a frame or recovery deadline.
+    public var needsClock: Bool { uncoveredSince != nil }
 
     public init() {}
 

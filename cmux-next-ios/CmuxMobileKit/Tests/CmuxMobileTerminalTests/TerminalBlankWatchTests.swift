@@ -31,6 +31,20 @@ import Testing
         do { let r = watch.observe(covered: false, now: 11.0); #expect(!r) }
         do { let r = watch.observe(covered: true, now: 11.05); #expect(!r) }
         #expect(watch.events == 1)
+        #expect(!watch.needsClock)
+    }
+
+    @Test func needsClockOnlyWhileUncovered() {
+        var watch = TerminalBlankWatch()
+        #expect(!watch.needsClock)
+        do { let r = watch.observe(covered: true, now: 1.0); #expect(!r) }
+        #expect(!watch.needsClock)
+        do { let r = watch.observe(covered: false, now: 2.0); #expect(!r) }
+        #expect(watch.needsClock)
+        do { let r = watch.observe(covered: false, now: 2.26); #expect(r) }
+        #expect(watch.needsClock)
+        do { let r = watch.observe(covered: true, now: 2.3); #expect(!r) }
+        #expect(!watch.needsClock)
     }
 }
 
