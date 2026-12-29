@@ -66,7 +66,7 @@ final class BookmarkBarItemView: NSView {
     private func measuredTitleWidth() -> CGFloat {
         guard !node.displayTitle.isEmpty else { return 0 }
         let font = Typography.body
-        let key = TitleMetricsKey(font: font, scale: window?.backingScaleFactor ?? 2)
+        let key = TitleMetricsKey(font: font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
         if let cached = cachedTitleWidth, cached.key == key { return cached.width }
         let width = measureTitleWidth(node.displayTitle, font)
         cachedTitleWidth = (key, width)
@@ -74,7 +74,7 @@ final class BookmarkBarItemView: NSView {
     }
 
     private func currentTitleHeight(font: NSFont) -> CGFloat {
-        let key = TitleMetricsKey(font: font, scale: window?.backingScaleFactor ?? 2)
+        let key = TitleMetricsKey(font: font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
         if let cached = cachedTitleHeight, cached.key == key { return cached.height }
         let height = ceil(label.intrinsicContentSize.height)
         cachedTitleHeight = (key, height)
@@ -83,6 +83,8 @@ final class BookmarkBarItemView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        cachedTitleWidth = nil
+        cachedTitleHeight = nil
         needsLayout = true
     }
 

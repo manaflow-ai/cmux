@@ -60,7 +60,7 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
 
     private func currentMetrics() -> TextMetrics {
         let key = MetricsKey(nameText: name.stringValue, countText: count.stringValue, font: name.font,
-                             scale: window?.backingScaleFactor ?? 2)
+                             scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
         if let cached = cachedMetrics, cached.key == key { return cached.metrics }
         let nameIntrinsic = name.intrinsicContentSize
         let metrics = TextMetrics(height: ceil(nameIntrinsic.height),
@@ -73,6 +73,7 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        cachedMetrics = nil
         needsLayout = true
     }
 

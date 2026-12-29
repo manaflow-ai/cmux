@@ -54,7 +54,7 @@ final class AppSceneBadgeLabel: NSView {
     }
 
     private func currentTextSize() -> NSSize {
-        let key = MetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        let key = MetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
         if let cached = cachedTextSize, cached.key == key { return cached.size }
         let size = label.naturalSize
         cachedTextSize = (key, size)
@@ -63,6 +63,7 @@ final class AppSceneBadgeLabel: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        cachedTextSize = nil
         needsLayout = true
     }
 

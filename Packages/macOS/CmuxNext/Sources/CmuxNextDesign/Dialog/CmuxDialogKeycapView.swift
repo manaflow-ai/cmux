@@ -38,7 +38,7 @@ final class CmuxDialogKeycapView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
     private func currentNaturalSize() -> NSSize {
-        let key = MetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        let key = MetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
         if let cached = cachedNaturalSize, cached.key == key { return cached.size }
         let size = label.naturalSize
         cachedNaturalSize = (key, size)
@@ -47,6 +47,7 @@ final class CmuxDialogKeycapView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        cachedNaturalSize = nil
         needsLayout = true
     }
 

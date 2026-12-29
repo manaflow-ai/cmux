@@ -130,7 +130,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     }
 
     private func currentTextMetrics() -> TextMetrics {
-        let key = TextMetricsKey(text: text.stringValue, font: text.font, scale: window?.backingScaleFactor ?? 2)
+        let key = TextMetricsKey(text: text.stringValue, font: text.font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
         if let cached = cachedTextMetrics, cached.key == key { return cached.metrics }
         let metrics = TextMetrics(naturalSize: text.naturalSize, intrinsicWidth: text.intrinsicContentSize.width)
         cachedTextMetrics = (key, metrics)
@@ -162,6 +162,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        cachedTextMetrics = nil
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
