@@ -28,11 +28,16 @@ const COLUMN_GAP = /\S(?: {2,}|\t+)\S|[\u2500-\u257f]/;
 
 /// Whether an output block wraps until the viewer picks: everything but a table, which is at least
 /// two rows with a column gap, and at least half its printed rows.
+const WS_CHAR_RE = /\s/;
+
 function hasNonWhitespace(text: string, start: number, end: number): boolean {
   for (let i = start; i < end; i += 1) {
     const code = text.charCodeAt(i);
-    if (code > 32 && code !== 160 && code !== 0xfeff) return true;
-    if (code > 127 && !/\s/.test(text[i]!)) return true;
+    if (code < 128) {
+      if (code !== 32 && code !== 9 && code !== 13 && code !== 11 && code !== 12 && code !== 10) return true;
+    } else if (!WS_CHAR_RE.test(text[i]!)) {
+      return true;
+    }
   }
   return false;
 }
