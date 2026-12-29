@@ -15,20 +15,26 @@ import { growthHoldsText } from "./fieldGrowth";
 
 /** Scrolls `scroller` the least that shows `view`'s caret, `margin` px clear of its edges where the
  *  field is tall enough for that. */
-export function revealCaret(view: EditorView, scroller: HTMLElement, margin: number): void {
+function planRevealCaret(view: EditorView, scroller: HTMLElement, margin: number): number {
   let caret: { top: number; bottom: number };
   try {
     // The side ProseMirror's own reveal reads (scrollToSelection), so both agree at a soft wrap.
     caret = view.coordsAtPos(view.state.selection.head, 1);
   } catch {
-    return;
+    return 0;
   }
   const top = scroller.getBoundingClientRect().top + scroller.clientTop;
   const bottom = top + scroller.clientHeight;
   // A field only a few lines tall keeps the caret's line whole before it keeps the margin.
   const clear = Math.max(0, Math.min(margin, (scroller.clientHeight - (caret.bottom - caret.top)) / 2));
-  if (caret.bottom > bottom - clear) scroller.scrollTop += caret.bottom - (bottom - clear);
-  else if (caret.top < top + clear) scroller.scrollTop -= top + clear - caret.top;
+  if (caret.bottom > bottom - clear) return caret.bottom - (bottom - clear);
+  if (caret.top < top + clear) return -(top + clear - caret.top);
+  return 0;
+}
+
+export function revealCaret(view: EditorView, scroller: HTMLElement, margin: number): void {
+  const delta = planRevealCaret(view, scroller, margin);
+  if (delta !== 0) scroller.scrollTop += delta;
 }
 
 /** The plugin: watches the text column's width and the scroller's height, both of which move the
@@ -61,33 +67,39 @@ export function caretInView(margin: number): Plugin {
         let height = -1;
         const doc = scroller.ownerDocument;
         let pending = false;
-        const sync = () => {
+        let active = true;
+        const sync = (fromObserver: boolean): (() => void) | undefined => {
+          if (isPageHidden(doc)) {
+            pending = true;
+            return undefined;
+          }
+          pending = false;
           const nextWidth = view.dom.clientWidth;
           const nextHeight = scroller.clientHeight;
-          if (nextWidth === width && nextHeight === height) return;
+          if (fromObserver && nextWidth <= 0 && nextHeight <= 0) return undefined;
+          if (nextWidth === width && nextHeight === height) return undefined;
           const first = width < 0;
           width = nextWidth;
           height = nextHeight;
-          if (first || away || !view.hasFocus()) return;
+          if (first || away || !view.hasFocus()) return undefined;
           // A move holds the text on the field's bottom edge (fieldGrowth.ts): the
           // caret's line comes into view with it.
-          if (growthHoldsText(scroller)) return;
-          revealCaret(view, scroller, margin);
+          if (growthHoldsText(scroller)) return undefined;
+          const delta = planRevealCaret(view, scroller, margin);
+          if (delta === 0) return undefined;
+          return () => {
+            if (active && !away && scroller.isConnected) scroller.scrollTop += delta;
+          };
         };
         const stopVisibility = onPageVisibilityChange((hidden) => {
           if (!hidden && pending) {
             pending = false;
-            sync();
+            sync(false)?.();
           }
         }, doc);
-        const stopResize = observeElementsResize([view.dom, scroller], () => {
-          if (isPageHidden(doc)) {
-            pending = true;
-            return;
-          }
-          sync();
-        });
+        const stopResize = observeElementsResize([view.dom, scroller], () => sync(true));
         stop = () => {
+          active = false;
           stopVisibility();
           stopResize();
           scroller.removeEventListener("wheel", leave);

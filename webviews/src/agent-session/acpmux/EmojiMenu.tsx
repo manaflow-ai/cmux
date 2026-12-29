@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useEscapingList } from "../../ui/popupHost";
 import { PickerOption, PickerOptionList } from "../../ui/PickerPrimitives";
 import { useComposerListBox } from "./backdropLayerModel";
@@ -58,7 +58,7 @@ export function EmojiMenu({
     const left = anchor ? anchor.left - frame.left - 14 : 0;
     node.style.left = `${Math.round(Math.max(0, Math.min(left, frame.width - width)))}px`;
   }, [box, look, startBack]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     list.current?.querySelector(`#acpmux-emoji-${active}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
   const chosen = active >= 0 ? matches[active] : undefined;
