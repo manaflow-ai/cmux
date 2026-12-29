@@ -81,6 +81,8 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
               [path]: error instanceof Error ? error.message : t("changes.openFailed"),
             }));
             const entry: PendingClear = { deadline: Date.now() + 4_000 };
+            const prev = pending.current.get(path);
+            if (prev?.timer !== undefined) clearTimeout(prev.timer);
             pending.current.set(path, entry);
             ensureVisibility();
             armEntry(path, entry);
