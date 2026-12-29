@@ -36,6 +36,7 @@ final class MacScreenButton: NSButton, MacScreenInked {
         let captionFont: NSFont?
         let space2: CGFloat
         let horizontalPadding: CGFloat
+        let minWidth: CGFloat
         let minHeight: CGFloat
     }
     private var cachedSymbolPointSize: CGFloat?
@@ -157,6 +158,7 @@ final class MacScreenButton: NSButton, MacScreenInked {
 
     override var intrinsicContentSize: NSSize {
         let padding = horizontalPadding
+        let minW: CGFloat = role == .icon ? Metrics.space6 : 0
         let minH = minHeight
         let key = IntrinsicKey(
             isSymbol: symbol != nil,
@@ -165,12 +167,12 @@ final class MacScreenButton: NSButton, MacScreenInked {
             captionFont: hint == nil ? nil : MacScreenType.caption,
             space2: Metrics.space2,
             horizontalPadding: padding,
+            minWidth: minW,
             minHeight: minH
         )
         if let cached = cachedIntrinsicSize, cached.key == key { return cached.size }
         let content = image?.size ?? attributedTitle.size()
-        var width = ceil(content.width) + padding * 2
-        if role == .icon { width = max(width, Metrics.space6) }
+        let width = max(minW, ceil(content.width) + padding * 2)
         let result = NSSize(width: width, height: max(minH, ceil(content.height)))
         cachedIntrinsicSize = (key, result)
         return result
