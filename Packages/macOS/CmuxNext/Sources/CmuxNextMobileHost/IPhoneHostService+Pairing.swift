@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextAgentPane
+import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextMobile
 import Foundation
@@ -335,7 +335,7 @@ extension IPhoneHostService {
     }
 
     /// The approver sync, which also hands hostd each phone's own acpmux credential.
-    func makeApproverSync(_ environment: AcpmuxEnvironment) -> MobileHostApproverSync {
+    func makeApproverSync(_ environment: any AcpmuxLineEnvironment) -> MobileHostApproverSync {
         let sync = MobileHostApproverSync(environment: environment)
         let supervisor = supervisor
         sync.phoneCredentialsChanged = { credentials in

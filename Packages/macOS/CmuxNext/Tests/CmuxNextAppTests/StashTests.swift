@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextActions
 @testable import CmuxNextApp
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextHistory
@@ -300,15 +301,15 @@ struct StashTests {
             keepAlive = self
         }
 
-        var localDaemon: any DaemonServiceEndpoint { app.localDaemon }
+        var localDaemon: any StashDaemonEndpoint { app.localDaemon }
         var stashImportEngine: String { app.stashImportEngine }
 
-        var stashRestorePane: ResourceID? {
+        var stashRestorePane: String? {
             defer { keepAlive = nil }
             return app.stashRestorePane
         }
 
-        func showRestored(_ reopened: StateResourceClient.ReopenedItem, asWorkspace: Bool) {
+        func showRestored(_ reopened: StashReopenedItem, asWorkspace: Bool) {
             app.showRestored(reopened, asWorkspace: asWorkspace)
         }
     }
@@ -331,5 +332,63 @@ struct StashTests {
 
     private static func urls(of workspace: WorkspaceModel) -> [String] {
         workspace.screens.flatMap(\.panes).flatMap(\.tabs).compactMap(\.url)
+    }
+}
+
+/// Verifies `StashService` holds its host weakly and never retains the daemon endpoint.
+@MainActor @Suite
+struct StashServiceOwnershipTests {
+    private nonisolated struct StubFailure: Error, Equatable, Sendable {
+        let message: String
+    }
+
+    @MainActor
+    private final class StubDaemon: StashDaemonEndpoint {
+        let isLocal = true
+        let notConnectedReason: String? = nil
+        let daemonConnectingMessage = "daemon connecting"
+        let stashCapability = "stash-v1"
+        let stashWorkspacesCapability = "stash-workspaces-v1"
+        func supports(_ capability: String) -> Bool { true }
+        func missingCapabilityMessage(_ capability: String) -> String { "missing \(capability)" }
+        func describeFailure(_ error: any Error) -> String { String(describing: error) }
+        static func isActionFailure(_ error: any Error) -> Bool { error is StubFailure }
+        static func makeActionFailure(_ message: String) -> any Error { StubFailure(message: message) }
+        func stashTabs(_ tabs: [String]) async throws -> String { "stash-1" }
+        func stashWorkspaces(_ workspaces: [String], name: String?) async throws -> String { "stash-2" }
+        func restoreStash(_ id: String, members: [String]?, inNewWorkspace: Bool, pane: String?) async throws -> StashReopenedItem? { nil }
+        func deleteStash(_ id: String, members: [String]?) async throws {}
+    }
+
+    @MainActor
+    private final class StubHost: StashHost {
+        let localDaemon: any StashDaemonEndpoint
+        let stashRestorePane: String? = nil
+        let stashImportEngine = "webkit"
+        init(_ daemon: any StashDaemonEndpoint) { localDaemon = daemon }
+        func showRestored(_ reopened: StashReopenedItem, asWorkspace: Bool) {}
+    }
+
+    @Test func serviceDoesNotRetainHostOrDaemon() async {
+        weak var weakDaemon: StubDaemon?
+        weak var weakHost: StubHost?
+        let service: StashService = {
+            let daemon = StubDaemon()
+            let host = StubHost(daemon)
+            weakDaemon = daemon
+            weakHost = host
+            return StashService(host: host)
+        }()
+        #expect(weakHost == nil, "StashService retained its host")
+        #expect(weakDaemon == nil, "StashService retained its daemon endpoint")
+        #expect(service.unavailableReason() == "daemon connecting")
+        do {
+            try await service.delete("stash-1", members: nil)
+            Issue.record("expected fallback failure after host deallocation")
+        } catch let error as StubFailure {
+            #expect(error == StubFailure(message: "daemon connecting"))
+        } catch {
+            Issue.record("unexpected error type: \(error)")
+        }
     }
 }

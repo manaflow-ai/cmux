@@ -149,43 +149,81 @@ impl Decision {
 /// Whether the running build still needs its check: it is a NIGHTLY and the
 /// record holds no result for it.
 pub fn due(nightly: bool, build: &str, history: &[Entry]) -> bool {
-    nightly && !history.iter().any(|entry| entry.build == build)
+    // History stores newest entries last, so reverse scan hits the running build immediately.
+    nightly && !history.iter().rev().any(|entry| entry.build == build)
 }
 
-/// The decision for `input`. Pure.
-pub fn decide(input: &Input) -> Decision {
-    if !due(input.nightly, &input.build, &input.history) {
+fn decide_parts(
+    nightly: bool,
+    build: &str,
+    canary: &Canary,
+    history: &[Entry],
+    pinned: &[String],
+    kept: &[Kept],
+) -> Decision {
+    if !due(nightly, build, history) {
         return Decision::keep();
     }
-    let reason = match &input.canary {
+    let reason = match canary {
         Canary::Inconclusive | Canary::Refused { retryable: true, .. } => return Decision::keep(),
         Canary::Passed => {
             return Decision {
-                record: Some(Entry { build: input.build.clone(), result: Outcome::Passed }),
+                record: Some(Entry { build: build.to_owned(), result: Outcome::Passed }),
                 ..Decision::keep()
             };
         }
         Canary::Refused { reason, retryable: false } => reason.clone(),
     };
-    let passed = |build: &str| {
-        input.history.iter().any(|entry| entry.build == build && entry.result == Outcome::Passed)
-    };
-    let mut candidates = input.kept.iter().filter(|kept| {
-        kept.build != input.build && !input.pinned.contains(&kept.build) && passed(&kept.build)
-    });
-    let (action, target, why) = match candidates.clone().find(|kept| kept.reads_store) {
-        Some(kept) => (Action::RollBack { to: kept.build.clone() }, Some(kept.build.clone()), None),
-        None if candidates.next().is_some() => {
+    let mut rollback_to: Option<&str> = None;
+    let mut any_passing = false;
+    for candidate in kept {
+        if candidate.build == build {
+            continue;
+        }
+        if !candidate.reads_store && any_passing {
+            continue;
+        }
+        if pinned.iter().any(|p| p == &candidate.build) {
+            continue;
+        }
+        if !history
+            .iter()
+            .rev()
+            .any(|entry| entry.build == candidate.build && entry.result == Outcome::Passed)
+        {
+            continue;
+        }
+        if candidate.reads_store {
+            rollback_to = Some(candidate.build.as_str());
+            break;
+        }
+        any_passing = true;
+    }
+    let (action, target, why) = match rollback_to {
+        Some(to) => (Action::RollBack { to: to.to_owned() }, Some(to.to_owned()), None),
+        None if any_passing => {
             (Action::Report { why: Why::StoreUnreadable }, None, Some(Why::StoreUnreadable))
         }
         None => (Action::Report { why: Why::NoPassingBuild }, None, Some(Why::NoPassingBuild)),
     };
     Decision {
         action,
-        record: Some(Entry { build: input.build.clone(), result: Outcome::Refused }),
-        pin: Some(input.build.clone()),
-        notice: Some(Notice { build: input.build.clone(), target, why, reason }),
+        record: Some(Entry { build: build.to_owned(), result: Outcome::Refused }),
+        pin: Some(build.to_owned()),
+        notice: Some(Notice { build: build.to_owned(), target, why, reason }),
     }
+}
+
+/// The decision for `input`. Pure.
+pub fn decide(input: &Input) -> Decision {
+    decide_parts(
+        input.nightly,
+        &input.build,
+        &input.canary,
+        &input.history,
+        &input.pinned,
+        &input.kept,
+    )
 }
 
 /// A rollback's notice, held in the record until the next launch shows it.
@@ -269,14 +307,18 @@ impl Record {
             self.history.retain(|old| old.build != entry.build);
             self.history.push(entry.clone());
             let over = self.history.len().saturating_sub(HISTORY_LIMIT);
-            self.history.drain(..over);
+            if over > 0 {
+                self.history.drain(..over);
+            }
         }
         if let Some(pin) = &decision.pin
-            && !self.pinned.contains(pin)
+            && !self.pinned.iter().rev().any(|p| p == pin)
         {
             self.pinned.push(pin.clone());
             let over = self.pinned.len().saturating_sub(HISTORY_LIMIT);
-            self.pinned.drain(..over);
+            if over > 0 {
+                self.pinned.drain(..over);
+            }
         }
     }
 
@@ -348,20 +390,24 @@ pub fn run(args: &[String], stdin: &str) -> Result<String, String> {
             let build = flag(args, "--build").ok_or("missing --build BUILD")?;
             let nightly = args.iter().any(|arg| arg == "--nightly");
             let history = Record::load(&record)?.history;
-            Ok(serde_json::json!({ "due": due(nightly, build, &history) }).to_string())
+            Ok(if due(nightly, build, &history) {
+                r#"{"due":true}"#.to_owned()
+            } else {
+                r#"{"due":false}"#.to_owned()
+            })
         }
         Some("decide") => {
             let request: Request =
                 serde_json::from_str(stdin).map_err(|error| format!("request: {error}"))?;
             let mut saved = Record::load(&record)?;
-            let decision = decide(&Input {
-                nightly: request.nightly,
-                build: request.build,
-                canary: request.canary,
-                history: saved.history.clone(),
-                pinned: saved.pinned.clone(),
-                kept: request.kept,
-            });
+            let decision = decide_parts(
+                request.nightly,
+                &request.build,
+                &request.canary,
+                &saved.history,
+                &saved.pinned,
+                &request.kept,
+            );
             if decision.record.is_some() || decision.pin.is_some() || decision.notice.is_some() {
                 saved.apply(&decision);
                 saved.save(&record)?;

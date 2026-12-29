@@ -25,9 +25,10 @@ export function shownText(entry: QueuedEntry, t: Translate, skills?: SkillCatalo
     const label = annotationChipLabel(t, annotated.annotations);
     return words.trim() ? `${label}\n${words}` : label;
   }
-  return [`${t("composer.queuedSubagentRetry")} ${retry.name ?? retry.agentId ?? ""}`.trim(), retry.error]
-    .filter(Boolean)
-    .join("\n");
+  const heading = `${t("composer.queuedSubagentRetry")} ${retry.name ?? retry.agentId ?? ""}`.trim();
+  const err = retry.error;
+  if (heading && err) return `${heading}\n${err}`;
+  return heading || err || "";
 }
 
 /// Why a held prompt waits, by what the person can do about it (RFD 0026, machine 2's `Held`).
@@ -46,5 +47,12 @@ export function heldReason(entry: Pick<QueuedEntry, "held" | "waking">): HeldRea
 /// prompt acpmux listed twice (a replayed or restored record) never draws twice.
 export function uniqueById<T extends { id: string }>(entries: readonly T[]): T[] {
   const seen = new Set<string>();
-  return entries.filter((entry) => !seen.has(entry.id) && seen.add(entry.id));
+  const out: T[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    out.push(entry);
+  }
+  return out;
 }

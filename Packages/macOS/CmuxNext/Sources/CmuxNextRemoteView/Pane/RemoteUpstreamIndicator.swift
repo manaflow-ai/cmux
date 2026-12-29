@@ -5,12 +5,35 @@ import CmuxNextDesign
 /// that holds consent, in the theme accent, each with a Stop control that
 /// revokes at once. Always visible while a kind is active (never hover-only).
 final class RemoteUpstreamIndicator: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct UpdateKey: Equatable {
+        let kinds: [RemoteUpstreamKind]
+        let separator: ColorKey
+        let accent: ColorKey
+        let textPrimary: ColorKey
+        let hoverFill: ColorKey
+    }
+
     var onStop: ((RemoteUpstreamKind) -> Void)?
 
     let surface = Glass.makeOverlayPanel(cornerRadius: Metrics.capsuleRadius(CGSize(width: RemoteUpstreamIndicator.height, height: RemoteUpstreamIndicator.height)), tone: .neutralGlass(.transient))
     private let row = RemoteChrome.row([], spacing: 8, insets: NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 4))
-    private var shown: [RemoteUpstreamKind] = []
-    private var colors: RemotePaneColors?
+    private var appliedUpdateKey: UpdateKey?
+    var onUpdateRebuild: (@MainActor () -> Void)?
 
     static let height: CGFloat = 30
 
@@ -35,14 +58,23 @@ final class RemoteUpstreamIndicator: NSView {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
+        if surface.frame != bounds { surface.frame = bounds }
     }
 
     func update(kinds: [RemoteUpstreamKind], colors: RemotePaneColors) {
-        isHidden = kinds.isEmpty
-        guard kinds != shown || colors != self.colors else { return }
-        shown = kinds
-        self.colors = colors
+        let nextHidden = kinds.isEmpty
+        if isHidden != nextHidden { isHidden = nextHidden }
+        let key: UpdateKey?
+        if let sepKey = ColorKey(colors.separator),
+           let accentKey = ColorKey(colors.accent),
+           let primaryKey = ColorKey(colors.textPrimary),
+           let hoverKey = ColorKey(colors.hoverFill) {
+            key = UpdateKey(kinds: kinds, separator: sepKey, accent: accentKey, textPrimary: primaryKey, hoverFill: hoverKey)
+        } else {
+            key = nil
+        }
+        if let key, appliedUpdateKey == key { return }
+        appliedUpdateKey = key
         for view in row.arrangedSubviews {
             row.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -67,6 +99,7 @@ final class RemoteUpstreamIndicator: NSView {
             row.setCustomSpacing(5, after: icon)
         }
         setAccessibilityLabel(kinds.map(RemoteViewStrings.sharing).joined(separator: ", "))
+        onUpdateRebuild?()
         needsLayout = true
     }
 

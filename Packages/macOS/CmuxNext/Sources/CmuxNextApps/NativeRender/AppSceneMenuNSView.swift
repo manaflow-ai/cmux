@@ -19,6 +19,7 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
 
     /// The pull-down's target: menu items hold their target weakly.
     private var owner: AppSceneContextMenu?
+    private var cachedMenuProp: AppJSON?
     private(set) var cachedTitleSize: (key: TitleMetricsKey, size: NSSize)?
 
     override init(id: String, node: AppSceneNode) {
@@ -29,7 +30,7 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
         title.font = Typography.body
         title.maximumNumberOfLines = 1
         title.lineBreakMode = .byTruncatingTail
-        chevron.image = Self.chevronImage()
+        chevron.image = Self.cachedChevronImage
         chevron.imageScaling = .scaleNone
         addSubview(title)
         addSubview(chevron)
@@ -44,11 +45,11 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
     /// AppKit's pull-down chevron: the system `chevron.down` at 10 points in the emphasis weight, so its stroke
     /// covers whole pixels at 1x and it reaches its title's tone (the pack's 9-point glyph stays lighter; a 2x
     /// display hides it).
-    private static func chevronImage() -> NSImage {
+    private static let cachedChevronImage: NSImage = {
         NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: TypeScale.emphasis))
             ?? NSImage.icon(symbol: "chevron.down", size: 9, style: .solid)
-    }
+    }()
 
     /// The chevron's drawn size (its image's, placed on whole points so it stays crisp).
     private var chevronSize: CGSize { chevron.image?.size ?? CGSize(width: 9, height: 9) }
@@ -58,11 +59,15 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
         let nextTitle = node.string("title") ?? ""
         if title.stringValue != nextTitle { title.stringValue = nextTitle }
         setAccessibilityLabel(node.string("title"))
-        let entries = AppSceneContextMenu(items: node.props["menu"]?.arrayValue ?? []) { [weak self] path in
-            self?.send("menu", ["path": .array(path.map { .number(Double($0)) })])
+        let nextMenuProp = node.props["menu"]
+        if owner == nil || cachedMenuProp != nextMenuProp {
+            cachedMenuProp = nextMenuProp
+            let entries = AppSceneContextMenu(items: nextMenuProp?.arrayValue ?? []) { [weak self] path in
+                self?.send("menu", ["path": .array(path.map { .number(Double($0)) })])
+            }
+            owner = entries
+            menu = entries.menu
         }
-        owner = entries
-        menu = entries.menu
     }
 
     override var isTappable: Bool { false }
@@ -100,15 +105,18 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
     override func contentHeight(width: CGFloat) -> CGFloat { max(ceil(currentTitleSize().height) + 2 * Metrics.space1, Metrics.iconSize + Metrics.space2) }
 
     override func layoutContent(in rect: CGRect) {
-        fill.frame = rect
-        fill.cornerRadius = Metrics.itemCornerRadius
+        if fill.frame != rect { fill.frame = rect }
+        let radius = Metrics.itemCornerRadius
+        if fill.cornerRadius != radius { fill.cornerRadius = radius }
         let inner = rect.insetBy(dx: Metrics.space2, dy: 0)
         let size = chevronSize
-        chevron.frame = CGRect(x: (inner.maxX - size.width).rounded(.down), y: (rect.midY - size.height / 2).rounded(.down),
-                               width: size.width, height: size.height)
+        let chevronRect = CGRect(x: (inner.maxX - size.width).rounded(.down), y: (rect.midY - size.height / 2).rounded(.down),
+                                 width: size.width, height: size.height)
+        if chevron.frame != chevronRect { chevron.frame = chevronRect }
         let height = ceil(currentTitleSize().height)
-        title.frame = CGRect(x: inner.minX, y: rect.midY - height / 2, width: max(0, chevron.frame.minX - Metrics.space1 - inner.minX),
-                             height: height).integral
+        let titleRect = CGRect(x: inner.minX, y: rect.midY - height / 2, width: max(0, chevronRect.minX - Metrics.space1 - inner.minX),
+                               height: height).integral
+        if title.frame != titleRect { title.frame = titleRect }
     }
 
     override func paint() {

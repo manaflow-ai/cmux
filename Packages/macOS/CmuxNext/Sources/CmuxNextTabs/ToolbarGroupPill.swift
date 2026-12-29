@@ -5,9 +5,38 @@ import CmuxNextDesign
 /// ``PaneToolbarView``): grouped is the hover fill as one solid pill; glass is the theme's glass tint with a hairline
 /// rim. Its ends are round at any height. It takes no clicks, so every button under it stays reachable.
 final class ToolbarGroupPill: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct LayerKey: Equatable {
+        let style: ToolbarButtonStyle
+        let fill: ColorKey?
+        let rim: ColorKey?
+        let scale: CGFloat
+    }
+
     var style: ToolbarButtonStyle = .standard {
         didSet { if style != oldValue { needsDisplay = true } }
     }
+    private var appliedLayerKey: LayerKey?
+    var onApplyLayer: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -28,15 +57,34 @@ final class ToolbarGroupPill: NSView {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = bounds.height / 2 // radius-allow: a pill's round ends
+        let radius = bounds.height / 2 // radius-allow: a pill's round ends
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
     }
 
     override func updateLayer() {
         guard let layer else { return }
         let look = performWithTheme { Self.look(style) }
-        layer.backgroundColor = look.fill?.cgColor
-        layer.borderColor = look.rim?.cgColor
-        layer.borderWidth = look.rim == nil ? 0 : 1
+        let scale = window?.backingScaleFactor ?? 2
+        let fillKey = look.fill.flatMap { ColorKey($0, in: effectiveAppearance) }
+        let rimKey = look.rim.flatMap { ColorKey($0, in: effectiveAppearance) }
+        let key: LayerKey? = if (look.fill == nil || fillKey != nil), (look.rim == nil || rimKey != nil) {
+            LayerKey(style: style, fill: fillKey, rim: rimKey, scale: scale)
+        } else {
+            nil
+        }
+        if let key, appliedLayerKey == key { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer.backgroundColor = look.fill?.cgColor
+            layer.borderColor = look.rim?.cgColor
+            layer.borderWidth = look.rim == nil ? 0 : 1
+        }
+        appliedLayerKey = key
+        onApplyLayer?()
     }
 
     override func viewDidChangeEffectiveAppearance() {
