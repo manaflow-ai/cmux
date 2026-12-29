@@ -112,7 +112,7 @@ fn drain_records_handles_chunk_boundaries_oversized_and_truncation() {
     }
     // Oversized record (> 64 KiB) that starts with "160000 " must be dropped.
     let mut big = b"160000 ".to_vec();
-    big.resize(super::MAX_RECORD_BYTES + 128, b'x');
+    big.resize(MAX_RECORD_BYTES + 128, b'x');
     input.extend_from_slice(&big);
     input.push(0);
     let rec_b = b"160000 cccccccccccccccccccccccccccccccccccccccc 0\tsub/b";
@@ -122,8 +122,7 @@ fn drain_records_handles_chunk_boundaries_oversized_and_truncation() {
     let rec_c = b"160000 dddddddddddddddddddddddddddddddddddddddd 0\tsub/c";
     input.extend_from_slice(rec_c);
 
-    let (kept, truncated) =
-        super::drain_records(Cursor::new(&input), 4096, |r| r.starts_with(b"160000 "));
+    let (kept, truncated) = drain_records(Cursor::new(&input), 4096, |r| r.starts_with(b"160000 "));
     assert!(!truncated);
     let expected = [rec_a.as_slice(), rec_b.as_slice(), rec_c.as_slice()]
         .into_iter()
@@ -133,7 +132,7 @@ fn drain_records_handles_chunk_boundaries_oversized_and_truncation() {
 
     // Tight limit triggers truncation.
     let (tight, was_trunc) =
-        super::drain_records(Cursor::new(&input), rec_a.len() + 1, |r| r.starts_with(b"160000 "));
+        drain_records(Cursor::new(&input), rec_a.len() + 1, |r| r.starts_with(b"160000 "));
     assert!(was_trunc);
     assert_eq!(tight.len(), rec_a.len() + 1);
 }

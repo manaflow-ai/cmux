@@ -368,11 +368,15 @@ mod tests {
     fn parse_listing_respects_limit_truncation_and_symrefs() {
         let mut buf = String::new();
         // Remote HEAD symref should be ignored.
-        buf.push_str("refs/remotes/origin/HEAD\0 \0aaa\0\0\0100\0refs/remotes/origin/main\n");
-        buf.push_str("refs/heads/main\0*\0bbb\0origin/main\0refs/remotes/origin/main\0200\0\n");
-        buf.push_str("refs/heads/feat\0 \0ccc\0\0\0150\0\n");
-        buf.push_str("refs/tags/v1\0 \0ddd\0\0\0120\0\n");
-        buf.push_str("refs/heads/old\0 \0eee\0\0\050\0\n");
+        buf.push_str(
+            "refs/remotes/origin/HEAD\x00 \x00aaa\x00\x00\x00100\x00refs/remotes/origin/main\n",
+        );
+        buf.push_str(
+            "refs/heads/main\x00*\x00bbb\x00origin/main\x00refs/remotes/origin/main\x00200\x00\n",
+        );
+        buf.push_str("refs/heads/feat\x00 \x00ccc\x00\x00\x00150\x00\n");
+        buf.push_str("refs/tags/v1\x00 \x00ddd\x00\x00\x00120\x00\n");
+        buf.push_str("refs/heads/old\x00 \x00eee\x00\x00\x0050\x00\n");
 
         let (kept, more) = parse_listing(buf.as_bytes(), false, 2);
         assert!(more);
