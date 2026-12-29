@@ -274,36 +274,18 @@ export function relativeTime(at: number, now: number, language: string): string 
 const FULL_DATE_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 const SHORT_TIME_OPTS: Intl.DateTimeFormatOptions = { timeStyle: "short" };
 const LONG_DATE_TIME_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "long", timeStyle: "short" };
-const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
-
-function getDateTimeFormat(kind: string, language: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  const key = `${kind}:${language}`;
-  let format = dateTimeFormats.get(key);
-  if (format) {
-    dateTimeFormats.delete(key);
-    dateTimeFormats.set(key, format);
-    return format;
-  }
-  format = intl.DateTimeFormat(language, options);
-  if (dateTimeFormats.size >= MAX_RELATIVE_FORMATS) {
-    const oldest = dateTimeFormats.keys().next().value;
-    if (oldest !== undefined) dateTimeFormats.delete(oldest);
-  }
-  dateTimeFormats.set(key, format);
-  return format;
-}
 
 /** "Oct 26, 2026 at 9:12 AM": a row time's tooltip. */
 export function fullDate(at: number, language: string): string {
-  return getDateTimeFormat("full", language, FULL_DATE_OPTS).format(at);
+  return intl.DateTimeFormat(language, FULL_DATE_OPTS).format(at);
 }
 
 export function shortTime(at: number, language: string): string {
-  return getDateTimeFormat("short", language, SHORT_TIME_OPTS).format(at);
+  return intl.DateTimeFormat(language, SHORT_TIME_OPTS).format(at);
 }
 
 export function longDateTime(at: number, language: string): string {
-  return getDateTimeFormat("long", language, LONG_DATE_TIME_OPTS).format(at);
+  return intl.DateTimeFormat(language, LONG_DATE_TIME_OPTS).format(at);
 }
 
 // MARK: - Lines (what a list draws, top to bottom)
