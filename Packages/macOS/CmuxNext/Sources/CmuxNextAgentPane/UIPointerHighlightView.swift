@@ -13,6 +13,8 @@ public final class UIPointerHighlightView: NSView {
     public private(set) var chip = ""
     private var box = NSRect.zero
     private(set) var cachedChipText: (chip: String, font: NSFont, text: NSAttributedString, width: CGFloat)?
+    private var cachedFramePath: (look: Look, box: NSRect, path: NSBezierPath)?
+    private var cachedPillPath: (rect: NSRect, path: NSBezierPath)?
 
     public static let chipHeight: CGFloat = 18
 
@@ -43,24 +45,18 @@ public final class UIPointerHighlightView: NSView {
         needsDisplay = true
     }
 
-    override public func draw(_ dirtyRect: NSRect) {
-        let blue = NSColor.systemBlue
+    func framePath(for look: Look, box: NSRect) -> NSBezierPath {
+        if let cached = cachedFramePath, cached.look == look, cached.box == box { return cached.path }
+        let path: NSBezierPath
         switch look {
         case .outline:
-            blue.withAlphaComponent(0.15).setFill()
-            box.fill()
-            let ring = NSBezierPath(rect: box.insetBy(dx: 1, dy: 1))
-            ring.lineWidth = 2
-            blue.setStroke()
-            ring.stroke()
+            path = NSBezierPath(rect: box.insetBy(dx: 1, dy: 1))
+            path.lineWidth = 2
         case .filled:
-            blue.withAlphaComponent(0.32).setFill()
-            box.fill()
-            blue.setStroke()
-            NSBezierPath(rect: box.insetBy(dx: 0.5, dy: 0.5)).stroke()
+            path = NSBezierPath(rect: box.insetBy(dx: 0.5, dy: 0.5))
         case .brackets:
             let arm = min(10, box.width / 3, box.height / 3)
-            let path = NSBezierPath()
+            path = NSBezierPath()
             let r = box.insetBy(dx: 1, dy: 1)
             for (corner, dx, dy) in [(NSPoint(x: r.minX, y: r.minY), arm, arm), (NSPoint(x: r.maxX, y: r.minY), -arm, arm),
                                      (NSPoint(x: r.minX, y: r.maxY), arm, -arm), (NSPoint(x: r.maxX, y: r.maxY), -arm, -arm)] {
@@ -69,9 +65,32 @@ public final class UIPointerHighlightView: NSView {
                 path.line(to: NSPoint(x: corner.x, y: corner.y + dy))
             }
             path.lineWidth = 2.5
-            blue.setStroke()
-            path.stroke()
         }
+        cachedFramePath = (look, box, path)
+        return path
+    }
+
+    func pillPath(for rect: NSRect) -> NSBezierPath {
+        if let cached = cachedPillPath, cached.rect == rect { return cached.path }
+        let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+        cachedPillPath = (rect, path)
+        return path
+    }
+
+    override public func draw(_ dirtyRect: NSRect) {
+        let blue = NSColor.systemBlue
+        switch look {
+        case .outline:
+            blue.withAlphaComponent(0.15).setFill()
+            box.fill()
+        case .filled:
+            blue.withAlphaComponent(0.32).setFill()
+            box.fill()
+        case .brackets:
+            break
+        }
+        blue.setStroke()
+        framePath(for: look, box: box).stroke()
         let font = NSFont.systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis)
         let text: NSAttributedString
         let textWidth: CGFloat
@@ -88,7 +107,7 @@ public final class UIPointerHighlightView: NSView {
         let pill = Self.chipY(box: box, height: bounds.height)
             .map { NSRect(x: max(box.minX, 0), y: $0, width: width, height: Self.chipHeight) } ?? inside
         blue.setFill()
-        NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4).fill()
+        pillPath(for: pill).fill()
         text.draw(with: pill.insetBy(dx: 6, dy: 2), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 

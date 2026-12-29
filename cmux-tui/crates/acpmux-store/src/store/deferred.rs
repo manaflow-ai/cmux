@@ -389,7 +389,7 @@ impl Deferral {
 /// Whether a record is part of the agent's stream, which held snapshots may wait past: its
 /// session updates and its harness's raw lines. Anything else (a prompt, a request, the turn's
 /// answer, acpmux's own records) comes after every snapshot held before it.
-fn streams(dir: &str, kind: &str, msg: &Value) -> bool {
+pub fn streams(dir: &str, kind: &str, msg: &Value) -> bool {
     dir == "in"
         && (msg.get("method").and_then(Value::as_str) == Some(crate::rpc::method::SESSION_UPDATE)
             || kind.starts_with("codex.")

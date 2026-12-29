@@ -135,7 +135,7 @@ impl LocalStore {
     /// listing. The listing is taken again whatever `rehydrate` answers: another thread's
     /// rehydrate may have put the log back since the first, and this one then answers false
     /// (review of #39141: an append went on in `000001` of a log that ran on past it).
-    pub(super) fn segments(&self, id: &str) -> Result<SegmentList> {
+    pub fn segments(&self, id: &str) -> Result<SegmentList> {
         let (segments, cut_pending) = self.list_segments(id)?;
         if !cut_pending {
             return Ok(segments);
@@ -171,7 +171,7 @@ impl LocalStore {
     }
 
     /// The segments on the disk now, never rehydrated.
-    pub(super) fn segment_files(&self, id: &str) -> Result<SegmentList> {
+    pub fn segment_files(&self, id: &str) -> Result<SegmentList> {
         Ok(self.listed_files(id)?.0)
     }
 

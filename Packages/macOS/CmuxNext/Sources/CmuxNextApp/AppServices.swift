@@ -583,7 +583,7 @@ final class AppServices {
     let hoverCards = HoverCardCoordinator()
     let overlayProcess = PageOverlayProcess() // the overlay pages' one web content process, handed to each page's owner
     private(set) lazy var customizeExperiments = CustomizeExperiments(cli: { [bundled = bundledCLI] in await bundled.resolve() }, settingsFile: { [weak self] in self?.settings?.file.url }) // PRs whose pages are on: the sidebar mark
-    private(set) lazy var healthFeeds = AppHealthFeeds(daemon: daemon, stateDirectory: environment.daemonStateDirectory, work: work) // app health (CmuxNextAppHealth)
+    private(set) lazy var healthFeeds = AppHealthFeeds(daemon: daemon, stateDirectory: environment.daemonStateDirectory, work: work, allPages: { PageRegistry.pages() }) // app health (CmuxNextAppHealth)
     let toasts = CmuxToastOverlayHost(drawing: .shared) // the shared center's toasts draw as native views on the window's overlay
     /// Refusal messages for keyboard and menu runs.
     let refusalHUD = RefusalHUD()
@@ -664,7 +664,7 @@ final class AppServices {
         _ = cache  // built here, as before
         DebugTimings.markLaunch("services.cache")
         _ = themes  // built here, as before
-        liveCode.afterRedraw = { ThemeScope.app.store.repaintAll() }  // a live code patch reruns every theme hook
+        liveCode.afterRedraw = { LiveCodeTick.shared.advance(); ThemeScope.app.store.repaintAll() }  // a live code patch reruns every theme hook
         _ = terminalColors
         let runtime = GhosttyRuntime.shared
         let previousConfigChange = runtime.onConfigChange

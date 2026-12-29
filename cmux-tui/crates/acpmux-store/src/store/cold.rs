@@ -193,6 +193,17 @@ pub struct StagedCold {
     files: Vec<Entry>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl StagedCold {
+    pub fn tmp_path(&self) -> &Path {
+        &self.tmp
+    }
+
+    pub fn archived_files(&self) -> Vec<(String, u64)> {
+        self.files.iter().map(|e| (e.name.clone(), e.len)).collect()
+    }
+}
+
 impl Drop for StagedCold {
     fn drop(&mut self) {
         let _ = crate::home_fs::remove_file(&self.tmp);

@@ -167,7 +167,11 @@ export function rowImageNames(row: {
 
 /// The note that comes before a video's frames: one line, so the bubble can leave it out whole.
 export function framesNote(video: string, durationMs: number, width: number, height: number, times: number[]) {
-  const at = times.map(frameTime).join(", ");
+  let at = "";
+  for (let i = 0; i < times.length; i += 1) {
+    if (i > 0) at += ", ";
+    at += frameTime(times[i]!);
+  }
   // l10n-allow: text for the agent, sent in the prompt, not UI.
   return `Frames from the video ${video} (${lengthOf(durationMs)}, ${width}×${height}), in order, at: ${at}.`;
 }
@@ -195,22 +199,23 @@ export function isFramesNote(text: string): boolean {
 export function videoFrameBlocks(attachment: ComposerAttachment): PromptBlock[] {
   const video = attachment.kind === "link" ? attachment.video : undefined;
   if (!video?.frames.length) return [];
-  return [
+  const frames = video.frames;
+  const times: number[] = [];
+  for (let i = 0; i < frames.length; i += 1) times.push(frames[i]!.atMs);
+  const blocks: PromptBlock[] = [
     {
       type: "text",
-      text: framesNote(
-        attachment.name,
-        video.durationMs,
-        video.width,
-        video.height,
-        video.frames.map((frame) => frame.atMs),
-      ),
+      text: framesNote(attachment.name, video.durationMs, video.width, video.height, times),
     },
-    ...video.frames.flatMap((frame): PromptBlock[] => [
+  ];
+  for (let i = 0; i < frames.length; i += 1) {
+    const frame = frames[i]!;
+    blocks.push(
       { type: "text", text: frameLabel(attachment.name, frame.atMs, frame.scene === true) },
       { type: "image", mimeType: "image/jpeg", data: frame.data, name: frameName(attachment.name, frame.atMs) },
-    ]),
-  ];
+    );
+  }
+  return blocks;
 }
 
 /// `chips` without their videos' frames: for an agent that takes no images, and for a prompt too
@@ -269,8 +274,16 @@ export function withoutFramesNotes(text: string, isFrame: FrameText, anywhere = 
   if (isFrame === NO_FRAME_TEXT) return text;
   const lines = text.split("\n");
   if (anywhere) {
-    const kept = lines.filter((line) => !isFrame(line));
-    return kept.length === lines.length ? text : kept.join("\n").replace(MULTI_NL_RE, "\n\n").replace(TRAIL_NL_RE, "");
+    let kept: string[] | undefined;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      if (isFrame(line)) {
+        kept ??= lines.slice(0, i);
+      } else if (kept) {
+        kept.push(line);
+      }
+    }
+    return kept ? kept.join("\n").replace(MULTI_NL_RE, "\n\n").replace(TRAIL_NL_RE, "") : text;
   }
   let end = lines.length;
   while (end > 0 && isFrame(lines[end - 1]!)) end -= 1;

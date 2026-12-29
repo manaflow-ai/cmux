@@ -24,6 +24,18 @@ fn root() -> PathBuf {
 }
 
 
+fn noise(seq: u64) -> EventRecord {
+    let msg = json!({"params": {"update": {"sessionUpdate": "tool_call_update", "pad": "x".repeat(8000)}}});
+    EventRecord {
+        seq,
+        at: seq,
+        dir: "in".into(),
+        kind: "tool_call_update".into(),
+        msg,
+        host_seq: None,
+    }
+}
+
 fn rollover(store: &LocalStore, seq: &mut u64) {
     for _ in 0..9 {
         *seq += 1;

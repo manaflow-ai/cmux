@@ -14,6 +14,14 @@ final class CmuxDialogKeycapView: NSView {
     /// with the dialog button.
     let cornerOverride: CGFloat?
 
+    struct MetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
+    private(set) var cachedNaturalSize: (key: MetricsKey, size: NSSize)?
+
     init(_ glyph: String, style: CmuxDialogKeycapStyle = .linearKbd, cornerRadius: CGFloat? = nil) { // concentric-allow: the owner passes its own nested corner (a tooltip's radius less the keycap inset)
         label = ChromeLabel(labelWithString: glyph)
         self.style = style
@@ -29,16 +37,31 @@ final class CmuxDialogKeycapView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
+    private func currentNaturalSize() -> NSSize {
+        let key = MetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
+        if let cached = cachedNaturalSize, cached.key == key { return cached.size }
+        let size = label.naturalSize
+        cachedNaturalSize = (key, size)
+        return size
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedNaturalSize = nil
+        needsLayout = true
+    }
+
     /// The key's width for `height`: on a plate, the glyph and a little room each side, never narrower than square;
     /// a bare glyph, its own width.
     func width(forHeight height: CGFloat) -> CGFloat {
-        guard style.hasPlate else { return ceil(label.naturalSize.width) }
-        return max(height, ceil(label.naturalSize.width) + style.platePadding * 2)
+        let textWidth = ceil(currentNaturalSize().width)
+        guard style.hasPlate else { return textWidth }
+        return max(height, textWidth + style.platePadding * 2)
     }
 
     /// The key's height in a button `buttonHeight` tall.
     func height(inButton buttonHeight: CGFloat) -> CGFloat {
-        guard style.hasPlate else { return ceil(label.naturalSize.height) }
+        guard style.hasPlate else { return ceil(currentNaturalSize().height) }
         return style.plateHeight ?? max(0, buttonHeight - style.trailing * 2)
     }
 
@@ -61,7 +84,7 @@ final class CmuxDialogKeycapView: NSView {
     override func layout() {
         super.layout()
         layer?.cornerRadius = plateCornerRadius(fitting: bounds.size) // concentric-allow: the style's concentric corner, or the owner's nested one
-        let size = label.naturalSize
+        let size = currentNaturalSize()
         label.frame = NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
                              width: size.width, height: size.height)
     }

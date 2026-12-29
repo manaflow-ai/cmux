@@ -389,7 +389,7 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 acpmux-claude-stdio = { path = "../acpmux-claude-stdio", features = ["test-support"] }
-acpmux-store = { path = "../acpmux-store", features = ["test-support"] }
+acpmux-store = { path = "../acpmux-store", features = ["test-support", "schema"] }
 cmux-wallpaper-signature = { path = "../cmux-wallpaper-signature", features = ["schema"] }
 schemars = "1"
 cmux-redact = { path = "../cmux-redact", features = ["test-support"] }

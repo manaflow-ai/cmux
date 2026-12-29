@@ -123,8 +123,13 @@ impl LocalStore {
         Ok(sealed)
     }
 
-    pub(super) fn dir(&self, id: &str) -> PathBuf {
+    pub fn dir(&self, id: &str) -> PathBuf {
         self.root.join(id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub(super) fn mark_unlisted(&self, id: &str, unread: bool) {

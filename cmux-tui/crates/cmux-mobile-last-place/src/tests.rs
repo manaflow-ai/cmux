@@ -417,3 +417,136 @@ fn timing_launch_read_and_save_idle_and_under_duress() {
         let _ = t.join();
     }
 }
+
+fn decode_ref(bytes: &[u8]) -> (Option<LastPlace>, ReadOutcome) {
+    #[derive(serde::Deserialize)]
+    struct FileRef {
+        #[allow(dead_code)]
+        v: u32,
+        #[serde(default)]
+        place: Option<LastPlace>,
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return (None, ReadOutcome::Corrupt);
+    };
+    match value.get("v").and_then(serde_json::Value::as_u64) {
+        Some(v) if v == u64::from(VERSION) => {}
+        Some(_) => return (None, ReadOutcome::OtherVersion),
+        None => return (None, ReadOutcome::Corrupt),
+    }
+    let Ok(file) = serde_json::from_value::<FileRef>(value) else {
+        return (None, ReadOutcome::Corrupt);
+    };
+    match file.place {
+        Some(place) if place.workspace.is_empty() => (None, ReadOutcome::Corrupt),
+        place => (place.map(normalized), ReadOutcome::Read),
+    }
+}
+
+#[test]
+fn decode_differential_parity_edge_cases() {
+    let cases: &[&[u8]] = &[
+        b"",
+        b"{",
+        b"[]",
+        b"null",
+        b"123",
+        b"{}",
+        br#"{"v":1}"#,
+        br#"{"v":1,"place":null}"#,
+        br#"{"v":1,"place":{"workspace":"w1"}}"#,
+        br#"{"v":1,"place":{"workspace":"w1","screen":"chat","item":"c1","scroll":{"row":"m1","offset":42.5},"selection":"c1"}}"#,
+        br#"{"v":1,"place":{"workspace":"w1","screen":"terminal","item":"","scroll":{"row":"","offset":1.0},"selection":""}}"#,
+        br#"{"v":1,"extra":[1,2,{"nested":true}],"place":{"workspace":"w1","unknown":99}}"#,
+        br#"{"place":{"workspace":"w1","screen":"chat"},"v":1}"#,
+        br#"{"v":1,"place":{"workspace":""}}"#,
+        br#"{"v":1,"place":{"screen":"chat"}}"#,
+        br#"{"v":1,"place":{"workspace":"w1","screen":"browser"}}"#,
+        br#"{"v":0,"place":{"workspace":"w1"}}"#,
+        br#"{"v":2,"place":{"workspace":"w1"}}"#,
+        br#"{"v":2,"place":{"future_schema":[1,2,3]}}"#,
+        br#"{"place":{"future_schema":[1,2,3]},"v":2}"#,
+        br#"{"v":18446744073709551615,"place":{"any":true}}"#,
+        br#"{"v":2,"place":"#,
+        br#"{"v":"1","place":{"workspace":"w1"}}"#,
+        br#"{"v":1.0,"place":{"workspace":"w1"}}"#,
+        br#"{"v":1.5,"place":{"workspace":"w1"}}"#,
+        br#"{"v":-1,"place":{"workspace":"w1"}}"#,
+        br#"{"v":true,"place":{"workspace":"w1"}}"#,
+        br#"{"v":null,"place":{"workspace":"w1"}}"#,
+        br#"{"v":[],"place":{"workspace":"w1"}}"#,
+        br#"{"v":{},"place":{"workspace":"w1"}}"#,
+        br#"{"v":2,"place":{"workspace":"w1"},"v":1}"#,
+        br#"{"v":1,"place":{"workspace":"w1"},"v":2}"#,
+        br#"{"v":1,"place":{"workspace":"w1"},"place":{"workspace":"w2"}}"#,
+        br#"{"v":2,"place":{"future":true},"v":1}"#,
+    ];
+    for body in cases {
+        assert_eq!(
+            decode(body),
+            decode_ref(body),
+            "decode parity mismatch on {}",
+            String::from_utf8_lossy(body)
+        );
+    }
+}
+
+#[test]
+fn note_scroll_and_location_fast_paths_preserve_exact_semantics() {
+    let dir = Dir::new();
+    let mut store = Store::open(dir.file(), 300, 2000);
+    let initial = chat("w1", "c1", "m1", 10.0);
+    assert_eq!(store.note(Some(initial.clone()), 0), Note::Due { at_ms: 300 });
+    assert_eq!(store.tick(300), Note::Written);
+
+    // Unchanged location & scroll stay Unchanged.
+    assert_eq!(
+        store.note_location(Some("w1".into()), Some(Screen::Chat), Some("c1".into()), 350),
+        Note::Unchanged
+    );
+    assert_eq!(
+        store.note_scroll("w1", "c1", Some(ScrollAnchor { row: "m1".into(), offset: 10.0 }), 360),
+        Note::Unchanged
+    );
+    // Mismatched workspace or item is ignored.
+    assert_eq!(
+        store.note_scroll("w2", "c1", Some(ScrollAnchor { row: "m2".into(), offset: 5.0 }), 370),
+        Note::Unchanged
+    );
+    assert_eq!(
+        store.note_scroll("w1", "c2", Some(ScrollAnchor { row: "m2".into(), offset: 5.0 }), 380),
+        Note::Unchanged
+    );
+
+    // Rapid in-place pending scroll updates advance last_ms, then return to saved cancels write.
+    assert_eq!(
+        store.note_scroll("w1", "c1", Some(ScrollAnchor { row: "m2".into(), offset: 20.0 }), 400),
+        Note::Due { at_ms: 700 }
+    );
+    assert_eq!(
+        store.note_scroll("w1", "c1", Some(ScrollAnchor { row: "m3".into(), offset: 30.0 }), 500),
+        Note::Due { at_ms: 800 }
+    );
+    assert_eq!(
+        store.note_scroll("w1", "c1", Some(ScrollAnchor { row: "m3".into(), offset: 30.0 }), 550),
+        Note::Due { at_ms: 800 }
+    );
+    assert_eq!(
+        store.note_scroll("w1", "c1", Some(ScrollAnchor { row: "m1".into(), offset: 10.0 }), 600),
+        Note::Unchanged
+    );
+    assert_eq!(store.latest(), Some(&initial));
+    assert!(!store.flush().unwrap());
+
+    // Non-finite or empty scroll anchor normalizes to None.
+    assert_eq!(
+        store.note_scroll(
+            "w1",
+            "c1",
+            Some(ScrollAnchor { row: "m4".into(), offset: f64::NAN }),
+            700
+        ),
+        Note::Due { at_ms: 1000 }
+    );
+    assert_eq!(store.latest().and_then(|p| p.scroll.as_ref()), None);
+}

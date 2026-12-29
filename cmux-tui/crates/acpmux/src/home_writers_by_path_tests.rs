@@ -1716,10 +1716,11 @@ fn analyze(sources: &[Source]) -> Vec<Row> {
 }
 
 fn crate_sources() -> Vec<Source> {
-    let crate_dir = PathBuf::from(crate::manifest_dir());
+    let root = PathBuf::from(crate::manifest_dir());
     let mut sources = Vec::new();
-    let lib = crate_dir.join("src").join("lib.rs");
-    load(&crate_dir, &lib, Vec::new(), crate_dir.join("src"), &mut sources);
+    for dir in [root.clone(), root.join("../acpmux-store")] {
+        load(&dir, &dir.join("src/lib.rs"), Vec::new(), dir.join("src"), &mut sources);
+    }
     sources
 }
 
@@ -1731,14 +1732,12 @@ pub(crate) fn rows() -> Vec<Row> {
 /// The crate's writes and reads by path from the home, outside `home_fs.rs`.
 fn all_rows() -> Vec<Row> {
     static CACHED: std::sync::OnceLock<Vec<Row>> = std::sync::OnceLock::new();
-    CACHED
-        .get_or_init(|| {
-            analyze(&crate_sources())
-                .into_iter()
-                .filter(|row| row.rel != "src/home_fs.rs")
-                .collect()
-        })
-        .clone()
+    CACHED.get_or_init(|| {
+        analyze(&crate_sources())
+            .into_iter()
+            .filter(|row| row.rel != "src/home_fs.rs" && !row.rel.starts_with("src/home_fs/"))
+            .collect()
+    }).clone()
 }
 
 /// #41697 review F1: no read by path from the home in [`READ_CHECKED`]. A read there decides
@@ -2115,15 +2114,13 @@ fn every_open_in_home_fs_names_its_mode() {
             }
         }
     }
-    let store_home_fs = PathBuf::from(crate::manifest_dir()).join("../acpmux-store/src/home_fs");
-    let mut rows: Vec<String> = Vec::new();
-    for rel in ["mod.rs", "ops.rs", "unix.rs"] {
-        let path = store_home_fs.join(rel);
-        let file = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let dir = PathBuf::from(crate::manifest_dir()).join("../acpmux-store/src/home_fs");
+    let rows: Vec<String> = ["mod.rs", "ops.rs", "unix.rs"].into_iter().flat_map(|rel| {
+        let file = syn::parse_file(&std::fs::read_to_string(dir.join(rel)).unwrap()).unwrap();
         let mut opens = Opens(Vec::new());
         opens.visit_file(&file);
-        rows.extend(opens.0.iter().map(|(line, chain)| format!("  home_fs/{rel}:{line} {chain}")));
-    }
+        opens.0.into_iter().map(move |(line, chain)| format!("  home_fs/{rel}:{line} {chain}"))
+    }).collect();
     assert!(
         rows.is_empty(),
         "{} OpenOptions chain(s) in home_fs.rs name no mode: give each `.mode(..)` (0600, or the \

@@ -18,7 +18,11 @@ use super::ToolRow;
 use crate::no_panic::LockExt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
-use serde_json::value::RawValue;
+
+#[path = "compact_json.rs"]
+mod compact_json;
+pub use compact_json::CompactJson;
+pub(super) use compact_json::{cj_meta, cj_opt};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::{Deref, DerefMut};
@@ -26,12 +30,17 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 /// Distinct catalogs a pool tracks: about ten times the distinct commands Leo's 544 chats hold.
 /// When full, it forgets every dead entry, then one live one (which only gives up sharing it).
+#[cfg(any(test, feature = "test-support"))]
+pub const INTERN_SLOTS: usize = 1024;
+#[cfg(not(any(test, feature = "test-support")))]
 const INTERN_SLOTS: usize = 1024;
 static CATALOGS: LazyLock<Mutex<Interner<Value>>> = LazyLock::new(Mutex::default);
-static COMPACT_CATALOGS: LazyLock<Mutex<Interner<RawValue>>> = LazyLock::new(Mutex::default);
 static TOOL_ROWS: LazyLock<Mutex<Interner<Vec<ToolRow>>>> = LazyLock::new(Mutex::default);
 static TEXTS: LazyLock<Mutex<Interner<str>>> = LazyLock::new(Mutex::default);
 
+#[cfg(any(test, feature = "test-support"))]
+pub struct Interner<T: ?Sized>(HashMap<u64, Weak<T>>);
+#[cfg(not(any(test, feature = "test-support")))]
 struct Interner<T: ?Sized>(HashMap<u64, Weak<T>>);
 
 impl<T: ?Sized> Default for Interner<T> {
@@ -47,7 +56,7 @@ fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
 }
 
 impl<T: PartialEq> Interner<T> {
-    fn intern(&mut self, value: T, hash: u64) -> Arc<T> {
+    pub fn intern(&mut self, value: T, hash: u64) -> Arc<T> {
         match self.existing(&value, hash) {
             Some(existing) => existing,
             None => self.insert(Arc::new(value), hash),
@@ -62,21 +71,18 @@ impl<T: PartialEq + ?Sized> Interner<T> {
     }
 }
 
-impl Interner<RawValue> {
-    fn existing_raw(&self, text: &str, hash: u64) -> Option<Arc<RawValue>> {
-        self.0.get(&hash).and_then(Weak::upgrade).filter(|existing| existing.get() == text)
-    }
-
-    fn intern_raw(&mut self, raw: Box<RawValue>, hash: u64) -> Arc<RawValue> {
-        match self.existing_raw(raw.get(), hash) {
-            Some(existing) => existing,
-            None => self.insert(Arc::from(raw), hash),
-        }
-    }
-}
-
 impl<T: ?Sized> Interner<T> {
-    fn insert(&mut self, value: Arc<T>, hash: u64) -> Arc<T> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn insert(&mut self, value: Arc<T>, hash: u64) -> Arc<T> {
         if self.0.len() >= INTERN_SLOTS {
             self.0.retain(|_, value| value.strong_count() != 0);
             if self.0.len() >= INTERN_SLOTS
@@ -293,110 +299,3 @@ impl<'de> Deserialize<'de> for SharedValue {
     }
 }
 
-/// Canonical compact JSON text shared via `Arc<RawValue>`.
-///
-/// Replaces `serde_json::Value` trees for large, per-session-unique JSON payloads (such as
-/// `SessionMeta::context_breakdown`) that are serialized back to disk and only parsed on demand.
-/// Storing canonical compact JSON holds zero `BTreeMap` `LeafNode<String, Value>` allocations
-/// (640 bytes each) and keeps one contiguous heap allocation per payload, clones in O(1), and
-/// avoids evicting shared catalogs from `CATALOGS`.
-#[derive(Clone)]
-pub struct CompactJson(Arc<RawValue>);
-
-impl CompactJson {
-    /// Parses the stored canonical JSON into a `serde_json::Value` on demand.
-    pub fn to_value(&self) -> Value {
-        serde_json::from_str(self.0.get()).unwrap_or(Value::Null)
-    }
-
-    /// Parses an optional payload into a `Value`, returning `Value::Null` when absent.
-    pub fn opt(value: Option<&Self>) -> Value {
-        value.map_or(Value::Null, Self::to_value)
-    }
-
-    /// The canonical compact JSON text.
-    pub fn as_str(&self) -> &str {
-        self.0.get()
-    }
-
-    /// Whether both handles share the same underlying compact JSON buffer.
-    pub fn shares(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn downgrade(&self) -> Weak<RawValue> {
-        Arc::downgrade(&self.0)
-    }
-
-    fn intern_raw(raw: Box<RawValue>) -> Self {
-        let hash = hash_of(raw.get());
-        Self(COMPACT_CATALOGS.lock_or_recover().intern_raw(raw, hash))
-    }
-
-    /// Serializes `value` to compact JSON and interns it in `COMPACT_CATALOGS` (isolated from
-    /// `CATALOGS`) so identical catalogs across sessions share one flat buffer with zero
-    /// `serde_json::Value` tree nodes retained in memory.
-    pub fn intern_value(value: &Value) -> Self {
-        let json = serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned());
-        let raw = RawValue::from_string(json).unwrap_or_else(|_| RawValue::NULL.to_owned());
-        Self::intern_raw(raw)
-    }
-
-    /// Deserializes an optional compact catalog directly via `Box<RawValue>` and interns it in
-    /// `COMPACT_CATALOGS`, avoiding temporary `serde_json::Value` DOM trees on the common compact
-    /// disk path while still canonicalizing pretty-printed legacy inputs.
-    pub fn deserialize_opt_interned<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Self>, D::Error> {
-        let Some(raw) = Option::<Box<RawValue>>::deserialize(deserializer)? else {
-            return Ok(None);
-        };
-        let text = raw.get();
-        if text == "null" {
-            return Ok(None);
-        }
-        if !text.as_bytes().iter().any(|&b| b == b'\n' || b == b'\r') {
-            return Ok(Some(Self::intern_raw(raw)));
-        }
-        let value: Value = serde_json::from_str(text).map_err(serde::de::Error::custom)?;
-        if value.is_null() {
-            return Ok(None);
-        }
-        Ok(Some(Self::intern_value(&value)))
-    }
-}
-
-impl std::fmt::Debug for CompactJson {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("CompactJson").field(&self.0.get()).finish()
-    }
-}
-
-impl PartialEq for CompactJson {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.0.get() == other.0.get()
-    }
-}
-
-impl Eq for CompactJson {}
-
-impl From<Value> for CompactJson {
-    fn from(value: Value) -> Self {
-        let json = serde_json::to_string(&value).unwrap_or_else(|_| "null".to_owned());
-        let raw = RawValue::from_string(json).unwrap_or_else(|_| RawValue::NULL.to_owned());
-        Self(Arc::from(raw))
-    }
-}
-
-impl Serialize for CompactJson {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for CompactJson {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Value::deserialize(deserializer).map(Self::from)
-    }
-}

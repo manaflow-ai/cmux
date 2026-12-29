@@ -303,8 +303,8 @@ fn a_changed_config_asks_codex_again() {
 #[test]
 fn no_answer_and_doubt_are_never_recorded() {
     use crate::codex_cmux_entry::CmuxEntry;
-    assert_eq!(CodexRecord::of("k".into(), &CmuxEntry::Unknown), None);
-    assert_eq!(CodexRecord::of("k".into(), &CmuxEntry::Doubt("why".into())), None);
+    assert_eq!(crate::session_manifest::codex_record_of("k".into(), &CmuxEntry::Unknown), None);
+    assert_eq!(crate::session_manifest::codex_record_of("k".into(), &CmuxEntry::Doubt("why".into())), None);
     for sure in [
         CmuxEntry::None,
         CmuxEntry::Http,

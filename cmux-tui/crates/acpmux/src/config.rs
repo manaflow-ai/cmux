@@ -96,13 +96,13 @@ mod autostart_pair_tests {
         let dir = tempfile::tempdir().unwrap();
         let gone = dir.path().join("removed-test-home");
         let own = gone.join("acpmux.sock");
-        let why = autoautostart_refusal(&gone, true, None, &own).expect("a missing home is refused");
+        let why = autostart_refusal(&gone, true, None, &own).expect("a missing home is refused");
         assert!(why.contains("does not exist"), "{why}");
         assert!(!gone.exists());
         let default = default_home();
         let own = default.join("acpmux.sock");
-        assert_eq!(autoautostart_refusal(&default, false, None, &own), None);
-        assert_eq!(autoautostart_refusal(dir.path(), true, None, &dir.path().join("s.sock")), None);
+        assert_eq!(autostart_refusal(&default, false, None, &own), None);
+        assert_eq!(autostart_refusal(dir.path(), true, None, &dir.path().join("s.sock")), None);
     }
 
     /// `ACPMUX_SOCKET` pairs only with an explicit `ACPMUX_HOME` (or is the home's own): the
@@ -116,12 +116,12 @@ mod autostart_pair_tests {
         let elsewhere = tempfile::tempdir().unwrap();
         let chief_socket = elsewhere.path().join("acpmux.sock");
         let chief = chief_socket.as_path();
-        let why = autoautostart_refusal(home, false, Some(chief), &own).expect("unpaired");
+        let why = autostart_refusal(home, false, Some(chief), &own).expect("unpaired");
         assert!(why.contains(&chief.display().to_string()), "{why}");
         assert!(why.contains(&own.display().to_string()), "{why}");
-        assert_eq!(autoautostart_refusal(home, true, Some(chief), &own), None);
-        assert_eq!(autoautostart_refusal(home, false, Some(&own), &own), None);
-        assert_eq!(autoautostart_refusal(home, false, None, &own), None);
+        assert_eq!(autostart_refusal(home, true, Some(chief), &own), None);
+        assert_eq!(autostart_refusal(home, false, Some(&own), &own), None);
+        assert_eq!(autostart_refusal(home, false, None, &own), None);
     }
 }
 

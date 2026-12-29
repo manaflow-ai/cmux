@@ -80,11 +80,19 @@ const number = (value: unknown) =>
 /// The phases of one update, in order; undefined when it carries none or they do not read.
 export function workflowPhases(value: unknown): WorkflowPhase[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const phases = value.flatMap((entry) => {
+  const phases: WorkflowPhase[] = [];
+  let sorted = true;
+  let prevIndex = -1;
+  for (let i = 0; i < value.length; i += 1) {
+    const entry = value[i];
     const at = index(entry?.index);
-    return at === undefined || typeof entry?.title !== "string" ? [] : [{ index: at, title: entry.title }];
-  });
-  return phases.sort((a, b) => a.index - b.index);
+    if (at === undefined || typeof entry?.title !== "string") continue;
+    if (at < prevIndex) sorted = false;
+    prevIndex = at;
+    phases.push({ index: at, title: entry.title });
+  }
+  if (!sorted && phases.length > 1) phases.sort((a, b) => a.index - b.index);
+  return phases;
 }
 
 /// `agents` with one update's `workflowAgents` merged in, as a new map when anything changed (the
@@ -98,16 +106,20 @@ export function mergeWorkflowAgents(
   full = false,
 ): ReadonlyMap<number, WorkflowAgent> | undefined {
   if (!Array.isArray(value)) return agents;
-  const next = new Map(full || !(agents instanceof Map) ? [] : agents);
-  for (const entry of value) {
+  if (!full && value.length === 0 && agents instanceof Map) return agents;
+  const next = full || !(agents instanceof Map) ? new Map<number, WorkflowAgent>() : new Map(agents);
+  for (let i = 0; i < value.length; i += 1) {
+    const entry = value[i];
     const at = index(entry?.index);
     if (at === undefined) continue;
     const agent: Record<string, unknown> = { ...(full ? undefined : next.get(at)), index: at };
-    for (const key of TEXT) {
+    for (let j = 0; j < TEXT.length; j += 1) {
+      const key = TEXT[j]!;
       if (entry[key] === null) delete agent[key];
       else if (typeof entry[key] === "string") agent[key] = entry[key];
     }
-    for (const key of NUMBER) {
+    for (let j = 0; j < NUMBER.length; j += 1) {
+      const key = NUMBER[j]!;
       if (entry[key] === null) delete agent[key];
       else if (number(entry[key]) !== undefined) agent[key] = entry[key];
     }

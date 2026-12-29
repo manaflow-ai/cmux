@@ -14,6 +14,7 @@
 // find the selection, its parent and a typed name by indexes built once per `lines`, not by a scan.
 import { flushSync } from "react-dom";
 import { observeElementsResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   memo,
   useCallback,
@@ -202,12 +203,19 @@ export function Tree({
           padding;
   }, [findViewport]);
   useLayoutEffect(() => {
-    const initial = readMargin();
-    if (initial !== undefined) {
-      lastMarginRef.current = initial;
-      setScrollMargin((previous) => (previous === initial ? previous : initial));
-    }
     const scroller = findViewport();
+    const doc = scroller?.ownerDocument ?? element.current?.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    const applyMargin = (next: number) => {
+      if (!active) return;
+      lastMarginRef.current = next;
+      setScrollMargin((previous) => (previous === next ? previous : next));
+    };
+    if (!pending) {
+      const initial = readMargin();
+      if (initial !== undefined) applyMargin(initial);
+    }
     if (!scroller) return;
     const targets: Element[] = [];
     for (let node: HTMLElement | null = element.current; node; node = node.parentElement) {
@@ -215,17 +223,30 @@ export function Tree({
       if (node === scroller) break;
     }
     let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = readMargin();
+        if (next !== undefined && next !== lastMarginRef.current) applyMargin(next);
+      }
+    }, doc);
     const stop = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = readMargin();
       if (next === undefined || next === lastMarginRef.current) return;
-      const commit = () => {
-        lastMarginRef.current = next;
-        setScrollMargin((previous) => (previous === next ? previous : next));
-      };
+      const commit = () => applyMargin(next);
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
-    return stop;
+    return () => {
+      active = false;
+      stopVisibility();
+      stop();
+    };
   }, [findViewport, readMargin]);
 
   // One function per `lines`: TanStack measures every line again when it changes.
@@ -414,24 +435,40 @@ interface Placed {
 function sameStyle(a: CSSProperties | undefined, b: CSSProperties | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  const keys = Object.keys(a) as (keyof CSSProperties)[];
-  return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
+  let countA = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    countA += 1;
+    if (!Object.hasOwn(b, key) || !Object.is(a[key as keyof CSSProperties], b[key as keyof CSSProperties]))
+      return false;
+  }
+  let countB = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key)) countB += 1;
+  }
+  return countA === countB;
 }
 
 /** Equal props, but for `index` (the tree sets a moved line's attribute itself) and `style`, equal
  *  by its values: the caller's `rowStyle` gives a new object each render. */
 function samePlaced<P extends Placed & { style?: CSSProperties }>(before: P, after: P): boolean {
-  const keys = Object.keys(after) as (keyof P)[];
-  return (
-    keys.length === Object.keys(before).length &&
-    keys.every((key) =>
-      key === "index"
-        ? true
-        : key === "style"
-          ? sameStyle(before.style, after.style)
-          : Object.is(before[key], after[key]),
-    )
-  );
+  let countAfter = 0;
+  for (const key in after) {
+    if (!Object.hasOwn(after, key)) continue;
+    countAfter += 1;
+    if (!Object.hasOwn(before, key)) return false;
+    if (key === "index") continue;
+    if (key === "style") {
+      if (!sameStyle(before.style, after.style)) return false;
+    } else if (!Object.is(before[key as keyof P], after[key as keyof P])) {
+      return false;
+    }
+  }
+  let countBefore = 0;
+  for (const key in before) {
+    if (Object.hasOwn(before, key)) countBefore += 1;
+  }
+  return countAfter === countBefore;
 }
 
 // Its own block, so a note's margins count in its measured height.

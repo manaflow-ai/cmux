@@ -14,14 +14,14 @@ fn stuck_classifies_harness_failures_and_clears_only_after_success() {
         let mut failures = HarnessFailures::default();
         let failed = json!({"status":"failed", "errorText":error, "errorKind":kind});
         for seq in 1..=3 {
-            failures.observe(&failed, seq, seq * 100);
+            observe_failures(&mut failures, &failed, seq, seq * 100);
             assert_eq!(failures.stuck().is_some(), seq == 3, "{error}");
         }
         assert_eq!(failures.stuck().map(|s| (s.0, s.1)), Some((reason, 300)));
-        failures.observe(&failed, 3, 999); // duplicate log replay
-        failures.observe(&json!({"status":"cancelled"}), 4, 400);
+        observe_failures(&mut failures, &failed, 3, 999); // duplicate log replay
+        observe_failures(&mut failures, &json!({"status":"cancelled"}), 4, 400);
         assert_eq!(failures.stuck().unwrap().1, 300);
-        failures.observe(&json!({"status":"completed", "stopReason":"end_turn"}), 5, 500);
+        observe_failures(&mut failures, &json!({"status":"completed", "stopReason":"end_turn"}), 5, 500);
         assert!(failures.stuck().is_none());
     }
 }
@@ -40,7 +40,7 @@ fn stuck_ignores_unrelated_errors_and_redacts_credentials() {
     let mut failures = HarnessFailures::default();
     let failed = json!({"status":"failed", "errorText":"HTTP 503 https://alice:password@example.com Bearer secret-token"});
     for seq in 1..=3 {
-        failures.observe(&failed, seq, seq);
+        observe_failures(&mut failures, &failed, seq, seq);
     }
     let error = failures.stuck().unwrap().2;
     assert!(!error.contains("password"), "{error}");
@@ -70,9 +70,9 @@ fn agent_never_ran_counts_only_turns_whose_agent_was_gone() {
     let mut failures = HarnessFailures::default();
     assert!(!failures.agent_never_ran(0), "no turn counted");
     for seq in 1..=4 {
-        failures.observe(if seq % 2 == 0 { &spawn } else { &exited }, seq, seq);
+        observe_failures(&mut failures, if seq % 2 == 0 { &spawn } else { &exited }, seq, seq);
     }
-    failures.observe(&exited, 4, 9); // duplicate log replay
+    observe_failures(&mut failures, &exited, 4, 9); // duplicate log replay
     assert!(failures.agent_never_ran(4));
     assert!(!failures.agent_never_ran(5), "a fifth turn has no result yet, or predates the count");
     let round_trip: HarnessFailures =
@@ -84,16 +84,16 @@ fn agent_never_ran_counts_only_turns_whose_agent_was_gone() {
         "a chat saved before the count reads as may-have-run"
     );
     // Stuck, then one completed turn: the stuck streak clears, the count remembers it ran.
-    failures.observe(&json!({"status":"completed", "stopReason":"end_turn"}), 5, 5);
+    observe_failures(&mut failures, &json!({"status":"completed", "stopReason":"end_turn"}), 5, 5);
     assert!(failures.stuck().is_none());
-    failures.observe(&exited, 6, 6);
+    observe_failures(&mut failures, &exited, 6, 6);
     assert!(!failures.agent_never_ran(6), "one turn ran");
     let mut exits = HarnessFailures::default();
-    exits.observe(&exited, 1, 1);
+    observe_failures(&mut exits, &exited, 1, 1);
     assert!(exits.agent_never_ran(1));
     assert!(!exits.ran_after(1).agent_never_ran(1), "unstuck by work: its agent ran");
     let mut cancelled = HarnessFailures::default();
-    cancelled.observe(&json!({"status":"cancelled"}), 1, 1);
+    observe_failures(&mut cancelled, &json!({"status":"cancelled"}), 1, 1);
     assert!(!cancelled.agent_never_ran(1), "a cancelled turn may have called its model");
 }
 
@@ -113,13 +113,13 @@ fn an_unstarted_turn_counts_as_its_agent_never_running() {
     ];
     let mut failures = HarnessFailures::default();
     for (seq, refusal) in refusals.iter().enumerate() {
-        failures.observe(refusal, seq as u64 + 1, seq as u64 + 1);
+        observe_failures(&mut failures, refusal, seq as u64 + 1, seq as u64 + 1);
         let text = refusal["errorText"].as_str().unwrap_or_default();
         assert_ne!(classify(refusal, text), Some(StuckReason::SpawnFailed), "{refusal}");
     }
     assert!(failures.agent_never_ran(3));
     let mut untyped = HarnessFailures::default();
-    untyped.observe(&json!({"status":"failed", "errorText":"remote chain refused: x"}), 1, 1);
+    observe_failures(&mut untyped, &json!({"status":"failed", "errorText":"remote chain refused: x"}), 1, 1);
     assert!(!untyped.agent_never_ran(1), "a failure that does not say its agent never started");
 }
 

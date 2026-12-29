@@ -1,6 +1,7 @@
 #![cfg(acpmux_tests_rest)]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use std::path::{Path, PathBuf};
 
 /// #41816 follow-up, the class: a test that waits for the code under test to reach a hold (an

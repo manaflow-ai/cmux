@@ -1015,7 +1015,7 @@ fn count_restored(meta: &mut SessionMeta, record: &EventRecord) {
         "turn_result" => {
             crate::session_liveness::observe_failures(&mut meta.harness_failures, &record.msg, record.seq, record.at);
             if record.msg.get("trigger") != Some(&Value::Bool(true)) {
-                meta.last_turn = Some(super::turns::last_turn_of(&record.msg, record.at));
+                meta.last_turn = Some(super::turns::last_turn_of(&record.msg, record.at).into());
             } else if record.msg.get("status").and_then(Value::as_str) == Some("completed") {
                 super::background_turn::recover_last_turn(&mut meta.last_turn, record.at);
             }

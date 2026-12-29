@@ -44,7 +44,7 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
         ("stand_in_tests/cwd_pin.rs", "HostLauncher { exe: daemon_env::bin().into()"),
         // The same launcher for the CPU-class check; its stand-in child gets the hermetic
         // `SpawnSpec.env` too.
-        ("cpu_class.rs", "HostLauncher { exe: daemon_env::bin().into()"),
+        ("stand_in_env_tests/cpu_class.rs", "HostLauncher { exe: daemon_env::bin().into()"),
         // Every start goes through `acpmux(exe, home)`, which calls `apply`.
         ("deny_tests/windows_daemon.rs", "daemon_env::bin().to_path_buf()"),
         // A disposable-account run swaps in a relocated build; the next line calls `apply`.

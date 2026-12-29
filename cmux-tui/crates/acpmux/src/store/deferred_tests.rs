@@ -2,6 +2,11 @@
 
 use super::*;
 use crate::store::EventRecord;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
 
 /// The PR's Performance table: each chat log under `ACPMUX_DEFERRAL_LOGS` (session folders,
 /// `:`-separated) as this module would have stored it, and whether its transcript replays the same

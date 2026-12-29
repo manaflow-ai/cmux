@@ -1,8 +1,6 @@
 //! A chat's cold archive (`store/cold.rs`).
 
 use super::*;
-use serde_json::Value;
-use std::collections::BTreeSet;
 use serde_json::json;
 
 /// How long a test waits for a thread to reach its hold before it fails instead of hanging.
@@ -148,7 +146,7 @@ fn archive_round_trip_is_byte_identical() {
     assert!(!dir.join(crate::store::kind_index::DIR).exists());
     assert!(dir.join(COLD_FILE).exists());
     assert!(store.is_cold("c"));
-    assert!(Store::log_written_at(&store, "c").is_none(), "no rehydrate to answer");
+    assert!(StoreOps::log_written_at(&store, "c").is_none(), "no rehydrate to answer");
     assert!(store.is_cold("c"));
 
     // The first read rehydrates it, byte for byte.
@@ -219,7 +217,7 @@ fn a_log_that_changed_since_staging_stays_hot() {
     closed(&store, "c");
     let records = chat(&store, "c", 3);
     let staged = store.stage_cold("c").unwrap().unwrap();
-    let tmp = staged.tmp.clone();
+    let tmp = staged.tmp_path().to_path_buf();
     store.append("c", &record(records.len() as u64 + 1, "mux", "status", json!({}))).unwrap();
     assert!(!store.commit_cold("c", staged).unwrap());
     assert!(!tmp.exists(), "the refused archive is removed");
@@ -235,7 +233,7 @@ fn a_crash_before_the_log_moved_aside_keeps_the_hot_log() {
     let before = hashes(&store, "c");
     // The archive renamed into place, then the crash: both are there.
     let staged = store.stage_cold("c").unwrap().unwrap();
-    std::fs::rename(&staged.tmp, store.cold_path("c")).unwrap();
+    std::fs::rename(staged.tmp_path(), store.cold_path("c")).unwrap();
     drop(staged);
     assert!(!store.is_cold("c"));
     assert_eq!(Store::events(&store, "c", 0, usize::MAX).unwrap(), records);
@@ -251,7 +249,7 @@ fn an_archive_the_log_does_not_cover_is_kept_aside() {
     closed(&store, "c");
     chat(&store, "c", 4);
     let staged = store.stage_cold("c").unwrap().unwrap();
-    std::fs::rename(&staged.tmp, store.cold_path("c")).unwrap();
+    std::fs::rename(staged.tmp_path(), store.cold_path("c")).unwrap();
     drop(staged);
     // A segment shorter than the archive's copy of it: never deleted.
     let first = store.segment_files("c").unwrap()[0].1.clone();
@@ -277,15 +275,15 @@ fn an_older_builds_new_log_as_long_as_the_archive_does_not_remove_it() {
         closed(&store, "c");
         chat(&store, "c", 4);
         let staged = store.stage_cold("c").unwrap().unwrap();
-        let archived = staged.files.clone();
-        std::fs::rename(&staged.tmp, store.cold_path("c")).unwrap();
+        let archived = staged.archived_files();
+        std::fs::rename(staged.tmp_path(), store.cold_path("c")).unwrap();
         drop(staged);
         let copy = std::fs::read(store.cold_path("c")).unwrap();
         // The older build's log: other bytes in every file the archive names, as long or longer.
         let events = store.dir("c").join("events");
-        for entry in &archived {
-            let len = usize::try_from(entry.len).unwrap() + extra;
-            std::fs::write(events.join(&entry.name), vec![b'x'; len]).unwrap();
+        for (name, size) in &archived {
+            let len = usize::try_from(*size).unwrap() + extra;
+            std::fs::write(events.join(name), vec![b'x'; len]).unwrap();
         }
         store.settle_cold("c").unwrap();
         assert!(!store.cold_path("c").exists());
@@ -410,7 +408,7 @@ fn a_sealed_store_does_not_settle_the_next_daemons_archive() {
     closed(&old, "c");
     let records = chat(&old, "c", 4);
     Store::seal(&old);
-    let next = std::sync::Arc::new(LocalStore::new(old.root.clone(), 64 * 1024).unwrap());
+    let next = std::sync::Arc::new(LocalStore::new(old.root().to_path_buf(), 64 * 1024).unwrap());
     let staged = next.stage_cold("c").unwrap().unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<Stop>();
     let commit = {
@@ -690,8 +688,8 @@ fn an_offloaded_chat_comes_back_from_cloud_history() {
     closed(&store, "off");
     chat(&store, "off", 3);
     archive(&store, "off");
-    assert_eq!(Store::offload_cold(&store, "off").unwrap(), None);
-    assert_eq!(Store::register_cloud_root(&store).unwrap(), None);
+    assert_eq!(StoreOps::offload_cold(&store, "off").unwrap(), None);
+    assert_eq!(StoreOps::register_cloud_root(&store).unwrap(), None);
     assert!(store.cold_path("off").exists());
 
     let blobs = home.0.join("cloud-store");
@@ -705,9 +703,9 @@ fn an_offloaded_chat_comes_back_from_cloud_history() {
         let records = chat(&store, "c", 20);
         let before = hashes(&store, "c");
         // A hot chat is not offloaded.
-        assert_eq!(Store::offload_cold(&store, "c").unwrap(), None);
+        assert_eq!(StoreOps::offload_cold(&store, "c").unwrap(), None);
         let stats = archive(&store, "c");
-        let freed = Store::offload_cold(&store, "c").unwrap().expect("offloaded");
+        let freed = StoreOps::offload_cold(&store, "c").unwrap().expect("offloaded");
         let dir = store.dir("c");
         let copy = std::fs::metadata(dir.join(SEARCH_COPY)).expect("a search copy stays").len();
         assert!(copy > 0 && copy < stats.bytes_after, "{copy} of {}", stats.bytes_after);
@@ -719,7 +717,7 @@ fn an_offloaded_chat_comes_back_from_cloud_history() {
         assert!(Store::load_startup(&store, "c").unwrap().is_some());
 
         // The GC root names exactly the offloaded chat's blob, under a stable opaque pair id.
-        assert_eq!(Store::register_cloud_root(&store).unwrap(), Some(1));
+        assert_eq!(StoreOps::register_cloud_root(&store).unwrap(), Some(1));
         let blob = cmux_session_cloud::stub::read(&dir.join(CLOUD_STUB)).unwrap().blob;
         let roots: Vec<_> = std::fs::read_dir(blobs.join("roots")).unwrap().flatten().collect();
         assert_eq!(roots.len(), 1);
@@ -753,7 +751,7 @@ fn an_offloaded_chat_comes_back_from_cloud_history() {
         assert!(!dir.join(SEARCH_COPY).exists(), "the thaw drops the search copy");
         assert!(!store.is_cold("c"));
         // Fetched back, it leaves the root: the store may collect its blob.
-        assert_eq!(Store::register_cloud_root(&store).unwrap(), Some(0));
+        assert_eq!(StoreOps::register_cloud_root(&store).unwrap(), Some(0));
 
         // The packed writer is explicit. Its first screen and the later full thaw
         // use the same revision, preserving segment boundaries and the compaction marker.
@@ -785,7 +783,7 @@ fn an_offloaded_chat_comes_back_from_cloud_history() {
 
         // Offloaded again, a store that lost the blob fails the read and keeps the stub.
         archive(&store, "c");
-        Store::offload_cold(&store, "c").unwrap().expect("offloaded");
+        StoreOps::offload_cold(&store, "c").unwrap().expect("offloaded");
         std::fs::remove_dir_all(&blobs).unwrap();
         assert!(Store::events(&store, "c", 0, 10).is_err());
         assert!(dir.join(CLOUD_STUB).exists());
@@ -813,7 +811,7 @@ fn offload_cold_rejects_oversize_archive_before_reading_or_writing_search_copy()
     let oversize = cmux_session_cloud::store::MAX_BLOB as u64 + 1;
     std::fs::OpenOptions::new().write(true).open(&archive_path).unwrap().set_len(oversize).unwrap();
 
-    let err = Store::offload_cold(&store, "huge").unwrap_err();
+    let err = StoreOps::offload_cold(&store, "huge").unwrap_err();
     assert!(cmux_session_cloud::offload::is_too_large(&err), "expected TooLarge, got {err:#}");
     assert!(archive_path.exists(), "oversize cold archive stays local");
     assert!(!store.dir("huge").join(CLOUD_STUB).exists(), "no stub written");

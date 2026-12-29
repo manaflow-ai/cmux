@@ -68,6 +68,7 @@ pub use meta_parts::to_writer_without_parts;
 pub mod shared_value;
 pub mod text_index;
 pub use shared_value::{CompactJson, SharedRows, SharedText, SharedValue};
+use shared_value::{cj_meta, cj_opt};
 
 mod session_records;
 pub use session_records::ClaudeTokenRecovery;

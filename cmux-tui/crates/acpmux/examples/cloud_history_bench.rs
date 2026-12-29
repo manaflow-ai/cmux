@@ -97,8 +97,8 @@ fn par_filter(phase: &str, ids: &[String], each: impl Fn(&str) -> bool + Sync) -
 
 /// Archives every chat in `ids`; returns the ones that were.
 fn archive_all(store: &LocalStore, ids: &[String]) -> Vec<String> {
-    par_filter("archive", ids, |id| match Store::stage_cold(store, id) {
-        Ok(Some(staged)) => Store::commit_cold(store, id, staged).unwrap_or(false),
+    par_filter("archive", ids, |id| match acpmux::store::StoreOps::stage_cold(store, id) {
+        Ok(Some(staged)) => acpmux::store::StoreOps::commit_cold(store, id, staged).unwrap_or(false),
         _ => false,
     })
 }
@@ -154,7 +154,7 @@ fn main() {
 
     let started = Instant::now();
     let offload_errors = std::sync::atomic::AtomicUsize::new(0);
-    let offloaded = par_filter("offload", &archived, |id| match Store::offload_cold(&store, id) {
+    let offloaded = par_filter("offload", &archived, |id| match acpmux::store::StoreOps::offload_cold(&store, id) {
         Ok(found) => found.is_some(),
         Err(error) => {
             offload_errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -166,7 +166,7 @@ fn main() {
     let offload_ms = started.elapsed().as_millis() as u64;
     // One GC root for the batch, as the daemon's pass will register it.
     let started = Instant::now();
-    let rooted = Store::register_cloud_root(&store).expect("register the GC root");
+    let rooted = acpmux::store::StoreOps::register_cloud_root(&store).expect("register the GC root");
     let root_ms = started.elapsed().as_millis() as u64;
     let bytes_offloaded = disk_bytes(&sessions);
     let fetched = open_all(&store, &offloaded);

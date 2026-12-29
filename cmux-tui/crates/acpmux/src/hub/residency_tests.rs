@@ -187,7 +187,7 @@ async fn a_chats_gaps_reach_its_meta_and_come_back_after_a_restart() {
     let wire = serde_json::to_value(&meta).unwrap();
     meta = serde_json::from_value(wire).unwrap();
     assert_eq!(meta.idle_gaps_ms.len(), 4);
-    meta.last_turn = Some(json!({"endedAt": crate::store::now_ms() - 60_000}));
+    meta.last_turn = Some(json!({"endedAt": crate::store::now_ms() - 60_000}).into());
     let r = hub.restored_rhythm(&meta);
     assert_eq!(r.median(), Some(Duration::from_millis(179_999)), "{:?}", r.gaps());
     // An older meta without the field loads with no gaps.
