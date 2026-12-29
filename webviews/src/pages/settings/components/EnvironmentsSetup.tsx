@@ -47,7 +47,6 @@ import {
 } from "../../cloud/environmentModel";
 import { DOTENV_LINE_BREAK, KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../../shared/dotenv";
 import { focusRoute } from "../../../ui/focusRoute";
-import { motionMode } from "../../../ui/motion/motionMode";
 import { GitHubMark, LockIcon } from "../../../agent-session/acpmux/GitHubIcons";
 import { groupByRepo, type RepoFolder } from "../../../agent-session/acpmux/projectRepos";
 import { EnvironmentStore, type EnvironmentState } from "../../cloud/environmentStore";
