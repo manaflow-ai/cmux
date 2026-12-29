@@ -1,7 +1,7 @@
 public import AppKit
 public import CmuxNextActions
 public import CmuxNextCloud
-public import CmuxNextHomeEngine
+public import CmuxNextHostedChief
 import OSLog
 
 /// What the Chief's computer wiring reads from the app (cmux issue 31488). The composition root

@@ -1,3 +1,4 @@
+import CmuxNextHostedChief
 public import CmuxHomeCore
 
 /// My archived and deleted Chiefs, as Home's list and page see them: their conversations leave the

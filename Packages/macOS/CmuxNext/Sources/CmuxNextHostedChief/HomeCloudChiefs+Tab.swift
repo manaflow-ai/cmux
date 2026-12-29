@@ -1,6 +1,5 @@
 import CmuxChiefList
 public import CmuxNextDaemon
-import CmuxNextHomeEngine
 import Foundation
 
 /// Which conversation Home's Chief tab shows and how the tab moves: the main
@@ -98,7 +97,7 @@ extension HomeCloudChiefs {
             try okValue(try await call("v1/ops", ["op": name, "origin": "user", "idempotency_key": key, "params": params]))
         }
         func ensure(_ chiefs: [CloudChief]) throws -> ChiefRules.Ensure {
-            try ChiefRules.call(.chiefsEnsure, ChiefRules.EnsureRequest(chiefs: chiefs, chiefName: HomeStrings.chiefName, placedName: placedName))
+            try ChiefRules.call(.chiefsEnsure, ChiefRules.EnsureRequest(chiefs: chiefs, chiefName: HostedChiefSelection.defaultChiefName, placedName: placedName))
         }
         for attempt in 0..<2 {
             var chiefs = try await list(call: call)
@@ -112,7 +111,7 @@ extension HomeCloudChiefs {
                     let sentBefore = createdHere("key:\(key)")
                     createdHere("key:\(key)", true)
                     let reply = try await call("v1/ops", ["op": "chief.create", "origin": "user", "idempotency_key": key,
-                                                          "params": ["display_name": HomeStrings.chiefName, "is_default": true]])
+                                                          "params": ["display_name": HostedChiefSelection.defaultChiefName, "is_default": true]])
                     guard let created = CloudChief.parse(try okValue(reply)) else { throw HostedChiefError.badReply }
                     let replayed = ChiefRules.CreatedRequest(replayed: reply["replayed"] as? Bool == true, sentBefore: sentBefore)
                     let here: ChiefRules.Created = try ChiefRules.call(.chiefsCreatedHere, replayed)
