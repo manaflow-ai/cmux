@@ -24,8 +24,9 @@ class GoldenWarmTest(unittest.TestCase):
                    split=False, split_alias=False, split_cache_off=False,
                    split_clang_map_missing=False, repetitions=1, capture_manifest=False):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            root = Path(temp).resolve()
+            subprocess.run(["git", "-c", f"core.hooksPath={os.devnull}", "init", "-q", str(root)],
+                           env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}, check=True)
 
             def write(path, content):
                 p = root / path
@@ -124,6 +125,7 @@ exit 99
             calls = root / "calls"
             env = {
                 **os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                 "HOME": str(root), "RUNNER_TEMP": str(root),
                 "GITHUB_REF": "refs/heads/feat-cmux-next",
                 "CMUX_GOLDEN_DERIVED_DATA": str(root / "derived"),
