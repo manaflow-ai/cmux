@@ -70,29 +70,29 @@ function scheduleVisiblePrint(doc: Document, onPrint: () => void): void {
   if (isPageHidden(doc)) return;
   pendingPrints.get(doc)?.();
   const view = doc.defaultView ?? window;
-  let cancelled = false;
+  let active = true;
   let frameId = 0;
   let stopVisibility: (() => void) | undefined;
-  const cancel = () => {
-    if (cancelled) return;
-    cancelled = true;
+  const clear = () => {
+    if (!active) return;
+    active = false;
     if (frameId) view.cancelAnimationFrame?.(frameId);
     stopVisibility?.();
     stopVisibility = undefined;
-    if (pendingPrints.get(doc) === cancel) pendingPrints.delete(doc);
+    if (pendingPrints.get(doc) === clear) pendingPrints.delete(doc);
   };
-  pendingPrints.set(doc, cancel);
+  pendingPrints.set(doc, clear);
   stopVisibility = onPageVisibilityChange((hidden) => {
-    if (hidden) cancel();
+    if (hidden) clear();
   }, doc);
   if (isPageHidden(doc)) {
-    cancel();
+    clear();
     return;
   }
   frameId = view.requestAnimationFrame(() => {
-    if (cancelled) return;
+    if (!active) return;
     frameId = 0;
-    cancel();
+    clear();
     if (!isPageHidden(doc)) onPrint();
   });
 }
