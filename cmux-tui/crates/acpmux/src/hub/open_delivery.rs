@@ -657,17 +657,8 @@ pub(crate) fn step(
     let (Some(pin), Some(proof)) = (&d.pin, &d.proof) else { return Step::Again };
     // A proof that holds nothing a machine runs again from, whole, proves nothing yet (review of
     // #37284 at 07f76930, F2, and at a088585e, F2): delivered again, as one not proven is.
-    let needs = proof_needs(d);
-    let images: HashSet<String> = needs.images.into_iter().map(|(id, _)| id).collect();
     let records = proof.records.to_vec();
-    let rerun = if crate::hub::journal_restore::rules_of_a088() {
-        rerunnable_at_a088(&records)
-    } else {
-        // A block no rule names (at 77f91e5a, F1) is never taken as held.
-        rerunnable(&records, &images)
-            && (!needs.unknown || crate::hub::journal_restore::rules_of_77f9())
-    };
-    if !rerun && !crate::hub::journal_restore::rules_of_07f7() {
+    if !proof_usable(d, &records) {
         return Step::Again;
     }
     let through = records.iter().filter_map(seq).max();
@@ -780,8 +771,31 @@ pub(crate) fn release(d: &mut Delivery) {
 /// of its peer until it lapsed at 30 days: cosmic-gray, 2026-11-22, held 3,696 such deliveries
 /// and sent one of them 1,152 times in 215 h. Its peer kept it across links and ran it to an
 /// end; a resend runs nothing (`Delivery::open_on_peer`), so it closes, delivered.
+/// Whether `d` holds a proof that [`step`] treats as usable (a machine can run the prompt again
+/// from it, or knows how it ended). A proof holding only non-rerunnable records such as `inbox`
+/// or `sender_claim` takes [`Step::Again`], so it never reaches [`Step::Check`]/[`Step::Release`]
+/// and must not block [`done_on_peer`] from closing on a final duplicate answer.
+fn proof_usable(d: &Delivery, records: &[Value]) -> bool {
+    if crate::hub::journal_restore::rules_of_07f7() {
+        return true;
+    }
+    let needs = proof_needs(d);
+    let images: HashSet<String> = needs.images.into_iter().map(|(id, _)| id).collect();
+    if crate::hub::journal_restore::rules_of_a088() {
+        rerunnable_at_a088(records)
+    } else {
+        // A block no rule names (at 77f91e5a, F1) is never taken as held.
+        rerunnable(records, &images)
+            && (!needs.unknown || crate::hub::journal_restore::rules_of_77f9())
+    }
+}
+
+fn usable_proof(d: &Delivery) -> bool {
+    d.proof.as_ref().is_some_and(|proof| proof_usable(d, &proof.records.to_vec()))
+}
+
 pub(crate) fn done_on_peer(d: &Delivery) -> bool {
-    d.proof.is_none() && d.accepted.as_ref().is_some_and(final_duplicate)
+    d.accepted.as_ref().is_some_and(final_duplicate) && !usable_proof(d)
 }
 
 /// Whether `answer` is a peer's duplicate answer that carries the prompt's final outcome.

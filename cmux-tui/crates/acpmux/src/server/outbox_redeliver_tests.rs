@@ -124,3 +124,97 @@ async fn every_open_delivery_goes_on_one_link_in_batches_and_the_next_link_goes_
     expected.rotate_left(300);
     assert_eq!(*sent.borrow(), expected, "the next link starts after the one reached");
 }
+
+/// Resends of prompts already finished on the peer (a logged completed turn, a logged answered
+/// inbox message, or a withdrawn inbox message) must return the final duplicate outcome instead
+/// of returning early on a stripped `MUX_PROMPT_ACCEPTED`, so `after_again` closes the delivery.
+#[tokio::test]
+async fn resend_of_finished_or_withdrawn_prompt_returns_final_duplicate_and_closes() {
+    use crate::config::{Config, StoreMode};
+    use crate::hub::open_delivery::{self as od, Again};
+    use crate::hub::outbox::Proof;
+    use serde_json::json;
+
+    let mut config = Config::default();
+    config.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let meta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "target", "name": "target", "title": "target",
+        "harness": "fake", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2
+    }))
+    .unwrap();
+    store.save(&meta).unwrap();
+    let hub = crate::hub::Hub::new(config, store);
+    let session = hub.resolve("target").unwrap();
+
+    // 1. Logged completed turn (no inbox): prompt_entry::logged_prompt_past_inbox.
+    hub.append(
+        &session,
+        "mux",
+        "user_message",
+        json!({"promptId": "p-turn", "turnId": "t-turn", "text": "hi"}),
+    );
+    hub.append(&session, "mux", "turn_started", json!({"promptId": "p-turn", "turnId": "t-turn"}));
+    hub.append(&session, "mux", "turn_result", json!({"promptId": "p-turn", "turnId": "t-turn", "status": "completed", "stopReason": "end_turn"}));
+
+    // 2. Logged answered inbox message: prompt_entry::logged_inbox_answer.
+    hub.append(
+        &session,
+        "mux",
+        "inbox",
+        json!({"promptId": "p-inbox", "threadId": "th", "from": "a", "text": "note"}),
+    );
+    hub.append(
+        &session,
+        "mux",
+        "inbox_noticed",
+        json!({"promptIds": ["p-inbox"], "noticePromptId": "notice-1"}),
+    );
+    hub.append(&session, "mux", "inbox_answered", json!({
+        "promptIds": ["p-inbox"],
+        "noticePromptId": "notice-1",
+        "answer": {"stopReason": "steered", "_meta": {"acpmux": {"turnId": "t-notice", "steer": true}}},
+    }));
+
+    // 3. Logged withdrawn inbox message: prompt_entry::logged_inbox_answer (removed).
+    hub.append(
+        &session,
+        "mux",
+        "inbox",
+        json!({"promptId": "p-gone", "threadId": "th", "from": "a", "text": "old"}),
+    );
+    hub.append(
+        &session,
+        "mux",
+        "inbox_removed",
+        json!({"promptId": "p-gone", "reason": "superseded"}),
+    );
+
+    for (prompt_id, with_inbox_proof) in [("p-turn", false), ("p-inbox", true), ("p-gone", true)] {
+        let req = json!({
+            "sessionId": "target",
+            "prompt": [{"type": "text", "text": "resend"}],
+            "_meta": {"acpmux": {"promptId": prompt_id, "resend": true, "sessionCreatedAt": 1}}
+        });
+        let answer = attempt_once(&hub, None, req, Origin::Local)
+            .await
+            .unwrap_or_else(|e| panic!("{prompt_id} resend failed: {e:?}"));
+        assert!(
+            od::final_duplicate(&answer),
+            "{prompt_id}: resend must return a final duplicate answer, got {answer}"
+        );
+        let mut d = open(1).remove(0);
+        if with_inbox_proof {
+            d.proof = Some(Proof {
+                records: vec![json!({"seq": 1, "kind": "inbox", "msg": {"promptId": prompt_id}})]
+                    .into(),
+                link: (1, 0),
+                incarnation: String::new(),
+                since: 0,
+            });
+        }
+        assert!(od::after_again(&mut d, Again::Taken(answer)), "{prompt_id} must settle");
+        assert!(!d.open_on_peer, "{prompt_id} must close");
+        assert_eq!(d.state, State::Delivered, "{prompt_id} must stay delivered");
+    }
+}

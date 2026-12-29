@@ -1698,11 +1698,18 @@ async fn attempt(
             return Err(("this daemon's connection closed".into(), Next::Retry));
         }
     }
+    let is_resend = request.pointer("/_meta/acpmux/resend") == Some(&Value::Bool(true));
+    let mut accepted: Option<Value> = None;
+    let mut accepted_deadline: Option<tokio::time::Instant> = None;
     let mut quiet = cmux_deadline::IdleDeadline::<tokio::time::Instant>::new(ATTEMPT_WAIT, None);
     loop {
+        let wait_until = accepted_deadline.map_or_else(|| quiet.end(), |d| d.min(quiet.end()));
         let line = tokio::select! {
             line = out_rx.recv() => line,
-            () = tokio::time::sleep_until(quiet.end()) => {
+            () = tokio::time::sleep_until(wait_until) => {
+                if let Some(p) = accepted {
+                    return Ok(p);
+                }
                 return Err((
                     format!("nothing heard for {} s", ATTEMPT_WAIT.as_secs()),
                     Next::Retry,
@@ -1711,6 +1718,9 @@ async fn attempt(
         };
         quiet.progressed();
         let Some(line) = line else {
+            if let Some(p) = accepted {
+                return Ok(p);
+            }
             return Err(("this daemon's connection closed".into(), Next::Retry));
         };
         match Message::parse(&line) {
@@ -1725,11 +1735,22 @@ async fn attempt(
                         && p.get("turnId").is_none_or(Value::is_null)
                         && !taken_without_turn(&p)) =>
             {
-                return Ok(p);
+                let resend_dup = is_resend
+                    && (p.get("duplicate") == Some(&Value::Bool(true))
+                        || p.get("resent") == Some(&Value::Bool(true))
+                        || p.get("withdrawn") == Some(&Value::Bool(true)));
+                if resend_dup && !crate::hub::open_delivery::final_duplicate(&p) {
+                    accepted = Some(p);
+                    accepted_deadline =
+                        Some(tokio::time::Instant::now() + Duration::from_millis(250));
+                } else {
+                    return Ok(p);
+                }
             }
             Ok(Message::Response { id, result, error }) if id == 2 => {
                 return match error {
                     None => Ok(result.unwrap_or(Value::Null)),
+                    Some(_) if accepted.is_some() => Ok(accepted.unwrap()),
                     Some(e) => Err((e.message.clone(), next(&e))),
                 };
             }

@@ -347,19 +347,34 @@ impl Hub {
         if refused {
             return Err(not_woken(&meta_now.name, sender, class));
         }
+        let carry_outcome = |notice: &mut Value, outcome: &Value| {
+            if let Some(stop_reason) =
+                outcome.get("stopReason").filter(|r| r.as_str().is_some_and(|s| !s.is_empty()))
+            {
+                notice.set("stopReason", stop_reason.clone());
+            }
+            if let Some(status) = outcome.pointer("/_meta/acpmux/status").and_then(Value::as_str) {
+                merge_mux_meta(notice, json!({"status": status, "duplicate": true}));
+            }
+        };
         if from_log {
             let answer = self.logged_inbox_answer(session, prompt_id);
-            accept(
-                json!({"sessionId": session.id, "promptId": prompt_id, "queued": false, "inbox": true, "duplicate": true}),
-            );
+            let mut notice = json!({"sessionId": session.id, "promptId": prompt_id, "queued": false, "inbox": true, "duplicate": true});
+            if let Some(Ok(done)) = &answer {
+                carry_outcome(&mut notice, done);
+            }
+            accept(notice);
             return answer.unwrap_or_else(|| Ok(interrupted(prompt_id)));
         }
         if withdrawn {
-            accept(
-                json!({"sessionId": session.id, "promptId": prompt_id, "queued": false, "inbox": true, "withdrawn": true}),
-            );
-            return Ok(super::super::queue::withdrawn_reply(prompt_id, ""));
+            let mut reply = super::super::queue::withdrawn_reply(prompt_id, "");
+            merge_mux_meta(&mut reply, json!({"inbox": true, "duplicate": true}));
+            let mut notice = json!({"sessionId": session.id, "promptId": prompt_id, "queued": false, "inbox": true, "withdrawn": true, "duplicate": true});
+            carry_outcome(&mut notice, &reply);
+            accept(notice);
+            return Ok(reply);
         }
+        let mut resent_done: Option<Value> = None;
         if let Some(answered) = resent {
             // Noticed, carried by no notice now and with no answer: a notice of the daemon before
             // a restart carried it and never ended, as `logged_inbox` answers.
@@ -368,6 +383,9 @@ impl Hub {
                 merge_mux_meta(&mut done, json!({"duplicate": true, "noticed": true}));
                 done
             });
+            if let Ok(done) = &answer {
+                resent_done = Some(done.clone());
+            }
             tx.send_replace(Some(answer));
         }
         for gone in replaced {
@@ -404,6 +422,10 @@ impl Hub {
         let mut accepted = json!({"sessionId": session.id, "promptId": prompt_id, "queued": true, "inbox": true, "threadId": thread});
         if !fresh {
             accepted.set("resent", json!(true));
+        }
+        if let Some(done) = &resent_done {
+            accepted.set("duplicate", json!(true));
+            carry_outcome(&mut accepted, done);
         }
         if held {
             accepted.set(crate::rpc::HELD_IN_INBOX, json!(true));

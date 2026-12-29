@@ -40,8 +40,29 @@ impl Book {
     /// and notes when the next of those can be due.
     pub(super) fn sweep(&mut self, now: u64) {
         self.sweeps += 1;
+        // Close open deliveries whose peer already returned a final duplicate outcome (e.g. loaded
+        // from disk with a non-rerunnable `inbox` proof, or whose peer went away after answering)
+        // before checking `open_lapsed`, so they settle as delivered instead of failing at 30 days.
+        for d in self
+            .deliveries
+            .values_mut()
+            .filter(|d| d.open_on_peer && super::open_delivery::done_on_peer(d))
+        {
+            super::open_delivery::release(d);
+            crate::attach::strip(&mut d.request);
+            d.strip_settled_payload(now);
+            d.updated_at = now;
+            self.dirty.insert(d.id.clone());
+        }
+        let mut lapsed = 0usize;
+        let mut sample: Option<(String, String)> = None;
+        let mut targets = std::collections::HashSet::new();
         for d in self.deliveries.values_mut().filter(|d| d.open_lapsed(now)) {
-            tracing::warn!(delivery = %d.id, target = %d.target, "an open delivery lapsed; failed");
+            lapsed += 1;
+            if sample.is_none() {
+                sample = Some((d.id.clone(), d.target.clone()));
+            }
+            targets.insert(d.target.clone());
             let before = (d.state, d.attempts);
             d.fail_open(OPEN_LAPSED.to_owned());
             self.stats.note_change(
@@ -57,6 +78,19 @@ impl Book {
             d.updated_at = now;
             // The journal gets its failed state too, not only the next snapshot.
             self.dirty.insert(d.id.clone());
+        }
+        if let Some((delivery, target)) = sample {
+            if lapsed == 1 {
+                tracing::warn!(%delivery, %target, "an open delivery lapsed; failed");
+            } else {
+                tracing::warn!(
+                    count = lapsed,
+                    targets = targets.len(),
+                    %delivery,
+                    %target,
+                    "open deliveries lapsed; failed"
+                );
+            }
         }
         self.deliveries.retain(|_, d| {
             // Team bodies/receipts live at the hub for seven days; retain their origin

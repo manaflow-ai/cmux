@@ -170,6 +170,16 @@ impl Hub {
                 crate::surge_triage::set_key(&mut answer, "surgeHeld", json!(true));
                 crate::surge_triage::set_key(&mut answer, "threadId", thread);
             }
+            // Carry final outcome fields from logged answers so an outbox resend returning on
+            // `MUX_PROMPT_ACCEPTED` sees `stopReason`/`status` and can close (`open_delivery::done_on_peer`).
+            if let Some(stop_reason) =
+                v.get("stopReason").filter(|r| r.as_str().is_some_and(|s| !s.is_empty()))
+            {
+                answer.set("stopReason", stop_reason.clone());
+            }
+            if let Some(status) = v.pointer("/_meta/acpmux/status").and_then(Value::as_str) {
+                merge_mux_meta(&mut answer, json!({"status": status, "duplicate": true}));
+            }
             name_kept_message(&mut answer, session, &prompt_id);
             answer
         };
