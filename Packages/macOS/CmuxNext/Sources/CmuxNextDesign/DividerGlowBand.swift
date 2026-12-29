@@ -41,9 +41,16 @@ public final class DividerGlowBand {
     }
 
     /// The band's container: add it to the divider's layer, above its line.
+    struct PlacementKey: Equatable {
+        let frame: CGRect
+        let cornerRadius: CGFloat
+    }
+
     public let layer = CALayer()
     private let core = CALayer()
     public private(set) var state: State = .rest
+    private(set) var appliedPlacement: PlacementKey?
+    private(set) var appliedAccentColor: CGColor?
     /// Multiplier applied to hovered and dragged opacity so Shell Island moat dividers stay subtle.
     public var opacityScale: Float = 1 {
         didSet {
@@ -67,16 +74,20 @@ public final class DividerGlowBand {
     /// centered across it, `thickness` wide (``coreThickness`` by default; a pane split passes its line's own thickness, so
     /// the band never lights the panes beside it). `vertical` is true for a line that runs top to bottom.
     public func place(along line: CGRect, vertical: Bool, thickness: CGFloat = coreThickness) {
+        let radius = thickness / 2
+        let frame = vertical
+            ? CGRect(x: line.midX - radius, y: line.minY, width: thickness, height: line.height)
+            : CGRect(x: line.minX, y: line.midY - radius, width: line.width, height: thickness)
+        let key = PlacementKey(frame: frame, cornerRadius: radius)
+        let boundsRect = CGRect(origin: .zero, size: frame.size)
+        if appliedPlacement == key, layer.frame == frame, core.frame == boundsRect, core.cornerRadius == radius { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let t = thickness
-        core.cornerRadius = t / 2
-        let frame = vertical
-            ? CGRect(x: line.midX - t / 2, y: line.minY, width: t, height: line.height)
-            : CGRect(x: line.minX, y: line.midY - t / 2, width: line.width, height: t)
-        layer.frame = frame
-        core.frame = layer.bounds
+        if core.cornerRadius != radius { core.cornerRadius = radius }
+        if layer.frame != frame { layer.frame = frame }
+        if core.frame != layer.bounds { core.frame = layer.bounds }
         CATransaction.commit()
+        appliedPlacement = key
     }
 
     /// Whether the band is lit (hovered or dragging), from the model state: a Chromium hole that
@@ -92,12 +103,15 @@ public final class DividerGlowBand {
 
     /// Repaints in the current theme's accent (`Palette.accent`). Call on appearance changes.
     public func applyTheme(_ view: NSView) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         view.performWithTheme {
-            core.backgroundColor = Palette.accent.cgColor
+            let color = Palette.accent.cgColor
+            if appliedAccentColor == color, core.backgroundColor == color { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            core.backgroundColor = color
+            CATransaction.commit()
+            appliedAccentColor = color
         }
-        CATransaction.commit()
     }
 
     /// Lights or dims the band: one fade on `Motion.feedback` (instant when motion is off); back to
