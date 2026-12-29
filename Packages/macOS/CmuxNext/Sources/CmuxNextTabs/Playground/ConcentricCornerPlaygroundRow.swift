@@ -17,7 +17,12 @@ final class ConcentricCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
     private let content = CALayer()
     private let selection = CALayer()
     private let shade = CALayer()
+    struct LayoutKey: Equatable {
+        let size: CGSize
+        let tabHeight: CGFloat
+    }
     private let caption = NSTextField(labelWithString: "")
+    private(set) var cachedLayoutKey: LayoutKey?
 
     /// - Parameters:
     ///   - corners: the outer radius and padding the row shows.
@@ -32,10 +37,12 @@ final class ConcentricCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
             sublayer.cornerCurve = .circular
             layer?.addSublayer(sublayer)
         }
+        content.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         addSubview(strip)
         caption.font = Typography.caption
         caption.textColor = Palette.textSecondary
         caption.stringValue = Strings.playgroundCornerCaption(inner: corners.inner)
+        caption.sizeToFit()
         addSubview(caption)
         applyColors()
     }
@@ -53,6 +60,10 @@ final class ConcentricCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
 
     override func layout() {
         super.layout()
+        let tabHeight = strip.metrics.tabHeight
+        let key = LayoutKey(size: bounds.size, tabHeight: tabHeight)
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -62,22 +73,20 @@ final class ConcentricCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
         card.frame = cardRect
         card.cornerRadius = corners.radius(fitting: cardRect.size, radius: corners.outer)
         let padding = corners.padding
-        let tabHeight = strip.metrics.tabHeight
         // The strip's pills sit `padding` in from the card's top and leading edges (equal gap above and below).
         let stripRect = CGRect(x: cardRect.minX + padding, y: cardRect.minY, width: max(0, cardRect.width * 0.6 - padding),
                                height: tabHeight + 2 * padding)
-        strip.frame = stripRect
+        if strip.frame != stripRect { strip.frame = stripRect }
         let body = CGRect(x: cardRect.minX, y: stripRect.maxY, width: cardRect.width, height: max(0, cardRect.maxY - stripRect.maxY))
         content.frame = body
         content.cornerRadius = card.cornerRadius
-        content.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         // A selection fill nested `padding` inside the card's bottom-leading corner: the inner radius.
         let fill = CGRect(x: body.minX + padding, y: body.maxY - padding - 22, width: min(260, body.width / 2), height: 22)
         selection.frame = fill
         selection.cornerRadius = corners.radius(fitting: fill.size, radius: corners.nested(in: card.cornerRadius, inset: padding))
-        caption.sizeToFit()
-        caption.frame.origin = CGPoint(x: cardRect.minX + cardRect.width * 0.6 + Metrics.space4,
-                                       y: cardRect.minY + (stripRect.height - caption.frame.height) / 2)
+        let captionOrigin = CGPoint(x: cardRect.minX + cardRect.width * 0.6 + Metrics.space4,
+                                    y: cardRect.minY + (stripRect.height - caption.frame.height) / 2)
+        if caption.frame.origin != captionOrigin { caption.frame.origin = captionOrigin }
     }
 
     private func applyColors() {

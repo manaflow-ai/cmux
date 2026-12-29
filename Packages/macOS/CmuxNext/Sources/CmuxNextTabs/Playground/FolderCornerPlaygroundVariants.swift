@@ -49,8 +49,18 @@ final class FolderCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
     private let pill = CALayer()
     private let shade = CAShapeLayer()
     private let divider = CAShapeLayer()
+    struct LayoutKey: Equatable {
+        let size: CGSize
+        let scale: CGFloat
+        let stripHeight: CGFloat
+        let tabHeight: CGFloat
+        let tabCornerRadius: CGFloat
+        let dividerThickness: CGFloat
+    }
+
     private let edge = CALayer()
     private var titles: [CATextLayer] = []
+    private(set) var cachedLayoutKey: LayoutKey?
 
     init(look: Look) {
         self.look = look
@@ -62,11 +72,12 @@ final class FolderCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
         for sublayer in [content, pill, shade, divider, edge] { frameLayer.addSublayer(sublayer) }
         content.cornerCurve = .circular
         pill.cornerCurve = .circular
-        for _ in 0..<Self.tabCount {
+        for index in 0..<Self.tabCount {
             let title = CATextLayer()
             title.font = Typography.caption
             title.fontSize = Typography.caption.pointSize
             title.alignmentMode = .center
+            title.string = Strings.playgroundTabTitle(index + 1)
             frameLayer.addSublayer(title)
             titles.append(title)
         }
@@ -83,9 +94,22 @@ final class FolderCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
         applyColors()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     // Unflipped, as the window root: the top is maxY, which ``CornerFlushChrome/wedgePath(card:radius:squareLeading:)`` reads.
     override func layout() {
         super.layout()
+        let scale = window?.backingScaleFactor ?? 2
+        let stripHeight = PaneChromeMetrics.current.resolvedStripHeight(scale: scale)
+        let tabHeight = Metrics.tabHeight, dividerThickness = Metrics.dividerThickness
+        let key = LayoutKey(size: bounds.size, scale: scale, stripHeight: stripHeight,
+                            tabHeight: tabHeight, tabCornerRadius: Metrics.tabCornerRadius,
+                            dividerThickness: dividerThickness)
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -96,32 +120,30 @@ final class FolderCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
         frameLayer.cornerRadius = fullscreen ? 0 : Metrics.standardWindowCornerRadius
         frameLayer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         let frame = frameLayer.bounds
-        for title in titles { title.contentsScale = window?.backingScaleFactor ?? 2 }
+        for title in titles where title.contentsScale != scale { title.contentsScale = scale }
         let gap = flush.gap
         let radius = fullscreen ? flush.cardRadius : max(0, Metrics.standardWindowCornerRadius - gap)
         // The content beside the sidebar, inset by the frame's gap; the tab row is its top strip.
         let side = Self.sidebarWidth
         let minX = look.sidebarOnLeft ? side + gap : gap
         let maxX = look.sidebarOnLeft ? frame.maxX - gap : frame.maxX - side - gap
-        let stripHeight = PaneChromeMetrics.current.resolvedStripHeight(scale: window?.backingScaleFactor ?? 2)
         let whole = CGRect(x: minX, y: -radius, width: max(0, maxX - minX), height: frame.maxY - gap + radius)
         var card = whole
         card.size.height = max(0, whole.height - stripHeight)
         content.frame = whole
         content.cornerRadius = radius
-        edge.frame = CGRect(x: look.sidebarOnLeft ? side : frame.maxX - side, y: 0, width: Metrics.dividerThickness, height: frame.height)
+        edge.frame = CGRect(x: look.sidebarOnLeft ? side : frame.maxX - side, y: 0, width: dividerThickness, height: frame.height)
 
         // The tabs, from the content's leading edge (tabs never mirror with the sidebar).
-        let tabHeight = Metrics.tabHeight
         let tabWidth: CGFloat = 120
         let pillY = card.maxY + (stripHeight - tabHeight) / 2
         let selected = look.selectsFirst ? 0 : 1
         var pills: [CGRect] = []
+        pills.reserveCapacity(Self.tabCount)
         for index in 0..<Self.tabCount {
             let rect = CGRect(x: minX + CGFloat(index) * tabWidth, y: pillY, width: tabWidth, height: tabHeight)
             pills.append(rect)
             titles[index].frame = CGRect(x: rect.minX, y: rect.midY - 8, width: rect.width, height: 16)
-            titles[index].string = Strings.playgroundTabTitle(index + 1)
         }
         let chosen = pills[selected]
         let squareLeading = look.toned && selected == 0
@@ -168,7 +190,6 @@ final class FolderCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
             edge.backgroundColor = Palette.chromeDivider.cgColor
             for title in titles { title.foregroundColor = Palette.textSecondary.cgColor }
         }
-        needsLayout = true
     }
 
     /// `rect` in a flipped space of `frame`'s height (``TabCell/feetPath(pill:radius:skipsLeading:)`` reads maxY as the card's top).
