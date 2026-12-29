@@ -602,7 +602,7 @@ function VirtualizedFinishedRows({
 
   const hostRef = useRef<HTMLDivElement>(null);
   const readMetrics = useCallback(() => {
-    const scroller = listRef.current;
+    const scroller = listRef.current ?? hostRef.current?.closest<HTMLElement>(".acpmux-bg__list") ?? null;
     const viewport = scroller?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 640) || 640;
     const scrollTop = scroller?.scrollTop ?? 0;
     const offsetTop = hostRef.current?.offsetTop ?? 0;
@@ -624,7 +624,7 @@ function VirtualizedFinishedRows({
 
   // Keep the mounted window synced pre-paint, on 120Hz scroll, and on split-pane resize without Phase-1 reflows.
   useLayoutEffect(() => {
-    const scroller = listRef.current;
+    const scroller = listRef.current ?? hostRef.current?.closest<HTMLElement>(".acpmux-bg__list") ?? null;
     const doc = scroller?.ownerDocument;
     let active = true;
     let pending = false;
