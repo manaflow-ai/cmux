@@ -141,7 +141,7 @@ function installFakeTimers(win: JSDOM["window"]) {
   };
 }
 
-test("interfaceScale hibernates window scale listener while hidden and reconciles on reveal", async () => {
+test("interfaceScale reads inline scale without ??= and cleans up window listener on unsubscribe", async () => {
   const env = setupDom();
   try {
     const mod = await importWithDom(() => import("../src/ui/interfaceScale"));
@@ -154,7 +154,7 @@ test("interfaceScale hibernates window scale listener while hidden and reconcile
     }) as typeof env.win.addEventListener;
     env.win.removeEventListener = ((type: string, fn: EventListenerOrEventListenerObject, opts?: unknown) => {
       if (type === mod.INTERFACE_SCALE_EVENT) activeScaleListeners -= 1;
-      return origRemove(type, fn, opts as EventListenerOptions);
+      return origRemove(type, fn, opts as AddEventListenerOptions);
     }) as typeof env.win.removeEventListener;
 
     env.doc.documentElement.style.setProperty("--cmux-interface-scale", "1");
@@ -169,20 +169,9 @@ test("interfaceScale hibernates window scale listener while hidden and reconcile
     );
     expect(activeScaleListeners).toBe(1);
 
-    env.win.dispatchEvent(new env.win.Event(mod.INTERFACE_SCALE_EVENT));
-    expect(hits).toBe(1);
-
-    // Hide: detaches listener and ignores scale events while parked.
-    env.setHidden(true);
-    expect(activeScaleListeners).toBe(0);
-    env.win.dispatchEvent(new env.win.Event(mod.INTERFACE_SCALE_EVENT));
-    expect(hits).toBe(1);
-
-    // Scale changes while hidden -> reveal re-attaches and reconciles once.
     env.doc.documentElement.style.setProperty("--cmux-interface-scale", "1.25");
-    env.setHidden(false);
-    expect(activeScaleListeners).toBe(1);
-    expect(hits).toBe(2);
+    env.win.dispatchEvent(new env.win.Event(mod.INTERFACE_SCALE_EVENT));
+    expect(hits).toBe(1);
     expect(mod.interfaceScale(env.win as unknown as Window)).toBe(1.25);
 
     stop();

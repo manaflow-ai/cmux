@@ -10,7 +10,6 @@
 // The tooltip's gap (tooltipTokens.ts) reads the same value.
 
 import { observeRootAttributes } from "./rootAttributeObserver";
-import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** The event the App dispatches on the page's window after it writes new scale tokens. */
 export const INTERFACE_SCALE_EVENT = "cmux-ui-scale-change";
@@ -19,7 +18,7 @@ const SCALE_ROOT_ATTRIBUTES = ["style", "class"] as const;
 
 type ScaleHub = {
   listeners: Set<() => void>;
-  detach: () => void;
+  dispatch: () => void;
 };
 const scaleHubs = new WeakMap<Window, ScaleHub>();
 const NOOP = () => {};
@@ -110,9 +109,6 @@ export function onInterfaceScaleChange(listener: () => void, view?: Window | nul
   let hub = scaleHubs.get(win);
   if (!hub) {
     const listeners = new Set<() => void>();
-    const doc = win.document ?? undefined;
-    let listening = false;
-    let hiddenScale: number | undefined;
     const invoke = (fn: () => void) => {
       try {
         fn();
@@ -132,38 +128,9 @@ export function onInterfaceScaleChange(listener: () => void, view?: Window | nul
         invoke(fn);
       }
     };
-    const attach = () => {
-      if (listening) return;
-      listening = true;
-      win.addEventListener(INTERFACE_SCALE_EVENT, dispatch);
-    };
-    const detachListener = () => {
-      if (!listening) return;
-      listening = false;
-      win.removeEventListener(INTERFACE_SCALE_EVENT, dispatch);
-    };
-    let stopVisibility: () => void = NOOP;
-    hub = {
-      listeners,
-      detach: () => {
-        stopVisibility();
-        detachListener();
-      },
-    };
+    hub = { listeners, dispatch };
     scaleHubs.set(win, hub);
-    stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden) {
-        detachListener();
-        hiddenScale = interfaceScale(win);
-      } else {
-        attach();
-        const prev = hiddenScale;
-        hiddenScale = undefined;
-        if (prev !== undefined && interfaceScale(win) !== prev) dispatch();
-      }
-    }, doc);
-    if (isPageHidden(doc)) hiddenScale = interfaceScale(win);
-    else attach();
+    win.addEventListener(INTERFACE_SCALE_EVENT, dispatch);
   }
   const current = hub;
   current.listeners.add(listener);
@@ -174,7 +141,7 @@ export function onInterfaceScaleChange(listener: () => void, view?: Window | nul
     current.listeners.delete(listener);
     if (current.listeners.size === 0 && scaleHubs.get(win) === current) {
       scaleHubs.delete(win);
-      current.detach();
+      win.removeEventListener(INTERFACE_SCALE_EVENT, current.dispatch);
     }
   };
 }
