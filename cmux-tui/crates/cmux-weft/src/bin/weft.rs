@@ -84,12 +84,11 @@ impl Args {
     }
 }
 
-fn percentile(sorted: &[Duration], fraction: f64) -> f64 {
-    if sorted.is_empty() {
-        return 0.0;
-    }
-    let index = ((sorted.len() as f64 - 1.0) * fraction).round() as usize;
-    sorted[index.min(sorted.len() - 1)].as_secs_f64() * 1000.0
+fn percentile_pct(sorted: &[Duration], pct: usize) -> f64 {
+    let max_idx = sorted.len().saturating_sub(1);
+    let index =
+        max_idx.saturating_mul(pct.min(100)).saturating_add(50).checked_div(100).unwrap_or(0);
+    sorted.get(index).map_or(0.0, |duration| duration.as_secs_f64() * 1000.0)
 }
 
 async fn up(args: &Args) -> anyhow::Result<()> {
@@ -140,11 +139,11 @@ async fn up(args: &Args) -> anyhow::Result<()> {
             "connect_ms": connect.as_secs_f64() * 1000.0,
             "count": rounds.len(),
             "size": size,
-            "min_ms": percentile(&rounds, 0.0),
-            "p50_ms": percentile(&rounds, 0.5),
-            "p90_ms": percentile(&rounds, 0.9),
-            "p99_ms": percentile(&rounds, 0.99),
-            "max_ms": percentile(&rounds, 1.0),
+            "min_ms": percentile_pct(&rounds, 0),
+            "p50_ms": percentile_pct(&rounds, 50),
+            "p90_ms": percentile_pct(&rounds, 90),
+            "p99_ms": percentile_pct(&rounds, 99),
+            "max_ms": percentile_pct(&rounds, 100),
         });
         println!("{report}");
         if args.flag("--once") {
