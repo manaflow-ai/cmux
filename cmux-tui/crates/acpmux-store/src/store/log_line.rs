@@ -486,13 +486,13 @@ pub const FORWARD_SEEK_BYTES: u64 = 256 * 1024;
 /// forward from its view's `lastSeq`, near the log's end: from the start of the segment that
 /// holds it, that read cost the whole segment being written, up to 8 MiB, on every open (the
 /// size ladder's 100 MB chat attached in 5.5 ms where its 1 MB and 1 GB ones took 3 ms).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn start_of_seq<F: Read + std::io::Seek + ?Sized>(file: &mut F, from: u64) -> Result<u64> {
     start_of_seq_between(file, from, 0, u64::MAX)
 }
 
 /// [`start_of_seq`] restricted to `[range_lo, range_hi]` (e.g., narrowed by the turn-offset index).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn start_of_seq_between<F: Read + std::io::Seek + ?Sized>(
     file: &mut F,
     from: u64,
