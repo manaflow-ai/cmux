@@ -68,7 +68,7 @@ export function caretInView(margin: number): Plugin {
         const doc = scroller.ownerDocument;
         let pending = false;
         let active = true;
-        const planSync = (fromObserver: boolean): (() => void) | undefined => {
+        const sync = (fromObserver: boolean): (() => void) | undefined => {
           if (isPageHidden(doc)) {
             pending = true;
             return undefined;
@@ -94,10 +94,10 @@ export function caretInView(margin: number): Plugin {
         const stopVisibility = onPageVisibilityChange((hidden) => {
           if (!hidden && pending) {
             pending = false;
-            planSync(false)?.();
+            sync(false)?.();
           }
         }, doc);
-        const stopResize = observeElementsResize([view.dom, scroller], () => planSync(true));
+        const stopResize = observeElementsResize([view.dom, scroller], () => sync(true));
         stop = () => {
           active = false;
           stopVisibility();
