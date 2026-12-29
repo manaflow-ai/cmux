@@ -305,7 +305,10 @@ impl<'a> Postgres<'a> {
             fsx::atomic_write(pwfile, format!("{password}\n").as_bytes(), 0o600)?;
         }
         let argv = self.plan.initdb_argv();
-        let cmd = Cmd::new(&argv[0]).args(&argv[1..]);
+        let Some((prog, rest)) = argv.split_first() else {
+            return Err(Error::internal("initdb argv is empty"));
+        };
+        let cmd = Cmd::new(prog).args(rest);
         let result = self.runner.check(&cmd);
         if let Some(pwfile) = &pwfile {
             let _ = fs::remove_file(pwfile);

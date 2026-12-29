@@ -99,7 +99,14 @@ public nonisolated struct PageHostGlassSurface: Equatable, Sendable {
 /// every click on its surfaces.
 @MainActor
 final class PageHostGlassLayer: NSView {
+    private struct ApplyKey: Equatable {
+        let surfaces: [PageHostGlassSurface]
+        let paneZoom: CGFloat
+    }
+
     private(set) var views: [String: (level: GlassLevel, role: SurfaceRole?, view: OverlaySurfaceView)] = [:]
+    private var appliedKey: ApplyKey?
+    var applyCount = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -118,6 +125,11 @@ final class PageHostGlassLayer: NSView {
     /// Makes, moves and removes the glass views for a report; `paneZoom` places a box from a page
     /// that sends no zoom.
     func apply(_ surfaces: [PageHostGlassSurface], paneZoom: CGFloat) {
+        let key = ApplyKey(surfaces: surfaces, paneZoom: paneZoom)
+        guard appliedKey != key else { return }
+        appliedKey = key
+        applyCount += 1
+
         var kept = Set<String>()
         for surface in surfaces {
             kept.insert(surface.id)

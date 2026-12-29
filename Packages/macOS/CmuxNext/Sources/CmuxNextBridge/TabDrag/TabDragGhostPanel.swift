@@ -16,6 +16,11 @@ package import CmuxNextTabs
 /// The panel has a fixed size (the largest card plus shadow room) and only
 /// moves, so a frame costs one window move and a few layer frames.
 package final class TabDragGhostPanel {
+    private struct RenderKey: Equatable {
+        let motion: TabDragGhostMotion
+        let onGlass: Bool
+    }
+
     package let panel: NSPanel
     private let root: GhostRootView
     private let glass: GlassPanelView
@@ -58,6 +63,9 @@ package final class TabDragGhostPanel {
     private var tabShadowKey: (size: CGSize, corner: CGFloat)?
     /// Last panel-local layer state applied by `render(_:)`, so 120Hz pure translation frames skip CA commits.
     package private(set) var lastRenderLocalState: LocalRenderState?
+    private var appliedRenderKey: RenderKey?
+    var renderApplyCount = 0
+    var thumbnailApplyCount = 0
 
     /// - Parameter onGlass: The image was rendered without a card (`WindowBackdrop.dragCardFill`)
     ///   in the scope it was lifted from, not the app's: a workspace can pin its own background.
@@ -129,6 +137,8 @@ package final class TabDragGhostPanel {
 
     /// The live content preview, when the snapshot arrives.
     package func setThumbnail(_ image: CGImage?) {
+        guard (thumbLayer.contents as AnyObject?) !== (image as AnyObject?) else { return }
+        thumbnailApplyCount += 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         thumbLayer.contents = image
@@ -163,8 +173,13 @@ package final class TabDragGhostPanel {
     /// (`TabDragGhostLayout`): the card unfolds around the tab image, which
     /// never moves under the pointer, and a shrink pivots on the grabbed
     /// point.
-    package func render(_ motion: TabDragGhostMotion) {
+    package func render(_ motion: TabDragGhostMotion, force: Bool = false) {
         lastMotion = motion
+        let key = RenderKey(motion: motion, onGlass: onGlass)
+        guard force || appliedRenderKey != key else { return }
+        appliedRenderKey = key
+        renderApplyCount += 1
+
         let layout = layout(motion)
         let tab = layout.tab
         let c = layout.cardness
@@ -247,7 +262,7 @@ extension TabDragGhostPanel: ThemeResponsive {
             glass.tintColor = GlassLevel.chrome.tint(Palette.glassTint)
         }
         CATransaction.commit()
-        if let lastMotion { render(lastMotion) }
+        if let lastMotion { render(lastMotion, force: true) }
     }
 }
 

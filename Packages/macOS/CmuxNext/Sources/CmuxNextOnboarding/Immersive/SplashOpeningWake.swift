@@ -5,19 +5,46 @@ import QuartzCore
 
 /// Some cells of one line of the terminal, drawn as the page's canvas draws them: `ui-monospace`
 /// (SF Mono), each glyph centered in its cell, the line's middle at `lineY`.
-private final class SplashOpeningGlyphsView: NSView {
-    private let glyphs: [SplashIntroLeadIn.Glyph]
-    private let metrics: SplashOpeningTextMetrics
-    private let lineY: CGFloat
+final class SplashOpeningGlyphsView: NSView {
+    struct PreparedGlyph {
+        let line: CTLine
+        let x: CGFloat
+    }
+
+    let preparedGlyphs: [PreparedGlyph]
+    private let baseline: CGFloat
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
 
     init(glyphs: [SplashIntroLeadIn.Glyph], lineY: CGFloat, metrics: SplashOpeningTextMetrics) {
-        self.glyphs = glyphs
-        self.metrics = metrics
-        self.lineY = lineY
-        let columns = (glyphs.map(\.column).min() ?? 0)...(glyphs.map(\.column).max() ?? 0)
+        self.baseline = lineY + metrics.middleToBaseline
+        let columns: ClosedRange<Int>
+        if let first = glyphs.first {
+            var minCol = first.column
+            var maxCol = first.column
+            for glyph in glyphs.dropFirst() {
+                if glyph.column < minCol { minCol = glyph.column }
+                if glyph.column > maxCol { maxCol = glyph.column }
+            }
+            columns = minCol...maxCol
+        } else {
+            columns = 0...0
+        }
+        var prepared: [PreparedGlyph] = []
+        prepared.reserveCapacity(glyphs.count)
+        for glyph in glyphs {
+            let color = NSColor(srgbRed: glyph.rgb.red / 255, green: glyph.rgb.green / 255, blue: glyph.rgb.blue / 255, alpha: 1) // colour-allow: approved immersive onboarding studio palette
+            let text = NSAttributedString(string: String(glyph.character), attributes: [
+                .font: glyph.bold ? metrics.boldFont : metrics.font,
+                .foregroundColor: color,
+            ])
+            let line = CTLineCreateWithAttributedString(text)
+            let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            let centerX = SplashOpeningTextMetrics.padLeft + CGFloat(glyph.column) * metrics.charW + metrics.charW * 0.5
+            prepared.append(PreparedGlyph(line: line, x: centerX - width * 0.5))
+        }
+        self.preparedGlyphs = prepared
         super.init(frame: metrics.cellsFrame(columns, lineY: lineY))
         wantsLayer = true
     }
@@ -28,26 +55,19 @@ private final class SplashOpeningGlyphsView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard !preparedGlyphs.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
         // Glyph places count from the terminal's corner, not from this view's.
         ctx.translateBy(x: -frame.minX, y: -frame.minY)
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSmoothing(ProcessFontSmoothing.chrome.smoothsStems)
-        ctx.setShouldSmoothFonts(ProcessFontSmoothing.chrome.smoothsStems)
+        let smooth = ProcessFontSmoothing.chrome.smoothsStems
+        ctx.setAllowsFontSmoothing(smooth)
+        ctx.setShouldSmoothFonts(smooth)
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        let baseline = lineY + metrics.middleToBaseline
-        for glyph in glyphs {
-            let color = NSColor(srgbRed: glyph.rgb.red / 255, green: glyph.rgb.green / 255, blue: glyph.rgb.blue / 255, alpha: 1) // colour-allow: approved immersive onboarding studio palette
-            let text = NSAttributedString(string: String(glyph.character), attributes: [
-                .font: glyph.bold ? metrics.boldFont : metrics.font, .foregroundColor: color,
-            ])
-            let line = CTLineCreateWithAttributedString(text)
-            let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-            let centerX = SplashOpeningTextMetrics.padLeft + CGFloat(glyph.column) * metrics.charW + metrics.charW * 0.5
-            ctx.textPosition = CGPoint(x: centerX - width * 0.5, y: baseline)
-            CTLineDraw(line, ctx)
+        for glyph in preparedGlyphs {
+            ctx.textPosition = CGPoint(x: glyph.x, y: baseline)
+            CTLineDraw(glyph.line, ctx)
         }
         ctx.restoreGState()
     }
@@ -66,6 +86,7 @@ final class SplashOpeningWakeView: NSView {
     private let postLine = FlippedLayerView()
     private let postCursor = NSView()
     private var builtHeight: CGFloat = 0
+    private(set) var builtMetrics: SplashOpeningTextMetrics?
     /// Every view the last ``build()`` put in: the next build takes them out.
     private var builtViews: [NSView] = []
 
@@ -83,17 +104,19 @@ final class SplashOpeningWakeView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private static func cursorColor(alpha: CGFloat) -> CGColor {
-        NSColor(srgbRed: 216.0 / 255.0, green: 222.0 / 255.0, blue: 234.0 / 255.0, alpha: alpha).cgColor // colour-allow: approved immersive onboarding studio palette
-    }
+    private static let typingCursorColor: CGColor = NSColor(srgbRed: 216.0 / 255.0, green: 222.0 / 255.0, blue: 234.0 / 255.0, alpha: 0.88).cgColor // colour-allow: approved immersive onboarding studio palette
+    private static let returnCursorColor: CGColor = NSColor(srgbRed: 216.0 / 255.0, green: 222.0 / 255.0, blue: 234.0 / 255.0, alpha: 0.84).cgColor // colour-allow: approved immersive onboarding studio palette
+    private static let easedTiming = CAMediaTimingFunction(controlPoints: 0.25, 0.46, 0.45, 0.94) // motion-allow: approved immersive onboarding choreography (the page's own prompt fade)
+    private static let linearTiming = CAMediaTimingFunction(name: .linear) // motion-allow: approved immersive onboarding choreography (the page's own print fade)
 
     /// Builds the text for this terminal's height. At rest the terminal shows the end of the part: the
     /// command, the banner and the waiting prompt. The animations hold back what the timeline has not reached.
-    private func build() {
-        guard builtHeight != bounds.height else { return }
+    private func build() -> SplashOpeningTextMetrics {
+        if let builtMetrics, builtHeight == bounds.height { return builtMetrics }
         builtHeight = bounds.height
         for view in builtViews { view.removeFromSuperview() }
         let metrics = SplashOpeningTextMetrics(terminalHeight: bounds.height)
+        builtMetrics = metrics
         let promptY = SplashOpeningTextMetrics.promptY
         let promptColumns = SplashIntroLeadIn.prompt.count
 
@@ -109,13 +132,13 @@ final class SplashOpeningWakeView: NSView {
         commandViews.forEach(promptLine.addSubview)
         // The typing cursor's frame is its place after the last key; it is clear at rest.
         typingCursor.wantsLayer = true
-        typingCursor.layer?.backgroundColor = Self.cursorColor(alpha: 0.88)
+        typingCursor.layer?.backgroundColor = Self.typingCursorColor
         typingCursor.alphaValue = 0
         typingCursor.frame = metrics.cursorFrame(column: promptColumns + SplashIntroLeadIn.command.count, lineY: promptY)
         promptLine.addSubview(typingCursor)
         // After Return the cursor drops to the next line's start until the banner prints.
         returnCursor.wantsLayer = true
-        returnCursor.layer?.backgroundColor = Self.cursorColor(alpha: 0.84)
+        returnCursor.layer?.backgroundColor = Self.returnCursorColor
         returnCursor.alphaValue = 0
         returnCursor.frame = metrics.cursorFrame(column: 0, lineY: promptY + metrics.lineH)
         promptLine.addSubview(returnCursor)
@@ -134,19 +157,19 @@ final class SplashOpeningWakeView: NSView {
             lineY: metrics.postPromptY, metrics: metrics)
         postLine.addSubview(postGlyphs)
         postCursor.wantsLayer = true
-        postCursor.layer?.backgroundColor = Self.cursorColor(alpha: 0.88)
+        postCursor.layer?.backgroundColor = Self.typingCursorColor
         postCursor.frame = metrics.cursorFrame(column: promptColumns, lineY: metrics.postPromptY)
         postLine.addSubview(postCursor)
         addSubview(postLine)
         builtViews = [promptGlyphs, typingCursor, returnCursor, promptLine, postGlyphs, postCursor, postLine] + commandViews + bannerViews.map(\.view)
+        return metrics
     }
 
     /// Plays the intro's first part from `beginTime` (`CACurrentMediaTime` clock).
     func start(at beginTime: CFTimeInterval) {
         stop()
-        build()
+        let metrics = build()
         isHidden = false
-        let metrics = SplashOpeningTextMetrics(terminalHeight: bounds.height)
         let keyTimes = SplashIntroLeadIn.keyTimesMs
         let returnMs = SplashIntroLeadIn.returnAtMs
         let printMs = SplashIntroLeadIn.printStartMs
@@ -159,9 +182,7 @@ final class SplashOpeningWakeView: NSView {
             fade.fromValue = 0.0
             fade.toValue = 1.0
             fade.duration = fadeMs / 1000
-            fade.timingFunction = eased
-                ? CAMediaTimingFunction(controlPoints: 0.25, 0.46, 0.45, 0.94) // motion-allow: approved immersive onboarding choreography (the page's own prompt fade)
-                : CAMediaTimingFunction(name: .linear) // motion-allow: approved immersive onboarding choreography (the page's own print fade)
+            fade.timingFunction = eased ? Self.easedTiming : Self.linearTiming
             fade.beginTime = layer.convertTime(beginTime + fromMs / 1000, from: nil)
             fade.fillMode = .backwards
             layer.add(fade, forKey: Self.animationKey)
@@ -227,11 +248,14 @@ final class SplashOpeningWakeView: NSView {
     /// Ends ``start(at:)``: the page draws the terminal's text from here.
     func stop() {
         isHidden = true
-        for layer in [promptLine.layer, typingCursor.layer, returnCursor.layer, postLine.layer, postCursor.layer]
-            + commandViews.map(\.layer) + bannerViews.map(\.view.layer) {
-            layer?.removeAnimation(forKey: Self.animationKey)
-        }
+        promptLine.layer?.removeAnimation(forKey: Self.animationKey)
+        typingCursor.layer?.removeAnimation(forKey: Self.animationKey)
         typingCursor.layer?.removeAnimation(forKey: Self.stepKey)
+        returnCursor.layer?.removeAnimation(forKey: Self.animationKey)
+        postLine.layer?.removeAnimation(forKey: Self.animationKey)
+        postCursor.layer?.removeAnimation(forKey: Self.animationKey)
+        for view in commandViews { view.layer?.removeAnimation(forKey: Self.animationKey) }
+        for entry in bannerViews { entry.view.layer?.removeAnimation(forKey: Self.animationKey) }
     }
 
     private static let animationKey = "splashWake"
