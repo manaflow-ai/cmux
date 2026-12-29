@@ -230,3 +230,47 @@ fn a_hint_whose_folders_would_fit_is_forgotten() {
     assert!(manifest.resolve("big/file-00.txt").is_some());
     assert!(manifest.resolve(left_note::NAME).is_none());
 }
+
+#[test]
+fn select_left_from_tape_handles_sibling_prefixes_nested_picks_and_ties() {
+    use super::select_left_from_tape;
+    use std::io::Write as _;
+
+    fn write_rec(f: &mut std::fs::File, path: &str, bytes: u64, leaves: u64) {
+        f.write_all(&(path.len() as u32).to_le_bytes()).unwrap();
+        f.write_all(&bytes.to_le_bytes()).unwrap();
+        f.write_all(&leaves.to_le_bytes()).unwrap();
+        f.write_all(path.as_bytes()).unwrap();
+    }
+
+    let mut tape = tempfile::tempfile().unwrap();
+    write_rec(&mut tape, ".git/objects", 900_000, 900);
+    // Duplicate path: later record wins.
+    write_rec(&mut tape, "pkg/sub", 5_000, 5);
+    write_rec(&mut tape, "pkg/sub", 20_000, 20);
+    write_rec(&mut tape, "pkg/sub/leaf", 10_000, 10);
+    write_rec(&mut tape, "pkg", 50_000, 50);
+    // Siblings with ASCII bytes `< '/'` (`-`, `.`) and `> '/'` (`0`) must not be pruned with `pkg/`.
+    write_rec(&mut tape, "pkg-extra", 20_000, 20);
+    write_rec(&mut tape, "pkg.bak", 20_000, 20);
+    write_rec(&mut tape, "pkg0", 15_000, 15);
+    write_rec(&mut tape, "alpha", 30_000, 30);
+    write_rec(&mut tape, "beta", 30_000, 30);
+
+    // Already under budget returns empty without picking any folder.
+    let under = select_left_from_tape(Path::new("/tmp"), &mut tape, 50_000, 60_000).unwrap();
+    assert!(under.folders.is_empty());
+    assert_eq!(under.after, 50_000);
+
+    // Single-pick tie between `alpha` and `beta` (same saved bytes): lexicographically smaller `alpha` wins.
+    let single = select_left_from_tape(Path::new("/tmp"), &mut tape, 100_000, 75_000).unwrap();
+    assert_eq!(single.folders, vec![("alpha".to_owned(), 30)]);
+    assert!(single.after <= 75_000);
+
+    // Multi-pick needs `pkg`, `alpha`, `beta`, and siblings `pkg-extra` / `pkg.bak` stay selectable.
+    let multi = select_left_from_tape(Path::new("/tmp"), &mut tape, 100_000, 10_000).unwrap();
+    assert!(multi.after <= 10_000);
+    assert!(multi.folders.iter().any(|(p, _)| p == "pkg"));
+    assert!(multi.folders.iter().all(|(p, _)| !p.starts_with("pkg/")));
+    assert!(multi.folders.iter().any(|(p, _)| p == "alpha"));
+}

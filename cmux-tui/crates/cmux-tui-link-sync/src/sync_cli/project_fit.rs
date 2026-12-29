@@ -13,7 +13,9 @@
 //! them, so the agent takes them for on the Mac, not missing.
 
 use cmux_tui_util::sort::SliceSortErased as _;
-use std::collections::{BTreeMap, HashMap};
+#[cfg(test)]
+use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -183,6 +185,19 @@ pub(super) fn fit(
     Ok(Some(left))
 }
 
+#[inline]
+fn is_inside(path: &str, folder: &str) -> bool {
+    let pb = path.as_bytes();
+    let fb = folder.as_bytes();
+    pb.len() > fb.len() && pb.starts_with(fb) && pb.get(fb.len()) == Some(&b'/')
+}
+
+struct TapeFolder {
+    path: String,
+    saved: u64,
+    leaves: u64,
+}
+
 /// Streaming variant of [`fit`]: selects the exact same folders to leave on this Mac from the
 /// Pass 1 directory-cost tape (`len: u32, subtree_bytes: u64, leaf_count: u64, path: [u8; len]`)
 /// without keeping the file listing in memory.
@@ -192,13 +207,15 @@ pub(super) fn select_left_from_tape(
     before: u64,
     budget: u64,
 ) -> anyhow::Result<Left> {
+    use std::cmp::Ordering;
     use std::io::{BufReader, Read as _, Seek as _, SeekFrom};
 
     tape.seek(SeekFrom::Start(0))?;
     let mut reader = BufReader::with_capacity(64 * 1024, tape);
-    let mut below: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut entries: Vec<TapeFolder> = Vec::new();
     let mut header = [0u8; 20];
     let mut path_buf = Vec::new();
+    let mut strictly_sorted = true;
     loop {
         let mut got = 0usize;
         while got < header.len() {
@@ -239,74 +256,174 @@ pub(super) fn select_left_from_tape(
         );
         path_buf.resize(len, 0);
         reader.read_exact(&mut path_buf)?;
-        let path = String::from_utf8(path_buf.clone())?;
-        if may_leave(&path) && subtree_bytes > entry_cost(&path) {
-            below.insert(path, (subtree_bytes, leaf_count));
+        let path_str = std::str::from_utf8(&path_buf)?;
+        if !may_leave(path_str) {
+            continue;
+        }
+        let saved = subtree_bytes.saturating_sub(entry_cost(path_str));
+        if saved == 0 {
+            continue;
+        }
+        if strictly_sorted
+            && let Some(prev) = entries.last()
+            && prev.path.as_str() >= path_str
+        {
+            strictly_sorted = false;
+        }
+        entries.push(TapeFolder { path: path_str.to_owned(), saved, leaves: leaf_count });
+    }
+
+    if !strictly_sorted {
+        // Stable sort preserves last-writer-wins on duplicate paths when coalesced below.
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut write = 0usize;
+        for read in 0..entries.len() {
+            if let Some(next_path) = entries.get(read.saturating_add(1)).map(|e| e.path.as_str())
+                && entries.get(read).is_some_and(|e| e.path.as_str() == next_path)
+            {
+                continue;
+            }
+            if write != read {
+                entries.swap(write, read);
+            }
+            write = write.saturating_add(1);
+        }
+        entries.truncate(write);
+    }
+
+    // Fast path for the common 0- or 1-folder case: scan `entries` once without building the
+    // `BTreeSet` index. If one folder already covers `before - budget`, return immediately.
+    if before <= budget {
+        return Ok(Left { folders: Vec::new(), saved: BTreeMap::new(), before, after: before });
+    }
+    let initial_excess = before.saturating_sub(budget);
+    let mut first_enough: Option<(u64, usize)> = None;
+    for (idx, entry) in entries.iter().enumerate() {
+        if entry.saved >= initial_excess
+            && first_enough.is_none_or(|(best_saved, _)| entry.saved < best_saved)
+        {
+            // `entries` is strictly sorted by `path`, so earlier `idx` wins ties automatically.
+            first_enough = Some((entry.saved, idx));
         }
     }
+    if let Some((saved, picked_idx)) = first_enough
+        && let Some(entry) = entries.get(picked_idx)
+    {
+        let picked = entry.path.clone();
+        let mut saved_by = BTreeMap::new();
+        saved_by.insert(picked.clone(), saved);
+        return Ok(Left {
+            folders: vec![(picked, entry.leaves)],
+            saved: saved_by,
+            before,
+            after: before.saturating_sub(saved),
+        });
+    }
+
+    // Multi-folder path: index live entries by `(saved, idx)` (since `entries` is sorted by `path`,
+    // `idx` order matches lexicographical path order) and track pruned descendant spans via
+    // `skip_to` so each picked folder locates `enough`/`largest`, updates ancestors, and prunes
+    // descendants in O(log F) amortized time.
+    let mut by_saved: BTreeSet<(u64, usize)> =
+        entries.iter().enumerate().map(|(i, e)| (e.saved, i)).collect();
+    let mut alive: Vec<bool> = vec![true; entries.len()];
+    let mut skip_to: Vec<usize> = vec![0; entries.len()];
 
     let mut total = before;
     let mut left: Vec<(String, u64)> = Vec::new();
     let mut saved_by: BTreeMap<String, u64> = BTreeMap::new();
     while total > budget {
         let excess = total.saturating_sub(budget);
-        let saves = |path: &str, bytes: u64| bytes.saturating_sub(entry_cost(path));
-        let mut enough: Option<(&str, u64, u64)> = None;
-        let mut largest: Option<(&str, u64, u64)> = None;
-        for (path, &(bytes, leaves)) in &below {
-            let saved = saves(path, bytes);
-            if saved == 0 {
-                continue;
-            }
-            if saved >= excess {
-                let better = match enough {
-                    None => true,
-                    Some((cur_path, cur_saved, _)) => {
-                        saved < cur_saved || (saved == cur_saved && path.as_str() < cur_path)
-                    }
-                };
-                if better {
-                    enough = Some((path.as_str(), saved, leaves));
-                }
-            }
-            if enough.is_none() {
-                let better = match largest {
-                    None => true,
-                    Some((cur_path, cur_saved, _)) => {
-                        saved > cur_saved || (saved == cur_saved && path.as_str() < cur_path)
-                    }
-                };
-                if better {
-                    largest = Some((path.as_str(), saved, leaves));
-                }
-            }
-        }
-        let Some((picked, saved, leaves)) = enough.or(largest) else {
+        let choice = by_saved.range((excess, 0)..).next().copied().or_else(|| {
+            let &(max_saved, _) = by_saved.last()?;
+            by_saved.range((max_saved, 0)..=(max_saved, usize::MAX)).next().copied()
+        });
+        let Some((saved, picked_idx)) = choice else {
             anyhow::bail!(
                 "the folder's listing is {before} bytes, more than the {budget} a Cloud machine \
                  takes, even with every folder it may leave on this Mac left"
             );
         };
-        let picked = picked.to_owned();
+        let Some(picked_entry) = entries.get_mut(picked_idx) else {
+            break;
+        };
+        // Keep `picked_entry.path` intact so `entries` remains strictly sorted for binary search.
+        let picked = picked_entry.path.clone();
+        let leaves = picked_entry.leaves;
+        picked_entry.saved = 0;
+        by_saved.remove(&(saved, picked_idx));
+        if let Some(flag) = alive.get_mut(picked_idx) {
+            *flag = false;
+        }
+
         total = total.saturating_sub(saved);
         for (at, _) in picked.match_indices('/') {
             if let Some(above) = picked.get(..at)
-                && let Some((bytes, _)) = below.get_mut(above)
+                && let Ok(a_idx) = entries.binary_search_by(|e| e.path.as_str().cmp(above))
+                && alive.get(a_idx).copied().unwrap_or(false)
+                && let Some(ancestor) = entries.get_mut(a_idx)
             {
-                *bytes = bytes.saturating_sub(saved);
+                let old_saved = ancestor.saved;
+                if old_saved > 0 {
+                    by_saved.remove(&(old_saved, a_idx));
+                }
+                let new_saved = old_saved.saturating_sub(saved);
+                ancestor.saved = new_saved;
+                if new_saved > 0 {
+                    by_saved.insert((new_saved, a_idx));
+                }
             }
         }
-        let inside = format!("{picked}/");
-        below.retain(|path, _| !path.starts_with(&inside));
-        if let Some((bytes, _)) = below.get_mut(&picked) {
-            *bytes = entry_cost(&picked);
+
+        // All descendants `"{picked}/..."` form a contiguous slice starting at `first_desc`.
+        let pb = picked.as_bytes();
+        let first_desc = entries.partition_point(|e| {
+            let eb = e.path.as_bytes();
+            match eb.get(..pb.len()) {
+                Some(prefix) => match prefix.cmp(pb) {
+                    Ordering::Less => true,
+                    Ordering::Greater => false,
+                    Ordering::Equal => eb.get(pb.len()).is_none_or(|&b| b < b'/'),
+                },
+                None => eb < pb,
+            }
+        });
+        let mut j = first_desc;
+        while j < entries.len() {
+            let jump = skip_to.get(j).copied().unwrap_or(0);
+            if jump > j {
+                j = jump;
+                continue;
+            }
+            let Some(cand) = entries.get_mut(j) else {
+                break;
+            };
+            if !is_inside(&cand.path, &picked) {
+                break;
+            }
+            if let Some(flag) = alive.get_mut(j)
+                && *flag
+            {
+                *flag = false;
+                if cand.saved > 0 {
+                    by_saved.remove(&(cand.saved, j));
+                    cand.saved = 0;
+                }
+            }
+            j = j.saturating_add(1);
         }
-        left.retain(|(earlier, _)| !earlier.starts_with(&inside));
+        if j > first_desc
+            && let Some(slot) = skip_to.get_mut(first_desc)
+        {
+            *slot = (*slot).max(j);
+        }
+
+        left.retain(|(earlier, _)| !is_inside(earlier, &picked));
         // A folder left before inside this one: its bytes were taken off this one's, so they
         // count again in what leaving this one saved.
         let mut whole = saved;
         saved_by.retain(|earlier, bytes| {
-            let inner = earlier.starts_with(&inside);
+            let inner = is_inside(earlier, &picked);
             if inner {
                 whole = whole.saturating_add(*bytes);
             }
@@ -322,7 +439,9 @@ pub(super) fn select_left_from_tape(
 /// The note at the listing's top: which folders show empty here and how to get a file of them.
 pub(super) fn note(folder: &Path, left: &Left) -> String {
     let folder = folder.display();
-    let mut out = String::new();
+    let mut out = String::with_capacity(
+        512usize.saturating_add(left.folders.len().min(NOTE_FOLDERS).saturating_mul(48)),
+    );
     let _ = writeln!(out, "# What stayed on the Mac\n");
     let _ = writeln!(
         out,
