@@ -178,8 +178,9 @@ function makeImmersiveState(overrides: Partial<ImmersivePayload> = {}): Immersiv
 }
 
 const emptyStrings: Strings = {
-  locale: "en",
+  language: "en",
   t: (key: string) => key,
+  format: (key: string) => key,
 };
 
 function makeRailDom(doc: Document, count = 12) {
@@ -322,7 +323,7 @@ describe("Wave 47: hidden-tab rAF and paste-scroll guards", () => {
     const env = setupDom(true);
     const { ImmersiveOnboardingRoot } = await import("../src/pages/onboarding/immersive/ImmersiveOnboarding");
     const client: PageClient = {
-      call: async () => ({}),
+      call: async <R,>() => ({}) as R,
       subscribe: async () => () => {},
       onDisconnect: () => () => {},
     };
