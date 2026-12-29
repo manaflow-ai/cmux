@@ -40,6 +40,7 @@ source would reintroduce exactly the silence this exists to break.
 
 from __future__ import annotations
 
+import concurrent.futures
 import dataclasses
 import json
 import os
@@ -358,7 +359,7 @@ class GitHub:
         tokens = [self.token] + ([self.fallback_token] if self.fallback_token else [])
         for index, token in enumerate(tokens):
             last = index == len(tokens) - 1
-            status, body = self._read(path, token, RATE_LIMIT_WAIT_S if last else 0.0)
+            status, body, resp_headers = self._read(path, token, RATE_LIMIT_WAIT_S if last else 0.0)
             if status < 400:
                 try:
                     return json.loads(body.decode("utf-8"))
@@ -368,7 +369,7 @@ class GitHub:
             if not last and status in self.REFUSED:
                 print(f"GET {path} refused on the read token (HTTP {status}); asking again with the workflow token")
                 continue
-            limited = rate_limit_refusal(status, self._headers, body)
+            limited = rate_limit_refusal(status, resp_headers, body)
             if limited:
                 raise DriftCheckError(
                     f"GET {path} {limited} (HTTP {status}): GitHub never served this read, so nothing was "
@@ -377,9 +378,7 @@ class GitHub:
             raise DriftCheckError(f"GET {path} failed with HTTP {status}: {text}")
         raise AssertionError("unreachable")
 
-    _headers: Any = None
-
-    def _read(self, path: str, token: str | None, rate_budget_s: float) -> tuple[int, bytes]:
+    def _read(self, path: str, token: str | None, rate_budget_s: float) -> tuple[int, bytes, Any]:
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
@@ -392,10 +391,10 @@ class GitHub:
         # installation" that reset 5 min later. A rate limit that names its end is waited out within
         # RATE_LIMIT_WAIT_S (the job's timeout-minutes is 10); only a refusal that outlasts it is a failure.
         try:
-            status, body, self._headers = gh_http.request(request, 30, rate_budget_s=rate_budget_s)
+            status, body, resp_headers = gh_http.request(request, 30, rate_budget_s=rate_budget_s)
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as error:
             raise DriftCheckError(f"GET {path} failed: {error}") from error
-        return status, body
+        return status, body, resp_headers
 
     def branch_rules(self, branch: str) -> Any:
         return self.get(f"/repos/{self.repo}/rules/branches/{urllib.parse.quote(branch)}")
@@ -435,12 +434,21 @@ class GitHub:
         return heads
 
     def reported_on(self, sha: str) -> frozenset[str]:
-        runs = [run for page in self._pages(
-            f"/repos/{self.repo}/commits/{sha}/check-runs?per_page=100", "check_runs"
-        ) for run in page]
-        statuses = [status for page in self._pages(
-            f"/repos/{self.repo}/commits/{sha}/status?per_page=100", "statuses"
-        ) for status in page]
+        def fetch_runs() -> list[Any]:
+            return [run for page in self._pages(
+                f"/repos/{self.repo}/commits/{sha}/check-runs?per_page=100", "check_runs"
+            ) for run in page]
+
+        def fetch_statuses() -> list[Any]:
+            return [status for page in self._pages(
+                f"/repos/{self.repo}/commits/{sha}/status?per_page=100", "statuses"
+            ) for status in page]
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            runs_fut = executor.submit(fetch_runs)
+            statuses_fut = executor.submit(fetch_statuses)
+            runs = runs_fut.result()
+            statuses = statuses_fut.result()
         return reported_contexts({"check_runs": runs}, {"statuses": statuses})
 
 
@@ -461,8 +469,17 @@ def main() -> int:
         repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"), os.environ.get("GH_FALLBACK_TOKEN")
     )
     try:
-        live = contexts_from_rules(github.branch_rules(BRANCH))
-        reported = {sha: github.reported_on(sha) for sha in github.merged_heads(BRANCH, MERGED_PULL_SAMPLE)}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            rules_fut = executor.submit(github.branch_rules, BRANCH)
+            heads_fut = executor.submit(github.merged_heads, BRANCH, MERGED_PULL_SAMPLE)
+            live = contexts_from_rules(rules_fut.result())
+            heads = heads_fut.result()
+        if len(heads) <= 1:
+            reported = {sha: github.reported_on(sha) for sha in heads}
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(heads))) as executor:
+                results = list(executor.map(github.reported_on, heads))
+            reported = dict(zip(heads, results))
         drift = findings(live=live, committed=REQUIRED_CHECKS, reported_by_commit=reported)
     except DriftCheckError as error:
         report = (

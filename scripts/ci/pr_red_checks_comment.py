@@ -51,6 +51,7 @@ repository's GITHUB_TOKEN REST budget (1,000/h, shared by every workflow) is kep
 Env: GITHUB_TOKEN, GITHUB_REPOSITORY, PR_NUMBER, HEAD_SHA, GITHUB_API_URL (default api.github.com),
 BASE_SHA, OWN_CHECKS_GREEN, PR_HEAD_REMOTE (the git remote the head is read from; default origin).
 """
+import concurrent.futures
 import json
 import os
 import re
@@ -197,9 +198,31 @@ class GitHub:
         return json.loads(body or b"null")
 
     def pages(self, path, key=None):
-        out, page = [], 1
+        sep = "&" if "?" in path else "?"
+        first = self.call("GET", f"{path}{sep}per_page=100&page=1")
+        items = first[key] if key else first
+        out = list(items)
+        if len(items) < 100:
+            return out
+        total = first.get("total_count") if isinstance(first, dict) else None
+        if isinstance(total, int) and total > len(out):
+            pages_needed = min(10, (total + 99) // 100)
+            remaining = list(range(2, pages_needed + 1))
+            if len(remaining) == 1:
+                batches = [self.call("GET", f"{path}{sep}per_page=100&page={remaining[0]}")]
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(remaining))) as executor:
+                    batches = list(executor.map(
+                        lambda p: self.call("GET", f"{path}{sep}per_page=100&page={p}"), remaining
+                    ))
+            for data in batches:
+                batch = data[key] if key else data
+                out += batch
+                if len(batch) < 100:
+                    break
+            return out
+        page = 2
         while page <= 10:
-            sep = "&" if "?" in path else "?"
             data = self.call("GET", f"{path}{sep}per_page=100&page={page}")
             items = data[key] if key else data
             out += items
@@ -218,8 +241,12 @@ def annotations(gh, run):
 def run_signature(gh, run):
     if run.get("id") in gh.details:
         return signature(*gh.details[run["id"]])
-    steps = gh.call("GET", f"/repos/{gh.repo}/actions/jobs/{run['id']}").get("steps") or []
-    return signature(steps, annotations(gh, run))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        job_fut = executor.submit(gh.call, "GET", f"/repos/{gh.repo}/actions/jobs/{run['id']}")
+        notes_fut = executor.submit(annotations, gh, run)
+        steps = (job_fut.result() or {}).get("steps") or []
+        notes = notes_fut.result()
+    return signature(steps, notes)
 
 
 # Reads over GraphQL (its own hourly pool), so a red call spends no REST: before, it read the head's and the base's
@@ -367,20 +394,37 @@ def base_lines(gh, runs, base_sha, prefetched=None):
                  and is_red(base.get(name))]
     prefetch_details(gh, compared)
     lines = {}
-    for name in red:
-        if name in AGGREGATES:
-            continue
+    targets = [name for name in red if name not in AGGREGATES]
+
+    def resolve_line(name):
         try:
             if BASE_CHECK.match(name):
-                lines[name] = base_check_line(name, new_tests(annotations(gh, mine[name])))
-                continue
+                return name, base_check_line(name, new_tests(annotations(gh, mine[name])))
             base_run = base.get(name)
-            pr_sig = run_signature(gh, mine[name])
-            base_sig = run_signature(gh, base_run) if is_red(base_run) else []
+            if is_red(base_run) and (mine[name].get("id") not in gh.details or base_run.get("id") not in gh.details):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pair_exec:
+                    pr_fut = pair_exec.submit(run_signature, gh, mine[name])
+                    base_fut = pair_exec.submit(run_signature, gh, base_run)
+                    pr_sig = pr_fut.result()
+                    base_sig = base_fut.result()
+            else:
+                pr_sig = run_signature(gh, mine[name])
+                base_sig = run_signature(gh, base_run) if is_red(base_run) else []
+            return name, compare(name, pr_sig, base_run, base_sig, base_sha)
         except (urllib.error.URLError, TimeoutError) as err:
             print(f"pr-red-checks: {name}: no signature ({err}); it blocks", file=sys.stderr)
-            continue
-        lines[name] = compare(name, pr_sig, base_run, base_sig, base_sha)
+            return name, None
+
+    if len(targets) == 1:
+        resolved = [resolve_line(targets[0])]
+    elif targets:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(targets))) as executor:
+            resolved = list(executor.map(resolve_line, targets))
+    else:
+        resolved = []
+    for name, line in resolved:
+        if line is not None:
+            lines[name] = line
     for name, gathers in AGGREGATES.items():
         if name not in red:
             continue

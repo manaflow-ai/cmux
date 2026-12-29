@@ -378,5 +378,108 @@ class PerBranch(unittest.TestCase):
                 checks.checkout_branch(marked, {})
 
 
+class RequiredChecksAndRedCommentConcurrency(unittest.TestCase):
+    def test_reported_on_fetches_check_runs_and_statuses_concurrently(self) -> None:
+        import threading
+        client = checks.GitHub("example/repo", None)
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_get(route: str):
+            barrier.wait()
+            if "/check-runs?" in route:
+                return check_runs("c1")
+            if "/status?" in route:
+                return statuses("s1")
+            raise AssertionError(route)
+
+        with mock.patch.object(client, "get", side_effect=fake_get):
+            got = client.reported_on("abc")
+        self.assertEqual(got, frozenset({"c1", "s1"}))
+
+    def test_main_runs_rules_heads_and_sampled_commits_concurrently(self) -> None:
+        import io
+        import threading
+        from contextlib import redirect_stdout
+        init_barrier = threading.Barrier(2, timeout=5.0)
+        head_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_rules(self_gh, branch: str):
+            init_barrier.wait()
+            return rules(*checks.REQUIRED_CHECKS)
+
+        def fake_heads(self_gh, branch: str, limit: int):
+            init_barrier.wait()
+            return ["sha1", "sha2"]
+
+        def fake_reported(self_gh, sha: str):
+            head_barrier.wait()
+            return frozenset(checks.REQUIRED_CHECKS)
+
+        buf = io.StringIO()
+        with mock.patch.dict(checks.os.environ, {"GH_REPO": "example/repo", "GITHUB_STEP_SUMMARY": ""}, clear=False), \
+                mock.patch.object(checks.GitHub, "branch_rules", fake_rules), \
+                mock.patch.object(checks.GitHub, "merged_heads", fake_heads), \
+                mock.patch.object(checks.GitHub, "reported_on", fake_reported), \
+                redirect_stdout(buf):
+            rc = checks.main()
+        self.assertEqual(rc, 0, buf.getvalue())
+
+    def test_pr_red_checks_comment_parallel_pages_and_rest_signatures(self) -> None:
+        import threading
+        import urllib.parse
+        import pr_red_checks_comment as prrc
+
+        gh = prrc.GitHub("https://api.github.com", "o/r", "tok")
+        page_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_page_call(method, path, payload=None):
+            page = int(urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)["page"][0])
+            if page == 1:
+                return {"total_count": 250, "check_runs": [{"id": i} for i in range(100)]}
+            page_barrier.wait()
+            n = 100 if page == 2 else 50
+            return {"total_count": 250, "check_runs": [{"id": page * 100 + i} for i in range(n)]}
+
+        with mock.patch.object(gh, "call", side_effect=fake_page_call):
+            items = gh.pages("/repos/o/r/commits/abc/check-runs?filter=latest", key="check_runs")
+        self.assertEqual(len(items), 250)
+
+        # run_signature() fetches job steps and annotations concurrently on REST fallback.
+        sig_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_sig_call(method, path, payload=None):
+            sig_barrier.wait()
+            if "/actions/jobs/" in path:
+                return {"steps": [{"name": "lint", "conclusion": "failure"}]}
+            if "/annotations?" in path:
+                return [{"annotation_level": "failure", "message": "err1"}]
+            raise AssertionError(path)
+
+        with mock.patch.object(gh, "call", side_effect=fake_sig_call):
+            sig = prrc.run_signature(gh, {"id": 42})
+        self.assertEqual(sig, ["step `lint`", "`err1`"])
+
+        # base_lines() resolves multiple red checks concurrently when not in gh.details.
+        lines_barrier = threading.Barrier(2, timeout=5.0)
+        pr_runs = [
+            {"id": 1, "name": "web / lint", "status": "completed", "conclusion": "failure", "started_at": "2026-01-01T00:00:00Z"},
+            {"id": 2, "name": "web / test", "status": "completed", "conclusion": "failure", "started_at": "2026-01-01T00:00:00Z"},
+        ]
+        base_runs = [
+            {"id": 11, "name": "web / lint", "status": "completed", "conclusion": "success", "started_at": "2026-01-01T00:00:00Z"},
+            {"id": 12, "name": "web / test", "status": "completed", "conclusion": "success", "started_at": "2026-01-01T00:00:00Z"},
+        ]
+
+        def fake_run_sig(_gh, run):
+            lines_barrier.wait()
+            return [f"step `s-{run['id']}`"]
+
+        with mock.patch.object(prrc, "prefetch_details"), \
+                mock.patch.object(prrc, "run_signature", side_effect=fake_run_sig):
+            got = prrc.base_lines(gh, pr_runs, "b" * 40, prefetched={"b" * 40: base_runs})
+        self.assertEqual(sorted(got.keys()), ["web / lint", "web / test"])
+        self.assertIn("NEW: green on the base", got["web / lint"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
