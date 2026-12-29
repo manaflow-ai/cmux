@@ -56,6 +56,12 @@ class NeedsFullTree(Unreadable):
     """The tree has PATH but this clone does not hold its blob (a partial clone): the answer needs a full tree."""
 
 
+# Process-wide cache of git blob OIDs already verified present in a given git common-dir object store.
+# Git blob OIDs are content-addressed and immutable, so an OID proven present in head_tree is also
+# present in base_tree (same common-dir), avoiding a second rev-list over ~17k+ blobs.
+_PRESENT_OIDS: dict[str, set[str]] = {}
+
+
 def _env() -> dict[str, str]:
     return {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "",
             "SSH_ASKPASS": "", "LC_ALL": "C"}
@@ -76,6 +82,9 @@ class GitTree:
         self._from_git = False
         self._read_blob = read_blob
         self._missing: set[str] | None = None
+        self._promisor: bool | None = None
+        self._common_dir_resolved: bool = False
+        self._common_dir: str | None = None
         self._batch: subprocess.Popen | None = None
         self._symlink_roots: frozenset[str] | None = None
         self._by_top: dict[str, list[tuple[str, str]]] | None = None
@@ -141,10 +150,40 @@ class GitTree:
             )
         return entries, self._symlink_roots
 
+    def _repo_common_dir(self) -> str | None:
+        """Resolved git common-dir path for process-wide present-OID caching, or None when unsafe."""
+        if self._common_dir_resolved:
+            return self._common_dir
+        self._common_dir_resolved = True
+        if os.environ.get("GIT_OBJECT_DIRECTORY") or os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+            return None
+        try:
+            gd = run_bounded(
+                ["git", "-C", str(self.root), "rev-parse", "--git-common-dir"],
+                capture_output=True, env=_env(), stdin=subprocess.DEVNULL, timeout=GIT_SECONDS,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if gd.returncode != 0:
+            return None
+        raw_common = gd.stdout.decode("utf-8", "surrogateescape").strip()
+        if not raw_common:
+            return None
+        common_dir = Path(raw_common)
+        if not common_dir.is_absolute():
+            common_dir = (self.root / common_dir).resolve()
+        else:
+            common_dir = common_dir.resolve()
+        self._common_dir = str(common_dir)
+        return self._common_dir
+
     def _has_promisor(self) -> bool:
         """True if this clone (or any alternate object store) may be a partial/promisor clone.
         Fails closed (returns True) on any error or unrecognized state."""
+        if self._promisor is not None:
+            return self._promisor
         if os.environ.get("GIT_OBJECT_DIRECTORY") or os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+            self._promisor = True
             return True
         try:
             cfg = run_bounded(
@@ -153,25 +192,17 @@ class GitTree:
                 capture_output=True, env=_env(), stdin=subprocess.DEVNULL, timeout=GIT_SECONDS,
             )
         except (OSError, subprocess.SubprocessError):
+            self._promisor = True
             return True
         # exit 0 = matching config found; exit 1 = no match; anything else = error -> fail closed.
         if cfg.returncode != 1:
+            self._promisor = True
             return True
-        try:
-            gd = run_bounded(
-                ["git", "-C", str(self.root), "rev-parse", "--git-common-dir"],
-                capture_output=True, env=_env(), stdin=subprocess.DEVNULL, timeout=GIT_SECONDS,
-            )
-        except (OSError, subprocess.SubprocessError):
+        raw_common_dir = self._repo_common_dir()
+        if raw_common_dir is None:
+            self._promisor = True
             return True
-        if gd.returncode != 0:
-            return True
-        raw_common = gd.stdout.decode("utf-8", "surrogateescape").strip()
-        if not raw_common:
-            return True
-        common_dir = Path(raw_common)
-        if not common_dir.is_absolute():
-            common_dir = (self.root / common_dir).resolve()
+        common_dir = Path(raw_common_dir)
         obj_dirs = [common_dir / "objects"]
         alt_file = common_dir / "objects" / "info" / "alternates"
         if alt_file.is_file():
@@ -185,6 +216,7 @@ class GitTree:
                         alt = (common_dir / "objects" / alt).resolve()
                     obj_dirs.append(alt)
             except OSError:
+                self._promisor = True
                 return True
         for obj_dir in obj_dirs:
             pack_dir = obj_dir / "pack"
@@ -194,10 +226,59 @@ class GitTree:
                 with os.scandir(pack_dir) as it:
                     for entry in it:
                         if entry.name.endswith(".promisor"):
+                            self._promisor = True
                             return True
             except OSError:
+                self._promisor = True
                 return True
+        self._promisor = False
         return False
+
+    def check_missing_oids(self, oids) -> set[str]:
+        """Return the subset of `oids` not present in this clone's object store, never fetching.
+        Reuses `self._missing` when already computed, skips rev-list on non-promisor clones, and
+        memoizes proven-present OIDs per git common-dir across GitTrees in the same process."""
+        if self._missing is not None:
+            return {oid for oid in oids if oid in self._missing}
+        if not self._has_promisor():
+            return set()
+        common_dir = self._repo_common_dir()
+        known_present = _PRESENT_OIDS.get(common_dir) if common_dir is not None else None
+        if known_present is not None:
+            unchecked = sorted({oid for oid in oids if oid not in known_present})
+        else:
+            unchecked = sorted(set(oids))
+        if not unchecked:
+            return set()
+        try:
+            proc = subprocess.Popen(
+                ["git", "-C", str(self.root), *MISSING_ARGS],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env=_env(), start_new_session=True,
+            )
+        except OSError as why:
+            raise Unreadable(f"git rev-list failed in {self.root}: {why}") from None
+        try:
+            out, err = proc.communicate("".join(f"{oid}\n" for oid in unchecked).encode(), timeout=GIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            proc.communicate()
+            raise Unreadable(
+                f"git rev-list in {self.root} could not say within {GIT_SECONDS} s which of "
+                f"{len(unchecked)} blobs this clone holds"
+            ) from None
+        if proc.returncode:
+            raise Unreadable(
+                f"git rev-list failed in {self.root}: " + err.decode(errors="replace").strip()[:500]
+            )
+        present = {line.split()[0] for line in out.decode(errors="replace").splitlines()
+                   if line and not line.startswith("?")}
+        if common_dir is not None and present:
+            _PRESENT_OIDS.setdefault(common_dir, set()).update(present)
+        return {oid for oid in unchecked if oid not in present}
 
     def missing(self) -> set[str]:
         """The object ids of the tree's blobs (files and symlinks) this clone does not hold, asked of rev-list once
@@ -232,6 +313,9 @@ class GitTree:
                                  + err.decode(errors="replace").strip()[:500])
             present = {line.split()[0] for line in out.decode(errors="replace").splitlines()
                        if line and not line.startswith("?")}
+            common_dir = self._repo_common_dir()
+            if common_dir is not None and present:
+                _PRESENT_OIDS.setdefault(common_dir, set()).update(present)
             self._missing = {oid for oid in oids if oid not in present}
         return self._missing
 
@@ -412,3 +496,103 @@ class GitTree:
             return data.decode("utf-8", errors)
         except UnicodeDecodeError as why:
             raise Unreadable(f"{self.ref}: {path} is not UTF-8 text ({why})") from None
+
+    def _blobs_many(self, items: list[tuple[str, str]]) -> dict[str, bytes]:
+        """Read multiple (path, oid) blobs through cat-file --batch in pipelined chunks, checking only
+        those OIDs against the clone's object store instead of probing every blob in the repository."""
+        if not items:
+            return {}
+        unique: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for path, oid in items:
+            if oid not in seen:
+                seen.add(oid)
+                unique.append((path, oid))
+        if self._read_blob is not None:
+            return {oid: self._read_blob(path, oid) for path, oid in unique}
+        missing = self.check_missing_oids(oid for _, oid in unique)
+        for path, oid in unique:
+            if oid in missing:
+                raise self._needs_full_tree(path, oid)
+        if self._batch is None:
+            try:
+                self._batch = subprocess.Popen(
+                    ["git", "-C", str(self.root), "cat-file", "--batch"],
+                    env=_env(),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            except OSError as why:
+                raise Unreadable(f"git cat-file failed in {self.root}: {why}") from None
+        batch = self._batch
+        result: dict[str, bytes] = {}
+        chunk_size = 64
+        for start in range(0, len(unique), chunk_size):
+            chunk = unique[start : start + chunk_size]
+            payload = "".join(f"{oid}\n" for _, oid in chunk).encode()
+            try:
+                batch.stdin.write(payload)
+                batch.stdin.flush()
+            except OSError as why:
+                self._batch = None
+                batch.kill()
+                batch.wait()
+                batch.stdout.close()
+                raise Unreadable(f"git cat-file in {self.root} ended reading {chunk[0][0]}: {why}") from None
+            for path, oid in chunk:
+                try:
+                    header = batch.stdout.readline().decode(errors="replace").split()
+                except OSError as why:
+                    self._batch = None
+                    batch.kill()
+                    batch.wait()
+                    batch.stdout.close()
+                    raise Unreadable(f"git cat-file in {self.root} ended reading {path}: {why}") from None
+                if not header:
+                    self._batch = None
+                    batch.kill()
+                    code = batch.wait()
+                    batch.stdout.close()
+                    raise Unreadable(f"git cat-file in {self.root} ended reading {path} (exit {code})")
+                if len(header) == 2 and header[1] == "missing":
+                    raise self._needs_full_tree(path, oid)
+                if len(header) != 3:
+                    raise Unreadable(f"git cat-file answered {' '.join(header)!r} for {path}")
+                size = int(header[2])
+                data = batch.stdout.read(size)
+                batch.stdout.read(1)
+                result[oid] = data
+        return result
+
+    def texts_many(self, paths, errors: str = "strict") -> dict[str, str]:
+        """Read multiple paths as UTF-8 text in pipelined batches, with the same errors as text()."""
+        path_list = list(paths)
+        if not path_list:
+            return {}
+        if self._read_blob is not None:
+            return {path: self.text(path, errors=errors) for path in path_list}
+        resolved: list[tuple[str, str, str]] = []
+        for path in path_list:
+            found = self.resolve(path)
+            if found is None:
+                raise Unreadable(f"{self.ref}: {path} is not in the tree")
+            where, mode, oid = found
+            named = path if where == path else f"{path} (-> {where})"
+            if mode == DIRECTORY:
+                raise Unreadable(f"{self.ref}: {named} is a directory, not a file")
+            if mode == SUBMODULE:
+                raise Unreadable(f"{self.ref}: {named} is a submodule, not a file")
+            resolved.append((path, where, oid))
+        blobs = self._blobs_many([(where, oid) for _, where, oid in resolved])
+        out: dict[str, str] = {}
+        for path, _, oid in resolved:
+            data = blobs[oid]
+            if b"\0" in data[:BINARY_PROBE]:
+                raise Unreadable(f"{self.ref}: {path} is binary, not text")
+            try:
+                out[path] = data.decode("utf-8", errors)
+            except UnicodeDecodeError as why:
+                raise Unreadable(f"{self.ref}: {path} is not UTF-8 text ({why})") from None
+        return out
