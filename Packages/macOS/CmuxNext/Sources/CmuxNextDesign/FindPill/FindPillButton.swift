@@ -9,6 +9,7 @@ final class FindPillButton: ClickableButton {
         didSet { if hovering != oldValue { applyColors() } }
     }
     private var tracking: NSTrackingArea?
+    private(set) var cachedAttributedTitle: (title: String, font: NSFont, ink: NSColor, attributed: NSAttributedString)?
 
     init(image: NSImage?, title: String = "", toggle: Bool = false, target: AnyObject?, action: Selector) {
         super.init(frame: .zero)
@@ -67,10 +68,14 @@ final class FindPillButton: ClickableButton {
             let ink = on ? Palette.litGlyph : (hovering && isEnabled ? Palette.textPrimary : Palette.textSecondary)
             contentTintColor = ink
             if !title.isEmpty {
-                attributedTitle = NSAttributedString(string: title, attributes: [
-                    .font: Typography.system(.default, size: TypeScale.caption, weight: .semibold),
-                    .foregroundColor: ink,
-                ])
+                let font = Typography.system(.default, size: TypeScale.caption, weight: .semibold)
+                if let cached = cachedAttributedTitle, cached.title == title, cached.font == font, cached.ink == ink {
+                    attributedTitle = cached.attributed
+                } else {
+                    let built = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ink])
+                    cachedAttributedTitle = (title, font, ink, built)
+                    attributedTitle = built
+                }
             }
             let fill: NSColor = on ? Palette.accent.withAlphaComponent(0.2) : (hovering && isEnabled && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : .clear)
             layer?.backgroundColor = fill.cgColor

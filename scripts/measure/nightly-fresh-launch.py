@@ -149,7 +149,17 @@ SAMPLE_AT, SAMPLE_SECONDS = 2.2, 2
 # the page: with --seconds 0 (the nightly dogfood's update arm) the app was stopped about 1 s in, before any page
 # mark, and every update reading was unmeasured ("did not render Home with app marks"). A launch waits on to one of
 # these, at most PAGE_WAIT_S after the watch ends.
-PAGE_MARKS = ("home.saved_page_shown", "home.first_page", "reveal.home.by_deadline")
+# Include agent_pane.painted / agent_pane.newtab_painted (matching LaunchTimesFile.swift first_chat_paint
+# and scripts/ci/launch_stages.py): launches that open on the agent new-tab/chat surface emit those marks
+# instead of classic Home's home.first_page, so waiting for home.first_page alone burned the full 30 s
+# PAGE_WAIT_S timeout on 13-14 of 15 base launches (~400 s/run) and 5 of 5 update launches (150 s/run).
+PAGE_MARKS = (
+    "home.saved_page_shown",
+    "home.first_page",
+    "agent_pane.painted",
+    "agent_pane.newtab_painted",
+    "reveal.home.by_deadline",
+)
 PAGE_WAIT_S = 30.0
 
 

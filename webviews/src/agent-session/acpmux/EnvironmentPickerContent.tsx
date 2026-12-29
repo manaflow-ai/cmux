@@ -589,7 +589,7 @@ function EnvironmentPickerRows({
     ? targets.map((target) => ({
         value: MOVE_TO + target.id,
         text: target.kind === "local" ? t("composer.thisMac") : target.label,
-        kind: target.kind,
+        kind: target.kind === "local" ? "local" : "cloud",
         run: () => onMoveTo?.(target.id),
         ...(target.reason ? { reason: target.reason } : {}),
       }))
