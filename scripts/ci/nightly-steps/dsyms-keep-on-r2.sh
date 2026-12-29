@@ -4,7 +4,11 @@
 set -euo pipefail
 [[ "$BUILD" =~ ^[0-9]+$ && "$BUILD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid build $BUILD at $BUILD_SHA" >&2; exit 1; }
 archive="$RUNNER_TEMP/published-dsyms.tar.gz"
-tar -C "$RUNNER_TEMP/published-dsyms" -czf "$archive" dSYMs
+if command -v pigz >/dev/null 2>&1; then
+  tar -C "$RUNNER_TEMP/published-dsyms" -cf - dSYMs | pigz -1 > "$archive"
+else
+  GZIP=-1 tar -C "$RUNNER_TEMP/published-dsyms" -czf "$archive" dSYMs
+fi
 key="${NIGHTLY_NEXT_R2_PREFIX}dsyms/${BUILD_SHA}/${BUILD}/dSYMs.tar.gz"
 python3 .publish-tooling/scripts/ci/nightly-next-guard.py r2-key "$NIGHTLY_NEXT_R2_BUCKET" "$key"
 status=0

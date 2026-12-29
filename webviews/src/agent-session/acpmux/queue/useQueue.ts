@@ -9,6 +9,7 @@
 // B, which the snapshot keys alike) still reads on the return. A read that answers after a newer one started, or after the
 // page unmounted, is dropped.
 import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { isOlderDaemon, keptItems, readQueue, type QueueReply } from "./queueModel";
 
 export type QueueState =
@@ -140,8 +141,48 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
       if (cache?.state()?.phase !== "ready" || cache.key() !== refreshKey) read();
       return;
     }
-    const timer = setTimeout(read, SETTLE_MS);
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + SETTLE_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const trigger = () => {
+      timer = undefined;
+      if (!active) return;
+      stop();
+      read();
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        trigger();
+        return;
+      }
+      // timeout: review-queue refresh burst settle timer; hibernates while hidden.
+      timer = setTimeout(trigger, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [refreshKey, read, cache]);
 
   return { state, refresh: read };
