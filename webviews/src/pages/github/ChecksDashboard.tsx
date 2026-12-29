@@ -11,7 +11,7 @@
 // clock's tick redraws only the rows with a running job.
 import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
-import { startVisibleInterval } from "../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange, startVisibleInterval } from "../../ui/visibleInterval";
 import {
   defaultRangeExtractor,
   measureElement,
@@ -363,19 +363,45 @@ function useColumns(list: RefObject<HTMLElement | null>, drawn: boolean): number
     const element = list.current;
     const probe = element?.querySelector<HTMLElement>(".gh-ci-probe");
     if (!element || !probe) return undefined;
+    const doc = element.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
     const countTracks = () =>
       Math.max(1, getComputedStyle(probe).gridTemplateColumns.split(" ").filter(Boolean).length);
-    let lastColumns = countTracks();
-    setColumns(lastColumns);
-    return observeElementResize(element, (entry) => {
+    let lastColumns = pending ? 0 : countTracks();
+    if (lastColumns > 0) setColumns(lastColumns);
+    let observing = false;
+    const stopResize = observeElementResize(element, (entry) => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (entry?.contentRect && entry.contentRect.width <= 0 && element.clientWidth <= 0) return;
       const next = countTracks();
       if (next === lastColumns) return;
       lastColumns = next;
-      return () => {
-        flushSync(() => setColumns(next));
+      const apply = () => {
+        if (active) setColumns(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      if (element.clientWidth <= 0) return;
+      const next = countTracks();
+      if (next !== lastColumns) {
+        lastColumns = next;
+        setColumns(next);
+      }
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [list, drawn]);
   return columns;
 }
@@ -402,11 +428,19 @@ function useDashboardWindow(list: RefObject<HTMLElement | null>, items: readonly
   useLayoutEffect(() => {
     const element = list.current;
     if (!windowed || !element) return undefined;
-    const readTop = () =>
-      Math.round(element.getBoundingClientRect().top + (element.ownerDocument.defaultView?.scrollY ?? 0));
-    let lastTop = readTop();
-    setTop(lastTop);
-    return observeElementResize(element.closest("main") ?? element, (entry) => {
+    const doc = element.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    const readTop = () => Math.round(element.getBoundingClientRect().top + (doc.defaultView?.scrollY ?? 0));
+    let lastTop = pending ? Number.NaN : readTop();
+    if (!Number.isNaN(lastTop)) setTop(lastTop);
+    let observing = false;
+    const stopResize = observeElementResize(element.closest("main") ?? element, (entry) => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (
         entry?.contentRect &&
         entry.contentRect.width <= 0 &&
@@ -418,10 +452,27 @@ function useDashboardWindow(list: RefObject<HTMLElement | null>, items: readonly
       const next = readTop();
       if (next === lastTop) return;
       lastTop = next;
-      return () => {
-        flushSync(() => setTop(next));
+      const apply = () => {
+        if (active) setTop(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      if (element.clientWidth <= 0 && element.clientHeight <= 0) return;
+      const next = readTop();
+      if (next !== lastTop) {
+        lastTop = next;
+        setTop(next);
+      }
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [list, windowed]);
   // A row's parent line can change across a refresh or a column resize. Pin its current line by
   // row identity, so focus can follow the same control even when it is well outside the viewport.
