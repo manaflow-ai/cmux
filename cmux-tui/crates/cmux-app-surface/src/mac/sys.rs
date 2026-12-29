@@ -168,5 +168,12 @@ pub fn now_ns() -> u64 {
     });
     // SAFETY: no arguments, no state.
     let ticks = unsafe { mach_absolute_time() };
-    ((u128::from(ticks) * u128::from(numer)) / u128::from(denom)) as u64
+    if numer == denom {
+        return ticks;
+    }
+    let scaled = u128::from(ticks)
+        .saturating_mul(u128::from(numer))
+        .checked_div(u128::from(denom))
+        .unwrap_or(0);
+    u64::try_from(scaled).unwrap_or(u64::MAX)
 }

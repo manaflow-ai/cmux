@@ -479,3 +479,46 @@ fn keepalive_traffic_never_holds_a_machine_awake() {
         "a container's download"
     );
 }
+
+#[test]
+fn streaming_parsers_reject_truncated_rows_and_tracker_reuses_ticks_across_probes() {
+    // comm with embedded spaces and parentheses parses all fields accurately.
+    let line = "77 (worker (v1) pool) S 12 77 12 0 -1 4194304 0 0 0 0 10 20 30 40 0 0 1 0 5555 0 0";
+    let st = parse_stat(77, line).expect("valid stat");
+    assert_eq!(st.ppid, 12);
+    assert_eq!(st.comm, "worker (v1) pool");
+    assert_eq!(st.ticks, 100);
+    assert_eq!(st.start, 5555);
+    assert!(!st.kthread);
+    // Truncated stat missing field 22 returns None.
+    assert!(parse_stat(77, "77 (x) S 1 2 3 4 5 0 0 0 0 0 1 2 3 4 0 0 1 0").is_none());
+
+    // Malformed row in tcp table returns None for both parse_listeners and parse_connected.
+    let bad_tcp = "  sl local rem st\n  0: 0100007F:0BB8 00000000:0000 0A 0 0 0 0 0\n";
+    assert!(parse_listeners(bad_tcp).is_none());
+    assert!(parse_connected(bad_tcp).is_none());
+
+    // Tracker::observe preserves previous ticks when mono_ms does not advance and detects busy CPU on next advance.
+    let mut tracker = Tracker::default();
+    let p1 =
+        ProcStat { pid: 100, ppid: 1, comm: "cargo".into(), start: 10, ticks: 100, kthread: false };
+    let mut snap = Snapshot {
+        mono_ms: 1_000,
+        clk_tck: 100,
+        procs: vec![p1.clone()],
+        listeners: vec![
+            (8080, Some("cargo".into())),
+            (8080, Some("cargo".into())),
+            (22, Some("sshd".into())),
+        ],
+        ..Default::default()
+    };
+    assert!(tracker.observe(&snap, 1_000).is_none());
+    // Same mono_ms returns None without corrupting scratch buffer.
+    assert!(tracker.observe(&snap, 1_000).is_none());
+    snap.mono_ms = 11_000;
+    snap.procs[0].ticks = 600; // 500 ticks over 10s = 50% CPU
+    let w = tracker.observe(&snap, 11_000).expect("second probe");
+    assert_eq!(w.busy_processes, vec!["cargo"]);
+    assert_eq!(w.listening_ports, vec![8080]);
+}
