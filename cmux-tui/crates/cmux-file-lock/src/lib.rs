@@ -41,10 +41,23 @@ pub enum LockError {
     Io(io::Error),
 }
 
+const BUSY_MESSAGE: &str = "the file is locked by another holder";
+
+#[derive(Debug)]
+struct BusyError;
+
+impl std::fmt::Display for BusyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(BUSY_MESSAGE)
+    }
+}
+
+impl std::error::Error for BusyError {}
+
 impl std::fmt::Display for LockError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Busy(_) => f.write_str("the file is locked by another holder"),
+            Self::Busy(_) => f.write_str(BUSY_MESSAGE),
             Self::Io(error) => write!(f, "file lock: {error}"),
         }
     }
@@ -61,9 +74,10 @@ impl std::error::Error for LockError {
 
 impl From<LockError> for io::Error {
     /// [`LockError::Busy`] is [`io::ErrorKind::WouldBlock`].
+    #[inline]
     fn from(error: LockError) -> Self {
         match error {
-            LockError::Busy(_) => io::Error::new(io::ErrorKind::WouldBlock, error.to_string()),
+            LockError::Busy(_) => io::Error::new(io::ErrorKind::WouldBlock, BusyError),
             LockError::Io(error) => error,
         }
     }
@@ -71,6 +85,7 @@ impl From<LockError> for io::Error {
 
 impl FileLock {
     /// Take `kind` on `file`, waiting as long as another holder keeps it.
+    #[inline]
     pub fn take(file: File, kind: Kind) -> io::Result<Self> {
         match kind {
             Kind::Shared => file.lock_shared()?,
@@ -80,6 +95,7 @@ impl FileLock {
     }
 
     /// Take `kind` on `file` now, or [`LockError::Busy`] when another holder keeps it.
+    #[inline]
     pub fn try_take(file: File, kind: Kind) -> Result<Self, LockError> {
         let tried = match kind {
             Kind::Shared => file.try_lock_shared(),
@@ -102,16 +118,32 @@ impl FileLock {
         budget: Duration,
         step: Duration,
     ) -> Result<Self, LockError> {
-        let deadline = Instant::now() + budget;
-        let step = step.max(MIN_STEP);
-        let mut file = file;
-        loop {
-            match Self::try_take(file, kind) {
-                Err(LockError::Busy(back)) if Instant::now() < deadline => {
-                    file = back;
-                    // A bounded wait for another holder to let go: nothing signals that.
-                    std::thread::sleep(step);
+        let mut file = match Self::try_take(file, kind) {
+            Err(LockError::Busy(back)) => {
+                if budget.is_zero() {
+                    return Err(LockError::Busy(back));
                 }
+                back
+            }
+            taken => return taken,
+        };
+        let deadline = Instant::now().checked_add(budget);
+        let step = step.max(MIN_STEP);
+        loop {
+            let sleep_for = match deadline {
+                Some(end) => {
+                    let remaining = end.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(LockError::Busy(file));
+                    }
+                    step.min(remaining)
+                }
+                None => step,
+            };
+            // A bounded wait for another holder to let go: nothing signals that.
+            std::thread::sleep(sleep_for);
+            match Self::try_take(file, kind) {
+                Err(LockError::Busy(back)) => file = back,
                 taken => return taken,
             }
         }
@@ -137,10 +169,12 @@ impl FileLock {
     }
 
     /// The locked file, to read or write it under the lock.
+    #[inline]
     pub fn file(&self) -> &File {
         &self.file
     }
 
+    #[inline]
     pub fn file_mut(&mut self) -> &mut File {
         &mut self.file
     }
@@ -311,6 +345,25 @@ mod tests {
             )
         });
         assert!(taken.is_ok(), "the lock came free within the budget");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn take_within_handles_zero_and_max_budget_and_busy_io_error() {
+        let path = scratch("budgets");
+        // Uncontended with Duration::MAX must not overflow Instant + Duration.
+        let held = FileLock::take_within(open(&path), Kind::Exclusive, Duration::MAX, MIN_STEP)
+            .expect("uncontended lock with max budget");
+
+        // Contended with Duration::ZERO fails immediately without sleeping.
+        let err = FileLock::take_within(open(&path), Kind::Exclusive, Duration::ZERO, MIN_STEP)
+            .expect_err("contended lock with zero budget");
+        assert!(matches!(err, LockError::Busy(_)));
+        let io_err: io::Error = err.into();
+        assert_eq!(io_err.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(io_err.to_string(), "the file is locked by another holder");
+
+        drop(held);
         let _ = std::fs::remove_file(&path);
     }
 }
