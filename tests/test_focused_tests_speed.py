@@ -16,6 +16,11 @@ import focused_tests  # noqa: E402
 
 
 class FocusedTestsSpeedAndParityTest(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def test_tracked_folder_counts_fast_and_special_paths_match_pathlib(self) -> None:
         cases = [
             set(),
@@ -154,8 +159,8 @@ class FocusedTestsSpeedAndParityTest(unittest.TestCase):
                 "    assert helper_mod.load_spec\n",
                 encoding="utf-8",
             )
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=repo, check=True)
 
             with mock.patch.object(focused_tests, "RAW_READS_CACHE", cache_file), mock.patch.dict(
                 os.environ, {"CMUX_FOCUSED_TESTS_CACHE": "1"}, clear=False
@@ -193,8 +198,8 @@ class FocusedTestsSpeedAndParityTest(unittest.TestCase):
                 "    return (root / 'docs/spec.md').read_text(), tool.VALUE\n",
                 encoding="utf-8",
             )
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=repo, check=True)
 
             # Mimic cmux/tests/test_invalidation_cases.py: 3-arg monkeypatch without kwargs.
             orig = focused_tests.test_reads
@@ -245,8 +250,8 @@ class FocusedTestsSpeedAndParityTest(unittest.TestCase):
                 "    return (root / 'docs/spec.md').read_text(), tool.VALUE\n",
                 encoding="utf-8",
             )
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=repo, check=True)
 
             # 1) Unpatched fast path (test_reads is _DEFAULT_TEST_READS): tracked_inventory runs once
             #    and python_imports is not re-run inside test_reads for already-parsed corpus texts.

@@ -230,20 +230,21 @@ class AppFfiPinWave8Tests(unittest.TestCase):
 
 class CrateResultsWave8Tests(unittest.TestCase):
     def test_packages_args_batched_cat_file_and_reader(self):
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
-            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "config", "user.name", "Test"], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "config", "user.email", "t@example.com"], cwd=repo, env=git_env, check=True)
             c1 = repo / "cmux-tui/crates/alpha"
             (c1 / "src").mkdir(parents=True)
             (c1 / "tests").mkdir(parents=True)
             (c1 / "Cargo.toml").write_text('[package]\nname = "alpha-crate"\n')
             (c1 / "src/lib.rs").write_text("pub fn cmux_next_ok() {}\n")
             (c1 / "tests/smoke.rs").write_text("fn cmux_next_t() {}\n")
-            subprocess.run(["git", "add", "."], cwd=repo, check=True)
-            subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, check=True)
-            rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "init"], cwd=repo, env=git_env, check=True)
+            rev = subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", "rev-parse", "HEAD"], cwd=repo, env=git_env, text=True).strip()
 
             self.assertEqual(cr.packages_args(repo, rev), ["-p", "alpha-crate", "--bins", "--lib", "--test", "smoke"])
             gt = cr.GitTree(repo)

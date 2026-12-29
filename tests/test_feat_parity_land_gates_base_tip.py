@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "feat-parity-check.sh"
@@ -30,8 +31,9 @@ if __name__ == "__main__":
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                          check=True, capture_output=True, text=True).stdout.strip()
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(["git", "-C", str(cwd), "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True, env=env).stdout.strip()
 
 
 _TEMPLATE_DIR: Path | None = None
@@ -74,6 +76,9 @@ def tearDownModule():
 
 class LandGatesReadAtTheTip(unittest.TestCase):
     def setUp(self):
+        env_p = unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
         tpl, recorded = _ensure_template()
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
@@ -261,7 +266,7 @@ class LandGatesReadAtTheTip(unittest.TestCase):
             + _fi_blob("a.yml\n")
         )
         subprocess.run(
-            ["git", "-C", str(self.origin), "fast-import", "--quiet", f"--export-marks={marks_file}"],
+            ["git", "-c", "core.hooksPath=/dev/null", "-C", str(self.origin), "fast-import", "--quiet", f"--export-marks={marks_file}"],
             input=b"".join(stream),
             check=True,
             capture_output=True,
@@ -345,7 +350,7 @@ class LandGatesReadAtTheTip(unittest.TestCase):
                 + _fi_blob(f"{i}\n")
             )
         subprocess.run(
-            ["git", "-C", str(self.origin), "fast-import", "--quiet", f"--export-marks={marks_file}"],
+            ["git", "-c", "core.hooksPath=/dev/null", "-C", str(self.origin), "fast-import", "--quiet", f"--export-marks={marks_file}"],
             input=b"".join(stream),
             check=True,
             capture_output=True,

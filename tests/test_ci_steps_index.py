@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -218,9 +219,10 @@ class SinglePassTreeSnapshotAndDeferredCacheTest(unittest.TestCase):
     def test_git_tree_snapshot_runs_once_per_parse_and_matches_tree_key(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cmux-snap-") as td:
             root = Path(td).resolve()
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
-            subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+            git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=root, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "config", "user.email", "test@example.com"], cwd=root, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "config", "user.name", "Test"], cwd=root, env=git_env, check=True)
             (root / "scripts/ci").mkdir(parents=True)
             (root / "tests").mkdir()
             (root / "scripts/ci/python_tests_reading_changes.py").write_text(
@@ -231,8 +233,8 @@ class SinglePassTreeSnapshotAndDeferredCacheTest(unittest.TestCase):
             )
             (root / "tests/test_a.py").write_text("assert True\n", encoding="utf-8")
             (root / "scripts/ci/guard.sh").write_text("#!/bin/sh\ntrue\n", encoding="utf-8")
-            subprocess.run(["git", "add", "."], cwd=root, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=root, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "init"], cwd=root, env=git_env, check=True)
 
             # Verify snapshotted _tree_key is bit-exact with un-snapshotted _tree_key
             snap = ci_steps._git_tree_snapshot(root)
@@ -342,26 +344,29 @@ class ParallelBaseWorktreeRemovalTest(unittest.TestCase):
                 "GIT_AUTHOR_EMAIL": "t@t",
                 "GIT_COMMITTER_NAME": "t",
                 "GIT_COMMITTER_EMAIL": "t@t",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
             }
-            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=root, env=env, check=True)
             (root / "a" / "b").mkdir(parents=True)
             (root / "a" / "b" / "file.txt").write_text("hello\n", encoding="utf-8")
             (root / "top.txt").write_text("top\n", encoding="utf-8")
             (root / "link.txt").symlink_to("top.txt")
-            subprocess.run(["git", "add", "-A"], cwd=root, env=env, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, env=env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "-A"], cwd=root, env=env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "init"], cwd=root, env=env, check=True)
             base_sha = subprocess.run(
                 ["git", "rev-parse", "HEAD"], cwd=root, env=env, check=True, capture_output=True, text=True
             ).stdout.strip()
             wt_dir = cache / f"{base_sha}.tree"
             subprocess.run(
-                ["git", "worktree", "add", "--detach", str(wt_dir), base_sha],
+                ["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", str(wt_dir), base_sha],
                 cwd=root, env=env, check=True, capture_output=True,
             )
             self.assertTrue((wt_dir / "a" / "b" / "file.txt").is_file())
             self.assertTrue((wt_dir / "link.txt").is_symlink())
 
-            ci_steps._remove_base_worktrees(root, cache)
+            with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
+                ci_steps._remove_base_worktrees(root, cache)
 
             self.assertFalse(wt_dir.exists())
             listed = subprocess.run(

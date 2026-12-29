@@ -3,22 +3,29 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly-source.sh"
 
 
 def git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, check=True, capture_output=True, text=True, env=env).stdout.strip()
 
 
 class NightlySourceMirrorDeltaTests(unittest.TestCase):
     def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def run_script(
         self, *args: str, workspace: Path, out: Path | None = None, extra_env: dict[str, str] | None = None
@@ -29,6 +36,8 @@ class NightlySourceMirrorDeltaTests(unittest.TestCase):
             "GIT_NO_LAZY_FETCH": "1",
             "GITHUB_SERVER_URL": "https://example.invalid",
             "GITHUB_REPOSITORY": "o/r",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
         }
         if extra_env:
             env.update(extra_env)
@@ -57,14 +66,14 @@ class NightlySourceMirrorDeltaTests(unittest.TestCase):
         base_blob = git(base_repo, "rev-parse", "HEAD:big.bin")
 
         mirror = self.tmp / "mirror-behind.git"
-        subprocess.run(["git", "clone", "-q", "--bare", str(base_repo), str(mirror)], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "clone", "-q", "--bare", str(base_repo), str(mirror)], check=True)
 
         (base_repo / "README").write_text("rc-tip")
         git(base_repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "rc-tip")
         rc_sha = git(base_repo, "rev-parse", "HEAD")
 
         origin = self.tmp / "origin.git"
-        subprocess.run(["git", "clone", "-q", "--bare", str(base_repo), str(origin)], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "clone", "-q", "--bare", str(base_repo), str(origin)], check=True)
         git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
         git(origin, "config", "uploadpack.allowReachableSHA1InWant", "true")
 
@@ -98,7 +107,7 @@ class NightlySourceMirrorDeltaTests(unittest.TestCase):
         git(base_repo, "add", "-A")
         git(base_repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "one")
         mirror = self.tmp / "mirror-offline.git"
-        subprocess.run(["git", "clone", "-q", "--bare", str(base_repo), str(mirror)], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "clone", "-q", "--bare", str(base_repo), str(mirror)], check=True)
         (base_repo / "README").write_text("two")
         git(base_repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "two")
         missing_sha = git(base_repo, "rev-parse", "HEAD")
@@ -115,7 +124,7 @@ class NightlySourceMirrorDeltaTests(unittest.TestCase):
 
     def test_empty_mirror_fails_without_network(self) -> None:
         mirror, ws, out = self.tmp / "empty.git", self.tmp / "ws_empty", self.tmp / "out_empty"
-        subprocess.run(["git", "init", "-q", "--bare", str(mirror)], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", "--bare", str(mirror)], check=True)
         done = self.run_script(str(SCRIPT), "mirror", "0" * 40, str(mirror), workspace=ws, out=out)
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse(out.exists())
