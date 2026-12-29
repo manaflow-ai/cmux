@@ -39,7 +39,8 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
     entry.timer = setTimeout(() => clear(path), remaining);
   };
   const ensureVisibility = () => {
-    stopVisibility.current ??= onPageVisibilityChange((hidden) => {
+    if (stopVisibility.current !== undefined) return;
+    stopVisibility.current = onPageVisibilityChange((hidden) => {
       if (!live.current) return;
       if (hidden) {
         for (const entry of pending.current.values()) {
@@ -80,6 +81,7 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
               ...current,
               [path]: error instanceof Error ? error.message : t("changes.openFailed"),
             }));
+            // timeout: clear transient open-file failure feedback after 4s of visible display
             const entry: PendingClear = { deadline: Date.now() + 4_000 };
             const prev = pending.current.get(path);
             if (prev?.timer !== undefined) clearTimeout(prev.timer);
