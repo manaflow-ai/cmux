@@ -23,6 +23,7 @@ final class AddDeviceActionCard: NSView {
         let isDark: Bool
         let contrast: Bool
         let hairline: CGFloat
+        let cornerRadius: CGFloat
         let ink: ColorKey
         let separator: ColorKey
     }
@@ -84,18 +85,19 @@ final class AddDeviceActionCard: NSView {
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let isDark = themeTokens.isDark
         let hairline = addDeviceHairline(in: window)
+        let cornerRadius = Metrics.insetCornerRadius // radius-allow: grouped action card container, not a button
         performWithTheme {
             let ink = Palette.sheetText(.primary)
             let separator = Palette.separator
             let key: AppliedThemeKey?
             if let inkKey = ColorKey(ink), let separatorKey = ColorKey(separator) {
                 key = AppliedThemeKey(isDark: isDark, contrast: contrast, hairline: hairline,
-                                      ink: inkKey, separator: separatorKey)
+                                      cornerRadius: cornerRadius, ink: inkKey, separator: separatorKey)
             } else {
                 key = nil
             }
             if let key, appliedThemeKey == key, layer?.backgroundColor != nil { return }
-            layer?.cornerRadius = Metrics.insetCornerRadius // radius-allow: grouped action card container, not a button
+            layer?.cornerRadius = cornerRadius // radius-allow: grouped action card container, not a button
             layer?.cornerCurve = .continuous
             layer?.masksToBounds = true
             layer?.backgroundColor = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
@@ -234,6 +236,7 @@ final class AddDeviceStatusBanner: NSView {
     private struct AppliedThemeKey: Equatable {
         let isDark: Bool
         let hairline: CGFloat
+        let cornerRadius: CGFloat
         let baseFill: ColorKey
         let baseBorder: ColorKey
         let dotColor: ColorKey
@@ -298,6 +301,7 @@ final class AddDeviceStatusBanner: NSView {
     private func applyTheme() {
         let isDark = themeTokens.isDark
         let hairline = addDeviceHairline(in: window)
+        let cornerRadius = Metrics.insetCornerRadius // radius-allow: status banner container, not a button
         performWithTheme {
             let baseFill: NSColor
             let baseBorder: NSColor
@@ -319,13 +323,13 @@ final class AddDeviceStatusBanner: NSView {
             }
             let key: AppliedThemeKey?
             if let fillKey = ColorKey(baseFill), let borderKey = ColorKey(baseBorder), let dotKey = ColorKey(dotColor) {
-                key = AppliedThemeKey(isDark: isDark, hairline: hairline,
+                key = AppliedThemeKey(isDark: isDark, hairline: hairline, cornerRadius: cornerRadius,
                                       baseFill: fillKey, baseBorder: borderKey, dotColor: dotKey)
             } else {
                 key = nil
             }
             if let key, appliedThemeKey == key, layer?.backgroundColor != nil { return }
-            layer?.cornerRadius = Metrics.insetCornerRadius // radius-allow: status banner container, not a button
+            layer?.cornerRadius = cornerRadius // radius-allow: status banner container, not a button
             layer?.cornerCurve = .continuous
             layer?.borderWidth = hairline
             dot.layer?.cornerRadius = 3.5 // radius-allow: circular status indicator dot, not a button

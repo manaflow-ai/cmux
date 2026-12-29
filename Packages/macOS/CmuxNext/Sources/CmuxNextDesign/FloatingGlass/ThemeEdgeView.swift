@@ -35,14 +35,12 @@ public final class ThemeEdgeView: NSView {
     }
 
     private func applyStrokeColor() {
-        performWithTheme {
-            let effectiveColor = Borders.color(color)
-            let key = ColorKey(effectiveColor)
-            if let key, appliedStrokeColorKey == key, stroke.strokeColor != nil { return }
-            stroke.strokeColor = effectiveColor.cgColor
-            appliedStrokeColorKey = key
-            onApplyStrokeColor?()
-        }
+        let effectiveColor = Borders.color(color)
+        let key = ColorKey(effectiveColor)
+        if let key, appliedStrokeColorKey == key, stroke.strokeColor != nil { return }
+        stroke.strokeColor = effectiveColor.cgColor
+        appliedStrokeColorKey = key
+        onApplyStrokeColor?()
     }
 
     init(cornerRadius: CGFloat) {

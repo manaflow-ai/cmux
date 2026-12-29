@@ -286,6 +286,7 @@ final class CmuxDialogCodeWell: NSView {
     private struct AppliedPaintKey: Equatable {
         let contrast: Bool
         let hairline: CGFloat
+        let cornerRadius: CGFloat
         let ink: ColorKey
     }
 
@@ -319,11 +320,14 @@ final class CmuxDialogCodeWell: NSView {
     private func paint() {
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let hairline = CmuxDialogMetrics.hairline(in: window)
+        let cornerRadius = CmuxDialogMetrics.buttonCornerRadius
         performWithTheme {
             let ink = Palette.sheetText(.primary)
-            let key = ColorKey(ink).map { AppliedPaintKey(contrast: contrast, hairline: hairline, ink: $0) }
+            let key = ColorKey(ink).map {
+                AppliedPaintKey(contrast: contrast, hairline: hairline, cornerRadius: cornerRadius, ink: $0)
+            }
             if let key, appliedPaintKey == key, layer?.backgroundColor != nil { return }
-            layer?.cornerRadius = CmuxDialogMetrics.buttonCornerRadius
+            layer?.cornerRadius = cornerRadius
             layer?.cornerCurve = .continuous
             layer?.backgroundColor = ink.withAlphaComponent(CmuxDialogMetrics.codeWellFill).cgColor
             layer?.borderWidth = contrast ? 1 : hairline
