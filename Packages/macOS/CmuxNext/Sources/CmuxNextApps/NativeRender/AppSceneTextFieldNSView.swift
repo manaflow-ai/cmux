@@ -10,6 +10,11 @@ final class AppSceneTextFieldNSView: AppSceneNodeNSView, NSTextFieldDelegate {
     /// The last `text` prop applied, so an unrelated update does not reset what the person typed.
     private var appliedText: String?
     private var focusedOnce = false
+    struct FieldHeightKey: Equatable {
+        let font: NSFont?
+        let scale: CGFloat
+    }
+    private(set) var cachedFieldHeight: (key: FieldHeightKey, height: CGFloat)?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -68,10 +73,23 @@ final class AppSceneTextFieldNSView: AppSceneNodeNSView, NSTextFieldDelegate {
         send(event, ["text": .string(field.stringValue)])
     }
 
-    override func contentHeight(width: CGFloat) -> CGFloat { max(18, ceil(field.intrinsicContentSize.height)) }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
+    private func fieldHeight() -> CGFloat {
+        let key = FieldHeightKey(font: field.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedFieldHeight, cached.key == key { return cached.height }
+        let height = ceil(field.intrinsicContentSize.height)
+        cachedFieldHeight = (key, height)
+        return height
+    }
+
+    override func contentHeight(width: CGFloat) -> CGFloat { max(18, fieldHeight()) }
 
     override func layoutContent(in rect: CGRect) {
-        let height = ceil(field.intrinsicContentSize.height)
+        let height = fieldHeight()
         field.frame = CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height).integral
     }
 

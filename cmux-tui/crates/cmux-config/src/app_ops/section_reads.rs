@@ -164,9 +164,10 @@ fn direct_rows<'a>(
         .rows
         .iter()
         .filter(move |row| {
-            row.path.len() == prefix.len() + 1 && row.path[..prefix.len()] == prefix[..]
+            row.path.len() == prefix.len().saturating_add(1)
+                && row.path.get(..prefix.len()) == Some(prefix.as_slice())
         })
-        .map(move |row| (row, row.path[row.path.len() - 1].clone()))
+        .filter_map(move |row| row.path.last().map(|last| (row, last.clone())))
 }
 
 fn read_rows(
@@ -217,7 +218,13 @@ fn reader_section(request: &Value) -> Result<Value, OpError> {
 
 /// Swift `OmnibarSettingsSchema.expectation`.
 fn expectation(row: &Row) -> String {
-    let whole = |range: &NumberRange| format!("from {} to {}", range.min as i64, range.max as i64);
+    let whole = |range: &NumberRange| {
+        format!(
+            "from {} to {}",
+            crate::value::f64_to_i64_saturating(range.min),
+            crate::value::f64_to_i64_saturating(range.max),
+        )
+    };
     match &row.kind {
         Kind::Toggle => "expected true or false".to_owned(),
         Kind::Choice(choices) => format!("expected one of {}", choices_text(choices)),
@@ -431,7 +438,7 @@ fn hibernation(request: &Value) -> Result<Value, OpError> {
                 });
             let (lo, hi) = range.unwrap_or((0.0, 3.0));
             match value.as_f64().filter(|n| n.fract() == 0.0 && (lo..=hi).contains(n)) {
-                Some(number) => radius = json!(number as i64),
+                Some(number) => radius = json!(crate::value::f64_to_i64_saturating(number)),
                 None => bad("keepNeighborTabsAwake", "expected a whole number from 0 to 3"),
             }
         }
@@ -535,7 +542,7 @@ fn theme_edits(request: &Value) -> Result<Value, OpError> {
     let mut diagnostics = Vec::new();
     for (key, entry) in entries {
         let at = format!("{PATH}.{key}");
-        let name_token = key.rfind('/').map(|slash| (&key[..slash], &key[slash + 1..]));
+        let name_token = key.rsplit_once('/');
         let Some((name, token)) = name_token.filter(|(name, _)| {
             ThemeSpec::parse(name).is_some_and(|theme| theme.light == *name && theme.dark == *name)
         }) else {

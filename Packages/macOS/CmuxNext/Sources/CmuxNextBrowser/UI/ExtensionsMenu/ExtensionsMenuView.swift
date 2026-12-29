@@ -38,6 +38,13 @@ final class ExtensionsMenuView: NSView {
     private let style: ExtensionsMenuStyle
     private let titleLabel = ThemedLabel(labelWithString: "")
     private let siteLabel = ThemedLabel(labelWithString: "")
+    private struct LabelHeightKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+    private var cachedTitleHeight: (key: LabelHeightKey, height: CGFloat)?
+    private var cachedSiteHeight: (key: LabelHeightKey, height: CGFloat)?
     let closeButton: ExtensionsMenuHoverButton
     private let scrollView = OverlayScrollView()
     private let fade: ScrollEdgeFadeView
@@ -191,6 +198,19 @@ final class ExtensionsMenuView: NSView {
 
     private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
+    private func cachedHeight(for label: ThemedLabel, cache: inout (key: LabelHeightKey, height: CGFloat)?) -> CGFloat {
+        let key = LabelHeightKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cache, cached.key == key { return cached.height }
+        let height = ceil(label.intrinsicContentSize.height)
+        cache = (key, height)
+        return height
+    }
+
     override func layout() {
         super.layout()
         let inset = style.contentInset, width = bounds.width
@@ -198,8 +218,8 @@ final class ExtensionsMenuView: NSView {
         let closeX = width - style.padding - 4 - style.closeButton
         place(closeButton, NSRect(x: closeX, y: (headerHeight - style.closeButton) / 2, width: style.closeButton, height: style.closeButton))
         let textWidth = max(0, closeX - inset - 8)
-        let titleHeight = ceil(titleLabel.intrinsicContentSize.height)
-        let siteHeight = siteLabel.isHidden ? 0 : ceil(siteLabel.intrinsicContentSize.height)
+        let titleHeight = cachedHeight(for: titleLabel, cache: &cachedTitleHeight)
+        let siteHeight = siteLabel.isHidden ? 0 : cachedHeight(for: siteLabel, cache: &cachedSiteHeight)
         let textTop = (headerHeight - titleHeight - siteHeight) / 2
         place(titleLabel, NSRect(x: inset, y: textTop, width: textWidth, height: titleHeight))
         place(siteLabel, NSRect(x: inset, y: textTop + titleHeight, width: textWidth, height: siteHeight))
@@ -255,6 +275,13 @@ private final class ExtensionsMenuEmptyView: NSView {
     private let title = ThemedLabel(labelWithString: Strings.noExtensions)
     private let detail = ThemedLabel(wrappingLabelWithString: Strings.extensionMenuEmptyDetail)
     private let style: ExtensionsMenuStyle
+    private struct EmptyHeightsKey: Equatable {
+        let width: CGFloat
+        let titleFont: NSFont?
+        let detailFont: NSFont?
+        let scale: CGFloat
+    }
+    private var cachedHeights: (key: EmptyHeightsKey, title: CGFloat, detail: CGFloat)?
 
     init(style: ExtensionsMenuStyle) {
         self.style = style
@@ -276,12 +303,25 @@ private final class ExtensionsMenuEmptyView: NSView {
 
     override var isFlipped: Bool { true }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let width = bounds.width - style.contentInset * 2
-        let titleHeight = ceil(title.intrinsicContentSize.height)
-        detail.preferredMaxLayoutWidth = width
-        let detailHeight = ceil(detail.intrinsicContentSize.height)
+        let key = EmptyHeightsKey(width: width, titleFont: title.font, detailFont: detail.font, scale: window?.backingScaleFactor ?? 2)
+        let titleHeight: CGFloat
+        let detailHeight: CGFloat
+        if let cached = cachedHeights, cached.key == key {
+            (titleHeight, detailHeight) = (cached.title, cached.detail)
+        } else {
+            titleHeight = ceil(title.intrinsicContentSize.height)
+            detail.preferredMaxLayoutWidth = width
+            detailHeight = ceil(detail.intrinsicContentSize.height)
+            cachedHeights = (key, titleHeight, detailHeight)
+        }
         let iconSide: CGFloat = 28
         let total = iconSide + 10 + titleHeight + 2 + detailHeight
         var y = (bounds.height - total) / 2
