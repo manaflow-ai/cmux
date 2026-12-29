@@ -4,11 +4,42 @@ import CmuxNextDesign
 /// `Button`: its `title` (primary, or danger when `destructive`), or its children laid out in a row
 /// as the label. A click sends `tap`; hover and press paint the shared chrome fill.
 final class AppSceneButtonNSView: AppSceneNodeNSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct InkKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
     private let title = ChromeLabel(labelWithString: "")
     private let fill = CALayer()
     private var pointerHover: PointerHover?
     private var isHovered = false
     private var isPressed = false
+    private var configuredAccessibilityLabel: String?
+    private var hasConfiguredAccessibility = false
+    private var cachedTitleSize: (text: String, font: NSFont?, size: CGSize)?
+    private var appliedInkKey: InkKey?
+    var measureTitleSize: @MainActor (ChromeLabel) -> CGSize = { $0.naturalSize }
+    var onApplyInk: (@MainActor () -> Void)?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -21,8 +52,9 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         pointerHover = PointerHover(self) { [weak self] hovering in
-            self?.isHovered = hovering
-            self?.needsDisplay = true
+            guard let self, self.isHovered != hovering else { return }
+            self.isHovered = hovering
+            self.needsDisplay = true
         }
     }
 
@@ -30,17 +62,43 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        title.stringValue = node.string("title") ?? ""
-        title.font = Typography.body
-        title.isHidden = node.string("title") == nil
-        setAccessibilityLabel(node.string("title") ?? node.string("help"))
+        let rawTitle = node.string("title")
+        let nextTitle = rawTitle ?? ""
+        if title.stringValue != nextTitle {
+            title.stringValue = nextTitle
+            cachedTitleSize = nil
+        }
+        let nextFont = Typography.body
+        if title.font != nextFont {
+            title.font = nextFont
+            cachedTitleSize = nil
+        }
+        let nextHidden = rawTitle == nil
+        if title.isHidden != nextHidden { title.isHidden = nextHidden }
+        let nextAccessibility = rawTitle ?? node.string("help")
+        if !hasConfiguredAccessibility || configuredAccessibilityLabel != nextAccessibility {
+            hasConfiguredAccessibility = true
+            configuredAccessibilityLabel = nextAccessibility
+            setAccessibilityLabel(nextAccessibility)
+        }
+    }
+
+    private func resolvedTitleSize() -> CGSize {
+        let text = title.stringValue
+        let font = title.font
+        if let cached = cachedTitleSize, cached.text == text, cached.font == font {
+            return cached.size
+        }
+        let size = measureTitleSize(title)
+        cachedTitleSize = (text, font, size)
+        return size
     }
 
     /// Children label the button only when it has no title.
     private var labelChildren: [AppSceneNodeNSView] { title.isHidden ? childViews : [] }
 
     override var contentNaturalWidth: CGFloat? {
-        if !title.isHidden { return ceil(title.naturalSize.width) + 2 * Metrics.space2 }
+        if !title.isHidden { return ceil(resolvedTitleSize().width) + 2 * Metrics.space2 }
         var total: CGFloat = 0
         for child in labelChildren {
             guard let width = child.naturalWidth else { return nil }
@@ -50,16 +108,16 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
     }
 
     override func contentHeight(width: CGFloat) -> CGFloat {
-        let label = title.isHidden ? (labelChildren.map { $0.height(width: width) }.max() ?? 0) : ceil(title.naturalSize.height)
+        let label = title.isHidden ? (labelChildren.map { $0.height(width: width) }.max() ?? 0) : ceil(resolvedTitleSize().height)
         return max(label + 2 * Metrics.space1, Metrics.iconSize + Metrics.space2)
     }
 
     override func layoutContent(in rect: CGRect) {
-        fill.frame = rect
-        fill.cornerRadius = Metrics.buttonCornerRadius
+        if fill.frame != rect { fill.frame = rect }
+        if fill.cornerRadius != Metrics.buttonCornerRadius { fill.cornerRadius = Metrics.buttonCornerRadius }
         let inner = rect.insetBy(dx: Metrics.space2, dy: 0)
         if !title.isHidden {
-            let height = ceil(title.naturalSize.height)
+            let height = ceil(resolvedTitleSize().height)
             title.frame = CGRect(x: inner.minX, y: rect.midY - height / 2, width: inner.width, height: height).integral
             return
         }
@@ -74,13 +132,21 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
 
     override func paint() {
         performWithTheme {
-            title.textColor = node.flag("destructive") ? Palette.danger : Palette.textPrimary
+            let color = node.flag("destructive") ? Palette.danger : Palette.textPrimary
+            let scale = window?.backingScaleFactor ?? 2
+            let key = ColorKey(color, in: effectiveAppearance).map { InkKey(color: $0, scale: scale) }
+            if key == nil || appliedInkKey != key {
+                title.textColor = color
+                appliedInkKey = key
+                onApplyInk?()
+            }
             let state = ChromeHover.State(hovering: isHovered && isTappable, pressed: isPressed)
             ChromeHover.paint(fill, ChromeHover.fillColor(state), animated: window != nil, pressed: isPressed)
         }
     }
 
     override func pressChanged(_ pressed: Bool) {
+        guard isPressed != pressed else { return }
         isPressed = pressed
         needsDisplay = true
     }
