@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52520342589",
+  "recorded_at": "2026-12-29T12:35:27Z",
+  "reason": "cmux-tui 1ea51ab95ed7 changes the image's cmux-tui (pinned 7119157554b3)",
+  "dry_run": false,
+  "cmux_tui": "1ea51ab95ed7d8dfb137228fa96fb6955077ee50",
+  "fixes": [
+    {
+      "sha": "1ea51ab95ed7d8dfb137228fa96fb6955077ee50",
+      "mergedAt": "2026-12-29T11:59:17Z",
+      "subject": "build(rust): extract cmux-tui-link-sync (45.4k LOC) from cmux-tui for parallel builds (Wave 35B) (#90708)"
+    },
+    {
+      "sha": "7d707888b49c413144702711ed826236a863f69f",
+      "mergedAt": "2026-12-29T03:45:13-08:00",
+      "subject": "perf(acpmux-book): zero-copy snapshot decode/seek, zero-clone compaction, single-buffer WAL, and streaming fold ranges (PR #1m) (#91096)"
+    },
+    {
+      "sha": "193108437977ee6b678b54ff88436bb66f6682fb",
+      "mergedAt": "2026-12-29T11:43:26Z",
+      "subject": "perf(cmux-remote-web): single-buffer Noise encrypt, reusable decrypt_buf, tight handshake buffers, OnceLock NoiseParams, and zero-format wasm_state (#91098)"
+    },
+    {
+      "sha": "f8e2e694d46834a7d49ec2c4ea5c769bf0a8fb8e",
+      "mergedAt": "2026-12-29T11:43:20Z",
+      "subject": "perf(rust): optimize hot paths in cmux-app-workspace-creation, cmux-web-pieces, and cmux-startup-timings (Wave 46B) (#91090)"
+    },
+    {
+      "sha": "811c6dc87c8b89c01f6a686e2039afd4be03d85e",
+      "mergedAt": "2026-12-29T11:43:10Z",
+      "subject": "perf(cmux-file-lock): fast-path take_within without clock syscall, clamp sleep to budget, ZST BusyError, and 1->0 panic-ratchet (#91076)"
+    },
+    {
+      "sha": "868ed9870f510b2a3f6ed9a9743844575791a3a6",
+      "mergedAt": "2026-12-29T03:39:19-08:00",
+      "subject": "perf(cmux-chief): O(N) memory line splitting, zero-Value streaming AcpmuxEvent decode, zero-alloc wake/policy paths, and panic-ratchet burn-down (PR #1n) (#91093)"
+    },
+    {
+      "sha": "8ea5f84256ad90868b968e62388a4c9ee16048c3",
+      "mergedAt": "2026-12-29T11:37:05Z",
+      "subject": "perf(cmux-config): zero-copy JSONC/member_start, inline ASCII URL glob, zero-alloc bare-key & stroke lookup, single-stat atomic fsio, and 292->0 panic-ratchet (Wave 90) (#91072)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-29T12:35:27Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/52520342589#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
