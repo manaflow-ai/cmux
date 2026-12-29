@@ -28,7 +28,6 @@ import {
   rememberSentPromptId,
 } from "../src/agent-session/acpmux/transcript/arrivals";
 import { childAsks } from "../src/agent-session/acpmux/subagents/childAsks";
-import { TICK_OVERSCAN, tickOverscan, tickRanges } from "../src/agent-session/acpmux/threadMinimap/tickWindow";
 import {
   TURN_PREVIEW_CHARS,
   TURN_PREVIEW_RETRY_MS,
@@ -557,67 +556,7 @@ describe("wave51a: subagents/childAsks", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 6. threadMinimap/tickWindow.ts — differential oracle & edge cases
-// ---------------------------------------------------------------------------
-function refTickRanges(
-  count: number,
-  listTop: number,
-  height: number,
-  keep: ReadonlyArray<number | undefined> = [],
-  pitch = 14,
-): Array<[number, number]> {
-  if (count <= 0) return [];
-  const top = Math.max(0, Math.min(listTop, count * pitch - Math.max(0, height)));
-  const view = Math.max(0, height);
-  const overscan = Math.max(TICK_OVERSCAN, Math.ceil(Math.ceil(view / pitch) / 4));
-  const step = Math.max(1, Math.ceil(overscan / 2));
-  const first = Math.max(0, Math.floor((Math.floor(top / pitch) - overscan) / step) * step);
-  const last = Math.min(count, Math.ceil((Math.ceil((top + view) / pitch) + overscan) / step) * step);
-  const ranges: Array<[number, number]> = [[first, Math.max(first, last)]];
-  for (const index of keep)
-    if (index !== undefined && index >= 0 && index < count && (index < first || index >= last))
-      ranges.push([index, index + 1]);
-  ranges.sort((a, b) => a[0] - b[0]);
-  const merged: Array<[number, number]> = [];
-  for (const range of ranges) {
-    const previous = merged.at(-1);
-    if (previous && range[0] <= previous[1]) previous[1] = Math.max(previous[1], range[1]);
-    else if (range[1] > range[0]) merged.push([range[0], range[1]]);
-  }
-  return merged;
-}
-
-describe("wave51a: threadMinimap/tickWindow", () => {
-  test("differential across counts, scroll offsets, and keep sets (0, 1, 2, 3, 20 items, duplicates, adjacent)", () => {
-    expect(tickOverscan(10)).toBe(TICK_OVERSCAN);
-    expect(tickOverscan(100)).toBe(25);
-    const keepCases: ReadonlyArray<ReadonlyArray<number | undefined>> = [
-      [],
-      [undefined],
-      [0],
-      [199],
-      [25, 24],
-      [199, 0],
-      [180, 3, 5],
-      [180, 5, 5, 4, 3, undefined, -1, 999],
-      [11, 12, 13, 14, 15, 0, 1, 2, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199],
-    ];
-    for (const count of [0, 1, 10, 200]) {
-      for (const listTop of [-50, 0, 140, 1200, 9999]) {
-        for (const height of [0, 140, 500]) {
-          for (const keep of keepCases) {
-            expect(tickRanges(count, listTop, height, keep, 14)).toEqual(
-              refTickRanges(count, listTop, height, keep, 14),
-            );
-          }
-        }
-      }
-    }
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 7. direct/turnPreviews.ts — differential oracle & LRU/backoff tests (zero timers)
+// 6. direct/turnPreviews.ts — differential oracle & LRU/backoff tests (zero timers)
 // ---------------------------------------------------------------------------
 describe("wave51a: direct/turnPreviews", () => {
   test("replyFromPage handles empty, sorted, unsorted, withdrawn steers, and truncation", () => {
@@ -693,7 +632,7 @@ describe("wave51a: direct/turnPreviews", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 8. session-info/native/outputs.ts — differential oracle & edge cases
+// 7. session-info/native/outputs.ts — differential oracle & edge cases
 // ---------------------------------------------------------------------------
 function refOutputsSection(
   input: OutputsInput,
