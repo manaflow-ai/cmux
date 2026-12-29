@@ -7,9 +7,18 @@ import CmuxNextIcons
 /// Borderless icon button with gray hover and press fills (no accent color).
 final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     private let density = DensityBinding()
+    struct IconKey: Hashable { let icon: IconName; let size: CGFloat }
+    struct FillPaintState: Equatable { let alpha: CGFloat; let fillColor: CGColor; let tintColor: CGColor }
+
     /// The pack icon the button draws (`BrowserToolbarReport.icons`).
     private(set) var iconName = IconName.placeholder
     private var iconLabel = ""
+    private var appliedBackingScale: CGFloat?
+    private var cachedIcons: [IconKey: NSImage] = [:]
+    private(set) var appliedIconKey: IconKey?
+    private var appliedIconLabel: String?
+    private(set) var appliedFillState: FillPaintState?
+    private var cachedRingPath: (bounds: CGRect, isFlipped: Bool, path: CGPath)?
     /// Where the pointer is now (`OmnibarPointer`); a disabled button shows none.
     private var hover: PointerHover?
     var isHovering: Bool { hover?.isHovering ?? false }
@@ -65,7 +74,8 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
         density.update { [weak self] in
             guard let self else { return }
             // The tab's ratio on its own side (Lucas 2026-11-15: one shape at every density).
-            layer?.cornerRadius = OmnibarStyle.toolbarButtonCornerRadius(for: self, isToolbar: toolbar, side: side(toolbar: toolbar))
+            let radius = OmnibarStyle.toolbarButtonCornerRadius(for: self, isToolbar: toolbar, side: side(toolbar: toolbar))
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
             applyIcon()
             onDensityChange?(); updateFill()
         }
@@ -85,6 +95,9 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     /// A move to a screen with another scale snaps the side again.
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        let scale = OmnibarStyle.scale(of: self)
+        guard appliedBackingScale != scale else { return }
+        appliedBackingScale = scale
         density.reapply()
     }
 
@@ -133,17 +146,27 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     private func applyIcon() {
         let label = iconLabel
         let side = iconSide?() ?? (isToolbar ? OmnibarStyle.toolbarIconSize : CGFloat.iconRowSize(forLabelPointSize: BrowserMetrics.symbolPointSize))
-        let icon = NSImage.icon(iconName, size: side)
-        icon.accessibilityDescription = label
+        let key = IconKey(icon: iconName, size: side)
+        if appliedIconKey == key, appliedIconLabel == label, drawnGlyph != nil { return }
+        let icon = cachedIcons[key] ?? {
+            if cachedIcons.count >= 8 { cachedIcons.removeAll(keepingCapacity: true) }
+            let resolved = NSImage.icon(iconName, size: side)
+            cachedIcons[key] = resolved
+            return resolved
+        }()
+        if icon.accessibilityDescription != label { icon.accessibilityDescription = label }
         if isToolbar {
-            image = nil
-            glyphView.glyph = icon
+            if image != nil { image = nil }
+            if glyphView.glyph !== icon { glyphView.glyph = icon }
             glyphView.contentTintColor = contentTintColor
-        } else {
+        } else if image !== icon {
             image = icon
         }
-        themedToolTip = showsToolTip ? label : nil
+        let nextTip = showsToolTip ? label : nil
+        if themedToolTip != nextTip { themedToolTip = nextTip }
         setAccessibilityLabel(label)
+        appliedIconKey = key
+        appliedIconLabel = label
     }
 
     override var isEnabled: Bool {
@@ -155,7 +178,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     }
 
     override var isHighlighted: Bool {
-        didSet { updateFill() }
+        didSet { if isHighlighted != oldValue { updateFill() } }
     }
 
     /// A toggle that is on (design mode, open DevTools) keeps the pressed
@@ -175,8 +198,8 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
 
     private func updateProgressRing() {
         guard let layer, let progress else {
-            ringTrack?.isHidden = true
-            ringArc?.isHidden = true
+            if ringTrack?.isHidden == false { ringTrack?.isHidden = true }
+            if ringArc?.isHidden == false { ringArc?.isHidden = true }
             return
         }
         let track = ringTrack ?? makeRingLayer(in: layer)
@@ -186,25 +209,29 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
         // No implicit animation: the ring follows the bytes in steps (motion: allow, it never animates).
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let inset: CGFloat = 2.5
-        let rect = bounds.insetBy(dx: inset, dy: inset)
-        let path = CGMutablePath()
-        // From 12 o'clock, clockwise on screen: in a flipped view y grows down,
-        // so the top is -90° and a growing angle turns clockwise.
-        let top: CGFloat = isFlipped ? -.pi / 2 : .pi / 2
-        path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: min(rect.width, rect.height) / 2,
-                    startAngle: top, endAngle: isFlipped ? top + 2 * .pi : top - 2 * .pi, clockwise: !isFlipped)
+        let path = (cachedRingPath?.bounds == bounds && cachedRingPath?.isFlipped == isFlipped ? cachedRingPath?.path : nil) ?? {
+            let rect = bounds.insetBy(dx: 2.5, dy: 2.5), built = CGMutablePath()
+            // From 12 o'clock, clockwise on screen: in a flipped view y grows down, so top is -90° and a growing angle turns clockwise.
+            let top: CGFloat = isFlipped ? -.pi / 2 : .pi / 2
+            built.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: min(rect.width, rect.height) / 2,
+                         startAngle: top, endAngle: isFlipped ? top + 2 * .pi : top - 2 * .pi, clockwise: !isFlipped)
+            cachedRingPath = (bounds, isFlipped, built)
+            return built
+        }()
         for ring in [track, arc] {
-            ring.frame = layer.bounds
-            ring.path = path
-            ring.isHidden = false
+            if ring.frame != layer.bounds { ring.frame = layer.bounds }
+            if ring.path !== path { ring.path = path }
+            if ring.isHidden { ring.isHidden = false }
         }
         performWithTheme {
-            track.strokeColor = Palette.textPrimary.withAlphaComponent(0.18).cgColor
-            arc.strokeColor = Palette.textPrimary.cgColor
+            let trackCG = Palette.textPrimary.withAlphaComponent(0.18).cgColor
+            let arcCG = Palette.textPrimary.cgColor
+            if track.strokeColor != trackCG { track.strokeColor = trackCG }
+            if arc.strokeColor != arcCG { arc.strokeColor = arcCG }
         }
-        arc.strokeStart = 0
-        arc.strokeEnd = progress < 0 ? 0.2 : CGFloat(max(0.02, min(1, progress)))
+        if arc.strokeStart != 0 { arc.strokeStart = 0 }
+        let nextEnd: CGFloat = progress < 0 ? 0.2 : CGFloat(max(0.02, min(1, progress)))
+        if arc.strokeEnd != nextEnd { arc.strokeEnd = nextEnd }
         CATransaction.commit()
     }
 
@@ -220,7 +247,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
 
     override func layout() {
         super.layout()
-        if isToolbar { glyphView.frame = bounds }
+        if isToolbar, glyphView.frame != bounds { glyphView.frame = bounds }
         if progress != nil { updateProgressRing() }
     }
 
@@ -336,7 +363,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
 
     func updateFill(animated: Bool = false) {
         let newTab = isToolbar && isInNewTabRow
-        alphaValue = isEnabled ? 1 : (isToolbar ? OmnibarStyle.toolbarDisabledIconAlpha(for: self, isNewTab: newTab, isReload: iconName == .browserToolbarReload) : 0.35)
+        let nextAlpha = isEnabled ? 1 : (isToolbar ? OmnibarStyle.toolbarDisabledIconAlpha(for: self, isNewTab: newTab, isReload: iconName == .browserToolbarReload) : 0.35)
         performWithTheme {
             let color: NSColor = if !isEnabled {
                 .clear
@@ -347,10 +374,18 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
             } else {
                 .clear
             }
-            if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
             let active = isHovering || isHighlighted || isOn || isMenuOpen
-            contentTintColor = isToolbar ? (active ? Palette.textPrimary : OmnibarStyle.toolbarIconRestTint(for: self, isNewTab: newTab)) : Palette.textSecondary
-            if isToolbar { glyphView.contentTintColor = contentTintColor }
+            let tint = isToolbar ? (active ? Palette.textPrimary : OmnibarStyle.toolbarIconRestTint(for: self, isNewTab: newTab)) : Palette.textSecondary
+            let fillCG = color.cgColor
+            let nextState = FillPaintState(alpha: nextAlpha, fillColor: fillCG, tintColor: tint.cgColor)
+            let fillMatches = fillCG.alpha == 0 ? ((layer?.backgroundColor?.alpha ?? 0) == 0) : (layer?.backgroundColor == fillCG)
+            if !animated, layer?.animation(forKey: "backgroundColor") == nil, appliedFillState == nextState,
+               alphaValue == nextAlpha, fillMatches, !isToolbar || glyphView.contentTintColor != nil { return }
+            if alphaValue != nextAlpha { alphaValue = nextAlpha }
+            if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
+            contentTintColor = tint
+            if isToolbar { glyphView.contentTintColor = tint }
+            appliedFillState = nextState
         }
         if progress != nil { updateProgressRing() }
     }
