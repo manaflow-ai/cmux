@@ -187,9 +187,27 @@ export interface MarkdownReadingValues {
   theme: MarkdownTheme;
 }
 
+const EMPTY_RECORD: Record<string, unknown> = {};
+const NUMBER_PX_RE = /^\d+(\.\d+)?(px)?$/;
+const THOUSANDS_COMMA_RE = /(\d),(\d{3})(?!\d)/g;
+const COMMA_RE = /,/g;
+const TIMES_RE = /×/g;
+const DIVIDE_RE = /÷/g;
+const WHITESPACE_CHAR_RE = /^\s/;
+const FONT_PRESET_CHOICES = ["system", "serif", "mono"] as const;
+const TABLE_CHOICES = ["scroll", "wrap"] as const;
+const THEME_CHOICES = ["app", "light", "dark"] as const;
+const HEADING_LEVELS = [
+  "--cmux-md-h1-size",
+  "--cmux-md-h2-size",
+  "--cmux-md-h3-size",
+  "--cmux-md-h4-size",
+  "--cmux-md-h5-size",
+  "--cmux-md-h6-size",
+] as const;
+
 const numberIn = (value: unknown, option: { default: number; min: number; max: number }): number => {
-  const parsed =
-    typeof value === "string" && /^\d+(\.\d+)?(px)?$/.test(value.trim()) ? Number.parseFloat(value) : value;
+  const parsed = typeof value === "string" && NUMBER_PX_RE.test(value.trim()) ? Number.parseFloat(value) : value;
   return typeof parsed === "number" && Number.isFinite(parsed)
     ? Math.min(option.max, Math.max(option.min, parsed))
     : option.default;
@@ -200,22 +218,36 @@ const oneOf = <T extends string>(value: unknown, choices: readonly T[], fallback
 
 /** The reading options as the popover shows them (a CSS string it cannot show reads as the default). */
 export function markdownReadingValues(settings: unknown): MarkdownReadingValues {
+  const r = MARKDOWN_READING;
   const root = object(settings);
+  if (root === EMPTY_RECORD) {
+    return {
+      width: r.width.default,
+      fullWidth: r.fullWidth.default,
+      fontSize: r.fontSize.default,
+      fontPreset: r.fontPreset.default,
+      lineHeight: r.lineHeight.default,
+      paragraph: r.paragraph.default,
+      codeScale: r.codeScale.default,
+      tables: r.tables.default,
+      theme: r.theme.default,
+    };
+  }
   const font = object(root.font);
   const layout = object(root.layout);
   const spacing = object(root.spacing);
   const code = object(root.code);
-  const r = MARKDOWN_READING;
   return {
-    width: Math.round(numberIn(layout.width, r.width)),
-    fullWidth: layout.fullWidth === true,
-    fontSize: numberIn(font.size, r.fontSize),
-    fontPreset: oneOf(font.preset, ["system", "serif", "mono"], r.fontPreset.default),
-    lineHeight: numberIn(font.lineHeight, r.lineHeight),
-    paragraph: numberIn(spacing.paragraph, r.paragraph),
-    codeScale: numberIn(code.scale, r.codeScale),
-    tables: oneOf(root.tables, ["scroll", "wrap"], r.tables.default),
-    theme: oneOf(root.theme, ["app", "light", "dark"], r.theme.default),
+    width: layout === EMPTY_RECORD ? r.width.default : Math.round(numberIn(layout.width, r.width)),
+    fullWidth: layout !== EMPTY_RECORD && layout.fullWidth === true,
+    fontSize: font === EMPTY_RECORD ? r.fontSize.default : numberIn(font.size, r.fontSize),
+    fontPreset:
+      font === EMPTY_RECORD ? r.fontPreset.default : oneOf(font.preset, FONT_PRESET_CHOICES, r.fontPreset.default),
+    lineHeight: font === EMPTY_RECORD ? r.lineHeight.default : numberIn(font.lineHeight, r.lineHeight),
+    paragraph: spacing === EMPTY_RECORD ? r.paragraph.default : numberIn(spacing.paragraph, r.paragraph),
+    codeScale: code === EMPTY_RECORD ? r.codeScale.default : numberIn(code.scale, r.codeScale),
+    tables: oneOf(root.tables, TABLE_CHOICES, r.tables.default),
+    theme: oneOf(root.theme, THEME_CHOICES, r.theme.default),
   };
 }
 
@@ -243,8 +275,128 @@ export type MarkdownWidthPreset = (typeof MARKDOWN_WIDTH_PRESETS)[number]["id"] 
 /** The preset the values match: full width, a preset width, else custom. */
 export function markdownWidthPreset(values: { width: number; fullWidth: boolean }): MarkdownWidthPreset {
   if (values.fullWidth) return "fullWidth";
-  const match = MARKDOWN_WIDTH_PRESETS.find((preset) => "width" in preset && preset.width === values.width);
-  return match ? match.id : "custom";
+  switch (values.width) {
+    case 56:
+      return "narrow";
+    case 72:
+      return "comfortable";
+    case 100:
+      return "wide";
+    case 160:
+      return "extraWide";
+    case 300:
+      return "ultraWide";
+    default:
+      return "custom";
+  }
+}
+
+let widthSource = "";
+let widthLen = 0;
+let widthAt = 0;
+let widthChPixels = 1;
+
+function widthSkipSpace(): void {
+  while (widthAt < widthLen && widthSource.charCodeAt(widthAt) === 32) widthAt += 1;
+}
+
+function widthFactor(): number {
+  widthSkipSpace();
+  if (widthAt >= widthLen) return Number.NaN;
+  const ch = widthSource.charCodeAt(widthAt);
+  if (ch === 45) {
+    widthAt += 1;
+    return -widthFactor();
+  }
+  if (ch === 40) {
+    widthAt += 1;
+    const value = widthExpression();
+    if (Number.isNaN(value)) return Number.NaN;
+    widthSkipSpace();
+    if (widthAt >= widthLen || widthSource.charCodeAt(widthAt++) !== 41) return Number.NaN;
+    return value;
+  }
+  const numStart = widthAt;
+  let intVal = 0;
+  let intDigits = 0;
+  let hasDot = false;
+  let fracDigits = 0;
+  while (widthAt < widthLen) {
+    const c = widthSource.charCodeAt(widthAt);
+    if (c >= 48 && c <= 57) {
+      intVal = intVal * 10 + (c - 48);
+      intDigits += 1;
+      widthAt += 1;
+    } else {
+      break;
+    }
+  }
+  if (widthAt < widthLen && widthSource.charCodeAt(widthAt) === 46) {
+    hasDot = true;
+    widthAt += 1;
+    while (widthAt < widthLen) {
+      const c = widthSource.charCodeAt(widthAt);
+      if (c >= 48 && c <= 57) {
+        fracDigits += 1;
+        widthAt += 1;
+      } else {
+        break;
+      }
+    }
+  }
+  if (intDigits === 0 && fracDigits === 0) return Number.NaN;
+  const number = !hasDot && intDigits <= 15 ? intVal : Number.parseFloat(widthSource.slice(numStart, widthAt));
+  while (widthAt < widthLen) {
+    const c = widthSource.charCodeAt(widthAt);
+    if (c === 32 || (c >= 9 && c <= 13)) {
+      widthAt += 1;
+    } else if (c >= 128 && WHITESPACE_CHAR_RE.test(widthSource[widthAt]!)) {
+      widthAt += 1;
+    } else {
+      break;
+    }
+  }
+  if (widthAt + 1 < widthLen) {
+    const u0 = widthSource.charCodeAt(widthAt);
+    const u1 = widthSource.charCodeAt(widthAt + 1);
+    if ((u0 === 99 || u0 === 67) && (u1 === 104 || u1 === 72)) {
+      widthAt += 2;
+      return number;
+    }
+    if ((u0 === 112 || u0 === 80) && (u1 === 116 || u1 === 84 || u1 === 120 || u1 === 88)) {
+      widthAt += 2;
+      return number / widthChPixels;
+    }
+  }
+  return number;
+}
+
+function widthTerm(): number {
+  let value = widthFactor();
+  if (Number.isNaN(value)) return Number.NaN;
+  for (widthSkipSpace(); widthAt < widthLen; widthSkipSpace()) {
+    const op = widthSource.charCodeAt(widthAt);
+    if (op !== 42 && op !== 47) break;
+    widthAt += 1;
+    const right = widthFactor();
+    if (Number.isNaN(right)) return Number.NaN;
+    value = op === 42 ? value * right : value / right;
+  }
+  return value;
+}
+
+function widthExpression(): number {
+  let value = widthTerm();
+  if (Number.isNaN(value)) return Number.NaN;
+  for (widthSkipSpace(); widthAt < widthLen; widthSkipSpace()) {
+    const op = widthSource.charCodeAt(widthAt);
+    if (op !== 43 && op !== 45) break;
+    widthAt += 1;
+    const right = widthTerm();
+    if (Number.isNaN(right)) return Number.NaN;
+    value = op === 43 ? value + right : value - right;
+  }
+  return value;
 }
 
 /**
@@ -255,65 +407,23 @@ export function markdownWidthPreset(values: { width: number; fullWidth: boolean 
  * not yet clamped, or null when the text is not a width.
  */
 export function parseWidthInput(text: string, chPixels: number): number | null {
-  const source = text
-    .trim()
-    .toLowerCase()
-    // 1,600 is a thousands separator; 90,5 a decimal comma.
-    .replace(/(\d),(\d{3})(?!\d)/g, "$1$2")
-    .replace(/,/g, ".")
-    .replace(/×/g, "*")
-    .replace(/÷/g, "/");
-  if (!source || source.length > 80) return null;
-  let at = 0;
-  const space = () => {
-    while (source[at] === " ") at++;
-  };
-  const fail = Symbol("fail");
-  const term = (): number => {
-    let value = factor();
-    for (space(); source[at] === "*" || source[at] === "/"; space()) {
-      const op = source[at++];
-      const right = factor();
-      value = op === "*" ? value * right : value / right;
-    }
-    return value;
-  };
-  const expression = (): number => {
-    let value = term();
-    for (space(); source[at] === "+" || source[at] === "-"; space()) {
-      const op = source[at++];
-      const right = term();
-      value = op === "+" ? value + right : value - right;
-    }
-    return value;
-  };
-  function factor(): number {
-    space();
-    if (source[at] === "-") {
-      at++;
-      return -factor();
-    }
-    if (source[at] === "(") {
-      at++;
-      const value = expression();
-      space();
-      if (source[at++] !== ")") throw fail;
-      return value;
-    }
-    const match = /^(\d+(?:\.\d*)?|\.\d+)\s*(ch|pt|px)?/.exec(source.slice(at));
-    if (!match) throw fail;
-    at += match[0].length;
-    const number = Number.parseFloat(match[1]!);
-    return match[2] === "pt" || match[2] === "px" ? number / chPixels : number;
+  let source = text.trim();
+  if (!source) return null;
+  // 1,600 is a thousands separator; 90,5 a decimal comma.
+  if (source.includes(",")) {
+    source = source.replace(THOUSANDS_COMMA_RE, "$1$2").replace(COMMA_RE, ".");
   }
-  try {
-    const value = expression();
-    space();
-    return at === source.length && Number.isFinite(value) ? value : null;
-  } catch (error) {
-    if (error === fail) return null;
-    throw error;
-  }
+  if (source.includes("×")) source = source.replace(TIMES_RE, "*");
+  if (source.includes("÷")) source = source.replace(DIVIDE_RE, "/");
+  if (source.length > 80) return null;
+  widthSource = source;
+  widthLen = source.length;
+  widthAt = 0;
+  widthChPixels = chPixels;
+  const value = widthExpression();
+  if (Number.isNaN(value)) return null;
+  widthSkipSpace();
+  return widthAt === widthLen && Number.isFinite(value) ? value : null;
 }
 
 /** The width of one character (`0`) of the reading column's font, in CSS pixels. */
@@ -333,7 +443,13 @@ export function cssValue(value: unknown): string | null {
   if (typeof value === "number") return Number.isFinite(value) ? String(value) : null;
   if (typeof value !== "string") return null;
   const text = value.trim();
-  if (!text || text.length > 300 || /[;{}<>\\]|\/\*/.test(text)) return null;
+  const len = text.length;
+  if (len === 0 || len > 300) return null;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 59 || c === 123 || c === 125 || c === 60 || c === 62 || c === 92) return null;
+    if (c === 47 && i + 1 < len && text.charCodeAt(i + 1) === 42) return null;
+  }
   return text;
 }
 
@@ -352,74 +468,113 @@ function color(value: unknown): string | null {
 }
 
 const object = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : EMPTY_RECORD;
+
+function validCodeThemeName(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0) return null;
+  for (let i = 0; i < value.length; i += 1) {
+    const c = value.charCodeAt(i);
+    const ok = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 45;
+    if (!ok) return null;
+  }
+  return value;
+}
 
 /** The `--cmux-md-*` values the settings set (only those; the rest keep their defaults). */
 export function markdownStyleVariables(settings: unknown): Partial<Record<MarkdownStyleVariable, string>> {
-  const root = object(settings);
-  const font = object(root.font);
-  const headings = object(root.headings);
-  const code = object(root.code);
-  const layout = object(root.layout);
-  const spacing = object(root.spacing);
-  const colors = object(root.colors);
   const out: Partial<Record<MarkdownStyleVariable, string>> = {};
-  const put = (name: MarkdownStyleVariable, value: string | null) => {
-    if (value !== null) out[name] = value;
-  };
-  const preset = typeof font.preset === "string" ? MARKDOWN_FONT_PRESETS[font.preset as MarkdownFontPreset] : undefined;
-  put("--cmux-md-font-family", cssValue(font.family) ?? (preset && font.preset !== "system" ? preset : null));
-  put("--cmux-md-font-size", length(font.size));
-  put("--cmux-md-font-weight", cssValue(font.weight));
-  put("--cmux-md-line-height", cssValue(font.lineHeight));
-  put("--cmux-md-heading-font-family", cssValue(headings.family));
-  put("--cmux-md-heading-weight", cssValue(headings.weight));
-  put("--cmux-md-heading-line-height", cssValue(headings.lineHeight));
-  put("--cmux-md-heading-color", color(headings.color));
-  const levels = [
-    "--cmux-md-h1-size",
-    "--cmux-md-h2-size",
-    "--cmux-md-h3-size",
-    "--cmux-md-h4-size",
-    "--cmux-md-h5-size",
-    "--cmux-md-h6-size",
-  ] as const;
-  const scale =
-    typeof headings.scale === "number" && headings.scale >= 1 && headings.scale <= 3 ? headings.scale : null;
-  levels.forEach((name, index) => {
-    const sizes = Array.isArray(headings.sizes) ? headings.sizes : [];
-    const explicit = sizes[index] !== undefined ? length(sizes[index], "em") : null;
-    const scaled = scale ? `${Number((scale ** (4 - index)).toFixed(3))}em` : null;
-    put(name, explicit ?? scaled);
-  });
-  put("--cmux-md-code-font-family", cssValue(code.family));
-  if (typeof code.scale === "number" && Number.isFinite(code.scale))
-    put("--cmux-md-code-scale", String(numberIn(code.scale, MARKDOWN_READING.codeScale)));
-  put("--cmux-md-code-inline-size", length(code.inlineSize, "em"));
-  put("--cmux-md-code-block-size", length(code.blockSize));
-  put("--cmux-md-code-line-height", cssValue(code.lineHeight));
-  put("--cmux-md-code-background", color(code.background));
-  const width =
-    typeof layout.width === "number" && Number.isFinite(layout.width) ? `${clampWidth(layout.width)}ch` : null;
-  put("--cmux-md-content-width", layout.fullWidth === true ? "none" : (width ?? length(layout.maxWidth)));
-  put("--cmux-md-page-padding", length(layout.padding));
-  put("--cmux-md-paragraph-spacing", length(spacing.paragraph, "em"));
-  put("--cmux-md-list-spacing", length(spacing.list));
-  put("--cmux-md-list-indent", length(spacing.listIndent));
-  put("--cmux-md-text-color", color(colors.text));
-  put("--cmux-md-link-color", color(colors.link));
-  put("--cmux-md-quote-color", color(colors.quote));
-  const quoteBorder = color(colors.quoteBorder);
-  if (quoteBorder) put("--cmux-md-quote-border", `3px solid ${quoteBorder}`);
-  const tableBorder = color(colors.tableBorder);
-  if (tableBorder) put("--cmux-md-table-border", `1px solid ${tableBorder}`);
-  put("--cmux-md-table-header-background", color(colors.tableHeader));
-  put("--cmux-md-selection-color", color(colors.selection));
-  put("--cmux-md-caret-color", color(colors.caret));
-  const taskChecked = color(colors.taskChecked);
-  put("--cmux-md-task-checked-color", taskChecked);
-  // The on-accent ink suits only the theme accent: a custom fill takes the page color as its check.
-  if (taskChecked) put("--cmux-md-task-check-color", "var(--cmux-surface-solid, Canvas)");
+  const root = object(settings);
+  if (root === EMPTY_RECORD) return out;
+  const font = object(root.font);
+  if (font !== EMPTY_RECORD) {
+    const preset =
+      typeof font.preset === "string" ? MARKDOWN_FONT_PRESETS[font.preset as MarkdownFontPreset] : undefined;
+    const fontFamily = cssValue(font.family) ?? (preset && font.preset !== "system" ? preset : null);
+    if (fontFamily !== null) out["--cmux-md-font-family"] = fontFamily;
+    const fontSize = length(font.size);
+    if (fontSize !== null) out["--cmux-md-font-size"] = fontSize;
+    const fontWeight = cssValue(font.weight);
+    if (fontWeight !== null) out["--cmux-md-font-weight"] = fontWeight;
+    const lineHeight = cssValue(font.lineHeight);
+    if (lineHeight !== null) out["--cmux-md-line-height"] = lineHeight;
+  }
+  const headings = object(root.headings);
+  if (headings !== EMPTY_RECORD) {
+    const headingFamily = cssValue(headings.family);
+    if (headingFamily !== null) out["--cmux-md-heading-font-family"] = headingFamily;
+    const headingWeight = cssValue(headings.weight);
+    if (headingWeight !== null) out["--cmux-md-heading-weight"] = headingWeight;
+    const headingLineHeight = cssValue(headings.lineHeight);
+    if (headingLineHeight !== null) out["--cmux-md-heading-line-height"] = headingLineHeight;
+    const headingColor = color(headings.color);
+    if (headingColor !== null) out["--cmux-md-heading-color"] = headingColor;
+    const scale =
+      typeof headings.scale === "number" && headings.scale >= 1 && headings.scale <= 3 ? headings.scale : null;
+    const sizes = Array.isArray(headings.sizes) ? headings.sizes : null;
+    if (sizes !== null || scale !== null) {
+      for (let index = 0; index < 6; index += 1) {
+        const explicit = sizes && sizes[index] !== undefined ? length(sizes[index], "em") : null;
+        const value = explicit ?? (scale ? `${Number((scale ** (4 - index)).toFixed(3))}em` : null);
+        if (value !== null) out[HEADING_LEVELS[index]!] = value;
+      }
+    }
+  }
+  const code = object(root.code);
+  if (code !== EMPTY_RECORD) {
+    const codeFamily = cssValue(code.family);
+    if (codeFamily !== null) out["--cmux-md-code-font-family"] = codeFamily;
+    if (typeof code.scale === "number" && Number.isFinite(code.scale))
+      out["--cmux-md-code-scale"] = String(numberIn(code.scale, MARKDOWN_READING.codeScale));
+    const codeInlineSize = length(code.inlineSize, "em");
+    if (codeInlineSize !== null) out["--cmux-md-code-inline-size"] = codeInlineSize;
+    const codeBlockSize = length(code.blockSize);
+    if (codeBlockSize !== null) out["--cmux-md-code-block-size"] = codeBlockSize;
+    const codeLineHeight = cssValue(code.lineHeight);
+    if (codeLineHeight !== null) out["--cmux-md-code-line-height"] = codeLineHeight;
+    const codeBackground = color(code.background);
+    if (codeBackground !== null) out["--cmux-md-code-background"] = codeBackground;
+  }
+  const layout = object(root.layout);
+  if (layout !== EMPTY_RECORD) {
+    const width =
+      typeof layout.width === "number" && Number.isFinite(layout.width) ? `${clampWidth(layout.width)}ch` : null;
+    const contentWidth = layout.fullWidth === true ? "none" : (width ?? length(layout.maxWidth));
+    if (contentWidth !== null) out["--cmux-md-content-width"] = contentWidth;
+    const pagePadding = length(layout.padding);
+    if (pagePadding !== null) out["--cmux-md-page-padding"] = pagePadding;
+  }
+  const spacing = object(root.spacing);
+  if (spacing !== EMPTY_RECORD) {
+    const paragraphSpacing = length(spacing.paragraph, "em");
+    if (paragraphSpacing !== null) out["--cmux-md-paragraph-spacing"] = paragraphSpacing;
+    const listSpacing = length(spacing.list);
+    if (listSpacing !== null) out["--cmux-md-list-spacing"] = listSpacing;
+    const listIndent = length(spacing.listIndent);
+    if (listIndent !== null) out["--cmux-md-list-indent"] = listIndent;
+  }
+  const colors = object(root.colors);
+  if (colors !== EMPTY_RECORD) {
+    const textColor = color(colors.text);
+    if (textColor !== null) out["--cmux-md-text-color"] = textColor;
+    const linkColor = color(colors.link);
+    if (linkColor !== null) out["--cmux-md-link-color"] = linkColor;
+    const quoteColor = color(colors.quote);
+    if (quoteColor !== null) out["--cmux-md-quote-color"] = quoteColor;
+    const quoteBorder = color(colors.quoteBorder);
+    if (quoteBorder) out["--cmux-md-quote-border"] = `3px solid ${quoteBorder}`;
+    const tableBorder = color(colors.tableBorder);
+    if (tableBorder) out["--cmux-md-table-border"] = `1px solid ${tableBorder}`;
+    const tableHeader = color(colors.tableHeader);
+    if (tableHeader !== null) out["--cmux-md-table-header-background"] = tableHeader;
+    const selectionColor = color(colors.selection);
+    if (selectionColor !== null) out["--cmux-md-selection-color"] = selectionColor;
+    const caretColor = color(colors.caret);
+    if (caretColor !== null) out["--cmux-md-caret-color"] = caretColor;
+    const taskChecked = color(colors.taskChecked);
+    if (taskChecked !== null) out["--cmux-md-task-checked-color"] = taskChecked;
+    // The on-accent ink suits only the theme accent: a custom fill takes the page color as its check.
+    if (taskChecked) out["--cmux-md-task-check-color"] = "var(--cmux-surface-solid, Canvas)";
+  }
   return out;
 }
 
@@ -434,20 +589,21 @@ export function markdownBehavior(settings: unknown): {
   return {
     defaultMode: root.defaultMode === "source" ? "source" : "rich",
     toolbar: root.toolbar !== false,
-    tables: oneOf(root.tables, ["scroll", "wrap"], "scroll"),
-    theme: oneOf(root.theme, ["app", "light", "dark"], "app"),
+    tables: oneOf(root.tables, TABLE_CHOICES, "scroll"),
+    theme: oneOf(root.theme, THEME_CHOICES, "app"),
   };
 }
 
 /** The code theme setting: `"terminal"` or Shiki theme names per scheme. */
 export function markdownCodeTheme(settings: unknown): { light: string; dark: string } {
-  const theme = object(settings).code ? object(object(settings).code).theme : undefined;
-  const name = (value: unknown) => (typeof value === "string" && /^[a-z0-9-]+$/i.test(value) ? value : null);
+  const code = object(settings).code;
+  const theme = code ? object(code).theme : undefined;
   if (theme && typeof theme === "object") {
     const pair = theme as { light?: unknown; dark?: unknown };
-    return { light: name(pair.light) ?? "terminal", dark: name(pair.dark) ?? name(pair.light) ?? "terminal" };
+    const light = validCodeThemeName(pair.light);
+    return { light: light ?? "terminal", dark: validCodeThemeName(pair.dark) ?? light ?? "terminal" };
   }
-  const single = name(theme) ?? "terminal";
+  const single = validCodeThemeName(theme) ?? "terminal";
   return { light: single, dark: single };
 }
 
@@ -471,9 +627,11 @@ function styleElement(doc: Document, id: string): HTMLStyleElement {
  */
 export function applyMarkdownLook(settings: unknown, themeCSS: string | undefined, doc: Document = document): void {
   const variables = markdownStyleVariables(settings);
-  const body = Object.entries(variables)
-    .map(([name, value]) => `  ${name}: ${value};`)
-    .join("\n");
+  let body = "";
+  for (const name in variables) {
+    const value = variables[name as MarkdownStyleVariable];
+    if (value !== undefined) body += body ? `\n  ${name}: ${value};` : `  ${name}: ${value};`;
+  }
   styleElement(doc, SETTINGS_STYLE).textContent = body ? `:root {\n${body}\n}\n` : "";
   const theme = styleElement(doc, THEME_STYLE);
   if (themeCSS !== undefined) {
@@ -513,6 +671,9 @@ export function bindMarkdownLook(
 ): () => void {
   let applied: unknown = null;
   let codeKey = "";
+  let lastLight = "";
+  let lastDark = "";
+  let lastAppearance: DiffViewerAppearance | undefined;
   const update = () => {
     const { look, phase } = store.getState();
     if (phase !== "ready" || look === applied) return;
@@ -520,7 +681,13 @@ export function bindMarkdownLook(
     if (look.appearance) apply.appearance?.(look.appearance);
     applyMarkdownLook(look.settings, look.themeCSS ?? "", doc);
     const names = markdownCodeTheme(look.settings);
+    if (codeKey !== "" && names.light === lastLight && names.dark === lastDark && look.appearance === lastAppearance) {
+      return;
+    }
     const key = JSON.stringify([names, look.appearance ?? null]);
+    lastLight = names.light;
+    lastDark = names.dark;
+    lastAppearance = look.appearance;
     if (key === codeKey) return;
     const first = codeKey === "";
     codeKey = key;
