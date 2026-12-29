@@ -22,6 +22,7 @@ pub(crate) async fn run(
     archived: bool,
     json_out: bool,
 ) -> Result<()> {
+    let sessions = crate::cli::run::batch_read::expand_session_targets(&sessions)?;
     let mut ids = Vec::with_capacity(sessions.len());
     for key in &sessions {
         ids.push(resolve_id(&client, &expand_session_key(key)?).await?);
