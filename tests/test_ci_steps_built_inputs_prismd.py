@@ -175,5 +175,23 @@ class BuiltInputsPrismdCacheTest(unittest.TestCase):
                 self.assertIsNone(ci_steps._built_inputs_shared_file("deadbeef"))
 
 
+    def test_step_env_persists_runner_tool_cache_under_cmux_ci_cache_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cmux-cache"
+            tools = str(Path(td) / "ephemeral-tools")
+            base = {"PATH": "/usr/bin:/bin", "CMUX_CI_CACHE_DIR": str(cache)}
+            env = ci_steps.step_env(base, tools)
+            self.assertEqual(env.get("RUNNER_TOOL_CACHE"), str(cache / "tool-cache"))
+            self.assertTrue((cache / "tool-cache").is_dir())
+
+            existing = str(Path(td) / "existing-tool-cache")
+            env2 = ci_steps.step_env({**base, "RUNNER_TOOL_CACHE": existing}, tools)
+            self.assertEqual(env2.get("RUNNER_TOOL_CACHE"), existing)
+
+            env3 = ci_steps.step_env({"PATH": "/usr/bin:/bin"}, tools)
+            self.assertNotIn("RUNNER_TOOL_CACHE", env3)
+
+
 if __name__ == "__main__":
     unittest.main()
+

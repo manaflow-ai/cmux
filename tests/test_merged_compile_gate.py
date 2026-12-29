@@ -426,14 +426,19 @@ class RealMerger(unittest.TestCase):
     """Merger in a real clone with a bare origin: the merge commit is the tip and head merged, pushed to a custom
     ref and dropped; a conflict raises Conflict."""
 
+    def _git_env(self):
+        return {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
     def git(self, *args, cwd):
-        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, check=True,
+                              capture_output=True, text=True, env=self._git_env()).stdout.strip()
 
     def fixture(self, d, *, tip_b):
         """Base a=1 b=1; the pull request sets b; the tip sets a=2, and b to TIP_B when given (a conflict)."""
+        env = self._git_env()
         origin, work = d / "origin.git", d / "work"
-        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
-        subprocess.run(["git", "init", "-q", "-b", "feat-cmux-next", str(work)], check=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True, env=env)
+        subprocess.run(["git", "init", "-q", "-b", "feat-cmux-next", str(work)], check=True, env=env)
         for args in (("config", "user.email", "t@example.invalid"), ("config", "user.name", "t"),
                      ("remote", "add", "origin", str(origin))):
             self.git(*args, cwd=work)

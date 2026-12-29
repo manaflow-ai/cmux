@@ -665,12 +665,70 @@ rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
 ) >"$BASE_TMP/g4.log" 2>&1 &
 pid_g4=$!
 
+(
+  set -euo pipefail
+  init_stub_bin "$BASE_TMP/g5"
+  TC="$TMP/tc"
+  mkdir -p "$TC/cmux-tui/crates/cmux-tailnet" "$TC/scripts/cmux-next" "$TC/scripts/ci" "$TC/webviews" "$TC/tests"
+  printf '[toolchain]\nchannel = "1.95.0"\n' >"$TC/cmux-tui/rust-toolchain.toml"
+  printf '1.27.1\n' >"$TC/cmux-tui/crates/cmux-tailnet/go-version"
+  printf '{"devEngines": {"packageManager": {"name": "bun", "version": "1.4.4"}}}\n' >"$TC/webviews/package.json"
+  printf '#!/bin/bash\nexit 0\n' >"$TC/scripts/ci/init-submodule.sh"
+  cat >"$TC/scripts/ci/clippy-base-seed.sh" <<'SEEDSH'
+#!/bin/bash
+if [[ "$1" == cargo-home-prepare ]]; then
+  want="$PWD/.build/clippy-seed-cargo-home"
+  mkdir -p "$want"
+  echo "$want"
+fi
+SEEDSH
+  cat >"$TC/tests/test_react_doctor_gate.py" <<'RDPY'
+print("gate tests ok")
+RDPY
+  cat >"$TC/scripts/ci/react_doctor_gate.py" <<'RDGATE'
+import shutil
+def select_projects(paths):
+    return ["webviews"] if any(p.startswith("webviews/") for p in paths) else []
+if __name__ == "__main__":
+    print(f"rd-gate bun={shutil.which('bun')} node={shutil.which('node')}")
+RDGATE
+  chmod +x "$TC/scripts/ci/clippy-base-seed.sh" "$TC/scripts/ci/init-submodule.sh"
+  git_fixture_init "$TC" && git -C "$TC" add -A && git -C "$TC" -c user.email=t@t -c user.name=t commit -qm base
+  tbase=$(git -C "$TC" rev-parse HEAD)
+  echo "export const x = 1;" >"$TC/webviews/app.tsx"
+  git -C "$TC" add -A && git -C "$TC" -c user.email=t@t -c user.name=t commit -qm "touch webviews"
+
+  # Persistent CMUX_CI_CACHE_DIR/tools reuse in react-doctor without invoking curl.
+  rm -f "$TMP/bin/bun"
+  printf '#!/bin/bash\nif [[ "${1:-}" == -m ]]; then echo x86_64; else echo Linux; fi\n' >"$TMP/bin/uname"
+  chmod +x "$TMP/bin/uname"
+  CACHE_DIR="$TMP/shared-cache"
+  mkdir -p "$CACHE_DIR/tools/bun-1.4.4/bin" "$CACHE_DIR/tools/node-v24.22.1-linux-x64/bin"
+  printf '#!/bin/bash\necho "1.4.4"\n' >"$CACHE_DIR/tools/bun-1.4.4/bin/bun"
+  printf '#!/bin/bash\necho "v24.22.1"\n' >"$CACHE_DIR/tools/node-v24.22.1-linux-x64/bin/node"
+  printf '#!/bin/bash\necho "curl-called $*" >&2; exit 99\n' >"$TMP/bin/curl"
+  chmod +x "$CACHE_DIR/tools/bun-1.4.4/bin/bun" "$CACHE_DIR/tools/node-v24.22.1-linux-x64/bin/node" "$TMP/bin/curl"
+  out=$( (cd "$TC" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k CMUX_CI_CACHE_DIR="$CACHE_DIR" /bin/bash "$SCRIPT" react-doctor "$tbase") 2>&1) || fail "react-doctor cached tools failed: $out"
+  grep -Fq "rd-gate bun=$CACHE_DIR/tools/bun-1.4.4/bin/bun node=$CACHE_DIR/tools/node-v24.22.1-linux-x64/bin/node" < <(printf '%s\n' "$out") || fail "react-doctor did not reuse CMUX_CI_CACHE_DIR/tools: $out"
+
+  # Persistent CMUX_CI_CACHE_DIR/tools/go-1.27.1 reuse in use_pinned_go without invoking curl.
+  mkdir -p "$CACHE_DIR/tools/go-1.27.1/go/bin"
+  printf '#!/bin/bash\necho "go version go1.27.1 linux/amd64"\n' >"$CACHE_DIR/tools/go-1.27.1/go/bin/go"
+  printf '#!/bin/bash\n' >"$TMP/bin/zig"
+  printf 'print("cargo-locks: 0 stale")\n' >"$TC/scripts/cmux-next/cargo-locks.py"
+  chmod +x "$CACHE_DIR/tools/go-1.27.1/go/bin/go" "$TMP/bin/zig"
+  out=$( (cd "$TC" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k CMUX_CI_CACHE_DIR="$CACHE_DIR" /bin/bash "$SCRIPT" head-check "$tbase") 2>&1) || fail "head-check cached go failed: $out"
+  grep -Fq "go: $CACHE_DIR/tools/go-1.27.1/go/bin/go (go1.27.1)" < <(printf '%s\n' "$out") || fail "use_pinned_go did not reuse CMUX_CI_CACHE_DIR/tools: $out"
+) >"$BASE_TMP/g5.log" 2>&1 &
+pid_g5=$!
+
 bg_fail=0
 for spec in \
   "work:$pid_g1:$BASE_TMP/g1.log" \
   "origin-land-gates:$pid_g2:$BASE_TMP/g2.log" \
   "clippy-compile:$pid_g3:$BASE_TMP/g3.log" \
-  "preseed-noop:$pid_g4:$BASE_TMP/g4.log"
+  "preseed-noop:$pid_g4:$BASE_TMP/g4.log" \
+  "tools-cache:$pid_g5:$BASE_TMP/g5.log"
 do
   label="${spec%%:*}"
   rest="${spec#*:}"
@@ -684,3 +742,4 @@ do
 done
 [[ "$bg_fail" == 0 ]] || exit 1
 printf 'feat-parity-check tests: ok\n'
+

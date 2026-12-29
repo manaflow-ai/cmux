@@ -570,14 +570,28 @@ requiredChecksBranch=feat-cmux-next
 # Go at cmux-tailnet's pin (crates/cmux-tailnet/go-version) first on PATH: its build.rs builds libtailscale with
 # it (CI: actions/setup-go). A pool worker without that Go gets the release tarball in .build/tools, checked
 # against the sha256 go.dev publishes for it (2026-11-20: cmux#46751 clippy failed with "go was not found").
+# Shared persistent tool cache when the fleet worker provides CMUX_CI_CACHE_DIR (matching
+# ensure-web-bundles.sh and run-webviews-tests.sh), falling back to checkout-local $root/.build/tools.
+parity_tools_dir() {
+  local base="${CMUX_CI_CACHE_DIR:-}"
+  if [[ -n "$base" ]] && mkdir -p "$base/tools" 2>/dev/null && [[ -w "$base/tools" ]]; then
+    printf '%s
+' "$base/tools"
+  else
+    mkdir -p "$root/.build/tools"
+    printf '%s
+' "$root/.build/tools"
+  fi
+}
 use_pinned_go() { # ROOT
-  local want have dir tmp file sum got goarch
+  local want have tools_dir dir stage tmp file sum got goarch
   want="$(tr -d '[:space:]' <"$1/cmux-tui/crates/cmux-tailnet/go-version")" || return 3
   have="$(go version 2>/dev/null | awk '{print $3}')" || true
   if [[ "$have" == "go$want" ]]; then echo "go: $(command -v go) ($have)"; return 0; fi
   case "$(uname -m)" in x86_64) goarch=amd64 ;; aarch64 | arm64) goarch=arm64 ;; *) echo "error: no Go for $(uname -m)" >&2; return 3 ;; esac
   file="go$want.linux-$goarch.tar.gz"
-  dir="$1/.build/tools/go-$want"
+  tools_dir="$(parity_tools_dir)"
+  dir="$tools_dir/go-$want"
   if [[ ! -x "$dir/go/bin/go" ]]; then
     tmp="$(mktemp -d)"
     sum="$(curl -fsSL --retry 5 'https://go.dev/dl/?mode=json&include=all' | python3 -c '
@@ -587,11 +601,16 @@ for rel in json.load(sys.stdin):
         if f["filename"] == sys.argv[1]:
             print(f["sha256"])
             sys.exit(0)
-sys.exit(1)' "$file")" || { echo "error: go.dev lists no $file" >&2; return 3; }
-    curl -fsSL --retry 5 -o "$tmp/go.tgz" "https://go.dev/dl/$file" || { echo "error: download of $file failed" >&2; return 3; }
+sys.exit(1)' "$file")" || { rm -rf "$tmp"; echo "error: go.dev lists no $file" >&2; return 3; }
+    curl -fsSL --retry 5 -o "$tmp/go.tgz" "https://go.dev/dl/$file" || { rm -rf "$tmp"; echo "error: download of $file failed" >&2; return 3; }
     got="$(sha256sum "$tmp/go.tgz" | cut -d' ' -f1)"
-    [[ "$got" == "$sum" ]] || { echo "error: $file sha256 $got is not the published $sum" >&2; return 3; }
-    rm -rf "$dir.part" && mkdir -p "$dir.part" && tar -xzf "$tmp/go.tgz" -C "$dir.part" && rm -rf "$dir" && mv "$dir.part" "$dir" || return 3
+    [[ "$got" == "$sum" ]] || { rm -rf "$tmp"; echo "error: $file sha256 $got is not the published $sum" >&2; return 3; }
+    stage="$(mktemp -d "$tools_dir/.go-$want.XXXXXX")" || { rm -rf "$tmp"; return 3; }
+    tar -xzf "$tmp/go.tgz" -C "$stage" || { rm -rf "$tmp" "$stage"; return 3; }
+    if ! mv "$stage" "$dir" 2>/dev/null; then
+      rm -rf "$stage"
+      [[ -x "$dir/go/bin/go" ]] || { rm -rf "$tmp"; return 3; }
+    fi
     rm -rf "$tmp"
   fi
   export PATH="$dir/go/bin:$PATH" GOROOT="$dir/go"
@@ -960,11 +979,18 @@ if [[ "$mode" == land-gates ]]; then
       lg_rc=0
       # --base: TIP, the gate's own base (never the pull request's); a staged copy rebased onto it by a clean
       # 3-way merge that equals the tree's file is kept too, so a base edit after staging needs no restage.
-      python3 -IB "$stable_root/scripts/ci/staged_tests.py" check --root "$stable_root" --tree "$tree" --base "$1" \
-        --changed-file "$lg_dir/changed" || lg_rc=$?
-      [[ "$lg_rc" -ne 1 ]] || exit 1
-      python3 -IB "$stable_root/scripts/ci/staged_tests.py" overlay --root "$stable_root" --tree "$tree" \
-        --base "$1" || exit 3
+      if grep -Fq -- "--check-changed-file" "$stable_root/scripts/ci/staged_tests.py" 2>/dev/null; then
+        python3 -IB "$stable_root/scripts/ci/staged_tests.py" overlay --root "$stable_root" --tree "$tree" --base "$1" \
+          --check-changed-file "$lg_dir/changed" || lg_rc=$?
+        [[ "$lg_rc" -ne 1 ]] || exit 1
+        [[ "$lg_rc" -eq 0 ]] || exit 3
+      else
+        python3 -IB "$stable_root/scripts/ci/staged_tests.py" check --root "$stable_root" --tree "$tree" --base "$1" \
+          --changed-file "$lg_dir/changed" || lg_rc=$?
+        [[ "$lg_rc" -ne 1 ]] || exit 1
+        python3 -IB "$stable_root/scripts/ci/staged_tests.py" overlay --root "$stable_root" --tree "$tree" \
+          --base "$1" || exit 3
+      fi
     elif [[ -n "$overlay_dir" ]]; then
       mkdir -p "$tree/scripts/ci" && cp -pR "$overlay_dir/." "$tree/scripts/ci/" || exit 3
       echo "land-gate checkout: $overlay_count scripts/ci file(s) of this checkout's ci-stable overlay laid over it"
@@ -1134,20 +1160,57 @@ if [[ "$mode" == react-doctor ]]; then
   echo "projects: ${projects:-none}"
   if [[ -n "$projects" ]]; then
     rd_bun=1.4.4 rd_node=24.22.1
-    rd_tools() { # the workflow's Setup Bun and Setup Node pins, in the step's .build when the host has others
-      local bdir="$root/.build/tools/bun-$rd_bun" ndir="$root/.build/tools/node-$rd_node" arch
+    rd_tools() { # the workflow's Setup Bun and Setup Node pins, cached under CMUX_CI_CACHE_DIR/tools (else .build/tools)
+      local tools_dir="" node_os="" arch="" bdir="" ndir="" need_bun=0 need_node=0 p_bun="" p_node="" rc_bun=0 rc_node=0
       if [[ "$(bun --version 2>/dev/null || true)" != "$rd_bun" ]]; then
-        [[ -x "$bdir/bin/bun" ]] || { mkdir -p "$bdir"; curl -fsSL https://bun.sh/install | BUN_INSTALL="$bdir" bash -s "bun-v$rd_bun" >/dev/null || return 3; }
-        PATH="$bdir/bin:$PATH"
+        need_bun=1
       fi
       if [[ "$(node --version 2>/dev/null || true)" != "v$rd_node" ]]; then
-        case "$(uname -m)" in x86_64) arch=x64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "error: no node for $(uname -m)" >&2; return 3 ;; esac
-        if [[ ! -x "$ndir/bin/node" ]]; then
-          mkdir -p "$ndir"
-          curl -fsSL "https://nodejs.org/dist/v$rd_node/node-v$rd_node-linux-$arch.tar.xz" | tar -xJ -C "$ndir" --strip-components=1 || return 3
-        fi
-        PATH="$ndir/bin:$PATH"
+        need_node=1
       fi
+      if [[ "$need_bun" -eq 1 || "$need_node" -eq 1 ]]; then
+        tools_dir="$(parity_tools_dir)"
+        bdir="$tools_dir/bun-$rd_bun"
+      fi
+      if [[ "$need_node" -eq 1 ]]; then
+        node_os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+        case "$(uname -m)" in x86_64) arch=x64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "error: no node for $(uname -m)" >&2; return 3 ;; esac
+        ndir="$tools_dir/node-v$rd_node-$node_os-$arch"
+      fi
+      if [[ "$need_bun" -eq 1 && ! -x "$bdir/bin/bun" ]]; then
+        (
+          stage="$(mktemp -d "$tools_dir/.bun-$rd_bun.XXXXXX")" || exit 3
+          if ! curl -fsSL https://bun.sh/install | BUN_INSTALL="$stage" bash -s "bun-v$rd_bun" >/dev/null; then
+            rm -rf "$stage"
+            exit 3
+          fi
+          if ! mv "$stage" "$bdir" 2>/dev/null; then
+            rm -rf "$stage"
+            [[ -x "$bdir/bin/bun" ]] || exit 3
+          fi
+        ) &
+        p_bun=$!
+      fi
+      if [[ "$need_node" -eq 1 && ! -x "$ndir/bin/node" ]]; then
+        (
+          stage="$(mktemp -d "$tools_dir/.node-v$rd_node.XXXXXX")" || exit 3
+          if [[ "$node_os" == linux ]]; then
+            curl -fsSL "https://nodejs.org/dist/v$rd_node/node-v$rd_node-$node_os-$arch.tar.xz" | tar -xJ -C "$stage" --strip-components=1 || { rm -rf "$stage"; exit 3; }
+          else
+            curl -fsSL "https://nodejs.org/dist/v$rd_node/node-v$rd_node-$node_os-$arch.tar.gz" | tar -xz -C "$stage" --strip-components=1 || { rm -rf "$stage"; exit 3; }
+          fi
+          if ! mv "$stage" "$ndir" 2>/dev/null; then
+            rm -rf "$stage"
+            [[ -x "$ndir/bin/node" ]] || exit 3
+          fi
+        ) &
+        p_node=$!
+      fi
+      [[ -z "$p_bun" ]] || wait "$p_bun" || rc_bun=$?
+      [[ -z "$p_node" ]] || wait "$p_node" || rc_node=$?
+      [[ "$rc_bun" -eq 0 && "$rc_node" -eq 0 ]] || return 3
+      [[ "$need_bun" -eq 0 ]] || PATH="$bdir/bin:$PATH"
+      [[ "$need_node" -eq 0 ]] || PATH="$ndir/bin:$PATH"
       export PATH
       echo "bun $(bun --version), node $(node --version)"
     }
@@ -1162,12 +1225,21 @@ fi
 # .build when the host has another. No pin the reader accepts stops the step.
 web_bun_pin="$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/../webviews_bun_version.py" "$root/webviews/package.json")" || exit 3
 ensure_web_bun() {
-  local dir="$root/.build/tools/bun-$web_bun_pin"
+  local tools_dir dir stage
+  tools_dir="$(parity_tools_dir)"
+  dir="$tools_dir/bun-$web_bun_pin"
   if [[ "$(bun --version 2>/dev/null || true)" != "$web_bun_pin" ]]; then
     if [[ ! -x "$dir/bin/bun" ]]; then
       echo "installing bun $web_bun_pin into $dir"
-      mkdir -p "$dir"
-      curl -fsSL https://bun.sh/install | BUN_INSTALL="$dir" bash -s "bun-v$web_bun_pin" >/dev/null || return 3
+      stage="$(mktemp -d "$tools_dir/.bun-$web_bun_pin.XXXXXX")" || return 3
+      if ! curl -fsSL https://bun.sh/install | BUN_INSTALL="$stage" bash -s "bun-v$web_bun_pin" >/dev/null; then
+        rm -rf "$stage"
+        return 3
+      fi
+      if ! mv "$stage" "$dir" 2>/dev/null; then
+        rm -rf "$stage"
+        [[ -x "$dir/bin/bun" ]] || return 3
+      fi
     fi
     PATH="$dir/bin:$PATH"
     export PATH
@@ -1196,3 +1268,4 @@ step "typecheck" web_typecheck
 step "lint:complexity" bun run lint:complexity
 step "unit tests" ./scripts/run-tests.sh
 finish
+

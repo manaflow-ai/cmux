@@ -3617,6 +3617,16 @@ def step_env(base: Mapping[str, str], tools: str) -> dict[str, str]:
     device" writing cmux-tui/target/debug/incremental), and sccache refuses to cache an incremental compile.
     A laptop or lane keeps cargo's default."""
     env = dict(base, CI_TOOLS=tools, PATH=f"{tools}/bin{os.pathsep}{base.get('PATH', '')}")
+    if not (env.get("RUNNER_TOOL_CACHE") or "").strip():
+        cache_root = (env.get("CMUX_CI_CACHE_DIR") or "").strip()
+        if cache_root:
+            tool_cache = Path(cache_root) / "tool-cache"
+            try:
+                tool_cache.mkdir(parents=True, exist_ok=True)
+                if os.access(tool_cache, os.W_OK | os.X_OK):
+                    env["RUNNER_TOOL_CACHE"] = str(tool_cache)
+            except OSError:
+                pass
     if base.get("GITHUB_ACTIONS") == "true" and base.get("RUNNER_OS") == "Linux":
         env.setdefault("CARGO_INCREMENTAL", "0")
     return env
@@ -4498,3 +4508,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
