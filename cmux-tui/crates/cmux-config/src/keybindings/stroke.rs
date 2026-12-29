@@ -9,32 +9,32 @@ const MAX_NAMED_KEY_LEN: usize = 12;
 
 /// Maps an already-lowercased ASCII key or alias token to its canonical key name.
 #[inline]
-fn lookup_lowered_named_key(lower: &[u8]) -> Option<&'static str> {
+fn lookup_lowered_named_key(lower: &str) -> Option<&'static str> {
     match lower {
-        b"left" | b"arrowleft" | b"leftarrow" => Some("left"),
-        b"right" | b"arrowright" | b"rightarrow" => Some("right"),
-        b"up" | b"arrowup" | b"uparrow" => Some("up"),
-        b"down" | b"arrowdown" | b"downarrow" => Some("down"),
-        b"tab" => Some("tab"),
-        b"return" | b"enter" => Some("return"),
-        b"escape" | b"esc" => Some("escape"),
-        b"delete" | b"backspace" => Some("delete"),
-        b"space" | b"spacebar" => Some("space"),
-        b"home" => Some("home"),
-        b"end" => Some("end"),
-        b"pageup" => Some("pageup"),
-        b"pagedown" => Some("pagedown"),
-        b"plus" | b"equals" => Some("plus"),
-        b"comma" => Some("comma"),
-        b"period" | b"dot" => Some("period"),
-        b"slash" => Some("slash"),
-        b"backslash" => Some("backslash"),
-        b"semicolon" => Some("semicolon"),
-        b"quote" | b"apostrophe" => Some("quote"),
-        b"backtick" | b"grave" => Some("backtick"),
-        b"minus" | b"hyphen" => Some("minus"),
-        b"leftbracket" | b"openbracket" => Some("leftbracket"),
-        b"rightbracket" | b"closebracket" => Some("rightbracket"),
+        "left" | "arrowleft" | "leftarrow" => Some("left"),
+        "right" | "arrowright" | "rightarrow" => Some("right"),
+        "up" | "arrowup" | "uparrow" => Some("up"),
+        "down" | "arrowdown" | "downarrow" => Some("down"),
+        "tab" => Some("tab"),
+        "return" | "enter" => Some("return"),
+        "escape" | "esc" => Some("escape"),
+        "delete" | "backspace" => Some("delete"),
+        "space" | "spacebar" => Some("space"),
+        "home" => Some("home"),
+        "end" => Some("end"),
+        "pageup" => Some("pageup"),
+        "pagedown" => Some("pagedown"),
+        "plus" | "equals" => Some("plus"),
+        "comma" => Some("comma"),
+        "period" | "dot" => Some("period"),
+        "slash" => Some("slash"),
+        "backslash" => Some("backslash"),
+        "semicolon" => Some("semicolon"),
+        "quote" | "apostrophe" => Some("quote"),
+        "backtick" | "grave" => Some("backtick"),
+        "minus" | "hyphen" => Some("minus"),
+        "leftbracket" | "openbracket" => Some("leftbracket"),
+        "rightbracket" | "closebracket" => Some("rightbracket"),
         _ => None,
     }
 }
@@ -94,11 +94,12 @@ pub fn normalize(text: &str) -> Option<String> {
                 for (dst, &src) in lower.iter_mut().zip(other.as_bytes()) {
                     *dst = src.to_ascii_lowercase();
                 }
-                match lower.get(..other.len()).unwrap_or_default() {
-                    b"cmd" | b"command" | b"meta" => cmd = true,
-                    b"shift" => shift = true,
-                    b"opt" | b"option" | b"alt" => opt = true,
-                    b"ctrl" | b"control" | b"ctl" => ctrl = true,
+                let slice = lower.get(..other.len()).unwrap_or_default();
+                match std::str::from_utf8(slice).unwrap_or_default() {
+                    "cmd" | "command" | "meta" => cmd = true,
+                    "shift" => shift = true,
+                    "opt" | "option" | "alt" => opt = true,
+                    "ctrl" | "control" | "ctl" => ctrl = true,
                     _ => return None,
                 }
             }
@@ -141,8 +142,7 @@ fn key_name(token: &str) -> Option<KeyName<'_>> {
                 KeyName::AsciiByte(single.to_ascii_lowercase())
             });
         }
-        if bytes.len() <= 3
-            && let Some(digits) = token.strip_prefix(['f', 'F'])
+        if let Some(digits) = token.strip_prefix(['f', 'F'])
             && let Ok(number) = digits.parse::<u8>()
             && (1..=20).contains(&number)
         {
@@ -160,10 +160,11 @@ fn key_name(token: &str) -> Option<KeyName<'_>> {
             *dst = src.to_ascii_lowercase();
         }
         let slice = lower.get(..bytes.len())?;
-        return lookup_lowered_named_key(slice).map(KeyName::Borrowed);
+        let lowered = std::str::from_utf8(slice).ok()?;
+        return lookup_lowered_named_key(lowered).map(KeyName::Borrowed);
     }
     let lower = token.to_lowercase();
-    if let Some(named) = lookup_lowered_named_key(lower.as_bytes()) {
+    if let Some(named) = lookup_lowered_named_key(&lower) {
         return Some(KeyName::Borrowed(named));
     }
     if let Some(number) = lower.strip_prefix('f').and_then(|digits| digits.parse::<u8>().ok())

@@ -127,7 +127,8 @@ impl<'a> Parser<'a> {
     }
 
     /// A keyword followed by a non-word byte (`in` must not eat `inbox`).
-    fn take_word(&mut self, word: &[u8]) -> bool {
+    fn take_word(&mut self, word: &str) -> bool {
+        let word = word.as_bytes();
         let start = self.index;
         if !self.take(word) {
             return false;
@@ -172,7 +173,7 @@ impl<'a> Parser<'a> {
             let inner = self.or()?;
             return self.take(b")").then_some(inner);
         }
-        if self.take_word(b"true") || self.take_word(b"false") {
+        if self.take_word("true") || self.take_word("false") {
             return Some(Reqs::NONE);
         }
         let key = self.key()?;
@@ -194,15 +195,15 @@ impl<'a> Parser<'a> {
             return Some(Reqs::NONE);
         }
         let before_not = self.index;
-        if self.take_word(b"not") {
-            if !self.take_word(b"in") {
+        if self.take_word("not") {
+            if !self.take_word("in") {
                 self.index = before_not;
                 return Some(Reqs::from_key(key));
             }
             self.key()?;
             return Some(Reqs::NONE);
         }
-        if self.take_word(b"in") {
+        if self.take_word("in") {
             self.key()?;
             return Some(Reqs::NONE);
         }

@@ -84,6 +84,8 @@ fn keybindings_fast_stroke_and_bare_bitmask_parity() {
         Some("cmd+opt+leftbracket")
     );
     assert_eq!(stroke::normalize("CTRL+F12").as_deref(), Some("ctrl+f12"));
+    assert_eq!(stroke::normalize("ctrl+f020").as_deref(), Some("ctrl+f020"));
+    assert_eq!(stroke::normalize("CTRL+F005").as_deref(), Some("ctrl+f005"));
     assert_eq!(stroke::normalize("cmd++").as_deref(), Some("cmd+plus"));
     assert_eq!(stroke::normalize("cmd+invalidkeyname"), None);
 
