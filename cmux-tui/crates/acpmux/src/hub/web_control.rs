@@ -848,7 +848,8 @@ fn policy_not_asking(
         let p = policy.to_string();
         return Some(json!({"why": format!("policy {p}"), "policy": p, "rules": null}));
     }
-    let rules = meta.permission_rules.as_ref();
+    let rules = meta.permission_rules.as_ref().map(crate::store::CompactJson::to_value);
+    let rules = rules.as_ref();
     let approves = rules
         .and_then(|r| r.get("autoApprove"))
         .and_then(Value::as_array)

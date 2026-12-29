@@ -41,6 +41,13 @@ final class HomeFirstRunRow: NSView {
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var tracking: NSTrackingArea?
     private(set) var cachedShortcutTextWidth: (text: String, font: NSFont, width: CGFloat)?
+    struct LabelHeightKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+    private(set) var cachedLabelHeight: (key: LabelHeightKey, height: CGFloat)?
+    private(set) var cachedShortcutHeight: (key: LabelHeightKey, height: CGFloat)?
 
     init(title: String, icon: IconName) {
         label = ChromeLabel(labelWithString: title)
@@ -72,6 +79,7 @@ final class HomeFirstRunRow: NSView {
 
     /// Applies the live interface scale to the row's type, icon and geometry.
     func applyScale(_ scale: CGFloat) {
+        guard self.scale != scale else { return }
         self.scale = scale
         surface.layer?.cornerRadius = Self.cornerRadius * scale
         glyph.image = NSImage.icon(icon, size: .iconRowSize(forLabelPointSize: 13 * scale))
@@ -107,6 +115,19 @@ final class HomeFirstRunRow: NSView {
         surface.layer?.backgroundColor = (isHovered ? hoverFill : fill).cgColor
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
+    private func cachedHeight(for target: ChromeLabel, cache: inout (key: LabelHeightKey, height: CGFloat)?) -> CGFloat {
+        let key = LabelHeightKey(text: target.stringValue, font: target.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cache, cached.key == key { return cached.height }
+        let height = ceil(target.intrinsicContentSize.height)
+        cache = (key, height)
+        return height
+    }
+
     override func layout() {
         super.layout()
         surface.frame = bounds
@@ -114,7 +135,7 @@ final class HomeFirstRunRow: NSView {
         let side = CGFloat.iconRowSize(forLabelPointSize: 13 * scale)
         glyph.frame = CGRect(x: inset, y: (bounds.height - side) / 2, width: side, height: side)
         let shortcutWidth = shortcutLabel.isHidden ? 0 : shortcutTextWidth() + 4
-        let shortcutHeight = ceil(shortcutLabel.intrinsicContentSize.height)
+        let shortcutHeight = shortcutLabel.isHidden ? 0 : cachedHeight(for: shortcutLabel, cache: &cachedShortcutHeight)
         shortcutLabel.frame = CGRect(x: bounds.width - inset - shortcutWidth, y: (bounds.height - shortcutHeight) / 2,
                                      width: shortcutWidth, height: shortcutHeight)
         let indicator: CGFloat = 13 * scale
@@ -122,7 +143,7 @@ final class HomeFirstRunRow: NSView {
                                 width: indicator, height: indicator)
         let trailing = activity.showsGlyph ? activity.frame.minX : shortcutLabel.frame.minX
         let textX = glyph.frame.maxX + 10 * scale
-        let textHeight = ceil(label.intrinsicContentSize.height)
+        let textHeight = cachedHeight(for: label, cache: &cachedLabelHeight)
         label.frame = CGRect(x: textX, y: (bounds.height - textHeight) / 2,
                              width: max(0, trailing - 8 * scale - textX), height: textHeight)
     }

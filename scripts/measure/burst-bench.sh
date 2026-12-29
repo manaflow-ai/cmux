@@ -11,6 +11,10 @@
 # needs a display that holds its 4 x 3 grid and a 1000 pt window under the Dock); without it the bench measures on
 # the host's display.
 set -euo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(git rev-parse --show-toplevel)"
 tag="burst"
 # A fleet step checks out no submodules (only their empty gitlink directories): the app build needs
@@ -48,6 +52,7 @@ for arg in "$@"; do
   esac
 done
 set -- ${bench_args[@]+"${bench_args[@]}"}
+if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches burst-bench; fi
 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
 app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
 if [[ -z "$app" || ! -d "$app" ]]; then

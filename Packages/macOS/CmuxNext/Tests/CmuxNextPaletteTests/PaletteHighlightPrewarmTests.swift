@@ -126,4 +126,71 @@ struct PaletteHighlightPrewarmTests {
         palette.model.handle(.moveDown)
         #expect(previews == ["b"])
     }
+
+    @Test func navigationPaneRowAndGlobalSearchOpenTabRowsPrewarmTargets() async throws {
+        _ = NSApplication.shared
+        var targets: [ActionTargetRef?] = []
+        var sources = PaletteSources()
+        sources.onHighlightTarget = { target, _ in targets.append(target) }
+        let palette = PaletteController(registry: ActionRegistry.standard(), sources: sources, frecencyPersistence: nil)
+
+        // 1. Navigation pane row carries workspace hoverTarget without changing PaletteActionRef.navigationTarget.
+        final class PaneStore: PaletteNavigationSource {
+            func navigationEntries() -> [PaletteNavigationEntry] {
+                [PaletteNavigationEntry(id: "pane-1", kind: .pane, title: "Split Pane", workspaceTitle: "Beta", workspaceID: "ws-2")]
+            }
+            func open(_ entry: PaletteNavigationEntry) {}
+            func changes() -> AsyncStream<Void> { AsyncStream { _ in } }
+        }
+        let paneStore = PaneStore()
+        let paneProvider = NavigationPaletteProvider(source: paneStore, showsItemsForEmptyQuery: true)
+        palette.model.reset(to: PalettePageSpec(id: "nav", title: "Nav", placeholder: "", providers: [paneProvider]))
+        await palette.model.settle()
+        #expect(targets.last == ActionTargetRef(kind: .workspace, id: "ws-2"))
+        _ = paneStore
+
+        // 2. Global Search open-tab and open-chat-tab rows carry .tab hoverTarget and prewarm on highlight/hover.
+        let openTerm = GlobalSearchChatSource.OpenTab(
+            tabID: "tab-term-1", title: "Shell", place: "Alpha",
+            acpmuxSessionID: nil, harnessSessionID: nil, symbol: "terminal",
+            reveal: { _ in }, revealChat: { _ in }
+        )
+        let openChat = GlobalSearchChatSource.OpenTab(
+            tabID: "tab-chat-1", title: "Agent", place: "Beta",
+            acpmuxSessionID: "sess-1", harnessSessionID: nil, symbol: "bubble.left.and.text.bubble.right",
+            reveal: { _ in }, revealChat: { _ in }
+        )
+        let corpusHit = GlobalSearchCorpus.Hit(
+            tabID: "tab-term-1", line: "needle in shell", origin: .terminal, count: 1, titleMatched: false
+        )
+        let chatHit = GlobalSearchChatHit(
+            id: "chat-1", line: "needle in chat", title: "Agent", harness: "claude", host: nil,
+            matches: 1, isAnswer: false, sessionID: "sess-1", agentSessionID: nil,
+            target: .agentChat(key: "tab-chat-1", reveal: nil)
+        )
+        let labels = GlobalSearchChatSource.Labels(
+            prompt: "Search", show: "Open", copyLine: "Copy", noMatches: "None",
+            limited: { "Limited \($0)" }, unreadable: { "Unreadable \($0)" }, matches: { "\($0)" }
+        )
+        let rows = GlobalSearchChatSource.items(
+            [corpusHit], limited: false, unreadable: 0, chatHits: [chatHit], words: ["needle"],
+            byTab: ["tab-term-1": openTerm, "tab-chat-1": openChat], labels: labels,
+            reading: false, openChat: { _ in }, done: {}
+        )
+        palette.model.reset(to: PalettePageSpec(
+            id: "global", title: "Search All Windows", placeholder: "",
+            providers: [StaticPaletteProvider(id: "global", items: rows)], keepsSectionOrder: true
+        ))
+        await palette.model.settle()
+        let firstTarget = try #require(targets.last ?? nil)
+        #expect(firstTarget.kind == .tab)
+        #expect(firstTarget.id == "tab-term-1" || firstTarget.id == "tab-chat-1")
+
+        palette.model.pointerMoved(over: "globalSearch.tab.tab-chat-1")
+        #expect(targets.last == ActionTargetRef(kind: .tab, id: "tab-chat-1"))
+        palette.model.pointerMoved(over: "globalSearch.tab.tab-term-1")
+        #expect(targets.last == ActionTargetRef(kind: .tab, id: "tab-term-1"))
+        palette.model.didHide()
+        #expect((targets.last ?? nil) == nil)
+    }
 }

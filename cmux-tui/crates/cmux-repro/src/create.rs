@@ -116,7 +116,7 @@ pub fn run_shell(
     };
     let output = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
     let _ = std::fs::remove_file(&log);
-    Ok((code, output, started.elapsed().as_millis() as u64))
+    Ok((code, output, u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)))
 }
 
 static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -183,11 +183,12 @@ pub fn create(opts: &Options) -> Result<Created, String> {
             }
         }
     }
-    let words = format!("{} {}", opts.shell, opts.setup);
+    let has_tool = |tool: &str| {
+        let is_sep = |c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        opts.shell.split(is_sep).any(|w| w == tool) || opts.setup.split(is_sep).any(|w| w == tool)
+    };
     for tool in TOOLS {
-        if words
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.'))
-            .any(|w| w == *tool)
+        if has_tool(tool)
             && let Ok(out) = Proc::new(tool).arg("--version").stdin(Stdio::null()).output()
         {
             let text = String::from_utf8_lossy(if out.stdout.is_empty() {
@@ -275,7 +276,7 @@ pub fn replay_local(
     std::fs::write(&runner, script::runner(capsule, candidate.is_some()))
         .map_err(|e| e.to_string())?;
     // The command's own timeout plus room for the fetch and setup.
-    let budget = Duration::from_secs(capsule.command.timeout_s + 600);
+    let budget = Duration::from_secs(capsule.command.timeout_s.saturating_add(600));
     let (code, output, duration_ms) = run_shell(
         &dir,
         &format!("bash {}", script::quote(&runner.to_string_lossy())),

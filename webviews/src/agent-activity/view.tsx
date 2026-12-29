@@ -3,12 +3,13 @@
 // page (main.tsx), which also tells the host. The gallery renders it over fixture states.
 // Screenshots go through the frame viewer (viewer.tsx): inline in the split, over the page from a
 // frame clicked in the timeline or grid.
-import { memo, useId, useMemo } from "react";
+import { memo, useId, useMemo, type ReactNode } from "react";
 import {
   connectionText,
   currentFrameEvent,
   displayFrame,
   frameEvents,
+  latestFrameEvent,
   groups,
   selectedEvents,
   selectedSession,
@@ -305,7 +306,14 @@ const Timeline = memo(function Timeline({
   strings: ActivityState["strings"];
   dispatch: (a: any) => void;
 }) {
-  const sessions = useMemo(() => groups.flatMap((g) => g.sessions), [groups]);
+  const sessions = useMemo(() => {
+    const out: ActivitySession[] = [];
+    for (let i = 0; i < groups.length; i += 1) {
+      const list = groups[i]!.sessions;
+      for (let j = 0; j < list.length; j += 1) out.push(list[j]!);
+    }
+    return out;
+  }, [groups]);
   return (
     <div className="timeline">
       {sessions.map((session) => (
@@ -333,7 +341,7 @@ const GridTile = memo(function GridTile({
   noFrames: string;
   dispatch: (a: any) => void;
 }) {
-  const latest = frameEvents(events).at(-1);
+  const latest = latestFrameEvent(events);
   return (
     <button type="button" className="tile" onClick={() => dispatch({ type: "open", id: session.id, seq: latest?.seq })}>
       <span className="tile-frame">
@@ -356,21 +364,23 @@ const Grid = memo(function Grid({
   noFrames: string;
   dispatch: (a: any) => void;
 }) {
-  return (
-    <div className="grid">
-      {groups
-        .flatMap((g) => g.sessions)
-        .map((session) => (
-          <GridTile
-            key={session.id}
-            session={session}
-            events={eventsBySession[session.id] ?? EMPTY_EVENTS}
-            noFrames={noFrames}
-            dispatch={dispatch}
-          />
-        ))}
-    </div>
-  );
+  const tiles: ReactNode[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const list = groups[i]!.sessions;
+    for (let j = 0; j < list.length; j += 1) {
+      const session = list[j]!;
+      tiles.push(
+        <GridTile
+          key={session.id}
+          session={session}
+          events={eventsBySession[session.id] ?? EMPTY_EVENTS}
+          noFrames={noFrames}
+          dispatch={dispatch}
+        />,
+      );
+    }
+  }
+  return <div className="grid">{tiles}</div>;
 });
 
 function Empty({ strings }: { strings: ActivityState["strings"] }) {

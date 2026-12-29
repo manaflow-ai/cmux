@@ -4,6 +4,7 @@
 // unless the surface passes its own (the Settings page passes its rows' values).
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   createListKeys,
   isEditableTarget,
@@ -50,12 +51,21 @@ export function useListKeys({
   const shortcutLayout = layout ?? settings.shortcutLayout;
   const keys = useMemo(() => createListKeys(keyStyle, shortcutLayout), [keyStyle, shortcutLayout]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
+  const clearPending = useCallback(() => {
+    if (timer.current !== undefined) {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    }
+    stopVisibility.current?.();
+    stopVisibility.current = undefined;
+  }, []);
   useEffect(
     () => () => {
-      clearTimeout(timer.current);
+      clearPending();
       keys.reset();
     },
-    [keys],
+    [clearPending, keys],
   );
   return useCallback(
     (event: ReactKeyboardEvent | KeyboardEvent) => {
@@ -65,20 +75,33 @@ export function useListKeys({
       if (native.defaultPrevented || native.isComposing || native.keyCode === 229 || MODIFIER_KEYS.has(native.key))
         return;
       const outcome = keys.feed(keyEventFromDom(native), isEditableTarget(native.target));
-      clearTimeout(timer.current);
-      timer.current = undefined;
+      clearPending();
       if (outcome === "pass") return;
       if (outcome === "pending") {
+        if (isPageHidden()) {
+          clearPending();
+          keys.reset();
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
-        timer.current = setTimeout(() => keys.reset(), LIST_KEYS_PENDING_MS);
+        stopVisibility.current = onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            clearPending();
+            keys.reset();
+          }
+        });
+        timer.current = setTimeout(() => {
+          clearPending();
+          keys.reset();
+        }, LIST_KEYS_PENDING_MS);
         return;
       }
       if (onCommand(outcome, native, event) === false) return;
       event.preventDefault();
       event.stopPropagation();
     },
-    [keys, onCommand],
+    [clearPending, keys, onCommand],
   );
 }
 

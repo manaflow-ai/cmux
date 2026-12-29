@@ -53,7 +53,11 @@ export function ChiefTaskHat({
   const at = fixedNow ?? now;
   const label = strings.t("tasks.hat.label");
   if (look === "summary") {
-    const live = tasks.filter((t) => t.state === "running" || t.state === "stalled").length;
+    let live = 0;
+    for (let i = 0; i < tasks.length; i += 1) {
+      const st = tasks[i]!.state;
+      if (st === "running" || st === "stalled") live += 1;
+    }
     return (
       <output className="lg-task-hat summary" aria-label={label}>
         <RunMark status={live ? "running" : "done"} />

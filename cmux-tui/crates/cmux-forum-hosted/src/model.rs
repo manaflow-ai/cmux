@@ -198,20 +198,62 @@ pub(crate) struct ApiErrorBody {
 }
 
 fn lenient_f64<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Num {
-        F(f64),
-        S(String),
-        Null(()),
+    struct LenientF64Visitor;
+
+    impl serde::de::Visitor<'_> for LenientF64Visitor {
+        type Value = f64;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a float, numeric string, or null")
+        }
+
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<f64, E> {
+            Ok(v)
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<f64, E> {
+            Ok(v as f64)
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<f64, E> {
+            Ok(v as f64)
+        }
+
+        fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<f64, E> {
+            Ok(match s {
+                "Infinity" => f64::INFINITY,
+                "-Infinity" => f64::NEG_INFINITY,
+                other => other.parse().unwrap_or(f64::NAN),
+            })
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<f64, E> {
+            Ok(0.0)
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<f64, E> {
+            Ok(0.0)
+        }
     }
-    Ok(match Num::deserialize(d)? {
-        Num::F(f) => f,
-        Num::S(s) => match s.as_str() {
-            "Infinity" => f64::INFINITY,
-            "-Infinity" => f64::NEG_INFINITY,
-            other => other.parse().unwrap_or(f64::NAN),
-        },
-        Num::Null(()) => 0.0,
-    })
+
+    d.deserialize_any(LenientF64Visitor)
+}
+
+#[cfg(test)]
+mod perf_unit_tests {
+    use super::*;
+
+    #[test]
+    fn lenient_f64_handles_numbers_strings_and_null() {
+        let hit = |json: &str| serde_json::from_str::<SearchHit>(json).expect("hit").score;
+        assert_eq!(hit(r#"{"score": 1.25}"#), 1.25);
+        assert_eq!(hit(r#"{"score": 42}"#), 42.0);
+        assert_eq!(hit(r#"{"score": -7}"#), -7.0);
+        assert_eq!(hit(r#"{"score": null}"#), 0.0);
+        assert_eq!(hit(r#"{"score": "Infinity"}"#), f64::INFINITY);
+        assert_eq!(hit(r#"{"score": "-Infinity"}"#), f64::NEG_INFINITY);
+        assert_eq!(hit(r#"{"score": "3.5"}"#), 3.5);
+        assert!(hit(r#"{"score": "NaN"}"#).is_nan());
+        assert!(hit(r#"{"score": "not-a-number"}"#).is_nan());
+    }
 }

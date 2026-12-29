@@ -23,33 +23,55 @@ export type FontRows = {
   recent: ReadonlySet<string>;
 };
 
+const FONT_QUOTE_RE = /["\\]/g;
+
+function cleanFontName(name: string): string {
+  return name.includes('"') || name.includes("\\") ? name.replace(FONT_QUOTE_RE, "") : name;
+}
+
 /** The picker's rows in order. Recent fonts no longer installed are left out; the default shows
  * only while nothing is typed. */
 export function fontRows({ names, recent, query }: FontRowsInput): FontRows {
   const installed = new Set(names);
-  const recentShown = recent.filter((name) => installed.has(name)).slice(0, RECENT_FONT_LIMIT);
-  const recentSet = new Set(recentShown);
-  const matched = (list: readonly string[]) => list.filter((name) => matchesQuery(name, query));
-  const rest = names.filter((name) => !recentSet.has(name));
-  const lead = query.trim() === "" ? [DEFAULT_FONT_ROW] : [];
-  return { rows: [...lead, ...matched(recentShown), ...matched(rest)], recent: recentSet };
+  const recentSet = new Set<string>();
+  const rows: string[] = [];
+  const emptyQuery = query.trim() === "";
+  if (emptyQuery) rows.push(DEFAULT_FONT_ROW);
+  let recentCount = 0;
+  for (let i = 0; i < recent.length && recentCount < RECENT_FONT_LIMIT; i += 1) {
+    const name = recent[i]!;
+    if (!installed.has(name)) continue;
+    recentCount += 1;
+    recentSet.add(name);
+    if (emptyQuery || matchesQuery(name, query)) rows.push(name);
+  }
+  for (let i = 0; i < names.length; i += 1) {
+    const name = names[i]!;
+    if (!recentSet.has(name) && (emptyQuery || matchesQuery(name, query))) rows.push(name);
+  }
+  return { rows, recent: recentSet };
 }
 
 /** `recent` after picking `name`: it moves to the front, the list keeps its limit. */
 export function recentAfterPick(recent: readonly string[], name: string): string[] {
-  return [name, ...recent.filter((other) => other !== name)].slice(0, RECENT_FONT_LIMIT);
+  const out: string[] = [name];
+  for (let i = 0; i < recent.length && out.length < RECENT_FONT_LIMIT; i += 1) {
+    const other = recent[i]!;
+    if (other !== name) out.push(other);
+  }
+  return out;
 }
 
 /** The CSS font stack that draws `name` in its own face (a fixed-pitch fallback). */
 export function fontFace(name: string): string {
-  return `"${name.replace(/["\\]/g, "")}", monospace`;
+  return `"${cleanFontName(name)}", monospace`;
 }
 
 /** The App Font's stack for `name`: its own face, then the system face cmux's interface draws in
  * (the stack WebTheme.appFontStack sends every page), so a missing face falls back to the system
  * font, not to a fixed-pitch one. */
 export function uiFontFace(name: string): string {
-  return `"${name.replace(/["\\]/g, "")}", -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
+  return `"${cleanFontName(name)}", -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
 }
 
 /** The validation of the App Font row (`appearance.appFont`): any installed family. */

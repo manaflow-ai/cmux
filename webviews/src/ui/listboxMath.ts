@@ -18,7 +18,10 @@ export function sameDrawn(a: unknown, b: unknown, depth = 0): boolean {
   if (depth >= SAME_DRAWN_DEPTH) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((value, index) => sameDrawn(value, b[index], depth + 1));
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameDrawn(a[i], b[i], depth + 1)) return false;
+    }
+    return true;
   }
   const x = a as {
     $$typeof?: unknown;
@@ -29,9 +32,19 @@ export function sameDrawn(a: unknown, b: unknown, depth = 0): boolean {
   const y = b as typeof x;
   if (typeof x.$$typeof !== "symbol" || x.$$typeof !== y.$$typeof) return false;
   if (x.type !== y.type || x.key !== y.key || !x.props || !y.props) return false;
-  const keys = Object.keys(x.props);
-  if (keys.length !== Object.keys(y.props).length) return false;
-  return keys.every((key) => Object.hasOwn(y.props!, key) && sameDrawn(x.props![key], y.props![key], depth + 1));
+  const xProps = x.props;
+  const yProps = y.props;
+  let countX = 0;
+  for (const key in xProps) {
+    if (!Object.hasOwn(xProps, key)) continue;
+    countX += 1;
+    if (!Object.hasOwn(yProps, key) || !sameDrawn(xProps[key], yProps[key], depth + 1)) return false;
+  }
+  let countY = 0;
+  for (const key in yProps) {
+    if (Object.hasOwn(yProps, key)) countY += 1;
+  }
+  return countX === countY;
 }
 
 /** One measured row update for `ListboxHeightIndex`. */

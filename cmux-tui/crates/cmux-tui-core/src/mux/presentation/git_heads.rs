@@ -46,7 +46,7 @@
 //! A worker that panics ends the refresh ([`RefreshEnd`]); the next reply starts a new one.
 
 #[cfg(target_os = "linux")]
-mod quiet_watch;
+use cmux_tui_runtime::quiet_watch;
 
 #[cfg(test)]
 use super::git_head_probe;
