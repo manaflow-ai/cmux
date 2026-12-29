@@ -47,7 +47,9 @@ export class DaemonSocket {
   private readonly pending = new Map<number, Pending>();
   private readonly operations = new Map<string, Pending>();
   private readonly listeners = new Set<(event: Record<string, unknown>) => void>();
+  private listenerSnapshot: readonly ((event: Record<string, unknown>) => void)[] | null = null;
   private readonly closeListeners = new Set<(reason: string) => void>();
+  private closeListenerSnapshot: readonly ((reason: string) => void)[] | null = null;
   private endpoint = "";
   private identified: DaemonIdentity = {};
 
@@ -143,18 +145,35 @@ export class DaemonSocket {
         const reason = event.code === 1008 ? "authentication failed" : `closed (${event.code})`;
         if (!ready) reject(daemonError(event.code === 1008 ? "auth_rejected" : "unreachable", reason));
         const code = event.code === 1008 ? "auth_rejected" : "disconnected";
-        for (const waiter of [...this.pending.values(), ...this.operations.values()])
-          waiter.reject(daemonError(code, reason));
-        this.pending.clear();
-        this.operations.clear();
-        for (const listener of this.closeListeners) listener(reason);
+        const err = daemonError(code, reason);
+        if (this.pending.size > 0) {
+          const pendingWaiters = Array.from(this.pending.values());
+          this.pending.clear();
+          for (let i = 0; i < pendingWaiters.length; i += 1) pendingWaiters[i]!.reject(err);
+        }
+        if (this.operations.size > 0) {
+          const opWaiters = Array.from(this.operations.values());
+          this.operations.clear();
+          for (let i = 0; i < opWaiters.length; i += 1) opWaiters[i]!.reject(err);
+        }
+        let closeSnap = this.closeListenerSnapshot;
+        if (closeSnap === null) {
+          closeSnap = Array.from(this.closeListeners);
+          this.closeListenerSnapshot = closeSnap;
+        }
+        for (let i = 0; i < closeSnap.length; i += 1) closeSnap[i]!(reason);
       });
     });
   }
 
   private receive(value: Record<string, unknown>): void {
     if (typeof value.event === "string") {
-      for (const listener of this.listeners) listener(value);
+      let snap = this.listenerSnapshot;
+      if (snap === null) {
+        snap = Array.from(this.listeners);
+        this.listenerSnapshot = snap;
+      }
+      for (let i = 0; i < snap.length; i += 1) snap[i]!(value);
       return;
     }
     if (value.protocol === OPERATION_PROTOCOL && typeof value.id === "string") {
@@ -250,12 +269,18 @@ export class DaemonSocket {
   /** Every event frame (`{event: ...}`) of this connection. */
   onEvent(listener: (event: Record<string, unknown>) => void): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenerSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenerSnapshot = null;
+    };
   }
 
   onClose(listener: (reason: string) => void): () => void {
     this.closeListeners.add(listener);
-    return () => this.closeListeners.delete(listener);
+    this.closeListenerSnapshot = null;
+    return () => {
+      if (this.closeListeners.delete(listener)) this.closeListenerSnapshot = null;
+    };
   }
 
   close(): void {

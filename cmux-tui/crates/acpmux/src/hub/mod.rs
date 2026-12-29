@@ -786,12 +786,10 @@ use anyhow::Result;
 use cmux_json::JsonSet as _;
 pub(crate) use not_waiting::NotWaiting;
 use serde_json::{Value, json};
-impl WaitReason {
-    /// What a chat asked `request` (a permission request) waits for: a question when it carries
-    /// one, else a permission.
-    pub(crate) fn of_request(request: &Value) -> Self {
-        if is_question(request) { Self::Question } else { Self::Permission }
-    }
+/// What a chat asked `request` (a permission request) waits for: a question when it carries
+/// one, else a permission.
+pub(crate) fn wait_reason_of_request(request: &Value) -> WaitReason {
+    if is_question(request) { WaitReason::Question } else { WaitReason::Permission }
 }
 
 pub(crate) use questions::{is_question, question_prompt};

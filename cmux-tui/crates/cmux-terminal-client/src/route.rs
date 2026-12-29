@@ -2,6 +2,18 @@
 
 use super::*;
 
+pub(super) fn transport_path_label(
+    snapshot: &cmux_remote::observability::TransportSnapshot,
+) -> String {
+    match snapshot.selected_path.as_ref().map(|path| path.kind) {
+        Some(cmux_remote::observability::TransportPathKind::Local) => "local".into(),
+        Some(cmux_remote::observability::TransportPathKind::Direct) => "direct".into(),
+        Some(cmux_remote::observability::TransportPathKind::Relay) => "relay".into(),
+        Some(cmux_remote::observability::TransportPathKind::Unknown) => "unknown".into(),
+        None => snapshot.route.clone(),
+    }
+}
+
 pub(super) fn resolve_iroh_route(route: &str) -> Result<(Url, BTreeMap<String, String>), String> {
     let mut endpoint = Url::parse(route).map_err(|error| format!("Iroh route: {error}"))?;
     if endpoint.scheme() != "iroh" {
@@ -9,18 +21,19 @@ pub(super) fn resolve_iroh_route(route: &str) -> Result<(Url, BTreeMap<String, S
     }
     let node_id =
         endpoint.host_str().ok_or_else(|| "Iroh route has no node id".to_string())?.to_string();
-    let query = endpoint.query_pairs().into_owned().collect::<Vec<_>>();
-    endpoint.set_query(None);
     let mut routing = BTreeMap::from([(ROUTING_NODE_ID.into(), node_id)]);
-    for (key, value) in query {
-        let key = match key.as_str() {
+    for (key, value) in endpoint.query_pairs() {
+        let key = match key.as_ref() {
             "node_id" => ROUTING_NODE_ID,
             "relay" | "relay_url" => ROUTING_RELAY_URL,
             "direct" | "direct_addrs" => ROUTING_DIRECT_ADDRS,
             _ => return Err("Iroh route contains an unsupported parameter".into()),
         };
-        routing.entry(key.into()).or_insert(value);
+        if !routing.contains_key(key) {
+            routing.insert(key.into(), value.into_owned());
+        }
     }
+    endpoint.set_query(None);
     Ok((endpoint, routing))
 }
 
@@ -31,18 +44,21 @@ pub(super) fn select_enrolled_daemon(
     route: &str,
 ) -> Result<KnownDaemon, String> {
     let hint = credential_free_route_hint(route).map_err(|error| error.to_string())?;
-    let matching = daemons
-        .iter()
-        .filter(|daemon| daemon.route_hints.iter().any(|known| known == &hint))
-        .cloned()
-        .collect::<Vec<_>>();
-    let selected = match matching.as_slice() {
-        [daemon] => daemon.clone(),
-        [] if daemons.len() == 1 => daemons[0].clone(),
-        [] => {
-            return Err("no enrolled daemon matches this route; connect with an invitation".into());
+    let total = daemons.len();
+    let mut matched: Option<KnownDaemon> = None;
+    let mut single_fallback: Option<KnownDaemon> = None;
+    for daemon in daemons {
+        if daemon.route_hints.iter().any(|known| known == &hint) {
+            if matched.is_some() {
+                return Err("multiple enrolled daemons match this route".into());
+            }
+            matched = Some(daemon);
+        } else if total == 1 {
+            single_fallback = Some(daemon);
         }
-        _ => return Err("multiple enrolled daemons match this route".into()),
+    }
+    let Some(selected) = matched.or(single_fallback) else {
+        return Err("no enrolled daemon matches this route; connect with an invitation".into());
     };
     if selected.auth == KnownDaemonAuth::Carrier {
         return Err("this daemon was enrolled through a trusted carrier, not a device key".into());
@@ -227,18 +243,13 @@ pub(super) async fn connect_route_client(
     }
 
     let snapshot = connection.snapshot().await;
-    let path = snapshot
-        .transport
-        .selected_path
-        .as_ref()
-        .map(|path| format!("{:?}", path.kind).to_lowercase())
-        .unwrap_or_else(|| snapshot.transport.route.clone());
+    let path = transport_path_label(&snapshot.transport);
     let state = Arc::new(Mutex::new(
         ClientState::new(
             snapshot.transport.provider,
             path,
             snapshot.generation,
-            unattached_terminal_id(),
+            TerminalPublicId::unattached(),
         )
         .map_err(|error| format!("libghostty: {error}"))?,
     ));

@@ -45,37 +45,105 @@ pub enum Step {
     WriteFile { path: String, text: String },
 }
 
+const FLAG_ANY: u16 = 1 << 0;
+const FLAG_QUICK: u16 = 1 << 1;
+const FLAG_ALL: u16 = 1 << 2;
+const FLAG_REASONING: u16 = 1 << 3;
+const FLAG_EXEC: u16 = 1 << 4;
+const FLAG_ERROR: u16 = 1 << 5;
+const FLAG_EDIT: u16 = 1 << 6;
+const FLAG_APPROVAL: u16 = 1 << 7;
+const FLAG_WEB: u16 = 1 << 8;
+const FLAG_PLAN: u16 = 1 << 9;
+const FLAG_LONG: u16 = 1 << 10;
+
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.get(..needle.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle))
+}
+
+fn scan_mock_flags(bytes: &[u8]) -> u16 {
+    let mut flags = 0u16;
+    let mut pos = 0usize;
+    while let Some(rest) = bytes.get(pos..) {
+        let Some(rel) = rest.iter().position(|&b| b == b':') else { break };
+        let colon = pos + rel;
+        pos = colon + 1;
+        if colon < 4 {
+            continue;
+        }
+        let Some(prefix) = bytes.get(colon - 4..colon) else { continue };
+        if !prefix.eq_ignore_ascii_case(b"mock") {
+            continue;
+        }
+        flags |= FLAG_ANY;
+        let tail = bytes.get(colon + 1..).unwrap_or(&[]);
+        match tail.first().map(u8::to_ascii_lowercase) {
+            Some(b'q') if starts_with_ignore_ascii_case(tail, b"quick") => flags |= FLAG_QUICK,
+            Some(b'a') => {
+                if starts_with_ignore_ascii_case(tail, b"all") {
+                    flags |= FLAG_ALL;
+                } else if starts_with_ignore_ascii_case(tail, b"approval") {
+                    flags |= FLAG_APPROVAL;
+                }
+            }
+            Some(b'r') if starts_with_ignore_ascii_case(tail, b"reasoning") => {
+                flags |= FLAG_REASONING;
+            }
+            Some(b'e') => {
+                if starts_with_ignore_ascii_case(tail, b"exec") {
+                    flags |= FLAG_EXEC;
+                } else if starts_with_ignore_ascii_case(tail, b"error") {
+                    flags |= FLAG_ERROR;
+                } else if starts_with_ignore_ascii_case(tail, b"edit") {
+                    flags |= FLAG_EDIT;
+                }
+            }
+            Some(b'w') if starts_with_ignore_ascii_case(tail, b"web") => flags |= FLAG_WEB,
+            Some(b'p') if starts_with_ignore_ascii_case(tail, b"plan") => flags |= FLAG_PLAN,
+            Some(b'l') if starts_with_ignore_ascii_case(tail, b"long") => flags |= FLAG_LONG,
+            _ => {}
+        }
+    }
+    flags
+}
+
 impl Shape {
     pub fn pick(rng: &mut Rng, prompt: &str) -> Shape {
-        let p = prompt.to_lowercase();
-        let forced = |w: &str| p.contains(&format!("mock:{w}")) || p.contains("mock:all");
-        if p.contains("mock:quick") {
+        let flags = if prompt.is_ascii() {
+            scan_mock_flags(prompt.as_bytes())
+        } else {
+            let lowered = prompt.to_lowercase();
+            scan_mock_flags(lowered.as_bytes())
+        };
+        if flags & FLAG_QUICK != 0 {
             return Shape { reasoning: true, ..Shape::default() };
         }
-        let any_forced = p.contains("mock:");
+        let forced = |bit: u16| (flags & (bit | FLAG_ALL)) != 0;
+        let any_forced = (flags & FLAG_ANY) != 0;
         let roll = |rng: &mut Rng, pct: u64| !any_forced && rng.chance(pct);
         let mut shape = Shape {
-            reasoning: forced("reasoning") || roll(rng, 85),
-            execs: if forced("exec") {
+            reasoning: forced(FLAG_REASONING) || roll(rng, 85),
+            execs: if forced(FLAG_EXEC) {
                 2
             } else if any_forced {
                 0
             } else {
                 rng.range(0, 3) as usize
             },
-            failing_exec: forced("error") || roll(rng, 12),
-            edits: if forced("edit") || forced("approval") {
+            failing_exec: forced(FLAG_ERROR) || roll(rng, 12),
+            edits: if forced(FLAG_EDIT) || forced(FLAG_APPROVAL) {
                 1
             } else if any_forced {
                 0
             } else {
                 rng.range(0, 2) as usize
             },
-            web: forced("web") || roll(rng, 25),
-            plan: forced("plan") || roll(rng, 20),
+            web: forced(FLAG_WEB) || roll(rng, 25),
+            plan: forced(FLAG_PLAN) || roll(rng, 20),
             approval: None,
-            error: forced("error") || roll(rng, 6),
-            long_sections: if forced("long") {
+            error: forced(FLAG_ERROR) || roll(rng, 6),
+            long_sections: if forced(FLAG_LONG) {
                 6
             } else if roll(rng, 10) {
                 3
@@ -83,7 +151,7 @@ impl Shape {
                 0
             },
         };
-        if forced("approval") {
+        if forced(FLAG_APPROVAL) {
             shape.approval = Some(Approval::Command);
             shape.execs = shape.execs.max(1);
         } else if roll(rng, 12) {
@@ -132,17 +200,39 @@ impl<'a> Builder<'a> {
     }
 
     /// Text streamed in deltas of a few words, with a short wait between them.
-    fn stream(&mut self, out: &mut Vec<Step>, method: &str, item: &str, text: &str, extra: Value) {
-        let words: Vec<&str> = text.split_inclusive(' ').collect();
-        let mut i = 0;
-        while i < words.len() {
+    fn stream(
+        &mut self,
+        out: &mut Vec<Step>,
+        method: &str,
+        item: &str,
+        text: &str,
+        summary_index: Option<u64>,
+    ) {
+        let bytes = text.as_bytes();
+        let mut start = 0usize;
+        while start < bytes.len() {
             let n = self.rng.range(2, 6) as usize;
-            let chunk: String = words.get(i..(i + n).min(words.len())).unwrap_or_default().concat();
-            i += n;
-            let mut p = json!({"itemId": item, "delta": chunk});
-            if let (Some(p), Some(e)) = (p.as_object_mut(), extra.as_object()) {
-                p.extend(e.clone());
+            let mut end = start;
+            for _ in 0..n {
+                match text.get(end..).and_then(|rest| rest.find(' ')) {
+                    Some(rel) => {
+                        end += rel + 1;
+                        if end >= bytes.len() {
+                            break;
+                        }
+                    }
+                    None => {
+                        end = bytes.len();
+                        break;
+                    }
+                }
             }
+            let chunk = text.get(start..end).unwrap_or("");
+            start = end;
+            let p = match summary_index {
+                Some(idx) => json!({"itemId": item, "delta": chunk, "summaryIndex": idx}),
+                None => json!({"itemId": item, "delta": chunk}),
+            };
             out.push(self.note(method, p));
             out.push(Step::Wait(self.rng.range(25, 90)));
         }
@@ -154,7 +244,7 @@ impl<'a> Builder<'a> {
         out.push(
             self.item(false, json!({"type": "reasoning", "id": id, "summary": [], "content": []})),
         );
-        self.stream(out, "item/reasoning/summaryTextDelta", &id, text, json!({"summaryIndex": 0}));
+        self.stream(out, "item/reasoning/summaryTextDelta", &id, text, Some(0));
         out.push(
             self.item(
                 true,
@@ -166,7 +256,7 @@ impl<'a> Builder<'a> {
     fn message(&mut self, out: &mut Vec<Step>, text: &str) {
         let id = self.item_id("msg");
         out.push(self.item(false, json!({"type": "agentMessage", "id": id, "text": ""})));
-        self.stream(out, "item/agentMessage/delta", &id, text, json!({}));
+        self.stream(out, "item/agentMessage/delta", &id, text, None);
         out.push(self.item(true, json!({"type": "agentMessage", "id": id, "text": text})));
     }
 
@@ -228,12 +318,12 @@ impl<'a> Builder<'a> {
         let path = self.rng.pick(&content::FILES);
         let name = path.rsplit('/').next().unwrap_or(path);
         let id = self.item_id("read");
-        let mut item =
-            self.exec_item(&id, &format!("sed -n 1,120p {path}"), "inProgress", None, None);
+        let cmd = format!("sed -n 1,120p {path}");
+        let mut item = self.exec_item(&id, &cmd, "inProgress", None, None);
         set(
             &mut item,
             "commandActions",
-            json!([{"type": "read", "command": format!("sed -n 1,120p {path}"), "name": name, "path": path}]),
+            json!([{"type": "read", "command": cmd, "name": name, "path": path}]),
         );
         out.push(self.item(false, item.clone()));
         out.push(Step::Wait(self.rng.range(60, 200)));

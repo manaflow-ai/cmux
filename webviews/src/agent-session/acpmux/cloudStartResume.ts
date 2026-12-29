@@ -31,13 +31,14 @@ export function readCloudStartEnd(value: unknown): CloudStartAnswer | undefined 
   const fields = value as Record<string, unknown>;
   if (fields.ok === true) return { ok: true };
   if (fields.ok !== false) return undefined;
-  const message = text(fields.message, 4000);
-  return {
+  const out: Extract<CloudStartAnswer, { ok: false }> = {
     ok: false,
     code: text(fields.code, 128) ?? "cloud_start_failed",
-    ...(message ? { message } : {}),
-    ...(fields.retryable === true ? { retryable: true } : {}),
   };
+  const message = text(fields.message, 4000);
+  if (message) out.message = message;
+  if (fields.retryable === true) out.retryable = true;
+  return out;
 }
 
 /// The handshake's `cloudStartResume`, each field checked; nil for anything else.
@@ -47,27 +48,21 @@ export function readCloudStartResume(value: unknown): CloudStartResume | undefin
   const key = text(fields.key, 128);
   const task = typeof fields.task === "string" ? fields.task : undefined;
   if (!key || task === undefined) return undefined;
+  const out: CloudStartResume = { key, task };
   const cwd = text(fields.cwd, 4096);
+  if (cwd) out.cwd = cwd;
+  if (fields.home === true) out.home = true;
   const harness = text(fields.harness, 128);
-  const progress =
-    typeof fields.progress === "object" && fields.progress !== null && !Array.isArray(fields.progress)
-      ? (fields.progress as Record<string, unknown>)
-      : undefined;
+  if (harness) out.harness = harness;
+  if (typeof fields.progress === "object" && fields.progress !== null && !Array.isArray(fields.progress)) {
+    out.progress = fields.progress as Record<string, unknown>;
+  }
   const ended = readCloudStartEnd(fields.ended);
-  const startedAt =
-    typeof fields.startedAtMs === "number" && Number.isFinite(fields.startedAtMs) && fields.startedAtMs > 0
-      ? fields.startedAtMs
-      : undefined;
-  return {
-    key,
-    task,
-    ...(cwd ? { cwd } : {}),
-    ...(fields.home === true ? { home: true } : {}),
-    ...(harness ? { harness } : {}),
-    ...(progress ? { progress } : {}),
-    ...(ended ? { ended } : {}),
-    ...(startedAt !== undefined ? { startedAt } : {}),
-  };
+  if (ended) out.ended = ended;
+  if (typeof fields.startedAtMs === "number" && Number.isFinite(fields.startedAtMs) && fields.startedAtMs > 0) {
+    out.startedAt = fields.startedAtMs;
+  }
+  return out;
 }
 
 /// The card a page built again shows for `resume`: the start with its steps so far, or its failure. A page that

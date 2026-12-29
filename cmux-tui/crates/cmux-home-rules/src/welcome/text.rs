@@ -20,14 +20,14 @@ pub fn format(template: &str, args: &[&str]) -> String {
             Some('@') => {
                 chars.next();
                 out.push_str(args.get(next).copied().unwrap_or(""));
-                next += 1;
+                next = next.saturating_add(1);
             }
             Some(d) if d.is_ascii_digit() => {
                 let mut lookahead = chars.clone();
                 let mut number = 0usize;
                 while let Some(c) = lookahead.peek().copied() {
                     if let Some(v) = c.to_digit(10) {
-                        number = number * 10 + v as usize;
+                        number = number.saturating_mul(10).saturating_add(v as usize);
                         lookahead.next();
                     } else {
                         break;
@@ -35,7 +35,7 @@ pub fn format(template: &str, args: &[&str]) -> String {
                 }
                 if lookahead.next() == Some('$') && lookahead.next() == Some('@') && number > 0 {
                     chars = lookahead;
-                    out.push_str(args.get(number - 1).copied().unwrap_or(""));
+                    out.push_str(args.get(number.saturating_sub(1)).copied().unwrap_or(""));
                 } else {
                     out.push('%');
                 }
@@ -81,7 +81,7 @@ pub fn grapheme_count(text: &str) -> usize {
             }
         };
         if starts {
-            count += 1;
+            count = count.saturating_add(1);
             flag_open = regional(c);
         } else if regional(c) {
             flag_open = false;
@@ -94,21 +94,33 @@ pub fn grapheme_count(text: &str) -> usize {
 
 /// Days since 1970-01-01 to a civil (year, month, day), Howard Hinnant's algorithm.
 fn civil(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
+    let z = days.saturating_add(719_468);
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    let yoe = doe
+        .saturating_sub(doe.div_euclid(1460))
+        .saturating_add(doe.div_euclid(36_524))
+        .saturating_sub(doe.div_euclid(146_096))
+        .div_euclid(365);
+    let y = yoe.saturating_add(era.saturating_mul(400));
+    let doy = doe.saturating_sub(
+        yoe.saturating_mul(365)
+            .saturating_add(yoe.div_euclid(4))
+            .saturating_sub(yoe.div_euclid(100)),
+    );
+    let mp = doy.saturating_mul(5).saturating_add(2).div_euclid(153);
+    let d_i64 = doy
+        .saturating_sub(mp.saturating_mul(153).saturating_add(2).div_euclid(5))
+        .saturating_add(1);
+    let m_i64 = if mp < 10 { mp.saturating_add(3) } else { mp.saturating_sub(9) };
+    let d = u32::try_from(d_i64).unwrap_or(1);
+    let m = u32::try_from(m_i64).unwrap_or(1);
+    (if m <= 2 { y.saturating_add(1) } else { y }, m, d)
 }
 
 /// `yyyy-MM-dd` in UTC for seconds since 1970.
 pub fn utc_day(seconds: f64) -> String {
-    let secs = seconds.floor() as i64;
+    let secs = crate::ops::f64_to_i64_saturating(seconds.floor());
     let (y, m, d) = civil(secs.div_euclid(86_400));
     format!("{y:04}-{m:02}-{d:02}")
 }
@@ -116,7 +128,7 @@ pub fn utc_day(seconds: f64) -> String {
 /// `yyyy-MM-ddTHH:mm:ss.SSSZ` in UTC for seconds since 1970 (`ISO8601DateFormatter` with
 /// `.withFractionalSeconds`).
 pub fn iso8601_millis(seconds: f64) -> String {
-    let millis = (seconds * 1000.0).floor() as i64;
+    let millis = crate::ops::f64_to_i64_saturating((seconds * 1000.0).floor());
     let secs = millis.div_euclid(1000);
     let ms = millis.rem_euclid(1000);
     let (y, m, d) = civil(secs.div_euclid(86_400));

@@ -47,11 +47,20 @@ pub fn decide(
             .filter(|check| !check.ok && check.reason != "skipped")
             .collect::<Vec<_>>()
     };
-    let summary = failed
-        .iter()
-        .map(|check| format!("{}: {}", check.name, check.reason))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let mut summary = String::with_capacity(
+        failed
+            .iter()
+            .map(|c| c.name.len().saturating_add(c.reason.len()).saturating_add(4))
+            .fold(0usize, usize::saturating_add),
+    );
+    for (i, check) in failed.iter().enumerate() {
+        if i > 0 {
+            summary.push_str(", ");
+        }
+        summary.push_str(&check.name);
+        summary.push_str(": ");
+        summary.push_str(&check.reason);
+    }
     let can_go_back = !failed.is_empty() && previous_kept;
     Decision { failed, can_go_back, offer_go_back: can_go_back && !runs_picked_build, summary }
 }

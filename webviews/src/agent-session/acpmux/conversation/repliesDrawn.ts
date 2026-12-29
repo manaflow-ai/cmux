@@ -20,64 +20,158 @@ export type TurnReply = {
   text: string;
 };
 
+type SegmentState = { key: string; from: number; to: number; text: string };
+
 const updateOf = (event: EventRecord): any => event.msg?.params?.update;
+
+function hasNonWhitespace(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code > 32 && code < 127) return true;
+    if (code !== 32 && code !== 9 && code !== 10 && code !== 13) return text.trim().length > 0;
+  }
+  return false;
+}
 
 /// Each turn that ended normally (`end_turn`), with its last reply: the last text segment begun after its last tool call. A turn
 /// whose text all came before more work has no final reply here (its notes fold by design).
 export function turnReplies(events: readonly EventRecord[]): TurnReply[] {
   const out: TurnReply[] = [];
-  let open:
-    | {
-        turnId: string;
-        startSeq: number;
-        segments: Map<string, { from: number; to: number; text: string }>;
-        lastCall: number;
+  let inTurn = false;
+  let turnId = "";
+  let startSeq = 0;
+  let lastCall = -1;
+  let firstSeg: SegmentState | undefined;
+  let lastSeg: SegmentState | undefined;
+  let lastStamped: string | undefined;
+  let lastMsgId: string | undefined;
+  let segments: Map<string, SegmentState> | undefined;
+  let order: SegmentState[] | undefined;
+  let hasMulti = false;
+  for (let i = 0; i < events.length; i += 1) {
+    const event = events[i]!;
+    const dir = event.dir;
+    if (dir === "mux") {
+      const kind = event.kind;
+      if (kind === "turn_started") {
+        inTurn = true;
+        turnId = String(event.msg?.turnId ?? event.seq);
+        startSeq = event.seq;
+        lastCall = -1;
+        firstSeg = undefined;
+        lastSeg = undefined;
+        lastStamped = undefined;
+        lastMsgId = undefined;
+        if (hasMulti) {
+          segments!.clear();
+          order!.length = 0;
+          hasMulti = false;
+        }
+        continue;
       }
-    | undefined;
-  for (const event of events) {
-    if (event.dir === "mux" && event.kind === "turn_started") {
-      open = { turnId: String(event.msg?.turnId ?? event.seq), startSeq: event.seq, segments: new Map(), lastCall: -1 };
+      // A page the pane reads holds `turn_result` only (acpmux paging.rs leaves `turn_end` out).
+      if (inTurn && (kind === "turn_end" || kind === "turn_result")) {
+        if (event.msg?.stopReason === "end_turn" || (kind === "turn_result" && event.msg?.status === "completed")) {
+          if (hasMulti) {
+            for (let j = order!.length - 1; j >= 0; j -= 1) {
+              const seg = order![j]!;
+              if (seg.from > lastCall && hasNonWhitespace(seg.text)) {
+                out.push({
+                  turnId,
+                  startSeq,
+                  endSeq: event.seq,
+                  fromSeq: seg.from,
+                  toSeq: seg.to,
+                  segment: seg.key,
+                  text: seg.text,
+                });
+                break;
+              }
+            }
+          } else if (firstSeg && firstSeg.from > lastCall && hasNonWhitespace(firstSeg.text)) {
+            out.push({
+              turnId,
+              startSeq,
+              endSeq: event.seq,
+              fromSeq: firstSeg.from,
+              toSeq: firstSeg.to,
+              segment: firstSeg.key,
+              text: firstSeg.text,
+            });
+          }
+        }
+        inTurn = false;
+        firstSeg = undefined;
+        lastSeg = undefined;
+        lastStamped = undefined;
+        lastMsgId = undefined;
+        if (hasMulti) {
+          segments!.clear();
+          order!.length = 0;
+          hasMulti = false;
+        }
+      }
       continue;
     }
-    if (!open) continue;
-    if (event.dir === "in" && (event.kind === "tool_call" || updateOf(event)?.sessionUpdate === "tool_call")) {
-      if (!event.msg?.params?._meta?.acpmux?.subagent) open.lastCall = event.seq;
-      continue;
-    }
-    if (event.dir === "in" && event.kind === "agent_message_chunk") {
-      if (event.msg?.params?._meta?.acpmux?.subagent) continue;
-      const update = updateOf(event);
+    if (!inTurn || dir !== "in") continue;
+    const kind = event.kind;
+    if (kind === "agent_message_chunk") {
+      const params = event.msg?.params;
+      const acpmuxMeta = params?._meta?.acpmux;
+      if (acpmuxMeta?.subagent) continue;
+      const update = params?.update;
       const text = typeof update?.content?.text === "string" ? update.content.text : "";
-      const stamped = event.msg?.params?._meta?.acpmux?.segment;
+      const rawStamped = acpmuxMeta?.segment;
+      const stamped = typeof rawStamped === "string" && rawStamped.length > 0 ? rawStamped : undefined;
       const messageId = typeof update?.messageId === "string" ? update.messageId : undefined;
-      const key =
-        typeof stamped === "string" && stamped.length > 0
-          ? replyRowKey(stamped, messageId)
-          : String(messageId ?? `seq-${event.seq}`);
-      const seen = open.segments.get(key);
-      if (seen) {
-        seen.text += text;
-        seen.to = event.seq;
-      } else open.segments.set(key, { from: event.seq, to: event.seq, text });
+      if (
+        lastSeg !== undefined &&
+        (stamped !== undefined || messageId !== undefined) &&
+        stamped === lastStamped &&
+        messageId === lastMsgId
+      ) {
+        lastSeg.text += text;
+        lastSeg.to = event.seq;
+        continue;
+      }
+      const key = stamped !== undefined ? replyRowKey(stamped, messageId) : String(messageId ?? `seq-${event.seq}`);
+      let active: SegmentState;
+      if (hasMulti) {
+        const seen = segments!.get(key);
+        if (seen) {
+          seen.text += text;
+          seen.to = event.seq;
+          active = seen;
+        } else {
+          active = { key, from: event.seq, to: event.seq, text };
+          segments!.set(key, active);
+          order!.push(active);
+        }
+      } else if (firstSeg === undefined) {
+        active = { key, from: event.seq, to: event.seq, text };
+        firstSeg = active;
+      } else if (firstSeg.key === key) {
+        firstSeg.text += text;
+        firstSeg.to = event.seq;
+        active = firstSeg;
+      } else {
+        active = { key, from: event.seq, to: event.seq, text };
+        if (segments === undefined) {
+          segments = new Map<string, SegmentState>();
+          order = [];
+        }
+        segments.set(firstSeg.key, firstSeg);
+        segments.set(key, active);
+        order!.push(firstSeg, active);
+        hasMulti = true;
+      }
+      lastSeg = active;
+      lastStamped = stamped;
+      lastMsgId = messageId;
       continue;
     }
-    // A page the pane reads holds `turn_result` only (acpmux paging.rs leaves `turn_end` out).
-    if (event.dir === "mux" && (event.kind === "turn_end" || event.kind === "turn_result")) {
-      if (event.msg?.stopReason === "end_turn" || (event.kind === "turn_result" && event.msg?.status === "completed")) {
-        let last: [string, { from: number; to: number; text: string }] | undefined;
-        for (const entry of open.segments) if (entry[1].text.trim() && entry[1].from > open.lastCall) last = entry;
-        if (last)
-          out.push({
-            turnId: open.turnId,
-            startSeq: open.startSeq,
-            endSeq: event.seq,
-            fromSeq: last[1].from,
-            toSeq: last[1].to,
-            segment: last[0],
-            text: last[1].text,
-          });
-      }
-      open = undefined;
+    if (kind === "tool_call" || updateOf(event)?.sessionUpdate === "tool_call") {
+      if (!event.msg?.params?._meta?.acpmux?.subagent) lastCall = event.seq;
     }
   }
   return out;
@@ -86,14 +180,30 @@ export function turnReplies(events: readonly EventRecord[]): TurnReply[] {
 /// The replies among `replies` that `drawn` (the chat's rows as drawn, folds closed) does not show
 /// as a row of their own: missing, empty, cut short, or held inside a closed fold.
 export function undrawnReplies(replies: readonly TurnReply[], drawn: readonly AcpmuxRow[]): TurnReply[] {
+  if (replies.length === 0) return [];
   const shown = new Map<string, string>();
-  for (const row of drawn)
-    if (row.kind === "assistant" && !row.foldedReply && typeof row.text === "string")
-      shown.set(row.id, (shown.get(row.id) ?? "") + row.text);
-  const texts = new Set([...shown.values()].map((text) => text.trim()));
-  return replies.filter((reply) => {
+  for (let i = 0; i < drawn.length; i += 1) {
+    const row = drawn[i]!;
+    if (row.kind === "assistant" && !row.foldedReply && typeof row.text === "string") {
+      const prev = shown.get(row.id);
+      shown.set(row.id, prev === undefined ? row.text : prev + row.text);
+    }
+  }
+  if (shown.size === 0) return [...replies];
+  let texts: Set<string> | undefined;
+  const out: TurnReply[] = [];
+  for (let i = 0; i < replies.length; i += 1) {
+    const reply = replies[i]!;
     const own = shown.get(`assistant-${reply.segment}`);
-    if (own !== undefined) return own.trim() !== reply.text.trim();
-    return !texts.has(reply.text.trim());
-  });
+    if (own !== undefined) {
+      if (own !== reply.text && own.trim() !== reply.text.trim()) out.push(reply);
+    } else {
+      if (texts === undefined) {
+        texts = new Set<string>();
+        for (const text of shown.values()) texts.add(text.trim());
+      }
+      if (!texts.has(reply.text.trim())) out.push(reply);
+    }
+  }
+  return out;
 }

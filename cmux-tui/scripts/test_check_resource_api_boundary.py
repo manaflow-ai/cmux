@@ -297,7 +297,7 @@ class PublicBoundaryScanTests(unittest.TestCase):
     def test_rust_test_modules_are_not_public_boundaries(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
-            for root in ("bindings/rust/src", "crates/cmux-tui-customize-cli/src/customize"):
+            for root in ("bindings/rust/src", "crates/cmux-tui/src/cli/customize"):
                 for name in ("tests.rs", "surface_test.rs", "surfaces_tests.rs"):
                     write(tui / root / name, 'const HELP: &str = "cmux attach-surface";\n')
                 # Similar production filenames still expose public vocabulary.
@@ -440,7 +440,7 @@ fn internal() { let surface_id: u64 = 4; }
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
             source = 'const HELP: &str = "cmux customize docs [SURFACE]: customization surfaces; attach surface by surface_id or pane:3";\n'
-            path = tui / "crates/cmux-tui-customize-cli/src/customize.rs"
+            path = tui / "crates/cmux-tui/src/cli/customize.rs"
             write(path, source)
 
             findings, _ = CHECKER.scan_public_boundaries(tui)
@@ -539,7 +539,7 @@ fn internal() { let surface_id: u64 = 4; }
     def test_cli_module_paths_are_not_public_strings(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
-            path = tui / "crates/cmux-tui-customize-cli/src/customize/pr.rs"
+            path = tui / "crates/cmux-tui/src/cli/customize/pr.rs"
             write(path, '\n'.join([
                 'const HELP: &str = "cmux attach-surface";',
                 '#[cfg(test)]',
