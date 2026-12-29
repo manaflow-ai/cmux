@@ -7,9 +7,39 @@ import CmuxNextDesign
 /// fill, the surface corner) with the card's vertical padding. The sidebar's section header row draws
 /// the title and owns collapse, so no look draws a header here.
 final class AppSectionView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedLayerKey: Equatable {
+        let fill: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let inset: CGFloat
+        let cornerRadius: CGFloat
+    }
+
     let scene: AppSceneHostingView
     private let look: AppSectionLook
     private let card = CALayer()
+    private var lastLayoutKey: LayoutKey?
+    private var appliedLayerKey: AppliedLayerKey?
+    var onLayoutFrames: (@MainActor () -> Void)?
+    var onUpdateLayer: (@MainActor () -> Void)?
 
     init(scene: AppSceneHostingView, look: AppSectionLook) {
         self.scene = scene
@@ -40,16 +70,40 @@ final class AppSectionView: NSView {
     override func layout() {
         super.layout()
         let inset = cardInset
+        let radius = Metrics.surfaceCornerRadius
+        let key = LayoutKey(bounds: bounds, inset: inset, cornerRadius: radius)
+        guard lastLayoutKey != key else { return }
+        lastLayoutKey = key
         let box = bounds.insetBy(dx: inset, dy: 0)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        card.frame = box
-        card.cornerRadius = Metrics.surfaceCornerRadius
+        if card.frame != box { card.frame = box }
+        if card.cornerRadius != radius { card.cornerRadius = Metrics.surfaceCornerRadius }
         CATransaction.commit()
-        scene.frame = CGRect(x: box.minX, y: inset, width: box.width, height: max(0, box.height - 2 * inset))
+        let sceneFrame = CGRect(x: box.minX, y: inset, width: box.width, height: max(0, box.height - 2 * inset))
+        if scene.frame != sceneFrame { scene.frame = sceneFrame }
+        onLayoutFrames?()
     }
 
     override func updateLayer() {
-        performWithTheme { card.backgroundColor = Palette.hoverFill.cgColor }
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let fill = Palette.hoverFill
+            let key = ColorKey(fill).map { AppliedLayerKey(fill: $0, scale: scale) }
+            if let key, appliedLayerKey == key { return }
+            card.backgroundColor = fill.cgColor
+            appliedLayerKey = key
+            onUpdateLayer?()
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
     }
 }
