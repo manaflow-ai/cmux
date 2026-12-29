@@ -28,12 +28,22 @@ The state, for a head:
            nightly's publish waited on a look that could not happen
   success  the body says `Visual: none (WHY)`: a refactor or logging change under a visual path with no output
            change. Counted as a bypass by `report`
+  success  a trusted `math-proof` record (or a passing visual record carrying a valid `math_proof` payload) at this
+           head where every invariant passed, on an existing surface (or `Visible-UI: none`): passes without a
+           display-Mac `video.mp4` or NIGHTLY diff. Brand-new visible UI still requires 3+ gallery captures and video
+  pending  a fix with no look (above) and no video in its body: every visual change carries a video (NO_VIDEO)
+  failure  a passing record at this head with no video.mp4, and no video in the body (NO_VIDEO). Leo, 2026-12-14,
+           on cmux#83132 reaching him with stills only: "83132 doesn't have any vids/gifs! also, id like to have
+           120hz vids/gifs". A video in the body is a link to an .mp4/.mov/.webm/.gif, a <video> tag, or a GitHub
+           upload alone on its line (how GitHub embeds a video) (BODY_VIDEO)
   pending  visual, and no passing record of an accepted suite at this head whose screens were diffed against
            NIGHTLY's (`visual.diffed`). A new push needs a new look
-  pending  the head adds new visible UI (a new view or component file) and the body does not say
-           `Visible-UI: complete`, or the record has fewer than 3 captures (3 gallery variants). Until then it
-           stays on its branch: `cmux app try N` puts it in NIGHTLY, `cmux customize use pr:N` loads its web half,
-           scripts/cmux-next/try-pr.sh N runs it beside
+  pending  the head adds new visible UI (a new view or component file, excluding a component or Swift view
+           moved out of a file the PR changes) and the passing diffed record has fewer than 3 captures (3 gallery
+           variants) without `Visible-UI: none (WHY)`. A passing diffed look with 3+ captures and a video proves
+           completeness automatically (`Visible-UI: complete` remains accepted for backwards compatibility). Until
+           then it stays on its branch: `cmux app try N` puts it in NIGHTLY, `cmux customize use pr:N` loads its
+           web half, scripts/cmux-next/try-pr.sh N runs it beside
   failure  the record at this head failed
   failure  the look could not run (`UI look could not run: REASON`): the fleet cancelled it (no Mac took it within
            the controller's 3 h queue bound), lost its out.tar, its worker planned a build, or no look result came
@@ -88,19 +98,26 @@ sys.path.insert(0, str(HERE))
 import gh_http  # noqa: E402
 import gate_read  # noqa: E402
 import proof_record  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 STATUS_CONTEXT = "cmux/ui-proof"
 GATE_JOB = "ui proof status"
 MIN_GALLERY = 3
+MATH_PROOF_SUITE = "math-proof"
 
 # What a desktop user sees. iOS (cmux-next-ios, Packages/iOS) is cmux/ios-fast's.
 WEB_VISUAL = ("webviews/src/", "webviews/index.html", "webviews/*-page.html")
 APP_VISUAL = ("Packages/macOS/", "Packages/Shared/", "Native/", "Resources/", "Assets.xcassets/", "AppIcon.icon/",
-              "App/")
+              "App/",
+              # Rust that decides what a person sees in a browser tab: which tab an agent drives, the tab group it
+              # opens (name, colour). cmux#81424 and #81426 changed these and passed as "touches nothing a user sees".
+              "cmux-tui/crates/cmux-browser-host/*", "cmux-tui/crates/cmux-tui/src/cli/frontend_browser*",
+              "cmux-tui/crates/cmux-tui/src/cli/wire*", "cmux-tui/crates/cmux-tui/src/cli/mcp/transport.rs",
+              "cmux-tui/crates/cmux-tui-platform/src/browser_host_socket.rs")
 # Under a visual root, still nothing a user sees: tests, fixtures, benches, docs, copy (Leo's tier 0 keeps copy fast).
-NOT_VISUAL = ("*/Tests/*", "*Tests.swift", "*/test/*", "*/tests/*", "*/__tests__/*", "*.test.*", "*.spec.*",
+NOT_VISUAL = ("*_tests.rs", "*/tests.rs", "*/Tests/*", "*Tests.swift", "*/test/*", "*/tests/*", "*/__tests__/*", "*.test.*", "*.spec.*",
               "*/bench/*", "*.bench.*", "*/fixtures/*", "*.md", "*.xcstrings", "*.strings", "*/dev-server/*",
-              "Resources/Info.plist", "*.entitlements", "Packages/macOS/CmuxNext/app-ffi-pin.json")
+              "Resources/Info.plist", "*.entitlements", "Packages/macOS/CmuxNext/app-ffi-pin.json", "Native/**/*.rs")
 # app-ffi-pin.json is the release bot's FFI pin roll (app-ffi-release.yml): its Rust already merged in the PRs that
 # changed it (Rust is not visual here; hot-verify looks at it on that PR), and no look can run on the roll itself
 # (hot-verify needs a build for an xcframework), so the bot's pin PR stayed pending: cmux#60965 from 14:56Z 11-27,
@@ -122,7 +139,9 @@ SWIFT_VIEW = re.compile(r":\s*(?:some\s+)?(?:View|NSView|NSViewController|NSWind
 # A markdown list marker or bold/italic wrap around the label ("**Visual:** none", "- *Visual: none*") is the same
 # declaration: cmux#68796's "**Visual:** none (...)" read as undeclared and stopped its land twice (2026-11-30).
 _MD = r"^\s*(?:[-*+]\s+)?[*_]{0,2}"
-DECLARED_NONE = re.compile(_MD + r"Visual:[*_]{0,2}\s*none(?![A-Za-z0-9])[*_]{0,2}[\s:(—-]*(?P<why>.*)$", re.M | re.I)
+# The reason is on the declaration's own line: a bare "Visual: none" took the body's next line for it, the PR footer
+# with its robot emoji, and GitHub refuses that status (HTTP 422), so the check stayed pending (cmux#88618, #88719).
+DECLARED_NONE = re.compile(_MD + r"Visual:[*_]{0,2}[ \t]*none(?![A-Za-z0-9])[*_]{0,2}[ \t:(—-]*(?P<why>[^\r\n]*)", re.M | re.I)
 DECLARED_COMPLETE = re.compile(_MD + r"Visible-UI:[*_]{0,2}\s*complete(?![A-Za-z0-9])", re.M | re.I)
 # Leo, 2026-11-28 (ask c-601949839a): don't wait for screenshots when a fix logically does what you expect, and
 # don't hold a fix as "UI". A PR titled as a fix that adds no new view lands without a look; a failed look still fails.
@@ -137,7 +156,21 @@ PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {
 # A look that could not run is a failure with its reason, never a pending that waits for ever.
 LOOK_FAILED = "UI look could not run"
 NO_LOOK = "Visual change, no look at this head"
+# Leo, 2026-12-14: "83132 doesn't have any vids/gifs! also, id like to have 120hz vids/gifs". A visual change shows
+# itself moving: the look's video.mp4 (the fleet look records one: hot_verify_look.go Video true) or one in the body.
+NO_VIDEO = "Visual change, no video"
+BODY_VIDEO = re.compile(r"https?://\S+?\.(?:mp4|mov|m4v|webm|gif)(?:[?#][^\s)\]\"'>]*)?(?=$|[\s)\]\"'>])|<video\b|"
+                        r"^\s*<?https://github\.com/user-attachments/assets/[0-9a-fA-F-]{8,}>?\s*$", re.I | re.M)
+
+
+def body_video(body: str | None) -> bool:
+    """Whether BODY carries a video or GIF (BODY_VIDEO)."""
+    return bool(BODY_VIDEO.search(body or ""))
 LOOK_WAIT = "Visual change, "
+# The failures a newer trusted record can answer: a look that could not run, and a record's own failure (verdict()).
+# The stale sweep reruns the gate over a record posted after any of them, so the newest record at the head decides.
+RECORD_FAILED = ("UI proof at this head failed", "UI proof failed: ")
+ANSWERABLE_FAILURES = (LOOK_FAILED, *RECORD_FAILED)
 # A look that could not run for the fleet's own reasons, not the change's: the display Mac's Screen Recording refused
 # (screencapture: "could not create image from window"), or the controller down (503, timeout, restarting). Its
 # record says the look did not run (run result "error") and the gate stays a LOOK_WAIT pending, never failure: the
@@ -162,6 +195,18 @@ INFRA_LOOK = (
     # A bare "controller returned HTTP 503" has no fleet producer: it is the app's own RPC error and stays the change's.
     ("controller down", re.compile(r"(?:cmux-ci: controller unavailable\b|cmux-ci: the controller is restarting\b|"
                                    r"the step could not be queued within [0-9hms.]+: )", re.I)),
+    # The look's own engine (hot-verify-step's work/engine copy: the tool, not the change) could not run a file of
+    # its own. cmux#85321 (2026-12-16 11:02Z, step 90d200f4c467): web-overlay.sh had lost its exec bit on the base
+    # (#85378, fixed by #85611), every web look stopped with "PermissionError: [Errno 13] Permission denied:
+    # '.../work/engine/scripts/cmux-next/web-overlay.sh'" before one frame of the change, and the record's "fail"
+    # turned cmux/ui-proof red on a change no look had seen.
+    ("look engine could not run", re.compile(r"PermissionError: \[Errno 13\] Permission denied: '[^'\n]*/work/engine/")),
+    # A freshly launched side copy on a busy fleet Mac whose control socket or theme RPC timed out while still
+    # alive (not crashed: running False or crash: stays the change's failure).
+    ("control socket timeout", re.compile(
+        r"(?!.*(?:\bapp launch: running False\b|\bcrash:))"
+        r"(?:LookError: )?(?:settings\.set appearance\.(?:theme|mode)\b[^:\n]{0,40}: timed out\b|"
+        r"the copy's control socket: nothing within [0-9.]+ s\b)", re.I | re.S)),
 )
 # The prefixes put before an error that is passed on: hot-verify's "flow: ", "flow NAME step N (STEP): ", "video: ",
 # "before (NIGHTLY's copy, not the change): ", a step's answer {"error": "..."} (cut at 200 characters, so read as a
@@ -190,7 +235,7 @@ STALE_HOURS = 6
 # "Visual change, no look" from 16:01Z on 2026-11-28 though FIX_NO_LOOK (18:26Z) passes it, and the sweep would only
 # have turned it a look failure at 6 h. The sweep reruns such a gate once (rerun_gate_rest's AFTER skips a gate job
 # that completed after RULES_AT), REJUDGE_MAX per pass, newest-updated PRs first.
-RULES_AT = "2026-12-09T18:00:00Z"  # a regenerated output a CI check verifies needs no look (CHECKED_OUTPUTS)
+RULES_AT = "2026-12-21T10:00:00Z"  # mathematical/invariant math-proof records
 REJUDGE_MAX = 25
 
 
@@ -588,7 +633,7 @@ class GitTree:
 
     def __init__(self, rev: str = "HEAD", timeout: float = 120):
         self.rev, self.deadline = rev, time.monotonic() + timeout
-        out = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True,
+        out = run_bounded(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True,
                              timeout=timeout).stdout.decode("utf-8", "replace")
         self.blobs = {}
         for entry in out.split("\0"):
@@ -608,11 +653,11 @@ class GitTree:
             return
         env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
         try:
-            check = subprocess.run(["git", "cat-file", "--batch-check"], input="\n".join(oids) + "\n", env=env,
+            check = run_bounded(["git", "cat-file", "--batch-check"], input="\n".join(oids) + "\n", env=env,
                                    capture_output=True, text=True, timeout=self._left()).stdout
             missing = [line.split()[0] for line in check.splitlines() if line.endswith(" missing")]
             if missing:
-                subprocess.run(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
+                run_bounded(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
                                 "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
                                input="\n".join(missing) + "\n", capture_output=True, text=True, timeout=self._left())
         except (OSError, subprocess.SubprocessError):
@@ -630,7 +675,7 @@ class GitTree:
             raise OSError(path)
         self._left()
         if self._proc is None:
-            self._proc = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self._proc = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
         self._proc.stdin.write(oid.encode() + b"\n")
         self._proc.stdin.flush()
         header = self._proc.stdout.readline().split()
@@ -676,16 +721,63 @@ def affects(paths, read=None, modules: SwiftModules | None = None) -> str:
 
 
 def suites_for(need: str) -> tuple[str, ...]:
-    return {"web": ("web-flows", "gui-flows", "mac-flows"), "app": ("gui-flows", "mac-flows")}.get(need, ())
+    return {"web": ("web-flows", "gui-flows", "mac-flows", MATH_PROOF_SUITE),
+            "app": ("gui-flows", "mac-flows", MATH_PROOF_SUITE)}.get(need, ())
 
 
-def new_ui(added: list[str], read=None) -> list[str]:
+# A top-level export of a .tsx file, and a definition of that name in the base text of the files a PR changes.
+TS_EXPORT = re.compile(r"^export\s+(?:default\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|const|let)\s+"
+                       r"([A-Za-z_$][\w$]*)", re.M)
+TS_SOURCE_EXT = (".tsx", ".ts", ".jsx", ".js")
+
+
+def moved_component(text: str, before: str) -> bool:
+    """Whether every export of TEXT (a new .tsx) was already defined in BEFORE, the base text of the files the PR
+    changes: a component moved out of a file into its own, not new UI. cmux#81628 (2026-12-12) moved the existing
+    `BeforeCommit` class out of useListFolds.tsx for Fast Refresh, and the gate waited on the author for new UI."""
+    names = set(TS_EXPORT.findall(text or ""))
+    return bool(names and before) and all(
+        re.search(rf"(?:function\*?|class|const|let)\s+{re.escape(n)}(?![\w$])", before) for n in names)
+
+
+# A top-level Swift view declaration (class/struct/extension conforming to View/NSView/...) and a matching
+# class/struct definition in the base text of the PR's changed Swift files.
+_SWIFT_MODS = r"(?:@\w+(?:\([^)]*\))?[ \t]+|(?:open|public|package|internal|fileprivate|private|final|nonisolated)[ \t]+)*"
+SWIFT_VIEW_DECL = re.compile(
+    r"^" + _SWIFT_MODS + r"(?:class|struct|extension)[ \t]+([A-Za-z_]\w*)"
+    r"(?:[ \t]*<[^>{}]*>)?"
+    r"[ \t]*:(?:(?!\bwhere\b)[^{])*?\b(?:View|NSView|NSViewController|NSWindowController|NSPanel)\b",
+    re.M,
+)
+
+
+def moved_swift_view(text: str, before: str) -> bool:
+    """Whether every top-level Swift view declaration in TEXT (a new .swift) was already defined as a class or
+    struct in BEFORE, the base text of the files the PR changes: an existing view extracted into its own file, not
+    new UI. cmux#87480 (2026-12-21) extracted `SidebarNowPlayingScrubber` out of `SidebarNowPlayingCardView.swift`,
+    and the gate waited on the author for new UI."""
+    names = set(SWIFT_VIEW_DECL.findall(text or ""))
+    return bool(names and before) and all(
+        re.search(rf"^[ \t]*{_SWIFT_MODS}(?:class|struct)[ \t]+{re.escape(n)}\b", before, re.M)
+        for n in names
+    )
+
+
+def new_ui(added: list[str], read=None, before: str = "") -> list[str]:
     """The ADDED paths that are new visible UI: a new component or stylesheet under webviews/src, or a new Swift file
-    under a visual root that declares a view (READ(path) gives its text; unread Swift counts)."""
+    under a visual root that declares a view (READ(path) gives its text; unread Swift counts). A .tsx whose exports or
+    a .swift whose top-level view declarations BEFORE (the base text of the PR's changed source files) already
+    defined is a move, not new UI; unread counts."""
     out = []
     for path in added:
         if kind(path) == "" or not path.endswith(NEW_UI_EXT):
             continue
+        if path.endswith(".tsx") and read is not None and before:
+            try:
+                if moved_component(read(path), before):
+                    continue
+            except OSError:
+                pass
         if path.endswith(".swift"):
             text = None
             if read is not None:
@@ -695,8 +787,197 @@ def new_ui(added: list[str], read=None) -> list[str]:
                     text = None
             if text is not None and not SWIFT_VIEW.search(text):
                 continue
+            if text is not None and before and moved_swift_view(text, before):
+                continue
         out.append(path)
     return out
+
+
+FLOW_AFTER = "flow/after-"
+
+
+def frame_failures(captures: list[dict], before: dict) -> list[str]:
+    """A change in one theme cannot excuse a duplicate in the other.
+
+    A look whose flow ran (hot-verify.py flow_pass: flow/before-NAME.png and flow/after-NAME.png) is judged by the
+    flow's pairs: they are the screens the change shows, and after/ is the launch screen the flow starts from. The
+    look fails when every flow pair is unchanged, never because the launch screen is. cmux#74932 (2026-12-14): its
+    chat-snapshot flow drove the changed screen, the verdict diffed only Chief Home and failed "before/after dark.png
+    unchanged" (Leo asked that such looks be caught before they land).
+
+    Step shots with a NIGHTLY pair (before/steps/NAME.png: hot-verify.py look runs the steps on both copies) judge
+    the look the same way: the click-through leaves the window on the change's screen, which the theme pair is not.
+    cmux#83006 (2026-12-15): steps/appearance-theme.png showed the new tiles, and the look failed "before/after
+    dark.png unchanged" and posted nothing."""
+    failures = []
+    after = {}
+    flow = [c for c in captures if str(c.get("name") or "").startswith(FLOW_AFTER)]
+    steps = [c for c in captures if str(c.get("name") or "").startswith("steps/")
+             and c.get("verdict") in ("same", "changed")]
+    for cap in captures:
+        name = cap.get("name")
+        if not isinstance(name, str) or not name.startswith("after/"):
+            continue
+        frame = name.removeprefix("after/")
+        after[frame] = cap.get("sha256")
+        if cap.get("verdict") == "same" and not flow and not steps:
+            failures.append(f"before/after {frame} unchanged")
+    paired = [c for c in flow if c.get("verdict") in ("same", "changed")]
+    if flow and not paired:
+        failures.append("look flow: no flow shot has a before to compare")
+    elif paired and all(c["verdict"] == "same" for c in paired):
+        names = ", ".join(str(c["name"]).removeprefix(FLOW_AFTER) for c in paired)
+        failures.append(f"look flow: every before/after flow shot unchanged ({names})")
+    if steps and not flow and all(c["verdict"] == "same" for c in steps):
+        names = ", ".join(str(c["name"]).removeprefix("steps/") for c in steps)
+        failures.append(f"steps: every before/after step shot unchanged ({names})")
+    for stage, hashes in (("before", before), ("after", after)):
+        if hashes.get("light.png") and hashes["light.png"] == hashes.get("dark.png"):
+            failures.append(f"{stage} light/dark identical")
+    return failures
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _format_math_value(value: object, unit: str = "") -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return value
+    return f"{value}{unit}"
+
+
+def _format_failed_assertion(assertion: dict) -> str:
+    name = str(assertion.get("name") or "").strip()
+    unit = str(assertion.get("unit") or "").strip()
+    has_actual = "actual" in assertion and assertion["actual"] is not None
+    has_expected = "expected" in assertion and assertion["expected"] is not None
+    op = str(assertion.get("op") or "").strip()
+    if has_actual and has_expected and op:
+        actual = _format_math_value(assertion["actual"], unit)
+        expected = _format_math_value(assertion["expected"], unit)
+        return f"{name} ({actual}, expected {op} {expected})"
+    if has_actual:
+        return f"{name} ({_format_math_value(assertion['actual'], unit)})"
+    return f"{name} failed"
+
+
+def _valid_math_renders(record: dict) -> list[dict]:
+    mp = record.get("math_proof") if isinstance(record, dict) else None
+    renders = mp.get("renders") if isinstance(mp, dict) else None
+    if not isinstance(renders, list):
+        return []
+    out = []
+    for r in renders:
+        if not isinstance(r, dict):
+            continue
+        name, path = r.get("name"), r.get("path")
+        if not (isinstance(name, str) and name.strip() and isinstance(path, str) and path.strip()):
+            continue
+        w, h = r.get("width"), r.get("height")
+        if (w is not None and (not _is_int(w) or w <= 0)) or (h is not None and (not _is_int(h) or h <= 0)):
+            continue
+        out.append(r)
+    return out
+
+
+def has_math_proof(record: object) -> bool:
+    return isinstance(record, dict) and (record.get("suite") == MATH_PROOF_SUITE or record.get("math_proof") is not None)
+
+
+def math_proof_failures(record: dict) -> list[str]:
+    """Strict validation of RECORD's `math_proof` payload (empty when every mathematical invariant passed cleanly).
+    Rejects missing, empty, malformed, inconsistent, or partially-failing `math_proof` payloads, as well as failed
+    frame/load checks when captures or run notes are also present."""
+    if not isinstance(record, dict):
+        return ["math_proof record is not an object"]
+    mp = record.get("math_proof")
+    if not isinstance(mp, dict):
+        return ["math_proof missing or not an object"]
+    failures: list[str] = []
+    if "schema_version" in mp and (not _is_int(mp["schema_version"]) or mp["schema_version"] != 1):
+        failures.append("math_proof schema_version is not 1")
+    checked = mp.get("checked")
+    failed = mp.get("failed")
+    assertions = mp.get("assertions")
+    failed_assertions: list[str] = []
+    if not isinstance(assertions, list) or not assertions:
+        failures.append("math_proof has no assertions")
+    else:
+        for i, a in enumerate(assertions):
+            if not isinstance(a, dict):
+                failures.append(f"math_proof assertions[{i}] is not an object")
+                continue
+            name = a.get("name")
+            if not isinstance(name, str) or not name.strip():
+                failures.append(f"math_proof assertions[{i}] missing name")
+                continue
+            passed = a.get("passed")
+            if passed is False:
+                failed_assertions.append(_format_failed_assertion(a))
+            elif passed is not True:
+                failures.append(f"math_proof assertion {name.strip()} missing boolean passed")
+    failures.extend(failed_assertions)
+    if not _is_int(checked) or checked < 1:
+        failures.append("math_proof checked must be >= 1")
+    elif isinstance(assertions, list) and len(assertions) != checked:
+        failures.append(f"math_proof checked ({checked}) != assertions count ({len(assertions)})")
+    if not _is_int(failed) or failed < 0:
+        failures.append("math_proof failed must be a non-negative integer")
+    elif failed != len(failed_assertions):
+        if failed > 0 and not failed_assertions:
+            failures.append(f"math_proof reports {failed} failed assertion(s)")
+        else:
+            failures.append(f"math_proof failed ({failed}) != failing assertions ({len(failed_assertions)})")
+    if mp.get("passed") is not True and not failures:
+        failures.append("math_proof passed is not true")
+    captures = record.get("captures") or []
+    if isinstance(captures, list) and captures:
+        failures.extend(frame_failures(captures, (record.get("baseline") or {}).get("themes") or {}))
+    for run in record.get("runs") or []:
+        if not isinstance(run, dict):
+            continue
+        note = run.get("note")
+        if isinstance(note, str) and note:
+            hit = load_failure_of(note.splitlines())
+            if hit:
+                failures.append(f"load failure ({hit[0]}): {hit[1]}")
+    return failures
+
+
+def _math_success_desc(record: dict) -> str:
+    """Crisp <=140-char commit-status description for a passing math_proof record."""
+    suite = record.get("suite") or MATH_PROOF_SUITE
+    mp = record["math_proof"]
+    assertions = mp["assertions"]
+    checked = mp["checked"]
+    passed = sum(1 for a in assertions if isinstance(a, dict) and a.get("passed") is True)
+    took = (record.get("timing") or {}).get("push_to_proof_s")
+    tail = f", {int(took)}s push to proof" if took else ""
+    head = f"{suite} at this head: {passed}/{checked} invariants passed"
+    items = []
+    for a in assertions:
+        name = str(a["name"]).strip()
+        if "actual" in a and a["actual"] is not None:
+            unit = str(a.get("unit") or "").strip()
+            items.append(f"{name}={_format_math_value(a['actual'], unit)}")
+        else:
+            items.append(name)
+    budget = 140 - len(head) - len(tail) - 3
+    shown: list[str] = []
+    for i, item in enumerate(items):
+        more = i + 1 < len(items)
+        cand = ", ".join([*shown, item])
+        if len(cand) + (len(", ...") if more else 0) <= budget:
+            shown.append(item)
+        else:
+            break
+    if shown:
+        detail = ", ".join(shown) + (", ..." if len(shown) < len(items) else "")
+        return f"{head} ({detail}){tail}"[:140]
+    return f"{head}{tail}"[:140]
 
 
 def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: list[str], pr: str | int = "N",
@@ -709,28 +990,71 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
     m = DECLARED_NONE.search(body or "")
     if m:
         why = m.group("why").strip(" )") or "no reason given"
-        return "success", f"Declared no visual change: {why}"[:140]
+        return "success", f"{DECLARED_PREFIX}: {why}"[:140]
     preview = PREVIEW.format(pr=pr)
     got = [r for s in suites_for(need) if (r := records.get(s))]
-    passing = [r for r in got if r.get("verdict") == "pass"]
+    # A rerun can read a pass posted by an older engine. Check the evidence it actually recorded.
+    checked = []
+    for r in got:
+        failures = list(frame_failures(r.get("captures") or [], (r.get("baseline") or {}).get("themes") or {}))
+        if r.get("math_proof") is not None or (r.get("suite") == MATH_PROOF_SUITE and r.get("verdict") == "pass"):
+            for f in math_proof_failures(r):
+                if f not in failures:
+                    failures.append(f)
+        checked.append((r, failures))
+    passing = [r for r, failures in checked if r.get("verdict") == "pass" and not failures]
     if got and not passing:
+        for _, failures in checked:
+            if failures:
+                return "failure", f"UI proof failed: {'; '.join(failures)}"[:140]
         if label := record_infra(got):
             return look_infra(label, pr)
         failed = [x["name"] for x in got[0].get("runs", []) if x.get("result") in ("fail", "error")]
         return "failure", f"UI proof at this head failed: {', '.join(failed) or 'see the record'}"[:140]
     diffed = [r for r in passing if (r.get("visual") or {}).get("diffed")]
+    math_passing = [r for r in passing if has_math_proof(r)]
+    video = body_video(body) or any((r.get("visual") or {}).get("video") or r.get("video") for r in passing)
+    new_visible = bool(added_ui and not DECLARED_NOT_NEW.search(body or ""))
+    if math_passing and not new_visible:
+        best_math = max(math_passing, key=lambda r: (r["math_proof"]["checked"], len(r.get("captures") or [])))
+        return "success", _math_success_desc(best_math)
+    if not diffed and math_passing and new_visible:
+        best_math = max(math_passing,
+                        key=lambda r: (max(len(r.get("captures") or []), len(_valid_math_renders(r))),
+                                       r["math_proof"]["checked"]))
+        visual_shots = max(len(best_math.get("captures") or []), len(_valid_math_renders(best_math)))
+        if visual_shots < MIN_GALLERY:
+            return "pending", f"New visible UI needs {MIN_GALLERY}+ gallery captures at this head; {preview}"[:140]
+        if not video:
+            return "failure", (f"{NO_VIDEO}: the look at this head recorded none and the body has none; "
+                               f"{LOOK_CMD.format(pr=pr)} --video, or put one in the body")[:140]
+        return "success", _math_success_desc(best_math)
+    if not diffed:
+        for r, failures in checked:
+            if has_math_proof(r) and (r.get("verdict") != "pass" or failures) and not record_infra([r]):
+                if failures:
+                    return "failure", f"UI proof failed: {'; '.join(failures)}"[:140]
+                failed = [x["name"] for x in r.get("runs", []) if x.get("result") in ("fail", "error")]
+                return "failure", f"UI proof at this head failed: {', '.join(failed) or 'see the record'}"[:140]
     if not diffed and not added_ui and FIX_TITLE.search(title or ""):
-        return "success", FIX_NO_LOOK
+        if video:
+            return "success", FIX_NO_LOOK
+        # The look (with its video) still comes; the sweep turns this into a look failure past STALE_HOURS.
+        return "pending", (f"{NO_VIDEO}: a fix lands without a look but not without a video (body or look); "
+                           f"{LOOK_CMD.format(pr=pr)}")[:140]
     if not diffed:
         what = "no screens diffed against NIGHTLY" if passing else "no look at this head"
         return "pending", f"Visual change, {what}: {LOOK_CMD.format(pr=pr)}; {preview}"[:140]
     best = max(diffed, key=lambda r: len(r.get("captures") or []))
-    if added_ui and not DECLARED_NOT_NEW.search(body or ""):
-        if not DECLARED_COMPLETE.search(body or ""):
-            return "pending", (f"New visible UI ({len(added_ui)} files) ships whole or stays on its branch; "
-                               f"say Visible-UI: complete. {preview}")[:140]
+    if new_visible:
+        # A passing diffed look with MIN_GALLERY+ captures and a video proves completeness automatically: no manual
+        # `Visible-UI: complete` line is required (DECLARED_COMPLETE stays recognized for backwards compatibility,
+        # and `Visible-UI: none (WHY)` remains the escape hatch when an added file is not new visible UI).
         if len(best.get("captures") or []) < MIN_GALLERY:
             return "pending", f"New visible UI needs {MIN_GALLERY}+ gallery captures at this head; {preview}"[:140]
+    if not video:
+        return "failure", (f"{NO_VIDEO}: the look at this head recorded none and the body has none; "
+                           f"{LOOK_CMD.format(pr=pr)} --video, or put one in the body")[:140]
     v = best.get("visual") or {}
     took = (best.get("timing") or {}).get("push_to_proof_s")
     return "success", (f"{best['suite']} at this head: {v.get('screens', 0)} screens, {v.get('changed', 0)} changed "
@@ -859,7 +1183,7 @@ def load_check(out: Path) -> tuple[list[str], list[str]]:
     texts = texts if isinstance(texts, dict) else {}
     failures, unverified = [], []
     for shot in sorted([*(out / "after").glob("*.png"), *(out / "steps").glob("*.png"),
-                        *(out / "flows").glob("*.png")]):
+                        *(out / "flow").glob("after-*.png"), *(out / "flows").glob("*.png")]):
         name = f"{shot.parent.name}/{shot.name}"
         read, hit = False, None
         entry = texts.get(name)
@@ -905,6 +1229,49 @@ def chief_only(receipt: dict) -> str | None:
         return None
 
 
+# What a look that could not reach the change's Settings page says next (scripts/cmux-next/ui_routes.py SURFACE_NEXT).
+SURFACE_NEXT = "next step: add click-through steps (state64) or `Visual: none (WHY)`"
+
+
+def shot_text(out: Path, name: str) -> str | None:
+    """The text read off shot NAME (the worker's OCR in text.json, else the shot's DOM snapshot), None unread."""
+    texts = read_json(out / "text.json")
+    entry = texts.get(name) if isinstance(texts, dict) else None
+    if isinstance(entry, dict) and isinstance(entry.get("text"), list):
+        return "\n".join(str(line) for line in entry["text"])
+    dom = read_json((out / name).with_suffix(".dom.json"))
+    return dom["text"] if isinstance(dom, dict) and isinstance(dom.get("text"), str) else None
+
+
+def surface_problem(receipt: dict, out: Path, captures: list[dict]) -> str | None:
+    """Why a look at a Settings page (receipt route.surface, hot-verify.py settings_route) is no look at the change,
+    or None. Never a silent pending: a page no one could name, a page the look did not get to, a shot that does not
+    show the page's row, and before and after shots of that page that are the same pixels each fail the record with
+    their reason. Leo, 2026-12-15, on cutting the gate's noise (cmux#83006, #83948, #84001: Settings opened on General, the
+    shots matched, and nothing was posted)."""
+    route = receipt.get("route") if isinstance(receipt, dict) else None
+    surface = route.get("surface") if isinstance(route, dict) else None
+    if not isinstance(surface, dict):
+        return None
+    name = surface.get("name") or "the change's Settings page"
+    if route.get("unreached"):
+        return str(route["unreached"])
+    if not route.get("arrived"):
+        why = route.get("note") or "the step that opens it did not answer"
+        return f"{LOOK_FAILED}: could not reach {name} ({why}); {SURFACE_NEXT}"
+    row = str(surface.get("row") or "")
+    shown = shot_text(out, "after/light.png")
+    if row and shown is not None and row.lower() not in " ".join(shown.split()).lower():
+        return (f"{LOOK_FAILED}: could not reach {name} (after/light.png does not show its row {row!r}); "
+                f"{SURFACE_NEXT}")
+    pairs = [c for c in captures if c.get("verdict") in ("same", "changed")]
+    if pairs and all(c["verdict"] == "same" for c in pairs):
+        return (f"the change is not visible on {name}: before and after are the same pixels "
+                f"({', '.join(c['name'] for c in pairs)}); show it with click-through steps (state64), or say "
+                "`Visual: none (WHY)`")
+    return None
+
+
 def suite_of(plan: dict | None) -> str:
     """gui-flows when the look put Rust in (NEXT's daemon and GUI), web-flows for a web-only layer, else mac-flows. A
     look that built the head app for its Swift (plan "build") shot that app: mac-flows, though its hot-swap layers
@@ -926,39 +1293,67 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
     receipt = json.loads(path.read_text()) if path.is_file() else {}
     plan = receipt.get("plan") or {}
     captures, baselined, changed = [], 0, 0
+    # Keep both before hashes even when a corresponding after shot is missing.
+    themes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in (out / "before/light.png", out / "before/dark.png") if p.is_file()}
     shots = sorted((out / "after").glob("*.png")) + sorted((out / "steps").glob("*.png"))
+    # A look flow's own screens, each against its before pass (frame_failures judges a flow look by these).
+    shots += sorted((out / "flow").glob("after-*.png"))
     for shot in shots:
         data = shot.read_bytes()
         name = f"{shot.parent.name}/{shot.name}"
-        before = out / "before" / shot.name if shot.parent.name == "after" else None
+        before = (out / "before" / shot.name if shot.parent.name == "after"
+                  else shot.with_name("before-" + shot.name.removeprefix("after-")) if shot.parent.name == "flow"
+                  # A step shot's pair: the same step on NIGHTLY's copy (hot-verify.py look runs the steps on both).
+                  else out / "before" / "steps" / shot.name
+                  if shot.parent.name == "steps" and (out / "before" / "steps" / shot.name).is_file()
+                  else None)
         cap = {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "verdict": "unbaselined", "diff_ratio": None}
         if before is not None and before.is_file():
             baselined += 1
-            ratio = diff_ratio(before.read_bytes(), data)
-            same = (ratio == 0.0) if ratio is not None else (before.read_bytes() == data)
+            baseline = before.read_bytes()
+            ratio = diff_ratio(baseline, data)
+            same = (ratio == 0.0) if ratio is not None else (baseline == data)
             cap["diff_ratio"] = ratio
             cap["verdict"] = "same" if same else "changed"
             changed += 0 if same else 1
         elif before is not None:
             cap["verdict"] = "new"
         captures.append(cap)
+    math_path = out / "math-proof.json"
+    math_proof = read_json(math_path) if math_path.is_file() else receipt.get("math_proof")
+    math_only = suite == MATH_PROOF_SUITE or (suite is None and isinstance(math_proof, dict) and not shots)
     errors = list(receipt.get("errors") or [])
     # Every error the look reported is a fleet fault: the look did not run, which is no verdict on the change.
     labels = [infra_reason(str(e)) for e in errors if not INFRA_FOLLOWS.search(str(e))]
     infra = labels[0] if labels and all(labels) else ""
-    if not (out / "after" / "light.png").is_file():
+    step_pairs = any(c["name"].startswith("steps/") and c["verdict"] in ("same", "changed") for c in captures)
+    if not math_only and not (out / "after" / "light.png").is_file() and not step_pairs:
         # Name the file and the layout the gate reads: a fail with no note sends the reader into the CI log.
         found = ", ".join(sorted(p.name for p in (out / "after").glob("*.png"))) or "none"
         errors.insert(0, f"missing after/light.png (after/ has: {found}); expected layout: before/{{light,dark}}.png, "
                          "after/{light,dark}.png, optional steps/*.png, video.mp4, receipt.json")
     broken, unverified = load_check(out)
+    broken.extend(frame_failures(captures, themes))
+    if math_proof is not None or math_only:
+        for mf in math_proof_failures({"math_proof": math_proof, "captures": captures, "baseline": {"themes": themes}}):
+            if mf not in broken:
+                broken.append(mf)
     stuck = chief_only(receipt)
     if stuck:
         broken.append(stuck)
+    unseen = surface_problem(receipt, out, captures)
+    if unseen:
+        broken.insert(0, unseen)
     errors = broken + errors  # the load failure first: the note is cut at 300 characters
-    looked = bool(shots) and not errors
-    infra = "" if looked or broken else infra
-    runs = [{"name": "look", "result": "pass" if looked else "error" if infra else "fail",
+    looked = (True if math_only else bool(shots)) and not errors
+    # With no shot taken, a load failure read off the look's own screen recording is the desktop the fleet fault
+    # left (no page was ever served), not the change's page: cmux#85321's recording read "This site can't be reached"
+    # after the engine never started the web overlay.
+    knock_on = not shots and all(b.startswith(".recording-") for b in broken)
+    infra = "" if looked or (broken and not knock_on) else infra
+    run_name = MATH_PROOF_SUITE if math_only else "look"
+    runs = [{"name": run_name, "result": "pass" if looked else "error" if infra else "fail",
              "mode": ",".join(plan.get("layers") or []), "seconds": (receipt.get("phases") or {}).get("total"),
              **({"reason": INFRA_REASON + infra} if infra else {}),
              **({"note": "; ".join(errors)[:300]} if errors else
@@ -974,37 +1369,135 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
             runs.append({"name": f"step {step['name']}", "result": "pass" if ok else "error" if fault else "fail",
                          **({"reason": INFRA_REASON + fault} if fault else {}),
                          **({"note": why[:200]} if why and not ok else {})})
-    video = (out / "video.mp4").is_file()
+    # The look's video.mp4, else a flow's own (flow/after.mp4, flow/before.mp4) or a steps clip (clips/NAME.mp4).
+    films = [p for p in [out / "video.mp4", *sorted((out / "flow").glob("*.mp4")), *sorted((out / "clips").glob("*.mp4"))]
+             if p.is_file() and p.stat().st_size > 0]
+    video = bool(films)
     now = time.time() if now is None else now
     timing = {"proof_at": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     if pushed_at:
         timing["pushed_at"] = dt.datetime.fromtimestamp(pushed_at, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         timing["push_to_proof_s"] = round(now - pushed_at, 1)
     record = {
-        "kind": proof_record.KIND, "version": proof_record.VERSION, "suite": suite or suite_of(plan), "repo": repo,
+        "kind": proof_record.KIND, "version": proof_record.VERSION,
+        "suite": suite or (MATH_PROOF_SUITE if math_only else suite_of(plan)), "repo": repo,
         "pr": int(pr), "head_sha": head, "base_sha": base_sha or plan.get("base") or "", "merged_base": False,
         "selection": {"flows": [c["name"] for c in captures], "layers": plan.get("layers") or []},
         "runs": runs, "captures": captures,
-        "baseline": {"source": "nightly", "sha": (receipt.get("app") or {}).get("commit") or "",
+        "baseline": {"source": "nightly", "themes": themes, "sha": (receipt.get("app") or {}).get("commit") or "",
                      "version": (receipt.get("app") or {}).get("version") or ""},
         "visual": {"screens": len(captures), "baselined": baselined, "changed": changed, "video": video,
                    "diffed": baselined > 0},
-        "video": "video.mp4" if video else None,
+        "video": films[0].relative_to(out).as_posix() if films else None,
         "verdict": "pass" if all(r["result"] == "pass" for r in runs) else "fail",
         "timing": timing, "tool": "scripts/cmux-next/hot-verify.py look --record",
     }
+    if math_proof is not None:
+        record["math_proof"] = math_proof
+    cov = _proof_coverage(receipt, captures, runs)
+    if cov is not None:
+        record["coverage"] = cov
     bad = proof_record.problems(record)
     if bad:
         raise ValueError("; ".join(bad))
     return record
 
 
+def _load_proof_relevance():
+    """Optional proof-relevance helper from scripts/cmux-next/proof_relevance.py (None in sparse jobs)."""
+    cmux_next = HERE.parent / "cmux-next"
+    if not (cmux_next / "proof_relevance.py").is_file():
+        return None
+    if str(cmux_next) not in sys.path:
+        sys.path.insert(0, str(cmux_next))
+    try:
+        import proof_relevance  # noqa: PLC0415
+    except ImportError:
+        return None
+    return proof_relevance
+
+
+def _proof_coverage(receipt: dict, captures: list[dict], runs: list[dict]) -> dict | None:
+    """Advisory proof-relevance coverage (None when unavailable or receipt has no plan.changed)."""
+    plan = receipt.get("plan") if isinstance(receipt, dict) else None
+    if not isinstance(plan, dict) or not isinstance(plan.get("changed"), list):
+        return None
+    mod = _load_proof_relevance()
+    return mod.analyze_proof(None, receipt, captures, runs) if mod is not None else None
+
+
+def _coverage_line(record: dict) -> str:
+    cov = record.get("coverage")
+    if not isinstance(cov, dict):
+        return ""
+    mod = _load_proof_relevance()
+    if mod is not None:
+        line = mod.format_coverage_markdown(cov)
+        return f"\n\n{line}" if line else ""
+    status = str(cov.get("status") or "")
+    if status in ("", "unknown", "no-visual-changes"):
+        return ""
+    summary_text = str(cov.get("summary") or "").strip()
+    badge = f"**{status}**" if status in ("unchanged-generic-smoke", "generic-fallback") else f"`{status}`"
+    line = f"Proof coverage: {badge} — {summary_text}" if summary_text else f"Proof coverage: {badge}"
+    return f"\n\n{line}"
+
+
+def _md_cell(value: object) -> str:
+    return " ".join(str(value).replace("|", "\\|").split())
+
+
+def _math_table(mp: dict) -> str:
+    assertions = mp.get("assertions")
+    if not isinstance(assertions, list) or not assertions:
+        return ""
+    rows = []
+    for a in assertions:
+        if not isinstance(a, dict):
+            continue
+        name = _md_cell(a.get("name") or "")
+        unit = str(a.get("unit") or "").strip()
+        actual = _md_cell(_format_math_value(a["actual"], unit)) if "actual" in a and a["actual"] is not None else ""
+        op = str(a.get("op") or "").strip()
+        if "expected" in a and a["expected"] is not None:
+            expected = _md_cell(f"{op} {_format_math_value(a['expected'], unit)}".strip())
+        else:
+            expected = _md_cell(op)
+        res = "pass" if a.get("passed") is True else "fail" if a.get("passed") is False else "unknown"
+        rows.append(f"| `{name}` | `{actual}` | `{expected}` | {res} |")
+    if not rows:
+        return ""
+    return "| invariant | actual | expected | result |\n|---|---|---|---|\n" + "\n".join(rows)
+
+
 def summary(record: dict) -> str:
-    v = record["visual"]
+    mp = record.get("math_proof") if isinstance(record.get("math_proof"), dict) else None
+    captures = record.get("captures") or []
+    notes = "; ".join(str(r["note"]) for r in record.get("runs") or [] if r.get("note") and r.get("result") != "pass")
+    if mp is not None and not captures:
+        assertions = mp.get("assertions") if isinstance(mp.get("assertions"), list) else []
+        checked = mp.get("checked", len(assertions))
+        failed = mp.get("failed", 0)
+        passed = sum(1 for a in assertions if isinstance(a, dict) and a.get("passed") is True)
+        runner = str(mp.get("runner") or "").strip()
+        runner_note = f" (runner: `{runner}`)" if runner else ""
+        failures = math_proof_failures(record)
+        if label := record_infra([record]):
+            head = f"did not run ({INFRA_REASON}{label}, not the change): {notes}; rerun `{LOOK_CMD.format(pr=record['pr'])}`"
+        elif record.get("verdict") != "pass" or failures:
+            head = f"fail: {'; '.join(failures) or notes or 'a run failed'}"
+        else:
+            head = "pass"
+        counts = f"{passed}/{checked} invariants passed" + (f", {failed} failed" if failed else "") + runner_note
+        table = _math_table(mp)
+        body = f"**UI proof** ({record['suite']}) at `{record['head_sha'][:12]}`: {head}\n\n{counts}."
+        if table:
+            body += f"\n\n{table}"
+        return f"{body}{_coverage_line(record)}"
+    v = record.get("visual") or {"screens": len(captures), "baselined": 0, "changed": 0, "video": False}
     rows = "\n".join(f"| `{c['name']}` | {c['verdict']} | {'' if c.get('diff_ratio') is None else c['diff_ratio']} |"
-                     for c in record["captures"])
-    notes = "; ".join(str(r["note"]) for r in record["runs"] if r.get("note") and r.get("result") != "pass")
-    unverified = next((str(r["note"]) for r in record["runs"] if str(r.get("note", "")).startswith("unverified")), "")
+                     for c in captures)
+    unverified = next((str(r["note"]) for r in record.get("runs") or [] if str(r.get("note", "")).startswith("unverified")), "")
     if label := record_infra([record]):
         # The fleet could not look: say so first, so no reader takes it for the change's failure.
         head = f"did not run ({INFRA_REASON}{label}, not the change): {notes}; rerun `{LOOK_CMD.format(pr=record['pr'])}`"
@@ -1017,9 +1510,10 @@ def summary(record: dict) -> str:
         head = "pass"
         counts = (f"{v['screens']} screens, {v['baselined']} diffed against NIGHTLY "
                   f"{(record.get('baseline') or {}).get('sha', '')[:12]}, {v['changed']} changed")
+    math_section = f"\n\n{table}" if mp is not None and (table := _math_table(mp)) else ""
     return (f"**UI proof** ({record['suite']}) at `{record['head_sha'][:12]}`: {head}\n\n{counts}"
             f"{', video' if v['video'] else ''}.{' (' + unverified + ')' if unverified else ''}\n\n"
-            f"| capture | vs NIGHTLY | pixels changed |\n|---|---|---|\n{rows}")
+            f"| capture | vs NIGHTLY | pixels changed |\n|---|---|---|\n{rows}{math_section}{_coverage_line(record)}")
 
 
 # --- GitHub ---------------------------------------------------------------------------------------------------------
@@ -1035,6 +1529,8 @@ def api(path: str, token: str, method: str = "GET", body: dict | None = None):
 
 
 def post_status(state: str, description: str, repo: str, sha: str, tokens: list[str], target_url: str = "") -> bool:
+    # GitHub refuses a description with a character past U+FFFF ("doesn't accept 4-byte Unicode").
+    description = " ".join(re.sub(r"[^\u0000-\uffff]", "", description).split())
     body = {"state": state, "context": STATUS_CONTEXT, "description": description[:140],
             **({"target_url": target_url} if target_url else {})}
     # A rate limit refuses before the call runs, so asking again cannot double the post (the rule of
@@ -1093,6 +1589,30 @@ def added_files() -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
+def base_source(added: list[str]) -> str:
+    """The first parent's text of each web or Swift source file the merge commit changes or deletes (not ADDED),
+    joined; the place a component or Swift view a PR moves into its own file came from. "" when unread."""
+    added_set = set(added)
+    need_web = any(p.endswith(".tsx") and kind(p) == "web" for p in added)
+    need_swift = any(p.endswith(".swift") and kind(p) == "app" for p in added)
+    if not (need_web or need_swift):
+        return ""
+    texts = []
+    for path in changed_files() or []:
+        if path in added_set:
+            continue
+        is_web = need_web and path.startswith("webviews/") and path.endswith(TS_SOURCE_EXT)
+        is_swift = need_swift and path.endswith(".swift") and kind(path) == "app"
+        if not (is_web or is_swift):
+            continue
+        try:
+            texts.append(run_bounded(["git", "show", f"HEAD^1:{path}"], check=True, capture_output=True, text=True,
+                                     errors="replace", timeout=60).stdout)
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            continue
+    return "\n".join(texts)
+
+
 def changed_files() -> list[str] | None:
     try:
         out = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"],
@@ -1105,7 +1625,7 @@ def changed_files() -> list[str] | None:
 def show(path: str) -> str:
     """PATH's text at HEAD (a sparse checkout has not got it on disk; the blob filter fetches it)."""
     try:
-        return subprocess.run(["git", "show", f"HEAD:{path}"], check=True, capture_output=True, text=True,
+        return run_bounded(["git", "show", f"HEAD:{path}"], check=True, capture_output=True, text=True,
                               errors="replace", timeout=60).stdout
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         raise OSError(str(e)) from e
@@ -1116,7 +1636,7 @@ def show_both(path: str) -> list[str]:
     out = []
     for rev in ("HEAD", "HEAD^1"):
         try:
-            out.append(subprocess.run(["git", "show", f"{rev}:{path}"], check=True, capture_output=True, text=True,
+            out.append(run_bounded(["git", "show", f"{rev}:{path}"], check=True, capture_output=True, text=True,
                                       errors="replace", timeout=60).stdout)
         except subprocess.CalledProcessError:
             continue  # absent at that rev: added or deleted
@@ -1228,6 +1748,19 @@ def settled_success(status: dict | None) -> bool:
     return bool(status and status.get("state") == "success")
 
 
+DECLARED_PREFIX = "Declared no visual change"
+
+
+def keeps_declared(state: str, status: dict | None) -> bool:
+    """Whether a route `pending` for this head must not be posted: the head's cmux/ui-proof already reads the PR
+    body's declared no visual change. The route's pending (pr_router.ui_status) is posted on every event, and the
+    gate job after it reposts the verdict, so the declared success flapped success -> pending -> success within
+    ~60 s on cmux#80531 (334fde8736ab, 23:41Z 2026-12-11) and land-judge read the pending: red_not_excused. The
+    gate job still runs after the route and rewrites the status if the declaration was removed."""
+    return bool(state == "pending" and status and status.get("state") == "success"
+                and (status.get("description") or "").startswith(DECLARED_PREFIX))
+
+
 def kept_look_failure(status: dict | None) -> tuple[str, str] | None:
     """A look failure already posted at this head (STATUS: the combined status' cmux/ui-proof entry), which a gate
     rerun with no record keeps: a body edit must not turn it back into a pending nothing will answer."""
@@ -1248,8 +1781,12 @@ def stale_pending(prs: list[dict], now: dt.datetime, hours: float = STALE_HOURS)
     for pr in prs:
         ctx = (((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}).get("status") or {}
         ctx = ctx.get("context") or {}
-        # Only a pending that waits on a look ("Visual change, ..."); "say Visible-UI: complete" waits on the author.
-        if ctx.get("state") != "PENDING" or not ctx.get("createdAt") or not str(ctx.get("description") or "").startswith(LOOK_WAIT):
+        # Only a pending that waits on a look: "Visual change, ...", or a look that could not run while one more look
+        # runs (look_failed(again=True)); "say Visible-UI: complete" waits on the author. cmux#77485 (2026-12-12): the
+        # second look sat queued with no display worker free, and its "UI look could not run" pending had no bound.
+        desc = str(ctx.get("description") or "")
+        if ctx.get("state") != "PENDING" or not ctx.get("createdAt") or \
+                not (desc.startswith(LOOK_WAIT) or desc.startswith(LOOK_FAILED)):
             continue
         at = dt.datetime.fromisoformat(ctx["createdAt"].replace("Z", "+00:00"))
         if now - at > dt.timedelta(hours=hours):
@@ -1299,8 +1836,14 @@ def rerun_run(repo: str, run: str, tokens: list[str]) -> str:
 
 
 def answered_failures(prs: list[dict]) -> list[dict]:
-    """The open PRs (as stale_pending reads them) whose cmux/ui-proof is a look failure (LOOK_FAILED): a record
-    posted after it answers it, and only a gate rerun reads that record. 2026-11-28, cmux#63752: the sweep posted
+    """The open PRs (as stale_pending reads them) whose cmux/ui-proof is a look failure (LOOK_FAILED) or a record's
+    failure (RECORD_FAILED): a record posted after it answers it, and only a gate rerun reads that record.
+    2026-12-14, cmux#81988 (fde3a4199f): the gate posted "UI proof at this head failed: look" at 22:45Z over a failing
+    web-flows record, a hot-verify look passed and its trusted record landed at 23:38Z, and nothing reran the gate:
+    the sweep reread only look failures, so the older record's failure stood over the newer pass.
+    Only a PR updated after its failure is read: a record is a comment, and a comment moves the PR's updatedAt. Every
+    open PR's record failure read the comments each pass and ran the sweep past its job's 5 min (2026-12-15).
+    2026-11-28, cmux#63752: the sweep posted
     "no look result within 6 h" at 11:25Z, a fleet look passed and its record landed at 11:37Z, and the gate was
     never rerun (the record was posted by hand after the look's own post queued); the sweep reread only pendings, so
     the failure stood and land-judge refused the merge with every other check green."""
@@ -1309,7 +1852,8 @@ def answered_failures(prs: list[dict]) -> list[dict]:
         ctx = (((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}).get("status") or {}
         ctx = ctx.get("context") or {}
         if ctx.get("state") == "FAILURE" and ctx.get("createdAt") and \
-                str(ctx.get("description") or "").startswith(LOOK_FAILED):
+                str(ctx.get("description") or "").startswith(ANSWERABLE_FAILURES) and \
+                (pr.get("updatedAt") or "9") > ctx["createdAt"]:
             out.append({"pr": pr["number"], "sha": pr["headRefOid"], "since": ctx["createdAt"],
                         "description": ctx.get("description") or ""})
     return out
@@ -1320,7 +1864,7 @@ SWEEP_QUERY = """query($owner: String!, $name: String!, $after: String) {
     pullRequests(states: OPEN, baseRefName: "feat-cmux-next", first: 100, after: $after,
                  orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
-      nodes { number headRefOid
+      nodes { number headRefOid updatedAt
         commits(last: 1) { nodes { commit { status { context(name: "cmux/ui-proof") {
           state description createdAt targetUrl } } } } } }
     }
@@ -1586,7 +2130,8 @@ def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple
     comments = proof_record.pr_comments(repo, pr, token)
     can_write = proof_record.writer_check(repo, proof_record.read_tokens() or [token])
     records = {s: answer_record(comments, s, sha, bots, can_write) for s in suites_for(need)}
-    ui = new_ui(added_files(), read=show)
+    added = added_files()
+    ui = new_ui(added, read=show, before=base_source(added))
     state, desc = verdict(need, body, records, ui, pr, title=title)
     if state == "pending" and desc.startswith(NO_LOOK) and files:
         older, carried = carried_records(repo, sha, comments, suites_for(need), bots, can_write, files, token)
@@ -1796,6 +2341,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "status":
         tokens = [t for t in os.environ.get("TOKENS", "").split() if t]
+        if args.state == "pending":
+            for token in tokens:
+                try:
+                    current = current_status(os.environ.get("REPO", ""), os.environ.get("SHA", ""), token)
+                except Exception:  # noqa: BLE001 - an unread status posts the pending as before
+                    continue
+                if keeps_declared(args.state, current):
+                    print(f"{STATUS_CONTEXT}: keeps success ({current.get('description')}); the pending is not posted")
+                    return 0
+                break
         ok = post_status(args.state, args.description, os.environ.get("REPO", ""), os.environ.get("SHA", ""), tokens,
                          os.environ.get("RUN_URL", ""))
         print(f"{STATUS_CONTEXT}: {args.state}: {args.description}" + ("" if ok else " (NOT posted)"))

@@ -14,6 +14,7 @@ import io
 import os
 import struct
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import gh_expressions  # noqa: E402
+
+own_sleep = runpy.run_path(str(Path(__file__).resolve().parent / "own_clock.py"))["own_sleep"]  # patches one module's time.sleep, never the process-wide one
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -171,15 +174,23 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(self.v(need="web", records={"web-flows": record(suite="web-flows")})[0], "success")
 
     def test_new_visible_ui_ships_whole(self) -> None:
-        # Leo, 11-27: "it can potentially just not ship until we get a proper handle and shell of it and/or build".
+        # A passing diffed look with 3+ gallery captures and a video proves completeness automatically (no manual
+        # Visible-UI: complete line needed; Visible-UI: complete stays accepted for backwards compatibility).
         recs = {"mac-flows": record(suite="mac-flows")}
-        state, desc = self.v(records=recs, ui=["webviews/src/New.tsx"])
-        self.assertEqual(state, "pending")
-        self.assertIn("Visible-UI: complete", desc)
+        self.assertEqual(self.v(records=recs, ui=["webviews/src/New.tsx"])[0], "success")
         self.assertEqual(self.v(body="x\nVisible-UI: complete\n", records=recs, ui=["a.tsx"])[0], "success")
+        # Fewer than 3 captures still holds new visible UI pending unless Visible-UI: none is declared.
         thin = {"mac-flows": record(suite="mac-flows", captures=2)}
+        state, desc = self.v(records=thin, ui=["webviews/src/New.tsx"])
+        self.assertEqual(state, "pending")
+        self.assertIn(f"{u.MIN_GALLERY}+ gallery captures", desc)
         self.assertEqual(self.v(body="Visible-UI: complete", records=thin, ui=["a.tsx"])[0], "pending")
         self.assertEqual(self.v(body="Visible-UI: none (a helper file)", records=thin, ui=["a.tsx"])[0], "success")
+        # Without a video, even 3+ captures still fails NO_VIDEO.
+        no_video = {"mac-flows": record(suite="mac-flows", captures=4, video=False)}
+        state, desc = self.v(records=no_video, ui=["webviews/src/New.tsx"])
+        self.assertEqual(state, "failure")
+        self.assertTrue(desc.startswith(u.NO_VIDEO), desc)
 
     def test_declared_no_visual_change_passes_and_is_counted(self) -> None:
         state, desc = self.v(body="Visual: none (logging only)")
@@ -437,10 +448,36 @@ class SwiftDrawsTest(unittest.TestCase):
         self.assertTrue(u.DECLARED_COMPLETE.search("**Visible-UI:** complete"))
         self.assertTrue(u.DECLARED_NOT_NEW.search("- **Visible-UI: none** (a fix)"))
 
+    def test_a_bare_visual_none_does_not_take_the_next_line_for_its_reason(self):
+        # cmux#88618, #88719 (2026-12-25): the footer's emoji became the status text and GitHub refused it.
+        for end in ("\n\n", "\r\n\r\n"):
+            state, desc = u.verdict("app", f"Visual: none{end}\U0001f916 Generated with [Claude Code](x)", {}, [], 7)
+            self.assertEqual((state, desc), ("success", "Declared no visual change: no reason given"))
+
+    def test_a_status_is_posted_without_the_characters_github_refuses(self):
+        sent = []
+        real, u.api = u.api, lambda path, token, method="GET", body=None: sent.append(body)
+        try:
+            self.assertTrue(u.post_status("success", "Declared no visual change: \U0001f916 copy \u2014 only", "o/r", "a", ["t"]))
+        finally:
+            u.api = real
+        self.assertEqual(sent[0]["description"], "Declared no visual change: copy \u2014 only")
+
     def test_declared_none_still_passes_a_drawing_file(self) -> None:
         state, why = u.verdict("app", "Visual: none (logging only)", {}, [], 7)
         self.assertEqual(state, "success")
         self.assertIn("logging only", why)
+
+    def test_non_drawing_foundation_order_file_is_not_visual(self) -> None:
+        cef_order = (
+            "import Foundation\n"
+            "@MainActor enum CEFTabNavigationOrder {\n"
+            "    static func load(_ tab: CEFTab) { tab.runtime.devToolsOrder.post(1) { true } }\n"
+            "}\n"
+        )
+        p = "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFTabNavigationOrder.swift"
+        self.assertFalse(u.swift_draws([cef_order], p))
+        self.assertEqual(u.affects([p], read=lambda _: [cef_order]), "")
 
 
 N = "Packages/macOS/CmuxNext/"
@@ -647,12 +684,15 @@ class RevertedHistoryTest(unittest.TestCase):
                 self.assertEqual(state, "pending")
 
     def test_new_visible_ui_is_held_past_the_look(self) -> None:
-        recs = {"gui-flows": record(), "mac-flows": record(suite="mac-flows")}
+        # Thin looks (< 3 gallery captures) still hold new visible UI pending; full looks (3+ captures + video) pass.
+        thin = {"gui-flows": record(captures=2), "mac-flows": record(suite="mac-flows", captures=2)}
+        full = {"gui-flows": record(), "mac-flows": record(suite="mac-flows")}
         for pr, (changed, added) in self.HISTORY.items():
             if added:
                 with self.subTest(pr=pr):
-                    self.assertEqual(u.verdict(u.affects([changed, added]), "", recs, u.new_ui([added]), pr)[0],
-                                     "pending")
+                    need = u.affects([changed, added])
+                    self.assertEqual(u.verdict(need, "", thin, u.new_ui([added]), pr)[0], "pending")
+                    self.assertEqual(u.verdict(need, "", full, u.new_ui([added]), pr)[0], "success")
 
 
 class ReadFailureTest(unittest.TestCase):
@@ -1061,6 +1101,8 @@ class LookFailedTest(unittest.TestCase):
 git() {
     case "$1" in
         merge-base|rev-parse) printf '%s\n' "$HEAD_SHA" ;;
+        # The refs the plan points at the checkout it already has, and its look for the head's objects (cmux#86858).
+        update-ref|cat-file) return 0 ;;
         diff)
             if [[ -n "$TOUCHED" ]]; then printf '%s\0' "$TOUCHED"; fi
             [[ "$FAILURE" != diff ]]
@@ -1180,17 +1222,21 @@ python3() {
         failed = u.look_failed("no look result within 6 h of the pending post", 63752)[1]
         prs = [self.node(63752, "FAILURE", "2026-11-28T11:25:56Z", failed),  # record after: re-gate
                self.node(7, "FAILURE", "2026-11-28T11:00:00Z", failed),      # record before: the gate read it
-               self.node(8, "FAILURE", "2026-11-28T11:00:00Z", "UI proof at this head failed: x"),  # not a look's
-               self.node(9, "FAILURE", "2026-11-28T11:00:00Z", failed)]      # no record: stands
-        records = {63752: "2026-11-28T11:37:05Z", 7: "2026-11-28T10:00:00Z", 8: "2026-11-28T11:30:00Z", 9: ""}
+               # A record's failure with a newer record: re-gated too since #8536 (cmux#81988).
+               self.node(8, "FAILURE", "2026-11-28T11:00:00Z", "UI proof at this head failed: x"),
+               self.node(9, "FAILURE", "2026-11-28T11:00:00Z", failed),      # no record: stands
+               # No look's failure and no record's: a newer record does not answer it.
+               self.node(10, "FAILURE", "2026-11-28T11:00:00Z", "Visual change with no video")]
+        records = {63752: "2026-11-28T11:37:05Z", 7: "2026-11-28T10:00:00Z", 8: "2026-11-28T11:30:00Z", 9: "",
+                   10: "2026-11-28T11:30:00Z"}
         posts, reruns = [], []
         with mock.patch.object(u, "open_prs", return_value=prs):
             out = u.sweep("manaflow-ai/cmux", ["t"], 6, now=now, post=lambda *a: posts.append(a) or True,
                           answered=lambda pr, sha: records[pr],
                           rerun=lambda sha, after="": reruns.append((sha, after)) or "reran", rules_at="")
-        self.assertEqual(reruns, [(f"{63752:040d}", "2026-11-28T11:37:05Z")])
+        self.assertEqual(reruns, [(f"{63752:040d}", "2026-11-28T11:37:05Z"), (f"{8:040d}", "2026-11-28T11:30:00Z")])
         self.assertEqual(posts, [])
-        self.assertEqual([s["pr"] for s in out], [63752])
+        self.assertEqual([s["pr"] for s in out], [63752, 8])
 
     def test_rerun_gate_rest_skips_a_gate_that_already_read_the_record(self) -> None:
         def api(path, token, *a):
@@ -1281,7 +1327,7 @@ python3() {
             return {}
 
         err = io.StringIO()
-        with mock.patch.object(u, "api", api), contextlib.redirect_stderr(err), mock.patch.object(u.time, "sleep"):
+        with mock.patch.object(u, "api", api), contextlib.redirect_stderr(err), own_sleep(u):
             self.assertTrue(u.post_status("failure", "x", "o/r", "a" * 40, ["spent", "pool"]))
             self.assertEqual(calls, ["spent", "pool"])
             self.assertIn("API rate limit exceeded", err.getvalue())  # the refusal's own words, not only "Forbidden"
@@ -1306,7 +1352,7 @@ python3() {
 
         err = io.StringIO()
         with mock.patch.object(u, "api", api), contextlib.redirect_stderr(err), \
-                mock.patch.object(u.time, "sleep") as sleep, \
+                own_sleep(u) as sleep, \
                 mock.patch.dict(os.environ, {"TOKEN_NAMES": "CI_POOL_TOKEN_1 CI_POOL_TOKEN_2 github.token"}):
             self.assertTrue(u.post_status("failure", "x", "o/r", "a" * 40, ["dead1", "dead2", "job"]))
         self.assertEqual(calls.count("dead1"), 1)
@@ -1321,7 +1367,7 @@ python3() {
             raise urllib.error.HTTPError("u", 401, "Unauthorized", {}, io.BytesIO(b"{}"))
 
         with mock.patch.object(u, "api", api), contextlib.redirect_stderr(io.StringIO()), \
-                mock.patch.object(u.time, "sleep") as sleep:
+                own_sleep(u) as sleep:
             self.assertFalse(u.post_status("failure", "x", "o/r", "a" * 40, ["a", "b"]))
         sleep.assert_not_called()
 
@@ -1557,6 +1603,249 @@ class BaseMergeCarryTest(unittest.TestCase):
         state, desc = self.gate("x is not a merge commit")
         self.assertEqual(state, "pending")
         self.assertTrue(desc.startswith(u.NO_LOOK))
+
+
+def math_proof_payload(assertions=None, *, passed=True, checked=None, failed=None, schema_version=1,
+                       runner="warm-web-daemon", renders=None) -> dict:
+    if assertions is None:
+        assertions = [
+            {"name": "plus_button_hover_shift", "op": "<=", "actual": 0.0, "expected": 0.0, "unit": "pt", "passed": True},
+            {"name": "scroll_drift", "op": "<=", "actual": 0.0, "expected": 0.0, "unit": "px", "passed": True},
+            {"name": "cls", "op": "==", "actual": 0.0, "expected": 0.0, "passed": True},
+            {"name": "contrast", "op": ">=", "actual": 7.1, "expected": 4.5, "passed": True},
+        ]
+    if checked is None:
+        checked = len(assertions)
+    if failed is None:
+        failed = sum(1 for a in assertions if isinstance(a, dict) and a.get("passed") is False)
+    payload = {
+        "schema_version": schema_version,
+        "runner": runner,
+        "passed": passed,
+        "checked": checked,
+        "failed": failed,
+        "assertions": assertions,
+    }
+    if renders is not None:
+        payload["renders"] = renders
+    return payload
+
+
+def math_record(*, suite="math-proof", verdict="pass", mp=None, captures=None, head=HEAD,
+                push_to_proof_s=14, video=False, diffed=False, runs=None) -> dict:
+    rec = {
+        "kind": proof_record.KIND,
+        "version": 1,
+        "suite": suite,
+        "repo": "o/r",
+        "pr": 7,
+        "head_sha": head,
+        "selection": {"flows": []},
+        "runs": runs if runs is not None else [{"name": suite, "result": "pass" if verdict == "pass" else "fail"}],
+        "captures": [] if captures is None else captures,
+        "visual": {"screens": len(captures or []), "baselined": 0, "changed": 0, "video": video, "diffed": diffed},
+        "verdict": verdict,
+        "timing": {"push_to_proof_s": push_to_proof_s},
+        "tool": "scripts/cmux-next/ui_proof_math.py",
+    }
+    if mp is not None:
+        rec["math_proof"] = mp
+    return rec
+
+
+class MathProofTest(unittest.TestCase):
+    def test_passing_math_proof_passes_without_video_for_fix_perf_refactor(self) -> None:
+        rec = math_record(mp=math_proof_payload())
+        for need in ("web", "app"):
+            for title in ("fix(sidebar): 0.0pt hover shift", "perf(editor): -87% keystroke latency",
+                          "refactor(theme): bootstrap ordering", ""):
+                with self.subTest(need=need, title=title):
+                    state, desc = u.verdict(need, "", {"math-proof": rec}, [], 7, title=title)
+                    self.assertEqual(state, "success")
+                    self.assertTrue(desc.startswith("math-proof at this head: 4/4 invariants passed ("))
+                    self.assertIn("plus_button_hover_shift=0.0pt", desc)
+                    self.assertIn("14s push to proof", desc)
+                    self.assertLessEqual(len(desc), 140)
+                    self.assertEqual(u.classify_merge({"state": state, "description": desc})[0], "proved")
+
+    def test_passing_visual_suite_with_math_proof_passes_without_video(self) -> None:
+        web_rec = math_record(suite="web-flows", mp=math_proof_payload())
+        state, desc = u.verdict("web", "", {"web-flows": web_rec}, [], 7, title="perf(web): zero diff")
+        self.assertEqual(state, "success")
+        self.assertTrue(desc.startswith("web-flows at this head: 4/4 invariants passed"))
+        # A web-flows record still does not prove Swift (need="app").
+        self.assertEqual(u.verdict("app", "", {"web-flows": web_rec}, [], 7)[0], "pending")
+        mac_rec = math_record(suite="mac-flows", mp=math_proof_payload())
+        self.assertEqual(u.verdict("app", "", {"mac-flows": mac_rec}, [], 7)[0], "success")
+
+    def test_failing_math_assertion_fails_and_names_assertion(self) -> None:
+        bad_mp = math_proof_payload(
+            assertions=[
+                {"name": "plus_button_hover_shift", "op": "<=", "actual": 2.5, "expected": 0.0, "unit": "pt",
+                 "passed": False},
+                {"name": "cls", "op": "==", "actual": 0.0, "expected": 0.0, "passed": True},
+            ],
+            passed=False,
+        )
+        rec = math_record(verdict="fail", mp=bad_mp)
+        state, desc = u.verdict("web", "", {"math-proof": rec}, [], 7, title="fix: hover")
+        self.assertEqual(state, "failure")
+        self.assertTrue(desc.startswith("UI proof failed: "))
+        self.assertIn("plus_button_hover_shift (2.5pt, expected <= 0.0pt)", desc)
+        self.assertLessEqual(len(desc), 140)
+        # Even on a fix PR with a body video, a failed math proof fails.
+        clip = "https://github.com/user-attachments/assets/0f8c2b1e-1111-4a2b-9c3d-123456789abc"
+        self.assertEqual(u.verdict("web", clip, {"math-proof": rec}, [], 7, title="fix: hover")[0], "failure")
+        # Beside an undiffed visual record (no diffed look), the failed math proof still fails.
+        undiffed = record(suite="web-flows", diffed=False)
+        self.assertEqual(u.verdict("web", "", {"math-proof": rec, "web-flows": undiffed}, [], 7)[0], "failure")
+        # If a passing diffed visual look with video exists at the same head, that look still passes.
+        good_look = record(suite="web-flows", diffed=True, video=True)
+        self.assertEqual(u.verdict("web", "", {"math-proof": rec, "web-flows": good_look}, [], 7)[0], "success")
+        # Failure description matches ANSWERABLE_FAILURES so sweep re-gates on a newer record.
+        self.assertTrue(desc.startswith(u.ANSWERABLE_FAILURES))
+
+    def test_empty_malformed_and_inconsistent_math_proof_rejected(self) -> None:
+        cases = [
+            ("missing payload", math_record(mp=None)),
+            ("empty dict", math_record(mp={})),
+            ("zero checked empty assertions", math_record(mp={"schema_version": 1, "passed": True, "checked": 0,
+                                                              "failed": 0, "assertions": []})),
+            ("passed false", math_record(mp=math_proof_payload(passed=False))),
+            ("checked count mismatch", math_record(mp=math_proof_payload(checked=5))),
+            ("failed count nonzero", math_record(mp=math_proof_payload(failed=1))),
+            ("bool checked", math_record(mp=math_proof_payload(
+                assertions=[{"name": "a", "passed": True}], checked=True, failed=0))),
+            ("bool failed", math_record(mp=math_proof_payload(
+                assertions=[{"name": "a", "passed": True}], checked=1, failed=False))),
+            ("bad schema version", math_record(mp=math_proof_payload(schema_version=2))),
+            ("missing assertion name", math_record(mp=math_proof_payload(
+                assertions=[{"name": "   ", "passed": True}]))),
+            ("non-bool assertion passed", math_record(mp=math_proof_payload(
+                assertions=[{"name": "cls", "passed": "true"}]))),
+            ("partial failure claiming passed", math_record(mp=math_proof_payload(
+                assertions=[
+                    {"name": "cls", "op": "==", "actual": 0.0, "expected": 0.0, "passed": True},
+                    {"name": "scroll_drift", "op": "<=", "actual": 3.0, "expected": 0.0, "unit": "px",
+                     "passed": False},
+                ], passed=True, checked=2, failed=0))),
+            ("duplicate light/dark capture", math_record(
+                mp=math_proof_payload(),
+                captures=[
+                    {"name": "after/light.png", "sha256": "same", "verdict": "changed"},
+                    {"name": "after/dark.png", "sha256": "same", "verdict": "changed"},
+                ])),
+            ("load failure in run note", math_record(
+                mp=math_proof_payload(),
+                runs=[{"name": "math-proof", "result": "pass", "note": "Failed to resolve import ./broken"}])),
+        ]
+        for label, rec in cases:
+            with self.subTest(label=label):
+                self.assertTrue(u.math_proof_failures(rec), label)
+                state, desc = u.verdict("web", "", {"math-proof": rec}, [], 7)
+                self.assertEqual(state, "failure", (label, desc))
+
+    def test_added_ui_still_requires_visual_captures_and_video(self) -> None:
+        clip = "https://github.com/user-attachments/assets/0f8c2b1e-1111-4a2b-9c3d-123456789abc"
+        new_ui = ["webviews/src/NewPanel.tsx"]
+        # No captures/renders -> pending requiring MIN_GALLERY+ captures.
+        bare = math_record(mp=math_proof_payload())
+        state, desc = u.verdict("web", "", {"math-proof": bare}, new_ui, 7)
+        self.assertEqual(state, "pending")
+        self.assertIn(f"{u.MIN_GALLERY}+ gallery captures", desc)
+        # Fewer than MIN_GALLERY renders -> still pending.
+        two_renders = math_record(mp=math_proof_payload(renders=[
+            {"name": "s1", "path": "s1.png", "width": 560, "height": 134},
+            {"name": "s2", "path": "s2.png", "width": 560, "height": 134},
+        ]))
+        self.assertEqual(u.verdict("web", clip, {"math-proof": two_renders}, new_ui, 7)[0], "pending")
+        # 3+ valid renders without video -> fails NO_VIDEO.
+        three_renders = math_record(mp=math_proof_payload(renders=[
+            {"name": f"s{i}", "path": f"s{i}.png", "width": 560, "height": 134} for i in range(3)
+        ]))
+        state, desc = u.verdict("web", "", {"math-proof": three_renders}, new_ui, 7)
+        self.assertEqual(state, "failure")
+        self.assertTrue(desc.startswith(u.NO_VIDEO))
+        # 3+ valid renders + video -> passes.
+        self.assertEqual(u.verdict("web", clip, {"math-proof": three_renders}, new_ui, 7)[0], "success")
+        # Visible-UI: none escape hatch allows math-proof alone.
+        self.assertEqual(u.verdict("web", "Visible-UI: none (helper)", {"math-proof": bare}, new_ui, 7)[0], "success")
+        # Passing diffed visual look (3+ captures + video) beside bare math-proof passes.
+        full_look = record(suite="web-flows", captures=4, diffed=True, video=True)
+        self.assertEqual(u.verdict("web", "", {"math-proof": bare, "web-flows": full_look}, new_ui, 7)[0], "success")
+
+    def test_math_proof_infra_error_stays_pending(self) -> None:
+        infra = math_record(
+            verdict="fail", mp=None,
+            runs=[{"name": "math-proof", "result": "error", "reason": "infra: controller down"}],
+        )
+        state, desc = u.verdict("web", "", {"math-proof": infra}, [], 7)
+        self.assertEqual(state, "pending")
+        self.assertTrue(desc.startswith(u.LOOK_INFRA))
+
+    def test_long_assertion_list_truncates_cleanly_within_140_chars(self) -> None:
+        assertions = [{"name": f"invariant_metric_number_{i}", "op": "<=", "actual": 0.0, "expected": 0.0,
+                       "unit": "px", "passed": True} for i in range(12)]
+        rec = math_record(mp=math_proof_payload(assertions=assertions), push_to_proof_s=19)
+        state, desc = u.verdict("web", "", {"math-proof": rec}, [], 7)
+        self.assertEqual(state, "success")
+        self.assertLessEqual(len(desc), 140)
+        self.assertIn("12/12 invariants passed", desc)
+        self.assertIn("...", desc)
+        self.assertIn("19s push to proof", desc)
+
+    def test_build_record_summary_and_round_trip_for_math_proof(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "math-proof.json").write_text(json.dumps(math_proof_payload()))
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD, suite="math-proof", pushed_at=100, now=114)
+            self.assertEqual(rec["suite"], "math-proof")
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertEqual(proof_record.problems(rec), [])
+            md = u.summary(rec)
+            self.assertIn("**UI proof** (math-proof)", md)
+            self.assertIn("4/4 invariants passed", md)
+            self.assertIn("| `plus_button_hover_shift` | `0.0pt` | `<= 0.0pt` | pass |", md)
+            body = proof_record.render(rec, md)
+            comment = {"author_association": "MEMBER", "body": body, "created_at": "2026-12-21T10:00:00Z",
+                       "html_url": "u"}
+            found = proof_record.find([comment], "math-proof", HEAD)
+            self.assertIsNotNone(found)
+            state, desc = u.verdict("web", "", {"math-proof": found}, [], 7)
+            self.assertEqual(state, "success")
+            self.assertIn("4/4 invariants passed", desc)
+
+            # Failing math-proof.json records a fail verdict and names the failed assertion in summary.
+            bad = math_proof_payload(
+                assertions=[{"name": "hover_shift", "op": "<=", "actual": 1.2, "expected": 0.0, "unit": "pt",
+                             "passed": False}],
+                passed=False,
+            )
+            (out / "math-proof.json").write_text(json.dumps(bad))
+            fail_rec = u.build_record(out, repo="o/r", pr=7, head=HEAD, suite="math-proof")
+            self.assertEqual(fail_rec["verdict"], "fail")
+            fail_md = u.summary(fail_rec)
+            self.assertIn("fail: hover_shift (1.2pt, expected <= 0.0pt)", fail_md)
+            self.assertIn("| `hover_shift` | `1.2pt` | `<= 0.0pt` | fail |", fail_md)
+
+    def test_record_at_and_base_merge_carry_recognize_math_proof(self) -> None:
+        rec = math_record(mp=math_proof_payload())
+        body = proof_record.render(rec, u.summary(rec))
+        comment = {"author_association": "MEMBER", "body": body, "created_at": "2026-12-21T10:00:00Z", "html_url": "u"}
+        with mock.patch.object(proof_record, "pr_comments", return_value=[comment]),                 mock.patch.object(proof_record, "writer_check", return_value=lambda login: True):
+            self.assertEqual(u.record_at("o/r", 7, HEAD, "t", []), "2026-12-21T10:00:00Z")
+        old_sha, new_sha = "1" * 40, "2" * 40
+        old_rec = math_record(mp=math_proof_payload(), head=old_sha)
+        old_comment = {"author_association": "MEMBER", "body": proof_record.render(old_rec, u.summary(old_rec)),
+                       "created_at": "2026-12-21T10:00:00Z", "html_url": "u"}
+
+        def api(path, token, *a, **k):
+            return {"statuses": []} if "/status" in path else {"body": "", "title": "perf: fast"}
+
+        with mock.patch.dict(os.environ, {"CI_UI_PROOF": ""}),                 mock.patch.object(u, "changed_files", return_value=["webviews/src/chat/Composer.tsx"]),                 mock.patch.object(u, "added_files", return_value=[]),                 mock.patch.object(u, "api", side_effect=api),                 mock.patch.object(u, "base_merge_carry", return_value=""),                 mock.patch.object(u.proof_record, "writer_check", return_value=lambda login: True),                 mock.patch.object(u.proof_record, "pr_comments", return_value=[old_comment]),                 contextlib.redirect_stderr(io.StringIO()):
+            state, desc = u.gate_now("manaflow-ai/cmux", "7", new_sha, "t", [])
+        self.assertEqual(state, "success")
+        self.assertIn(f"math-proof carried from {old_sha[:12]} (base merges only)", desc)
 
 if __name__ == "__main__":
     unittest.main()

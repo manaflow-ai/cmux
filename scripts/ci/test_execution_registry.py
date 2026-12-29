@@ -10,6 +10,11 @@ commits in 14 days, and every pull request that touched it conflicted with the n
     other.toml when it does not. Nothing lists the areas: a fragment's file is its area.
   - Entries in a fragment are sorted by path, so two pull requests that add tests to one area
     insert at different lines instead of both at the top.
+  - A new entry goes in a file of its own, tests/test-execution.d/<test name>.toml (entry_name()),
+    never in an area fragment: two pull requests that both appended to ci.toml still conflicted on
+    GitHub, which runs no merge driver (RFD 0212: one file per entry, enforced by a gate). The area
+    fragments are frozen inventory; `grown_fragment_entries` is the gate (the validator's
+    --base-sha check), and `fix --base REF` moves a branch's new entries out of them.
 
 Every reader sees one merged view: the old single file when it is still there (an old checkout,
 a base commit before the split, or a test fixture), then each fragment in file name order.
@@ -29,6 +34,7 @@ from __future__ import annotations
 import argparse
 import ast
 import re
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -42,6 +48,8 @@ LEGACY = "tests/test-execution.toml"
 FRAGMENTS = "tests/test-execution.d"
 OTHER_AREA = "other"
 FRAGMENT_NAME_RE = re.compile(r"[a-z0-9]+\.toml")
+# A one-entry file: the test's path under tests/, "/" spelled "__", ".py" spelled ".toml".
+ENTRY_NAME_RE = re.compile(r"[A-Za-z0-9_.-]+\.toml")
 FRAGMENT_PATH_RE = re.compile(r"tests/test-execution\.d/[^/]+\.toml")
 # An area file is made at the split for every first word with at least this many tests.
 SPLIT_AREA_MIN = 5
@@ -58,6 +66,19 @@ OTHER_HEADER = (
 def is_registry_path(path: str) -> bool:
     """Whether a repository path is part of the registry (the old file or a fragment)."""
     return path == LEGACY or FRAGMENT_PATH_RE.fullmatch(path) is not None
+
+
+def entry_name(test_path: str) -> str:
+    """The one-entry file (`test_ci_foo.toml`) that holds the entry for tests/test_ci_foo.py."""
+    stem = test_path.removeprefix("tests/").removesuffix(".py").replace("/", "__")
+    name = f"{stem}.toml"
+    # Never the name of an area fragment, so a reader can tell the two apart by name alone.
+    return name if not FRAGMENT_NAME_RE.fullmatch(name) else f"entry__{name}"
+
+
+def is_area_name(name: str) -> bool:
+    """Whether a fragment file name is an area fragment (`ci.toml`) rather than a one-entry file."""
+    return FRAGMENT_NAME_RE.fullmatch(name) is not None
 
 
 def area_word(test_path: str) -> str:
@@ -103,17 +124,113 @@ def _git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=root, text=True)
 
 
+def prefetch_at(root: Path, ref: str, paths: list[str]) -> None:
+    """In a blobless (partial) clone, fetch the blobs under `paths` at `ref` that it lacks in one
+    request. Without it each `git show` or `git archive` read lazily fetches one blob per request:
+    agent-preflight's blobless head clone spent its whole 30 s bound reading the base's 23 registry
+    fragments that way. Best effort: on any failure the reads fetch lazily as before."""
+    promisor = _git_quiet(root, "config", "--get-regexp", r"^remote\..*\.promisor$")
+    remotes = [line.split()[0][len("remote."):-len(".promisor")]
+               for line in (promisor or "").splitlines() if line.split()[-1:] == ["true"]]
+    if not remotes or not paths:
+        return
+    listing = _git_quiet(root, "ls-tree", "-r", "--format=%(objecttype) %(objectname)", ref, "--", *paths)
+    blobs = [line.split()[1] for line in (listing or "").splitlines() if line.startswith("blob ")]
+    if not blobs:
+        return
+    try:
+        check = subprocess.run(
+            ["git", "cat-file", "--batch-check=%(objectname)"],
+            cwd=root, input="\n".join(blobs) + "\n", text=True, capture_output=True,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, timeout=30,
+        )
+        missing = [line.split()[0] for line in check.stdout.splitlines() if line.endswith(" missing")]
+        if missing:
+            subprocess.run(
+                ["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", remotes[0], "--no-tags",
+                 "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
+                cwd=root, input="\n".join(missing) + "\n", text=True, capture_output=True, timeout=60,
+            )
+    except (OSError, subprocess.SubprocessError):
+        return
+
+
+def extract_tree_at(root: Path, ref: str, paths: list[str], dest: Path) -> None:
+    """Write the files under `paths` at `ref` into `dest`, read with one `git cat-file --batch`.
+
+    `git archive` of .github, tests and scripts/ci took 83 s in agent-preflight's blobless head
+    clone even with every blob already fetched, past the check's 30 s bound; one batch read of the
+    same blobs after one prefetch takes seconds. Regular files only (no symlinks or submodules)."""
+    prefetch_at(root, ref, paths)
+    listing = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--format=%(objectmode) %(objectname)%x09%(path)", ref, "--", *paths],
+        cwd=root, capture_output=True, check=True,
+    ).stdout
+    files: list[tuple[str, str, str]] = []
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, _, path = record.decode("utf-8", "surrogateescape").partition("\t")
+        mode, oid = meta.split(" ", 1)
+        if mode in ("100644", "100755"):
+            files.append((mode, oid, path))
+    if not files:
+        return
+    batch = subprocess.run(
+        ["git", "cat-file", "--batch"], cwd=root, check=True, capture_output=True,
+        input="".join(f"{oid}\n" for _, oid, _ in files).encode(),
+    ).stdout
+    offset = 0
+    base = dest.resolve()
+    for mode, oid, path in files:
+        end = batch.index(b"\n", offset)
+        header = batch[offset:end].decode().split()
+        if len(header) != 3 or header[0] != oid or header[1] != "blob":
+            raise ValueError(f"{ref}:{path}: git cat-file gave {' '.join(header)!r}")
+        size = int(header[2])
+        body = batch[end + 1:end + 1 + size]
+        offset = end + 1 + size + 1
+        target = (base / path).resolve()
+        if base not in target.parents:
+            raise ValueError(f"{ref}:{path}: path leaves the extraction directory")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
+        if mode == "100755":
+            target.chmod(0o755)
+
+
 def registry_sources_at(root: Path, ref: str) -> list[tuple[str, str]]:
     """registry_sources for the tree of `ref`, read with git (a base commit has no checkout)."""
-    sources: list[tuple[str, str]] = []
-    names = _git(root, "ls-tree", "--name-only", ref, "--", LEGACY, f"{FRAGMENTS}/").splitlines()
-    if LEGACY in names:
-        sources.append((LEGACY, _git(root, "show", f"{ref}:{LEGACY}")))
-    for name in sorted(name for name in names if FRAGMENT_PATH_RE.fullmatch(name)):
-        sources.append((name, _git(root, "show", f"{ref}:{name}")))
-    if not sources:
+    prefetch_at(root, ref, [LEGACY, f"{FRAGMENTS}/"])
+    oids: dict[str, str] = {}
+    for line in _git(root, "ls-tree", ref, "--", LEGACY, f"{FRAGMENTS}/").splitlines():
+        meta, _, name = line.partition("\t")
+        oids[name] = meta.split()[2]
+    names = ([LEGACY] if LEGACY in oids else []) + sorted(name for name in oids if FRAGMENT_PATH_RE.fullmatch(name))
+    if not names:
         raise ValueError(f"{ref}: no test execution registry")
-    return sources
+    # One `git cat-file --batch` for every file: a `git show` per fragment cost a process each (~0.2 s
+    # in a large checkout, 30 of them), and agent preflight gives the whole validator 30 s.
+    return list(zip(names, read_blobs(root, [oids[name] for name in names])))
+
+
+def read_blobs(root: Path, oids: list[str]) -> list[str]:
+    """The text of each blob in `oids`, read by one `git cat-file --batch`, decoded as `git show`
+    through `text=True` decoded it: UTF-8 with universal newlines."""
+    output = subprocess.run(["git", "cat-file", "--batch"], cwd=root, check=True, capture_output=True,
+                            input="".join(f"{oid}\n" for oid in oids).encode()).stdout
+    texts: list[str] = []
+    offset = 0
+    for oid in oids:
+        end = output.index(b"\n", offset)
+        header = output[offset:end].decode().split()
+        if len(header) != 3 or header[0] != oid or header[1] != "blob":
+            raise ValueError(f"{oid}: git cat-file gave {' '.join(header)!r}")
+        size = int(header[2])
+        text = output[end + 1:end + 1 + size].decode("utf-8")
+        texts.append(text.replace("\r\n", "\n").replace("\r", "\n"))
+        offset = end + 1 + size + 1
+    return texts
 
 
 def parse_sources(sources: list[tuple[str, str]]) -> list[dict[str, object]]:
@@ -272,7 +389,12 @@ class Fragments:
                     self.blocks[fragment.name][path] = block
 
     def areas(self) -> set[str]:
-        return {name.removesuffix(".toml") for name in self.blocks}
+        return {name.removesuffix(".toml") for name in self.blocks if is_area_name(name)}
+
+    def home(self, test_path: str, name: str, areas: set[str]) -> str:
+        """Where an entry found in `name` belongs: its own file stays its own file; an area entry
+        belongs in its area's fragment."""
+        return fragment_for(test_path, areas) if is_area_name(name) else entry_name(test_path)
 
     def where(self, test_path: str) -> str | None:
         return next((name for name, blocks in self.blocks.items() if test_path in blocks), None)
@@ -286,12 +408,27 @@ class Fragments:
         return True
 
     def put(self, test_path: str, block: str) -> str:
-        """Add or replace the entry for `test_path` in the fragment it belongs in; return that name."""
+        """Replace the entry for `test_path` where it is, or add a new one in its own file
+        (entry_name(), never an area fragment: RFD 0212); return the file name."""
+        name = self.where(test_path) or entry_name(test_path)
+        return self.place(test_path, block, name)
+
+    def place(self, test_path: str, block: str, name: str) -> str:
+        """Put the entry for `test_path` in fragment `name`, removing it from anywhere else."""
         self.remove(test_path)
-        name = fragment_for(test_path, self.areas())
         self.blocks.setdefault(name, {})[test_path] = block.strip("\n")
         self.changed.add(name)
         return name
+
+    def unfreeze(self, test_paths: set[str]) -> list[str]:
+        """Move these entries out of the area fragments into their own files; return the moves."""
+        moves = []
+        for test_path in sorted(test_paths):
+            name = self.where(test_path)
+            if name is not None and is_area_name(name):
+                moves.append(f"{test_path}: {name} -> {entry_name(test_path)}")
+                self.place(test_path, self.blocks[name][test_path], entry_name(test_path))
+        return moves
 
     def place_all(self) -> list[str]:
         """Move every misplaced entry to its fragment and mark every unsorted fragment; return the moves."""
@@ -299,10 +436,10 @@ class Fragments:
         areas = self.areas()
         for name in sorted(self.blocks):
             for test_path, block in list(self.blocks[name].items()):
-                want = fragment_for(test_path, areas)
+                want = self.home(test_path, name, areas)
                 if want != name:
                     moves.append(f"{test_path}: {name} -> {want}")
-                    self.put(test_path, block)
+                    self.place(test_path, block, want)
         return moves
 
     def write(self, only_changed: bool = True) -> list[str]:
@@ -314,6 +451,9 @@ class Fragments:
             target = self.directory / name
             if not self.blocks[name]:
                 target.unlink(missing_ok=True)
+            elif not is_area_name(name):
+                target.write_text("\n\n".join(block.strip("\n") for block in self.blocks[name].values()) + "\n",
+                                  encoding="utf-8")
             else:
                 target.write_text(
                     render_fragment(name.removesuffix(".toml"), list(self.blocks[name].values()),
@@ -337,18 +477,22 @@ def layout_findings(root: Path) -> list[str]:
             f"{LEGACY} is still here beside {FRAGMENTS}/; move its entries into the fragments: "
             "python3 scripts/ci/test_execution_registry.py absorb")
     names = sorted(fragment.name for fragment in directory.glob("*.toml"))
-    areas = {name.removesuffix(".toml") for name in names}
+    areas = {name.removesuffix(".toml") for name in names if is_area_name(name)}
     for name in names:
         label = f"{FRAGMENTS}/{name}"
-        if not FRAGMENT_NAME_RE.fullmatch(name):
-            findings.append(f"{label}: a fragment is named for its area in lowercase letters and digits")
+        if not is_area_name(name) and not ENTRY_NAME_RE.fullmatch(name):
+            findings.append(f"{label}: a fragment is named for its area in lowercase letters and digits, "
+                            "or for its one test (entry_name)")
         try:
             paths = [str(entry.get("path")) for entry in
                      parse_registry((directory / name).read_text(encoding="utf-8"), label, fragment=True)]
         except (OSError, ValueError):
             continue  # the registry check reports it
+        if not is_area_name(name) and len(paths) != 1:
+            findings.append(f"{label}: a one-entry file holds exactly one [[test]] entry "
+                            "(fix: python3 scripts/ci/test_execution_registry.py fix)")
         for path in paths:
-            want = fragment_for(path, areas)
+            want = fragment_for(path, areas) if is_area_name(name) else entry_name(path)
             if want != name:
                 findings.append(f"{path}: registered in {label}; it belongs in {FRAGMENTS}/{want} "
                                 "(fix: python3 scripts/ci/test_execution_registry.py fix)")
@@ -371,14 +515,32 @@ def split_legacy(root: Path, minimum: int = SPLIT_AREA_MIN) -> list[str]:
     for word, count in by_word.items():
         if count >= minimum and word != OTHER_AREA:
             fragments.blocks.setdefault(f"{word}.toml", {})
+    areas = fragments.areas()
     for block in blocks:
         path = block_path(block)
         if fragments.where(path) is not None:
             raise ValueError(f"{path}: registered more than once in {LEGACY}")
-        fragments.put(path, block)
+        fragments.place(path, block, fragment_for(path, areas))
     written = fragments.write()
     legacy.unlink()
     return written
+
+
+def area_entry_paths(sources: list[tuple[str, str]]) -> set[str]:
+    """The test paths registered in the old single file or an area fragment (not a one-entry file)."""
+    paths: set[str] = set()
+    for label, text in sources:
+        name = label.rsplit("/", 1)[-1]
+        if label == LEGACY or is_area_name(name):
+            paths.update(str(entry.get("path")) for entry in parse_registry(text, label, fragment=label != LEGACY))
+    return paths
+
+
+def grown_fragment_entries(root: Path, base: str) -> set[str]:
+    """The gate (RFD 0212): entries in an area fragment of the working tree that no area fragment
+    (nor the old single file) had at `base`. A new entry goes in its own file; every pull request
+    that appended to ci.toml conflicted with the next one that did (#80582)."""
+    return area_entry_paths(registry_sources(root)) - area_entry_paths(registry_sources_at(root, base))
 
 
 def _git_quiet(root: Path, *args: str) -> str | None:
@@ -442,7 +604,8 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("fix", help="move misplaced entries to their fragment and sort every fragment")
+    fix = commands.add_parser("fix", help="move misplaced entries to their fragment and sort every fragment")
+    fix.add_argument("--base", help="also move entries added to an area fragment since this commit to their own files")
     take = commands.add_parser("absorb", help="move a branch's edits to the old tests/test-execution.toml "
                                "into the fragments (run it on the conflict a merge or rebase leaves)")
     take.add_argument("--base", help="the commit the branch's edits started from")
@@ -455,6 +618,9 @@ def main(argv: list[str]) -> int:
     try:
         if args.command == "fix":
             fragments = Fragments(root)
+            if args.base:
+                for move in fragments.unfreeze(grown_fragment_entries(root, args.base)):
+                    print(f"moved {move}")
             for move in fragments.place_all():
                 print(f"moved {move}")
             fragments.changed.update(fragments.blocks)
