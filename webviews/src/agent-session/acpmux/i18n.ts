@@ -38,6 +38,8 @@ declare global {
   var __cmuxPaneStrings: Record<string, Table> | undefined;
 }
 
+const PLACEHOLDER_RE = /\{(\w+)\}/g;
+const EMPTY_VALUES: StringValues = {};
 const tables = (): Record<string, Table> => globalThis.__cmuxPaneStrings ?? {};
 
 /** An Apple localization code the pane has strings for (`en`, `ja`, `pt-BR`, `zh-Hant`, ...). */
@@ -165,11 +167,16 @@ export function translateKey(key: CatalogKey, values: StringValues, lang: PaneLa
   const table = tables()[lang] as Record<string, string> | undefined;
   const english = tables().en as Record<string, string> | undefined;
   const text = table?.[formKey(key, values, lang)] ?? english?.[formKey(key, values, "en")] ?? key;
-  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
+  if (!text.includes("{")) return text;
+  return text.replace(PLACEHOLDER_RE, (whole, name: string) => (name in values ? String(values[name]) : whole));
 }
 
 /** A pane string, with `{name}` placeholders filled. Outside render only; components use `useT()`. */
-export function translate(key: StringKey, values: StringValues = {}, lang: PaneLanguage = currentLanguage()): string {
+export function translate(
+  key: StringKey,
+  values: StringValues = EMPTY_VALUES,
+  lang: PaneLanguage = currentLanguage(),
+): string {
   return translateKey(key, values, lang);
 }
 

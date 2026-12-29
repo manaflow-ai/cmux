@@ -23,6 +23,8 @@ public final class MenuProfileCardView: NSView {
     private let titleHeight: CGFloat
     private let subtitleHeight: CGFloat
     private var cachedPlatePath: (rect: NSRect, path: NSBezierPath)?
+    private var appliedLayoutBounds: NSRect?
+    var layoutApplyCount = 0
 
     /// `image` is drawn at ``avatarSide``: a drawn (vector) avatar keeps its letter in proportion.
     public init(title: String, subtitle: String?, image: NSImage?) {
@@ -74,18 +76,22 @@ public final class MenuProfileCardView: NSView {
     }
 
     private func layoutParts() {
+        guard appliedLayoutBounds != bounds else { return }
+        appliedLayoutBounds = bounds
+        layoutApplyCount += 1
+
         let plate = plateRect
         var y = plate.minY + Self.padding
-        let aFrame = NSRect(x: plate.midX - Self.avatarSide / 2, y: y, width: Self.avatarSide, height: Self.avatarSide)
-        if avatar.frame != aFrame { avatar.frame = aFrame }
+        let avatarFrame = NSRect(x: plate.midX - Self.avatarSide / 2, y: y, width: Self.avatarSide, height: Self.avatarSide)
+        if avatar.frame != avatarFrame { avatar.frame = avatarFrame }
         y += Self.avatarSide + Self.gap
         let width = plate.width - Self.padding * 2
-        let tFrame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: titleHeight)
-        if titleLabel.frame != tFrame { titleLabel.frame = tFrame }
+        let titleFrame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: titleHeight)
+        if titleLabel.frame != titleFrame { titleLabel.frame = titleFrame }
         y += titleHeight + 2
         if let subtitleLabel {
-            let sFrame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: subtitleHeight)
-            if subtitleLabel.frame != sFrame { subtitleLabel.frame = sFrame }
+            let subtitleFrame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: subtitleHeight)
+            if subtitleLabel.frame != subtitleFrame { subtitleLabel.frame = subtitleFrame }
         }
     }
 
