@@ -488,6 +488,115 @@ print("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
             got3 = json.loads(cap.read_text(encoding="utf-8"))
             self.assertEqual(got3["RUST_TEST_THREADS"], "2")
 
+    def test_channel_daemon_tests_prismd_l1_ac_hit_and_record_fail_closed(self) -> None:
+        src = SCRIPT.read_text(encoding="utf-8")
+        start = src.index("channel_daemon_test_setup() {")
+        end = src.index("\nchannel_build_acpmux() {", start)
+        fn_src = src[start:end]
+        p_start = src.index("channel_prune_deps_dir() {")
+        p_end = src.index("\nchannel_candidate() {", p_start)
+        prune_src = src[p_start:p_end]
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "cmux-tui").mkdir(parents=True)
+            (root / "bin").mkdir(parents=True)
+            out_dir = root / "out"
+            out_dir.mkdir()
+            target_dir = root / "target"
+            (target_dir / "fast-test/deps").mkdir(parents=True)
+            (root / "cmux-tui/Cargo.toml").write_text('[profile.fast-test]\ninherits = "dev"\n', encoding="utf-8")
+            (root / "scripts/ci/acpmux-test-shards.py").write_text('print("rest")\n', encoding="utf-8")
+
+            calls_log = root / "calls.jsonl"
+            fake_cargo = root / "bin/cargo"
+            fake_cargo.write_text(
+                f"#!/usr/bin/env python3\nimport json, os, sys\n"
+                f"with open({str(calls_log)!r}, 'a', encoding='utf-8') as fh:\n"
+                f"    fh.write(json.dumps({{'tool': 'cargo', 'argv': sys.argv[1:]}}) + '\\n')\n"
+                "if os.environ.get('FAKE_CARGO_FAIL') == '1':\n"
+                "    sys.exit(1)\n"
+                "print('test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out')\n",
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+
+            (root / "scripts/ci/crate_results.py").write_text(
+                f"import json, sys\n"
+                f"with open({str(calls_log)!r}, 'a', encoding='utf-8') as fh:\n"
+                f"    fh.write(json.dumps({{'tool': 'crate_results', 'argv': sys.argv[1:]}}) + '\\n')\n"
+                "if sys.argv[1] == 'plan': print('-p acpmux --lib')\n",
+                encoding="utf-8",
+            )
+
+            (root / "scripts/ci/cargo_test_verdict.py").write_text(
+                f"import json, os, pathlib, sys\n"
+                f"cmd = sys.argv[1]\n"
+                f"with open({str(calls_log)!r}, 'a', encoding='utf-8') as fh:\n"
+                f"    fh.write(json.dumps({{'tool': 'prism', 'cmd': cmd, 'argv': sys.argv[1:], "
+                f"'shard': os.environ.get('ACPMUX_TEST_SHARD'), "
+                f"'dev_debug': os.environ.get('CARGO_PROFILE_DEV_DEBUG'), "
+                f"'fast_debug': os.environ.get('CARGO_PROFILE_FAST_TEST_DEBUG')}}) + '\\n')\n"
+                "if cmd == 'prism-check':\n"
+                "    idx = sys.argv.index('--state')\n"
+                "    pathlib.Path(sys.argv[idx + 1]).write_text('{\"key\":\"k\"}\\n', encoding='utf-8')\n"
+                "    sys.exit(0 if os.environ.get('FAKE_PRISM_HIT') == '1' else 1)\n"
+                "sys.exit(0)\n",
+                encoding="utf-8",
+            )
+
+            runner = (
+                f'set -euo pipefail\ncd "{root / "cmux-tui"}"\n'
+                f'root="{root}"\nchannel_out="{out_dir}"\nchannel_triple=x86_64-unknown-linux-musl\n'
+                f'channel_musl_target="{root / "musl"}"\nchannel_build_rc=1\n'
+                "channel_daemon_members() { channel_members=(-p acpmux --lib); }\n"
+                + fn_src + "\n" + prune_src
+                + "\nchannel_daemon_tests\nchannel_prune_targets\n"
+                + 'printf "ran=%s reused=%s\\n" "$channel_daemon_tests_ran" "$channel_daemon_tests_reused"\n'
+            )
+            base_env = {
+                **os.environ,
+                "PATH": f"{root / 'bin'}:{os.environ.get('PATH', '')}",
+                "CARGO_TARGET_DIR": str(target_dir),
+                "CMUX_CHANNEL_TESTS_TMP_BASE": td,
+            }
+
+            # 1. prismd L1 AC hit skips crate_results, cargo test, and debug prune.
+            res1 = subprocess.run(["bash", "-c", runner], env={**base_env, "FAKE_PRISM_HIT": "1"},
+                                  capture_output=True, text=True, check=False)
+            self.assertEqual(res1.returncode, 0, res1.stdout + res1.stderr)
+            self.assertIn("ran=0 reused=1", res1.stdout)
+            self.assertIn("prismd L1 AC", (out_dir / "daemon-tests.txt").read_text(encoding="utf-8"))
+            events1 = [json.loads(ln) for ln in calls_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([e["tool"] for e in events1], ["prism"])
+            self.assertEqual(events1[0]["cmd"], "prism-check")
+            self.assertEqual(events1[0]["shard"], "rest")
+            self.assertEqual(events1[0]["dev_debug"], "0")
+            self.assertEqual(events1[0]["fast_debug"], "0")
+
+            # 2. Miss + green cargo test records via prism-record.
+            calls_log.unlink()
+            res2 = subprocess.run(["bash", "-c", runner], env={**base_env, "FAKE_PRISM_HIT": "0"},
+                                  capture_output=True, text=True, check=False)
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            self.assertIn("ran=1 reused=0", res2.stdout)
+            events2 = [json.loads(ln) for ln in calls_log.read_text(encoding="utf-8").splitlines()]
+            prism_cmds2 = [e["cmd"] for e in events2 if e["tool"] == "prism"]
+            self.assertEqual(prism_cmds2, ["prism-check", "prism-record"])
+
+            # 3. Miss + red cargo test fails closed and NEVER calls prism-record.
+            calls_log.unlink()
+            res3 = subprocess.run(
+                ["bash", "-c", runner],
+                env={**base_env, "FAKE_PRISM_HIT": "0", "FAKE_CARGO_FAIL": "1"},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res3.returncode, 0)
+            events3 = [json.loads(ln) for ln in calls_log.read_text(encoding="utf-8").splitlines()]
+            prism_cmds3 = [e["cmd"] for e in events3 if e["tool"] == "prism"]
+            self.assertEqual(prism_cmds3, ["prism-check"])
+
 
 
 def _run_pool_case(item):

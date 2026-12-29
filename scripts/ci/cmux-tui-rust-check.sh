@@ -1083,12 +1083,32 @@ channel_daemon_test_setup() {
   fi
 }
 channel_daemon_tests() {
-  local status=0 crates_state="" plan=""
+  local status=0 crates_state="" plan="" channel_prism_state=""
   local -a cr_env=()
   channel_daemon_tests_ran=0
   channel_daemon_tests_reused=0
   channel_daemon_members_ran=()
   channel_daemon_members || return $?
+  channel_daemon_test_setup
+  # Fail-open overlay-aware prismd L1 AC check BEFORE crate_results.py and cargo test:
+  # shares the exact `ci-rust-parity` `daemon-tests` scope with cmux-next-daemon-tests.sh.
+  # On hit, releases 100% of the shared POSIX jobserver tokens to channel_build_acpmux immediately.
+  local prism_dev_debug="${CARGO_PROFILE_DEV_DEBUG:-0}"
+  local prism_fast_debug="${CARGO_PROFILE_FAST_TEST_DEBUG:-$prism_dev_debug}"
+  if [[ -f ../scripts/ci/cargo_test_verdict.py ]]; then
+    channel_prism_state="$(mktemp "${TMPDIR:-/tmp}/channel-daemon-prism-state.XXXXXX")"
+    if env \
+        CARGO_PROFILE_DEV_DEBUG="$prism_dev_debug" \
+        CARGO_PROFILE_FAST_TEST_DEBUG="$prism_fast_debug" \
+        ACPMUX_TEST_SHARD="$channel_test_shard" \
+        python3 -I ../scripts/ci/cargo_test_verdict.py prism-check \
+          --repo "${root:-..}" --mode daemon-tests --state "$channel_prism_state"; then
+      echo "cmux_next_ test members: reused verified pass from prismd L1 AC" | tee "$channel_out/daemon-tests.txt"
+      channel_daemon_tests_reused=1
+      rm -f "$channel_prism_state"
+      return 0
+    fi
+  fi
   # Reuse per-crate cmux_next_ passes already stored in StepResults (matching ci/steps.toml's
   # cmux-next-daemon-tests). On managed/configured fleet workers outside GitHub Actions,
   # StepResults.from_env() requires CI_STEP_RESULTS=on to talk to the controller store; enable it
@@ -1115,13 +1135,15 @@ channel_daemon_tests() {
     if [[ "$plan" == REUSED_ALL ]]; then
       echo "cmux_next_ test members: every one reused; nothing to run" | tee "$channel_out/daemon-tests.txt"
       channel_daemon_tests_reused=1
-      rm -f "$crates_state"
+      if [[ -n "$channel_prism_state" && -s "$channel_prism_state" && -f ../scripts/ci/cargo_test_verdict.py ]]; then
+        python3 -I ../scripts/ci/cargo_test_verdict.py prism-record --repo "${root:-..}" --state "$channel_prism_state" >/dev/null 2>&1 || true
+      fi
+      rm -f "$crates_state" "$channel_prism_state"
       return 0
     elif [[ -n "$plan" ]]; then
       read -r -a channel_members < <(printf '%s\n' "$plan")
     fi
   fi
-  channel_daemon_test_setup
   # acpmux refuses a state directory with an ancestor owned by another user (config.rs
   # validate_private_state_ancestors). On a worker that is not root, steps/<id> is the worker's and the step
   # user cannot own it, so the step's own TMPDIR failed persisted_format_tests and scorecard_replay_tests with
@@ -1139,7 +1161,7 @@ channel_daemon_tests() {
     fi
   fi
   local tests_tmp
-  tests_tmp="$(mktemp -d "${tests_tmp_base%/}/channel-tests.XXXXXX")" || { rm -f "$crates_state"; return 3; }
+  tests_tmp="$(mktemp -d "${tests_tmp_base%/}/channel-tests.XXXXXX")" || { rm -f "$crates_state" "$channel_prism_state"; return 3; }
   local channel_git_ceiling="/tmp:/var/tmp"
   if [[ "$tests_tmp_base" != "/tmp" && "$tests_tmp_base" != "/var/tmp" ]]; then
     channel_git_ceiling="${tests_tmp_base%/}:$channel_git_ceiling"
@@ -1188,6 +1210,10 @@ channel_daemon_tests() {
     fi
     rm -f "$crates_state"
   fi
+  if [[ "$status" -eq 0 && -n "$channel_prism_state" && -s "$channel_prism_state" && -f ../scripts/ci/cargo_test_verdict.py ]]; then
+    python3 -I ../scripts/ci/cargo_test_verdict.py prism-record --repo "${root:-..}" --state "$channel_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$channel_prism_state"
   return "$status"
 }
 channel_build_acpmux() {
