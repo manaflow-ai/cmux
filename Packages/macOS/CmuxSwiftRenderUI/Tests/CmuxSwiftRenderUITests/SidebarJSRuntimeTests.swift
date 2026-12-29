@@ -194,6 +194,53 @@ struct SidebarJSRuntimeTests {
         #expect(runtime.store.node(before[0]) == nil)
     }
 
+    @Test(arguments: ["ForEach", "Reorderable"], ["ForEach", "Reorderable"])
+    func nestedRowsAddedAfterMountAreDisposedWithTheirOwner(outer: String, inner: String) throws {
+        let runtime = SidebarJSRuntime()
+        #expect(runtime.start(source: """
+        sidebar(() => \(outer)(
+            { items: () => data.items() ?? [{ id: "a", parts: ["x"] }], key: row => row.id },
+            row => HStack([\(inner)(
+                { items: () => row().parts },
+                part => Text(() => part() + (data.suffix() ?? ""))
+            )])
+        ))
+        """))
+        let root = try #require(runtime.store.rootId)
+        func row(_ id: String, _ parts: [String]) -> SwiftValue {
+            .array([.object(["id": .string(id), "parts": .array(parts.map { .string($0) })])])
+        }
+        func visibleParts() throws -> [String] {
+            let outerRow = try #require(runtime.store.node(root)?.children.first)
+            let nestedList = try #require(runtime.store.node(outerRow)?.children.first)
+            return try #require(runtime.store.node(nestedList)?.children)
+        }
+
+        let initial = try #require(try visibleParts().first)
+        runtime.updateData(key: "items", value: row("a", ["x", "y"]))
+        let grown = try visibleParts()
+        #expect(grown.count == 2)
+        #expect(grown.first == initial)
+        let late = try #require(grown.last)
+        #expect(runtime.store.node(late)?.string("text") == "y")
+
+        runtime.updateData(key: "items", value: row("b", ["z"]))
+        let replacement = try #require(try visibleParts().first)
+        #expect(runtime.store.node(initial) == nil)
+        #expect(runtime.store.node(late) == nil)
+        #expect(runtime.store.node(replacement)?.string("text") == "z")
+
+        // Only the replacement should still subscribe to suffix.
+        let before = runtime.store.appliedOpCount
+        runtime.updateData(key: "suffix", value: .string("!"))
+        #expect(runtime.store.appliedOpCount - before == 1)
+        #expect(runtime.store.node(replacement)?.string("text") == "z!")
+        runtime.updateData(key: "items", value: .array([]))
+        #expect(runtime.store.node(replacement) == nil)
+        #expect(runtime.store.node(root)?.children.isEmpty == true)
+        #expect(runtime.errorMessage == nil)
+    }
+
     @Test func rowContentUpdatesInPlace() {
         let runtime = SidebarJSRuntime()
         runtime.start(source: """
