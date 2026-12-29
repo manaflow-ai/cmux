@@ -335,12 +335,22 @@ if [[ "$tools_only" == 1 ]]; then
   # macOS 14, so they run on a Mac older than this worker's SDK.
   swift_target="$(uname -m)-apple-macos14.0"
   # window-id and marker-locate: the third-party viewers' tools (gui-viewer.sh), for a prebuilt= viewer Mac.
+  # Compile all 6 independent Swift tools concurrently alongside cmux-rd so tools-only=1 is bound by the slowest one.
+  tool_pids=()
   for tool in preflight scene ocr window-id marker-locate; do
-    swiftc -O -target "$swift_target" -o "$EVAL_BIN/screen-eval-$tool" "$here/$tool.swift" || exit 4
+    swiftc -O -target "$swift_target" -o "$EVAL_BIN/screen-eval-$tool" "$here/$tool.swift" &
+    tool_pids+=($!)
   done
   swiftc -O -target "$swift_target" -o "$EVAL_BIN/cmux-rd-marker" \
-    "$root/cmux-tui/crates/cmux-rd-host/scripts/mac-marker/main.swift" || exit 4
-  bash "$here/targets/rd.sh" build || exit 4
+    "$root/cmux-tui/crates/cmux-rd-host/scripts/mac-marker/main.swift" &
+  tool_pids+=($!)
+  bash "$here/targets/rd.sh" build &
+  tool_pids+=($!)
+  tool_failed=0
+  for pid in ${tool_pids[@]+"${tool_pids[@]}"}; do
+    wait "$pid" || tool_failed=1
+  done
+  [[ "$tool_failed" == 0 ]] || exit 4
   git rev-parse HEAD >"$EVAL_BIN/rev"
   mv "$EVAL_BIN" "$work/tools"
   tar -czf "$out/tools.tar.gz" -C "$work" tools || exit 4

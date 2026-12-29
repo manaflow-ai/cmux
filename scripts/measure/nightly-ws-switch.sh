@@ -9,6 +9,10 @@
 #   heavy=1  each workspace also gets two splits (one printing), a second terminal tab and a browser tab
 # Prints NWS lines per build (the summary) and keeps report.json, app output and sample files in report.tgz.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 out="$PWD/.build/nightly-ws-switch"
 rm -rf "$out" && mkdir -p "$out"
@@ -32,7 +36,13 @@ for url in ${dmgs[@]+"${dmgs[@]}"}; do
   dir="$out/$name"
   mkdir -p "$dir"
   echo "NWS ==> $name"
-  if ! curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-nightly-ws-switch/1 -o "$dir/in.dmg" "$url"; then
+  local dl_rc=0
+  if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+    measure_download_nightly_dmg "$url" "$dir/in.dmg" cmux-nightly-ws-switch/1 "NWS" || dl_rc=$?
+  else
+    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-nightly-ws-switch/1 -o "$dir/in.dmg" "$url" || dl_rc=$?
+  fi
+  if [[ "$dl_rc" -ne 0 ]]; then
     echo "NWS $name download failed"; status=3; continue
   fi
   python3 scripts/cmux-next/nightly-ws-switch.py --dmg "$dir/in.dmg" --out "$dir" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$dir/run.log"

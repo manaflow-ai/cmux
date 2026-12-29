@@ -266,7 +266,7 @@ enum SidebarStyle {
     static var detailLineHeight: CGFloat {
         let font = subtitleFont
         if let detailLine, detailLine.font == font { return detailLine.height }
-        let height = ceil(NSLayoutManager().defaultLineHeight(for: font))
+        let height = ceil(Typography.defaultLineHeight(for: font))
         detailLine = (font, height)
         return height
     }

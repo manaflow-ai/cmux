@@ -10,6 +10,10 @@
 # Runs alone on the worker because it launches an app:
 #   cmux-ci run --class exclusive --label measure --script scripts/measure/cef-helpers.sh --ref <sha> --artifact artifacts/cef-helpers.json [--arg=--cef-manifest-from --arg=<sha>] [--arg=--release-signing]
 set -euo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(git rev-parse --show-toplevel)"
 tag="cefhelpers"
 for sub in ghostty ghostty-next; do
@@ -54,6 +58,7 @@ done
 RUNNER_TEMP="$out" GITHUB_PATH="$out/bun-path" ./scripts/cmux-next/private-bun.sh
 PATH="$(tail -n 1 "$out/bun-path"):$PATH"
 export PATH
+if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches cef-helpers; fi
 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" 2>&1 | tee "$out/reload.log"
 app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
 if [[ -z "$app" || ! -d "$app" ]]; then

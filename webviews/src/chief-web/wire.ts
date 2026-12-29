@@ -352,22 +352,17 @@ export class ChiefWire {
 
   private participants(head: Json): void {
     if (!Array.isArray(head.participants)) return;
-    this.people = new Map(
-      head.participants.flatMap((value) =>
-        object(value) && text(value.id)
-          ? [
-              [
-                value.id as string,
-                {
-                  agent: value.kind === "agent",
-                  name: text(value.display_name),
-                  chief: value.agent_class === "mux",
-                },
-              ] as const,
-            ]
-          : [],
-      ),
-    );
+    const next = new Map<string, { agent: boolean; name?: string; chief: boolean }>();
+    for (let i = 0; i < head.participants.length; i += 1) {
+      const value = head.participants[i];
+      if (!object(value) || !text(value.id)) continue;
+      next.set(value.id as string, {
+        agent: value.kind === "agent",
+        name: text(value.display_name),
+        chief: value.agent_class === "mux",
+      });
+    }
+    this.people = next;
   }
 
   private agent(author: string): boolean {
@@ -375,11 +370,14 @@ export class ChiefWire {
   }
 
   private author(value: unknown): string | undefined {
-    return (
-      text(value) ??
-      [...this.people].find(([, person]) => person.chief)?.[0] ??
-      [...this.people].find(([, person]) => person.agent)?.[0]
-    );
+    const explicit = text(value);
+    if (explicit !== undefined) return explicit;
+    let firstAgent: string | undefined;
+    for (const [id, person] of this.people) {
+      if (person.chief) return id;
+      if (firstAgent === undefined && person.agent) firstAgent = id;
+    }
+    return firstAgent;
   }
 
   private message(value: unknown): Message | undefined {
@@ -394,27 +392,35 @@ export class ChiefWire {
       return;
     const author = value.author as string;
     const previous = this.messages.get(value.id as string);
-    const parts = value.parts.flatMap((part) => {
-      if (!object(part)) return [];
-      if (part.type === "text" && typeof part.text === "string") return [part.text];
-      return text(part.url) ? [part.url as string] : [];
-    });
+    let body = "";
+    let partCount = 0;
+    for (let i = 0; i < value.parts.length; i += 1) {
+      const part = value.parts[i];
+      if (!object(part)) continue;
+      let piece: string | undefined;
+      if (part.type === "text" && typeof part.text === "string") piece = part.text;
+      else piece = text(part.url);
+      if (piece === undefined) continue;
+      body = partCount === 0 ? piece : `${body}\n\n${piece}`;
+      partCount += 1;
+    }
+    const person = this.people.get(author);
+    const isAgent = person?.agent ?? author.startsWith("agent_");
+    const row: AcpmuxRow = {
+      id: value.id as string,
+      version: (previous?.row.version ?? 0) + 1,
+      at: date(value.created_at),
+      kind: isAgent ? "assistant" : "user",
+      text: body,
+    };
+    if (!isAgent && person?.name) row.author = { id: author, name: person.name };
     return {
       id: value.id as string,
       seq: value.seq,
       author,
       clientId: text(value.client_msg_id) ?? (value.id as string),
       retracted: value.retracted_at !== undefined && value.retracted_at !== null,
-      row: {
-        id: value.id as string,
-        version: (previous?.row.version ?? 0) + 1,
-        at: date(value.created_at),
-        kind: this.agent(author) ? "assistant" : "user",
-        text: parts.join("\n\n"),
-        ...(!this.agent(author) && this.people.get(author)?.name
-          ? { author: { id: author, name: this.people.get(author)!.name! } }
-          : {}),
-      },
+      row,
     };
   }
 
@@ -607,15 +613,23 @@ export class ChiefWire {
       kept.add(key);
       // The owner frees completed talk buffers. Their authoritative rows or final deltas keep
       // their text here until the exact posted reply replaces it, including a mid-run join.
-      const listed = new Set(entry.steps.flatMap((step) => (object(step) && text(step.step) ? [step.step] : [])));
-      const steps = new Map([...run.steps].filter(([id, step]) => step.talk && (step.final || !listed.has(id))));
-      for (const step of entry.steps) {
+      const listed = new Set<string>();
+      for (let i = 0; i < entry.steps.length; i += 1) {
+        const step = entry.steps[i];
+        if (object(step) && text(step.step)) listed.add(step.step as string);
+      }
+      const steps = new Map<string, LiveStep>();
+      for (const [id, step] of run.steps) {
+        if (step.talk && (step.final || !listed.has(id))) steps.set(id, step);
+      }
+      for (let i = 0; i < entry.steps.length; i += 1) {
+        const step = entry.steps[i];
         if (
           !object(step) ||
           !text(step.step) ||
           !sequence(step.seq) ||
           typeof step.text !== "string" ||
-          !["talk", "thought"].includes(String(step.kind))
+          (step.kind !== "talk" && step.kind !== "thought")
         )
           continue;
         const old = run.steps.get(step.step as string);

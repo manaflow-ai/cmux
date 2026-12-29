@@ -544,6 +544,12 @@ function markGitStatusRemoved(model: StreamingDiffModel, treePath: string): void
   model.pendingGitStatusRemovePaths.add(treePath);
 }
 
+function cloneStatsByPath(source: ReadonlyMap<string, FileStats>): Map<string, FileStats> {
+  const out = new Map<string, FileStats>();
+  for (const [path, stats] of source) out.set(path, { ...stats });
+  return out;
+}
+
 function createFileTreeSourceFromModel(model: StreamingDiffModel): FileTreeSource {
   const previousRevision = model.treeRevision === 0 ? undefined : model.treeRevision;
   model.treeRevision += 1;
@@ -557,7 +563,7 @@ function createFileTreeSourceFromModel(model: StreamingDiffModel): FileTreeSourc
     previousRevision,
     revision: model.treeRevision,
     statsChanged: model.pendingStatsChanged,
-    statsByPath: new Map(Array.from(model.statsByPath, ([path, stats]) => [path, { ...stats }])),
+    statsByPath: cloneStatsByPath(model.statsByPath),
     treePathByItemId: new Map(model.treePathByItemId),
   };
   model.pendingStatsChanged = false;

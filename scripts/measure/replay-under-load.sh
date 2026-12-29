@@ -38,6 +38,7 @@ cores=""
 load_qos=default
 profile=0
 trace=""
+painter=""
 bench_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -47,7 +48,8 @@ while [ $# -gt 0 ]; do
     --cores) cores="$2"; shift 2 ;;
     --load-qos) load_qos="$2"; shift 2 ;;
     --log) bench_args+=("$1" "$(realpath_m "$2")"); shift 2 ;;
-    --seconds|--rate|--warm|--painter|--history-rows|--hidden-page) bench_args+=("$1" "$2"); shift 2 ;;
+    --painter) painter="$2"; bench_args+=("$1" "$2"); shift 2 ;;
+    --seconds|--rate|--warm|--history-rows|--hidden-page) bench_args+=("$1" "$2"); shift 2 ;;
     --trace) trace="$(realpath_m "$2")"; bench_args+=("$1" "$trace"); shift 2 ;;
     --profile) bench_args+=("$1"); profile=1; shift ;;
     # The bench's RENDERS=1 counts (which renders took a new snapshot, which memo missed) as a flag: a fleet step's
@@ -129,6 +131,16 @@ if [ -z "$darwin" ] && [ -z "${CMUX_CHROME_HEADLESS_SHELL:-}" ]; then
   chrome_out="$(bash ../scripts/ci/ensure-system-chrome.sh 2>"$work/chrome.log")" || { tail -20 "$work/chrome.log" >&2; exit 1; }
   shell_line="$(printf '%s\n' "$chrome_out" | grep '^CMUX_CHROME_HEADLESS_SHELL=' | tail -1 || true)"
   [ -n "$shell_line" ] && export CMUX_CHROME_HEADLESS_SHELL="${shell_line#CMUX_CHROME_HEADLESS_SHELL=}"
+fi
+
+# Prebuild the production Vite agent-pane bundle BEFORE starting the 4*nproc CPU stressors.
+# Building Vite inside replay-under-load.bench.ts under 4x CPU saturation stretched a ~20 s build into 180-230 s.
+# Skipped for --profile/--trace (unminified build), --painter dom-floor, or caller-supplied CMUX_BENCH_PANE_DIR.
+if [ "$profile" -eq 0 ] && [ -z "$trace" ] && [ "$painter" != dom-floor ] \
+  && [ -z "${CMUX_BENCH_PANE_DIR:-}" ] && [ -f bench/support/prebuild.ts ]; then
+  if bun bench/support/prebuild.ts pane "$work/shared-pane" >"$work/prebuild.log" 2>&1; then
+    export CMUX_BENCH_PANE_DIR="$work/shared-pane"
+  fi
 fi
 
 # The class the load runs in (--load-qos); empty for default.

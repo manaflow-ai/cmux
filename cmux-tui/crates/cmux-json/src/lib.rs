@@ -86,13 +86,22 @@ impl JsonSet for Map<String, Value> {
         };
         let mut object = self;
         for key in parents {
-            let member = object.entry(*key).or_insert(Value::Null);
+            if !object.contains_key(*key) {
+                object.insert((*key).to_owned(), Value::Object(Map::new()));
+            }
+            let Some(member) = object.get_mut(*key) else {
+                return;
+            };
             let Some(next) = object_mut(member) else {
                 return;
             };
             object = next;
         }
-        object.insert((*last).to_owned(), value);
+        if let Some(existing) = object.get_mut(*last) {
+            *existing = value;
+        } else {
+            object.insert((*last).to_owned(), value);
+        }
     }
 }
 

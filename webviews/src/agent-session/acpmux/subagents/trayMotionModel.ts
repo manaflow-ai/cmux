@@ -1,5 +1,6 @@
-import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
 import { useCallback, useInsertionEffect, useRef } from "react";
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs, FOLD_DROP_MS, foldMotion } from "../conversation/fold";
 
@@ -196,7 +197,8 @@ function startOnFirstFrames(
   ms: number,
   restarted: () => void,
 ): (() => void) | undefined {
-  if (!view?.requestAnimationFrame || typeof ghost.getAnimations !== "function") return undefined;
+  const doc = ghost.ownerDocument;
+  if (!view?.requestAnimationFrame || typeof ghost.getAnimations !== "function" || isPageHidden(doc)) return undefined;
   /// Holds the copy's clock to `to` ms where it has run past that.
   const hold = (to: number) => {
     let moved = false;
@@ -223,9 +225,32 @@ function startOnFirstFrames(
   let painted = 0;
   let restarts = 0;
   let frameId: number | undefined;
+  let stopped = false;
+  const cancelFrame = () => {
+    if (frameId !== undefined) {
+      view.cancelAnimationFrame?.(frameId);
+      frameId = undefined;
+    }
+  };
+  let stopVisibility: (() => void) | undefined;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    cancelFrame();
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  if (doc && typeof doc.addEventListener === "function") {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) stop();
+    }, doc);
+  }
   const step = (now: number) => {
     frameId = undefined;
-    if (!leaving.has(ghost)) return;
+    if (stopped || !leaving.has(ghost) || isPageHidden(doc)) {
+      stop();
+      return;
+    }
     if (last === undefined) hold(painted + FRAME_MS);
     else if (now - last >= FOLD_DROP_MS) {
       hold(painted + FRAME_MS);
@@ -234,14 +259,10 @@ function startOnFirstFrames(
     last = now;
     painted = played();
     if (restarts < RESTARTS && painted < ms / 2) frameId = view.requestAnimationFrame(step);
+    else stop();
   };
   frameId = view.requestAnimationFrame(step);
-  return () => {
-    if (frameId !== undefined) {
-      view.cancelAnimationFrame?.(frameId);
-      frameId = undefined;
-    }
-  };
+  return stop;
 }
 
 /// The most restarts after the first frame (`startOnFirstFrames`).

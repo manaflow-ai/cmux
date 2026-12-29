@@ -27,7 +27,10 @@ pub const RECHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// The conversation participant of a paired install (decision D-B). Never
 /// `user_local`.
 pub fn remote_participant(install: &str) -> String {
-    format!("remote_{install}")
+    let mut out = String::with_capacity(7usize.saturating_add(install.len()));
+    out.push_str("remote_");
+    out.push_str(install);
+    out
 }
 
 /// The stored pairing records of this server (`cmux server pair` writes
@@ -96,41 +99,50 @@ impl Revocation {
 
     /// The control plane confirmed `install` now.
     pub fn record_good_check(&mut self, install: &str) {
-        if !matches!(self.checks.get(install), Some(InstallCheck::Revoked)) {
-            self.checks.insert(
-                install.to_string(),
-                InstallCheck::Good {
+        if let Some(slot) = self.checks.get_mut(install) {
+            if !matches!(slot, InstallCheck::Revoked) {
+                *slot = InstallCheck::Good {
                     at: self.clock.now(),
                     issued_at_ms: self.clock.unix_time_ms(),
-                },
-            );
+                };
+            }
+            return;
         }
+        self.checks.insert(
+            install.to_owned(),
+            InstallCheck::Good { at: self.clock.now(), issued_at_ms: self.clock.unix_time_ms() },
+        );
     }
 
     /// Record an accepted token's signed issue time, never its delivery time.
     /// Missing, future or unrepresentable times and final revocation fail closed.
     /// Reordered or repeated tokens cannot move a newer check or renew a deadline.
     pub fn record_good_check_at(&mut self, install: &str, issued_at_ms: u64) -> bool {
+        if issued_at_ms == 0 {
+            return false;
+        }
         let now = self.clock.now();
         let Some(age) = self.clock.unix_time_ms().and_then(|wall| wall.checked_sub(issued_at_ms))
         else {
             return false;
         };
         let Some(at) = now.checked_sub(Duration::from_millis(age)) else { return false };
-        if issued_at_ms == 0 {
-            return false;
-        }
-        match self.checks.get(install) {
-            Some(InstallCheck::Revoked) => return false,
-            Some(InstallCheck::Good { at: previous, issued_at_ms: issued })
-                if *previous >= at || issued.is_some_and(|issued| issued >= issued_at_ms) =>
-            {
-                return true;
+        if let Some(slot) = self.checks.get_mut(install) {
+            match *slot {
+                InstallCheck::Revoked => return false,
+                InstallCheck::Good { at: previous, issued_at_ms: issued }
+                    if previous >= at || issued.is_some_and(|issued| issued >= issued_at_ms) =>
+                {
+                    return true;
+                }
+                InstallCheck::Good { .. } => {
+                    *slot = InstallCheck::Good { at, issued_at_ms: Some(issued_at_ms) };
+                    return true;
+                }
             }
-            _ => {}
         }
         self.checks.insert(
-            install.to_string(),
+            install.to_owned(),
             InstallCheck::Good { at, issued_at_ms: Some(issued_at_ms) },
         );
         true
@@ -138,7 +150,11 @@ impl Revocation {
 
     /// The control plane said `install` is revoked. Revocation is final.
     pub fn record_revoked(&mut self, install: &str) {
-        self.checks.insert(install.to_string(), InstallCheck::Revoked);
+        if let Some(slot) = self.checks.get_mut(install) {
+            *slot = InstallCheck::Revoked;
+            return;
+        }
+        self.checks.insert(install.to_owned(), InstallCheck::Revoked);
     }
 
     /// The time of `install`'s last good check (tests).

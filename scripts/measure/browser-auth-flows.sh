@@ -14,6 +14,10 @@
 #   only=a,b  site runs only (cmux-chromium-agent,cmux-chromium-person,cmux-webkit-agent,cmux-webkit-person,chrome)
 # Prints AUTHSITES lines, the table, and BROWSER_AUTH exit=N. report.tgz holds the JSON and the table.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/browser-auth-flows"
@@ -73,6 +77,7 @@ if [[ "$build_job" == here ]]; then
   fi
   echo "BROWSER_AUTH building the app at $(git rev-parse HEAD) (reload.sh --tag $tag)"
   # Streamed into the step's output (and kept), so a failure shows its cause, not only cargo's last line.
+  if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches browser-auth-flows; fi
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" 2>&1 | tee "$out/reload.log"
   built="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
   if [[ -z "$built" || ! -d "$built" ]]; then

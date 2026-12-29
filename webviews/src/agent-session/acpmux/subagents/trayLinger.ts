@@ -110,7 +110,7 @@ export function stepLinger(
   const looked = state.holding && !hold;
   state.holding = hold;
   const active = activeAt(state, now);
-  const liveKeys = new Set(live);
+  const liveKeys: ReadonlySet<string> = live.length > 0 ? new Set(live) : EMPTY_STRING_SET;
   for (const key of liveKeys) {
     // It runs (again): a later end starts a fresh grace.
     state.seenLive.add(key);
@@ -142,7 +142,13 @@ export function stepLinger(
     shown.push({ key, record });
   }
   // When one is due, every line due within `together` leaves with it.
-  const dueNow = shown.some(({ record }) => record.due <= active);
+  let dueNow = false;
+  for (let i = 0; i < shown.length; i += 1) {
+    if (shown[i]!.record.due <= active) {
+      dueNow = true;
+      break;
+    }
+  }
   const kept = new Map<string, number>();
   let next: number | undefined;
   for (const { key, record } of shown) {
@@ -159,7 +165,7 @@ export function stepLinger(
   for (const key of state.expired) if (!endedKeys.has(key)) state.expired.delete(key);
   for (const key of state.ends.keys()) if (!endedKeys.has(key)) state.ends.delete(key);
   for (const key of state.seenLive) if (!liveKeys.has(key) && !endedKeys.has(key)) state.seenLive.delete(key);
-  return { kept, ends: new Map(state.ends), next };
+  return { kept: kept.size > 0 ? kept : NO_KEPT, ends: state.ends.size > 0 ? new Map(state.ends) : NO_KEPT, next };
 }
 
 const sameKept = (a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>) => {
@@ -168,6 +174,7 @@ const sameKept = (a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>
   return true;
 };
 
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const NO_KEPT: ReadonlyMap<string, number> = new Map();
 
 /// What the hat shows of what ended: `kept` (by key, at its end) and every recorded end (`ends`), for
@@ -287,8 +294,16 @@ export function lingeringTrayItems(
             : item,
     );
   }
-  return groups
-    .filter((group) => group.at !== Number.NEGATIVE_INFINITY)
-    .sort((a, b) => b.at - a.at || a.index - b.index)
-    .flatMap((group) => group.items);
+  const keptGroups: { at: number; index: number; items: TrayItem[] }[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    if (group.at !== Number.NEGATIVE_INFINITY) keptGroups.push(group);
+  }
+  if (keptGroups.length > 1) keptGroups.sort((a, b) => b.at - a.at || a.index - b.index);
+  const out: TrayItem[] = [];
+  for (let i = 0; i < keptGroups.length; i += 1) {
+    const items = keptGroups[i]!.items;
+    for (let j = 0; j < items.length; j += 1) out.push(items[j]!);
+  }
+  return out;
 }

@@ -1,12 +1,7 @@
 //! `language_packs.ensure`: pure downloader/verifier in `cmux_tui_hosts::language_packs`,
 //! with `ResourceError` request parsing here.
 
-#[cfg(unix)]
-pub use cmux_tui_hosts::language_packs::hex;
-pub use cmux_tui_hosts::language_packs::{
-    CAPABILITY, Code, OPERATION, Pack, Request, allowed_url, ensure, install, is_complete,
-    is_sha256,
-};
+pub use cmux_tui_hosts::language_packs::{CAPABILITY, OPERATION, Request, ensure};
 
 use serde_json::{Map, Value};
 

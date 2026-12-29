@@ -75,3 +75,20 @@ fn get_reads_one_member_of_its_type_and_never_coerces() {
     let map = value.as_object().unwrap();
     assert_eq!(map.get_str("s"), Some("x"));
 }
+
+#[test]
+fn set_path_updates_existing_nested_keys_without_disturbing_siblings() {
+    let mut value = json!({
+        "a": { "b": { "c": 1, "keep": "x" }, "sib": true },
+        "top": 2
+    });
+    value.set_path(&["a", "b", "c"], json!(99));
+    value.set_path(&["a", "b", "new"], json!("added"));
+    assert_eq!(
+        value,
+        json!({
+            "a": { "b": { "c": 99, "keep": "x", "new": "added" }, "sib": true },
+            "top": 2
+        })
+    );
+}
