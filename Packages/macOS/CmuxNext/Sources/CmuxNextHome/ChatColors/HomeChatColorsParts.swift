@@ -181,9 +181,10 @@ final class HomeChatColorSwatch: NSControl {
     // The selection ring sits 3 points outside the swatch, outside its bounds, so a layer draws it.
     private var cachedRingBounds: CGRect?
     private(set) var ringLayerBuilt = false
-    private lazy var ring: CAShapeLayer = {
+    lazy var ring: CAShapeLayer = {
         ringLayerBuilt = true
         let ring = CAShapeLayer()
+        ring.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
         ring.fillColor = nil
         ring.lineWidth = 2
         layer?.addSublayer(ring)

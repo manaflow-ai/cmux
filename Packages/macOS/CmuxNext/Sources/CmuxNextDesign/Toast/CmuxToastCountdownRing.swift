@@ -10,8 +10,8 @@ public import AppKit
 public final class CmuxToastCountdownRing: NSView {
     /// The ring's side, a little wider than the close button it circles.
     static let side: CGFloat = 24
-    private let ring = CAShapeLayer()
-    private let track = CAShapeLayer()
+    let ring = CAShapeLayer()
+    let track = CAShapeLayer()
     private(set) var cachedPathBounds: CGRect?
     /// How long the ring takes to empty: the toast's shown time.
     public let duration: Duration
@@ -24,7 +24,9 @@ public final class CmuxToastCountdownRing: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
+        let still: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "strokeColor": NSNull()]
         for shape in [track, ring] {
+            shape.actions = still
             shape.fillColor = nil
             shape.lineWidth = 1.5
             shape.lineCap = .round

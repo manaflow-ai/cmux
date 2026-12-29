@@ -67,6 +67,8 @@ public final class BookmarksBarView: NSView {
         emptyLabel.stringValue = BookmarkStrings.barEmptyHint
         emptyLabel.lineBreakMode = .byTruncatingTail
         addSubview(emptyLabel)
+        dropIndicator.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(),
+                                 "hidden": NSNull(), "backgroundColor": NSNull()]
         dropIndicator.isHidden = true
         layer?.addSublayer(dropIndicator)
         registerForDraggedTypes([Self.dragType, .URL])
