@@ -8624,7 +8624,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if routeInputDuringClipboardRead(event) { return }
+        if routeMouseDownDuringClipboardRead(event) { return }
         terminalPointerGesture.cancel()
         reconcileGhosttyMouseButtons(
             reason: "mouseDown.preflight",
@@ -9646,7 +9646,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
 #endif
 
     override func rightMouseDown(with event: NSEvent) {
-        if routeInputDuringClipboardRead(event) { return }
+        if routeMouseDownDuringClipboardRead(event) { return }
         reconcileGhosttyMouseButtons(
             reason: "rightMouseDown.preflight",
             forceButtons: Set([.right])
@@ -9706,8 +9706,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             super.otherMouseDown(with: event)
             return
         }
-        willReceiveTerminalInput()
-        if routeInputDuringClipboardRead(event) { return }
+        if routeMouseDownDuringClipboardRead(event) { return }
         reconcileGhosttyMouseButtons(
             reason: "otherMouseDown.preflight",
             forceButtons: Set([.middle])

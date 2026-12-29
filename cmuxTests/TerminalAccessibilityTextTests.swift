@@ -222,11 +222,14 @@ struct TerminalAccessibilityTextTests {
     func queuedInsertionNeedsAllParts() throws {
         let text = model(vending: [screen])
         var deferred: TerminalAccessibilityText.Insertion?
-        text.insert("one\ntwo\n", on: surface, for: NSView(), send: { deferred = $0 })
+        text.insert("one\ntwo\n", on: surface, for: NSView(), now: testNow, send: { deferred = $0 })
         let insertion = try #require(deferred)
-        _ = text.value { screen }
-        let retry = try pasteKey(sourcePID: 1)
-        let queued = try #require(text.beginInput(paste: retry))
+        _ = text.value(now: testNow + 0.01) { screen }
+        let retry = try pasteKey(sourcePID: 1, timestamp: testNow + 0.25)
+        let queued = try #require(text.beginInput(paste: retry, now: testNow + 0.49))
+        // Expiry limits admission. The next screen read and a slow queue
+        // cannot undo a claim that was already made.
+        _ = text.value(now: testNow + 1) { screen }
         insertion.accept("one\ntwo")
         #expect(queued.delivery == nil)
         insertion.accept("\n")
@@ -238,12 +241,12 @@ struct TerminalAccessibilityTextTests {
         let text = model(vending: [screen])
         let view = NSView()
         await withCheckedContinuation { done in
-            text.insert("words", on: surface, for: view, send: { $0?.accept("words") }) { done.resume() }
-            if verifiedBeforeNotification { _ = text.value { screen } }
+            text.insert("words", on: surface, for: view, now: testNow, send: { $0?.accept("words") }) { done.resume() }
+            if verifiedBeforeNotification { _ = text.value(now: testNow + 0.01) { screen } }
         }
-        if !verifiedBeforeNotification { _ = text.value { screen } }
-        let retry = try pasteKey(sourcePID: 1)
-        let delivery = text.beginInput(paste: retry)?.delivery
+        if !verifiedBeforeNotification { _ = text.value(now: testNow + 0.2) { screen } }
+        let retry = try pasteKey(sourcePID: 1, timestamp: testNow + 0.25)
+        let delivery = text.beginInput(paste: retry, now: testNow + 0.3)?.delivery
         #expect(delivery?.matches("words", on: surface) == true)
         #expect(text.beginInput(paste: retry) == nil)
     }
@@ -262,22 +265,23 @@ struct TerminalAccessibilityTextTests {
         #expect(!delivery.matches("é", on: .init(surfaceAddress: 2, generation: 2)))
     }
 
-    @Test("A delayed notification cannot extend a write past 500 ms")
-    func expiredWriteCannotSuppressPaste() throws {
+    @Test("A delayed notification cannot extend a write past 500 ms", arguments: [0.25, 0.8])
+    func expiredWriteCannotSuppressPaste(keyTime: TimeInterval) throws {
         let text = model(vending: [screen])
-        text.insert("words", on: surface, for: NSView(), send: { $0?.accept("words") })
-        _ = text.value { screen }
-        let later = try pasteKey(sourcePID: 1, timestamp: ProcessInfo.processInfo.systemUptime + 0.8)
-        #expect(text.beginInput(paste: later) == nil)
+        text.insert("words", on: surface, for: NSView(), now: testNow, send: { $0?.accept("words") })
+        _ = text.value(now: testNow + 0.01) { screen }
+        _ = text.value(now: testNow + 0.2) { screen }
+        let later = try pasteKey(sourcePID: 1, timestamp: testNow + keyTime)
+        #expect(text.beginInput(paste: later, now: testNow + max(0.5, keyTime)) == nil)
     }
 
     @Test("A paste already in the event queue when the client reads back is independent")
     func pasteBeforeReadback() throws {
-        let earlier = try pasteKey(sourcePID: 1)
+        let earlier = try pasteKey(sourcePID: 1, timestamp: testNow + 0.01)
         let text = model(vending: [screen])
-        text.insert("words", on: surface, for: NSView(), send: { $0?.accept("words") })
-        _ = text.value(now: earlier.timestamp + 1) { screen }
-        #expect(text.beginInput(paste: earlier) == nil)
+        text.insert("words", on: surface, for: NSView(), now: testNow, send: { $0?.accept("words") })
+        _ = text.value(now: testNow + 0.02) { screen }
+        #expect(text.beginInput(paste: earlier, now: testNow + 0.03) == nil)
     }
 
     @Test("A mouse press interrupts verification at arrival, never on replay",

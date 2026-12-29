@@ -12,6 +12,9 @@ import CryptoKit
 final class TerminalAccessibilityText {
     /// How long one snapshot answers AX queries before it is read again.
     static let snapshotLifetime: TimeInterval = 0.5
+    /// Stale input must never suppress a new paste. Reads, frame delivery and
+    /// AX notifications cannot renew this limit on an unclaimed write.
+    static let retryLifetime: TimeInterval = 0.5
     /// Delay before announcing a value change after an AX insertion, so the
     /// shell or agent has usually echoed the text by the time clients re-read.
     static let valueChangedDelay: TimeInterval = 0.15
@@ -63,13 +66,15 @@ final class TerminalAccessibilityText {
     /// The clipboard queue can hold the retry until both have been delivered.
     @MainActor
     final class Insertion {
+        fileprivate let deadline: TimeInterval
         private let requested: Delivery
         private let expected: Delivery
         private var deliveredBytes = 0
         private var contents = SHA256()
         private(set) var delivery: Delivery?
 
-        fileprivate init(_ text: String, normalized: String, on surface: TerminalClipboardRequestSurfaceIdentity) {
+        fileprivate init(_ text: String, normalized: String, on surface: TerminalClipboardRequestSurfaceIdentity, now: TimeInterval) {
+            deadline = now + TerminalAccessibilityText.retryLifetime
             requested = Delivery(text, on: surface)
             expected = text.utf8.elementsEqual(normalized.utf8) ? requested : Delivery(normalized, on: surface)
         }
@@ -86,8 +91,9 @@ final class TerminalAccessibilityText {
 
     private enum Pending {
         case writing(Insertion)
-        case awaitingReadback(Insertion)
-        case unchanged(Insertion, readAt: TimeInterval, notifiedAt: TimeInterval?)
+        case awaitingReadback(Insertion, baseline: String)
+        case unchanged(Insertion, readAt: TimeInterval, baseline: String)
+        case echoed(Insertion, readAt: TimeInterval)
     }
     private var pending: Pending?
 
@@ -106,13 +112,15 @@ final class TerminalAccessibilityText {
             value = screen ?? ""
             snapshot = value
             snapshotCapturedAt = now
-            // AXValue, AXNumberOfCharacters and AXStringForRange can all use
-            // the same observation. Only the first snapshot verifies a write.
+            // Multiple AX queries may verify one write. A new observation
+            // after a rendered change ends verification, even at the same prompt.
             switch pending {
-            case let .awaitingReadback(write):
-                pending = screen != nil && screen == valueChangedBaseline
-                    ? .unchanged(write, readAt: now, notifiedAt: nil) : nil
-            case .unchanged:
+            case let .awaitingReadback(write, baseline):
+                pending = now < write.deadline && screen == baseline
+                    ? .unchanged(write, readAt: now, baseline: baseline) : nil
+            case let .unchanged(write, _, baseline):
+                if now >= write.deadline || screen != baseline { pending = nil }
+            case .echoed:
                 pending = nil
             default:
                 break
@@ -132,30 +140,40 @@ final class TerminalAccessibilityText {
         normalized: String? = nil,
         on surface: TerminalClipboardRequestSurfaceIdentity?,
         for element: NSView,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime,
         send: (Insertion?) -> Void,
         onComplete: (() -> Void)? = nil
     ) {
-        let write = snapshot == nil ? nil : surface.map {
-            Insertion(text, normalized: normalized ?? text, on: $0)
+        let baseline = snapshot
+        let write = baseline == nil ? nil : surface.map {
+            Insertion(text, normalized: normalized ?? text, on: $0, now: now)
         }
         pending = write.map(Pending.writing)
         send(write)
-        if case let .writing(current) = pending, current === write {
-            pending = .awaitingReadback(current)
+        if case let .writing(current) = pending, current === write, let baseline {
+            pending = .awaitingReadback(current, baseline: baseline)
         }
         scheduleValueChanged(for: element, onComplete: onComplete)
         invalidate()
     }
 
     func isPasteRetry(_ key: NSEvent) -> Bool {
-        guard case let .unchanged(_, readAt, notifiedAt) = pending, key.type == .keyDown, !key.isARepeat,
-              key.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
-              key.charactersIgnoringModifiers?.lowercased() == "v" else { return false }
-        // AppKit may deliver an older key after the AX notification. Compare
-        // event order once at admission, regardless of how long replay takes.
-        guard key.timestamp >= readAt else { return false }
-        if let notifiedAt, key.timestamp > notifiedAt { return false }
-        return GhosttyNSView.isKeyEventPostedByAnotherProcess(key)
+        retry(for: key, now: nil) != nil
+    }
+
+    private func retry(for key: NSEvent?, now: TimeInterval?) -> Insertion? {
+        switch pending {
+        case let .unchanged(write, readAt, _), let .echoed(write, readAt):
+            guard let key, key.type == .keyDown, !key.isARepeat,
+                  key.timestamp >= readAt, key.timestamp < write.deadline,
+                  (now ?? ProcessInfo.processInfo.systemUptime) < write.deadline,
+                  key.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
+                  key.charactersIgnoringModifiers?.lowercased() == "v",
+                  GhosttyNSView.isKeyEventPostedByAnotherProcess(key) else { return nil }
+            return write
+        default:
+            return nil
+        }
     }
 
     /// The surface reports the AX write itself through the same input hook as
@@ -168,10 +186,9 @@ final class TerminalAccessibilityText {
     /// Spend verification on the next input or loss of focus, before any
     /// deferral. Only an injected Paste can carry the write into the queue.
     @discardableResult
-    func beginInput(paste key: NSEvent? = nil) -> Insertion? {
+    func beginInput(paste key: NSEvent? = nil, now: TimeInterval? = nil) -> Insertion? {
         defer { pending = nil }
-        guard let key, isPasteRetry(key), case let .unchanged(write, _, _) = pending else { return nil }
-        return write
+        return retry(for: key, now: now)
     }
 
     /// Waits for the terminal's next screen update before announcing an AX
@@ -203,6 +220,13 @@ final class TerminalAccessibilityText {
         guard valueChangedTimer != nil else { return false }
         let current = read() ?? ""
         guard let baseline = valueChangedBaseline, current != baseline else { return false }
+        // A frame is evidence of a screen change, not of the client's read.
+        // It can still retry an unchanged value it observed before this frame.
+        switch pending {
+        case .awaitingReadback: pending = nil
+        case let .unchanged(write, readAt, _): pending = .echoed(write, readAt: readAt)
+        default: break
+        }
         valueChangedTimer?.invalidate()
         valueChangedTimer = nil
         finishValueChangedNotification()
@@ -210,14 +234,6 @@ final class TerminalAccessibilityText {
     }
 
     private func finishValueChangedNotification() {
-        // A client that already saw the old screen may have posted its paste.
-        // A first read after the notification belongs to a new observation.
-        switch pending {
-        case .awaitingReadback: pending = nil
-        case let .unchanged(write, readAt, _):
-            pending = .unchanged(write, readAt: readAt, notifiedAt: ProcessInfo.processInfo.systemUptime)
-        default: break
-        }
         invalidate()
         let element = valueChangedElement
         let completion = valueChangedCompletion

@@ -108,6 +108,11 @@ extension GhosttyNSView {
         reconcileGhosttyMouseButtons(reason: "clipboardInputDrained")
     }
 
+    func routeMouseDownDuringClipboardRead(_ event: NSEvent) -> Bool {
+        willReceiveTerminalInput()
+        return routeInputDuringClipboardRead(event)
+    }
+
     func routeInputDuringClipboardRead(
         _ event: NSEvent,
         retry: GhosttySurfaceCallbackContext.PasteRetry? = nil
