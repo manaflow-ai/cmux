@@ -36,6 +36,7 @@ public final class AgentCursorLayer {
         indicator.lineWidth = 1.5
         indicator.contentsScale = scale
         indicator.isHidden = true
+        indicator.actions = ["position": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "path": NSNull()]
         kite.root.addSublayer(indicator)
     }
 
@@ -126,14 +127,20 @@ public final class AgentCursorLayer {
     /// The target is hidden: a dot at its tab chip or column edge, no pointer.
     public var showsIndicator = false {
         didSet {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             indicator.isHidden = !showsIndicator
             kite.body.isHidden = showsIndicator
+            CATransaction.commit()
         }
     }
 
     /// Moves the hidden target's dot to `point`.
     func placeIndicator(at point: CGPoint) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         indicator.position = point
+        CATransaction.commit()
     }
 
     /// Idle hide (agent-cursor.md): one opacity animation that begins `delay` seconds from now

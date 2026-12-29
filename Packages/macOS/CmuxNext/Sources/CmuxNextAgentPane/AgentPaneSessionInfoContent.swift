@@ -22,83 +22,6 @@ struct SessionInfoInk {
     }
 }
 
-/// The panel's grid, the web panel's (sessionInfo.css) on the shared layout grid (design/grid.md
-/// section 3): a line's highlight sits `edge` in from the panel; inside it every header and row puts
-/// its icon in one 16 box at `lead`, starts its title on `text` (lead + box + 8) whether or not it has
-/// an icon, and ends its trailing value or control `trail` in from the highlight's right end.
-enum SessionInfoMetrics {
-    /// The panel's edge to a line's highlight (the web body's side padding).
-    static let edge: CGFloat = LayoutGrid.sidebarHighlightInset
-    /// The panel's edge to the icon column (`lead`).
-    static let inset: CGFloat = edge + LayoutGrid.gap
-    /// The icon column's box; every leading mark centers in it, whatever its glyph's size.
-    static let iconBox: CGFloat = LayoutGrid.iconBox
-    /// Chevrons, spinners and other small marks draw at this size, centered in the icon box.
-    static let glyph: CGFloat = LayoutGrid.glyph
-    /// A line's highlight to its title column (`text`): lead, the icon box, then one gap.
-    static let text: CGFloat = LayoutGrid.gap + iconBox + LayoutGrid.gap
-    /// A line's highlight's right end to its trailing column's right edge.
-    static let trail: CGFloat = LayoutGrid.gap
-    static let rowHeight: CGFloat = LayoutGrid.row
-    static var rowRadius: CGFloat { Metrics.insetCornerRadius }
-    static let indent: CGFloat = LayoutGrid.sidebarDepthIndent
-    static let groupGap: CGFloat = LayoutGrid.gapInner
-    static let padding: CGFloat = LayoutGrid.gap
-}
-
-/// One line of the panel, as values: a section's title row, a row, or a section's "View all".
-struct SessionInfoLine: Equatable {
-    enum Kind: Equatable { case title, header, row, more }
-    var id: String?
-    var kind: Kind
-    var symbol: String?
-    var symbolColor: String?
-    var harness: String?
-    var identityTone: Int?
-    var working = false
-    var wave: AgentPaneSessionInfoModel.Wave?
-    var spins = false
-    var title: String
-    var titleInk: Ink = .primary
-    var detail: String?
-    var subtitle: String?
-    var progress: String?
-    var trailing: String?
-    var trailingTone: AgentPaneSessionInfoModel.Tone?
-    /// A foldable section's chevron: true while it is unfolded.
-    var unfolded: Bool?
-    var meter: Double?
-    var segments: [AgentPaneSessionInfoModel.Segment]?
-    var buttons: [AgentPaneSessionInfoModel.Button] = []
-    var menu: [AgentPaneSessionInfoModel.Button] = []
-    var menuLabel: String?
-    var reorderLabel: String?
-    var toggle: Bool?
-    var reorderable = false
-    var hover: AgentPaneSessionInfoModel.Hover?
-    var marks: [AgentPaneSessionInfoModel.Tone]?
-    var indent = 0
-    var action: String?
-    var help: String?
-
-    enum Ink: Equatable { case primary, secondary, danger }
-
-    /// A row that opens a fold under it ("7 done", "N finished", MCP tools): its chevron is its icon,
-    /// drawn at the small glyph size in the icon column.
-    var discloses: Bool { kind == .row && (symbol == "chevron.right" || symbol == "chevron.down") }
-
-    var font: NSFont {
-        switch kind {
-        case .title: Typography.bodyEmphasized
-        // A section's title is the rows' size at medium weight, the web panel's
-        // `.acpmux-session-info-section__title` (font-weight 500), never the bold chrome header.
-        case .header: Typography.bodyEmphasized
-        case .row: Typography.body
-        case .more: Typography.caption
-        }
-    }
-}
-
 /// The keys that press a focused line or button, as a push button's: Space and Return.
 enum SessionInfoKeys {
     static func presses(_ event: NSEvent) -> Bool {
@@ -181,6 +104,13 @@ final class AgentPaneSessionInfoContent: NSView {
         scroll.contentView.wantsLayer = true
         edgeFadeMask.startPoint = CGPoint(x: 0.5, y: 1)
         edgeFadeMask.endPoint = CGPoint(x: 0.5, y: 0)
+        edgeFadeMask.actions = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "frame": NSNull(),
+            "colors": NSNull(),
+            "locations": NSNull(),
+        ]
         scroll.contentView.layer?.mask = edgeFadeMask
         addSubview(scroll)
         store.redraw = { [weak self] in self?.reload() }
@@ -194,8 +124,11 @@ final class AgentPaneSessionInfoContent: NSView {
         super.layout()
         scroll.frame = bounds
         list.width = scroll.contentSize.width
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         edgeFadeMask.frame = scroll.contentView.bounds
         updateEdgeFades()
+        CATransaction.commit()
     }
 
     private func updateEdgeFades() {
@@ -211,9 +144,12 @@ final class AgentPaneSessionInfoContent: NSView {
         let fadeFraction = min(0.5, Metrics.scrollEdgeFade / max(1, scroll.contentView.bounds.height))
         let ramp = (0...n).map { CGFloat($0) / CGFloat(n) }
         let alphas = ramp.map { max(topAlpha, ScrollEdgeFadeView.ease($0)) } + ramp.map { max(bottomAlpha, ScrollEdgeFadeView.ease(1 - $0)) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         edgeFadeMask.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
         edgeFadeMask.locations = (ramp.map { fadeFraction * $0 } + ramp.map { 1 - fadeFraction + fadeFraction * $0 }).map { NSNumber(value: Double($0)) }
         edgeFadeMask.frame = scroll.contentView.bounds
+        CATransaction.commit()
     }
 
     /// The content's height at `width`: the list's, so the panel ends after its last section.
