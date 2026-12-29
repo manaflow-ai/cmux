@@ -13,7 +13,7 @@
 //   <row key> and <category>/<row key>           `terminal.fontSize`, `terminal/terminal.fontSize`
 //   connections, connections/<connection>, <connection>, <category>/<connection>
 //                                                `connections/github`, `github`, `accounts/github`
-import { categories, categoryById, defaultCategory, homes, isCard, isCategory, type CategoryCard } from "./categories";
+import { categories, defaultCategory, homes, isCard, isCategory, type CategoryCard } from "./categories";
 import { legacyPart } from "./legacyLinks";
 import { phase1CustomRowSection } from "./phase1Overhaul";
 import { schema } from "./schema";
@@ -50,9 +50,13 @@ export type SettingsLink = {
   missing: string | null;
 };
 
-const schemaAliases: ReadonlyMap<string, string> = new Map(
-  schema.page.categories.flatMap((category) => category.aliases.map((alias) => [alias, category.id] as const)),
-);
+const schemaAliases = new Map<string, string>();
+for (let i = 0; i < schema.page.categories.length; i += 1) {
+  const category = schema.page.categories[i]!;
+  for (let j = 0; j < category.aliases.length; j += 1) {
+    schemaAliases.set(category.aliases[j]!, category.id);
+  }
+}
 
 function connectionNamed(name: string): SettingsConnection | null {
   return SETTINGS_CONNECTIONS[CONNECTION_ALIASES[name] ?? name] ?? null;
@@ -67,23 +71,37 @@ const CONNECTION_ID_RE = /^[A-Za-z0-9._-]+$/;
 const CARD_TOKEN_RE = /^([A-Za-z][A-Za-z0-9]*):[A-Za-z0-9-]+$/;
 const CARD_NONCE_RE = /^([A-Za-z]+):([A-Za-z0-9-]+)$/;
 
+const bareFocusCategories = new Set<string>();
+const cardCategoryMap = new Map<string, Set<string>>();
+const registerCardPlacement = (categoryId: string, cards: readonly CategoryCard[]) => {
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i]!;
+    if (BARE_FOCUS_CARDS.has(card)) bareFocusCategories.add(categoryId);
+    let placed = cardCategoryMap.get(card);
+    if (!placed) {
+      placed = new Set<string>();
+      cardCategoryMap.set(card, placed);
+    }
+    placed.add(categoryId);
+  }
+};
+for (let i = 0; i < categories.length; i += 1) {
+  const category = categories[i]!;
+  registerCardPlacement(category.id, category.lead);
+  registerCardPlacement(category.id, category.trail);
+}
+
 function ownsBareFocus(category: string): boolean {
-  if (!isCategory(category)) return false;
-  const { lead, trail } = categoryById(category);
-  for (const card of lead) if (BARE_FOCUS_CARDS.has(card)) return true;
-  for (const card of trail) if (BARE_FOCUS_CARDS.has(card)) return true;
-  return false;
+  return bareFocusCategories.has(category);
 }
 
 /** The category a placed card is drawn in, preferring `category` when it draws it too. */
 export function cardHome(card: string, category?: string | null): string | null {
   if (!isCard(card)) return null;
-  const draws = (id: string) => {
-    const { lead, trail } = categoryById(id);
-    return lead.includes(card) || trail.includes(card);
-  };
-  if (category && isCategory(category) && draws(category)) return category;
-  return categories.find((c) => draws(c.id))?.id ?? null;
+  const placed = cardCategoryMap.get(card);
+  if (!placed) return null;
+  if (category && placed.has(category)) return category;
+  return placed.values().next().value ?? null;
 }
 
 function categoryNamed(name: string): string | null {
@@ -204,7 +222,7 @@ export function resolveSettingsLink(section: string | undefined, rawFocus: strin
   // (ContextMenusCard), and the card says nothing is missing; an unknown menu opens the first.
   if (focus && !hit && !focus.includes(".") && category && ownsBareFocus(category))
     return { section: category, focus, card: null, target: null, targetRequired: false, missing };
-  if (focus && !hit && !focus.includes(".")) missing ??= focus;
+  if (focus && !hit && !focus.includes(".") && missing === null) missing = focus;
   if (hit) {
     return {
       section: hit.section,
@@ -276,13 +294,19 @@ export function settingsLinkIds(): SettingsLinkId[] {
 /** How a `cmux://settings/<path>` link reaches the page (Swift DeepLink.settingsRoute's
  * pass-through): the first segment is the section, the rest the focus. */
 export function splitSettingsPath(path: string): { section: string | undefined; focus: string | undefined } {
-  const parts = path.split("/");
   let section: string | undefined;
   let focus = "";
-  for (const part of parts) {
-    if (!part) continue;
-    if (section === undefined) section = part;
-    else focus = focus ? `${focus}.${part}` : part;
+  let start = 0;
+  while (start < path.length) {
+    const slash = path.indexOf("/", start);
+    const end = slash === -1 ? path.length : slash;
+    if (end > start) {
+      const part = path.slice(start, end);
+      if (section === undefined) section = part;
+      else focus = focus ? `${focus}.${part}` : part;
+    }
+    if (slash === -1) break;
+    start = slash + 1;
   }
   return { section, focus: focus || undefined };
 }

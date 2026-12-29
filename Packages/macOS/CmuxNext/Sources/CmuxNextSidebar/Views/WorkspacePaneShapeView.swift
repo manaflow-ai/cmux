@@ -12,19 +12,42 @@ import CmuxNextWakeups
 /// While the card shows, its pictures refresh every ``SidebarTabThumbnails/refreshInterval``; a tile keeps its picture until a newer one
 /// lands, so it never flashes back to the mark.
 final class WorkspacePaneShapeView: NSView {
+    private struct ColorKey: Hashable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct IconKey: Hashable {
+        let icon: IconName
+        let size: CGFloat
+        let scale: CGFloat
+        let tint: ColorKey
+    }
+
     /// The miniature's height; its width is the card's text column.
     static let height: CGFloat = 64
     static let gap: CGFloat = 3
     static let cornerRadius: CGFloat = 4
     static let markSize: CGFloat = 12
+    private static let maxIconCacheEntries = 64
     /// The size pictures are asked at: a tile is at most the card's text column wide, at 2x.
     static let pictureSize = CGSize(width: 640, height: 320)
 
     var shape: SidebarPaneShape? {
         didSet {
             guard shape != oldValue else { return }
+            cachedTileGeometry = nil
             isHidden = shape == nil
-            if shape == nil { cachedTileGeometry = nil }
             needsDisplay = true
             setAccessibilityLabel(shape.map { Self.accessibilityText($0) })
         }
@@ -52,6 +75,11 @@ final class WorkspacePaneShapeView: NSView {
     private(set) var cachedTileGeometry: (key: TileGeometryKey, tiles: [(frame: CGRect, pane: SidebarPaneShape.Pane, path: NSBezierPath)])?
     /// The next refresh while the card shows; one-shot, scheduled again by each refresh.
     private let refreshTimer = DemandTimer(owner: "sidebar.hover-card.pane-pictures")
+    private var iconCache: [IconKey: CGImage] = [:]
+    var resolveIconCGImage: @MainActor (IconName, CGFloat, CGFloat, CGColor) -> CGImage? = {
+        CGImage.icon($0, size: $1, scale: $2, tint: $3)
+    }
+    var onBuildTilePaths: (@MainActor () -> Void)?
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height) }
@@ -125,6 +153,28 @@ final class WorkspacePaneShapeView: NSView {
         if window == nil { stopRefreshing() }
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
+    private func cachedIcon(_ icon: IconName, tint: CGColor, tintKey: ColorKey?, scale: CGFloat) -> CGImage? {
+        if let tintKey {
+            let key = IconKey(icon: icon, size: Self.markSize, scale: scale, tint: tintKey)
+            if let cached = iconCache[key] { return cached }
+            guard let built = resolveIconCGImage(icon, Self.markSize, scale, tint) else { return nil }
+            if iconCache.count >= Self.maxIconCacheEntries { iconCache.removeAll(keepingCapacity: true) }
+            iconCache[key] = built
+            return built
+        }
+        return resolveIconCGImage(icon, Self.markSize, scale, tint)
+    }
+
     // MARK: Drawing
 
     private func tileGeometry(for shape: SidebarPaneShape) -> [(frame: CGRect, pane: SidebarPaneShape.Pane, path: NSBezierPath)] {
@@ -134,21 +184,25 @@ final class WorkspacePaneShapeView: NSView {
             (frame: frame, pane: pane, path: NSBezierPath(roundedRect: frame, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius))
         }
         cachedTileGeometry = (key, tiles)
+        onBuildTilePaths?()
         return tiles
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let shape else { return }
+        let scale = window?.backingScaleFactor ?? 2
         let tiles = tileGeometry(for: shape)
         performWithTheme {
             let fill = Palette.textPrimary.withAlphaComponent(0.07)
             let edge = Palette.textPrimary.withAlphaComponent(0.16)
             let focus = Palette.accent
-            let markTint = Palette.textSecondary.cgColor
+            let markTintColor = Palette.textSecondary
+            let markTint = markTintColor.cgColor
+            let markTintKey = ColorKey(markTintColor)
             let labelFont = Typography.caption
             let labelLine = ceil(labelFont.ascender - labelFont.descender + labelFont.leading)
             let titleAttrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: Palette.textPrimary, .paragraphStyle: Self.truncatingParagraphStyle]
-            let detailAttrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: Palette.textSecondary, .paragraphStyle: Self.truncatingParagraphStyle]
+            let detailAttrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: markTintColor, .paragraphStyle: Self.truncatingParagraphStyle]
             for (frame, pane, path) in tiles {
                 fill.setFill()
                 path.fill()
@@ -160,9 +214,10 @@ final class WorkspacePaneShapeView: NSView {
                 guard picture == nil else { continue }
                 if let label = pane.tab.flatMap({ labels[$0] }), !label.title.isEmpty, frame.width >= Self.labelMinWidth,
                    frame.height >= Self.labelMinHeight {
-                    drawLabel(label, in: frame, clippedTo: path, tint: markTint, line: labelLine, titleAttrs: titleAttrs, detailAttrs: detailAttrs)
+                    drawLabel(label, in: frame, clippedTo: path, tint: markTint, tintKey: markTintKey, scale: scale,
+                              line: labelLine, titleAttrs: titleAttrs, detailAttrs: detailAttrs)
                 } else if let kind = pane.kind {
-                    drawMark(kind.iconName, centeredIn: frame, tint: markTint)
+                    drawMark(kind.iconName, centeredIn: frame, tint: markTint, tintKey: markTintKey, scale: scale)
                 }
             }
         }
@@ -179,13 +234,14 @@ final class WorkspacePaneShapeView: NSView {
     }()
 
     /// A mark only where it fits with room around it, so a sliver of a pane reads as a pane, not a glyph.
-    private func drawMark(_ icon: IconName, centeredIn frame: CGRect, tint: CGColor) {
+    private func drawMark(_ icon: IconName, centeredIn frame: CGRect, tint: CGColor, tintKey: ColorKey?, scale: CGFloat) {
         guard frame.width >= Self.markSize * 2, frame.height >= Self.markSize * 2 else { return }
-        drawIcon(icon, in: CGRect(x: frame.midX - Self.markSize / 2, y: frame.midY - Self.markSize / 2, width: Self.markSize, height: Self.markSize), tint: tint)
+        drawIcon(icon, in: CGRect(x: frame.midX - Self.markSize / 2, y: frame.midY - Self.markSize / 2, width: Self.markSize, height: Self.markSize),
+                 tint: tint, tintKey: tintKey, scale: scale)
     }
 
-    private func drawIcon(_ icon: IconName, in mark: CGRect, tint: CGColor) {
-        guard let image = CGImage.icon(icon, size: Self.markSize, scale: window?.backingScaleFactor ?? 2, tint: tint),
+    private func drawIcon(_ icon: IconName, in mark: CGRect, tint: CGColor, tintKey: ColorKey?, scale: CGFloat) {
+        guard let image = cachedIcon(icon, tint: tint, tintKey: tintKey, scale: scale),
               let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         // The view is flipped; a CGImage draws bottom-up.
@@ -197,10 +253,12 @@ final class WorkspacePaneShapeView: NSView {
 
     /// The tab's icon and title on the tile's first line, its detail under them where the tile has room.
     private func drawLabel(_ label: Label, in frame: CGRect, clippedTo path: NSBezierPath, tint: CGColor,
-                           line: CGFloat, titleAttrs: [NSAttributedString.Key: Any], detailAttrs: [NSAttributedString.Key: Any]) {
+                           tintKey: ColorKey?, scale: CGFloat, line: CGFloat,
+                           titleAttrs: [NSAttributedString.Key: Any], detailAttrs: [NSAttributedString.Key: Any]) {
         let inset = Self.labelInset
         let firstY = frame.minY + inset - 1
-        drawIcon(label.icon, in: CGRect(x: frame.minX + inset, y: firstY + (line - Self.markSize) / 2, width: Self.markSize, height: Self.markSize), tint: tint)
+        drawIcon(label.icon, in: CGRect(x: frame.minX + inset, y: firstY + (line - Self.markSize) / 2, width: Self.markSize, height: Self.markSize),
+                 tint: tint, tintKey: tintKey, scale: scale)
         let textX = frame.minX + inset + Self.markSize + 4
         NSGraphicsContext.saveGraphicsState()
         path.addClip()

@@ -105,7 +105,7 @@ impl Status {
         let took = now.duration_since(self.phase_began);
         let name = self.phase.name();
         match self.phase_times.iter_mut().find(|(phase, _)| *phase == name) {
-            Some((_, sum)) => *sum += took,
+            Some((_, sum)) => *sum = sum.saturating_add(took),
             None => self.phase_times.push((name, took)),
         }
         self.phase_began = now;

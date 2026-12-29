@@ -2,7 +2,7 @@
 //! pause, never lost output, a doubled prompt, a wrong state or a restart loop). Each returns
 //! `Err` with what a person would have seen, so a run's failure reads as the symptom.
 
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
 use std::fmt::Debug;
 use std::time::Duration;
 
@@ -13,34 +13,64 @@ pub fn client_equals_journal<T: Ord + Clone + Debug>(
     journal: &[T],
     client: &[T],
 ) -> Result<(), String> {
-    let count = |records: &[T]| {
-        let mut counts: BTreeMap<T, usize> = BTreeMap::new();
-        for record in records {
-            *counts.entry(record.clone()).or_default() += 1;
+    let mut seen: Vec<&T> = client.iter().collect();
+    seen.sort_unstable();
+    let mut doubled: Vec<&T> = Vec::new();
+    let mut prev: Option<&T> = None;
+    let mut pushed = false;
+    for &record in &seen {
+        if prev == Some(record) {
+            if !pushed {
+                doubled.push(record);
+                pushed = true;
+            }
+        } else {
+            prev = Some(record);
+            pushed = false;
         }
-        counts
-    };
-    let (in_journal, seen) = (count(journal), count(client));
-    let doubled: Vec<&T> = seen.iter().filter(|(_, n)| **n > 1).map(|(record, _)| record).collect();
+    }
     if !doubled.is_empty() {
         return Err(format!("the client saw {} records twice: {doubled:?}", doubled.len()));
     }
-    let lost: Vec<&T> = in_journal.keys().filter(|record| !seen.contains_key(*record)).collect();
+    if journal == client {
+        return Ok(());
+    }
+    let mut in_journal: Vec<&T> = journal.iter().collect();
+    in_journal.sort_unstable();
+    in_journal.dedup();
+
+    let mut lost: Vec<&T> = Vec::new();
+    let mut invented: Vec<&T> = Vec::new();
+    let mut j_iter = in_journal.into_iter().peekable();
+    let mut s_iter = seen.into_iter().peekable();
+    while let (Some(&j), Some(&s)) = (j_iter.peek(), s_iter.peek()) {
+        match j.cmp(s) {
+            Ordering::Less => {
+                lost.push(j);
+                j_iter.next();
+            }
+            Ordering::Greater => {
+                invented.push(s);
+                s_iter.next();
+            }
+            Ordering::Equal => {
+                j_iter.next();
+                s_iter.next();
+            }
+        }
+    }
+    lost.extend(j_iter);
     if !lost.is_empty() {
         return Err(format!("{} journal records never reached the client: {lost:?}", lost.len()));
     }
-    let invented: Vec<&T> =
-        seen.keys().filter(|record| !in_journal.contains_key(*record)).collect();
+    invented.extend(s_iter);
     if !invented.is_empty() {
         return Err(format!(
             "the client saw {} records the journal lacks: {invented:?}",
             invented.len()
         ));
     }
-    if journal != client {
-        return Err("the client saw the journal's records out of order".into());
-    }
-    Ok(())
+    Err("the client saw the journal's records out of order".into())
 }
 
 /// Every one of `expected` (what the far side produced: the agent's words, the prompts sent) is
@@ -73,9 +103,23 @@ pub fn state_within<S: Debug>(
     truth: &str,
     matches: impl Fn(&S) -> bool,
 ) -> Result<(), String> {
-    let due = changed_at + bound;
-    let after: Vec<&Reading<S>> = readings.iter().filter(|r| r.at >= due).collect();
-    if after.is_empty() {
+    let due = changed_at.saturating_add(bound);
+    let mut saw_after = false;
+    for reading in readings {
+        if reading.at >= due {
+            saw_after = true;
+            if !matches(&reading.state) {
+                return Err(format!(
+                    "the state read {:?} at {} ms, {} ms after the truth became {truth} (bound {} ms)",
+                    reading.state,
+                    reading.at.as_millis(),
+                    reading.at.saturating_sub(changed_at).as_millis(),
+                    bound.as_millis()
+                ));
+            }
+        }
+    }
+    if !saw_after {
         let last = readings.last().map(|r| format!("{:?} at {:?}", r.state, r.at));
         return Err(format!(
             "no reading of the state {} ms after the truth became {truth} (last: {})",
@@ -83,16 +127,7 @@ pub fn state_within<S: Debug>(
             last.unwrap_or_else(|| "none".into())
         ));
     }
-    match after.iter().find(|r| !matches(&r.state)) {
-        None => Ok(()),
-        Some(wrong) => Err(format!(
-            "the state read {:?} at {} ms, {} ms after the truth became {truth} (bound {} ms)",
-            wrong.state,
-            wrong.at.as_millis(),
-            (wrong.at - changed_at).as_millis(),
-            bound.as_millis()
-        )),
-    }
+    Ok(())
 }
 
 /// Restarts stayed within budget (a restart loop is the failure this catches).

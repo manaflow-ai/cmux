@@ -9,9 +9,21 @@
 # EPOCHREALTIME.
 nightly_phase_start="$(date +%s)"
 nightly_phase_last="$nightly_phase_start"
+# Reuse the same timestamps for the checks annotation. Never forward phase labels or arguments.
+phase_setup=unknown phase_host=unknown phase_seed=unknown phase_preflight=unknown phase_build=unknown phase_retry=none
 nightly_phase() { # NAME
-  local now
+  local now elapsed
   now="$(date +%s)"
-  echo "nightly build phase: $1 took $((now - nightly_phase_last)) s (at $((now - nightly_phase_start)) s)" >&2
+  elapsed=$((now - nightly_phase_last))
+  echo "nightly build phase: $1 took $elapsed s (at $((now - nightly_phase_start)) s)" >&2
+  # shellcheck disable=SC2034 # consumed by app-build-release.sh
+  case "$1" in
+    "setup "*) phase_setup=$elapsed ;;
+    "host build root "*) phase_host=$elapsed ;;
+    "package cache seed") phase_seed=$elapsed ;;
+    "package preflight "*) phase_preflight=$elapsed ;;
+    "xcodebuild (status "*) phase_build=$elapsed ;;
+    "xcodebuild retry "*) phase_retry=$elapsed ;;
+  esac
   nightly_phase_last="$now"
 }

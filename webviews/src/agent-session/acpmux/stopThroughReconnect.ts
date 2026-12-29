@@ -8,7 +8,8 @@
 // resumed, or its automatic continuation (`P~resume-n` runs for `P`, direct.ts `promptRoot`).
 // `session/cancel` stops whatever the chat runs, so a kept Stop never goes to another turn (a
 // queued prompt that started meanwhile) and never goes while nothing runs.
-import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// What the kept Stop reads of the pane: the chat it shows, its connection (the snapshot's
 /// `connection`, which also carries what a snapshot was emitted for: an event's kind, `history`),
@@ -113,7 +114,23 @@ export function useStopThroughReconnect(
         return;
       }
       if (!kept.awaitsDisconnect) return;
-      const timer = setTimeout(() => {
+      const nowAt = Date.now();
+      const dueAt = nowAt + AWAITS_DISCONNECT_TIMEOUT_MS;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let done = false;
+
+      const clearPending = () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      };
+
+      const fire = () => {
+        if (done) return;
+        done = true;
+        stopVisibility();
+        clearPending();
         setKept(undefined);
         const now = latest.current.view;
         if (
@@ -126,8 +143,40 @@ export function useStopThroughReconnect(
         latest.current.cancel().catch((error: unknown) => {
           keepRefused({ ...latest.current.view, sessionId: kept.sessionId, turnPrompt: kept.turnPrompt }, error, false);
         });
-      }, AWAITS_DISCONNECT_TIMEOUT_MS);
-      return () => clearTimeout(timer);
+      };
+
+      const arm = (delay: number) => {
+        if (done || timer !== undefined) return;
+        // timeout: bounded fallback wait for closing socket disconnect snapshot while page is visible
+        timer = setTimeout(() => {
+          timer = undefined;
+          if (done || isPageHidden()) return;
+          const remaining = dueAt - Date.now();
+          if (remaining > 0) {
+            arm(remaining);
+            return;
+          }
+          fire();
+        }, delay);
+      };
+
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) {
+          clearPending();
+          return;
+        }
+        const remaining = dueAt - Date.now();
+        if (remaining > 0) arm(remaining);
+        else fire();
+      });
+
+      if (!isPageHidden()) arm(AWAITS_DISCONNECT_TIMEOUT_MS);
+      return () => {
+        done = true;
+        stopVisibility();
+        clearPending();
+      };
     }
     setKept(undefined);
     if (step === "send")

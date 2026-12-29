@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+public import CmuxNextDaemon
 
 /// The agent and model this Mac's New Tab page picked last (`newTab.lastAgent` and
 /// `newTab.lastPicks`, Mac-local), as the iPhone host hands them to acpmux
@@ -21,7 +21,7 @@ public struct NewChatPicks: Sendable, Equatable {
 
     /// What this Mac's New Tab remembers (nil: nothing).
     @MainActor
-    public init(memory: NewTabChoiceMemory?) {
+    public init(memory: (any NewTabChoiceMemoryReading)?) {
         self.init(lastAgent: memory?.agent, picks: memory?.picks, startedFolder: memory?.startedProject)
     }
 

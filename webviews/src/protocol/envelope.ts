@@ -28,12 +28,37 @@ export function utf8ByteLength(text: string): number {
 }
 
 function exactUtf8Length(text: string): number {
+  const len = text.length;
   let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
+  let i = 0;
+  const end4 = len - 3;
+  while (i < end4) {
+    const c0 = text.charCodeAt(i);
+    const c1 = text.charCodeAt(i + 1);
+    const c2 = text.charCodeAt(i + 2);
+    const c3 = text.charCodeAt(i + 3);
+    if (((c0 | c1 | c2 | c3) & 0xff80) === 0) {
+      bytes += 4;
+      i += 4;
+      continue;
+    }
+    if (c0 < 0x80) bytes += 1;
+    else if (c0 < 0x800) bytes += 2;
+    else if (c0 >= 0xd800 && c0 <= 0xdbff) {
+      if (c1 >= 0xdc00 && c1 <= 0xdfff) {
+        bytes += 4;
+        i += 2;
+        continue;
+      }
+      bytes += 3;
+    } else bytes += 3; // BMP and lone surrogates (encoded as U+FFFD, 3 bytes).
+    i += 1;
+  }
+  for (; i < len; i += 1) {
     const unit = text.charCodeAt(i);
     if (unit < 0x80) bytes += 1;
     else if (unit < 0x800) bytes += 2;
-    else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length) {
+    else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < len) {
       const next = text.charCodeAt(i + 1);
       if (next >= 0xdc00 && next <= 0xdfff) {
         bytes += 4;
@@ -160,27 +185,32 @@ function isU32(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_U32;
 }
 
-function requireField<T>(obj: Record<string, unknown>, key: string, check: (v: unknown) => v is T, what: string): T {
-  const value = obj[key];
-  if (!check(value)) throw new EnvelopeError(`${String(obj.t)}.${key} must be ${what}`);
-  return value;
-}
+const OPID_CHAR = new Uint8Array(128);
+for (let c = 48; c <= 57; c += 1) OPID_CHAR[c] = 1;
+for (let c = 65; c <= 90; c += 1) OPID_CHAR[c] = 1;
+for (let c = 97; c <= 122; c += 1) OPID_CHAR[c] = 1;
+OPID_CHAR[45] = 1;
+OPID_CHAR[46] = 1;
+OPID_CHAR[58] = 1;
+OPID_CHAR[95] = 1;
 
-function optionalField<T>(
-  obj: Record<string, unknown>,
-  key: string,
-  check: (v: unknown) => v is T,
-  what: string,
-): T | undefined {
-  if (!(key in obj) || obj[key] === undefined) return undefined;
-  return requireField(obj, key, check, what);
-}
-
-const isString = (v: unknown): v is string => typeof v === "string";
-const isBoolean = (v: unknown): v is boolean => typeof v === "boolean";
 /** Decision 31: an opid is 1 to 128 characters of [A-Za-z0-9._:-]. */
-const isOpidValue = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(v);
+function isOpidValue(v: unknown): v is string {
+  if (typeof v !== "string") return false;
+  const len = v.length;
+  if (len === 0 || len > 128) return false;
+  for (let i = 0; i < len; i += 1) {
+    const c = v.charCodeAt(i);
+    if (c >= 128 || OPID_CHAR[c] === 0) return false;
+  }
+  return true;
+}
+
 const OPID_WHAT = "1 to 128 characters of [A-Za-z0-9._:-]";
+
+function failField(t: string, key: string, what: string): never {
+  throw new EnvelopeError(`${t}.${key} must be ${what}`);
+}
 
 /** Parses and shape-checks one text message. Throws EnvelopeError for anything malformed. */
 export function decodeEnvelope(text: string): Envelope {
@@ -198,91 +228,163 @@ export function checkEnvelope(raw: unknown): Envelope {
   if (!isRecord(raw)) throw new EnvelopeError("message must be a JSON object");
   switch (raw.t) {
     case "call": {
+      const id = raw.id;
+      if (!isId(id)) failField("call", "id", "an id in 1..2^53-1");
+      const op = raw.op;
+      if (typeof op !== "string") failField("call", "op", "a string");
       const msg: CallMessage = {
         t: "call",
-        id: requireField(raw, "id", isId, "an id in 1..2^53-1"),
-        op: requireField(raw, "op", isString, "a string"),
+        id,
+        op,
         params: raw.params === undefined ? {} : raw.params,
       };
-      const cap = optionalField(raw, "cap", isString, "a string");
-      if (cap !== undefined) msg.cap = cap;
-      const opid = optionalField(raw, "opid", isOpidValue, OPID_WHAT);
-      if (opid !== undefined) msg.opid = opid;
+      const cap = raw.cap;
+      if (cap !== undefined) {
+        if (typeof cap !== "string") failField("call", "cap", "a string");
+        msg.cap = cap;
+      }
+      const opid = raw.opid;
+      if (opid !== undefined) {
+        if (!isOpidValue(opid)) failField("call", "opid", OPID_WHAT);
+        msg.opid = opid;
+      }
       return msg;
     }
-    case "ok":
+    case "ok": {
+      const id = raw.id;
+      if (!isResultId(id)) failField("ok", "id", "an id in 0..2^53-1");
       return {
         t: "ok",
-        id: requireField(raw, "id", isResultId, "an id in 0..2^53-1"),
+        id,
         value: raw.value === undefined ? null : raw.value,
       };
+    }
     case "err": {
+      const id = raw.id;
+      if (!isResultId(id)) failField("err", "id", "an id in 0..2^53-1");
+      const code = raw.code;
+      if (typeof code !== "string") failField("err", "code", "a string");
+      const message = raw.message;
+      if (typeof message !== "string") failField("err", "message", "a string");
+      const retryable = raw.retryable;
+      if (typeof retryable !== "boolean") failField("err", "retryable", "a boolean");
       const msg: ErrMessage = {
         t: "err",
-        id: requireField(raw, "id", isResultId, "an id in 0..2^53-1"),
-        code: requireField(raw, "code", isString, "a string"),
-        message: requireField(raw, "message", isString, "a string"),
-        retryable: requireField(raw, "retryable", isBoolean, "a boolean"),
+        id,
+        code,
+        message,
+        retryable,
       };
-      const details = optionalField(raw, "details", isRecord, "an object");
-      if (details !== undefined) msg.details = details;
+      const details = raw.details;
+      if (details !== undefined) {
+        if (!isRecord(details)) failField("err", "details", "an object");
+        msg.details = details;
+      }
       return msg;
     }
     case "sub": {
+      const id = raw.id;
+      if (!isId(id)) failField("sub", "id", "an id in 1..2^53-1");
+      const stream = raw.stream;
+      if (typeof stream !== "string") failField("sub", "stream", "a string");
       const msg: SubMessage = {
         t: "sub",
-        id: requireField(raw, "id", isId, "an id in 1..2^53-1"),
-        stream: requireField(raw, "stream", isString, "a string"),
+        id,
+        stream,
       };
-      const filter = optionalField(raw, "filter", isRecord, "an object");
-      if (filter !== undefined) msg.filter = filter;
-      const cap = optionalField(raw, "cap", isString, "a string");
-      if (cap !== undefined) msg.cap = cap;
+      const filter = raw.filter;
+      if (filter !== undefined) {
+        if (!isRecord(filter)) failField("sub", "filter", "an object");
+        msg.filter = filter;
+      }
+      const cap = raw.cap;
+      if (cap !== undefined) {
+        if (typeof cap !== "string") failField("sub", "cap", "a string");
+        msg.cap = cap;
+      }
       return msg;
     }
     case "ev": {
+      const sub = raw.sub;
+      if (!isId(sub)) failField("ev", "sub", "an id in 1..2^53-1");
+      const seq = raw.seq;
+      if (!isId(seq)) failField("ev", "seq", "an id in 1..2^53-1");
       const msg: EvMessage = {
         t: "ev",
-        sub: requireField(raw, "sub", isId, "an id in 1..2^53-1"),
-        seq: requireField(raw, "seq", isId, "an id in 1..2^53-1"),
+        sub,
+        seq,
         data: raw.data === undefined ? null : raw.data,
       };
       // Decision 15: the provider dropped events before this one. Omitted when false.
-      if (optionalField(raw, "gap", isBoolean, "a boolean")) msg.gap = true;
-      const opid = optionalField(raw, "opid", isOpidValue, OPID_WHAT);
-      if (opid !== undefined) msg.opid = opid;
+      const gap = raw.gap;
+      if (gap !== undefined) {
+        if (typeof gap !== "boolean") failField("ev", "gap", "a boolean");
+        if (gap) msg.gap = true;
+      }
+      const opid = raw.opid;
+      if (opid !== undefined) {
+        if (!isOpidValue(opid)) failField("ev", "opid", OPID_WHAT);
+        msg.opid = opid;
+      }
       return msg;
     }
-    case "unsub":
-      return { t: "unsub", sub: requireField(raw, "sub", isId, "an id in 1..2^53-1") };
-    case "cancel":
-      return { t: "cancel", id: requireField(raw, "id", isId, "an id in 1..2^53-1") };
-    case "release":
-      return { t: "release", handle: requireField(raw, "handle", isString, "a string") };
+    case "unsub": {
+      const sub = raw.sub;
+      if (!isId(sub)) failField("unsub", "sub", "an id in 1..2^53-1");
+      return { t: "unsub", sub };
+    }
+    case "cancel": {
+      const id = raw.id;
+      if (!isId(id)) failField("cancel", "id", "an id in 1..2^53-1");
+      return { t: "cancel", id };
+    }
+    case "release": {
+      const handle = raw.handle;
+      if (typeof handle !== "string") failField("release", "handle", "a string");
+      return { t: "release", handle };
+    }
     case "open": {
+      const id = raw.id;
+      if (!isId(id)) failField("open", "id", "an id in 1..2^53-1");
+      const stream = raw.stream;
+      if (!isStreamId(stream)) failField("open", "stream", "a stream id in 1..2^32-1");
+      const op = raw.op;
+      if (typeof op !== "string") failField("open", "op", "a string");
       const msg: OpenMessage = {
         t: "open",
-        id: requireField(raw, "id", isId, "an id in 1..2^53-1"),
-        stream: requireField(raw, "stream", isStreamId, "a stream id in 1..2^32-1"),
-        op: requireField(raw, "op", isString, "a string"),
+        id,
+        stream,
+        op,
       };
       if (raw.params !== undefined) msg.params = raw.params;
-      const cap = optionalField(raw, "cap", isString, "a string");
-      if (cap !== undefined) msg.cap = cap;
+      const cap = raw.cap;
+      if (cap !== undefined) {
+        if (typeof cap !== "string") failField("open", "cap", "a string");
+        msg.cap = cap;
+      }
       return msg;
     }
-    case "credit":
-      return {
-        t: "credit",
-        stream: requireField(raw, "stream", isStreamId, "a stream id in 1..2^32-1"),
-        bytes: requireField(raw, "bytes", isU32, "a u32"),
-      };
+    case "credit": {
+      const stream = raw.stream;
+      if (!isStreamId(stream)) failField("credit", "stream", "a stream id in 1..2^32-1");
+      const bytes = raw.bytes;
+      if (!isU32(bytes)) failField("credit", "bytes", "a u32");
+      return { t: "credit", stream, bytes };
+    }
     case "end": {
-      const msg: EndMessage = { t: "end", stream: requireField(raw, "stream", isStreamId, "a stream id in 1..2^32-1") };
-      const code = optionalField(raw, "code", isString, "a string");
-      if (code !== undefined) msg.code = code;
-      const message = optionalField(raw, "message", isString, "a string");
-      if (message !== undefined) msg.message = message;
+      const stream = raw.stream;
+      if (!isStreamId(stream)) failField("end", "stream", "a stream id in 1..2^32-1");
+      const msg: EndMessage = { t: "end", stream };
+      const code = raw.code;
+      if (code !== undefined) {
+        if (typeof code !== "string") failField("end", "code", "a string");
+        msg.code = code;
+      }
+      const message = raw.message;
+      if (message !== undefined) {
+        if (typeof message !== "string") failField("end", "message", "a string");
+        msg.message = message;
+      }
       return msg;
     }
     default:
@@ -304,29 +406,36 @@ export interface BinaryFrame {
 }
 
 export function encodeBinaryFrame(frame: BinaryFrame): Uint8Array {
-  if (!isStreamId(frame.stream) || !isU32(frame.credit)) {
+  const stream = frame.stream;
+  const credit = frame.credit;
+  if (!isStreamId(stream) || !isU32(credit)) {
     throw new EnvelopeError("stream id must be in 1..2^32-1 and credit a u32");
   }
-  if (frame.payload.byteLength + BINARY_HEADER_BYTES > MAX_MESSAGE_BYTES) {
+  const payload = frame.payload;
+  if (payload.byteLength + BINARY_HEADER_BYTES > MAX_MESSAGE_BYTES) {
     throw new EnvelopeError("binary frame exceeds 16 MiB");
   }
-  const out = new Uint8Array(BINARY_HEADER_BYTES + frame.payload.byteLength);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, frame.stream, false);
-  view.setUint32(4, frame.credit, false);
-  out.set(frame.payload, BINARY_HEADER_BYTES);
+  const out = new Uint8Array(BINARY_HEADER_BYTES + payload.byteLength);
+  out[0] = (stream >>> 24) & 0xff;
+  out[1] = (stream >>> 16) & 0xff;
+  out[2] = (stream >>> 8) & 0xff;
+  out[3] = stream & 0xff;
+  out[4] = (credit >>> 24) & 0xff;
+  out[5] = (credit >>> 16) & 0xff;
+  out[6] = (credit >>> 8) & 0xff;
+  out[7] = credit & 0xff;
+  out.set(payload, BINARY_HEADER_BYTES);
   return out;
 }
 
 export function decodeBinaryFrame(bytes: Uint8Array): BinaryFrame {
   if (bytes.byteLength < BINARY_HEADER_BYTES) throw new EnvelopeError("binary frame shorter than its 8-byte header");
   if (bytes.byteLength > MAX_MESSAGE_BYTES) throw new EnvelopeError("binary frame exceeds 16 MiB");
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const stream = view.getUint32(0, false);
+  const stream = ((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0;
   if (stream === 0) throw new EnvelopeError("binary frame for stream 0");
   return {
     stream,
-    credit: view.getUint32(4, false),
+    credit: ((bytes[4]! << 24) | (bytes[5]! << 16) | (bytes[6]! << 8) | bytes[7]!) >>> 0,
     payload: bytes.subarray(BINARY_HEADER_BYTES),
   };
 }

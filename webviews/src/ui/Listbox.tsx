@@ -568,9 +568,11 @@ const ListboxRow = memo(
     );
   },
   (previous, next) => {
-    for (const key of Object.keys(next) as (keyof ListboxRowProps)[]) {
-      if (DRAWN_BY.has(key)) continue;
-      if (!Object.is(previous[key], next[key])) return false;
+    for (const key in next) {
+      if (!Object.hasOwn(next, key)) continue;
+      const propKey = key as keyof ListboxRowProps;
+      if (DRAWN_BY.has(propKey)) continue;
+      if (!Object.is(previous[propKey], next[propKey])) return false;
     }
     const sameItem = Object.is(previous.item, next.item);
     return (

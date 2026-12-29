@@ -83,7 +83,11 @@ public final class NativeClickCursorOverlay {
         return CGPoint(x: x, y: y)
     }
 
+    private static let easeOutTiming = CAMediaTimingFunction(controlPoints: 0.23, 1.0, 0.32, 1.0) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+    private static let smoothGlideTiming = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+
     public func layout(in bounds: CGRect) {
+        guard rootLayer.frame != bounds else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         rootLayer.frame = bounds
@@ -112,8 +116,8 @@ public final class NativeClickCursorOverlay {
         let clickTip = CGPoint(x: target.x + 1.5, y: target.y - 1.5)
         configureCursorImage(backingScale: backingScale)
 
-        let easeOut = CAMediaTimingFunction(controlPoints: 0.23, 1.0, 0.32, 1.0) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        let smoothGlide = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+        let easeOut = Self.easeOutTiming
+        let smoothGlide = Self.smoothGlideTiming
 
         if reduceMotion {
             CATransaction.begin()

@@ -34,8 +34,11 @@ export type IslandState = {
   focus?: string;
 };
 
-const failed = (entry: AcpmuxSessionEntry) =>
-  !entry.archived && !entry.side && (entry.indicator === "failed" || entry.indicator === "lost");
+const ANSWER_RANK: Readonly<Record<NeedsYouItem["answers"][number]["tone"], number>> = {
+  allow: 0,
+  choice: 1,
+  deny: 2,
+};
 
 export function islandState({
   sessions,
@@ -49,42 +52,76 @@ export function islandState({
   asks?: readonly WatchedAsk[];
 }): IslandState {
   let running = 0;
-  let failure: AcpmuxSessionEntry | undefined;
-  for (const entry of sessions) {
-    if (entry.archived || entry.side) continue;
-    if (entry.indicator === "working") running += 1;
-    // Newest failure by when the chat last did something (activityTime): a warm or resume moves
-    // `updatedAt` and must not pick another failure or reopen the card.
-    else if (failed(entry) && (activityTime(entry) ?? 0) >= (failure ? (activityTime(failure) ?? 0) : -1))
-      failure = entry;
-  }
-  const attention = items.find((item) => islandAnswers(item).length > 0) ?? items[0];
-  if (attention) {
-    const permission = attention.permissionId
-      ? asks.find((ask) => ask.permission.permissionId === attention.permissionId)?.permission
-      : undefined;
-    return {
+  if (items.length > 0) {
+    for (let i = 0; i < sessions.length; i += 1) {
+      const entry = sessions[i]!;
+      if (!entry.archived && !entry.side && entry.indicator === "working") running += 1;
+    }
+    let attention: NeedsYouItem | undefined;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (item.kind !== "held" && item.answers.length > 0) {
+        attention = item;
+        break;
+      }
+    }
+    const picked = attention ?? items[0]!;
+    let permission: AcpmuxPermission | undefined;
+    const permissionId = picked.permissionId;
+    if (permissionId) {
+      for (let i = 0; i < asks.length; i += 1) {
+        const ask = asks[i]!;
+        if (ask.permission.permissionId === permissionId) {
+          permission = ask.permission;
+          break;
+        }
+      }
+    }
+    const state: IslandState = {
       running,
       waiting: items.length,
-      attention,
-      ...(permission ? { permission } : {}),
+      attention: picked,
       tone: "attention",
-      focus: `ask:${attention.id}`,
+      focus: `ask:${picked.id}`,
     };
+    if (permission) state.permission = permission;
+    return state;
   }
-  if (failure)
+  let failure: AcpmuxSessionEntry | undefined;
+  let failureAt = -1;
+  let failureRawAt: number | undefined;
+  for (let i = 0; i < sessions.length; i += 1) {
+    const entry = sessions[i]!;
+    if (entry.archived || entry.side) continue;
+    const indicator = entry.indicator;
+    if (indicator === "working") running += 1;
+    // Newest failure by when the chat last did something (activityTime): a warm or resume moves
+    // `updatedAt` and must not pick another failure or reopen the card.
+    else if (indicator === "failed" || indicator === "lost") {
+      const rawAt = activityTime(entry);
+      const at = rawAt ?? 0;
+      if (at >= failureAt) {
+        failure = entry;
+        failureAt = at;
+        failureRawAt = rawAt;
+      }
+    }
+  }
+  if (failure) {
+    const failureInfo: IslandFailure = {
+      sessionId: failure.sessionId,
+      name: failure.displayTitle ?? failure.title ?? failure.name ?? failure.sessionId,
+    };
+    if (failure.harness) failureInfo.harness = failure.harness;
+    if (failure.laneError) failureInfo.error = failure.laneError;
     return {
       running,
       waiting: 0,
-      failure: {
-        sessionId: failure.sessionId,
-        name: failure.displayTitle ?? failure.title ?? failure.name ?? failure.sessionId,
-        ...(failure.harness ? { harness: failure.harness } : {}),
-        ...(failure.laneError ? { error: failure.laneError } : {}),
-      },
+      failure: failureInfo,
       tone: "error",
-      focus: `failed:${failure.sessionId}:${activityTime(failure) ?? ""}`,
+      focus: `failed:${failure.sessionId}:${failureRawAt ?? ""}`,
     };
+  }
   return { running, waiting: 0, tone: running > 0 ? "running" : "idle" };
 }
 
@@ -112,6 +149,30 @@ export function islandToggle(
 /// guest's prompt to review) are answered on their own card: the island opens it instead.
 export function islandAnswers(item: NeedsYouItem): NeedsYouItem["answers"] {
   if (item.kind === "held") return [];
-  const rank = { allow: 0, choice: 1, deny: 2 } as const;
-  return [...item.answers].sort((a, b) => rank[a.tone] - rank[b.tone]);
+  const answers = item.answers;
+  const len = answers.length;
+  if (len === 0) return [];
+  if (len === 1) return [answers[0]!];
+  if (len === 2) {
+    const a = answers[0]!;
+    const b = answers[1]!;
+    return ANSWER_RANK[a.tone] <= ANSWER_RANK[b.tone] ? [a, b] : [b, a];
+  }
+  let prev = ANSWER_RANK[answers[0]!.tone];
+  let sorted = true;
+  for (let i = 1; i < len; i += 1) {
+    const r = ANSWER_RANK[answers[i]!.tone];
+    if (r < prev) {
+      sorted = false;
+      break;
+    }
+    prev = r;
+  }
+  if (sorted) return answers.slice();
+  const out: NeedsYouItem["answers"] = [];
+  for (let i = 0; i < len; i += 1) if (answers[i]!.tone === "allow") out.push(answers[i]!);
+  for (let i = 0; i < len; i += 1) if (answers[i]!.tone === "choice") out.push(answers[i]!);
+  for (let i = 0; i < len; i += 1) if (answers[i]!.tone === "deny") out.push(answers[i]!);
+  if (out.length !== len) return answers.slice().sort((a, b) => ANSWER_RANK[a.tone] - ANSWER_RANK[b.tone]);
+  return out;
 }

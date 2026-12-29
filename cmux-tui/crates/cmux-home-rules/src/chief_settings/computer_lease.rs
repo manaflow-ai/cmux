@@ -117,7 +117,7 @@ pub fn current(lease: Option<Lease>, machine: bool, now_ms: i64) -> (Option<Leas
     if !machine || lease.state.holder != Holder::Human {
         return (Some(lease), vec![]);
     }
-    let end = lease.state.since_ms.max(lease.last_human_ms) + LEASE_IDLE_MS;
+    let end = lease.state.since_ms.max(lease.last_human_ms).saturating_add(LEASE_IDLE_MS);
     if now_ms < end {
         return (Some(lease), vec![]);
     }
@@ -252,7 +252,7 @@ pub fn not_held(by_person: bool, state: Option<&ControlState>) -> Result<(), Ref
 
 /// `isInUse`: automation touched the machine within the use window.
 pub fn in_use(last_automated_ms: Option<i64>, now_ms: i64) -> bool {
-    last_automated_ms.is_some_and(|last| now_ms - last < USE_WINDOW_MS)
+    last_automated_ms.is_some_and(|last| now_ms.saturating_sub(last) < USE_WINDOW_MS)
 }
 
 /// `noteInput`'s match: the human-held machine whose id equals `raw` ignoring case.

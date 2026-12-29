@@ -214,21 +214,43 @@ impl Track {
 
 /// A hex commit id of 7 to 40 digits, so a feed value never becomes another URL path.
 pub fn is_commit(value: &str) -> bool {
-    (7..=40).contains(&value.chars().count()) && value.chars().all(|c| c.is_ascii_hexdigit())
+    (7..=40).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "floor(seconds / 86400) clamped to exact i64-representable f64 range"
+)]
+fn floor_days(seconds: f64) -> i64 {
+    if !seconds.is_finite() {
+        return 0;
+    }
+    (seconds / 86_400.0).floor().clamp(-9_007_199_254_740_992.0, 9_007_199_254_740_992.0) as i64
 }
 
 /// `YYYY-MM-DD` in UTC of `seconds` since 1970 (Howard Hinnant's civil-from-days).
 pub fn day(seconds: f64) -> String {
-    let days = (seconds / 86_400.0).floor() as i64;
-    let z = days + 719_468;
+    let days = floor_days(seconds);
+    let z = days.saturating_add(719_468);
     let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
+    let doe = z.saturating_sub(era.saturating_mul(146_097));
+    let yoe = doe
+        .saturating_sub(doe.checked_div(1460).unwrap_or(0))
+        .saturating_add(doe.checked_div(36_524).unwrap_or(0))
+        .saturating_sub(doe.checked_div(146_096).unwrap_or(0))
+        .checked_div(365)
+        .unwrap_or(0);
+    let doy = doe.saturating_sub(
+        yoe.saturating_mul(365)
+            .saturating_add(yoe.checked_div(4).unwrap_or(0))
+            .saturating_sub(yoe.checked_div(100).unwrap_or(0)),
+    );
+    let mp = doy.saturating_mul(5).saturating_add(2).checked_div(153).unwrap_or(0);
+    let d = doy
+        .saturating_sub(mp.saturating_mul(153).saturating_add(2).checked_div(5).unwrap_or(0))
+        .saturating_add(1);
+    let m = if mp < 10 { mp.saturating_add(3) } else { mp.saturating_sub(9) };
+    let y = yoe.saturating_add(era.saturating_mul(400)).saturating_add(i64::from(m <= 2));
     format!("{y:04}-{m:02}-{d:02}")
 }
 
@@ -474,7 +496,7 @@ pub fn format(template: &str, args: &[String]) -> String {
         };
         let at = position.unwrap_or_else(|| {
             let at = next;
-            next += 1;
+            next = next.saturating_add(1);
             at
         });
         out.push_str(args.get(at).map(String::as_str).unwrap_or_default());

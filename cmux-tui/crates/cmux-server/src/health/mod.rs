@@ -72,8 +72,13 @@ pub fn disk_recheck_ms(
     }
     let line = settings.disk_warning_line(disk.total_bytes);
     let headroom = disk.free_bytes.saturating_sub(line);
-    let delay = u128::from(headroom) * u128::from(elapsed) / u128::from(used);
-    (delay.min(u128::from(MAX_RECHECK_MS)) as u64).max(MIN_RECHECK_MS)
+    let delay = u128::from(headroom)
+        .saturating_mul(u128::from(elapsed))
+        .checked_div(u128::from(used))
+        .unwrap_or(u128::from(MAX_RECHECK_MS));
+    u64::try_from(delay.min(u128::from(MAX_RECHECK_MS)))
+        .unwrap_or(MAX_RECHECK_MS)
+        .max(MIN_RECHECK_MS)
 }
 
 /// The role's state: the alert set and the last disk sample.

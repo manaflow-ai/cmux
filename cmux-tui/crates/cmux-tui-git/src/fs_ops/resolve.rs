@@ -104,9 +104,9 @@ impl Roots {
     /// as the last component is followed (inside the roots); without it the
     /// last component is returned as named.
     pub fn resolve(&self, path: &str, follow_last: bool) -> Result<Resolved, FsError> {
-        let components = request_components(path)?;
-        let (root, rest) = self.locate(&components)?;
-        Walk::new(root)?.run(rest.into_iter().collect(), follow_last)
+        let components = request_components_borrowed(path)?;
+        let (root, rest) = self.locate_borrowed(&components)?;
+        Walk::new(root)?.run(rest.iter().map(|&s| s.to_owned()).collect(), follow_last)
     }
 
     /// Resolves the absolute request `path` without following any symlink:
@@ -114,28 +114,32 @@ impl Roots {
     /// `fs.symlink_in_path` (`fs-write-nofollow-v1`). A missing last
     /// component is returned as named.
     pub fn resolve_no_follow(&self, path: &str) -> Result<Resolved, FsError> {
-        let components = request_components(path)?;
-        let (root, rest) = self.locate(&components)?;
+        let components = request_components_borrowed(path)?;
+        let (root, rest) = self.locate_borrowed(&components)?;
         let mut walk = Walk::new(root)?;
         walk.refuse_links = true;
-        walk.run(rest.into_iter().collect(), true)
+        walk.run(rest.iter().map(|&s| s.to_owned()).collect(), true)
     }
 
     /// The root that holds `components` (the longest matching spelling)
-    /// and the components below it.
-    fn locate(&self, components: &[String]) -> Result<(&Root, Vec<String>), FsError> {
+    /// and the borrowed components below it.
+    fn locate_borrowed<'a>(
+        &self,
+        components: &'a [&'a str],
+    ) -> Result<(&Root, &'a [&'a str]), FsError> {
         let mut best: Option<(&Root, usize)> = None;
         for root in &self.roots {
             for spelling in &root.spellings {
-                if components.starts_with(spelling)
+                if components.len() >= spelling.len()
                     && best.is_none_or(|(_, length)| spelling.len() > length)
+                    && spelling.iter().zip(components.iter()).all(|(s, &c)| s == c)
                 {
                     best = Some((root, spelling.len()));
                 }
             }
         }
         let (root, length) = best.ok_or(FsError::PermissionDenied)?;
-        Ok((root, components[length..].to_vec()))
+        Ok((root, components.get(length..).unwrap_or_default()))
     }
 
     /// The kind of what `path` names after following symlinks, when that is
@@ -152,7 +156,7 @@ impl Roots {
 
 /// Components of an absolute request path. `.` and `..` are refused
 /// (`fs.permission_denied`): a request never climbs.
-pub fn request_components(path: &str) -> Result<Vec<String>, FsError> {
+fn request_components_borrowed(path: &str) -> Result<Vec<&str>, FsError> {
     if !path.starts_with('/') {
         return Err(FsError::ParamsInvalid("path must be absolute".into()));
     }
@@ -170,9 +174,13 @@ pub fn request_components(path: &str) -> Result<Vec<String>, FsError> {
         if part.chars().any(char::is_control) {
             return Err(FsError::ParamsInvalid("invalid file name".into()));
         }
-        components.push(part.to_owned());
+        components.push(part);
     }
     Ok(components)
+}
+
+pub fn request_components(path: &str) -> Result<Vec<String>, FsError> {
+    Ok(request_components_borrowed(path)?.into_iter().map(str::to_owned).collect())
 }
 
 fn path_components(path: &Path) -> Option<Vec<String>> {
@@ -268,7 +276,7 @@ impl<'a> Walk<'a> {
     /// Replaces the symlink `name` (in the top directory) by its target's
     /// components at the front of `pending`.
     fn splice(&mut self, name: &str, pending: &mut VecDeque<String>) -> Result<(), FsError> {
-        self.hops += 1;
+        self.hops = self.hops.saturating_add(1);
         if self.hops > MAX_HOPS {
             return Err(FsError::PermissionDenied);
         }
@@ -302,6 +310,6 @@ impl<'a> Walk<'a> {
             .iter()
             .filter(|spelling| parts.starts_with(spelling))
             .max_by_key(|spelling| spelling.len())
-            .map(|spelling| parts[spelling.len()..].to_vec())
+            .map(|spelling| parts.get(spelling.len()..).unwrap_or_default().to_vec())
     }
 }

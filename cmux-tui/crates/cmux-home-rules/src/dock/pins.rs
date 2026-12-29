@@ -176,7 +176,7 @@ pub fn place(
     }
     let mut plan = PlacePlan { inboxes: vec![Vec::new(); inboxes.len()], local: Vec::new() };
     for (offset, pin) in (0u64..).zip(order) {
-        let placed = Placed { id: pin.to_owned(), position: base + offset };
+        let placed = Placed { id: pin.to_owned(), position: base.saturating_add(offset) };
         match owner_map.get(pin).copied().and_then(|inbox| plan.inboxes.get_mut(inbox)) {
             Some(inbox) => inbox.push(placed),
             None => plan.local.push(placed),
