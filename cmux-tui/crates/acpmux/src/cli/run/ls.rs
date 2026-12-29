@@ -290,6 +290,7 @@ async fn scoped_output_with_budget(
         wide,
         quiet,
         count,
+        summary,
         sort,
         reverse,
         leads,
@@ -309,8 +310,9 @@ async fn scoped_output_with_budget(
     // The leaders need every live row: the sessions that report are read with them.
     // `acpmux ls -q` hides closed sessions by default (matching compact text view) unless
     // `--all`, `--closed`, `--archived`, or an explicit `--status` is requested.
-    let live =
-        live || leads || ((quiet || count) && !all && status.is_none() && !closed && !archived);
+    let live = live
+        || leads
+        || ((quiet || count || summary) && !all && status.is_none() && !closed && !archived);
     patterns.extend(name_patterns);
     let named = !patterns.is_empty();
     let machines = named_machines(&patterns, host.as_deref());
@@ -330,39 +332,43 @@ async fn scoped_output_with_budget(
         || archived;
     // The compact view: closed rows are hidden and counted, so only the live view is read and
     // the count comes from `_acpmux/status`.
-    let compact = !json_out && !quiet && !count && fields.is_none() && !filtered && !all;
+    let compact =
+        !json_out && !quiet && !count && !summary && fields.is_none() && !filtered && !all;
     // The text view says which peers are down; read alongside the list. A bounded compact listing
     // only needs the cheap counts form, which supplies `closedListed` before opening the v2 list.
-    let mut peers =
-        (!json_out && !quiet && !count && fields.is_none() && (budget.is_none() || compact)).then(
-            || {
-                let client = client.clone();
-                let budget = budget.cloned();
-                tokio::spawn(async move {
-                    match budget {
-                        Some(budget) => {
-                            let mut counts = json!({});
-                            counts.set(crate::rpc::LIST_COUNTS, json!(true));
-                            request_bounded(&client, method::MUX_STATUS, counts, Some(&budget))
-                                .await
-                        }
-                        None => client.request(method::MUX_STATUS, json!({})).await,
+    let mut peers = (!json_out
+        && !quiet
+        && !count
+        && !summary
+        && fields.is_none()
+        && (budget.is_none() || compact))
+        .then(|| {
+            let client = client.clone();
+            let budget = budget.cloned();
+            tokio::spawn(async move {
+                match budget {
+                    Some(budget) => {
+                        let mut counts = json!({});
+                        counts.set(crate::rpc::LIST_COUNTS, json!(true));
+                        request_bounded(&client, method::MUX_STATUS, counts, Some(&budget)).await
                     }
-                })
-            },
-        );
+                    None => client.request(method::MUX_STATUS, json!({})).await,
+                }
+            })
+        });
     // The daemon drops what it can before it pages (`hub/session_pages.rs`): closed rows for
     // `--live`, other statuses for `--status`, peers' rows for `--host` this machine. One too
     // old for a filter sends the rows anyway, and `keeps` drops them below. A peer's name is
     // matched here only: `--host` takes it in any case, the daemon's `peer` in one.
     let mut params = json!({});
-    if with_tools && !count {
+    if with_tools && !count && !summary {
         params.set("withTools", json!(true));
     }
     // Only a listing that shows usage has the daemon read it first (`hub/usage_view.rs`); the
-    // compact and `--count` views discard usage fields and skip the read. Every page asks; the
-    // daemon reads at most once in 5 s, so the pages after the first take the rows that read left.
-    let usage = shows_usage(wide, json_out, count, fields.as_deref());
+    // compact, `--count`, and `--summary` views discard usage fields and skip the read. Every page
+    // asks; the daemon reads at most once in 5 s, so the pages after the first take the rows that
+    // read left.
+    let usage = shows_usage(wide, json_out, count || summary, fields.as_deref());
     if usage {
         params.set("usage", json!(true));
     }
@@ -630,7 +636,7 @@ async fn scoped_output_with_budget(
     }
     // Only JSON and field projections can display links. Keep the text
     // table cheap even when listing thousands of archived chats.
-    if (json_out || fields.is_some()) && !count {
+    if (json_out || fields.is_some()) && !count && !summary {
         for session in &mut sessions {
             add_session_links(session);
         }
@@ -654,6 +660,18 @@ async fn scoped_output_with_budget(
             return Ok((out, scope));
         }
         return Ok((format!("{}\n", sessions.len()), None));
+    }
+    if summary {
+        let mut doc = super::ls_filter::summarize_sessions(&sessions);
+        if json_out {
+            if let Some(remote) = remote {
+                doc.set("remote", remote);
+            }
+            let mut out = serde_json::to_string_pretty(&doc).unwrap_or_default();
+            out.push('\n');
+            return Ok((out, scope));
+        }
+        return Ok((super::ls_filter::render_summary(&doc), scope));
     }
     let mut v = json!({"sessions": sessions});
     // A paged read hands on where the next rows start (null: none is left; absent: the whole
