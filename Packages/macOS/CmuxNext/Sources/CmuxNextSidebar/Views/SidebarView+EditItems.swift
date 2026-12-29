@@ -29,9 +29,8 @@ extension SidebarView {
     func layoutEditBar(over list: CGRect) {
         guard let editBar else { return }
         let height = editBar.fittingSize.height, inset = SidebarStyle.horizontalInset
-        let frame = NSRect(x: list.minX + inset, y: list.maxY - height - Metrics.space2,
-                           width: max(0, list.width - inset * 2), height: height)
-        if editBar.frame != frame { editBar.frame = frame }
+        editBar.frame = NSRect(x: list.minX + inset, y: list.maxY - height - Metrics.space2,
+                               width: max(0, list.width - inset * 2), height: height)
     }
 }
 
@@ -39,18 +38,8 @@ extension SidebarView {
 final class SidebarEditBar: NSView {
     var onAdd: (() -> Void)?
     var onDone: (() -> Void)?
-    struct LayoutKey: Equatable {
-        let bounds: NSRect
-        let pad: CGFloat
-        let addTitle: String
-        let doneTitle: String
-        let addFont: NSFont?
-        let doneFont: NSFont?
-    }
-
     let add = ThemedBezelButton()
     let done = ThemedBezelButton()
-    private(set) var appliedLayoutKey: LayoutKey?
 
     init() {
         super.init(frame: .zero)
@@ -82,16 +71,9 @@ final class SidebarEditBar: NSView {
 
     override func layout() {
         super.layout()
-        let pad = Metrics.space1
-        let key = LayoutKey(bounds: bounds, pad: pad, addTitle: add.title, doneTitle: done.title,
-                            addFont: add.font, doneFont: done.font)
-        guard appliedLayoutKey != key else { return }
-        appliedLayoutKey = key
-        let a = add.fittingSize, d = done.fittingSize
-        let addFrame = NSRect(x: pad, y: (bounds.height - a.height) / 2, width: a.width, height: a.height)
-        if add.frame != addFrame { add.frame = addFrame }
-        let doneFrame = NSRect(x: bounds.width - pad - d.width, y: (bounds.height - d.height) / 2, width: d.width, height: d.height)
-        if done.frame != doneFrame { done.frame = doneFrame }
+        let a = add.fittingSize, d = done.fittingSize, pad = Metrics.space1
+        add.frame = NSRect(x: pad, y: (bounds.height - a.height) / 2, width: a.width, height: a.height)
+        done.frame = NSRect(x: bounds.width - pad - d.width, y: (bounds.height - d.height) / 2, width: d.width, height: d.height)
     }
 
     override func updateLayer() {

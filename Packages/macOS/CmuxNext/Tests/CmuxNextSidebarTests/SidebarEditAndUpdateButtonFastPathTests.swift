@@ -27,21 +27,6 @@ struct SidebarEditAndUpdateButtonFastPathTests {
         #expect(button.appliedLayoutKey != firstKey)
     }
 
-    @Test func editBarCachesLayoutKeyAcrossRepeatPasses() {
-        let bar = SidebarEditBar()
-        bar.frame = NSRect(x: 0, y: 0, width: 220, height: 32)
-        bar.layoutSubtreeIfNeeded()
-        let firstKey = bar.appliedLayoutKey
-        #expect(firstKey != nil)
-
-        bar.layout()
-        #expect(bar.appliedLayoutKey == firstKey)
-
-        bar.frame = NSRect(x: 0, y: 0, width: 260, height: 32)
-        bar.layoutSubtreeIfNeeded()
-        #expect(bar.appliedLayoutKey != firstKey)
-    }
-
     @Test func spaceComposerRowSkipsDisplayOnWidthOnlyResizeAndNonInteractiveHover() {
         let row = SpaceComposerRow(frame: NSRect(x: 0, y: 0, width: 200, height: 34))
         row.needsDisplay = false
