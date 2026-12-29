@@ -584,27 +584,32 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     const fileSource: (AttachmentSource | undefined)[] = files.map((file) =>
       isMadeFile(file) ? undefined : sourceOfFile(file),
     );
-    const asked = kind
-      ? files.flatMap((file, index) => (isMadeFile(file) || fileSource[index] ? [] : [{ file, index }]))
-      : [];
-    if (asked.length > 0)
-      void attachSources(
-        kind!,
-        asked.map(({ file }) => file),
-        undefined,
-        gestureAt,
-      ).then((sources) => {
+    const askedFiles: File[] = [];
+    const askedIndices: number[] = [];
+    if (kind) {
+      for (let index = 0; index < files.length; index += 1) {
+        const file = files[index]!;
+        if (!isMadeFile(file) && !fileSource[index]) {
+          askedFiles.push(file);
+          askedIndices.push(index);
+        }
+      }
+    }
+    if (askedFiles.length > 0)
+      void attachSources(kind!, askedFiles, undefined, gestureAt).then((sources) => {
         const late = new Map<string, AttachmentSource>();
-        sources.forEach((source, at) => {
-          if (!source) return;
-          const { file, index } = asked[at]!;
+        for (let at = 0; at < sources.length; at += 1) {
+          const source = sources[at];
+          if (!source) continue;
+          const file = askedFiles[at]!;
+          const index = askedIndices[at]!;
           fileSource[index] = source;
           // A failed chip asked again reads the same file: it keeps the answer.
           withSource(file, source);
           // A chip already staged here before the answer gets it now.
           const id = made[index];
           if (id && staged.has(id)) late.set(id, source);
-        });
+        }
         if (late.size > 0)
           setAttachments((chips) =>
             chips.map((chip) => {
@@ -932,7 +937,8 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         ...(chip.videoShape ? { videoShape: chip.videoShape } : {}),
       } satisfies ComposerAttachment;
     });
-    const gone = new Set(standIns.map((chip) => chip.id));
+    const gone = new Set<string>();
+    for (let i = 0; i < standIns.length; i += 1) gone.add(standIns[i]!.id);
     pendingRef.current = pendingRef.current.filter((chip) => !gone.has(chip.id));
     setPending((chips) => chips.filter((chip) => !gone.has(chip.id)));
     return standIns;

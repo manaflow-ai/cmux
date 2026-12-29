@@ -103,11 +103,17 @@ export function rowSection(row: ScreenRow): ScreenSection {
 /// The web search row searches the draft's words as `words` reads them, never an attachment's token
 /// (#41016). A draft of attachments alone searches nothing.
 export function searchWords(rows: readonly ScreenRow[], words: (text: string) => string): ScreenRow[] {
-  return rows.flatMap((row): ScreenRow[] => {
-    if (row.type !== "search") return [row];
+  const out: ScreenRow[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.type !== "search") {
+      out.push(row);
+      continue;
+    }
     const text = words(row.text).trim();
-    return text ? [{ ...row, text }] : [];
-  });
+    if (text) out.push({ ...row, text });
+  }
+  return out;
 }
 
 /// Rows for a draft with staged files: Ask rows only (Lucas 2026-11-26); a file goes to an agent.
@@ -224,8 +230,10 @@ function profileScore(needle: string, name: string): number {
   const score = matchScore(needle, name);
   if (score > 0) return score;
   const hay = name.toLocaleLowerCase();
+  const lowered = needle.toLocaleLowerCase();
   let at = 0;
-  for (const letter of needle.toLocaleLowerCase().replace(/\s+/g, "")) {
+  for (const letter of lowered) {
+    if (letter.trim().length === 0) continue;
     at = hay.indexOf(letter, at);
     if (at < 0) return 0;
     at += 1;
@@ -391,7 +399,13 @@ function share(sections: readonly (readonly ScreenRow[])[], room: number): Scree
       more = true;
     }
   }
-  return sections.flatMap((rows, index) => rows.slice(0, counts[index]));
+  const out: ScreenRow[] = [];
+  for (let index = 0; index < sections.length; index += 1) {
+    const rows = sections[index]!;
+    const take = counts[index]!;
+    for (let j = 0; j < take; j += 1) out.push(rows[j]!);
+  }
+  return out;
 }
 
 /// The agent starts the text names (launchRows.ts); `named` when it named an agent, so they lead.
@@ -868,11 +882,13 @@ function blankPage(text: string | undefined): boolean {
 }
 
 /// `reddit.com/r/x` for `https://www.reddit.com/r/x/`: what two addresses compare by.
+const BARE_URL_SCHEME_RE = /^https?:\/\//i;
+const WWW_PREFIX_RE = /^www\./i;
+
 function bareAddress(url: string): string {
-  return url
-    .replace(/^https?:\/\//i, "")
-    .replace(/^www\./i, "")
-    .replace(/\/$/, "");
+  let out = url.replace(BARE_URL_SCHEME_RE, "").replace(WWW_PREFIX_RE, "");
+  if (out.length > 0 && out.charCodeAt(out.length - 1) === 47) out = out.slice(0, -1);
+  return out;
 }
 
 /// `reddit.com` for `https://www.reddit.com/?solution=<token>&utm_source=x#top`: what pages compare
@@ -924,7 +940,7 @@ const CHALLENGE_ANSWER = /^(solution|token)$/i;
 
 function shortHostFromCanonical(address: string, canonical: string): string {
   const trimmed = address.trim();
-  if (FILE_SCHEME_RE.test(trimmed)) return trimmed.replace(/^file:\/\//i, "");
+  if (FILE_SCHEME_RE.test(trimmed)) return trimmed.slice(7);
   for (let i = 0; i < canonical.length; i += 1) {
     const c = canonical.charCodeAt(i);
     if (c === 47 || c === 63) return canonical.slice(0, i);
@@ -935,7 +951,7 @@ function shortHostFromCanonical(address: string, canonical: string): string {
 /// The host a row shows for a page: `reddit.com`; a non-web page shows its path.
 export function shortHost(address: string): string {
   const trimmed = address.trim();
-  if (FILE_SCHEME_RE.test(trimmed)) return trimmed.replace(/^file:\/\//i, "");
+  if (FILE_SCHEME_RE.test(trimmed)) return trimmed.slice(7);
   return shortHostFromCanonical(address, canonicalAddress(address));
 }
 
@@ -1073,7 +1089,7 @@ export function shellEntry(
   if (hasAttachments) return undefined;
   if (previous !== "" && !previousWasSelected) return undefined;
   if (!next.startsWith(TERMINAL_PREFIX)) return undefined;
-  return { command: next.slice(TERMINAL_PREFIX.length).replace(/^\s+/, "") };
+  return { command: next.slice(TERMINAL_PREFIX.length).trimStart() };
 }
 
 export type ChatCard = {
@@ -1303,10 +1319,20 @@ function indexChildren(
 }
 
 function withChildren(card: ChatCard, indexed: Map<string, ChildCard[]>, collator: Intl.Collator): ChatCard {
-  const parents = [...new Set([card.sessionId, card.chatKey].filter((id): id is string => Boolean(id)))];
-  const children = parents
-    .flatMap((parent) => indexed.get(parent) ?? [])
-    .sort((a, b) => b.at - a.at || collator.compare(a.card.sessionId, b.card.sessionId))
-    .map((child) => child.card);
-  return children.length > 0 ? { ...card, children } : card;
+  const bySession = card.sessionId ? indexed.get(card.sessionId) : undefined;
+  const byKey = card.chatKey && card.chatKey !== card.sessionId ? indexed.get(card.chatKey) : undefined;
+  if (!bySession?.length && !byKey?.length) return card;
+  const merged: ChildCard[] = [];
+  if (bySession) {
+    for (let i = 0; i < bySession.length; i += 1) merged.push(bySession[i]!);
+  }
+  if (byKey) {
+    for (let i = 0; i < byKey.length; i += 1) merged.push(byKey[i]!);
+  }
+  if (merged.length > 1) {
+    merged.sort((a, b) => b.at - a.at || collator.compare(a.card.sessionId, b.card.sessionId));
+  }
+  const children: ChatCard[] = [];
+  for (let i = 0; i < merged.length; i += 1) children.push(merged[i]!.card);
+  return { ...card, children };
 }

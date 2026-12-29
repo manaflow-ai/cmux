@@ -677,8 +677,11 @@ const SESSION_INFO_KIND = "session_info_update";
 const SUGGESTION_KIND = "prompt_suggestion";
 /// Model change row (SessionStartNote.tsx); id + init seq.
 const SESSION_START_ROW = "session-start";
+const MODEL_1M_SUFFIX_RE = /\[1m\]$/i;
+const PROMPT_RESUME_SUFFIX_RE = /~resume-\d+$/;
+
 /// Model id minus `[1m]`, to compare with the init line's.
-const baseModel = (model: string | undefined) => model?.replace(/\[1m\]$/i, "");
+const baseModel = (model: string | undefined) => model?.replace(MODEL_1M_SUFFIX_RE, "");
 /// A turn opener (not a steer); older pages split before one.
 /// `readPromptIndex` state: heads once all pages answered, `read` in flight, `tries` and retry time.
 type PromptIndexRead = {
@@ -2751,7 +2754,10 @@ export class AcpmuxDirectClient {
       lastSeq: this.lastSeq,
       firstSeq: this.firstSeq,
       gapSeqs: (() => {
-        const gaps = [...this.gapReads.values()].filter((gap) => gap.sessionId === sessionId).map((gap) => gap.seq);
+        const gaps: number[] = [];
+        for (const gap of this.gapReads.values()) {
+          if (gap.sessionId === sessionId) gaps.push(gap.seq);
+        }
         const whole = this.wholeSeq(sessionId);
         if (whole < this.lastSeq && !gaps.includes(whole)) gaps.push(whole);
         return gaps;
@@ -2964,7 +2970,13 @@ export class AcpmuxDirectClient {
         Array.isArray(features) ? features.filter((value): value is string => typeof value === "string") : [],
       );
       const capabilities = initialized?._meta?.acpmux?.capabilities;
-      this.capabilities = Array.isArray(capabilities) ? new Set(capabilities.map(String)) : undefined;
+      if (Array.isArray(capabilities)) {
+        const caps = new Set<string>();
+        for (let i = 0; i < capabilities.length; i += 1) caps.add(String(capabilities[i]));
+        this.capabilities = caps;
+      } else {
+        this.capabilities = undefined;
+      }
       // Before `guessHeld`: a daemon with no chat rows on is not asked for them (rows/chatSource.ts).
       this.chatRows.surfaces(initialized?._meta?.acpmux?.v2Surfaces);
       this.sessionPages.follows = this.capabilities?.has(LIST_FOLLOW_CAPABILITY) === true;
@@ -7720,17 +7732,19 @@ export class AcpmuxDirectClient {
       // cards and `dropGroupedAsks` hands them over. An ask the groups on screen already list is the
       // panel's: it never heads the single card's queue, hiding an ungrouped ask.
       const groupsRead = this.permissions.read;
-      const groupedIds = new Set(
-        this.permissions.state.supported
-          ? this.permissions.state.groups.flatMap((group) => group.items.map((item) => item.permissionId))
-          : [],
-      );
-      const asks: AcpmuxPermission[] = detail.pending
-        .map((item: any) => permissionFromMessage({ ...item, sessionId }, sessionId))
-        .filter(
-          (item: AcpmuxPermission | undefined): item is AcpmuxPermission =>
-            !!item && !groupedIds.has(item.permissionId) && (!groupsRead || !item.groupId),
-        );
+      const groupedIds = new Set<string>();
+      if (this.permissions.state.supported) {
+        const groups = this.permissions.state.groups;
+        for (let g = 0; g < groups.length; g += 1) {
+          const items = groups[g]!.items;
+          for (let j = 0; j < items.length; j += 1) groupedIds.add(items[j]!.permissionId);
+        }
+      }
+      const asks: AcpmuxPermission[] = [];
+      for (let i = 0; i < detail.pending.length; i += 1) {
+        const item = permissionFromMessage({ ...detail.pending[i], sessionId }, sessionId);
+        if (item && !groupedIds.has(item.permissionId) && (!groupsRead || !item.groupId)) asks.push(item);
+      }
       // acpmux lists them unordered: oldest first by asking record (else id, a time-ordered UUIDv7),
       // so the card keeps the ask the replay showed.
       const asked = new Map<string, number>();
@@ -7740,7 +7754,12 @@ export class AcpmuxDirectClient {
       const at = (ask: AcpmuxPermission) => asked.get(ask.permissionId) ?? Number.POSITIVE_INFINITY;
       asks.sort((a, b) => at(a) - at(b) || (a.permissionId < b.permissionId ? -1 : 1));
       this.pendingPermission = asks[0];
-      this.waitingPermissions = new Map(asks.slice(1).map((item) => [item.permissionId, item]));
+      const waiting = new Map<string, AcpmuxPermission>();
+      for (let i = 1; i < asks.length; i += 1) {
+        const item = asks[i]!;
+        waiting.set(item.permissionId, item);
+      }
+      this.waitingPermissions = waiting;
     }
     // Command catalogs can fill the attach page. Read bounded history while the prior frame holds,
     // rather than show only the turn opener.
@@ -7842,16 +7861,26 @@ export class AcpmuxDirectClient {
   /// Drops the attach's asks a since-read permission group holds (`permissions`' change).
   private dropGroupedAsks(): void {
     if (!this.pendingPermission && this.waitingPermissions.size === 0) return;
-    const grouped = new Set(
-      this.permissions.state.groups.flatMap((group) => group.items.map((item) => item.permissionId)),
-    );
+    const grouped = new Set<string>();
+    const groups = this.permissions.state.groups;
+    for (let g = 0; g < groups.length; g += 1) {
+      const items = groups[g]!.items;
+      for (let j = 0; j < items.length; j += 1) grouped.add(items[j]!.permissionId);
+    }
     if (grouped.size === 0) return;
-    const asks = [this.pendingPermission, ...this.waitingPermissions.values()].filter(
-      (ask): ask is AcpmuxPermission => !!ask && !grouped.has(ask.permissionId),
-    );
+    const asks: AcpmuxPermission[] = [];
+    if (this.pendingPermission && !grouped.has(this.pendingPermission.permissionId)) asks.push(this.pendingPermission);
+    for (const ask of this.waitingPermissions.values()) {
+      if (!grouped.has(ask.permissionId)) asks.push(ask);
+    }
     if (asks.length === (this.pendingPermission ? 1 : 0) + this.waitingPermissions.size) return;
     this.pendingPermission = asks[0];
-    this.waitingPermissions = new Map(asks.slice(1).map((item) => [item.permissionId, item]));
+    const waiting = new Map<string, AcpmuxPermission>();
+    for (let i = 1; i < asks.length; i += 1) {
+      const item = asks[i]!;
+      waiting.set(item.permissionId, item);
+    }
+    this.waitingPermissions = waiting;
   }
 
   /// The listeners `watchSessionCommands` holds, by session.
@@ -12785,7 +12814,8 @@ export class AcpmuxDirectClient {
       return settled;
     });
     if (this.storeUsageSettled.size > 0) {
-      const present = new Set(rows.map((row) => row.id));
+      const present = new Set<string>();
+      for (let i = 0; i < rows.length; i += 1) present.add(rows[i]!.id);
       for (const id of this.storeUsageSettled.keys()) {
         if (!present.has(id)) {
           this.storeUsageSettled.delete(id);
@@ -13070,7 +13100,12 @@ export class AcpmuxDirectClient {
       this.shownBefore = undefined;
       return undefined;
     }
-    return new Map(shown.rows.map((row) => [row.id, row]));
+    const byId = new Map<string, AcpmuxRow>();
+    for (let i = 0; i < shown.rows.length; i += 1) {
+      const row = shown.rows[i]!;
+      byId.set(row.id, row);
+    }
+    return byId;
   }
 
   /// Whole-transcript replaces on this page.
@@ -13170,8 +13205,14 @@ export class AcpmuxDirectClient {
         : baseRows;
     // Only rail-jump windows have placeholders.
     const placeholders = this.indexedPlaceholders;
-    const actualIds = placeholders?.size ? new Set(actualRows.map((row) => row.id)) : undefined;
-    const indexedRows = actualIds ? [...placeholders.values()].filter((row) => !actualIds.has(row.id)) : [];
+    let indexedRows: AcpmuxRow[] = [];
+    if (placeholders?.size) {
+      const actualIds = new Set<string>();
+      for (let i = 0; i < actualRows.length; i += 1) actualIds.add(actualRows[i]!.id);
+      for (const row of placeholders.values()) {
+        if (!actualIds.has(row.id)) indexedRows.push(row);
+      }
+    }
     // Placeholders (prompt text only) go in at their seq, keeping rail slots as a sparse page fills.
     // Held rows keep `OrderedRows` order: most lack `seq`, so a seq sort piled them after footers.
     const rowsToDraw =
@@ -13718,7 +13759,11 @@ export class AcpmuxDirectClient {
       this.drawSentAhead(sessionId, promptId, input, attachments, steer, false);
     }
     if (sessionId) this.emit();
-    const standIns = attachments.filter(isBehindSend).map((chip) => chip.id);
+    const standIns: string[] = [];
+    for (let i = 0; i < attachments.length; i += 1) {
+      const chip = attachments[i]!;
+      if (isBehindSend(chip)) standIns.push(chip.id);
+    }
     const [{ attachments: settled, error }] = await Promise.all([settleAllBehindSend(attachments), before]);
     const here = generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     if (error === undefined && (here || !sessionId)) return settled;
@@ -13728,7 +13773,11 @@ export class AcpmuxDirectClient {
       // File failed: row fails, kept unsent (Edit, Remove, Details, Retry; survives reload).
       this.queue = this.queue.filter((entry) => entry.id !== promptId);
       // Retry fails again rather than send without the file; re-drop it from Edit.
-      const went = new Map(settled.map((chip) => [chip.id, chip]));
+      const went = new Map<string, ComposerAttachment>();
+      for (let i = 0; i < settled.length; i += 1) {
+        const chip = settled[i]!;
+        went.set(chip.id, chip);
+      }
       for (const id of standIns) if (!went.has(id)) sendBehind(id, Promise.resolve({ error: error! }));
       const kept = shown.map((chip) => went.get(chip.id) ?? chip);
       this.failAheadRow(sessionId, { promptId, input, attachments: kept, at }, error!);
@@ -13899,14 +13948,26 @@ export class AcpmuxDirectClient {
     }
     // Pastes drawn as echoed (pastedText.ts).
     const supportsAudio = takesAudio(this.summary?.agentCapabilities?.promptCapabilities, this.summary?.configOptions);
-    const audible = supportsAudio ? attachments : attachments.filter((attachment) => attachment.kind !== "audio");
+    let audible: ComposerAttachment[];
+    let dropped: Set<string> | undefined;
+    if (supportsAudio) {
+      audible = attachments;
+    } else {
+      audible = [];
+      for (let i = 0; i < attachments.length; i += 1) {
+        const attachment = attachments[i]!;
+        if (attachment.kind === "audio") {
+          dropped ??= new Set();
+          dropped.add(attachment.id);
+        } else {
+          audible.push(attachment);
+        }
+      }
+    }
     // Frames, or link if no images (videoPrompt.ts).
     const sendAttachments =
       this.summary?.agentCapabilities?.promptCapabilities?.image === false ? withoutFrames(audible) : audible;
-    const dropped = new Set(
-      attachments.filter((attachment) => !audible.includes(attachment)).map((attachment) => attachment.id),
-    );
-    const options = { dropped: (id: string) => dropped.has(id) };
+    const options = { dropped: (id: string) => dropped?.has(id) ?? false };
     // Past acpmux's budget, big image previews go as original links (promptBudget.ts);
     // row/Retry draw them as files.
     let carried = fitPromptBudget(input, sendAttachments, options, promptBudgetFor(this.socket));
@@ -13942,12 +14003,20 @@ export class AcpmuxDirectClient {
         throw new Error(translate("error.notOpen"));
       }
       ticket = sent.ticket;
-      const uploaded = new Map(sent.attachments.map((chip) => [chip.id, chip]));
+      const uploaded = new Map<string, ComposerAttachment>();
+      for (let i = 0; i < sent.attachments.length; i += 1) {
+        const chip = sent.attachments[i]!;
+        uploaded.set(chip.id, chip);
+      }
       carried = carried.map((chip) => uploaded.get(chip.id) ?? chip);
     }
     // Frameless video: a file chip, not a tile (conversation/sentVideos.ts).
     if (carried !== audible) {
-      const linked = new Map(carried.map((chip) => [chip.id, chip]));
+      const linked = new Map<string, ComposerAttachment>();
+      for (let i = 0; i < carried.length; i += 1) {
+        const chip = carried[i]!;
+        linked.set(chip.id, chip);
+      }
       attachments = attachments.map((chip) => linked.get(chip.id) ?? chip);
     }
     const { blocks, inline, fileDisplay, text, pasted } = sentPromptShape(input, carried, options);
@@ -15427,7 +15496,8 @@ export class AcpmuxDirectClient {
   async reply(message: Pick<IncomingMessage, "sessionId" | "msgId" | "threadId">, text: string): Promise<void> {
     const from = this.selectedSessionId;
     // Strip `acp:` to acpmux's bare id.
-    const to = message.sessionId?.replace(/^acp:/, "");
+    const rawTo = message.sessionId;
+    const to = rawTo?.startsWith("acp:") ? rawTo.slice(4) : rawTo;
     const body = text.trim();
     if (!from || !to || to === from || !message.msgId || !body) throw new Error(translate("message.replyFailed"));
     await this.request("_acpmux/app_reply", {
@@ -15516,9 +15586,20 @@ export class AcpmuxDirectClient {
   }
   /// The chats started from the shown chat's offers.
   private offerChildIds(): string[] {
-    return [...new Set(this.offerRows.values())].flatMap(
-      (id) => this.rows.get(id)?.offers?.flatMap((offer) => (offer.childSessionId ? [offer.childSessionId] : [])) ?? [],
-    );
+    if (this.offerRows.size === 0) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const id of this.offerRows.values()) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const offers = this.rows.get(id)?.offers;
+      if (!offers) continue;
+      for (let i = 0; i < offers.length; i += 1) {
+        const child = offers[i]!.childSessionId;
+        if (child) out.push(child);
+      }
+    }
+    return out;
   }
   /// Agent's child (started/startedSessions.ts).
   private isStartedChild(session: Session): boolean {
@@ -18376,15 +18457,20 @@ export class AcpmuxDirectClient {
     const profiles = normalizeFolderProfiles(names);
     if (profiles.length === 0) return catalog;
     // A probed folder profile keeps its models; listed once, as the folder's.
-    const ids = new Set(profiles.map((profile) => profile.id));
-    const models = new Map(catalog.map((entry) => [entry.id, entry.models]));
-    return [
-      ...catalog.filter((entry) => !ids.has(entry.id)),
-      ...profiles.map((profile) => ({
-        ...profile,
-        models: models.get(profile.id) ?? profile.models,
-      })),
-    ];
+    const ids = new Set<string>();
+    for (let i = 0; i < profiles.length; i += 1) ids.add(profiles[i]!.id);
+    const models = new Map<string, (typeof catalog)[number]["models"]>();
+    const merged: typeof catalog = [];
+    for (let i = 0; i < catalog.length; i += 1) {
+      const entry = catalog[i]!;
+      models.set(entry.id, entry.models);
+      if (!ids.has(entry.id)) merged.push(entry);
+    }
+    for (let i = 0; i < profiles.length; i += 1) {
+      const profile = profiles[i]!;
+      merged.push({ ...profile, models: models.get(profile.id) ?? profile.models });
+    }
+    return merged;
   }
   /// The perf watch (`_acpmux/perf`, perf_watch.rs): the Inspector's Perf tab enables and reads it;
   /// perfReporter.ts reports the page's timings. A `read` with `waitMs` waits for the next event
@@ -18439,40 +18525,33 @@ export class AcpmuxDirectClient {
     const peers = [...this.peerEvents.entries()];
     // A peer the status read lists but an authoritative snapshot omits is not connected; with no
     // entry the picker would read it as ready.
-    const unlisted = this.peerEvents.authoritative
-      ? Object.fromEntries(this.peers.map((peer) => [peer, false] as const))
-      : this.peerConnected;
-    this.peerStates = {
-      ...(this.peerEvents.authoritative ? {} : this.peerStates),
-      ...Object.fromEntries(peers.map(([peer, link]) => [peer, link.state])),
-    };
-    const links = Object.fromEntries(
-      peers.flatMap(([peer, link]) => (link.detail ? [[peer, link.detail] as const] : [])),
-    );
-    // A note from an older daemon (no detail) leaves no stale whole state.
-    const said = new Set(peers.map(([peer]) => peer));
-    this.peerLinks = {
-      ...Object.fromEntries(
-        Object.entries(this.peerEvents.authoritative ? {} : this.peerLinks).filter(([peer]) => !said.has(peer)),
-      ),
-      ...links,
-    };
-    this.peerConnected = {
-      ...unlisted,
-      ...Object.fromEntries(peers.map(([peer, link]) => [peer, link.connected])),
-    };
-    this.peerStatus = {
-      ...(this.peerEvents.authoritative
-        ? Object.fromEntries(
-            this.peers.map((peer) => {
-              // Keeps the last status read (`lastSeen`, `attempts`) for the offline banner.
-              const { state: _state, ...seen } = this.peerStatus[peer] ?? {};
-              return [peer, { ...seen, connected: false }];
-            }),
-          )
-        : this.peerStatus),
-      ...Object.fromEntries(peers.map(([peer, link]) => [peer, { ...this.peerStatus[peer], ...link }])),
-    };
+    const auth = this.peerEvents.authoritative;
+    const nextStates: typeof this.peerStates = auth ? {} : { ...this.peerStates };
+    const nextLinks: typeof this.peerLinks = auth ? {} : { ...this.peerLinks };
+    const nextConnected: typeof this.peerConnected = auth ? {} : { ...this.peerConnected };
+    const nextStatus: typeof this.peerStatus = auth ? {} : { ...this.peerStatus };
+    if (auth) {
+      for (let i = 0; i < this.peers.length; i += 1) {
+        const peer = this.peers[i]!;
+        nextConnected[peer] = false;
+        // Keeps the last status read (`lastSeen`, `attempts`) for the offline banner.
+        const { state: _state, ...seen } = this.peerStatus[peer] ?? {};
+        nextStatus[peer] = { ...seen, connected: false };
+      }
+    }
+    for (let i = 0; i < peers.length; i += 1) {
+      const [peer, link] = peers[i]!;
+      nextStates[peer] = link.state;
+      // A note from an older daemon (no detail) leaves no stale whole state.
+      if (link.detail) nextLinks[peer] = link.detail;
+      else delete nextLinks[peer];
+      nextConnected[peer] = link.connected;
+      nextStatus[peer] = { ...this.peerStatus[peer], ...link };
+    }
+    this.peerStates = nextStates;
+    this.peerLinks = nextLinks;
+    this.peerConnected = nextConnected;
+    this.peerStatus = nextStatus;
     const peer = this.sessions.find((session) => session.sessionId === this.selectedSessionId)?.peer;
     if (typeof peer === "string" && this.peerConnected[peer] === true) this.retryOwedLagRead();
   }
@@ -18962,8 +19041,16 @@ export class AcpmuxDirectClient {
     if (alone) this.foldOlder(alone.older);
     // Preserve the live queue/permissions and the reconnect reader anchor while replaying the
     // newly held records, as `checkFinishedTurn` does for a narrow repair read.
-    else this.rebuildKeepingLiveState(Math.min(before, ...page.map((event) => event.seq)) - 1);
-    const held = new Set(this.events.map((event) => event.seq));
+    else {
+      let minSeq = before;
+      for (let i = 0; i < page.length; i += 1) {
+        const seq = page[i]!.seq;
+        if (seq < minSeq) minSeq = seq;
+      }
+      this.rebuildKeepingLiveState(minSeq - 1);
+    }
+    const held = new Set<number>();
+    for (let i = 0; i < this.events.length; i += 1) held.add(this.events[i]!.seq);
     for (const row of indexedPromptPlaceholders(
       this.promptIndex?.heads ?? PromptHeads.EMPTY,
       held,
@@ -20528,7 +20615,7 @@ export type FailedPromptCopy = {
 /// Visible: WebKit `hidden` = off-window, hidden or occluded.
 /// `P~resume-n` runs for `P` (hub/auto_resume.rs `SUFFIX`).
 export function promptRoot(promptId: string): string {
-  return promptId.replace(/~resume-\d+$/, "");
+  return promptId.replace(PROMPT_RESUME_SUFFIX_RE, "");
 }
 
 /// `SessionSummary::transcript_seq`, if sent.
