@@ -372,10 +372,21 @@ function sameMarkdownFieldAttributes(
   right: MarkdownFieldProps["attributes"],
 ): boolean {
   if (left === right) return true;
-  const leftKeys = Object.keys(left ?? {});
-  const rightKeys = Object.keys(right ?? {});
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => left?.[key] === right?.[key]);
+  let leftCount = 0;
+  if (left) {
+    for (const key in left) {
+      if (!Object.hasOwn(left, key)) continue;
+      leftCount += 1;
+      if (!right || !Object.hasOwn(right, key) || left[key] !== right[key]) return false;
+    }
+  }
+  let rightCount = 0;
+  if (right) {
+    for (const key in right) {
+      if (Object.hasOwn(right, key)) rightCount += 1;
+    }
+  }
+  return leftCount === rightCount;
 }
 
 function sameMarkdownFieldProps(previous: MarkdownFieldProps, next: MarkdownFieldProps): boolean {
@@ -1195,10 +1206,15 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     const dom = view.current?.dom;
     if (!dom) return;
     // Each write is a mutation WebKit lays out again, even of the same value; this runs every render.
-    for (const [name, attribute] of Object.entries(attrs.current ?? {}))
+    const current = attrs.current;
+    if (!current) return;
+    for (const name in current) {
+      if (!Object.hasOwn(current, name)) continue;
+      const attribute = current[name];
       if (attribute === undefined) {
         if (dom.hasAttribute(name)) dom.removeAttribute(name);
       } else if (dom.getAttribute(name) !== attribute) dom.setAttribute(name, attribute);
+    }
   };
   // Written only on change: each write is an attribute mutation, and this runs every edit. A draft of
   // blank lines (Shift+Enter in an empty prompt) is not empty: the placeholder stayed on the first

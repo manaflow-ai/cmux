@@ -324,7 +324,8 @@ export function QuickModelMenu({
   // During search the rail keeps only harnesses with matches (all if none, so a harness is a click away).
   const railTabs = useMemo(() => {
     if (!families || !groups?.length) return families?.list ?? [];
-    const matched = new Set(groups.map((group) => group.id));
+    const matched = new Set<string>();
+    for (let i = 0; i < groups.length; i += 1) matched.add(groups[i]!.id);
     return families.list.filter((family) => matched.has(groupKey(family)));
   }, [families, groups]);
   // One tab per model family; its routes are Account choices, not tabs.
@@ -339,25 +340,23 @@ export function QuickModelMenu({
     [railTabs, order],
   );
   /// A drag dropped tab `key` at `to` among the movable tabs; that is the new order.
-  const dropTab = (key: string, to: number) =>
-    setModelPickerOrder(
-      droppedOrder(
-        order,
-        tabs.filter((tab) => !tab.starred).map((tab) => tab.key),
-        key,
-        to,
-      ),
-    );
+  const dropTab = (key: string, to: number) => {
+    const movable: string[] = [];
+    for (let i = 0; i < tabs.length; i += 1) {
+      const entry = tabs[i]!;
+      if (!entry.starred) movable.push(entry.key);
+    }
+    setModelPickerOrder(droppedOrder(order, movable, key, to));
+  };
   // The rail runs left to right for symbols or top strip, else top to bottom.
   const railAxis = placement === "symbols" || placement === "top" ? "x" : "y";
   const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === tab));
-  const otherRouteIds = new Set(
-    shownTab && !shownTab.routes[0]?.starred ? otherTabRoutes(shownTab, shown?.id).map((route) => route.id) : [],
-  );
-  const routes =
-    shownTab && !shownTab.routes[0]?.starred
-      ? shownTab.routes.filter((route) => route.id === shown?.id || otherRouteIds.has(route.id))
-      : [];
+  let routes: (typeof tabs)[number]["routes"] = [];
+  if (shownTab && !shownTab.routes[0]?.starred) {
+    const otherRouteIds = new Set<string>();
+    for (const route of otherTabRoutes(shownTab, shown?.id)) otherRouteIds.add(route.id);
+    routes = shownTab.routes.filter((route) => route.id === shown?.id || otherRouteIds.has(route.id));
+  }
   // Rows in one harness whose name and detail match also show their model id.
   const twins = useMemo(() => twinRows(groups ?? (found ? [{ id: "", name: "", rows: found }] : [])), [groups, found]);
   const providerLook = menu.providers ?? "row";

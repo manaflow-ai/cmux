@@ -1,4 +1,5 @@
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import type { Strings } from "../../shared/i18n";
@@ -444,9 +445,25 @@ export function SplashBezelBounceStage({
   layoutRef.current = layout;
 
   useEffect(() => {
-    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
+    let pending = isPageHidden(document);
+    const onResize = () => {
+      if (isPageHidden(document)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setViewport((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) onResize();
+    }, document);
     window.addEventListener("resize", onResize, { passive: true });
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      stopVisibility();
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
 
   // Starts IMMEDIATELY at t = 0ms on the dark studio backdrop so the `cmux welcome` intro and

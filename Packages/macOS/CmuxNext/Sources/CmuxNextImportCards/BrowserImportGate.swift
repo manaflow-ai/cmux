@@ -1,6 +1,5 @@
 public import CmuxNextActions
-import CmuxNextCompat
-public import CmuxNextSettings
+public import CmuxNextCompat
 public import Foundation
 import os
 
@@ -8,7 +7,7 @@ import os
 @MainActor
 public protocol BrowserImportGateHost: AnyObject {
     /// The settings the value is read from; nil while they are not loaded (on).
-    var browserImportSettings: SettingsController? { get }
+    var browserImportSettings: (any BrowserImportSettingsAccess)? { get }
     /// Turned off: the browser tab's import offer goes and an open Import from Browser window closes.
     func browserImportTurnedOff()
     /// Keep in Sync stops (or goes back to) re-reading other browsers' history.
@@ -39,7 +38,7 @@ public struct BrowserImportGate {
     }
 
     /// The setting's value; on while settings are not loaded.
-    public var isEnabled: Bool { host?.browserImportSettings?.snapshot.browserImportEnabled ?? BrowserImportSetting.fallback }
+    public var isEnabled: Bool { host?.browserImportSettings?.browserImportEnabled ?? true }
 
     /// Turns the import actions off in every surface while the setting is off, saying `reason`.
     public func install(into registry: ActionRegistry, reason: @escaping @MainActor () -> String) {
@@ -48,19 +47,19 @@ public struct BrowserImportGate {
     }
 
     /// The launch read's value, before the cards start, so an off setting never lets them scan.
-    public static func prime(_ snapshot: CmuxConfigSnapshot) {
+    public static func prime(_ snapshot: any BrowserImportConfigSnapshot) {
         ImportSuggestionsCenter.shared.importEnabled = snapshot.browserImportEnabled
     }
 
     /// Follows the setting: the suggestion cards, the browser tab's offer, the import window and Keep in Sync;
     /// with `browser.import.cookieSync`, whether imported cookies are kept in sync (both on).
-    public func follow(_ settings: SettingsController) -> Task<Void, Never> {
+    public func follow(_ settings: any BrowserImportSettingsAccess) -> Task<Void, Never> {
         let gate = self
         // task-owner: OnboardingService.importSettingFollow (cancelled when settings are replaced)
         return Task {
             var last: Bool?
             var cookiesSynced = false
-            for await (on, cookieSync) in ObservationStream({ (settings.snapshot.browserImportEnabled, settings.snapshot.browserImportCookieSync) }) {
+            for await (on, cookieSync) in ObservationStream({ (settings.browserImportEnabled, settings.browserImportCookieSync) }) {
                 guard let host = gate.host else { return }
                 if on != last {
                     ImportSuggestionsCenter.shared.importEnabled = on

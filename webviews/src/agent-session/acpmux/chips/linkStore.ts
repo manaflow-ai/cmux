@@ -232,8 +232,16 @@ export function seedLinkStore(seed: {
   sites?: Record<string, SiteInfo>;
   policy?: Partial<ReplyPolicy>;
 }): void {
-  for (const [path, info] of Object.entries(seed.paths ?? {})) paths.set(path, info);
-  for (const [url, info] of Object.entries(seed.sites ?? {})) sites.set(url, info);
+  if (seed.paths) {
+    for (const path in seed.paths) {
+      if (Object.hasOwn(seed.paths, path)) paths.set(path, seed.paths[path]!);
+    }
+  }
+  if (seed.sites) {
+    for (const url in seed.sites) {
+      if (Object.hasOwn(seed.sites, url)) sites.set(url, seed.sites[url]!);
+    }
+  }
   if (seed.policy) policy = { ...policy, ...seed.policy };
   policyAsked = true;
   changed();

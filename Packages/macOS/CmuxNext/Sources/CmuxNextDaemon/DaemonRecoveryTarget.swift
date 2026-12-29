@@ -1,14 +1,41 @@
-/// Narrow recovery surfaces of `DaemonRecovery` and `DaemonService` for `CmuxNextDaemonRecovery`.
-@MainActor public protocol DaemonRecovering: AnyObject, Sendable {
-    var canRetry: Bool { get }; var offersRestart: Bool { get }; var isRestarting: Bool { get }
-    var startFailure: DaemonStartFailure? { get }; var startFailurePersists: Bool { get }; var requestedRestartFailed: Bool { get }
-    var restartFailure: String? { get }; var restoring: RestoreProgressReport? { get }; nonisolated var restartsUnresponsiveOwner: @Sendable () -> Bool { get set }
-    var refusalCopy: DaemonRecoveryRefusalCopy { get }; func retryNow(); @discardableResult func restart(automatic: Bool) async -> Bool
+public import CmuxNextCompat
+
+@MainActor public protocol DaemonRecovering: CmuxNextCompat.DaemonRecoveryControlling {}
+public typealias DaemonRecoveryRefusalCopy = CmuxNextCompat.DaemonRecoveryRefusalCopy
+
+@MainActor public protocol DaemonRecoveryTarget: CmuxNextCompat.DaemonRecoveryNoticeTarget {
+    var startup: DaemonStartupState { get }
+    var store: DaemonStore { get }
+    var recoveryTarget: any DaemonRecovering { get }
 }
 
-/// Refusal copy hooks supplied by `DaemonService` (`RefusalStrings`) so `CmuxNextDaemonRecovery` does not import `CmuxNextDaemonService`.
-public typealias DaemonRecoveryRefusalCopy = (diskFull: @Sendable () -> String, daemonRestoreTimedOut: @Sendable () -> String, restartToUpdateDaemon: @Sendable () -> String, restoringSessions: @Sendable (UInt64) -> String, describe: @Sendable (any Error) -> String)
+@MainActor
+public extension DaemonRecoveryTarget {
+    var daemonRecovery: any CmuxNextCompat.DaemonRecoveryControlling { recoveryTarget }
+    var isDaemonRecoveryStartupConnected: Bool { startup == .connected }
+    var isDaemonRecoveryStoreDisconnected: Bool {
+        switch store.connectionState {
+        case .connected, .connecting: false
+        case .disconnected, .failed: true
+        }
+    }
+}
 
-@MainActor public protocol DaemonRecoveryTarget: AnyObject, Sendable {
-    var startup: DaemonStartupState { get }; var store: DaemonStore { get }; var recoveryTarget: any DaemonRecovering { get }
+extension DaemonStartupState: DaemonRecoveryStartupState {
+    public var recoveryUnavailable: DaemonRecoveryUnavailable? {
+        guard case .unavailable(let error) = self else { return nil }
+        let reason: DaemonRecoveryUnavailable.Reason = switch error {
+        case .sessionRestoreTimedOut: .sessionRestoreTimedOut
+        case .binaryNotFound: .binaryNotFound
+        case .unsupportedProtocol: .unsupportedProtocol
+        case .missingCapabilities(let names):
+            .describeError(fallback: DaemonCapability.isServedByBundledDaemon(names.first ?? "")
+                ? "cmux’s background service is out of date. Quit and reopen cmux to update it."
+                : "Not available in this version of cmux yet.")
+        case .endpointBlocked(let text): .endpointBlocked(text)
+        case .wrongApp, .invalidSessionName: .permanent
+        default: DaemonStartup.shared.isPermanent(error) ? .permanent : .retrying
+        }
+        return DaemonRecoveryUnavailable(reason: reason, error: error, details: String(describing: error))
+    }
 }

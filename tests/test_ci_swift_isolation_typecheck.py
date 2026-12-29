@@ -469,5 +469,146 @@ class SwiftIsolationTypecheck(unittest.TestCase):
             "build --package-path Packages/macOS/CmuxNext --target C -debug-info-format none --disable-index-store",
         ])
 
+    def test_prismd_l1_ac_hits_skips_swift_build_and_invalidates_on_source_change(self):
+        import http.server
+        import shutil
+        import socketserver
+        import threading
+
+        store = {}
+        requests_seen = []
+
+        class MockPrismHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                requests_seen.append(("POST", self.path, body))
+                present = [k for k in body.get("keys", []) if k in store]
+                resp = json.dumps({"present": present}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+            def do_GET(self):
+                requests_seen.append(("GET", self.path))
+                key = self.path.removeprefix("/v1/ac/")
+                if key not in store:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                resp = store[key]
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+            def do_PUT(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                key = self.path.removeprefix("/v1/ac/")
+                store[key] = body
+                requests_seen.append(("PUT", self.path, self.headers.get("X-Prism-TTL-Seconds")))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, format, *args):
+                pass
+
+        class UnixHTTPServer(socketserver.UnixStreamServer):
+            allow_reuse_address = True
+
+        # Keep socket path short (< 104 chars on macOS/Linux)
+        sock_dir = Path(tempfile.mkdtemp(prefix="prism-tc-"))
+        self.addCleanup(shutil.rmtree, sock_dir, True)
+        sock_path = sock_dir / "prismd.sock"
+
+        # Copy helper into temp repo
+        helper_src = Path(__file__).resolve().parents[1] / "scripts/cmux-next/swift_typecheck_prism_cache.py"
+        helper_dst = self.root / "scripts/cmux-next/swift_typecheck_prism_cache.py"
+        helper_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(helper_src, helper_dst)
+
+        # Fake swift must support `swift --version` cleanly without logging to calls
+        swift = self.root / "swift"
+        swift.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"--version\" ]; then echo \"Apple Swift version 6.4.2\"; exit 0; fi\n"
+            "cat >/dev/null\n"
+            "printf '%s\n' \"$*\" >> calls\n"
+        )
+        swift.chmod(0o755)
+
+        pkg = self.root / "Packages/macOS/CmuxNext"
+        for tgt in ("Alpha", "Beta"):
+            f = pkg / "Sources" / tgt / "File.swift"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"public let {tgt}Val = 1\n")
+        (pkg / "Package.swift").write_text("// swift-tools-version: 6.0\n")
+        (pkg / "ci-target-graph.json").write_text(json.dumps({
+            "targets": {
+                "Alpha": {"kind": "regular", "targets": []},
+                "Beta": {"kind": "regular", "targets": []},
+            }
+        }))
+        subprocess.run(["git", "add", "Packages", "scripts"], cwd=self.root, check=True)
+        self.commit()
+        # Clean untracked helper files from repo so overlay check sees a clean tree
+        (self.root / "swift").rename(sock_dir / "swift")
+        self.env["PATH"] = f"{sock_dir}:{os.environ['PATH']}"
+        for k in ("GITHUB_ACTIONS", "CMUX_PRISMD_DISABLE", "CMUX_PRISM_DAEMON",
+                  "CMUX_SWIFT_TYPECHECK_NO_PRISM_CACHE", "CMUX_SWIFT_TYPECHECK_PRISM_WRITE"):
+            self.env.pop(k, None)
+        self.env["RUNNER_TEMP"] = str(sock_dir)
+        self.env["PRISM_DAEMON_SOCKET"] = str(sock_path)
+        calls_file = sock_dir / "calls"
+        (sock_dir / "swift").write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"--version\" ]; then echo \"Apple Swift version 6.4.2\"; exit 0; fi\n"
+            "cat >/dev/null\n"
+            f"printf '%s\n' \"$*\" >> {calls_file}\n"
+        )
+        (sock_dir / "swift").chmod(0o755)
+
+        server = UnixHTTPServer(str(sock_path), MockPrismHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        # 1. Cold miss: builds both Alpha and Beta and records both in prismd.
+        r1 = self.check_targets("HEAD^")
+        self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        self.assertEqual(len(calls_file.read_text().splitlines()), 2)
+        self.assertEqual(len(store), 2)
+
+        # 2. Repeat on identical tree: 100% prismd hit, ZERO swift build invocations!
+        calls_file.unlink()
+        r2 = self.check_targets("HEAD^")
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertFalse(calls_file.exists(), "expected zero swift builds on 100% prismd hit")
+        self.assertIn("2 cached via prismd", r2.stdout)
+
+        # 3. Edit ONLY Beta in a new commit: Alpha hits prismd, ONLY Beta builds!
+        (pkg / "Sources/Beta/File.swift").write_text("public let BetaVal = 2\n")
+        subprocess.run(["git", "add", "Packages/macOS/CmuxNext/Sources/Beta/File.swift"], cwd=self.root, check=True)
+        self.commit()
+        r3 = self.check_targets("HEAD~2")
+        self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+        self.assertEqual(calls_file.read_text().splitlines(), [
+            "build --package-path Packages/macOS/CmuxNext --target Beta -debug-info-format none --disable-index-store",
+        ])
+        self.assertIn("typecheck ok: Alpha (cached via prismd)", r3.stdout)
+        self.assertIn("1 cached via prismd", r3.stdout)
+
+        # 4. Explicit disable via PRISM_DAEMON_SOCKET="" bypasses cache cleanly.
+        calls_file.unlink()
+        self.env["PRISM_DAEMON_SOCKET"] = ""
+        r4 = self.check_targets("HEAD~2")
+        self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+        self.assertEqual(len(calls_file.read_text().splitlines()), 2)
+
 if __name__ == "__main__":
     unittest.main()
