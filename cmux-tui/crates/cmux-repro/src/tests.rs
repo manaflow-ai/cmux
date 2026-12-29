@@ -360,3 +360,21 @@ fn perf_parity_normalize_secret_names_leaks_and_script_runner() {
     assert_eq!(rfc3339(253_402_300_799), "9999-12-31T23:59:59Z");
     assert_eq!(rfc3339(253_402_300_800), "10000-01-01T00:00:00Z");
 }
+
+#[test]
+fn streaming_seal_matches_to_vec_across_large_capsules_and_buffer_boundaries() {
+    // Exercise all three Sha256Writer paths: small writes appending into the 1024B buffer,
+    // writes that wrap across the 1024B boundary triggering flush_buf, and single writes >= 1024B.
+    for diff_len in [950usize, 1024, 1500, 4096] {
+        let mut c = capsule_with(vec!["err line".into()], Some(1));
+        c.diff = "x".repeat(diff_len);
+        c.observed.output_tail = "y".repeat(700);
+        c.title = "z".repeat(400);
+        c.seal();
+        let sealed_id = c.id.clone();
+        c.id.clear();
+        let expected_id: String =
+            sha256_hex(&serde_json::to_vec(&c).unwrap()).chars().take(16).collect();
+        assert_eq!(sealed_id, expected_id, "mismatch for diff_len={diff_len}");
+    }
+}
