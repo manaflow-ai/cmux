@@ -15,6 +15,7 @@ Read-only, stdlib only. GH_TOKEN, or `gh api` when it is unset (a lane VM's brok
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import statistics
@@ -55,6 +56,9 @@ def api(path: str) -> object:
     return json.loads(body)
 
 
+_ORIG_API = api
+
+
 def ts(s: str) -> datetime:
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
@@ -80,8 +84,11 @@ def workflow_ids() -> dict[int, str]:
 
 def pointed_runs(since: datetime) -> dict[str, tuple]:
     """head sha -> (point job completed, workflow, run id, built here) for feat-cmux-next pushes since `since`."""
-    out: dict[str, tuple] = {}
-    for wf_id, wf in workflow_ids().items():
+    wfs = list(workflow_ids().items())
+
+    def _collect_workflow(item: tuple[int, str]) -> list[tuple[str, dict]]:
+        wf_id, wf = item
+        hits: list[tuple[str, dict]] = []
         for page in range(1, 41):  # about 130 push runs an hour: a day's window needs more than 10 pages
             runs = api(f"actions/workflows/{wf_id}/runs?branch={BRANCH}&event=push&per_page=100&page={page}").get(
                 "workflow_runs", [])
@@ -91,17 +98,40 @@ def pointed_runs(since: datetime) -> dict[str, tuple]:
                 # A coalesced run skips build and point and ends within minutes: read jobs only of runs that worked.
                 if (ts(run["updated_at"]) - ts(run.get("run_started_at") or run["created_at"])).total_seconds() < 360:
                     continue
-                jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100").get("jobs", [])
-                ok = [j for j in jobs if j.get("conclusion") == "success"]
-                built = any(is_build(j["name"]) for j in ok)
-                for j in ok:
-                    if is_point(j["name"]) and j.get("completed_at"):
-                        done = ts(j["completed_at"])
-                        have = out.get(run["head_sha"])
-                        if have is None or done < have[0]:
-                            out[run["head_sha"]] = (done, wf, run["id"], built)
+                hits.append((wf, run))
             if not runs or ts(runs[-1]["created_at"]) < since:
                 break
+        return hits
+
+    if len(wfs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(wfs)) as pool:
+            candidate_groups = list(pool.map(_collect_workflow, wfs))
+    else:
+        candidate_groups = [_collect_workflow(item) for item in wfs]
+    candidates = [pair for group in candidate_groups for pair in group]
+
+    def _read_jobs(pair: tuple[str, dict]) -> tuple[str, dict, list[dict]]:
+        wf, run = pair
+        jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100").get("jobs", [])
+        return wf, run, jobs
+
+    max_job_workers = 8 if (os.environ.get("GH_TOKEN") or api is not _ORIG_API) else 2
+    if len(candidates) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_job_workers, len(candidates))) as pool:
+            job_rows = list(pool.map(_read_jobs, candidates))
+    else:
+        job_rows = [_read_jobs(pair) for pair in candidates]
+
+    out: dict[str, tuple] = {}
+    for wf, run, jobs in job_rows:
+        ok = [j for j in jobs if j.get("conclusion") == "success"]
+        built = any(is_build(j["name"]) for j in ok)
+        for j in ok:
+            if is_point(j["name"]) and j.get("completed_at"):
+                done = ts(j["completed_at"])
+                have = out.get(run["head_sha"])
+                if have is None or done < have[0]:
+                    out[run["head_sha"]] = (done, wf, run["id"], built)
     return out
 
 
@@ -133,12 +163,19 @@ def main(argv: list[str]) -> int:
     # Page the commits: feat-cmux-next takes about 130 merges an hour (2026-11-26), so one page of 100 reaches back
     # less than an hour, shorter than a channel cycle, and nearly every row read "not pointed".
     want = args.recent + args.skip
-    commits: list[dict] = []
-    for page in range(1, want // 100 + 2):
-        got = api(f"commits?sha={BRANCH}&per_page=100&page={page}")
-        commits += got
-        if len(got) < 100 or len(commits) >= want:
-            break
+    commits: list[dict] = list(api(f"commits?sha={BRANCH}&per_page=100&page=1"))
+    last_page = (want + 99) // 100
+    if len(commits) >= 100 and len(commits) < want and last_page > 1:
+        rest_pages = list(range(2, last_page + 1))
+        if len(rest_pages) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(rest_pages))) as pool:
+                rest = list(pool.map(lambda p: api(f"commits?sha={BRANCH}&per_page=100&page={p}"), rest_pages))
+        else:
+            rest = [api(f"commits?sha={BRANCH}&per_page=100&page={p}") for p in rest_pages]
+        for got in rest:
+            commits += got
+            if len(got) < 100 or len(commits) >= want:
+                break
     commits = commits[:want]
     since = min(ts(c["commit"]["committer"]["date"]) for c in commits)
     rows = measure(commits, pointed_runs(since))[args.skip:]

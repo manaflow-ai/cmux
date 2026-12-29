@@ -25,6 +25,7 @@ whose head_sha is the PR's current head, and trusts it only when the comment's a
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextvars
 import fnmatch
 import json
@@ -406,17 +407,47 @@ _rate_wait_s: contextvars.ContextVar[float] = contextvars.ContextVar("proof_reco
                                                                      default=RATE_WAIT_LAST_S)
 
 
+_LINK_LAST = re.compile(r'<[^>]*[?&]page=(\d+)[^>]*>\s*;\s*rel="last"')
+
+
 def pr_comments(repo: str, pr: int | str, token: str, pages: int = 10) -> list[dict]:
-    out: list[dict] = []
-    for page in range(1, pages + 1):
+    rate_wait = _rate_wait_s.get()
+
+    def _read_page(page: int) -> tuple[list[dict], object]:
         req = urllib.request.Request(
             f"https://api.github.com/repos/{repo}/issues/{pr}/comments?per_page=100&page={page}",
             headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
                      "X-GitHub-Api-Version": "2022-11-28"})
         # A passing refusal (429, rate-limit 403, 5xx, a dropped connection) is asked again (gh_http): one
         # blip used to turn a passed build into "proof record not read (HTTPError): rerun this job".
-        _, body, _ = gh_http.request(req, 20, raise_errors=True, rate_budget_s=_rate_wait_s.get())
-        got = json.loads(body or b"[]")
+        _, body, headers = gh_http.request(req, 20, raise_errors=True, rate_budget_s=rate_wait)
+        return json.loads(body or b"[]"), headers
+
+    if pages <= 0:
+        return []
+    first, headers = _read_page(1)
+    out: list[dict] = list(first)
+    if len(first) < 100 or pages == 1:
+        return out
+    link = ""
+    if hasattr(headers, "get"):
+        link = str(headers.get("Link") or headers.get("link") or "")
+    match = _LINK_LAST.search(link)
+    if match:
+        last_page = min(pages, int(match.group(1)))
+        rest_pages = list(range(2, last_page + 1))
+        if len(rest_pages) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(rest_pages))) as pool:
+                rest = list(pool.map(_read_page, rest_pages))
+        else:
+            rest = [_read_page(p) for p in rest_pages]
+        for got, _ in rest:
+            out += got
+            if len(got) < 100:
+                break
+        return out
+    for page in range(2, pages + 1):
+        got, _ = _read_page(page)
         out += got
         if len(got) < 100:
             break

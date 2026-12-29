@@ -1321,6 +1321,35 @@ class DailyMatrix(unittest.TestCase):
         self.assertNotIn("branch=", paths[0])
         self.assertIn("branch=nightly-next&", paths[1])
 
+    def test_run_jobs_and_artifacts_fetch_remaining_pages_concurrently(self):
+        import threading
+        import urllib.parse
+        from unittest import mock
+
+        gate = self._gate()
+        jobs_barrier = threading.Barrier(2, timeout=5.0)
+        arts_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_api(path, token):
+            page = int(urllib.parse.parse_qs(urllib.parse.urlparse(path).query)["page"][0])
+            if "/jobs" in path:
+                if page in (2, 3):
+                    jobs_barrier.wait()
+                count = 100 if page < 3 else 15
+                return {"total_count": 215, "jobs": [{"id": page * 1000 + i} for i in range(count)]}
+            if page in (2, 3):
+                arts_barrier.wait()
+            count = 100 if page < 3 else 10
+            return {"total_count": 210, "artifacts": [{"id": page * 1000 + i} for i in range(count)]}
+
+        with mock.patch.object(gate, "api", side_effect=fake_api):
+            jobs = gate.run_jobs("o/r", "tok", "123", "1")()
+            arts = gate.run_artifacts("o/r", "tok", "123")()
+        self.assertEqual(len(jobs), 215)
+        self.assertEqual((jobs[0]["id"], jobs[100]["id"], jobs[200]["id"]), (1000, 2000, 3000))
+        self.assertEqual(len(arts), 210)
+        self.assertEqual((arts[0]["id"], arts[100]["id"], arts[200]["id"]), (1000, 2000, 3000))
+
     def test_wiring(self):
         text = (ROOT / ".github/workflows/nightly.yml").read_text()
         self.assertIn("macos_matrix_gate.py due --job macos-matrix-nightly", text)

@@ -532,18 +532,49 @@ def api(path: str, token: str, *, timeout: float = 30) -> Any:
     return json.loads(body)
 
 
-def run_jobs(repo: str, token: str, run_id: str, attempt: str) -> Callable[[], list]:
-    def read() -> list:
-        found: list = []
-        for page in range(1, 6):
-            data = api(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}", token)
-            batch = data.get("jobs") if isinstance(data, dict) else None
+def _paged_list(fetch_page: Callable[[int], Any], key: str, max_pages: int) -> list:
+    data = fetch_page(1)
+    first = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(first, list):
+        raise RuntimeError(f"the {key} response has no `{key}` list")
+    found: list = list(first)
+    if len(first) < 100 or max_pages <= 1:
+        return found
+    total_count = data.get("total_count")
+    if isinstance(total_count, int) and total_count > 100:
+        last_page = min(max_pages, (total_count + 99) // 100)
+        rest_pages = list(range(2, last_page + 1))
+        if len(rest_pages) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(rest_pages))) as pool:
+                rest = list(pool.map(fetch_page, rest_pages))
+        else:
+            rest = [fetch_page(p) for p in rest_pages]
+        for page_data in rest:
+            batch = page_data.get(key) if isinstance(page_data, dict) else None
             if not isinstance(batch, list):
-                raise RuntimeError("the jobs response has no `jobs` list")
+                raise RuntimeError(f"the {key} response has no `{key}` list")
             found.extend(batch)
             if len(batch) < 100:
                 break
         return found
+    for page in range(2, max_pages + 1):
+        page_data = fetch_page(page)
+        batch = page_data.get(key) if isinstance(page_data, dict) else None
+        if not isinstance(batch, list):
+            raise RuntimeError(f"the {key} response has no `{key}` list")
+        found.extend(batch)
+        if len(batch) < 100:
+            break
+    return found
+
+
+def run_jobs(repo: str, token: str, run_id: str, attempt: str) -> Callable[[], list]:
+    def read() -> list:
+        return _paged_list(
+            lambda page: api(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}", token),
+            "jobs",
+            5,
+        )
     return read
 
 
@@ -600,16 +631,11 @@ def artifact_consumer_skipped(repo: str, token: str, run_id: str, attempt: str, 
 
 def run_artifacts(repo: str, token: str, run_id: str) -> Callable[[], list]:
     def read() -> list:
-        found: list = []
-        for page in range(1, 4):
-            data = api(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100&page={page}", token)
-            batch = data.get("artifacts") if isinstance(data, dict) else None
-            if not isinstance(batch, list):
-                raise RuntimeError("the artifacts response has no `artifacts` list")
-            found.extend(batch)
-            if len(batch) < 100:
-                break
-        return found
+        return _paged_list(
+            lambda page: api(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100&page={page}", token),
+            "artifacts",
+            3,
+        )
     return read
 
 

@@ -1072,6 +1072,34 @@ class GateRerun(unittest.TestCase):
         self.assertIn("403", caught.exception.stderr)
         self.assertEqual(len(calls), 1)
 
+    def test_pr_comments_fetches_link_pages_concurrently_preserving_order(self):
+        import threading
+        import urllib.parse
+
+        barrier = threading.Barrier(2, timeout=5.0)
+        seen_budgets: list[float] = []
+
+        def fake_request(req, seconds, **kwargs):
+            seen_budgets.append(kwargs.get("rate_budget_s"))
+            page = int(urllib.parse.parse_qs(urllib.parse.urlparse(req.full_url).query)["page"][0])
+            if page == 1:
+                body = json.dumps([{"id": i} for i in range(100)]).encode()
+                headers = {"Link": '<https://api.github.com/repos/o/r/issues/7/comments?per_page=100&page=3>; rel="last"'}
+                return 200, body, headers
+            barrier.wait()
+            if page == 2:
+                return 200, json.dumps([{"id": i} for i in range(100, 200)]).encode(), {}
+            return 200, json.dumps([{"id": i} for i in range(200, 225)]).encode(), {}
+
+        token_mark = pr._rate_wait_s.set(0.0)
+        try:
+            with mock.patch.object(pr.gh_http, "request", side_effect=fake_request):
+                got = pr.pr_comments("o/r", 7, "tok")
+        finally:
+            pr._rate_wait_s.reset(token_mark)
+        self.assertEqual([c["id"] for c in got], list(range(225)))
+        self.assertEqual(seen_budgets, [0.0, 0.0, 0.0])
+
 
 if __name__ == "__main__":
     unittest.main()
