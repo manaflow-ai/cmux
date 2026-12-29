@@ -59,4 +59,63 @@ import Testing
         }
         #expect(labelMeasures == beforeRoomy + 1)
     }
+
+    @Test func cachesConfigureMeasurementsLayoutAndThemeColors() {
+        let button = SidebarCardTextButton(frame: NSRect(x: 0, y: 0, width: 64, height: 22))
+        var configures = 0
+        var widthMeasures = 0
+        var heightMeasures = 0
+        var layoutPasses = 0
+        var layerUpdates = 0
+        button.measureNaturalWidth = { label in
+            widthMeasures += 1
+            return ceil(label.naturalSize.width)
+        }
+        button.measureIntrinsicHeight = { label in
+            heightMeasures += 1
+            return ceil(label.intrinsicContentSize.height)
+        }
+        button.onConfigure = { configures += 1 }
+        button.onLayoutPass = { layoutPasses += 1 }
+        button.onUpdateLayer = { layerUpdates += 1 }
+
+        let scope = ThemeScope(level: .room)
+        let light = ThemeInput(background: ThemeRGB(hex: 0xFFFFFF), foreground: ThemeRGB(hex: 0x24292F))
+        let dark = ThemeInput(background: ThemeRGB(hex: 0x1E1E1E), foreground: ThemeRGB(hex: 0xD4D4D4))
+        scope.setOverride(ThemeSpec("light"), input: light, animated: false)
+        scope.root(button)
+
+        button.configure(title: "Hide", help: "Hide update card")
+        #expect(configures == 1)
+        button.configure(title: "Hide", help: "Hide update card")
+        #expect(configures == 1)
+
+        let tight = DensityTokens(id: "tight", name: "Tight", spacing: 0.5)
+        let wide = DensityTokens(id: "wide", name: "Wide", spacing: 2.0)
+
+        DensityTokens.$scoped.withValue(tight) {
+            _ = button.fittingWidth
+            _ = button.fittingWidth
+            #expect(widthMeasures == 1)
+
+            button.layout()
+            button.layout()
+            #expect(heightMeasures == 1)
+            #expect(layoutPasses == 1)
+        }
+
+        DensityTokens.$scoped.withValue(wide) {
+            button.layout()
+            #expect(layoutPasses == 2)
+        }
+
+        button.updateLayer()
+        let afterLight = layerUpdates
+        button.updateLayer()
+        #expect(layerUpdates == afterLight)
+
+        scope.setOverride(ThemeSpec("dark"), input: dark, animated: false)
+        button.updateLayer()
+        #expect(layerUpdates > afterLight)
+    }
 }

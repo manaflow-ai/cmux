@@ -204,7 +204,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 401a21e329ceabe321bec65bde58a450ffcdd59ed6c4e7e9db8481987ec6d40c
+// app-ffi-pin-checksum: c5f2a14588793195ffac330023b4e3b1d0a6e17a521198543d7db857b2bf9fc3
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -1116,6 +1116,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextHome",
                 "CmuxNextHomeModel",
+                "CmuxNextHostedChief",
                 "CmuxNextIcons",
                 "CmuxNextPageContract",
                 "CmuxNextWakeups",
@@ -1147,6 +1148,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextHome",
                 "CmuxNextHomeEngine",
                 "CmuxNextHomeModel",
+                "CmuxNextHostedChief",
                 "CmuxNextSettings",
                 "CmuxNextTestSupport",
                 "CmuxNextWakeupsTestSupport",
@@ -1162,11 +1164,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextHostedChief",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CCmuxAppFFI",
                 "CmuxNextActions",
                 "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
-                "CmuxNextHomeEngine",
                 "CmuxNextRemote",
                 .product(name: "CmuxChiefList", package: "CmuxChiefList"),
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
@@ -2265,8 +2267,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextAppHealth",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CCmuxAppFFI",
                 "CmuxNextCompat",
-                "CmuxNextControl",
                 "CmuxNextDaemon",
                 "CmuxNextPageContract",
                 "CmuxNextWakeups",
@@ -3523,6 +3525,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextAgentPane",
                 "CmuxNextAppHealth",
                 "CmuxNextAppTry",
+                "CmuxNextCompat",
                 "CmuxNextControl",
                 "CmuxNextDesign",
                 "CmuxNextDevices",

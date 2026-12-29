@@ -271,9 +271,14 @@ pub(crate) fn barrier_marker(remote: &str) -> Option<String> {
     use sha2::Digest as _;
     let (parent, name) = remote.trim_end_matches('/').rsplit_once('/')?;
     (!name.is_empty()).then(|| {
-        let hash: String =
-            sha2::Sha256::digest(name.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-        format!("{parent}/.cmux-sync-{hash}")
+        let digest: [u8; 32] = sha2::Sha256::digest(name.as_bytes()).into();
+        let hex = crate::seed::hex_lower_32(&digest);
+        let hash = std::str::from_utf8(&hex).unwrap_or_default();
+        let mut out = String::with_capacity(parent.len() + 12 + hash.len());
+        out.push_str(parent);
+        out.push_str("/.cmux-sync-");
+        out.push_str(hash);
+        out
     })
 }
 

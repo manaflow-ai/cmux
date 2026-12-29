@@ -125,7 +125,7 @@ impl MirrorWatch {
         timeout: Duration,
         mut done: impl FnMut(&Seen) -> Option<GenerationWait>,
     ) -> GenerationWait {
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now().checked_add(timeout);
         let mut seen = self.lock();
         loop {
             if seen.closed {
@@ -134,7 +134,8 @@ impl MirrorWatch {
             if let Some(outcome) = done(&seen) {
                 return outcome;
             }
-            let left = deadline.saturating_duration_since(Instant::now());
+            let left =
+                deadline.map_or(timeout, |end| end.saturating_duration_since(Instant::now()));
             if left.is_zero() {
                 return GenerationWait::TimedOut;
             }
