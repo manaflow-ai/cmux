@@ -761,7 +761,8 @@ export function cmuxTitle(
   else if (first.tool === DOCS) {
     let query: unknown = isRecord(first.args) ? first.args.query : undefined;
     for (let i = 1; i < calls.length; i += 1) {
-      const next = isRecord(calls[i]!.args) ? calls[i]!.args.query : undefined;
+      const args = calls[i]!.args;
+      const next = isRecord(args) ? args.query : undefined;
       if (next !== query) {
         query = undefined;
         break;
