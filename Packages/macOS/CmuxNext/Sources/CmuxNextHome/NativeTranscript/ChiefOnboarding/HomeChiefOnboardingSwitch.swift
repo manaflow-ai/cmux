@@ -150,7 +150,14 @@ final class HomeChiefOnboardingSwitch: NSView {
     override var focusRingMaskBounds: NSRect { bounds }
 
     override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let radius = max(0, min(bounds.height / 2, min(bounds.width, bounds.height) / 2))
+        if radius > 0 {
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
+        } else {
+            ctx.fill(bounds)
+        }
     }
 
     override func keyDown(with event: NSEvent) {
