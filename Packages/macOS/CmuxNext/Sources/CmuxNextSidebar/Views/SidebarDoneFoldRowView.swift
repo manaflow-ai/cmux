@@ -14,7 +14,7 @@ import CmuxNextIcons
 final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
     private struct Content: Hashable {
         let key: SidebarRowKey
-        let childCount: Int
+        let title: String
         let isCollapsed: Bool
         let font: NSFont
         let iconSide: CGFloat
@@ -67,18 +67,19 @@ final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
     func configure(_ row: SidebarRow) {
         let font = SidebarStyle.headerFont
         let iconSide = CGFloat.iconRowSize(forLabelPointSize: Metrics.smallIconSize - Metrics.space2)
-        guard needsConfigure(Content(key: row.key, childCount: row.childCount, isCollapsed: row.isCollapsed,
-                                     font: font, iconSide: iconSide)) else { return }
-        switch row.key {
+        let title: String = switch row.key {
         case .showMore:
-            name.setString(row.isCollapsed ? Strings.showMore(row.childCount) : Strings.showFewer)
+            row.isCollapsed ? Strings.showMore(row.childCount) : Strings.showFewer
         case let .doneFold(fold) where fold.kind == .settled:
-            name.setString(Strings.settledFold(row.childCount))
+            Strings.settledFold(row.childCount)
         case let .doneFold(fold) where fold.kind == .archived:
-            name.setString(Strings.archivedFold(row.childCount))
+            Strings.archivedFold(row.childCount)
         default:
-            name.setString(Strings.doneFold(row.childCount))
+            Strings.doneFold(row.childCount)
         }
+        guard needsConfigure(Content(key: row.key, title: title, isCollapsed: row.isCollapsed,
+                                     font: font, iconSide: iconSide)) else { return }
+        name.setString(title)
         name.setFont(font)
         let nextChevron = chevronImage(collapsed: row.isCollapsed)
         if chevron.image !== nextChevron { chevron.image = nextChevron }

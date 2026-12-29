@@ -36,6 +36,8 @@ final class SidebarUpdateToggle: NSView {
         let scale: CGFloat
         let look: SidebarUpdateToggleLook
         let side: CGFloat
+        let space2: CGFloat
+        let controlCornerRadius: CGFloat
         let isOn: Bool
         let font: NSFont
         let text: String
@@ -167,7 +169,8 @@ final class SidebarUpdateToggle: NSView {
         super.layout()
         let side = Self.boxSize, b = bounds, font = Self.font, currentLook = look
         let scale = window?.backingScaleFactor ?? 2
-        let key = LayoutKey(bounds: b, scale: scale, look: currentLook, side: side, isOn: isOn, font: font, text: label.stringValue)
+        let key = LayoutKey(bounds: b, scale: scale, look: currentLook, side: side, space2: Metrics.space2,
+                            controlCornerRadius: Metrics.controlCornerRadius, isOn: isOn, font: font, text: label.stringValue)
         guard appliedLayoutKey != key else { return }
         appliedLayoutKey = key
         if label.font != font { label.font = font }

@@ -8,6 +8,8 @@ import CmuxNextDesign
 final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
     private struct Content: Hashable {
         let key: SidebarRowKey
+        let title: String
+        let accessibilityLabel: String
         let childCount: Int
         let isCollapsed: Bool
         let font: NSFont
@@ -19,6 +21,8 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
         let scale: CGFloat
         let lead: CGFloat
         let side: CGFloat
+        let space1: CGFloat
+        let space6: CGFloat
         let metrics: TextMetrics
         let font: NSFont?
     }
@@ -64,9 +68,12 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
     func configure(_ row: SidebarRow) {
         guard case let .status(section) = row.key else { return }
         let font = SidebarStyle.headerFont
-        guard needsConfigure(Content(key: row.key, childCount: row.childCount, isCollapsed: row.isCollapsed,
+        let title = Strings.statusSection(section)
+        let axLabel = "\(title), \(Strings.groupCount(row.childCount))"
+        guard needsConfigure(Content(key: row.key, title: title, accessibilityLabel: axLabel,
+                                     childCount: row.childCount, isCollapsed: row.isCollapsed,
                                      font: font, iconSize: Metrics.smallIconSize)) else { return }
-        name.setString(Strings.statusSection(section))
+        name.setString(title)
         count.setString("\(row.childCount)")
         name.setFont(font)
         count.setFont(font)
@@ -75,7 +82,7 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
         if chevron.image !== nextChevron { chevron.image = nextChevron }
         setAccessibilityElement(true)
         setAccessibilityRole(section.collapses ? .disclosureTriangle : .staticText)
-        setAccessibilityLabel("\(name.stringValue), \(Strings.groupCount(row.childCount))")
+        setAccessibilityLabel(axLabel)
         if section.collapses { setAccessibilityExpanded(!row.isCollapsed) }
         appliedLayoutKey = nil
         needsLayout = true
@@ -113,8 +120,9 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
         let x = SidebarStyle.columns(rowWidth: b.width).lead - SidebarStyle.labelCellPadding
         let m = currentMetrics()
         let side = Metrics.smallIconSize
+        let space1 = Metrics.space1, space6 = Metrics.space6
         let key = LayoutKey(bounds: b, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2,
-                            lead: x, side: side, metrics: m, font: name.font)
+                            lead: x, side: side, space1: space1, space6: space6, metrics: m, font: name.font)
         guard appliedLayoutKey != key else { return }
         appliedLayoutKey = key
         let h = m.height
