@@ -8,7 +8,7 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
 #[cfg(feature = "capture")]
 use crate::capture;
-use crate::{Refused, allow_proxy_env, check, host_of};
+use crate::{Refused, allow_proxy_env, check, check_normalized, host_of_cow};
 
 /// The resolver every gated client uses: [`check`], then the inner resolver's
 /// lookup (the system's, unless [`client_builder_with`] names another).
@@ -122,15 +122,19 @@ fn env_proxy(scheme: &str, env: &Env) -> Option<reqwest::Url> {
 
 /// Whether `NO_PROXY` (either case) sends `host` direct: `*`, the host, or a
 /// parent domain (`example.com` and `.example.com` both cover `a.example.com`).
-fn no_proxy_covers(host: &str, env: &Env) -> bool {
+pub(crate) fn no_proxy_covers(host: &str, env: &Env) -> bool {
     let list = env("NO_PROXY").or_else(|| env("no_proxy")).unwrap_or_default();
     list.split(',').map(str::trim).filter(|entry| !entry.is_empty()).any(|entry| {
         if entry == "*" {
             return true;
         }
-        let entry = host_of(entry);
+        let entry = host_of_cow(entry);
         let domain = entry.trim_start_matches('.');
-        !domain.is_empty() && (host == domain || host.ends_with(&format!(".{domain}")))
+        !domain.is_empty()
+            && (host == domain
+                || (host.len() > domain.len()
+                    && host.ends_with(domain)
+                    && host.as_bytes().get(host.len() - domain.len() - 1) == Some(&b'.')))
     })
 }
 
@@ -143,8 +147,8 @@ pub(crate) fn gated_proxy(
     site: &'static str,
     env: &Env,
 ) -> Option<reqwest::Url> {
-    let host = host_of(url.host_str()?);
-    if check(&host, site).is_err() {
+    let host = host_of_cow(url.host_str()?);
+    if check_normalized(&host, site).is_err() {
         return refused_proxy(&host);
     }
     if no_proxy_covers(&host, env) {
