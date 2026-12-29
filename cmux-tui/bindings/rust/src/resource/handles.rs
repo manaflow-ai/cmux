@@ -291,18 +291,18 @@ impl Session {
             );
         }
         if let Some(sensitivity) = options.max_sensitivity {
-            filter.insert(
-                "max_sensitivity".to_string(),
-                Value::String(
-                    match sensitivity {
-                        super::typed_stream::JournalSensitivity::Public => "public",
-                        super::typed_stream::JournalSensitivity::Metadata => "metadata",
-                        super::typed_stream::JournalSensitivity::Sensitive => "sensitive",
-                        super::typed_stream::JournalSensitivity::Secret => unreachable!(),
-                    }
-                    .to_string(),
-                ),
-            );
+            use super::typed_stream::JournalSensitivity as S;
+            let label = match sensitivity {
+                S::Public => "public",
+                S::Metadata => "metadata",
+                S::Sensitive => "sensitive",
+                S::Secret => {
+                    return Err(Error::InvalidArgument(
+                        "secret journal records are unavailable in v1".to_string(),
+                    ));
+                }
+            };
+            filter.insert("max_sensitivity".to_string(), Value::String(label.to_string()));
         }
         if let Some(regex) = options.regex {
             filter.insert(
