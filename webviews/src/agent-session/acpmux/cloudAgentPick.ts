@@ -31,9 +31,13 @@ let held: CloudAgentPick | undefined;
 /// What the chips last drew for the Cloud start (`publishCloudAgentShown`).
 let shown: CloudAgentPick | undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 function emit() {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
 
 /// Cloud's remembered pick (cloudLastPick.ts): the next Cloud page's, kept for the run and by the app.
@@ -42,11 +46,10 @@ export function rememberedCloudAgentPick(): CloudAgentPick | undefined {
 }
 
 function remember(pick: CloudAgentPick): void {
-  rememberCloudPick({
-    harness: pick.harness,
-    ...(pick.model ? { model: pick.model } : {}),
-    ...(pick.effort ? { effort: pick.effort } : {}),
-  });
+  const next: { harness: string; model?: string; effort?: string } = { harness: pick.harness };
+  if (pick.model) next.model = pick.model;
+  if (pick.effort) next.effort = pick.effort;
+  rememberCloudPick(next);
 }
 
 /** Holds `pick` for the next Cloud start, and remembers it as Cloud's pick; a later pick replaces it. A
@@ -57,12 +60,11 @@ export function holdCloudAgentPick(pick: CloudAgentPick, options?: { remember?: 
   if (!pick.harness) return;
   const before = held ?? shown ?? rememberedCloudAgentPick();
   const effort = pick.effort ?? (before?.harness === pick.harness ? before.effort : undefined);
-  held = {
-    harness: pick.harness,
-    ...(pick.model ? { model: pick.model } : {}),
-    ...(effort ? { effort } : {}),
-    ...(pick.handed ? { handed: true as const } : {}),
-  };
+  const next: CloudAgentPick = { harness: pick.harness };
+  if (pick.model) next.model = pick.model;
+  if (effort) next.effort = effort;
+  if (pick.handed) next.handed = true;
+  held = next;
   if (options?.remember !== false) remember(held);
   emit();
 }
@@ -75,8 +77,10 @@ export function holdCloudAgentPick(pick: CloudAgentPick, options?: { remember?: 
  * Cloud picked shows it, as the chips say. */
 export function dropCloudAgentPickForAdoption(): void {
   if (held?.handed) {
-    const { handed: _handed, ...rest } = held;
-    held = rest;
+    const next: CloudAgentPick = { harness: held.harness };
+    if (held.model) next.model = held.model;
+    if (held.effort) next.effort = held.effort;
+    held = next;
     emit();
     return;
   }
@@ -90,11 +94,11 @@ export function dropCloudAgentPickForAdoption(): void {
 export function holdCloudAgentEffort(harness: string | undefined, effort: string, model?: string): void {
   if (!harness || !effort) return;
   const before = held ?? shown ?? rememberedCloudAgentPick();
-  const base =
-    before?.harness === harness
-      ? { ...before, ...(before.model ? {} : model ? { model } : {}) }
-      : { harness, ...(model ? { model } : {}) };
-  held = { ...base, effort };
+  const next: CloudAgentPick = { harness, effort };
+  const resolvedModel = before?.harness === harness ? (before.model ?? model) : model;
+  if (resolvedModel) next.model = resolvedModel;
+  if (before?.harness === harness && before.handed) next.handed = true;
+  held = next;
   remember(held);
   emit();
 }
@@ -106,6 +110,7 @@ export function cloudAgentPick(): CloudAgentPick | undefined {
 
 /** Drops this page's held pick (a page another tab adopts); Cloud's remembered pick stays. */
 export function clearCloudAgentPick(): void {
+  if (held === undefined && shown === undefined) return;
   held = undefined;
   shown = undefined;
   emit();
@@ -126,7 +131,7 @@ function fromThisMac(local: { harness?: string; model?: string; family?: string 
   const agent = cloudStartAgent(local?.family, local?.harness);
   if (!agent.named || !agent.harness) return { harness: CLOUD_DEFAULT_AGENT };
   const model = local?.model && !isDefaultChoice({ id: local.model }) ? local.model : undefined;
-  return { harness: agent.harness, ...(model ? { model } : {}) };
+  return model ? { harness: agent.harness, model } : { harness: agent.harness };
 }
 
 /** The pick the chips show for a Cloud start: the one held on this page, else Cloud's remembered pick,
@@ -139,17 +144,27 @@ export function cloudPickShown(
   picked?: CloudAgentPick | null,
 ): CloudAgentPick {
   const resolved = picked === undefined ? (held ?? rememberedCloudAgentPick()) : (picked ?? undefined);
-  const base = resolved
-    ? {
-        harness: resolved.harness,
-        ...(resolved.model ? { model: resolved.model } : {}),
-        ...(resolved.effort ? { effort: resolved.effort } : {}),
-      }
-    : fromThisMac(local);
-  if (base.model && !isDefaultChoice({ id: base.model })) return base;
-  const { model: _none, ...rest } = base;
-  const model = defaultModel?.(base.harness);
-  return model && !isDefaultChoice({ id: model }) ? { ...rest, model } : rest;
+  let harness: string;
+  let model: string | undefined;
+  let effort: string | undefined;
+  if (resolved) {
+    harness = resolved.harness;
+    model = resolved.model || undefined;
+    effort = resolved.effort || undefined;
+  } else {
+    const mac = fromThisMac(local);
+    harness = mac.harness;
+    model = mac.model;
+  }
+  const hasValidModel = Boolean(model && !isDefaultChoice({ id: model }));
+  if (!hasValidModel) {
+    const fallback = defaultModel?.(harness);
+    model = fallback && !isDefaultChoice({ id: fallback }) ? fallback : undefined;
+  }
+  const out: CloudAgentPick = { harness };
+  if (model) out.model = model;
+  if (effort) out.effort = effort;
+  return out;
 }
 
 /** Whether `snapshot` draws Cloud's own model picker (Cloud or Auto before the first turn). */
@@ -168,12 +183,21 @@ export function localPickForCloud(snapshot: {
   catalog: readonly { id: string; family?: string }[];
 }): { harness?: string; model?: string; family?: string } {
   const localHarness = snapshot.summary?.harness;
-  const family = snapshot.catalog.find((entry) => entry.id === localHarness)?.family;
-  return {
-    ...(localHarness ? { harness: localHarness } : {}),
-    ...(snapshot.summary?.model ? { model: snapshot.summary.model } : {}),
-    ...(family ? { family } : {}),
-  };
+  let family: string | undefined;
+  if (localHarness !== undefined) {
+    const catalog = snapshot.catalog;
+    for (let i = 0; i < catalog.length; i += 1) {
+      if (catalog[i]!.id === localHarness) {
+        family = catalog[i]!.family;
+        break;
+      }
+    }
+  }
+  const out: { harness?: string; model?: string; family?: string } = {};
+  if (localHarness) out.harness = localHarness;
+  if (snapshot.summary?.model) out.model = snapshot.summary.model;
+  if (family) out.family = family;
+  return out;
 }
 
 /** Resolves the Cloud pick (harness, model, and that model's default effort) against `harnesses`,
@@ -190,11 +214,34 @@ export function resolveCloudPick(
     | undefined,
   picked: CloudAgentPick | undefined,
 ): CloudAgentPick {
-  const row = (harness: string) => harnesses?.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness);
-  const pick = cloudPickShown(local, (harness) => row(harness)?.defaultModel, picked ?? null);
+  type HarnessEntry = NonNullable<typeof harnesses>[number];
+  let cachedHarness: string | undefined;
+  let cachedRow: HarnessEntry | undefined;
+  const findRow = (harness: string): HarnessEntry | undefined => {
+    if (!harnesses) return undefined;
+    if (cachedHarness === harness) return cachedRow;
+    cachedHarness = harness;
+    cachedRow = undefined;
+    for (let i = 0; i < harnesses.length; i += 1) {
+      const entry = harnesses[i]!;
+      if ((entry.acpmuxHarness ?? entry.id) === harness) {
+        cachedRow = entry;
+        break;
+      }
+    }
+    return cachedRow;
+  };
+  const pick = cloudPickShown(local, (harness) => findRow(harness)?.defaultModel, picked ?? null);
   if (pick.effort || !pick.model) return pick;
-  const effort = row(pick.harness)?.models.find((model) => model.id === pick.model)?.defaultEffort;
-  return effort ? { ...pick, effort } : pick;
+  const models = findRow(pick.harness)?.models;
+  if (!models) return pick;
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i]!;
+    if (model.id === pick.model) {
+      return model.defaultEffort ? { ...pick, effort: model.defaultEffort } : pick;
+    }
+  }
+  return pick;
 }
 
 /** The chips drew `pick` for the Cloud start: the send sends it (`cloudStartPick`). */
@@ -214,13 +261,11 @@ export function cloudStartPick(
   return cloudPickShown(local, undefined, picked);
 }
 
+const getHeldSnapshot = (): CloudAgentPick | undefined => held;
+
 /** The held pick, drawn again when it changes. */
 export function useCloudAgentPick(): CloudAgentPick | undefined {
-  return useSyncExternalStore(
-    subscribe,
-    () => held,
-    () => held,
-  );
+  return useSyncExternalStore(subscribe, getHeldSnapshot, getHeldSnapshot);
 }
 
 /** The pick the chips start from (held on this page, else Cloud's remembered one), drawn again when
@@ -233,5 +278,8 @@ export function useCloudAgentPicked(): CloudAgentPick | undefined {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }

@@ -84,6 +84,9 @@ export interface RowToolBinding {
   variableMenu?: NativeRowMenuItem[];
 }
 
+const LINE_BREAK_RE = /[\r\n\v\f\u0085\u2028\u2029]/g;
+const MENU_KEYS = ["menu", "contextMenu"] as const;
+
 // Made on first use, not while the pane's modules evaluate ahead of its handshake.
 let segmenter: Intl.Segmenter | undefined;
 const characters = () => (segmenter ??= intl.Segmenter(undefined, { granularity: "grapheme" }));
@@ -102,27 +105,40 @@ export function boundedNativeText(value: string, fallback = "…"): string {
 
 function boundTextNow(value: string, fallback: string): string {
   // Only the first graphemes are read: a long label (a prompt) is not segmented whole.
-  const parts: string[] = [];
-  for (const part of characters().segment(value.trim())) {
-    if (parts.length >= NATIVE_MAX_TEXT_GRAPHEMES) break;
-    parts.push(part.segment);
+  const trimmed = value.trim();
+  if (trimmed) {
+    if (trimmed.length <= NATIVE_MAX_TEXT_GRAPHEMES && !utf8ExceedsBytes(trimmed, NATIVE_MAX_TEXT_BYTES)) {
+      return trimmed;
+    }
+    const parts: string[] = [];
+    for (const part of characters().segment(trimmed)) {
+      if (parts.length >= NATIVE_MAX_TEXT_GRAPHEMES) break;
+      parts.push(part.segment);
+    }
+    let result = parts.join("");
+    while (result && utf8ExceedsBytes(result, NATIVE_MAX_TEXT_BYTES)) {
+      parts.pop();
+      result = parts.join("");
+    }
+    if (result) return result;
   }
-  let result = parts.join("");
-  while (result && utf8ExceedsBytes(result, NATIVE_MAX_TEXT_BYTES)) {
-    parts.pop();
-    result = parts.join("");
+  let safeFallback = "…";
+  if (fallback) {
+    for (const part of characters().segment(fallback)) {
+      safeFallback = part.segment || "…";
+      break;
+    }
   }
-  if (result) return result;
-  const safeFallback =
-    Array.from(characters().segment(fallback), (part) => part.segment)
-      .slice(0, 1)
-      .join("") || "…";
   return !utf8ExceedsBytes(safeFallback, NATIVE_MAX_TEXT_BYTES) ? safeFallback : "…";
 }
 /// Visible text has a tighter budget than accessibility/menu labels. Keep both ends of branch names.
 export function nativeVisibleText(value: string, fallback = "…"): string {
-  const clean = (value || fallback).replace(/[\r\n\v\f\u0085\u2028\u2029]/g, " ").trim() || "…";
-  const parts = Array.from(characters().segment(clean), (part) => part.segment);
+  const clean = (value || fallback).replace(LINE_BREAK_RE, " ").trim() || "…";
+  if (clean.length <= NATIVE_MAX_VISIBLE_TEXT_GRAPHEMES && !utf8ExceedsBytes(clean, NATIVE_MAX_VISIBLE_TEXT_BYTES)) {
+    return clean;
+  }
+  const parts: string[] = [];
+  for (const part of characters().segment(clean)) parts.push(part.segment);
   let left = Math.ceil(parts.length / 2),
     right = Math.floor(parts.length / 2);
   if (parts.length <= NATIVE_MAX_VISIBLE_TEXT_GRAPHEMES && !utf8ExceedsBytes(clean, NATIVE_MAX_VISIBLE_TEXT_BYTES))
@@ -169,18 +185,30 @@ export function createNativeMenuKeys(): () => NativeMenuKey {
 }
 const menuLabel = (label: string, fallback = "…") => boundedNativeText(label, fallback);
 function menuCost(item: NativeRowMenuItem): number {
-  return 1 + (item.children?.reduce((sum, child) => sum + menuCost(child), 0) ?? 0);
+  let total = 1;
+  const children = item.children;
+  if (children) {
+    for (let i = 0; i < children.length; i += 1) total += menuCost(children[i]!);
+  }
+  return total;
+}
+function menuListCost(items: readonly NativeRowMenuItem[] | undefined): number {
+  if (!items) return 0;
+  let total = 0;
+  for (let i = 0; i < items.length; i += 1) total += menuCost(items[i]!);
+  return total;
 }
 function moreItem(id: string, count: number): NativeRowMenuItem {
   return { id, label: `+${count} more`, enabled: false };
 }
 /// Fit whole variable rows, reserving the summary slot before adding any of them.
 function fitVariable(items: NativeRowMenuItem[], slots: number, budget: number, id: string): NativeRowMenuItem[] {
-  const total = items.reduce((sum, item) => sum + menuCost(item), 0);
+  const total = menuListCost(items);
   if (items.length <= slots && total <= budget) return items;
   const kept: NativeRowMenuItem[] = [];
   let spent = 0;
-  for (const item of items) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     const cost = menuCost(item);
     if (kept.length >= slots - 1 || spent + cost > budget - 1) break;
     kept.push(item);
@@ -192,13 +220,22 @@ function fitVariable(items: NativeRowMenuItem[], slots: number, budget: number, 
 /// Reserve fixed operation rows across every tool before spending the remaining aggregate budget
 /// on checks or asks. These variable lists can never displace Merge, Apply or Remove.
 function fitMenus(bindings: RowToolBinding[]): RowToolBinding[] {
-  let remaining =
-    NATIVE_MAX_TOTAL_MENU_ITEMS -
-    bindings.reduce((sum, { tool }) => sum + (tool.menu?.reduce((n, item) => n + menuCost(item), 0) ?? 0), 0);
-  let lists = bindings.filter((binding) => binding.variableMenu?.length).length;
-  return bindings.map(({ variableMenu, ...binding }) => {
-    if (!variableMenu?.length) return binding;
-    lists--;
+  let fixedTotal = 0;
+  let lists = 0;
+  for (let i = 0; i < bindings.length; i += 1) {
+    const binding = bindings[i]!;
+    fixedTotal += menuListCost(binding.tool.menu);
+    if (binding.variableMenu?.length) lists += 1;
+  }
+  let remaining = NATIVE_MAX_TOTAL_MENU_ITEMS - fixedTotal;
+  const out: RowToolBinding[] = [];
+  for (let i = 0; i < bindings.length; i += 1) {
+    const { variableMenu, ...binding } = bindings[i]!;
+    if (!variableMenu?.length) {
+      out.push(binding);
+      continue;
+    }
+    lists -= 1;
     const fixed = binding.tool.menu ?? [];
     const variable = fitVariable(
       variableMenu,
@@ -206,9 +243,10 @@ function fitMenus(bindings: RowToolBinding[]): RowToolBinding[] {
       remaining - lists,
       `more:${binding.tool.id}`,
     );
-    remaining -= variable.reduce((sum, item) => sum + menuCost(item), 0);
-    return { ...binding, tool: { ...binding.tool, menu: [...fixed, ...variable] } };
-  });
+    remaining -= menuListCost(variable);
+    out.push({ ...binding, tool: { ...binding.tool, menu: fixed.concat(variable) } });
+  }
+  return out;
 }
 function addAction(
   menu: NativeRowMenuItem[],
@@ -220,10 +258,10 @@ function addAction(
   menu.push({ id, label: menuLabel(action.label), enabled: action.enabled });
   runs.set(id, action.run);
 }
-function addMessages(menu: NativeRowMenuItem[], prefix: string, messages: string[]) {
-  messages.forEach((message, index) =>
-    menu.push({ id: `${prefix}.message:${index}`, label: menuLabel(message), enabled: false }),
-  );
+function addMessages(menu: NativeRowMenuItem[], prefix: string, messages: readonly string[], offset = 0) {
+  for (let i = 0; i < messages.length; i += 1) {
+    menu.push({ id: `${prefix}.message:${i + offset}`, label: menuLabel(messages[i]!), enabled: false });
+  }
 }
 function pullRequestBinding(
   extra: NonNullable<NativeRowExtras["pullRequest"]>,
@@ -247,15 +285,34 @@ function pullRequestBinding(
   addAction(menu, runs, `pullRequest.merge:${identity}`, ops.start);
   addAction(menu, runs, `pullRequest.confirm:${identity}`, ops.confirm);
   addAction(menu, runs, `pullRequest.cancel:${identity}`, ops.cancel);
-  ops.actions?.forEach((action) => addAction(menu, runs, `pullRequest.action:${identity}:${action.id}`, action));
-  if (ops.headSha) addMessages(menu, "pullRequest.head", [ops.headSha]);
-  addMessages(menu, "pullRequest.action", ops.actionMessages ?? []);
-  addMessages(menu, "pullRequest", ops.question ? [ops.question, ...ops.messages] : ops.messages);
-  const variableMenu = value.checkList.map((check, index) => {
+  if (ops.actions) {
+    for (let i = 0; i < ops.actions.length; i += 1) {
+      const action = ops.actions[i]!;
+      addAction(menu, runs, `pullRequest.action:${identity}:${action.id}`, action);
+    }
+  }
+  if (ops.headSha) {
+    menu.push({ id: "pullRequest.head.message:0", label: menuLabel(ops.headSha), enabled: false });
+  }
+  if (ops.actionMessages?.length) addMessages(menu, "pullRequest.action", ops.actionMessages);
+  if (ops.question) {
+    menu.push({ id: "pullRequest.message:0", label: menuLabel(ops.question), enabled: false });
+    addMessages(menu, "pullRequest", ops.messages, 1);
+  } else {
+    addMessages(menu, "pullRequest", ops.messages);
+  }
+  const variableMenu: NativeRowMenuItem[] = [];
+  for (let index = 0; index < value.checkList.length; index += 1) {
+    const check = value.checkList[index]!;
     const id = `pullRequest.check:${identity}:${revision}:${index}`;
     const url = nativeMenuURL(check.url);
-    return { id, label: menuLabel(checkPresentation(check, t)), enabled: !!url, ...(url ? { url } : {}) };
-  });
+    variableMenu.push({
+      id,
+      label: menuLabel(checkPresentation(check, t)),
+      enabled: !!url,
+      ...(url ? { url } : {}),
+    });
+  }
   const status = pullRequestStatus(value, t);
   return {
     tool: {
@@ -276,22 +333,28 @@ function needsYouBinding(extra: NativeRowNeedsYou, t: Translate, key: NativeMenu
   const capabilities = needsYouModeCapabilities(extra.mode);
   const runs = new Map<string, () => void>();
   const revision = key(`${extra.mode}:${weakJsonKey(extra.items)}`);
-  const menu = extra.items.map((item, itemIndex) => {
+  const fallbackT: Translate = t ?? ((k) => k);
+  const menu: NativeRowMenuItem[] = [];
+  for (let itemIndex = 0; itemIndex < extra.items.length; itemIndex += 1) {
+    const item = extra.items[itemIndex]!;
     const itemKey = `${revision}:${itemIndex}`,
       children: NativeRowMenuItem[] = [];
-    for (const [choiceIndex, choice] of (capabilities.answers ? item.answers : []).entries()) {
-      const id = `needsYou:${itemKey}:answer:${choiceIndex}`;
-      children.push({
-        id,
-        label: menuLabel(
-          choice.id === "resume" && item.kind === "held" ? (t?.("needsYou.resume") ?? "Resume") : choice.label,
-        ),
-        enabled: true,
-      });
-      runs.set(
-        id,
-        () => void extra.actions.answer(item, choice).catch((error) => extra.onFailure?.(item, "answer", error)),
-      );
+    if (capabilities.answers) {
+      for (let choiceIndex = 0; choiceIndex < item.answers.length; choiceIndex += 1) {
+        const choice = item.answers[choiceIndex]!;
+        const id = `needsYou:${itemKey}:answer:${choiceIndex}`;
+        children.push({
+          id,
+          label: menuLabel(
+            choice.id === "resume" && item.kind === "held" ? (t?.("needsYou.resume") ?? "Resume") : choice.label,
+          ),
+          enabled: true,
+        });
+        runs.set(
+          id,
+          () => void extra.actions.answer(item, choice).catch((error) => extra.onFailure?.(item, "answer", error)),
+        );
+      }
     }
     const goId = `needsYou:${itemKey}:goToSource`;
     children.push({ id: goId, label: menuLabel(t?.("needsYou.goToSource") ?? "Go to source"), enabled: true });
@@ -315,21 +378,18 @@ function needsYouBinding(extra: NativeRowNeedsYou, t: Translate, key: NativeMenu
           : (t?.("needsYou.answerFailed") ?? "Answer failed");
       children.push({ id: `needsYou:${itemKey}:failure`, label: menuLabel(label), enabled: false });
     }
-    return {
+    let itemLabel = askText(item, fallbackT);
+    const who = item.who.chief ? t?.("needsYou.chief") : item.who.name;
+    if (who) itemLabel = itemLabel ? `${itemLabel} · ${who}` : who;
+    const detail = capabilities.detail && item.detail ? item.detail : undefined;
+    if (detail) itemLabel = itemLabel ? `${itemLabel} · ${detail}` : detail;
+    menu.push({
       id: `needsYou:${itemKey}`,
-      label: menuLabel(
-        [
-          askText(item, t ?? ((key) => key)),
-          item.who.chief ? t?.("needsYou.chief") : item.who.name,
-          capabilities.detail && item.detail ? item.detail : undefined,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      ),
+      label: menuLabel(itemLabel),
       enabled: true,
       children: fitVariable(children, NATIVE_MAX_MENU_ITEMS, NATIVE_MAX_TOTAL_MENU_ITEMS, `more:${itemKey}`),
-    };
-  });
+    });
+  }
   return {
     tool: {
       id: "needsYou",
@@ -353,40 +413,51 @@ function needsYouBinding(extra: NativeRowNeedsYou, t: Translate, key: NativeMenu
   };
 }
 function boundedMenu(items: readonly NativeRowMenuItem[]): NativeRowMenuItem[] {
-  return items.slice(0, NATIVE_MAX_MENU_ITEMS).map((item) => ({
-    ...item,
-    id: boundedNativeText(item.id, "item"),
-    label: boundedNativeText(item.label),
-    ...(item.children ? { children: boundedMenu(item.children) } : {}),
-  }));
+  const limit = items.length < NATIVE_MAX_MENU_ITEMS ? items.length : NATIVE_MAX_MENU_ITEMS;
+  const out: NativeRowMenuItem[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    const item = items[i]!;
+    out.push({
+      ...item,
+      id: boundedNativeText(item.id, "item"),
+      label: boundedNativeText(item.label),
+      ...(item.children ? { children: boundedMenu(item.children) } : {}),
+    });
+  }
+  return out;
 }
 
 /// Bound every native menu in one payload. Fixed menus are reserved first; variable menus are
 /// truncated at whole rows so the aggregate decoder budget remains valid for every publisher.
 export function fitNativeRowMenus(bindings: readonly RowToolBinding[]): RowToolBinding[] {
   let remaining = NATIVE_MAX_TOTAL_MENU_ITEMS;
-  const order = bindings
-    .map((binding, index) => ({ binding, index }))
-    .sort((a, b) => Number(b.binding.menuPriority === "fixed") - Number(a.binding.menuPriority === "fixed"));
   const result = bindings.slice();
-  for (const { binding, index } of order) {
-    const boundTool = { ...binding.tool };
-    for (const key of ["menu", "contextMenu"] as const) {
-      const source = boundTool[key];
-      if (!source) continue;
-      const kept: NativeRowMenuItem[] = [];
-      for (const item of boundedMenu(source)) {
-        const cost = menuCost(item);
-        if (cost <= remaining && kept.length < NATIVE_MAX_MENU_ITEMS) {
-          kept.push(item);
-          remaining -= cost;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const wantFixed = pass === 0;
+    for (let index = 0; index < bindings.length; index += 1) {
+      const binding = bindings[index]!;
+      if ((binding.menuPriority === "fixed") !== wantFixed) continue;
+      const boundTool = { ...binding.tool };
+      for (let k = 0; k < MENU_KEYS.length; k += 1) {
+        const key = MENU_KEYS[k]!;
+        const source = boundTool[key];
+        if (!source) continue;
+        const bounded = boundedMenu(source);
+        const kept: NativeRowMenuItem[] = [];
+        for (let i = 0; i < bounded.length; i += 1) {
+          const item = bounded[i]!;
+          const cost = menuCost(item);
+          if (cost <= remaining && kept.length < NATIVE_MAX_MENU_ITEMS) {
+            kept.push(item);
+            remaining -= cost;
+          }
         }
+        boundTool[key] = kept;
       }
-      boundTool[key] = kept;
+      boundTool.label = boundedNativeText(boundTool.label, "Tool");
+      if (boundTool.badge !== undefined) boundTool.badge = boundedNativeText(boundTool.badge, "0");
+      result[index] = { ...binding, tool: boundTool };
     }
-    boundTool.label = boundedNativeText(boundTool.label, "Tool");
-    if (boundTool.badge !== undefined) boundTool.badge = boundedNativeText(boundTool.badge, "0");
-    result[index] = { ...binding, tool: boundTool };
   }
   return result;
 }
@@ -400,28 +471,29 @@ export function nativeRowToolBindings(
   glass = false,
 ): RowToolBinding[] {
   const key = menuKeys();
-  const bindings: RowToolBinding[] = [
-    ...(extras?.pullRequest ? [pullRequestBinding(extras.pullRequest, t, key)] : []),
-    ...(panel
-      ? [
-          {
-            tool: {
-              id: panel.id,
-              // The pack's two-row list, as the web header draws it (Leo 2026-11-04: "make our session
-              // info button 2 rows too"). No SF Symbol has two rows, so PaneToolbarView draws pack names.
-              symbol: "view.list.short",
-              label: boundedNativeText(panel.label, "Panel"),
-              enabled: !!panel.run,
-              toggled: panel.toggled,
-            },
-            run: panel.run,
-          },
-        ]
-      : []),
-    ...(extras?.needsYou?.nativeMenu
-      ? [needsYouBinding(extras.needsYou, t, key)].filter((binding): binding is RowToolBinding => binding !== undefined)
-      : []),
-    ...quick.map(({ id, icon, label, pressed, run }) => ({
+  const bindings: RowToolBinding[] = [];
+  if (extras?.pullRequest) bindings.push(pullRequestBinding(extras.pullRequest, t, key));
+  if (panel && bindings.length < NATIVE_MAX_TOOLS) {
+    bindings.push({
+      tool: {
+        id: panel.id,
+        // The pack's two-row list, as the web header draws it (Leo 2026-11-04: "make our session
+        // info button 2 rows too"). No SF Symbol has two rows, so PaneToolbarView draws pack names.
+        symbol: "view.list.short",
+        label: boundedNativeText(panel.label, "Panel"),
+        enabled: !!panel.run,
+        toggled: panel.toggled,
+      },
+      run: panel.run,
+    });
+  }
+  if (extras?.needsYou?.nativeMenu && bindings.length < NATIVE_MAX_TOOLS) {
+    const binding = needsYouBinding(extras.needsYou, t, key);
+    if (binding !== undefined) bindings.push(binding);
+  }
+  for (let i = 0; i < quick.length && bindings.length < NATIVE_MAX_TOOLS; i += 1) {
+    const { id, icon, label, pressed, run } = quick[i]!;
+    bindings.push({
       tool: {
         id,
         symbol: HEADER_SYMBOLS[icon]!,
@@ -431,23 +503,37 @@ export function nativeRowToolBindings(
         ...(glass ? { glass: true } : {}),
       },
       run,
-    })),
-  ];
-  const result = fitNativeRowMenus(fitMenus(bindings.slice(0, NATIVE_MAX_TOOLS)));
-  return glass ? result.map((binding) => ({ ...binding, tool: { ...binding.tool, glass: true } })) : result;
+    });
+  }
+  const result = fitNativeRowMenus(fitMenus(bindings));
+  if (glass) {
+    for (let i = 0; i < result.length; i += 1) {
+      result[i]!.tool.glass = true;
+    }
+  }
+  return result;
 }
 function findMenuItem(items: readonly NativeRowMenuItem[] | undefined, id: string): NativeRowMenuItem | undefined {
-  for (const item of items ?? []) {
+  if (!items) return undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     if (item.id === id) return item;
     const child = findMenuItem(item.children, id);
     if (child) return child;
   }
+  return undefined;
 }
 export function dispatchNativeRowTool(value: unknown, bindings: readonly RowToolBinding[]): void {
   if (!value || typeof value !== "object") return;
   const event = value as { id?: unknown; menuItemId?: unknown };
   if (typeof event.id !== "string") return;
-  const binding = bindings.find(({ tool }) => tool.id === event.id);
+  let binding: RowToolBinding | undefined;
+  for (let i = 0; i < bindings.length; i += 1) {
+    if (bindings[i]!.tool.id === event.id) {
+      binding = bindings[i];
+      break;
+    }
+  }
   if (!binding?.tool.enabled) return;
   if (event.menuItemId !== undefined) {
     if (typeof event.menuItemId !== "string") return;
@@ -462,10 +548,28 @@ export function dispatchNativeRowTool(value: unknown, bindings: readonly RowTool
   binding.run?.();
 }
 const listeners = new Set<(value: unknown) => void>();
+let listenersSnapshot: ((value: unknown) => void)[] | null = null;
 export function receiveNativeRowToolInvocation(value: unknown): void {
-  for (const listener of listeners) listener(value);
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!(value);
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener(value);
+  }
 }
 export function onNativeRowToolInvocation(listener: (value: unknown) => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
