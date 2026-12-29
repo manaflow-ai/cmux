@@ -108,8 +108,13 @@ final class HostPressureGaugeBar: NSView {
         level = gauge.level
         self.segments = segments
         let cornerRadius: CGFloat = segments == 0 ? Self.height / 2 : 1.5
+        let fillActions: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "backgroundColor": NSNull(), "cornerRadius": NSNull(),
+        ]
         fills = (0 ..< max(segments, 1) * 2).map { _ in
             let sub = CALayer()
+            sub.actions = fillActions
             sub.cornerRadius = cornerRadius
             return sub
         }
@@ -189,11 +194,17 @@ final class HostPressureGaugeChip: NSStackView {
 
     override func updateLayer() {
         let radius = bounds.height / 2
-        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
         let fill = theme.chipFill(self)
-        if appliedFillColor != fill || layer?.backgroundColor != fill {
+        let radiusChanged = layer?.cornerRadius != radius
+        let fillChanged = appliedFillColor != fill || layer?.backgroundColor != fill
+        guard radiusChanged || fillChanged else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if radiusChanged { layer?.cornerRadius = radius }
+        if fillChanged {
             layer?.backgroundColor = fill
             appliedFillColor = fill
         }
+        CATransaction.commit()
     }
 }
