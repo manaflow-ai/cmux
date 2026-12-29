@@ -88,6 +88,18 @@ impl Default for VoiceSession {
     }
 }
 
+fn has_non_whitespace(text: &str) -> bool {
+    for &b in text.as_bytes() {
+        if b >= 0x80 {
+            return !text.trim().is_empty();
+        }
+        if !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) {
+            return true;
+        }
+    }
+    false
+}
+
 impl VoiceSession {
     pub fn new() -> Self {
         Self { state: VoiceState::Idle, response: String::new(), has_unread: false, error: None }
@@ -116,7 +128,7 @@ impl VoiceSession {
             }
             VoiceEvent::UserFinishedSpeaking { transcript }
                 if matches!(self.state, VoiceState::Listening | VoiceState::Interrupted)
-                    && !transcript.trim().is_empty() =>
+                    && has_non_whitespace(&transcript) =>
             {
                 self.response.clear();
                 self.has_unread = false;
