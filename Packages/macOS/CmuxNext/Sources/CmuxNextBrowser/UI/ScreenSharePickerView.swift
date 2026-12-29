@@ -17,8 +17,19 @@ final class ScreenSharePickerView: NSView {
     private let edge = HairlineView()
     private var scrollHeight: NSLayoutConstraint?
     private let density = DensityBinding()
+    private struct HeightKey: Equatable {
+        let rowHeight: CGFloat
+        let count: Int
+        let hasGroups: Bool
+        let groupGap: CGFloat
+        let rowVersion: Int
+    }
+
     private var count = 0
     private var hasGroups = false
+    private var rowVersion = 0
+    private var appliedHeightKey: HeightKey?
+    var onUpdateHeight: (@MainActor () -> Void)?
     /// The list shows this many rows before it scrolls; the half row says there is more.
     private static let visibleRows: CGFloat = 5.5
     /// The space a hairline between the displays and the windows takes in the list (the line is centred in it).
@@ -98,6 +109,7 @@ final class ScreenSharePickerView: NSView {
             row.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
         }
         count = sources.count
+        rowVersion &+= 1
         updateRows()
         updateHeight()
     }
@@ -110,12 +122,20 @@ final class ScreenSharePickerView: NSView {
     /// The rows' and the list's heights: every row up to 5.5 (and the group gap), then it scrolls.
     private func updateHeight() {
         let rowHeight = rowHeight
-        for case let row as ScreenShareSourceRow in rows.arrangedSubviews { row.height.constant = rowHeight }
+        let groupGap = Self.groupGap
+        let key = HeightKey(rowHeight: rowHeight, count: count, hasGroups: hasGroups, groupGap: groupGap, rowVersion: rowVersion)
+        guard appliedHeightKey != key else { return }
+        appliedHeightKey = key
+        for case let row as ScreenShareSourceRow in rows.arrangedSubviews {
+            if row.height.constant != rowHeight { row.height.constant = rowHeight }
+        }
         let scrolls = CGFloat(count) > Self.visibleRows
-        scrollHeight?.constant = rowHeight * min(CGFloat(count), Self.visibleRows) + (hasGroups ? Self.groupGap : 0)
-        scroll.hasVerticalScroller = scrolls
-        edge.isHidden = !scrolls
+        let nextHeight = rowHeight * min(CGFloat(count), Self.visibleRows) + (hasGroups ? groupGap : 0)
+        if scrollHeight?.constant != nextHeight { scrollHeight?.constant = nextHeight }
+        if scroll.hasVerticalScroller != scrolls { scroll.hasVerticalScroller = scrolls }
+        if edge.isHidden != !scrolls { edge.isHidden = !scrolls }
         invalidateIntrinsicContentSize()
+        onUpdateHeight?()
     }
 
     @objc private func rowPicked(_ sender: ScreenShareSourceRow) {
