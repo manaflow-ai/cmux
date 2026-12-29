@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52535999052",
+  "recorded_at": "2026-12-29T14:22:01Z",
+  "reason": "cmux-tui 5bbcfb4e07c3 changes the image's cmux-tui (pinned 931b288b11f9)",
+  "dry_run": false,
+  "cmux_tui": "5bbcfb4e07c319f60af1e4b5b0005721d2d41f35",
+  "fixes": [
+    {
+      "sha": "5bbcfb4e07c319f60af1e4b5b0005721d2d41f35",
+      "mergedAt": "2026-12-29T05:20:04-08:00",
+      "subject": "perf(cmux-update-prewarm-core): zero-DOM FFI ops, single-pass encode_marker, and borrowed marker parsing in launch_verdict (#91145)"
+    },
+    {
+      "sha": "ba3988514ca2c7cbaa2ded5df0a36c0bd5eb2327",
+      "mergedAt": "2026-12-29T13:01:08Z",
+      "subject": "perf(cmux-launch-shell): zero-DOM relaunch-cover FFI, zero-clone manifest stamp & front-only planning, stack display buffers, and 21->0 panic-ratchet (PR #1p) (#91122)"
+    },
+    {
+      "sha": "08e895ce3bd7ec841977ec90923c9c1118079b62",
+      "mergedAt": "2026-12-29T12:57:58Z",
+      "subject": "perf(cmux-tui-git): zero-DOM fs_ops frame_command, filter-before-lstat & zero-alloc natural sort/c_name/uid cache, cached-parent worktree_include copy, reusable fingerprint buffer, and 128->0 panic-ratchet (Wave 91) (#91115)"
+    },
+    {
+      "sha": "96ef32229dfd306863f36c744df6d7d28613ac56",
+      "mergedAt": "2026-12-29T12:57:14Z",
+      "subject": "perf(cmux-tag-cache): max_invalidated fast-path on get, single-lookup zero-clone overwrite, single-lookup eviction, and in-place mark-retain tag sweep (#91126)"
+    },
+    {
+      "sha": "92f587f49fe2b37263bef93a820ea380f7bd8c1f",
+      "mergedAt": "2026-12-29T12:52:59Z",
+      "subject": "perf(cmux-screen-stream): direct CursorShape JSON parse, cached assembler capabilities, direct Serialize/static Wait replies, and zero-copy into_bytes (#91120)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T14:22:01Z",
+    "snapshot_id": "sh-41aa45517cce401297b0fbe5a5b16b3c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52535999052): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e19dce13e53c5da5357c5d844963a412cb4f5009",
+    "image": "cloud-native-auto-5bbcfb4e-52535999052-1",
+    "revision": "ci-52535999052-1",
+    "at": "2026-12-29T14:22:01Z"
+  },
+  "rolled_back": false
+}
