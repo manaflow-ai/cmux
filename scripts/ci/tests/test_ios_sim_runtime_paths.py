@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -167,5 +168,61 @@ class ProbeCreate(unittest.TestCase):
         self.assertIn("drop --runtime-only", out.stderr)
 
 
+def _run_pool_case(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _run_parallel_main():
+    import multiprocessing as mp  # noqa: PLC0415
+    if (
+        len(sys.argv) > 1
+        or os.environ.get("TEST_IOS_SIM_RUNTIME_PATHS_SERIAL") == "1"
+        or sys.platform == "win32"
+        or "fork" not in mp.get_all_start_methods()
+    ):
+        return False
+    loader = unittest.defaultTestLoader
+    items = []
+    for name, obj in sorted(globals().items()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for m in loader.getTestCaseNames(obj):
+                items.append((name, m))
+    workers = min(8, os.cpu_count() or 1, len(items))
+    if workers <= 1:
+        return False
+    t0 = time.monotonic()
+    ctx = mp.get_context("fork")
+    with ctx.Pool(processes=workers) as pool:
+        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    dt = time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    sys.stderr.write(f"OK{suffix}\n")
+
+
+    return True
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if not _run_parallel_main():
+        unittest.main()

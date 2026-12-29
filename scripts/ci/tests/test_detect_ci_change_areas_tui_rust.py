@@ -6,11 +6,16 @@ test's strings. The helper walk (ci_helper_areas in detect_ci_change_areas.py) c
 outside scripts/ and tests/, so it answered every area for live_apply.py and every helper it reaches
 (cmux#81253, 2026-12-12).
 """
+from __future__ import annotations
+
+import multiprocessing.util
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -27,15 +32,61 @@ TUI_TEST = (
 )
 
 
+_GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+_GIT_ENV_ON = False
+_TUI_RUST_TPL: pathlib.Path | None = None
+_TUI_RUST_TPL_PID: int | None = None
+
+
+def _ensure_tui_rust_tpl() -> pathlib.Path:
+    global _TUI_RUST_TPL, _TUI_RUST_TPL_PID
+    if _TUI_RUST_TPL is not None and _TUI_RUST_TPL.exists():
+        return _TUI_RUST_TPL
+    tpl = pathlib.Path(tempfile.mkdtemp(prefix="tui-rust-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True),
+        exitpriority=0,
+    )
+    repo = tpl / "repo"
+    for path, text in {".github/workflows/ci.yml": CI_YML, HELPER: "print('apply')\n"}.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text, encoding="utf-8")
+    env = {**module._git_env(), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "init", "-q", "--template="], check=True, env=env)
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "-A"], check=True, env=env)
+    (tpl / "empty").mkdir()
+    _TUI_RUST_TPL = tpl
+    _TUI_RUST_TPL_PID = owner_pid
+    return tpl
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+    _ensure_tui_rust_tpl()
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV_PATCH.stop()
+
+
 class TuiRustReferrer(unittest.TestCase):
     def setUp(self):
         # is_web_bundle_input reads the web bundle's inputs from the checkout at this root (else the cwd); in CI
         # that is the real cmux tree, whose bundle builds from cmux-tui-core. Point it at an empty tree so the
         # answer is the detector's own rule, the same in any checkout (run 49004504863).
-        empty = tempfile.TemporaryDirectory()
-        self.addCleanup(empty.cleanup)
+        empty_dir = _ensure_tui_rust_tpl() / "empty"
         patch = mock.patch.dict(os.environ, {
-            module.HEAD_TEST_REFERENCE_ROOT_ENV: empty.name,
+            module.HEAD_TEST_REFERENCE_ROOT_ENV: str(empty_dir),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
         })
@@ -44,12 +95,17 @@ class TuiRustReferrer(unittest.TestCase):
 
     def walk(self, files: dict[str, str]):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            for path, text in {".github/workflows/ci.yml": CI_YML, HELPER: "print('apply')\n", **files}.items():
+            root = pathlib.Path(tmp) / "repo"
+            shutil.copytree(_ensure_tui_rust_tpl() / "repo", root)
+            for path, text in files.items():
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text, encoding="utf-8")
-            for args in (["init", "-q"], ["add", "-A"]):
-                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", tmp, *args], check=True, env=module._git_env())
+            if files:
+                subprocess.run(
+                    ["git", "-c", "core.hooksPath=/dev/null", "-C", str(root), "add", "--", *files.keys()],
+                    check=True,
+                    env=module._git_env(),
+                )
             why: list[str] = []
             with module._helper_walk_scope():
                 areas = module.ci_helper_areas(HELPER, root, None, why=why)
@@ -79,5 +135,61 @@ class TuiRustReferrer(unittest.TestCase):
         self.assertIsNone(module.cmux_tui_source_areas("Sources/App.rs"))
 
 
+def _run_pool_case(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _run_parallel_main() -> bool:
+    import multiprocessing as mp  # noqa: PLC0415
+    if (
+        len(sys.argv) > 1
+        or os.environ.get("TEST_DETECT_CI_CHANGE_AREAS_TUI_RUST_SERIAL") == "1"
+        or sys.platform == "win32"
+        or "fork" not in mp.get_all_start_methods()
+    ):
+        return False
+    loader = unittest.defaultTestLoader
+    items = [(TuiRustReferrer.__name__, m) for m in loader.getTestCaseNames(TuiRustReferrer)]
+    workers = min(len(items), os.cpu_count() or 1, 4)
+    if workers <= 1:
+        return False
+    t0 = time.monotonic()
+    setUpModule()
+    try:
+        ctx = mp.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    finally:
+        tearDownModule()
+    dt = time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    sys.stderr.write(f"OK{suffix}\n")
+
+
+    return True
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if not _run_parallel_main():
+        unittest.main()

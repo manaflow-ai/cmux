@@ -4,6 +4,8 @@
 Run: python3 scripts/ci/tests/test_ios_sim_test_filter.py
 """
 
+import contextlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -13,6 +15,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts/ci/ios_sim_test_filter.py"
+if str(SCRIPT.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT.parent))
+import ios_sim_test_filter  # noqa: E402
 
 
 def case(name, result="Passed", skip=None):
@@ -50,11 +55,12 @@ def run(test_tree, *items):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "kit-tests.json"
         if test_tree is not None:
-            path.write_text(json.dumps(test_tree))
-        done = subprocess.run(
-            [sys.executable, "-I", str(SCRIPT), str(path), *items], capture_output=True, text=True, stdin=subprocess.DEVNULL
-        )
-    return done.returncode, done.stdout + done.stderr
+            path.write_text(json.dumps(test_tree), encoding="utf-8")
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ios_sim_test_filter.main([str(SCRIPT), str(path), *items])
+    return code, out.getvalue() + err.getvalue()
 
 
 class FilterTests(unittest.TestCase):

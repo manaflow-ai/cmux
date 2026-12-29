@@ -238,6 +238,26 @@ class Products(unittest.TestCase):
         with self.assertRaises(reuse.Miss):
             nightly.unpack(Path(out["archive"]), self.dir / "built")
 
+    def test_gz_unpack_decompresses_once_and_python_fallback_round_trips(self):
+        make_app(self.dir / "built")
+        # Both pigz (if installed) and Python gzip fallback round-trip identically and decompress once.
+        with unittest.mock.patch.object(nightly, "_pigz_binary", return_value=None):
+            fallback_out = nightly.pack(self.dir / "built", self.dir / "py.tar.gz")
+            self.assertTrue(fallback_out["archive"], fallback_out)
+            opens = []
+            orig_open = nightly._open_tar_stream
+
+            def counting_open(path):
+                opens.append(path)
+                return orig_open(path)
+
+            with unittest.mock.patch.object(nightly, "_open_tar_stream", side_effect=counting_open):
+                nightly.unpack(Path(fallback_out["archive"]), self.dir / "restored-py")
+            # 1 decompression of py.tar.gz + 1 seekable raw_tar prescan (never 3x gzip decompression).
+            self.assertEqual(len([p for p in opens if p.name == "py.tar.gz"]), 1, opens)
+            self.assertEqual((self.dir / "restored-py/cmux.app/Contents/Info.plist").read_text(), "<plist/>")
+            self.assertEqual([p.name for p in self.dir.iterdir() if p.name.endswith(".tar")], [])
+
 
 class RunningWorkflow(unittest.TestCase):
     """The key reads nightly.yml from the build commit; the steps run from the workflow commit."""

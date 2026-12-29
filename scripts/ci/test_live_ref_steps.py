@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import io
 import multiprocessing
+import multiprocessing.util
+from unittest import mock
 import os
 import re
 import runpy
@@ -22,6 +24,66 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 M = runpy.run_path(str(HERE / "live_ref_steps.py"))
 SCRIPT = (HERE / "ci_infra_overlay.sh").read_text()
+
+_GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+_GIT_ENV_ON = False
+_LR_PUB_TPL: tuple[Path, str, str] | None = None
+_LR_PUB_TPL_PID: int | None = None
+
+
+def _ensure_lr_pub_tpl() -> tuple[Path, str, str]:
+    global _LR_PUB_TPL, _LR_PUB_TPL_PID
+    if _LR_PUB_TPL is not None and _LR_PUB_TPL[0].exists():
+        return _LR_PUB_TPL
+    tpl = Path(tempfile.mkdtemp(prefix="live-ref-pub-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True),
+        exitpriority=0,
+    )
+    git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    heads: list[str] = []
+    for name, with_stamp in (("stamped", True), ("unstamped", False)):
+        pub = tpl / name
+        (pub / "scripts/ci").mkdir(parents=True)
+        (pub / "scripts/ci/a.sh").write_text("new\n", encoding="utf-8")
+        (pub / "scripts/ci/b.py").write_text("added\n", encoding="utf-8")
+        if with_stamp:
+            (pub / ".cmux-infra-sha").write_text("a" * 40 + "\n", encoding="utf-8")
+        git_cmd = [
+            "git", "-C", str(pub), "-c", "core.hooksPath=/dev/null",
+            "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+            "-c", "commit.gpgsign=false",
+        ]
+        subprocess.run(
+            ["git", "-c", "core.hooksPath=/dev/null", "init", "-q", "--template=", "-b", "ci-infra/stable", str(pub)],
+            check=True, env=git_env,
+        )
+        subprocess.run(git_cmd + ["add", "-A"], check=True, env=git_env)
+        subprocess.run(git_cmd + ["commit", "-qm", "fixture"], check=True, env=git_env)
+        heads.append(subprocess.check_output(git_cmd + ["rev-parse", "HEAD"], text=True, env=git_env).strip())
+        subprocess.run(git_cmd + ["repack", "-a", "-d", "-q"], check=True, env=git_env)
+    _LR_PUB_TPL = (tpl, heads[0], heads[1])
+    _LR_PUB_TPL_PID = owner_pid
+    return _LR_PUB_TPL
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+    _ensure_lr_pub_tpl()
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV_PATCH.stop()
 
 WF = """\
 on: push
@@ -296,20 +358,9 @@ class Overlay(unittest.TestCase):
             for d in ("scripts/ci", ".pub/scripts/ci", "other/scripts/ci"):
                 shutil.rmtree(ws / d)
         rt.mkdir()
-        pub = tmp / "cmux"
-        (pub / "scripts/ci").mkdir(parents=True)
-        (pub / "scripts/ci/a.sh").write_text("new\n")
-        (pub / "scripts/ci/b.py").write_text("added\n")
-        if not no_stamp:
-            (pub / ".cmux-infra-sha").write_text("a" * 40 + "\n")
-        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        git = ["git", "-C", str(pub), "-c", "core.hooksPath=/dev/null",
-               "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"]
-        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", "-b", "ci-infra/stable", str(pub)],
-                       check=True, env=git_env)
-        subprocess.run(git + ["add", "-A"], check=True, env=git_env)
-        subprocess.run(git + ["commit", "-qm", "fixture"], check=True, env=git_env)
-        head = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True, env=git_env).strip()
+        pub_tpl, head_stamped, head_unstamped = _ensure_lr_pub_tpl()
+        pub = pub_tpl / ("unstamped" if no_stamp else "stamped")
+        head = head_unstamped if no_stamp else head_stamped
         if poison_job:
             staged = rt / "ci-infra-local-job-1"
             (staged / "tree/scripts/ci").mkdir(parents=True)
@@ -605,23 +656,27 @@ def _run_parallel_main() -> int:
     total_xfail = 0
     total_xpass = 0
 
-    ctx = multiprocessing.get_context("fork")
-    pool = ctx.Pool(processes=workers)
+    setUpModule()
     try:
-        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_live_ref_test, work, chunksize=1):
-            total_run += ran
-            all_failures.extend(fails)
-            all_errors.extend(errs)
-            total_skipped += sk
-            total_xfail += xf
-            total_xpass += xp
-    except BaseException:
-        pool.terminate()
-        pool.join()  # bounded: fork workers run finite overlay/unit tests
-        raise
-    else:
-        pool.close()
-        pool.join()  # bounded: fork workers run finite overlay/unit tests
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_live_ref_test, work, chunksize=1):
+                total_run += ran
+                all_failures.extend(fails)
+                all_errors.extend(errs)
+                total_skipped += sk
+                total_xfail += xf
+                total_xpass += xp
+        except BaseException:
+            pool.terminate()
+            pool.join()  # bounded: fork workers run finite overlay/unit tests
+            raise
+        else:
+            pool.close()
+            pool.join()  # bounded: fork workers run finite overlay/unit tests
+    finally:
+        tearDownModule()
 
     elapsed = time.perf_counter() - t0
     out = sys.stderr

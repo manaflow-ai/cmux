@@ -21,6 +21,7 @@ import shutil
 import contextlib
 import io
 import json
+import multiprocessing.util
 import os
 import socket
 import threading
@@ -33,6 +34,46 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts/ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
 import fast_gate_webviews_checks as checks  # noqa: E402
+
+_GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+_GIT_ENV_ON = False
+_WV_EMPTY_GIT_TPL: Path | None = None
+_WV_EMPTY_GIT_TPL_PID: int | None = None
+
+
+def _ensure_empty_git_tpl() -> Path:
+    global _WV_EMPTY_GIT_TPL, _WV_EMPTY_GIT_TPL_PID
+    if _WV_EMPTY_GIT_TPL is not None and _WV_EMPTY_GIT_TPL.exists():
+        return _WV_EMPTY_GIT_TPL
+    tpl = Path(tempfile.mkdtemp(prefix="wv-git-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True),
+        exitpriority=0,
+    )
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", "--template=", str(tpl)], check=True, env=env, timeout=10)
+    _WV_EMPTY_GIT_TPL = tpl
+    _WV_EMPTY_GIT_TPL_PID = owner_pid
+    return tpl
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+    _ensure_empty_git_tpl()
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV_PATCH.stop()
 
 
 class TempKeys(unittest.TestCase):
@@ -523,7 +564,7 @@ class PrismActionCache(unittest.TestCase):
             (repo / "Sources").mkdir(parents=True)
             (repo / "webviews" / "src" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
             (repo / "Sources" / "App.swift").write_text("let a = 1\n", encoding="utf-8")
-            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(repo)], check=True, timeout=10)
+            shutil.copytree(_ensure_empty_git_tpl() / ".git", repo / ".git")
             subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "."], check=True, timeout=10)
             subprocess.run(
                 ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
@@ -666,7 +707,7 @@ class PrismActionCache(unittest.TestCase):
             (repo / "scripts" / "ci" / "web-bundle-matrix.sh").write_text("#!/bin/sh\necho v1\n", encoding="utf-8")
             (repo / "scripts" / "ci" / "web_bundle_typecheck.py").write_text("# v1\n", encoding="utf-8")
             (repo / "scripts" / "cmux-next" / "build-pages-web.sh").write_text("#!/bin/sh\necho b1\n", encoding="utf-8")
-            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(repo)], check=True, timeout=10)
+            shutil.copytree(_ensure_empty_git_tpl() / ".git", repo / ".git")
             subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "-A"], check=True, timeout=10)
             subprocess.run(
                 ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
@@ -776,7 +817,7 @@ class BaseVerdictCacheTests(unittest.TestCase):
             (repo / "webviews" / "src" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
             (repo / "webviews" / "scripts" / "check-design-tokens.ts").write_text("// v1\n", encoding="utf-8")
             (repo / "Sources" / "App.swift").write_text("let a = 1\n", encoding="utf-8")
-            self._git(repo, "init", "-q")
+            shutil.copytree(_ensure_empty_git_tpl() / ".git", repo / ".git")
             self._git(repo, "add", "-A")
             self._git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base1")
             base1 = self._git(repo, "rev-parse", "HEAD")
@@ -937,7 +978,7 @@ class BaseVerdictCacheTests(unittest.TestCase):
             (repo / "webviews" / "src").mkdir(parents=True)
             (repo / "webviews" / "package.json").write_text('{"name":"w"}\n', encoding="utf-8")
             (repo / "webviews" / "src" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
-            self._git(repo, "init", "-q")
+            shutil.copytree(_ensure_empty_git_tpl() / ".git", repo / ".git")
             self._git(repo, "add", "-A")
             self._git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base")
             base_sha = self._git(repo, "rev-parse", "HEAD")
@@ -971,5 +1012,65 @@ class BaseVerdictCacheTests(unittest.TestCase):
             self.assertIn("gc.auto=0", cmd)
             self.assertIn("maintenance.auto=false", cmd)
 
+def _run_pool_case(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _run_parallel_main() -> bool:
+    import multiprocessing as mp  # noqa: PLC0415
+    if (
+        len(sys.argv) > 1
+        or os.environ.get("TEST_FAST_GATE_WEBVIEWS_TEMP_KEYS_SERIAL") == "1"
+        or sys.platform == "win32"
+        or "fork" not in mp.get_all_start_methods()
+    ):
+        return False
+    loader = unittest.defaultTestLoader
+    items: list[tuple[str, str]] = []
+    for name, obj in sorted(globals().items()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for m in loader.getTestCaseNames(obj):
+                items.append((name, m))
+    workers = min(8, os.cpu_count() or 1, len(items))
+    if workers <= 1:
+        return False
+    t0 = time.monotonic()
+    setUpModule()
+    try:
+        ctx = mp.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    finally:
+        tearDownModule()
+    dt = time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    sys.stderr.write(f"OK{suffix}\n")
+
+
+    return True
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if not _run_parallel_main():
+        unittest.main()

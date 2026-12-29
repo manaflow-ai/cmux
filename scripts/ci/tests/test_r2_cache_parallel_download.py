@@ -2,9 +2,13 @@
 """Unit tests for parallel HTTP Range downloads in r2-cache.sh bucket_fetch()."""
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import http.server
+import io
 import os
+import sys
+import time
 import re
 import subprocess
 import tarfile
@@ -99,14 +103,23 @@ class _RangeServer:
         self._thread.join(timeout=2.0)
 
 
+_ARCHIVE_CACHE: dict[int, tuple[bytes, bytes]] = {}
+
+
 def _make_tar_gz(tmp: Path, size_bytes: int = 320 * 1024) -> tuple[bytes, bytes]:
-    raw_file = tmp / "payload.bin"
+    cached = _ARCHIVE_CACHE.get(size_bytes)
+    if cached is not None:
+        return cached
     raw = os.urandom(size_bytes)
-    raw_file.write_bytes(raw)
-    tar_path = tmp / "obj.tar.gz"
-    with tarfile.open(tar_path, "w:gz") as tf:
-        tf.add(raw_file, arcname="payload.bin")
-    return tar_path.read_bytes(), raw
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        info = tarfile.TarInfo(name="payload.bin")
+        info.size = len(raw)
+        info.mode = 0o644
+        tf.addfile(info, io.BytesIO(raw))
+    result = (buf.getvalue(), raw)
+    _ARCHIVE_CACHE[size_bytes] = result
+    return result
 
 
 class R2CacheParallelDownloadTests(unittest.TestCase):
@@ -184,46 +197,37 @@ class R2CacheParallelDownloadTests(unittest.TestCase):
             root = Path(td)
             archive_bytes, raw = _make_tar_gz(root)
 
-            # 1. Server returns 412 on If-Match -> falls back cleanly to single-stream GET.
+            # Run all 3 independent fallback scenarios concurrently.
             srv412 = _RangeServer(archive_bytes, support_ranges=True, fail_if_match=True)
             self.addCleanup(srv412.close)
-            dst1 = root / "out1"
-            r1 = self._run_restore(
-                srv412.port,
-                dst1,
-                {
-                    "R2_CACHE_DOWNLOAD_PARTS": "4",
-                    "R2_CACHE_PARALLEL_MIN_BYTES": "65536",
-                    "R2_CACHE_DOWNLOAD_PART_BYTES": "65536",
-                },
-            )
+            srv_no_rng = _RangeServer(archive_bytes, support_ranges=False)
+            self.addCleanup(srv_no_rng.close)
+            srv_off = _RangeServer(archive_bytes, support_ranges=True)
+            self.addCleanup(srv_off.close)
+            dst1, dst2, dst3 = root / "out1", root / "out2", root / "out3"
+            par_env = {
+                "R2_CACHE_DOWNLOAD_PARTS": "4",
+                "R2_CACHE_PARALLEL_MIN_BYTES": "65536",
+                "R2_CACHE_DOWNLOAD_PART_BYTES": "65536",
+            }
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                f1 = ex.submit(self._run_restore, srv412.port, dst1, par_env)
+                f2 = ex.submit(self._run_restore, srv_no_rng.port, dst2, par_env)
+                f3 = ex.submit(self._run_restore, srv_off.port, dst3, {"R2_CACHE_DOWNLOAD_PARTS": "1"})
+                r1, r2, r3 = f1.result(), f2.result(), f3.result()
+
+            # 1. Server returns 412 on If-Match -> falls back cleanly to single-stream GET.
             self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
             self.assertEqual((dst1 / "payload.bin").read_bytes(), raw)
             self.assertEqual(srv412.full_get_count, 1)
 
             # 2. Server does not advertise Accept-Ranges -> falls back cleanly to single-stream GET.
-            srv_no_rng = _RangeServer(archive_bytes, support_ranges=False)
-            self.addCleanup(srv_no_rng.close)
-            dst2 = root / "out2"
-            r2 = self._run_restore(
-                srv_no_rng.port,
-                dst2,
-                {
-                    "R2_CACHE_DOWNLOAD_PARTS": "4",
-                    "R2_CACHE_PARALLEL_MIN_BYTES": "65536",
-                    "R2_CACHE_DOWNLOAD_PART_BYTES": "65536",
-                },
-            )
             self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
             self.assertEqual((dst2 / "payload.bin").read_bytes(), raw)
             self.assertEqual(srv_no_rng.range_requests, [])
             self.assertEqual(srv_no_rng.full_get_count, 1)
 
             # 3. R2_CACHE_DOWNLOAD_PARTS=1 skips HEAD and uses single-stream GET directly.
-            srv_off = _RangeServer(archive_bytes, support_ranges=True)
-            self.addCleanup(srv_off.close)
-            dst3 = root / "out3"
-            r3 = self._run_restore(srv_off.port, dst3, {"R2_CACHE_DOWNLOAD_PARTS": "1"})
             self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
             self.assertEqual((dst3 / "payload.bin").read_bytes(), raw)
             self.assertEqual(srv_off.head_count, 0)
@@ -231,5 +235,58 @@ class R2CacheParallelDownloadTests(unittest.TestCase):
             self.assertEqual(srv_off.full_get_count, 1)
 
 
+def _run_pool_case(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _run_parallel_main() -> bool:
+    import multiprocessing as mp  # noqa: PLC0415
+    if (
+        len(sys.argv) > 1
+        or os.environ.get("TEST_R2_CACHE_PARALLEL_DOWNLOAD_SERIAL") == "1"
+        or sys.platform == "win32"
+        or "fork" not in mp.get_all_start_methods()
+    ):
+        return False
+    loader = unittest.defaultTestLoader
+    items = [(R2CacheParallelDownloadTests.__name__, m) for m in loader.getTestCaseNames(R2CacheParallelDownloadTests)]
+    workers = min(len(items), os.cpu_count() or 1, 4)
+    if workers <= 1:
+        return False
+    _make_tar_gz(Path("."))  # pre-warm in-memory archive before fork
+    t0 = time.monotonic()
+    ctx = mp.get_context("fork")
+    with ctx.Pool(processes=workers) as pool:
+        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    dt = time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    sys.stderr.write(f"OK{suffix}\n")
+
+
+    return True
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if not _run_parallel_main():
+        unittest.main()
