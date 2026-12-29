@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! `git.fingerprint` over a real session socket. A diff tab asks it each 4 s while a person
 //! looks at it, to know that the diff it shows is old. Before this read, the app asked a whole
 //! `git.diff` with each patch and made a hash of the reply.
@@ -80,16 +79,14 @@ fn fixture() -> &'static Fixture {
         let shim = dir.join("bin").join("git");
         std::fs::write(&shim, script).unwrap();
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut path = dir.join("bin").into_os_string();
-        if let Some(old) = std::env::var_os("PATH") {
-            path.push(":");
-            path.push(old);
-        }
-        // Every test takes the fixture before it starts a daemon or a child,
-        // and this runs once, under the cell's lock.
-        unsafe { std::env::set_var("PATH", path) };
         Fixture { dir, real }
     })
+}
+
+fn enter() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock();
+    crate::env_guard::prepend_path(&fixture().dir.join("bin"));
+    guard
 }
 
 fn unique(prefix: &str) -> String {
@@ -283,6 +280,7 @@ fn see(client: &mut Client, directory: &Path, scope: &str) -> Seen {
 
 #[test]
 fn git_fingerprint_stays_when_files_get_a_new_mtime_and_the_same_bytes() {
+    let _env = enter();
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
     std::fs::write(repo.join("a.txt"), "one\nTWO\n").unwrap();
@@ -305,6 +303,7 @@ fn git_fingerprint_stays_when_files_get_a_new_mtime_and_the_same_bytes() {
 
 #[test]
 fn git_fingerprint_moves_when_bytes_change_and_the_size_and_the_mtime_stay() {
+    let _env = enter();
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
     std::fs::write(repo.join("a.txt"), "one\nTWO\n").unwrap();
@@ -348,6 +347,7 @@ fn git_fingerprint_moves_when_bytes_change_and_the_size_and_the_mtime_stay() {
 
 #[test]
 fn git_fingerprint_moves_when_the_base_or_the_head_moves() {
+    let _env = enter();
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
     commit(&repo, "c.txt", "three\n");
@@ -371,6 +371,7 @@ fn git_fingerprint_moves_when_the_base_or_the_head_moves() {
 
 #[test]
 fn git_fingerprint_moves_with_a_diff_setting_and_stays_with_a_setting_of_no_diff() {
+    let _env = enter();
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
     std::fs::write(repo.join("a.txt"), "one\nthree\n").unwrap();
@@ -389,6 +390,7 @@ fn git_fingerprint_moves_with_a_diff_setting_and_stays_with_a_setting_of_no_diff
 
 #[test]
 fn git_fingerprint_of_two_work_trees_in_one_state_is_not_equal() {
+    let _env = enter();
     let first = fresh_clone();
     // A second clone of the same origin, beside the first: the same HEAD, the same settings
     // and the same files.
@@ -413,6 +415,7 @@ fn git_fingerprint_of_two_work_trees_in_one_state_is_not_equal() {
 
 #[test]
 fn git_fingerprint_of_a_file_above_the_patch_bound_moves_as_the_reply_of_git_diff_moves() {
+    let _env = enter();
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
     std::fs::write(repo.join("long.txt"), long_text('b', 'b')).unwrap();
@@ -441,6 +444,7 @@ fn git_fingerprint_of_a_file_above_the_patch_bound_moves_as_the_reply_of_git_dif
 
 #[test]
 fn git_fingerprint_moves_with_the_index_and_with_the_list_of_untracked_files() {
+    let _env = enter();
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
     std::fs::write(repo.join("a.txt"), "one\nTWO\n").unwrap();
@@ -488,6 +492,7 @@ fn git_fingerprint_moves_with_the_index_and_with_the_list_of_untracked_files() {
 
 #[test]
 fn git_fingerprint_starts_fewer_children_than_git_diff_and_none_for_a_patch() {
+    let _env = enter();
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
     std::fs::write(repo.join("a.txt"), "one\nTWO\n").unwrap();
@@ -524,6 +529,7 @@ fn git_fingerprint_starts_fewer_children_than_git_diff_and_none_for_a_patch() {
 
 #[test]
 fn git_fingerprint_refuses_what_is_no_scope_of_a_work_tree() {
+    let _env = enter();
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
     for scope in ["commits", "everything"] {
@@ -540,6 +546,7 @@ fn git_fingerprint_refuses_what_is_no_scope_of_a_work_tree() {
 
 #[test]
 fn git_fingerprint_reads_no_file_of_a_work_tree_at_rest_and_one_file_after_one_edit() {
+    let _env = enter();
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
     // A changed file, a staged file and 2 files that git does not track: 4 files to read.
@@ -604,6 +611,7 @@ fn outside_folder(file: &str, text: &str) -> PathBuf {
 
 #[test]
 fn git_fingerprint_reads_no_file_below_a_link_that_stands_where_a_folder_was() {
+    let _env = enter();
     let repo = fresh_clone();
     std::fs::create_dir_all(repo.join("dir")).unwrap();
     commit(&repo, "dir/in.txt", "inside\n");
@@ -638,6 +646,7 @@ fn git_fingerprint_reads_no_file_below_a_link_that_stands_where_a_folder_was() {
 
 #[test]
 fn git_fingerprint_reads_no_file_below_a_folder_that_became_a_link_after_the_listing() {
+    let _env = enter();
     let repo = fresh_clone();
     std::fs::create_dir_all(repo.join("dir")).unwrap();
     std::fs::write(repo.join("dir/new.txt"), "inside\n").unwrap();
@@ -671,6 +680,7 @@ fn git_fingerprint_reads_no_file_below_a_folder_that_became_a_link_after_the_lis
 
 #[test]
 fn git_fingerprint_counts_a_link_by_its_target_text_and_reads_nothing_through_it() {
+    let _env = enter();
     let repo = fresh_clone();
     let outside = outside_folder("secret.txt", "outside one\n");
     let other = outside_folder("secret.txt", "outside one\n");
@@ -706,6 +716,7 @@ const FILES_OF_ONE_READ: usize = 8192;
 
 #[test]
 fn git_fingerprint_of_a_long_list_hashes_a_bounded_part_and_never_reads_a_file_past_the_bound() {
+    let _env = enter();
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
     // Build output that no ignore rule covers: 8 files more than one read hashes. git lists
@@ -754,6 +765,7 @@ fn git_fingerprint_of_a_long_list_hashes_a_bounded_part_and_never_reads_a_file_p
 
 #[test]
 fn git_fingerprint_reads_no_file_above_64_mib_and_at_most_256_mib_in_one_read() {
+    let _env = enter();
     const MIB: u64 = 1024 * 1024;
     let repo = fresh_clone();
     let mut client = Client::of_a_new_daemon();
@@ -790,6 +802,7 @@ fn git_fingerprint_reads_no_file_above_64_mib_and_at_most_256_mib_in_one_read() 
 
 #[test]
 fn git_fingerprint_moves_when_a_submodule_goes_to_another_commit() {
+    let _env = enter();
     let repo = fresh_clone();
     let source = fresh_clone();
     let mut client = Client::of_a_new_daemon();
@@ -810,6 +823,7 @@ fn git_fingerprint_moves_when_a_submodule_goes_to_another_commit() {
 /// tests/git_opens_own_work_tree.rs). It counts as a submodule that is not opened.
 #[test]
 fn git_fingerprint_stays_for_a_submodule_folder_that_the_daemon_does_not_open() {
+    let _env = enter();
     let repo = fresh_clone();
     let other = fresh_clone();
     let mut client = Client::of_a_new_daemon();

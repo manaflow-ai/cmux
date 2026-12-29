@@ -1,11 +1,5 @@
 //! Real native owners, a proved frontend, acpmux installation preparation,
 //! a stand-in updater PTY and durable creation/exit receipts across restart.
-#![cfg(unix)]
-
-#[path = "../../acpmux/tests/support/daemon_env.rs"]
-mod daemon_env;
-mod journey_support;
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -15,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use crate::journey_support::Machine;
 use acpmux::config::{Config, ProfileSources, StoreMode};
 use acpmux::harness_health::Settings;
 use acpmux::hub::Hub;
 use cmux_tui_core::server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
-use journey_support::Machine;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 

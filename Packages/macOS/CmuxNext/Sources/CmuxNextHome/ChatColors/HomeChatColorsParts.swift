@@ -179,7 +179,10 @@ final class HomeChatColorSwatch: NSControl {
     }
 
     // The selection ring sits 3 points outside the swatch, outside its bounds, so a layer draws it.
+    private var cachedRingBounds: CGRect?
+    private(set) var ringLayerBuilt = false
     private lazy var ring: CAShapeLayer = {
+        ringLayerBuilt = true
         let ring = CAShapeLayer()
         ring.fillColor = nil
         ring.lineWidth = 2
@@ -199,12 +202,27 @@ final class HomeChatColorSwatch: NSControl {
 
     private func updateRing() {
         guard layer != nil else { return }
-        ring.isHidden = !isSelected
-        ring.frame = bounds
-        ring.path = CGPath(ellipseIn: bounds.insetBy(dx: -3 + 1, dy: -3 + 1), transform: nil)
+        if !isSelected {
+            if ringLayerBuilt {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                ring.isHidden = true
+                CATransaction.commit()
+            }
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ring.isHidden = false
+        if ring.frame != bounds { ring.frame = bounds }
+        if cachedRingBounds != bounds || ring.path == nil {
+            cachedRingBounds = bounds
+            ring.path = CGPath(ellipseIn: bounds.insetBy(dx: -3 + 1, dy: -3 + 1), transform: nil)
+        }
         effectiveAppearance.performAsCurrentDrawingAppearance {
             ring.strokeColor = NSColor.controlAccentColor.cgColor
         }
+        CATransaction.commit()
     }
 
     override func mouseDown(with event: NSEvent) {}
