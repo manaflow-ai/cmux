@@ -4,7 +4,7 @@
 // its popups is open: More alone, with every item (Leo dogfood 2026-10-13: hover buttons
 // everywhere); or, in the `hover-actions` experiment's "all" arm, the quick reactions, Add reaction,
 // Reply in thread and More (Copy, Reply, Edit, Delete).
-import { Fragment, type ReactNode, useRef, useState } from "react";
+import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { EmojiTable } from "../../icon-picker/emojiData";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { experimentArm } from "../../experiments/experiment";
@@ -53,41 +53,81 @@ export function MessageActions({
 }: MessageActionsProps) {
   const { t, format } = strings;
   const reply = replyLabel ?? t("action.reply");
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [picker, setPicker] = useState<Element | null>(null);
   const [emoji, setEmoji] = useState<EmojiTable | undefined>();
   const [menu, setMenu] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    setPicker(pickerOpen ? box.current : null);
+  }, [pickerOpen]);
   const openPicker = () => {
-    setPicker(box.current);
-    loadEmoji().then(setEmoji, () => setPicker(null));
+    setPickerOpen(true);
+    loadEmoji().then(setEmoji, () => setPickerOpen(false));
   };
   const items: ContextMenuItem[] = [
-    ...QUICK_REACTIONS.map((value) => ({
-      id: `react-${value}`,
-      label: format("action.reactWith", value),
-      onSelect: () => onReact(value),
-    })),
+    {
+      id: `react-${QUICK_REACTIONS[0]}`,
+      label: format("action.reactWith", QUICK_REACTIONS[0]!),
+      onSelect: () => onReact(QUICK_REACTIONS[0]!),
+    },
+    {
+      id: `react-${QUICK_REACTIONS[1]}`,
+      label: format("action.reactWith", QUICK_REACTIONS[1]!),
+      onSelect: () => onReact(QUICK_REACTIONS[1]!),
+    },
+    {
+      id: `react-${QUICK_REACTIONS[2]}`,
+      label: format("action.reactWith", QUICK_REACTIONS[2]!),
+      onSelect: () => onReact(QUICK_REACTIONS[2]!),
+    },
     { id: "react", label: `${t("action.react")}…`, onSelect: openPicker },
-    ...(onReply ? [{ id: "reply", label: reply, onSelect: onReply, separatorBefore: true }] : []),
-    { id: "copy", label: t("action.copy"), onSelect: onCopy, separatorBefore: !onReply },
-    ...(onCopyLink ? [{ id: "copyLink", label: t("action.copyLink"), onSelect: onCopyLink }] : []),
-    ...(canEdit ? [{ id: "edit", label: t("action.edit"), onSelect: onEdit, separatorBefore: true }] : []),
-    ...(canDelete
-      ? [{ id: "delete", label: t("action.delete"), onSelect: onDelete, destructive: true, separatorBefore: !canEdit }]
-      : []),
   ];
+  const replyItem: ContextMenuItem | undefined = onReply
+    ? { id: "reply", label: reply, onSelect: onReply, separatorBefore: true }
+    : undefined;
+  const copyItem: ContextMenuItem = {
+    id: "copy",
+    label: t("action.copy"),
+    onSelect: onCopy,
+    separatorBefore: !onReply,
+  };
+  const copyLinkItem: ContextMenuItem | undefined = onCopyLink
+    ? { id: "copyLink", label: t("action.copyLink"), onSelect: onCopyLink }
+    : undefined;
+  const editItem: ContextMenuItem | undefined = canEdit
+    ? { id: "edit", label: t("action.edit"), onSelect: onEdit, separatorBefore: true }
+    : undefined;
+  const deleteItem: ContextMenuItem | undefined = canDelete
+    ? { id: "delete", label: t("action.delete"), onSelect: onDelete, destructive: true, separatorBefore: !canEdit }
+    : undefined;
+  if (replyItem) items.push(replyItem);
+  items.push(copyItem);
+  if (copyLinkItem) items.push(copyLinkItem);
+  if (editItem) items.push(editItem);
+  if (deleteItem) items.push(deleteItem);
+
   const one = experimentArm(hoverActions) === "one";
   // The card's More: every item in the "one" arm, else what the card's own buttons do not show.
-  const byId = (id: string) =>
-    items.filter((item) => item.id === id).map((item) => ({ ...item, separatorBefore: false }));
-  const more = one
-    ? items
-    : [
-        ...byId("copy"),
-        ...byId("copyLink"),
-        ...byId("reply"),
-        ...items.filter((item) => item.id === "edit" || item.id === "delete"),
-      ];
+  let more: ContextMenuItem[];
+  if (one) {
+    more = items;
+  } else {
+    more = [{ id: "copy", label: copyItem.label, onSelect: copyItem.onSelect, separatorBefore: false }];
+    if (copyLinkItem) {
+      more.push({
+        id: "copyLink",
+        label: copyLinkItem.label,
+        onSelect: copyLinkItem.onSelect,
+        separatorBefore: false,
+      });
+    }
+    if (replyItem) {
+      more.push({ id: "reply", label: replyItem.label, onSelect: replyItem.onSelect, separatorBefore: false });
+    }
+    if (editItem) more.push(editItem);
+    if (deleteItem) more.push(deleteItem);
+  }
   const moreMenu = (
     <Menu open={menu} onOpenChange={setMenu}>
       <MenuButton
@@ -153,10 +193,10 @@ export function MessageActions({
               emoji={emoji}
               strings={strings}
               onPick={(value) => {
-                setPicker(null);
+                setPickerOpen(false);
                 onReact(value);
               }}
-              onClose={() => setPicker(null)}
+              onClose={() => setPickerOpen(false)}
             />
           )}
         </div>
