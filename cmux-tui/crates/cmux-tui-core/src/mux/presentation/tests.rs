@@ -371,7 +371,7 @@ fn cmux_next_git_head_reads_branches_worktrees_and_detached_heads() {
 fn cmux_next_git_head_skips_dot_git_dirs_without_valid_head() {
     let root = std::env::temp_dir()
         .join(format!("cmux-git-head-empty-dotgit-{}", WorkspacePublicId::random().unwrap()));
-    let real = |path: &std::path::Path| std::fs::canonicalize(path).unwrap();
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap();
 
     // A stray empty `.git` directory in an ancestor (e.g. `/tmp/.git`) must not be treated as a
     // repository or hijack the directory the HEAD cache watches.
