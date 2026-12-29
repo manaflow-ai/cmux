@@ -30,21 +30,35 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import hashlib
+import http.client
 import importlib.util
+import json
+import os
+import platform
 import posixpath
 import re
+import signal
+import socket
+import stat
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Mapping
+try:
+    import pwd
+except ImportError:  # Windows
+    pwd = None
 
-_spec = importlib.util.spec_from_file_location("test_reds", Path(__file__).with_name("test_reds.py"))
-test_reds = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(test_reds)
 # By name, never by path: one module object (and one Unreadable class) for a caller that also imports it, such as
-# tests/test_base_red_excuse.py, which hands crate_inputs a GitTree of its own.
+# tests/test_base_red_excuse.py, which hands crate_inputs a GitTree of its own, and the tests that load test_reds.py
+# (cmux tests/test_script_module_loads.py: a path load here made a second test_reds object).
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ci_process_tree import run_bounded  # noqa: E402
 import git_tree  # noqa: E402
+import test_reds  # noqa: E402
 
 # Inputs of every crate in the cmux-tui workspace, and this job's own files.
 WORKSPACE = "cmux-tui"
@@ -181,12 +195,14 @@ def _follow(tree, directory: str, relative: str) -> str | None:
 
 
 def _walk(tree, directory: str, relative: str) -> str | None:
+    index = getattr(tree, "_tested_inputs_index", None)
+    real = index.real if index is not None else tree.real
     at = directory
     for part in relative.split("/"):
         if part in ("", "."):
             continue
         if part == "..":
-            at = tree.real(at) if at else at
+            at = real(at) if at else at
             if not at:
                 return None
             at = posixpath.dirname(at)
@@ -194,12 +210,61 @@ def _walk(tree, directory: str, relative: str) -> str | None:
             at = f"{at}/{part}" if at else part
     if _outside(at):
         return None
-    return tree.real(at)
+    return real(at)
 
 
 # A "../" string literal in a crate's source: an include_str!/include_bytes! path, or a test's CARGO_MANIFEST_DIR
 # join of a fixture outside the crate (scripts/ci/cargo_affected.py's RELATIVE_REF).
 RELATIVE_REF = re.compile(r'"(/?(?:\.\./)+[A-Za-z0-9_.][^"\s{}]*)"')
+_EMPTY_FS: frozenset[str] = frozenset()
+# Chunk size for pipelining OIDs through tree._batch (512 * 41 = 20,992 B, safely below 64 KB pipe buffer).
+_BATCH_CHUNK = 512
+
+
+def _has_include_macro(data: bytes) -> bool:
+    return b"include" in data and (
+        b"include!(" in data or b"include_str!(" in data or b"include_bytes!(" in data
+    )
+
+
+class _BinaryBlob:
+    pass
+
+
+_BINARY_BLOB = _BinaryBlob()
+# Content-addressed caches keyed by git blob OID, shared across GitTrees in the same process
+# (e.g. affected_jobs.py route inspecting both base and head trees where >99% of blobs are identical).
+# Only consulted after verifying the OID is not missing in the current tree (preserving NeedsFullTree).
+# Value: (inc_rels, path_rels, rel_refs, concat_text_or_None) or _BINARY_BLOB
+_SOURCE_OID_CACHE: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str | None] | _BinaryBlob] = {}
+_MANIFEST_OID_CACHE: dict[str, dict] = {}
+_EMPTY_SOURCE_FACTS: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str | None] = ((), (), (), None)
+
+
+def _extract_source_facts_from_bytes(
+    data: bytes,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str | None] | _BinaryBlob:
+    """Extract raw include/path/relative-ref literals from Rust source bytes in one pass.
+
+    All trigger tokens ("include", "../", "#[path", "# [path") are pure 7-bit ASCII, so scanning raw
+    bytes before UTF-8 decoding is 100% equivalent to scanning data.decode("utf-8", "replace") while
+    skipping UTF-8 decoding and regexes on the ~70% of Rust files that contain none of them.
+    """
+    if b"\0" in data[:git_tree.BINARY_PROBE]:
+        return _BINARY_BLOB
+    has_inc = _has_include_macro(data)
+    has_path = b"#[path" in data or b"# [path" in data
+    has_rel = b"../" in data
+    if not has_inc and not has_path and not has_rel:
+        return _EMPTY_SOURCE_FACTS
+    text = data.decode("utf-8", "replace")
+    inc_rels = tuple(m.group(1) for m in INCLUDE.finditer(text)) if has_inc else ()
+    concat_text = text if (has_inc and "concat!" in text) else None
+    path_rels = tuple(m.group(1) for m in PATH_ATTR.finditer(text)) if has_path else ()
+    rel_refs = tuple(RELATIVE_REF.findall(text)) if has_rel else ()
+    if not inc_rels and not path_rels and not rel_refs and concat_text is None:
+        return _EMPTY_SOURCE_FACTS
+    return (inc_rels, path_rels, rel_refs, concat_text)
 
 
 def _root_package_dirs(tree, manifest: dict) -> set[str]:
@@ -208,13 +273,20 @@ def _root_package_dirs(tree, manifest: dict) -> set[str]:
     cmux-build-identity's stamp notices new workspace files, and that stamp is the commit, which every change moves
     anyway: counting all of cmux-tui/ as its input would make every file there an input of every crate that reaches
     cmux-build-identity (cmux-remote, cmux-tui), and route nothing."""
+    index = getattr(tree, "_tested_inputs_index", None)
     package = manifest.get("package", {})
     paths = [package.get("build"), manifest.get("lib", {}).get("path")]
     paths += [target.get("path") for kind in ("bin", "test", "bench", "example") for target in manifest.get(kind, [])]
     dirs = {posixpath.normpath(posixpath.join(WORKSPACE, posixpath.dirname(p))) for p in paths if isinstance(p, str)}
-    dirs |= {f"{WORKSPACE}/{name}" for name in ("src", "tests", "benches", "examples")
-             if tree.files(f"{WORKSPACE}/{name}", ".rs")}
-    if package.get("build") is None and tree.is_file(f"{WORKSPACE}/build.rs"):
+    if index is not None:
+        dirs |= {f"{WORKSPACE}/{name}" for name in ("src", "tests", "benches", "examples")
+                 if index.rust_under(f"{WORKSPACE}/{name}")}
+        has_build_rs = index.is_file(f"{WORKSPACE}/build.rs")
+    else:
+        dirs |= {f"{WORKSPACE}/{name}" for name in ("src", "tests", "benches", "examples")
+                 if tree.files(f"{WORKSPACE}/{name}", ".rs")}
+        has_build_rs = tree.is_file(f"{WORKSPACE}/build.rs")
+    if package.get("build") is None and has_build_rs:
         dirs.add(f"{WORKSPACE}/build.rs")
     return {d for d in dirs if d != WORKSPACE}
 
@@ -230,27 +302,64 @@ def crate_inputs(repo: Path, crate_dir: str, tree=None) -> tuple[list[str], list
     if tree is None:
         with git_tree.GitTree(repo) as owned:
             return crate_inputs(repo, crate_dir, owned)
-    shared = tomllib.loads(tree.text(f"{WORKSPACE}/Cargo.toml")).get("workspace", {}).get("dependencies", {})
+    index = _index(tree)
+    shared = index.workspace_shared()
     seen: set[str] = set()
-    queue = [posixpath.normpath(crate_dir)]
-    while queue:
-        crate = queue.pop()
-        if _outside(crate):
-            continue
-        crate = tree.real(crate)  # a symlinked crate directory is its target, as Path.resolve gave
-        if crate in seen or _outside(crate) or not tree.is_file(f"{crate}/Cargo.toml"):
-            continue
-        seen.add(crate)
-        queue += _path_dependencies(tomllib.loads(tree.text(f"{crate}/Cargo.toml")), crate, WORKSPACE, shared)
+    frontier = [posixpath.normpath(crate_dir)]
+    while frontier:
+        batch_crates: list[str] = []
+        batch_manifests: list[str] = []
+        for raw_crate in frontier:
+            if _outside(raw_crate):
+                continue
+            crate = index.real(raw_crate)  # a symlinked crate directory is its target, as Path.resolve gave
+            if crate in seen or _outside(crate) or crate in batch_crates:
+                continue
+            batch_crates.append(crate)
+            if crate not in index.manifests and crate not in index.manifest_errors and index.is_file(f"{crate}/Cargo.toml"):
+                batch_manifests.append(f"{crate}/Cargo.toml")
+        if batch_manifests:
+            index.prefetch_blobs(batch_manifests)
+        next_frontier: list[str] = []
+        for crate in batch_crates:
+            manifest = index.manifest(crate, wrap_toml_error=False)
+            if manifest is None:
+                continue
+            seen.add(crate)
+            next_frontier += _path_dependencies(manifest, crate, WORKSPACE, shared)
+        frontier = next_frontier
     dirs = sorted(seen)
-    files = set()
+    uncached = [crate for crate in seen if crate not in index.crate_includes_cache]
+    if uncached:
+        index.prefetch_blobs(source for crate in uncached for source in index.rust_under(crate))
+        for crate in uncached:
+            crate_files: set[str] = set()
+            for source in index.rust_under(crate):
+                facts = index.source_facts(source)
+                if facts is not None:
+                    inc_rels = facts[0]
+                    if not inc_rels:
+                        continue
+                    here = posixpath.dirname(source)
+                    for rel in inc_rels:
+                        included = _follow(tree, here, rel)
+                        if included is not None:
+                            crate_files.add(included)
+                    continue
+                text = index.read_source_for_include(source)
+                if text is None:
+                    continue
+                here = posixpath.dirname(source)
+                for match in INCLUDE.finditer(text):
+                    included = _follow(tree, here, match.group(1))
+                    if included is not None:
+                        crate_files.add(included)
+            index.crate_includes_cache[crate] = frozenset(crate_files)
+    files: set[str] = set()
     for crate in seen:
-        for source in tree.files(crate, ".rs"):
-            for match in INCLUDE.finditer(tree.text(source, errors="replace")):
-                included = _follow(tree, posixpath.dirname(source), match.group(1))
-                if included is not None:
-                    files.add(included)
-    return dirs, sorted(path for path in files if not any(path.startswith(f"{d}/") for d in dirs))
+        files |= index.crate_includes_cache[crate]
+    dir_prefixes = tuple(f"{d}/" for d in dirs)
+    return dirs, sorted(path for path in files if not path.startswith(dir_prefixes))
 
 
 # A dependency's targets that a build of the crates depending on it never compiles.
@@ -258,28 +367,382 @@ UNBUILT_TARGET_DIRS = ("tests", "benches", "examples")
 
 
 class _Index:
-    """One tree's Rust files, directory children and source texts, read once however many crates ask (a router
-    walks a hundred crates for each of several jobs)."""
+    """One tree's Rust files, directory children, parsed manifests and pipelined blob cache, read once however many
+    crates ask (a router walks a hundred crates for each of several jobs)."""
 
     def __init__(self, tree):
-        self.rust = tree.files("", ".rs")
+        self.tree = tree
+        entries = tree.entries()
+        self.entries = entries
         self.children: dict[str, set[str]] = {}
-        for path in tree.entries():
-            parent, _, _name = path.rpartition("/")
-            self.children.setdefault(parent, set()).add(path)
+        is_gt = isinstance(tree, git_tree.GitTree)
+        symlinks: list[str] = []
+        cargo_oids: set[str] = set()
+        if is_gt:
+            rust: list[str] = []
+            for path, (mode, oid) in entries.items():
+                parent, _, _name = path.rpartition("/")
+                self.children.setdefault(parent, set()).add(path)
+                if mode == git_tree.SYMLINK:
+                    symlinks.append(path)
+                    if path.endswith(".rs") and tree.is_file(path):
+                        rust.append(path)
+                elif mode in git_tree.REGULAR:
+                    if path.endswith(".rs"):
+                        rust.append(path)
+                        cargo_oids.add(oid)
+                    elif path == "Cargo.toml" or path.endswith("/Cargo.toml"):
+                        cargo_oids.add(oid)
+            rust.sort()
+            self.rust = rust
+        else:
+            self.rust = tree.files("", ".rs")
+            for path in entries:
+                parent, _, _name = path.rpartition("/")
+                self.children.setdefault(parent, set()).add(path)
+        self.symlink_set = frozenset(symlinks)
+        self.symlink_prefixes = tuple(f"{s}/" for s in symlinks)
+        self._complete_dirs = (
+            is_gt
+            and tree._read_blob is None
+            and all(p in entries and entries[p][0] == git_tree.DIRECTORY for p in self.children if p)
+        )
+        # All .rs and Cargo.toml OIDs in the tree: checked in ONE rev-list call instead of all ~90k repo blobs.
+        self._cargo_oids = cargo_oids
+        self._cargo_missing: set[str] | None = None
+        self._shared: dict | None = None
+        self.manifests: dict[str, dict | None] = {}
+        self.manifest_errors: dict[str, tomllib.TOMLDecodeError] = {}
+        self.root_package_dirs: set[str] | None = None
+        self.real_cache: dict[str, str] = {}
+        self.exists_cache: dict[str, bool] = {}
+        self.raw_blobs: dict[str, bytes] = {}
         self.texts: dict[str, str] = {}
-        # (crate, source) -> (paths its compile reads, "../" paths it reads at run time): every job and crate that
-        # builds a source asks the same question, so each is scanned once per tree (a route asks about 30 times).
+        # Memoized compile-time and run-time refs per (crate, source); compile-only scans never pay for RELATIVE_REF.
+        self.compiled_named: dict[tuple[str, str], frozenset[str]] = {}
+        self.runtime_named: dict[tuple[str, str], frozenset[str]] = {}
         self.named: dict[tuple[str, str], tuple[frozenset[str], frozenset[str]]] = {}
+        self.crate_dep_cache: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
+        self.crate_root_cache: dict[str, tuple[frozenset[str], frozenset[str] | None]] = {}
+        self.crate_includes_cache: dict[str, frozenset[str]] = {}
+
+    def _no_symlink(self, path: str) -> bool:
+        return not self.symlink_set or (path not in self.symlink_set and not path.startswith(self.symlink_prefixes))
+
+    def real(self, path: str) -> str:
+        if self._complete_dirs and path in self.entries and self._no_symlink(path):
+            return path
+        cached = self.real_cache.get(path)
+        if cached is not None:
+            return cached
+        resolved = self.tree.real(path)
+        self.real_cache[path] = resolved
+        return resolved
+
+    def exists(self, path: str) -> bool:
+        if self._complete_dirs and path in self.entries and self._no_symlink(path):
+            return True
+        cached = self.exists_cache.get(path)
+        if cached is not None:
+            return cached
+        found = self.tree.resolve(path) is not None
+        self.exists_cache[path] = found
+        return found
+
+    def is_file(self, path: str) -> bool:
+        if self._complete_dirs and self._no_symlink(path):
+            entry = self.entries.get(path)
+            if entry is not None:
+                return entry[0] in git_tree.REGULAR
+            if not self.symlink_set and path and not path.startswith("/") and not path.endswith("/") \
+                    and "//" not in path and ".." not in path and path != "." and "/./" not in path \
+                    and not path.startswith("./") and not path.endswith("/."):
+                return False
+        return self.tree.is_file(path)
+
+    def _missing_cargo_oids(self) -> set[str]:
+        """Missing OIDs among all .rs and Cargo.toml blobs in the tree, probed ONCE via GitTree
+        (skipping rev-list on non-promisor clones and reusing proven-present OIDs across trees)."""
+        tree = self.tree
+        if tree._missing is not None:
+            return tree._missing
+        if self._cargo_missing is not None:
+            return self._cargo_missing
+        self._cargo_missing = tree.check_missing_oids(self._cargo_oids)
+        return self._cargo_missing
+
+    def _ensure_batch(self) -> subprocess.Popen:
+        tree = self.tree
+        if tree._batch is None:
+            try:
+                tree._batch = subprocess.Popen(
+                    ["git", "-C", str(tree.root), "cat-file", "--batch"],
+                    env=git_tree._env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, start_new_session=True, bufsize=1 << 20,
+                )
+            except OSError as why:
+                raise git_tree.Unreadable(f"git cat-file failed in {tree.root}: {why}") from None
+        return tree._batch
+
+    def _text_strict(self, path: str) -> str:
+        """Read UTF-8 text of PATH using the batched blob cache when available (falling back to tree.text)."""
+        if self._complete_dirs and self._no_symlink(path):
+            entry = self.entries.get(path)
+            if entry is not None and entry[0] in git_tree.REGULAR and entry[1] in self._cargo_oids:
+                oid = entry[1]
+                data = self.raw_blobs.get(oid)
+                if data is None:
+                    self.prefetch_blobs((path,))
+                    data = self.raw_blobs.get(oid)
+                if data is not None:
+                    if b"\0" in data[:git_tree.BINARY_PROBE]:
+                        raise git_tree.Unreadable(f"{self.tree.ref}: {path} is binary, not text")
+                    try:
+                        return data.decode("utf-8", "strict")
+                    except UnicodeDecodeError as why:
+                        raise git_tree.Unreadable(f"{self.tree.ref}: {path} is not UTF-8 text ({why})") from None
+        return self.tree.text(path)
+
+    def _manifest_oid(self, path: str) -> str | None:
+        if self._complete_dirs and self._no_symlink(path):
+            entry = self.entries.get(path)
+            if entry is not None and entry[0] in git_tree.REGULAR and entry[1] in self._cargo_oids:
+                return entry[1]
+        return None
+
+    def workspace_shared(self) -> dict:
+        if self._shared is None:
+            path = f"{WORKSPACE}/Cargo.toml"
+            oid = self._manifest_oid(path)
+            manifest = None
+            if oid is not None:
+                if oid in self._missing_cargo_oids():
+                    raise self.tree._needs_full_tree(path, oid)
+                manifest = _MANIFEST_OID_CACHE.get(oid)
+            if manifest is None:
+                manifest = tomllib.loads(self._text_strict(path))
+                if oid is not None:
+                    _MANIFEST_OID_CACHE[oid] = manifest
+            self._shared = manifest.get("workspace", {}).get("dependencies", {})
+        return self._shared
+
+    def manifest(self, crate: str, *, wrap_toml_error: bool = True) -> dict | None:
+        if crate in self.manifests:
+            return self.manifests[crate]
+        if crate in self.manifest_errors:
+            why = self.manifest_errors[crate]
+            if wrap_toml_error:
+                raise ValueError(f"{crate}/Cargo.toml does not parse: {why}") from why
+            raise why
+        manifest_path = f"{crate}/Cargo.toml"
+        if not self.is_file(manifest_path):
+            self.manifests[crate] = None
+            return None
+        oid = self._manifest_oid(manifest_path)
+        if oid is not None:
+            if oid in self._missing_cargo_oids():
+                raise self.tree._needs_full_tree(manifest_path, oid)
+            cached = _MANIFEST_OID_CACHE.get(oid)
+            if cached is not None:
+                self.manifests[crate] = cached
+                return cached
+        try:
+            parsed = tomllib.loads(self._text_strict(manifest_path))
+        except tomllib.TOMLDecodeError as why:
+            self.manifest_errors[crate] = why
+            if wrap_toml_error:
+                raise ValueError(f"{manifest_path} does not parse: {why}") from why
+            raise
+        if oid is not None:
+            _MANIFEST_OID_CACHE[oid] = parsed
+        self.manifests[crate] = parsed
+        return parsed
 
     def rust_under(self, directory: str) -> list[str]:
-        prefix = directory.rstrip("/") + "/"
+        stripped = directory.rstrip("/")
+        if not stripped or stripped == ".":
+            return list(self.rust)
+        prefix = stripped + "/"
         at = bisect.bisect_left(self.rust, prefix)
         found = []
         while at < len(self.rust) and self.rust[at].startswith(prefix):
             found.append(self.rust[at])
             at += 1
         return found
+
+    def prefetch_blobs(self, paths) -> None:
+        """Pipeline a batch of regular-file blobs through tree._batch in bounded chunks (zero extra processes,
+        zero pipe deadlocks, 128x fewer pipe flushes than reading one blob at a time), skipping OIDs already
+        parsed in process-wide content-addressed caches."""
+        if not self._complete_dirs:
+            return
+        check_oids: dict[str, str] = {}
+        oid_to_path: dict[str, str] = {}
+        for path in paths:
+            if path in self.texts or not self._no_symlink(path):
+                continue
+            entry = self.entries.get(path)
+            if entry is None or entry[0] not in git_tree.REGULAR:
+                continue
+            oid = entry[1]
+            if oid not in self._cargo_oids:
+                continue
+            if oid not in check_oids:
+                check_oids[oid] = path
+            if path.endswith(".rs"):
+                if oid in _SOURCE_OID_CACHE:
+                    continue
+            elif oid in _MANIFEST_OID_CACHE:
+                continue
+            if oid not in self.raw_blobs and oid not in oid_to_path:
+                oid_to_path[oid] = path
+        if not check_oids:
+            return
+        missing = self._missing_cargo_oids()
+        tree = self.tree
+        if missing:
+            for oid, path in check_oids.items():
+                if oid in missing:
+                    raise tree._needs_full_tree(path, oid)
+        if not oid_to_path:
+            return
+        batch = self._ensure_batch()
+        stdin = batch.stdin
+        stdout = batch.stdout
+        assert stdin is not None and stdout is not None
+        oids = list(oid_to_path)
+        raw_blobs = self.raw_blobs
+        for start in range(0, len(oids), _BATCH_CHUNK):
+            chunk = oids[start:start + _BATCH_CHUNK]
+            try:
+                stdin.write("".join(f"{oid}\n" for oid in chunk).encode())
+                stdin.flush()
+            except OSError as why:
+                tree._batch = None
+                batch.kill()
+                batch.wait()
+                stdout.close()
+                raise git_tree.Unreadable(
+                    f"git cat-file in {tree.root} ended reading {oid_to_path[chunk[0]]}: {why}"
+                ) from None
+            for oid in chunk:
+                path = oid_to_path[oid]
+                try:
+                    header = stdout.readline().split()
+                except OSError as why:
+                    tree._batch = None
+                    batch.kill()
+                    batch.wait()
+                    stdout.close()
+                    raise git_tree.Unreadable(f"git cat-file in {tree.root} ended reading {path}: {why}") from None
+                if not header:
+                    tree._batch = None
+                    batch.kill()
+                    code = batch.wait()
+                    stdout.close()
+                    raise git_tree.Unreadable(f"git cat-file in {tree.root} ended reading {path} (exit {code})")
+                if len(header) == 2 and header[1] == b"missing":
+                    raise tree._needs_full_tree(path, oid)
+                if len(header) != 3:
+                    raise git_tree.Unreadable(
+                        f"git cat-file answered {' '.join(h.decode(errors='replace') for h in header)!r} for {path}"
+                    )
+                size = int(header[2])
+                data = stdout.read(size)
+                stdout.read(1)
+                if path.endswith(".rs"):
+                    _SOURCE_OID_CACHE[oid] = _extract_source_facts_from_bytes(data)
+                else:
+                    raw_blobs[oid] = data
+
+    def source_facts(
+        self, source: str,
+    ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str | None] | None:
+        """Return content-addressed source facts for regular `.rs` files in a complete GitTree, or None
+        to fall back to the general tree.text() path."""
+        if not (self._complete_dirs and self._no_symlink(source) and source.endswith(".rs")):
+            return None
+        entry = self.entries.get(source)
+        if entry is None or entry[0] not in git_tree.REGULAR or entry[1] not in self._cargo_oids:
+            return None
+        oid = entry[1]
+        missing = self._missing_cargo_oids()
+        if oid in missing:
+            raise self.tree._needs_full_tree(source, oid)
+        facts = _SOURCE_OID_CACHE.get(oid)
+        if facts is None:
+            self.prefetch_blobs((source,))
+            facts = _SOURCE_OID_CACHE.get(oid)
+            if facts is None:
+                return None
+        if facts is _BINARY_BLOB:
+            raise git_tree.Unreadable(f"{self.tree.ref}: {source} is binary, not text")
+        return facts
+
+    def _raw_bytes(self, source: str) -> bytes | None:
+        if self._complete_dirs and self._no_symlink(source):
+            entry = self.entries.get(source)
+            if entry is not None and entry[0] in git_tree.REGULAR:
+                return self.raw_blobs.get(entry[1])
+        return None
+
+    def read_source_for_include(self, source: str) -> str | None:
+        text = self.texts.get(source)
+        if text is not None:
+            return text if ("include!(" in text or "include_str!(" in text or "include_bytes!(" in text) else None
+        data = self._raw_bytes(source)
+        if data is not None:
+            if not data:
+                return None
+            if b"\0" in data[:git_tree.BINARY_PROBE]:
+                raise git_tree.Unreadable(f"{self.tree.ref}: {source} is binary, not text")
+            if not _has_include_macro(data):
+                return None
+            text = data.decode("utf-8", "replace")
+            self.texts[source] = text
+            return text
+        text = self.tree.text(source, errors="replace")
+        self.texts[source] = text
+        return text if ("include!(" in text or "include_str!(" in text or "include_bytes!(" in text) else None
+
+    def read_source_for_compile(self, source: str, is_build_rs: bool) -> str | None:
+        text = self.texts.get(source)
+        if text is not None:
+            return text
+        data = self._raw_bytes(source)
+        if data is not None:
+            if not data:
+                return None
+            if b"\0" in data[:git_tree.BINARY_PROBE]:
+                raise git_tree.Unreadable(f"{self.tree.ref}: {source} is binary, not text")
+            if not _has_include_macro(data) and b"#[path" not in data and b"# [path" not in data \
+                    and not (is_build_rs and b"../" in data):
+                return None
+            text = data.decode("utf-8", "replace")
+            self.texts[source] = text
+            return text
+        text = self.tree.text(source, errors="replace")
+        self.texts[source] = text
+        return text
+
+    def read_source_for_runtime(self, source: str) -> str | None:
+        text = self.texts.get(source)
+        if text is not None:
+            return text if "../" in text else None
+        data = self._raw_bytes(source)
+        if data is not None:
+            if not data:
+                return None
+            if b"\0" in data[:git_tree.BINARY_PROBE]:
+                raise git_tree.Unreadable(f"{self.tree.ref}: {source} is binary, not text")
+            if b"../" not in data:
+                return None
+            text = data.decode("utf-8", "replace")
+            self.texts[source] = text
+            return text
+        text = self.tree.text(source, errors="replace")
+        self.texts[source] = text
+        return text if "../" in text else None
 
 
 def _index(tree) -> _Index:
@@ -290,18 +753,47 @@ def _index(tree) -> _Index:
     return index
 
 
-def _source_names(tree, index: "_Index", crate: str, source: str) -> tuple[frozenset[str], frozenset[str]]:
-    """What SOURCE (of CRATE) names: (the files its compile reads: include!/include_str!/include_bytes!, plain or
-    through concat!, #[path] modules, and a build script's "../" literals; the "../" paths it reads at run time,
-    which count only for the tested crate's own tests). Memoized on INDEX."""
+def _source_compiled(tree, index: "_Index", crate: str, source: str) -> frozenset[str]:
+    """Files SOURCE (of CRATE) reads at compile time: include!/include_str!/include_bytes!, plain or through concat!,
+    #[path] modules, and a build script's "../" literals. Memoized on INDEX without paying for RELATIVE_REF on
+    ordinary dependency sources."""
     key = (crate, source)
-    if key in index.named:
-        return index.named[key]
-    if source not in index.texts:
-        index.texts[source] = tree.text(source, errors="replace")
-    text = index.texts[source]
+    cached = index.compiled_named.get(key)
+    if cached is not None:
+        return cached
+    is_build_rs = source == f"{crate}/build.rs"
+    facts = index.source_facts(source)
+    if facts is not None:
+        if facts is _EMPTY_SOURCE_FACTS:
+            index.compiled_named[key] = _EMPTY_FS
+            return _EMPTY_FS
+        inc_rels, path_rels, rel_refs, concat_text = facts
+        if not inc_rels and not path_rels and concat_text is None and not (is_build_rs and rel_refs):
+            index.compiled_named[key] = _EMPTY_FS
+            return _EMPTY_FS
+        here = posixpath.dirname(source)
+        compiled: set[str] = set()
+        for rel in inc_rels:
+            included = _follow(tree, here, rel)
+            if included is not None:
+                compiled.add(included)
+        if concat_text is not None:
+            compiled.update(_concat_includes(tree, crate, source, concat_text))
+        for rel in path_rels:
+            named = _follow(tree, here, rel)
+            if named is not None:
+                compiled.add(named)
+        if is_build_rs and rel_refs:
+            compiled |= _source_runtime(tree, index, crate, source)
+        result = frozenset(compiled) if compiled else _EMPTY_FS
+        index.compiled_named[key] = result
+        return result
+    text = index.read_source_for_compile(source, is_build_rs)
+    if text is None:
+        index.compiled_named[key] = _EMPTY_FS
+        return _EMPTY_FS
     here = posixpath.dirname(source)
-    compiled: set[str] = set()
+    compiled = set()
     if "include" in text:  # most sources include nothing: skip the regexes, which dominate a route's time
         for match in INCLUDE.finditer(text):
             included = _follow(tree, here, match.group(1))
@@ -314,21 +806,63 @@ def _source_names(tree, index: "_Index", crate: str, source: str) -> tuple[froze
             named = _follow(tree, here, match.group(1))
             if named is not None:
                 compiled.add(named)
-    at_run_time: set[str] = set()
-    if "../" in text:
-        for literal in RELATIVE_REF.findall(text):
+    if is_build_rs and "../" in text:
+        compiled |= _source_runtime(tree, index, crate, source)
+    result = frozenset(compiled) if compiled else _EMPTY_FS
+    index.compiled_named[key] = result
+    return result
+
+
+def _source_runtime(tree, index: "_Index", crate: str, source: str) -> frozenset[str]:
+    """The "../" paths SOURCE (of CRATE) reads at run time (or build time for build.rs). Memoized on INDEX."""
+    key = (crate, source)
+    cached = index.runtime_named.get(key)
+    if cached is not None:
+        return cached
+    facts = index.source_facts(source)
+    if facts is not None:
+        rel_refs = facts[2]
+        if not rel_refs:
+            index.runtime_named[key] = _EMPTY_FS
+            return _EMPTY_FS
+        here = posixpath.dirname(source)
+        at_run_time: set[str] = set()
+        for literal in rel_refs:
+            stripped = literal.lstrip("/")
             for anchor in (here, crate):
-                named = _follow(tree, anchor, literal.lstrip("/"))
-                # An ancestor of the crate (cmux-tui/, cmux-tui/crates/) is a tree walk, not a fixture: counting it
-                # would make the crate an input of every file beside it (cargo_affected.py skips them too).
-                if named and not crate.startswith(f"{named}/") and tree.resolve(named) is not None:
+                named = _follow(tree, anchor, stripped)
+                if named and not crate.startswith(f"{named}/") and index.exists(named):
                     at_run_time.add(named)
-    # A build script reads its "../" paths when the crate builds (cargo:rerun-if-changed, codegen inputs), so they
-    # count for a compile-only job and for every dependency, not only for the tested crate's run-time fixtures.
-    if source == f"{crate}/build.rs":
-        compiled |= at_run_time
-    index.named[key] = (frozenset(compiled), frozenset(at_run_time))
-    return index.named[key]
+        result = frozenset(at_run_time) if at_run_time else _EMPTY_FS
+        index.runtime_named[key] = result
+        return result
+    text = index.read_source_for_runtime(source)
+    if text is None:
+        index.runtime_named[key] = _EMPTY_FS
+        return _EMPTY_FS
+    here = posixpath.dirname(source)
+    at_run_time = set()
+    for literal in RELATIVE_REF.findall(text):
+        for anchor in (here, crate):
+            named = _follow(tree, anchor, literal.lstrip("/"))
+            # An ancestor of the crate (cmux-tui/, cmux-tui/crates/) is a tree walk, not a fixture: counting it
+            # would make the crate an input of every file beside it (cargo_affected.py skips them too).
+            if named and not crate.startswith(f"{named}/") and index.exists(named):
+                at_run_time.add(named)
+    result = frozenset(at_run_time) if at_run_time else _EMPTY_FS
+    index.runtime_named[key] = result
+    return result
+
+
+def _source_names(tree, index: "_Index", crate: str, source: str) -> tuple[frozenset[str], frozenset[str]]:
+    """What SOURCE (of CRATE) names: (compile-time reads, run-time "../" reads). Memoized on INDEX."""
+    key = (crate, source)
+    cached = index.named.get(key)
+    if cached is not None:
+        return cached
+    result = (_source_compiled(tree, index, crate, source), _source_runtime(tree, index, crate, source))
+    index.named[key] = result
+    return result
 
 
 def tested_crate_inputs(tree, crate_dir: str, features=(), references: bool = True, binaries: bool = False) -> list[str]:
@@ -351,56 +885,113 @@ def tested_crate_inputs(tree, crate_dir: str, features=(), references: bool = Tr
     binaries): CRATE_DIR is read like a dependency (no tests/, benches/, examples/, dev-dependencies or fixtures).
 
     Raises git_tree.Unreadable as crate_inputs does."""
-    shared = tomllib.loads(tree.text(f"{WORKSPACE}/Cargo.toml")).get("workspace", {}).get("dependencies", {})
-    root = tree.real(posixpath.normpath(crate_dir))
+    index = _index(tree)
+    shared = index.workspace_shared()
+    root = index.real(posixpath.normpath(crate_dir))
     # crate directory -> (features, default features on): grown until no edge adds one.
     built: dict[str, tuple[frozenset[str], bool]] = {}
-    manifests: dict[str, dict] = {}
-    queue = [(root, frozenset(features), True)]
-    while queue:
-        crate, wanted, uses_default = queue.pop()
-        if _outside(crate):
-            continue
-        crate = tree.real(crate)  # a symlinked crate directory is its target, as Path.resolve gave
-        if _outside(crate):
-            continue
-        if crate not in manifests:
-            if not tree.is_file(f"{crate}/Cargo.toml"):
+    frontier = [(root, frozenset(features), True)]
+    while frontier:
+        # Resolve frontier and pipeline any unread Cargo.toml manifests through tree._batch.
+        resolved_frontier: list[tuple[str, frozenset[str], bool]] = []
+        batch_manifests: list[str] = []
+        seen_manifests: set[str] = set()
+        for raw_crate, wanted, uses_default in frontier:
+            if _outside(raw_crate):
                 continue
-            try:
-                manifests[crate] = tomllib.loads(tree.text(f"{crate}/Cargo.toml"))
-            except tomllib.TOMLDecodeError as why:  # a ValueError still, now naming the manifest
-                raise ValueError(f"{crate}/Cargo.toml does not parse: {why}") from why
-        had, had_default = built.get(crate, (None, False))
-        now = (wanted | (had or frozenset()), uses_default or had_default)
-        if had is not None and now == (had, had_default):
-            continue
-        built[crate] = now
-        queue += _dependency_edges(manifests[crate], crate, WORKSPACE, shared, *now, dev=crate == root and not binaries)
+            crate = index.real(raw_crate)  # a symlinked crate directory is its target, as Path.resolve gave
+            if _outside(crate):
+                continue
+            resolved_frontier.append((crate, wanted, uses_default))
+            if crate not in index.manifests and crate not in index.manifest_errors and crate not in seen_manifests:
+                seen_manifests.add(crate)
+                if index.is_file(f"{crate}/Cargo.toml"):
+                    batch_manifests.append(f"{crate}/Cargo.toml")
+        if batch_manifests:
+            index.prefetch_blobs(batch_manifests)
+        next_frontier: list[tuple[str, frozenset[str], bool]] = []
+        for crate, wanted, uses_default in resolved_frontier:
+            manifest = index.manifest(crate, wrap_toml_error=True)
+            if manifest is None:
+                continue
+            had, had_default = built.get(crate, (None, False))
+            now = (wanted | (had or frozenset()), uses_default or had_default)
+            if had is not None and now == (had, had_default):
+                continue
+            built[crate] = now
+            next_frontier += _dependency_edges(manifest, crate, WORKSPACE, shared, *now, dev=crate == root and not binaries)
+        frontier = next_frontier
     if root not in built:
         raise git_tree.Unreadable(f"{tree.ref}: {crate_dir} has no Cargo.toml")
-    index = _index(tree)
-    inputs: set[str] = set()
-    scanned: list[tuple[str, str, bool]] = []  # (crate, source, its references count)
+    # Pipeline all needed .rs blobs for crates not yet aggregated on INDEX through tree._batch.
+    prefetch: list[str] = []
     for crate in built:
         if crate == WORKSPACE:
-            owned = sorted(_root_package_dirs(tree, manifests[crate]))
+            if index.root_package_dirs is None:
+                index.root_package_dirs = _root_package_dirs(tree, index.manifests[crate])
+            for d in index.root_package_dirs:
+                prefetch.extend(index.rust_under(d))
+        elif crate == root and not binaries:
+            cached_root = index.crate_root_cache.get(crate)
+            if cached_root is None or (references and cached_root[1] is None):
+                prefetch.extend(index.rust_under(crate))
+        elif crate not in index.crate_dep_cache:
+            prefix = f"{crate}/"
+            plen = len(prefix)
+            prefetch.extend(
+                s for s in index.rust_under(crate) if s[plen:].split("/", 1)[0] not in UNBUILT_TARGET_DIRS
+            )
+    if prefetch:
+        index.prefetch_blobs(prefetch)
+    inputs: set[str] = set()
+    for crate in built:
+        if crate == WORKSPACE:
+            owned = sorted(index.root_package_dirs)
             inputs |= set(owned)
-            scanned += [(crate, source, references and crate == root) for d in owned for source in index.rust_under(d)]
+            want_refs = references and crate == root
+            for d in owned:
+                for source in index.rust_under(d):
+                    inputs |= _source_compiled(tree, index, crate, source)
+                    if want_refs:
+                        inputs |= _source_runtime(tree, index, crate, source)
             continue
         if crate == root and not binaries:
             inputs.add(crate)
-            scanned += [(crate, source, references) for source in index.rust_under(crate)]
+            cached_root = index.crate_root_cache.get(crate)
+            if cached_root is None:
+                all_compiled: set[str] = set()
+                all_refs: set[str] | None = set() if references else None
+                for source in index.rust_under(crate):
+                    all_compiled |= _source_compiled(tree, index, crate, source)
+                    if all_refs is not None:
+                        all_refs |= _source_runtime(tree, index, crate, source)
+                cached_root = (frozenset(all_compiled), frozenset(all_refs) if all_refs is not None else None)
+                index.crate_root_cache[crate] = cached_root
+            elif references and cached_root[1] is None:
+                all_refs_set: set[str] = set()
+                for source in index.rust_under(crate):
+                    all_refs_set |= _source_runtime(tree, index, crate, source)
+                cached_root = (cached_root[0], frozenset(all_refs_set))
+                index.crate_root_cache[crate] = cached_root
+            inputs |= cached_root[0]
+            if references and cached_root[1]:
+                inputs |= cached_root[1]
             continue
-        prefix = f"{crate}/"
-        inputs |= {path for path in index.children.get(crate, ()) if path[len(prefix):] not in UNBUILT_TARGET_DIRS}
-        scanned += [(crate, source, False) for source in index.rust_under(crate)
-                    if source[len(prefix):].split("/", 1)[0] not in UNBUILT_TARGET_DIRS]
-    for crate, source, references in scanned:
-        compiled, at_run_time = _source_names(tree, index, crate, source)
-        inputs |= compiled
-        if references:
-            inputs |= at_run_time
+        cached_dep = index.crate_dep_cache.get(crate)
+        if cached_dep is None:
+            prefix = f"{crate}/"
+            plen = len(prefix)
+            children = frozenset(
+                path for path in index.children.get(crate, ()) if path[plen:] not in UNBUILT_TARGET_DIRS
+            )
+            dep_compiled: set[str] = set()
+            for source in index.rust_under(crate):
+                if source[plen:].split("/", 1)[0] not in UNBUILT_TARGET_DIRS:
+                    dep_compiled |= _source_compiled(tree, index, crate, source)
+            cached_dep = (children, frozenset(dep_compiled))
+            index.crate_dep_cache[crate] = cached_dep
+        inputs |= cached_dep[0]
+        inputs |= cached_dep[1]
     return sorted(inputs)
 
 
@@ -493,6 +1084,620 @@ def judge(head: str | None, retry: str | None, base: str | None, job: str, recen
                            for name in verdict.shared]
 
 
+_PRISM_RUST_PARITY_SCOPE = "ci-rust-parity"
+_PRISM_RUST_PARITY_SCHEMA = "cmux-rust-parity-pass/v1"
+_PRISM_RUST_PARITY_TTL_S = 604800
+_PRISM_CONNECT_TIMEOUT_S = 0.5
+_PRISM_IO_TIMEOUT_S = 2.0
+_PRISM_MAX_BODY_BYTES = 16384
+_PRISM_MAX_VERDICT_BYTES = 4096
+_PRISM_DEFAULT_SOCKET = "/run/cmux-prismd/prismd.sock"
+_PRISM_OVERLAY_ROOTS = ("scripts/ci", "tests")
+_PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
+    "clippy-changed": (
+        "cmux-tui",
+        "ghostty-next",
+        ".cargo/config.toml",
+        "scripts/cmux-next/rust_panic_ratchet.py",
+        "scripts/cmux-next/rust-panic-baseline.json",
+        "plans/cmux-next/rust-panic-free.md",
+        ".github/scripts/cmux-tui-clippy-changed.py",
+        ".github/scripts/cmux-tui-fmt-changed.py",
+        ".github/scripts/test_cmux_tui_clippy_changed.py",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+    "compile-rust": (
+        "cmux-tui",
+        "workers/cmux-vm",
+        "ghostty-next",
+        ".cargo/config.toml",
+        ".github/scripts/cmux-tui-clippy-changed.py",
+        ".github/scripts/cmux-tui-fmt-changed.py",
+        ".github/scripts/test_cmux_tui_clippy_changed.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+    "head-check": (
+        "cmux-tui",
+        "ghostty-next",
+        ".cargo/config.toml",
+        ".go-version",
+        "go.mod",
+        "scripts/cmux-next/cargo-locks.py",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+    "member-tests": (
+        "cmux-tui",
+        "ghostty-next",
+        ".cargo/config.toml",
+        "scripts/ci/cmux-next-member-tests.sh",
+        "scripts/ci/cmux-next-daemon-test-packages.sh",
+        "scripts/ci/cmux-tui-test-target.sh",
+        "scripts/ci/acpmux-test-shards.py",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/cmux-next/run-v2-gates.sh",
+        "scripts/cmux-next/tests/run-v2-gates.test.sh",
+        "scripts/cmux-next/v2-gates.d",
+    ),
+    "daemon-tests": (
+        "cmux-tui",
+        "ghostty-next",
+        ".cargo/config.toml",
+        "scripts/ci/cmux-next-daemon-tests.sh",
+        "scripts/ci/cmux-next-daemon-test-packages.sh",
+        "scripts/ci/acpmux-test-shards.py",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/cmux-next/run-v2-gates.sh",
+        "scripts/cmux-next/tests/run-v2-gates.test.sh",
+        "scripts/cmux-next/v2-gates.d",
+    ),
+    "host-identity": (
+        "cmux-tui/crates/cmux-host",
+        "cmux-tui/Cargo.toml",
+        "cmux-tui/Cargo.lock",
+        ".cargo/config.toml",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+}
+
+
+class _PrismUnixConn(http.client.HTTPConnection):
+    def __init__(self, sock_path: str, timeout: float = _PRISM_IO_TIMEOUT_S) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self) -> None:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self._sock_path)
+        self.sock = sock
+
+
+def _prism_is_disabled(env: Mapping[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if (e.get("CMUX_PRISMD_DISABLE") or "").strip() == "1":
+        return True
+    if (e.get("CMUX_PRISM_DAEMON") or "").strip().lower() in ("0", "off", "false", "no"):
+        return True
+    if (e.get("CMUX_RUST_PARITY_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if (e.get("CMUX_FEAT_PARITY_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
+        return True
+    return False
+
+
+def _prism_probe_socket(path: str, timeout_s: float = _PRISM_CONNECT_TIMEOUT_S) -> bool:
+    if not path or not hasattr(socket, "AF_UNIX"):
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(st.st_mode):
+        return False
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout_s)
+    try:
+        sock.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def _prism_resolve_socket(env: Mapping[str, str] | None = None) -> str:
+    if not hasattr(socket, "AF_UNIX"):
+        return ""
+    e = os.environ if env is None else env
+    if _prism_is_disabled(e):
+        return ""
+    # Rule #0 (Yield-If-Set): preserve explicit PRISM_DAEMON_SOCKET, including "" as explicit disable.
+    if "PRISM_DAEMON_SOCKET" in e:
+        explicit = (e.get("PRISM_DAEMON_SOCKET") or "").strip()
+        return explicit if (explicit and _prism_probe_socket(explicit)) else ""
+    candidates: list[str] = []
+    cmux_sock = (e.get("CMUX_PRISMD_SOCKET") or "").strip()
+    if cmux_sock:
+        candidates.append(cmux_sock)
+    real_home = ""
+    if pwd is not None:
+        try:
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            real_home = ""
+    if real_home:
+        candidates.append(os.path.join(real_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    env_home = (e.get("HOME") or "").strip()
+    if env_home and env_home != real_home:
+        candidates.append(os.path.join(env_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    candidates.append(_PRISM_DEFAULT_SOCKET)
+    xdg_runtime = (e.get("XDG_RUNTIME_DIR") or "").strip()
+    if xdg_runtime:
+        candidates.append(os.path.join(xdg_runtime, "cmux-prismd", "prismd.sock"))
+    seen: set[str] = set()
+    for cand in candidates:
+        if not cand or cand in seen:
+            continue
+        seen.add(cand)
+        if _prism_probe_socket(cand):
+            return cand
+    return ""
+
+
+def _prism_is_overlay_rel(rel: str) -> bool:
+    norm = rel.rstrip("/")
+    for root in _PRISM_OVERLAY_ROOTS:
+        if norm == root or norm.startswith(root + "/"):
+            return True
+    return False
+
+
+def _prism_is_pycache_rel(rel: str) -> bool:
+    parts = rel.rstrip("/").split("/")
+    return "__pycache__" in parts or parts[-1].endswith((".pyc", ".pyo"))
+
+
+def _prism_repo_overlay_digest(repo: Path) -> str | None:
+    """Return '' when clean, a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`)
+    are modified/untracked/deleted (regular files only, no symlinks), or None on any other dirty path/error."""
+    if not (repo / ".git").exists():
+        return None
+    try:
+        proc = run_bounded(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=all"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    if not proc.stdout:
+        return ""
+    records: dict[str, str] = {}
+    tokens = proc.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec:
+            continue
+        if len(rec) < 4 or rec[2:3] != b" ":
+            return None
+        code = rec[:2].decode("ascii", "replace")
+        rel = os.fsdecode(rec[3:])
+        if not _prism_is_overlay_rel(rel):
+            return None
+        if code == "??" and _prism_is_pycache_rel(rel):
+            continue
+        records[rel] = code
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx >= len(tokens) or not tokens[idx]:
+                return None
+            orig = os.fsdecode(tokens[idx])
+            idx += 1
+            if not _prism_is_overlay_rel(orig):
+                return None
+            records.setdefault(orig, code)
+    if not records:
+        return ""
+    try:
+        repo_real = os.path.realpath(str(repo))
+    except OSError:
+        return None
+    verified_parents: set[str] = set()
+    h = hashlib.sha256()
+    for rel in sorted(records):
+        code = records[rel]
+        parent_rel = os.path.dirname(rel)
+        if parent_rel not in verified_parents:
+            parent_path = os.path.join(str(repo), parent_rel) if parent_rel else str(repo)
+            expected_parent = os.path.join(repo_real, parent_rel) if parent_rel else repo_real
+            try:
+                if os.path.realpath(parent_path) != expected_parent:
+                    return None
+            except OSError:
+                return None
+            verified_parents.add(parent_rel)
+        full = repo / rel
+        try:
+            st = os.lstat(full)
+        except FileNotFoundError:
+            h.update(rel.encode("utf-8") + b"\0" + code.encode("ascii") + b"\0deleted\n")
+            continue
+        except OSError:
+            return None
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        try:
+            file_dig = hashlib.sha256(full.read_bytes()).hexdigest()
+        except OSError:
+            return None
+        mode_str = f"{stat.S_IMODE(st.st_mode):04o}"
+        h.update(
+            rel.encode("utf-8")
+            + b"\0"
+            + code.encode("ascii")
+            + b"\0"
+            + mode_str.encode("ascii")
+            + b"\0"
+            + file_dig.encode("ascii")
+            + b"\n"
+        )
+    return h.hexdigest()
+
+
+def _prism_write_allowed(env: Mapping[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if (e.get("CMUX_RUST_PARITY_PRISM_WRITE") or "1").strip().lower() in ("0", "false", "off", "no"):
+        return False
+    if e.get("GITHUB_ACTIONS") == "true" and (e.get("GITHUB_EVENT_NAME") or "").startswith("pull_request"):
+        event_path = (e.get("GITHUB_EVENT_PATH") or "").strip()
+        repo = (e.get("GITHUB_REPOSITORY") or "").strip()
+        if not event_path or not repo:
+            return False
+        try:
+            event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+            head_repo = event["pull_request"]["head"]["repo"]["full_name"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        if head_repo != repo:
+            return False
+    return True
+
+
+def _prism_resolve_git_specs(repo: Path, specs: list[str]) -> list[str] | None:
+    """Resolve git object specs via one `git cat-file --batch-check` call."""
+    if not specs:
+        return []
+    try:
+        proc = run_bounded(
+            ["git", "-C", str(repo), "cat-file", "--batch-check=%(objecttype) %(objectname)"],
+            input="\n".join(specs) + "\n",
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = proc.stdout.splitlines()
+    if len(lines) != len(specs):
+        return None
+    out: list[str] = []
+    for line in lines:
+        if line.endswith(" missing"):
+            out.append("missing")
+        else:
+            parts = line.split()
+            if len(parts) < 2:
+                return None
+            out.append(f"{parts[0]}:{parts[1]}")
+    return out
+
+
+def _prism_cargo_manifests_digest(repo: Path, ref: str) -> str | None:
+    """Digest every tracked Cargo.toml / Cargo.lock in REF (for head-check's whole-repo cargo-locks.py)."""
+    try:
+        proc = run_bounded(
+            ["git", "-C", str(repo), "ls-tree", "-r", "-z", ref],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    entries: list[tuple[str, str]] = []
+    for item in proc.stdout.split(b"\0"):
+        if not item:
+            continue
+        sep = item.find(b"\t")
+        if sep < 0:
+            continue
+        meta = item[:sep].decode("ascii", "replace").split()
+        rel = os.fsdecode(item[sep + 1 :])
+        if len(meta) < 3:
+            continue
+        base = posixpath.basename(rel)
+        if base in ("Cargo.toml", "Cargo.lock"):
+            entries.append((rel, f"{meta[0]}:{meta[1]}:{meta[2]}"))
+    entries.sort()
+    h = hashlib.sha256()
+    for rel, sig in entries:
+        h.update(rel.encode("utf-8") + b"\0" + sig.encode("ascii") + b"\n")
+    return h.hexdigest()
+
+
+def _prism_parity_key(
+    repo: Path,
+    mode: str,
+    base_sha: str,
+    overlay_digest: str,
+    env: Mapping[str, str] | None = None,
+    *,
+    extra: str = "",
+) -> str | None:
+    inputs = _PRISM_PARITY_INPUTS.get(mode)
+    if not inputs:
+        return None
+    needs_base = mode not in ("member-tests", "daemon-tests", "host-identity")
+    extra_closure_paths: list[str] = []
+    if mode == "host-identity":
+        try:
+            c_dirs, c_files = crate_inputs(repo, "cmux-tui/crates/cmux-host")
+        except Exception:  # noqa: BLE001 - fail-closed if crate graph cannot be read
+            return None
+        extra_closure_paths = sorted(set(c_dirs) | set(c_files))
+        if not extra_closure_paths:
+            return None
+    if needs_base and not re.fullmatch(r"[0-9a-f]{40}", base_sha):
+        return None
+    specs = ["HEAD^{commit}"]
+    if needs_base:
+        specs.append(f"{base_sha}^{{commit}}")
+    specs.extend(f"HEAD:{p}" for p in inputs)
+    if needs_base:
+        specs.extend(f"{base_sha}:{p}" for p in inputs)
+    elif extra_closure_paths:
+        specs.extend(f"HEAD:{p}" for p in extra_closure_paths)
+    resolved = _prism_resolve_git_specs(repo, specs)
+    if resolved is None:
+        return None
+    if not resolved[0].startswith("commit:"):
+        return None
+    n = len(inputs)
+    e = os.environ if env is None else env
+    if needs_base:
+        if not resolved[1].startswith("commit:"):
+            return None
+        head_oids = [[p, oid] for p, oid in zip(inputs, resolved[2 : 2 + n])]
+        base_oids = [[p, oid] for p, oid in zip(inputs, resolved[2 + n : 2 + 2 * n])]
+        doc: dict[str, object] = {
+            "schema": _PRISM_RUST_PARITY_SCHEMA,
+            "mode": mode,
+            "head_inputs": head_oids,
+            "base_inputs": base_oids,
+            "overlay_digest": overlay_digest,
+            "platform": [platform.system(), platform.machine()],
+            "zig_cpu": (e.get("CMUX_GHOSTTY_VT_ZIG_CPU") or "baseline").strip(),
+        }
+        if mode == "head-check":
+            head_manifests = _prism_cargo_manifests_digest(repo, "HEAD")
+            base_manifests = _prism_cargo_manifests_digest(repo, base_sha)
+            if head_manifests is None or base_manifests is None:
+                return None
+            doc["head_cargo_manifests"] = head_manifests
+            doc["base_cargo_manifests"] = base_manifests
+    else:
+        head_oids = [[p, oid] for p, oid in zip(inputs, resolved[1 : 1 + n])]
+        doc = {
+            "schema": _PRISM_RUST_PARITY_SCHEMA,
+            "mode": mode,
+            "extra": extra,
+            "head_inputs": head_oids,
+            "overlay_digest": overlay_digest,
+            "platform": [platform.system(), platform.machine()],
+            "zig_cpu": (e.get("CMUX_GHOSTTY_VT_ZIG_CPU") or "baseline").strip(),
+            "test_shard": (e.get("ACPMUX_TEST_SHARD") or "").strip(),
+            "dev_debug": (e.get("CARGO_PROFILE_DEV_DEBUG") or "").strip(),
+            "fast_test_debug": (e.get("CARGO_PROFILE_FAST_TEST_DEBUG") or "").strip(),
+        }
+        if extra_closure_paths:
+            doc["crate_closure"] = [[p, oid] for p, oid in zip(extra_closure_paths, resolved[1 + n :])]
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _prism_ac_has_one(sock_path: str, digest_hex: str) -> bool:
+    key = f"{_PRISM_RUST_PARITY_SCOPE}/{digest_hex}"
+    body = json.dumps({"keys": [key]}, separators=(",", ":")).encode("utf-8")
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "POST",
+            "/v1/ac/has",
+            body=body,
+            headers={"Content-Type": "application/json", "Content-Length": str(len(body)), "Connection": "close"},
+        )
+        resp = conn.getresponse()
+        raw = resp.read(65536)
+        if resp.status != 200:
+            return False
+        data = json.loads(raw.decode("utf-8"))
+        present = data.get("present") if isinstance(data, dict) else None
+        return isinstance(present, list) and (key in present or digest_hex in present)
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_ac_get(sock_path: str, digest_hex: str, expected_mode: str, expected_overlay: str) -> dict | None:
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_RUST_PARITY_SCOPE}/{digest_hex}", headers={"Connection": "close"})
+        resp = conn.getresponse()
+        raw = resp.read(_PRISM_MAX_BODY_BYTES + 4096)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if (
+            isinstance(data, dict)
+            and data.get("schema") == _PRISM_RUST_PARITY_SCHEMA
+            and data.get("ok") is True
+            and data.get("mode") == expected_mode
+            and (data.get("overlay_digest") or "") == expected_overlay
+        ):
+            return data
+        return None
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_ac_put(sock_path: str, digest_hex: str, mode: str, overlay_digest: str, verdict_line: str) -> bool:
+    doc = {
+        "schema": _PRISM_RUST_PARITY_SCHEMA,
+        "ok": True,
+        "mode": mode,
+        "overlay_digest": overlay_digest,
+        "verdict_line": verdict_line,
+    }
+    body = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(body) > _PRISM_MAX_BODY_BYTES:
+        return False
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_RUST_PARITY_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_RUST_PARITY_TTL_S),
+                "Connection": "close",
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def prism_parity_check(
+    repo: Path,
+    mode: str,
+    base_sha: str,
+    state_file: Path,
+    *,
+    verdict_out: Path | None = None,
+    extra: str = "",
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    """Probe local prismd L1 AC for `feat-parity-check.sh` / `cmux-next-member-tests.sh` pass."""
+    sock_path = _prism_resolve_socket(env)
+    if not sock_path:
+        return False
+    overlay_digest = _prism_repo_overlay_digest(repo)
+    if overlay_digest is None:
+        return False
+    key = _prism_parity_key(repo, mode, base_sha, overlay_digest, env=env, extra=extra)
+    if not key:
+        return False
+    try:
+        state_file.write_text(
+            json.dumps(
+                {
+                    "schema": _PRISM_RUST_PARITY_SCHEMA,
+                    "mode": mode,
+                    "key": key,
+                    "overlay_digest": overlay_digest,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+    if not _prism_ac_has_one(sock_path, key):
+        return False
+    hit = _prism_ac_get(sock_path, key, mode, overlay_digest)
+    if hit is None:
+        return False
+    verdict_line = hit.get("verdict_line")
+    if verdict_out is not None and isinstance(verdict_line, str) and verdict_line:
+        try:
+            verdict_out.write_text(verdict_line.rstrip("\n") + "\n", encoding="utf-8")
+        except OSError:
+            pass
+    print(f"feat-parity-check ({mode}): prismd L1 AC hit (scope={_PRISM_RUST_PARITY_SCOPE}, key={key[:12]})")
+    return True
+
+
+def prism_parity_record(
+    repo: Path,
+    state_file: Path,
+    *,
+    verdict_file: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    """Record a verified green `feat-parity-check.sh` clippy-changed / compile-rust run in prismd L1 AC."""
+    if not _prism_write_allowed(env):
+        return False
+    sock_path = _prism_resolve_socket(env)
+    if not sock_path:
+        return False
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(state, dict) or state.get("schema") != _PRISM_RUST_PARITY_SCHEMA:
+        return False
+    mode = state.get("mode")
+    key = state.get("key")
+    expected_overlay = state.get("overlay_digest")
+    if not isinstance(mode, str) or not isinstance(key, str) or not isinstance(expected_overlay, str):
+        return False
+    current_overlay = _prism_repo_overlay_digest(repo)
+    if current_overlay is None or current_overlay != expected_overlay:
+        return False
+    verdict_line = ""
+    if verdict_file is not None and verdict_file.is_file():
+        try:
+            raw = verdict_file.read_text(encoding="utf-8", errors="replace").strip()
+            if len(raw.encode("utf-8")) <= _PRISM_MAX_VERDICT_BYTES:
+                verdict_line = raw
+        except OSError:
+            verdict_line = ""
+    return _prism_ac_put(sock_path, key, mode, expected_overlay, verdict_line)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -508,7 +1713,34 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--job", default="cargo test")
     one.add_argument("--recent-base", type=Path, help="the base branch's own last whole log of the job")
     one.add_argument("--recent-base-label", default="the base branch's last run")
+    pchk = sub.add_parser("prism-check", help="probe local prismd L1 AC for Rust parity / member-tests pass")
+    pchk.add_argument("--repo", type=Path, default=Path("."))
+    pchk.add_argument("--mode", required=True, choices=tuple(_PRISM_PARITY_INPUTS))
+    pchk.add_argument("--base", default="")
+    pchk.add_argument("--extra", default="")
+    pchk.add_argument("--state", required=True, type=Path)
+    pchk.add_argument("--verdict-out", type=Path)
+    prec = sub.add_parser("prism-record", help="record a verified green Rust parity / member-tests pass")
+    prec.add_argument("--repo", type=Path, default=Path("."))
+    prec.add_argument("--state", required=True, type=Path)
+    prec.add_argument("--verdict-file", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "prism-check":
+        return (
+            0
+            if prism_parity_check(
+                args.repo,
+                args.mode,
+                args.base,
+                args.state,
+                verdict_out=args.verdict_out,
+                extra=args.extra,
+            )
+            else 1
+        )
+    if args.command == "prism-record":
+        prism_parity_record(args.repo, args.state, verdict_file=args.verdict_file)
+        return 0
     if args.command == "touches":
         hits = touches(args.repo, args.crate, [line.strip() for line in sys.stdin if line.strip()])
         for path in hits[:20]:
