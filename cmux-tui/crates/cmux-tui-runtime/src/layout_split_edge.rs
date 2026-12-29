@@ -188,9 +188,13 @@ fn exact_split_for_pane_edge_walk(
             SplitDir::Down => b_rect.y,
         };
         let matches_boundary = match edge {
-            SplitEdge::Right => pane_in_a && pane_rect.x + pane_rect.width == boundary,
+            SplitEdge::Right => {
+                pane_in_a && pane_rect.x.saturating_add(pane_rect.width) == boundary
+            }
             SplitEdge::Left => pane_in_b && pane_rect.x == boundary,
-            SplitEdge::Bottom => pane_in_a && pane_rect.y + pane_rect.height == boundary,
+            SplitEdge::Bottom => {
+                pane_in_a && pane_rect.y.saturating_add(pane_rect.height) == boundary
+            }
             SplitEdge::Top => pane_in_b && pane_rect.y == boundary,
         };
         if matches_boundary {
@@ -230,9 +234,13 @@ fn split_for_pane_edge_walk(
             SplitDir::Down => b_rect.y,
         };
         let matches_boundary = match edge {
-            SplitEdge::Right => pane_in_a && pane_rect.x + pane_rect.width == boundary,
+            SplitEdge::Right => {
+                pane_in_a && pane_rect.x.saturating_add(pane_rect.width) == boundary
+            }
             SplitEdge::Left => pane_in_b && pane_rect.x == boundary,
-            SplitEdge::Bottom => pane_in_a && pane_rect.y + pane_rect.height == boundary,
+            SplitEdge::Bottom => {
+                pane_in_a && pane_rect.y.saturating_add(pane_rect.height) == boundary
+            }
             SplitEdge::Top => pane_in_b && pane_rect.y == boundary,
         };
         if matches_boundary {
@@ -293,22 +301,64 @@ pub fn split_sides(area: Rect, dir: SplitDir, ratio: f32) -> (Rect, Rect) {
     }
 }
 
+pub(super) fn round_f32_to_u16(value: f32) -> u16 {
+    if !value.is_finite() || value <= 0.0 {
+        return 0;
+    }
+    let clamped = value.round().clamp(0.0, f32::from(u16::MAX));
+    let bits = clamped.to_bits();
+    let exp = i32::try_from((bits >> 23) & 0xFF).unwrap_or(0).saturating_sub(127);
+    if exp < 0 {
+        return 0;
+    }
+    let mantissa = (bits & 0x007F_FFFF) | 0x0080_0000;
+    let shift = 23_i32.saturating_sub(exp);
+    let raw = if shift >= 0 {
+        mantissa >> u32::try_from(shift).unwrap_or(0)
+    } else {
+        mantissa.checked_shl(u32::try_from(shift.saturating_neg()).unwrap_or(0)).unwrap_or(u32::MAX)
+    };
+    u16::try_from(raw).unwrap_or(u16::MAX)
+}
+
+fn round_f64_to_u64(value: f64) -> u64 {
+    if !value.is_finite() || value <= 0.0 {
+        return 0;
+    }
+    let rounded = value.round();
+    if rounded >= 18_446_744_073_709_551_616.0 {
+        return u64::MAX;
+    }
+    let bits = rounded.to_bits();
+    let exp = i32::try_from((bits >> 52) & 0x7FF).unwrap_or(0).saturating_sub(1023);
+    if exp < 0 {
+        return 0;
+    }
+    let mantissa = (bits & 0x000F_FFFF_FFFF_FFFF) | 0x0010_0000_0000_0000;
+    let shift = 52_i32.saturating_sub(exp);
+    if shift >= 0 {
+        mantissa >> u32::try_from(shift).unwrap_or(0)
+    } else {
+        mantissa.checked_shl(u32::try_from(shift.saturating_neg()).unwrap_or(0)).unwrap_or(u64::MAX)
+    }
+}
+
 pub(super) fn split_extent(extent: u16, ratio: f32) -> (u16, u16) {
     if extent == 0 {
         return (0, 0);
     }
-    let first = ((f32::from(extent)) * ratio).round() as u16;
+    let first = round_f32_to_u16(f32::from(extent) * ratio);
     let first = first.clamp(1, extent.saturating_sub(1).max(1));
-    (first, extent - first)
+    (first, extent.saturating_sub(first))
 }
 
 pub(super) fn split_virtual_extent(extent: u64, ratio: f32) -> (u64, u64) {
     if extent == 0 {
         return (0, 0);
     }
-    let first = ((extent as f64) * f64::from(ratio)).round() as u64;
+    let first = round_f64_to_u64((extent as f64) * f64::from(ratio));
     let first = first.clamp(1, extent.saturating_sub(1).max(1));
-    (first, extent - first)
+    (first, extent.saturating_sub(first))
 }
 
 pub(super) fn split_virtual_sides(

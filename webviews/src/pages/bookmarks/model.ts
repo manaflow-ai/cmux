@@ -159,7 +159,12 @@ export function hasSubfolders(tree: Tree, id: string): boolean {
 
 /** How many URL bookmarks sit directly in `folder` (Open All (n)). */
 export function urlCount(tree: Tree, folder: string): number {
-  return childrenOf(tree, folder).filter((node) => node.kind === "url").length;
+  const children = childrenOf(tree, folder);
+  let count = 0;
+  for (let i = 0; i < children.length; i += 1) {
+    if (children[i]!.kind === "url") count += 1;
+  }
+  return count;
 }
 
 /** A URL typed in the editor, else null. Text without a scheme gets `https://`; `localhost:3000`

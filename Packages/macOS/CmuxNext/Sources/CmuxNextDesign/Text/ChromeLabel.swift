@@ -40,6 +40,7 @@ open class ChromeLabel: NSView {
     open var attributedStringValue: NSAttributedString {
         get { LabelText.styled(content, font: font, color: textColor) }
         set {
+            if hasRunAttributes, content.isEqual(to: newValue) { return }
             content = newValue.copy() as? NSAttributedString ?? newValue
             hasRunAttributes = true
             textDidChange()
@@ -253,6 +254,7 @@ open class ChromeLabel: NSView {
     }
 
     private func textDidChange() {
+        textVersion &+= 1
         measured.removeAll()
         endSelection()
         invalidateIntrinsicContentSize()
@@ -261,13 +263,17 @@ open class ChromeLabel: NSView {
 
     // MARK: Drawing
 
+    private static let noActions: [String: any CAAction] = [
+        "backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(),
+        "contents": NSNull(), "frame": NSNull(), "contentsScale": NSNull(), "hidden": NSNull(),
+    ]
     /// The text color, masked by ``glyphs``.
     private let fill = CALayer()
     private let glyphs = CALayer()
+    private var textVersion: UInt64 = 0
     /// What ``glyphs`` shows now and in which stem weight; a different one draws them again.
-    private var drawn: (ink: Ink, weight: Int)?
-    /// The glyph image of `drawn.ink` per stem weight: a color change between two weights (a
-    /// selected row's color and its plain one) swaps images and draws each weight once.
+    private var drawn: (key: DrawnKey, weight: Int)?
+    /// The glyph image per stem weight for the current `drawn.key` (swaps without rebuilding `inkText`).
     private var images: [Int: CGImage] = [:]
     /// How many times the glyphs were drawn into a new image (a swap to a kept weight's image and an empty text are not one). For tests
     /// that name the labels a pane width change draws again (HomeResizeChromeWasteTests, HomeResizeHistoryLabelTests).
@@ -278,11 +284,8 @@ open class ChromeLabel: NSView {
     override open func updateLayer() {
         guard let layer else { return }
         if fill.superlayer !== layer {
-            let still: [String: any CAAction] = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(),
-                                                 "contents": NSNull(), "frame": NSNull(), "contentsScale": NSNull(),
-                                                 "hidden": NSNull()]
-            fill.actions = still
-            glyphs.actions = still
+            fill.actions = Self.noActions
+            glyphs.actions = Self.noActions
             fill.mask = glyphs
             layer.addSublayer(fill)
         }
@@ -294,16 +297,15 @@ open class ChromeLabel: NSView {
         let scale = window?.backingScaleFactor ?? layer.contentsScale
         if fill.frame != layer.bounds { fill.frame = layer.bounds }
         let color = textColor?.cgColor, weight = GlyphMask.weight(of: color)
-        let ink = Ink(text: inkText(color: nil), shape: shape, size: bounds.size, scale: scale)
-        guard drawn?.ink != ink || drawn?.weight != weight else { return }
-        if drawn?.ink != ink { images = [:] }
-        drawn = (ink, weight)
+        let key = DrawnKey(textVersion: textVersion, size: bounds.size, scale: scale)
+        guard drawn?.key != key || drawn?.weight != weight else { return }
+        if drawn?.key != key { images = [:] }
+        drawn = (key, weight)
         let kept = images[weight]
-        if kept == nil, ink.text.length > 0 { glyphDraws += 1 }
-        let image = kept ?? glyphImage(ink, color: color)
+        if kept == nil, content.length > 0 { glyphDraws += 1 }
+        let image = kept ?? glyphImage(size: key.size, scale: key.scale, color: color)
         images[weight] = image
         glyphs.contents = image
-        // The image at its own pixel size, top edge on top.
         GlyphMask.place(glyphs, in: fill, scale: scale)
     }
 
@@ -332,22 +334,18 @@ open class ChromeLabel: NSView {
     }
 
     /// The glyph coverage, upright, in the text color's stem weight, at the backing scale.
-    private func glyphImage(_ ink: Ink, color: CGColor?) -> CGImage? {
-        guard ink.text.length > 0 else { return nil }
-        return GlyphMask.image(size: ink.size, scale: ink.scale, ink: color) { ctx, opaque in
-            let text = NSMutableAttributedString(attributedString: ink.text)
+    private func glyphImage(size: CGSize, scale: CGFloat, color: CGColor?) -> CGImage? {
+        guard content.length > 0 else { return nil }
+        let base = inkText(color: nil), shape = self.shape
+        return GlyphMask.image(size: size, scale: scale, ink: color) { ctx, opaque in
+            let text = NSMutableAttributedString(attributedString: base)
             text.addAttribute(.foregroundColor, value: NSColor(cgColor: opaque) ?? .black, range: NSRange(location: 0, length: text.length))
-            LabelText.draw(text, shape: ink.shape, in: ink.size, context: ctx)
+            LabelText.draw(text, shape: shape, in: size, context: ctx)
         }
     }
 
     /// What the glyphs show (not their color).
-    private struct Ink: Equatable {
-        var text: NSAttributedString
-        var shape: LabelText.Shape
-        var size: CGSize
-        var scale: CGFloat
-    }
+    private struct DrawnKey: Equatable { var textVersion: UInt64; var size: CGSize; var scale: CGFloat }
 
     // MARK: Selection
 

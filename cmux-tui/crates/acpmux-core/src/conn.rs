@@ -3,6 +3,8 @@
 use crate::hub::HubError;
 use acpmux_list_types::resume::ResumeErrorClass;
 mod list;
+mod parse;
+use parse::PendingFrame;
 #[cfg(test)]
 mod replay_gates;
 use crate::wire::{
@@ -354,7 +356,7 @@ async fn run_connection<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     let wake = state.lock().map_err(|_| poisoned())?.wake.clone();
     let mut decoder = crate::wire::FrameDecoder::default();
     let mut buffer = [0_u8; 16 * 1024];
-    let mut pending = VecDeque::<(Frame, Class)>::new();
+    let mut pending = VecDeque::<PendingFrame>::new();
     let mut writing: Option<WritingFrame> = None;
     let mut hello_seen = false;
     loop {
@@ -371,13 +373,13 @@ async fn run_connection<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         if writing.is_none() {
             writing = state.lock().map_err(|_| poisoned())?.take().map(WritingFrame::new);
         }
-        let can_process = if let Some((frame, class)) = pending.front() {
+        let can_process = if let Some(next) = pending.front() {
             let state = state.lock().map_err(|_| poisoned())?;
             // One chat `page` or `blob` waits for its answer at a time. A second waits here,
             // and the socket is not read, until the first is answered; offers go on meanwhile.
             // A relayed list page never waits here (decision 299).
-            let waits = state.has_unanswered() && *class == Class::Later;
-            !waits && (state.request_room() || (hello_seen && known_control(frame, &state)))
+            let waits = state.has_unanswered() && next.class == Class::Later;
+            !waits && (state.request_room() || (hello_seen && next.is_known_control(&state)))
         } else {
             false
         };
@@ -393,19 +395,20 @@ async fn run_connection<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
             }
             _ = wake.notified() => {}
             _ = std::future::ready(()), if can_process => {
-                let Some((frame, class)) = pending.pop_front() else { continue };
+                let Some(next) = pending.pop_front() else { continue };
+                let mut next = next;
                 let control = {
                     let mut state = state.lock().map_err(|_| poisoned())?;
-                    if hello_seen && known_control(&frame, &state) {
+                    if hello_seen && next.is_known_control(&state) {
                         // Validate and apply under the SAME lock. A source drop
                         // cannot turn this reply-free control into an error
                         // after we chose to process it without a reply reserve.
-                        match frame.decode_json::<Request>()? {
-                            Request::Credit(credit) => {
+                        match next.parsed.take() {
+                            Some(Ok(Request::Credit(credit))) => {
                                 let sid = credit.sid.clone();
                                 Some(Control::Credit(sid, state.credit(credit)?))
                             }
-                            Request::Unsub(unsub) => {
+                            Some(Ok(Request::Unsub(unsub))) => {
                                 if state.unsubscribe(&unsub.sid) {
                                     Some(Control::End(unsub.sid))
                                 } else {
@@ -416,7 +419,7 @@ async fn run_connection<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                             _ => return Err(poisoned()),
                         }
                     } else if state.reserve_reply() { None }
-                    else { pending.push_front((frame, class)); continue; }
+                    else { pending.push_front(next); continue; }
                 };
                 if let Some(control) = control {
                     match control {
@@ -430,14 +433,14 @@ async fn run_connection<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 let result = process_frame(
                     &state,
                     source.clone(),
-                    (&frame, class),
+                    (next.parsed.take(), next.class),
                     &mut hello_seen,
                     surfaces,
                     &daemon_id,
                     role,
                 );
                 if let Err(error) = result {
-                    let reply = error_frame(&frame, &error)?;
+                    let reply = error_frame(&next.frame, &error)?;
                     state.lock().map_err(|_| poisoned())?.offer_reply(reply)?;
                 }
                 state.lock().map_err(|_| poisoned())?.release_reply();
@@ -448,10 +451,7 @@ async fn run_connection<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 // An invalid length loses framing: close, release the decoder,
                 // and run Cleanup. Unknown kinds are valid frames, handled below.
                 let frames = decoder.push(buffer.get(..read).ok_or_else(poisoned)?)?;
-                pending.extend(frames.into_iter().map(|frame| {
-                    let class = classify(&frame);
-                    (frame, class)
-                }));
+                pending.extend(frames.into_iter().map(PendingFrame::parse));
             }
         }
     }
@@ -478,87 +478,27 @@ enum Class {
     Other,
 }
 
+#[cfg(test)]
 fn classify(frame: &Frame) -> Class {
-    #[derive(serde::Deserialize)]
-    struct Head<'a> {
-        #[serde(borrow)]
-        method: std::borrow::Cow<'a, str>,
-        #[serde(borrow, default)]
-        params: Option<Params<'a>>,
-    }
-    // A request names its stream in its params, as `Request` reads it.
-    #[derive(serde::Deserialize)]
-    struct Params<'a> {
-        #[serde(borrow, default)]
-        stream: Option<std::borrow::Cow<'a, str>>,
-        // Read only for a list page, so a chat request's params never fail to parse here.
-        #[serde(borrow, default)]
-        filter: Option<&'a serde_json::value::RawValue>,
-        #[serde(borrow, default)]
-        keys: Option<&'a serde_json::value::RawValue>,
-    }
-    // A filter or a row key, by the origin it names.
-    #[derive(serde::Deserialize)]
-    struct Named<'a> {
-        #[serde(borrow, default)]
-        origin: Option<std::borrow::Cow<'a, str>>,
-    }
-    let other = |named: &Named<'_>| named.origin.as_deref().is_some_and(|origin| origin != "local");
     if frame.kind != FrameKind::Request {
         return Class::Other;
     }
-    let Ok(head) = serde_json::from_slice::<Head<'_>>(frame.payload()) else { return Class::Other };
-    let Some(params) = head.params else { return Class::Other };
-    match (head.method.as_ref(), params.stream.as_deref()) {
-        ("page" | "blob", Some(stream)) if stream.starts_with("chat:") => Class::Later,
-        ("page", Some("list"))
-            if params.filter.is_some_and(|filter| {
-                serde_json::from_str::<Named<'_>>(filter.get()).is_ok_and(|named| other(&named))
-            }) || params.keys.is_some_and(|keys| {
-                serde_json::from_str::<Vec<Named<'_>>>(keys.get())
-                    .is_ok_and(|keys| keys.iter().any(other))
-            }) =>
-        {
-            Class::Relayed
-        }
-        _ => Class::Other,
-    }
+    frame.decode_json::<Request>().map_or_else(
+        |_| parse::classify_raw(frame.payload()),
+        |request| parse::classify_request(&request),
+    )
 }
 
-fn known_control(frame: &Frame, state: &ConnectionState) -> bool {
-    if frame.kind != FrameKind::Request {
-        return false;
-    }
-    if !frame
-        .decode_json::<serde_json::Value>()
-        .is_ok_and(|value| validate_identifiers(&value).is_ok())
-    {
-        return false;
-    }
-    // A sid the connection ended itself is known too: its late credit or unsub is answered with
-    // nothing, so it needs no reply room either.
-    let known = |sid: &str| state.subscriptions.contains_key(sid) || state.ended_here(sid);
-    match frame.decode_json::<Request>() {
-        Ok(Request::Credit(credit)) => known(&credit.sid),
-        Ok(Request::Unsub(unsub)) => known(&unsub.sid),
-        _ => false,
-    }
-}
 fn process_frame(
     state: &Arc<std::sync::Mutex<ConnectionState>>,
     source: Arc<dyn Source>,
-    (frame, class): (&Frame, Class),
+    (parsed, class): (Option<Result<Request, ConnError>>, Class),
     hello_seen: &mut bool,
     surfaces: &[String],
     daemon_id: &str,
     role: Role,
 ) -> Result<(), ConnError> {
-    if frame.kind != FrameKind::Request {
-        return Err(ConnError::InvalidRequest("unknown request kind".into()));
-    }
-    let value: serde_json::Value = frame.decode_json()?;
-    validate_identifiers(&value)?;
-    let request: Request = frame.decode_json()?;
+    let request: Request = parsed.ok_or_else(poisoned)??;
     if let Request::Act(act) = &request {
         act.validate().map_err(|message| ConnError::InvalidRequest(message.into()))?;
     }
@@ -860,15 +800,51 @@ async fn write_lease<W: AsyncWrite + Unpin>(
             writing.cancelled = true;
             return std::task::Poll::Ready(Ok(0));
         }
-        let Some(remaining) = writing.lease.bytes.get(writing.offset..) else {
+        let total = writing.lease.encoded_len();
+        if writing.offset > total {
             return std::task::Poll::Ready(Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "invalid write offset",
             )));
-        };
+        }
         // poll_write cannot retain a lock across Pending. A drop that follows
         // this poll either frees an unstarted frame or lets its prefix finish.
-        std::pin::Pin::new(&mut *writer).poll_write(cx, remaining)
+        let payload = writing.lease.frame.payload();
+        let pinned = std::pin::Pin::new(&mut *writer);
+        if writing.offset < writing.lease.header.len() {
+            let Some(head) = writing.lease.header.get(writing.offset..) else {
+                return std::task::Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "invalid write offset",
+                )));
+            };
+            if pinned.is_write_vectored() {
+                let bufs = [std::io::IoSlice::new(head), std::io::IoSlice::new(payload)];
+                pinned.poll_write_vectored(cx, &bufs)
+            } else if head.len().saturating_add(payload.len()) <= 4096 {
+                let mut stack = [0u8; 4096];
+                let end = head.len().saturating_add(payload.len());
+                if let Some(used) = stack.get_mut(..end) {
+                    let (dst_head, dst_body) = used.split_at_mut(head.len());
+                    dst_head.copy_from_slice(head);
+                    dst_body.copy_from_slice(payload);
+                    pinned.poll_write(cx, used)
+                } else {
+                    pinned.poll_write(cx, head)
+                }
+            } else {
+                pinned.poll_write(cx, head)
+            }
+        } else {
+            let payload_off = writing.offset.saturating_sub(writing.lease.header.len());
+            let Some(remaining) = payload.get(payload_off..) else {
+                return std::task::Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "invalid write offset",
+                )));
+            };
+            pinned.poll_write(cx, remaining)
+        }
     })
     .await?;
     if writing.cancelled {
@@ -877,8 +853,8 @@ async fn write_lease<W: AsyncWrite + Unpin>(
     if count == 0 {
         return Err(std::io::Error::new(std::io::ErrorKind::WriteZero, "frame write stopped"));
     }
-    writing.offset += count;
-    Ok(writing.offset == writing.lease.bytes.len())
+    writing.offset = writing.offset.saturating_add(count);
+    Ok(writing.offset == writing.lease.encoded_len())
 }
 
 /// Checks a hello and returns the protocol the connection speaks: the newest one in both the

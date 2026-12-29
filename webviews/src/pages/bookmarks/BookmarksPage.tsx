@@ -95,7 +95,11 @@ export function BookmarksPage({
   const searching = snap.results !== null;
   const rows = snap.rows;
   // Built once per list, so a focus or selection change looks a row up instead of scanning the rows.
-  const indexOf = useMemo(() => new Map(rows.map((row, index) => [row.id, index])), [rows]);
+  const indexOf = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < rows.length; i += 1) map.set(rows[i]!.id, i);
+    return map;
+  }, [rows]);
   const selected = useMemo(() => new Set(snap.selection), [snap.selection]);
   const focusIndex = snap.focus === undefined ? -1 : (indexOf.get(snap.focus) ?? -1);
 
