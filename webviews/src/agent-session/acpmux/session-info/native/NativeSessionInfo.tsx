@@ -436,6 +436,8 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           fromKind: machineNow.kind,
           fromName: machineNow.name,
           sawHostMoving: false,
+          priorMove: sessionPlace?.move,
+          priorFailed: sessionPlace?.status?.phase === "move_failed",
         });
       },
       onSettled: () => setPendingMove((current) => (current?.session === sessionForMenu ? undefined : current)),
@@ -477,6 +479,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     );
   }, [
     sessionForMenu,
+    sessionPlace,
     effectivePlace,
     header.moves,
     header.moveReasons,

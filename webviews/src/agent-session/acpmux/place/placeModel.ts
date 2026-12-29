@@ -58,6 +58,8 @@ export interface MoveView {
   readonly step: MoveStep;
   readonly stepIndex: number;
   readonly stepCount: number;
+  /// The host's stable start stamp for comparing attempts across pushes. Never a page clock.
+  readonly hostStartedMs?: number;
   readonly startedMs: number;
   readonly elapsedMs: number;
   readonly budgetMs: number;
@@ -216,6 +218,7 @@ export function moveOf(value: unknown): MoveView | undefined {
     stepCount: num(raw.stepCount, MOVE_STEPS.length),
     // The app's `startedMs` is its monotonic clock (uptime), not wall time, so `Date.now() - startedMs`
     // is meaningless here. Its `elapsedMs` is current when it sends: the page ticks from arrival.
+    ...(typeof raw.startedMs === "number" && Number.isFinite(raw.startedMs) ? { hostStartedMs: raw.startedMs } : {}),
     startedMs: Date.now() - num(raw.elapsedMs, 0),
     elapsedMs: num(raw.elapsedMs, 0),
     budgetMs: num(raw.budgetMs, 10_000),

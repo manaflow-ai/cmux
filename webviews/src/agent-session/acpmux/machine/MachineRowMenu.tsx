@@ -74,13 +74,15 @@ export function MachineRowMenu({
           fromKind: machineKind,
           fromName: machineNameValue,
           sawHostMoving: false,
+          priorMove: sessionPlace?.move,
+          priorFailed: sessionPlace?.status?.phase === "move_failed",
         });
       },
       onSettled: () => setPending((current) => (current?.session === session ? undefined : current)),
       onError: (message) => setInlineError({ session, message }),
     });
     return machineChipActions(session, moveActions.move, moveActions.moveTo, effectiveSay);
-  }, [session, effectiveSay, machineKind, machineNameValue]);
+  }, [session, effectiveSay, machineKind, machineNameValue, sessionPlace]);
   const onRefresh = useCallback(() => {
     void callNative("pane.tabState", { refresh: true })
       .then(setHeaderState)
