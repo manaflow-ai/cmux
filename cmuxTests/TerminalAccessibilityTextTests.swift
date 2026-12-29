@@ -272,6 +272,17 @@ struct TerminalAccessibilityTextTests {
         #expect(text.takePasteRetry(for: key, now: later) == nil)
     }
 
+    @Test("A later client's first read cannot turn an old write into a paste retry")
+    func lateFirstReadCannotArmRetry() throws {
+        let text = TerminalAccessibilityText()
+        let key = try pasteKey(sourcePID: 1)
+        _ = text.value { screen }
+        text.insert("yes", on: surface, for: NSView(), send: { $0?.accept("yes") })
+        let later = ProcessInfo.processInfo.systemUptime + TerminalAccessibilityText.snapshotLifetime
+        _ = text.value(now: later) { screen }
+        #expect(text.takePasteRetry(for: key, now: later) == nil)
+    }
+
     @Test("A shortcut handling a key does not confirm that the terminal received the text")
     func consumedShortcutDoesNotConfirmInput() {
         let view = GhosttyNSView(frame: .zero)
