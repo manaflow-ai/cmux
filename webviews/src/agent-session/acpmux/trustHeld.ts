@@ -232,15 +232,22 @@ async function flushHeldPrompts({
         (error as { handedBack?: unknown } | null)?.handedBack === true ||
         latest.current.keptElsewhere?.(error) === true;
       const waits = chat !== undefined && latest.current.refusedForTrust(error);
-      const rest = waits
-        ? []
-        : now.current.held.filter((item) =>
-            chat === undefined ? item.chat === undefined && item.cwd === entry.cwd : item.chat === chat,
-          );
-      if (rest.length) {
-        const back = new Set(rest.map((item) => item.id));
-        now.current = { ...now.current, held: now.current.held.filter((item) => !back.has(item.id)) };
-        setHeld((list) => list.filter((item) => !back.has(item.id)));
+      const rest: TrustHeldPrompt[] = [];
+      if (!waits) {
+        const kept: TrustHeldPrompt[] = [];
+        const currentHeld = now.current.held;
+        for (let i = 0; i < currentHeld.length; i += 1) {
+          const item = currentHeld[i]!;
+          const matches = chat === undefined ? item.chat === undefined && item.cwd === entry.cwd : item.chat === chat;
+          if (matches) rest.push(item);
+          else kept.push(item);
+        }
+        if (rest.length > 0) {
+          const back = new Set<string>();
+          for (let i = 0; i < rest.length; i += 1) back.add(rest[i]!.id);
+          now.current = { ...now.current, held: kept };
+          setHeld((list) => list.filter((item) => !back.has(item.id)));
+        }
       }
       const given = [...(handedBack ? [] : [entry]), ...rest];
       if (given.length) latest.current.putBack(given, handedBack);
@@ -402,11 +409,18 @@ export function useTrustHeldPrompts({
     /// Takes the shown chat's held prompts out, in order, for a start that leaves its folder (Trust's
     /// "continue without folder", #28198): they return to the composer first.
     takeShown: () => {
-      const { chat: shownChat, cwd: shownCwd } = now.current;
-      const taken = now.current.held.filter((entry) => sentIn(entry, shownChat, shownCwd));
-      if (!taken.length) return taken;
-      const ids = new Set(taken.map((entry) => entry.id));
-      now.current = { ...now.current, held: now.current.held.filter((entry) => !ids.has(entry.id)) };
+      const { chat: shownChat, cwd: shownCwd, held: currentHeld } = now.current;
+      const taken: TrustHeldPrompt[] = [];
+      const kept: TrustHeldPrompt[] = [];
+      for (let i = 0; i < currentHeld.length; i += 1) {
+        const entry = currentHeld[i]!;
+        if (sentIn(entry, shownChat, shownCwd)) taken.push(entry);
+        else kept.push(entry);
+      }
+      if (taken.length === 0) return taken;
+      const ids = new Set<string>();
+      for (let i = 0; i < taken.length; i += 1) ids.add(taken[i]!.id);
+      now.current = { ...now.current, held: kept };
       setHeld((list) => list.filter((entry) => !ids.has(entry.id)));
       return taken;
     },
@@ -439,10 +453,18 @@ export function useTrustHeldPrompts({
         going.current = undefined;
         released.current.add(inFlight.id);
       }
-      const held = now.current.held.filter((entry) => entry.chat === undefined);
-      if (held.length) {
-        const ids = new Set(held.map((entry) => entry.id));
-        now.current = { ...now.current, held: now.current.held.filter((entry) => !ids.has(entry.id)) };
+      const currentHeld = now.current.held;
+      const held: TrustHeldPrompt[] = [];
+      const kept: TrustHeldPrompt[] = [];
+      for (let i = 0; i < currentHeld.length; i += 1) {
+        const entry = currentHeld[i]!;
+        if (entry.chat === undefined) held.push(entry);
+        else kept.push(entry);
+      }
+      if (held.length > 0) {
+        const ids = new Set<string>();
+        for (let i = 0; i < held.length; i += 1) ids.add(held[i]!.id);
+        now.current = { ...now.current, held: kept };
         setHeld((list) => list.filter((entry) => !ids.has(entry.id)));
       }
       return inFlight ? [inFlight, ...held] : held;
@@ -462,10 +484,18 @@ export function useTrustHeldPrompts({
     /// Takes every prompt waiting for a Cloud machine out, in order: the wake failed, so they go back
     /// into the composer.
     takeWaking: () => {
-      const taken = now.current.held.filter((entry) => entry.waking);
-      if (!taken.length) return taken;
-      const ids = new Set(taken.map((entry) => entry.id));
-      now.current = { ...now.current, held: now.current.held.filter((entry) => !ids.has(entry.id)) };
+      const currentHeld = now.current.held;
+      const taken: TrustHeldPrompt[] = [];
+      const kept: TrustHeldPrompt[] = [];
+      for (let i = 0; i < currentHeld.length; i += 1) {
+        const entry = currentHeld[i]!;
+        if (entry.waking) taken.push(entry);
+        else kept.push(entry);
+      }
+      if (taken.length === 0) return taken;
+      const ids = new Set<string>();
+      for (let i = 0; i < taken.length; i += 1) ids.add(taken[i]!.id);
+      now.current = { ...now.current, held: kept };
       setHeld((list) => list.filter((entry) => !ids.has(entry.id)));
       return taken;
     },
