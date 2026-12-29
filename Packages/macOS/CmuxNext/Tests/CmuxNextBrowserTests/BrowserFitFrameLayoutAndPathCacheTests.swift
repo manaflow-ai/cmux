@@ -6,7 +6,8 @@ import Testing
 struct BrowserFitFrameLayoutAndPathCacheTests {
     @Test("reuses edge NSBezierPath for unchanged presented rect and keeps layout stable across resize")
     func cachesEdgePathAndBarLayout() {
-        let view = BrowserFitFrameView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+        let view = BrowserFitFrameView()
+        view.frame = NSRect(x: 0, y: 0, width: 640, height: 420)
         let rect = NSRect(x: 40, y: 40, width: 560, height: 340)
         view.update(emulation: nil, presented: rect, layout: CGSize(width: 1440, height: 900), scale: 0.5)
 

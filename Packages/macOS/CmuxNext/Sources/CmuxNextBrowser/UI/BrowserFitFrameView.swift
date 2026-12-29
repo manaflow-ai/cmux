@@ -134,6 +134,7 @@ public final class BrowserFitFrameView: NSView {
         let chooseTitle: String
         let offTitle: String
         let buttonFont: NSFont?
+        let scale: CGFloat
     }
     private struct BarSizes {
         let label: CGSize
@@ -162,6 +163,11 @@ public final class BrowserFitFrameView: NSView {
         }
     }
 
+    override public func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override public func layout() {
         super.layout()
         layoutBar()
@@ -171,7 +177,8 @@ public final class BrowserFitFrameView: NSView {
         let key = BarSizesKey(labelText: label.stringValue, labelFont: label.font,
                               noteText: note.stringValue, noteFont: note.font,
                               chooseTitle: choose.title, offTitle: off.title,
-                              buttonFont: cachedButtonStyle?.font)
+                              buttonFont: cachedButtonStyle?.font,
+                              scale: window?.backingScaleFactor ?? 2)
         if let cached = cachedBarSizes, cached.key == key { return cached.sizes }
         label.sizeToFit()
         note.sizeToFit()
