@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 
 /// A one-shot deadline: debounce, timeout, delayed show/hide. The only timer
@@ -90,7 +91,7 @@ public final class DemandTimer: Sendable {
             if let systemClock {
                 // The handler only claims the fire and starts its action: a shared system queue, no thread of its own.
                 // wakeup-allow: DemandTimer primitive itself (moved from CmuxNextWakeups)
-        let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+                let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
                 let nanos = Int(clamping: Self.nanoseconds(delay))
                 switch systemClock {
                 // Wall time goes on while the Mac sleeps, as ContinuousClock does; uptime does not.
@@ -110,7 +111,7 @@ public final class DemandTimer: Sendable {
                 let sleep = Self.sleep(on: clock, for: delay)
                 state.task = Task { [weak self] in
                     // wakeup-allow: DemandTimer primitive itself (moved from CmuxNextWakeups)
-        do { try await sleep() } catch { return }
+                    do { try await sleep() } catch { return }
                     guard let self, self.take(generation) else { return }
                     self.recordFire(reason: reason)
                     await action()
