@@ -50,6 +50,12 @@ extension GhosttyApp {
             return false
         }
 
+        // Only the synchronous paste dispatch owns this retry. Its clipboard
+        // read can finish after the terminal echoes or another gesture arrives.
+        let retryText = callbackContext.hasRuntimeClipboardPasteIntent && Thread.isMainThread
+            ? MainActor.assumeIsolated { requestSurfaceView?.pasteRetryText }
+            : nil
+
         let (startEvents, startContinuation) = AsyncStream.makeStream(
             of: Void.self,
             bufferingPolicy: .bufferingNewest(1)
@@ -224,7 +230,8 @@ extension GhosttyApp {
             case .reject, .rejectOversizedImage:
                 completeClipboardRequest(with: "")
             case .insertText(let text):
-                completeClipboardRequest(with: text)
+                let isRetry = retryText?.utf8.elementsEqual(text.utf8) == true
+                completeClipboardRequest(with: isRetry ? "" : text)
             case .fileURLs(let fileURLs):
                 guard readContent == .pasteboard else {
                     preparedContent.cleanupTransferredTemporaryFiles(using: terminalPasteboard)

@@ -131,6 +131,7 @@ extension GhosttyNSView {
         cmuxDebugLog("ime.ax.insert len=\(content.count)")
 #endif
 
+        terminalAccessibilityText.beginInsertion(content)
         let (body, lineBreaks) = TerminalAccessibilityText.splitTrailingLineBreaks(content)
         // A cold surface queues the paste but can send the Return at once, so
         // multi-line text takes the paste path only on a live runtime.
@@ -141,8 +142,8 @@ extension GhosttyNSView {
             let payload = TerminalAccessibilityText.pastePayload(
                 Self.sanitizeExternalCommittedText(body)
             )
-            if !payload.isEmpty {
-                terminalSurface.sendText(payload)
+            if !payload.isEmpty, terminalSurface.sendText(payload) {
+                terminalAccessibilityText.insertion?.accept(payload)
             }
             if !lineBreaks.isEmpty {
                 withExternalCommittedText {

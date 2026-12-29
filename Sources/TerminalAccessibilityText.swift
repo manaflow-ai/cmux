@@ -40,6 +40,28 @@ final class TerminalAccessibilityText {
     private var valueChangedBaseline: String?
     private var valueChangedCompletion: (() -> Void)?
 
+    /// A write and its fallback can both queue behind an earlier clipboard
+    /// read. Keep their receipt together, separate from the visible AX value.
+    @MainActor
+    final class Insertion {
+        private let requested: String
+        private var accepted = ""
+        fileprivate var readBackUnchanged = false
+
+        init(_ text: String) { requested = text }
+
+        func accept(_ text: String) { accepted += text }
+
+        var byteCount: Int { requested.utf8.count }
+
+        var committedText: String? {
+            accepted.utf8.elementsEqual(requested.utf8) ? requested : nil
+        }
+    }
+
+    private(set) var insertion: Insertion?
+    private var pendingVerification: Insertion?
+
     nonisolated init() {}
 
     /// Returns the cached snapshot, reading a fresh one when it has expired.
@@ -55,6 +77,11 @@ final class TerminalAccessibilityText {
             snapshot = value
             snapshotCapturedAt = now
         }
+        // Clients verify through AXValue or AXNumberOfCharacters and
+        // AXStringForRange. All three read this same screen snapshot.
+        if let pendingVerification, let baseline = valueChangedBaseline {
+            pendingVerification.readBackUnchanged = value == baseline
+        }
         recordVendedValue(value, at: now)
         return value
     }
@@ -64,11 +91,33 @@ final class TerminalAccessibilityText {
         snapshot = nil
     }
 
+    func beginInsertion(_ text: String) {
+        cancelPasteRetry()
+        insertion = snapshot == nil ? nil : Insertion(text)
+    }
+
+    func cancelPasteRetry() {
+        pendingVerification = nil
+    }
+
+    /// Claim at dispatch, before the clipboard worker and any later input.
+    func takePasteRetry(for event: NSEvent?) -> Insertion? {
+        defer { cancelPasteRetry() }
+        guard pendingVerification?.readBackUnchanged == true,
+              let event, event.type == .keyDown, !event.isARepeat,
+              event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "v",
+              GhosttyNSView.isKeyEventPostedByAnotherProcess(event) else { return nil }
+        return pendingVerification
+    }
+
     /// Waits for the terminal's next screen update before announcing an AX
     /// insertion. The timer is only an acknowledgement fallback for input
     /// that produces no visible screen echo (password prompts and full-screen
     /// applications, for example).
     func scheduleValueChanged(for element: NSView, onComplete: (() -> Void)? = nil) {
+        pendingVerification = insertion
+        insertion = nil
         valueChangedTimer?.invalidate()
         valueChangedElement = element
         valueChangedBaseline = snapshot ?? vendedValueHistory.last?.value
@@ -78,7 +127,10 @@ final class TerminalAccessibilityText {
             MainActor.assumeIsolated {
                 guard let self, self.valueChangedTimer === timer else { return }
                 self.valueChangedTimer = nil
-                self.finishValueChangedNotification()
+                self.cancelPasteRetry()
+                if self.valueChangedElement != nil || self.valueChangedCompletion != nil {
+                    self.finishValueChangedNotification()
+                }
             }
         }
         valueChangedTimer = timer
@@ -90,11 +142,16 @@ final class TerminalAccessibilityText {
     /// notification was posted.
     @discardableResult
     func screenDidChange(read: () -> String?) -> Bool {
-        guard valueChangedTimer != nil else { return false }
+        guard valueChangedTimer != nil, let baseline = valueChangedBaseline else { return false }
         let current = read() ?? ""
-        guard let baseline = valueChangedBaseline, current != baseline else { return false }
-        valueChangedTimer?.invalidate()
-        valueChangedTimer = nil
+        guard current != baseline else { return false }
+        // The echo can land between the failed readback and the posted Cmd+V.
+        // Keep the original timer only to expire that retry, never to post twice.
+        if pendingVerification?.readBackUnchanged != true {
+            cancelPasteRetry()
+            valueChangedTimer?.invalidate()
+            valueChangedTimer = nil
+        }
         finishValueChangedNotification()
         return true
     }

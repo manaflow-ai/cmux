@@ -136,6 +136,89 @@ struct TerminalAccessibilityTextTests {
         #expect(text.vendedValues == ["read 1", "read 2", "read 3"])
     }
 
+    private func pasteKey(sourcePID: Int64, flags: CGEventFlags = .maskCommand) throws -> NSEvent {
+        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true))
+        key.flags = flags
+        key.setIntegerValueField(.eventSourceUnixProcessID, value: sourcePID)
+        return try #require(NSEvent(cgEvent: key))
+    }
+
+    @Test("An echo between verification and Cmd+V preserves one retry without exposing the input")
+    func echoAfterUnchangedReadback() throws {
+        let retry = try pasteKey(sourcePID: 1)
+        let text = model(vending: [screen])
+        let view = NSView()
+        var completions = 0
+        text.beginInsertion("words")
+        text.insertion?.accept("words")
+        text.scheduleValueChanged(for: view) { completions += 1 }
+        text.invalidate()
+        let readback = text.value(now: testNow) { screen }
+        #expect(readback == screen)
+        #expect(text.vendedValues == [screen])
+
+        #expect(text.screenDidChange { screen + "words" })
+        #expect(!text.screenDidChange { screen + "more" })
+        #expect(completions == 1)
+        #expect(text.takePasteRetry(for: retry)?.committedText == "words")
+        #expect(text.takePasteRetry(for: retry) == nil)
+    }
+
+    @Test("A paste needs a complete write, an unchanged AX readback and an injected Cmd+V")
+    func intentionalPastesStillPass() throws {
+        let retry = try pasteKey(sourcePID: 1)
+        let view = NSView()
+        func attempt(accepted: String?, readback: String?, event: NSEvent?) -> String? {
+            let text = model(vending: [screen])
+            text.beginInsertion("words")
+            if let accepted { text.insertion?.accept(accepted) }
+            text.scheduleValueChanged(for: view)
+            text.invalidate()
+            if let readback { _ = text.value(now: testNow) { readback } }
+            return text.takePasteRetry(for: event)?.committedText
+        }
+        #expect(attempt(accepted: nil, readback: screen, event: retry) == nil)
+        #expect(attempt(accepted: "word", readback: screen, event: retry) == nil)
+        #expect(attempt(accepted: "words", readback: nil, event: retry) == nil)
+        #expect(attempt(accepted: "words", readback: screen + "words", event: retry) == nil)
+        #expect(attempt(accepted: "words", readback: screen, event: nil) == nil)
+        let hardware = try pasteKey(sourcePID: 0)
+        #expect(attempt(accepted: "words", readback: screen, event: hardware) == nil)
+        let plain = try pasteKey(sourcePID: 1, flags: [.maskCommand, .maskShift])
+        #expect(attempt(accepted: "words", readback: screen, event: plain) == nil)
+    }
+
+    @Test("A queued fallback waits for the whole insertion, including a trailing Return")
+    func queuedInsertionNeedsAllParts() throws {
+        let retry = try pasteKey(sourcePID: 1)
+        let text = model(vending: [screen])
+        text.beginInsertion("one\ntwo\n")
+        let insertion = try #require(text.insertion)
+        text.scheduleValueChanged(for: NSView())
+        text.invalidate()
+        _ = text.value(now: testNow) { screen }
+        let queued = try #require(text.takePasteRetry(for: retry))
+        insertion.accept("one\ntwo")
+        #expect(queued.committedText == nil)
+        insertion.accept("\n")
+        #expect(queued.committedText == "one\ntwo\n")
+    }
+
+    @Test("An unconfirmed write expires with the no-echo notification", .timeLimit(.minutes(1)))
+    func retryExpiresWithoutEcho() async throws {
+        let retry = try pasteKey(sourcePID: 1)
+        let text = model(vending: [screen])
+        let view = NSView()
+        text.beginInsertion("words")
+        text.insertion?.accept("words")
+        await withCheckedContinuation { done in
+            text.scheduleValueChanged(for: view) { done.resume() }
+            text.invalidate()
+            _ = text.value(now: testNow) { screen }
+        }
+        #expect(text.takePasteRetry(for: retry) == nil)
+    }
+
     @Test("Only key events posted by another process count as foreign")
     func foreignKeyEventSource() throws {
         let hostPID = ProcessInfo.processInfo.processIdentifier

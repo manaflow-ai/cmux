@@ -12,8 +12,12 @@ import Testing
 /// Uses a raw Python receiver, with no shell prompt, Codex, or agent hooks in the data path.
 @MainActor
 extension TerminalPlainTextPasteStartupTests {
-    @Test("An injected paste after an unchanged AX readback inserts dictation once")
-    func dictationPasteAfterUnchangedReadback() async throws {
+    enum DictationCase: CaseIterable {
+        case value, range, queued, interveningText, differentPaste
+    }
+
+    @Test("Only a matching dictation fallback is redundant", arguments: DictationCase.allCases)
+    func dictationPasteAfterUnchangedReadback(_ scenario: DictationCase) async throws {
         defer { NSPasteboard.general.clearContents() }
         let fixture = try PlainPastePTYFixture(optimized: true)
         defer { fixture.close() }
@@ -35,21 +39,45 @@ extension TerminalPlainTextPasteStartupTests {
         // The raw receiver never echoes. A client verifying its AX write
         // immediately sees the old screen and retries with Cmd+V (#21815).
         let words = "dictated words"
-        let before = try #require(fixture.view.accessibilityValue() as? String)
-        fixture.view.setAccessibilitySelectedText(words)
-        try #require(fixture.view.accessibilityValue() as? String == before)
+        let clipboard = scenario == .differentPaste ? "other words" : words
+        let generation = fixture.surface.clipboardReadGeneration
         NSPasteboard.general.clearContents()
-        try #require(NSPasteboard.general.setString(words, forType: .string))
-        try #require(fixture.view.performKeyEquivalentAfterMenuMiss(with: retry))
+        try #require(NSPasteboard.general.setString(clipboard, forType: .string))
+        if scenario == .queued {
+            fixture.view.paste(nil)
+            try #require(fixture.view.hasClipboardInputDeferral)
+        }
+        func readback() -> String? {
+            if scenario == .range {
+                let count = fixture.view.accessibilityNumberOfCharacters()
+                return fixture.view.accessibilityString(for: NSRange(location: 0, length: count))
+            }
+            return fixture.view.accessibilityValue() as? String
+        }
+        let before = try #require(readback())
+        fixture.view.setAccessibilitySelectedText(words)
+        try #require(readback() == before)
+        if scenario == .interveningText { fixture.view.insertText(" / ") }
+        if scenario == .range {
+            try #require(fixture.view.performKeyEquivalent(with: retry))
+        } else {
+            try #require(fixture.view.performKeyEquivalentAfterMenuMiss(with: retry))
+        }
 
         // The first bracketed paste ends the receipt. A separator before an
         // intentional repeat distinguishes it from the earlier fallback.
-        fixture.view.insertText(" / ")
-        fixture.view.paste(nil)
-        let receipt = try await fixture.receipt(trial: 0)
+        let expectsRetry = scenario != .interveningText && scenario != .differentPaste
+        if expectsRetry {
+            fixture.view.insertText(" / ")
+            fixture.view.paste(nil)
+        }
+        let priorPastes = scenario == .queued ? 1 : 0
+        let receipt = try await fixture.receipt(trial: priorPastes)
         let bytes = try #require(receipt["hex"] as? String)
-        let expected = words + " / \u{1b}[200~" + words + "\u{1b}[201~"
+        let separator = scenario == .differentPaste ? "" : " / "
+        let expected = words + separator + "\u{1b}[200~" + clipboard + "\u{1b}[201~"
         #expect(bytes == expected.utf8.map { String($0, radix: 16).leftPaddedByte }.joined())
+        #expect(fixture.surface.clipboardReadGeneration == generation + priorPastes + (expectsRetry ? 2 : 1))
     }
 
     @Test("Dictation paste retains requested text after the sender restores the clipboard")
