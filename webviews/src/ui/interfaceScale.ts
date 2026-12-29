@@ -10,6 +10,7 @@
 // The tooltip's gap (tooltipTokens.ts) reads the same value.
 
 import { observeRootAttributes } from "./rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** The event the App dispatches on the page's window after it writes new scale tokens. */
 export const INTERFACE_SCALE_EVENT = "cmux-ui-scale-change";
@@ -18,7 +19,7 @@ const SCALE_ROOT_ATTRIBUTES = ["style", "class"] as const;
 
 type ScaleHub = {
   listeners: Set<() => void>;
-  dispatch: () => void;
+  detach: () => void;
 };
 const scaleHubs = new WeakMap<Window, ScaleHub>();
 const NOOP = () => {};
@@ -68,11 +69,11 @@ function computedScale(win: Window, root: Element): string {
 /** The page's interface scale (Text Size over the default), 1 with none to read. */
 export function interfaceScale(view?: Window | null, root?: Element | null): number {
   const win = view === undefined ? (typeof window === "undefined" ? null : window) : view;
-  root ??= win?.document?.documentElement;
-  if (!root) return 1;
+  const targetRoot = root ?? win?.document?.documentElement;
+  if (!targetRoot) return 1;
   // The App writes `--cmux-interface-scale` inline on <html> (DesignSettings.interfaceScaleScript),
   // so reading inline style avoids forcing a full getComputedStyle recalc on hot layout frames.
-  const inline = (root as Partial<HTMLElement>).style?.getPropertyValue?.(INTERFACE_SCALE_VAR);
+  const inline = (targetRoot as Partial<HTMLElement>).style?.getPropertyValue?.(INTERFACE_SCALE_VAR);
   if (inline && inline.trim()) {
     const parsed = Number.parseFloat(inline);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
@@ -86,8 +87,8 @@ export function interfaceScale(view?: Window | null, root?: Element | null): num
   if (!readComputed) return 1;
   const value = Number.parseFloat(
     win && readComputed === win.getComputedStyle
-      ? computedScale(win, root)
-      : readComputed(root).getPropertyValue(INTERFACE_SCALE_VAR),
+      ? computedScale(win, targetRoot)
+      : readComputed(targetRoot).getPropertyValue(INTERFACE_SCALE_VAR),
   );
   return Number.isFinite(value) && value > 0 ? value : 1;
 }
@@ -109,6 +110,9 @@ export function onInterfaceScaleChange(listener: () => void, view?: Window | nul
   let hub = scaleHubs.get(win);
   if (!hub) {
     const listeners = new Set<() => void>();
+    const doc = win.document ?? undefined;
+    let listening = false;
+    let hiddenScale: number | undefined;
     const invoke = (fn: () => void) => {
       try {
         fn();
@@ -128,9 +132,38 @@ export function onInterfaceScaleChange(listener: () => void, view?: Window | nul
         invoke(fn);
       }
     };
-    hub = { listeners, dispatch };
+    const attach = () => {
+      if (listening) return;
+      listening = true;
+      win.addEventListener(INTERFACE_SCALE_EVENT, dispatch);
+    };
+    const detachListener = () => {
+      if (!listening) return;
+      listening = false;
+      win.removeEventListener(INTERFACE_SCALE_EVENT, dispatch);
+    };
+    let stopVisibility: () => void = NOOP;
+    hub = {
+      listeners,
+      detach: () => {
+        stopVisibility();
+        detachListener();
+      },
+    };
     scaleHubs.set(win, hub);
-    win.addEventListener(INTERFACE_SCALE_EVENT, dispatch);
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        detachListener();
+        hiddenScale = interfaceScale(win);
+      } else {
+        attach();
+        const prev = hiddenScale;
+        hiddenScale = undefined;
+        if (prev !== undefined && interfaceScale(win) !== prev) dispatch();
+      }
+    }, doc);
+    if (isPageHidden(doc)) hiddenScale = interfaceScale(win);
+    else attach();
   }
   const current = hub;
   current.listeners.add(listener);
@@ -141,7 +174,7 @@ export function onInterfaceScaleChange(listener: () => void, view?: Window | nul
     current.listeners.delete(listener);
     if (current.listeners.size === 0 && scaleHubs.get(win) === current) {
       scaleHubs.delete(win);
-      win.removeEventListener(INTERFACE_SCALE_EVENT, current.dispatch);
+      current.detach();
     }
   };
 }

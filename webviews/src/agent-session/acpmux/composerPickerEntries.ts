@@ -62,22 +62,26 @@ export function composerPickerEntries(
     if (picksOwnModel(entry.family) && id !== summaryHarness) continue;
     const kind = kindByHarness.get(id);
     const missing = listed && (installerMissing || (entry.pickable && !installedHere(entry.installed, harnessHealth)));
-    out.push({
+    const projected: ModelPickerProps["catalog"][number] = {
       id,
-      ...(entry.endpoint ? { endpoint: true as const } : {}),
-      ...(kind ? { kind } : {}),
       name: entry.name,
       models: entry.models,
       auth: authByHarness.get(id),
-      ...(entry.family ? { family: entry.family } : {}),
-      ...(!missing && entry.unavailable ? { unavailable: entry.unavailable } : {}),
-      ...(!missing && entry.signInRefusal ? { signInRefusal: true as const } : {}),
-      ...(!missing && entry.checking && !entry.signInRefusal ? { checking: true as const } : {}),
       pickable: !missing && entry.pickable && (entry.acpmuxHarness !== null || !listed),
+    };
+    if (entry.endpoint) projected.endpoint = true;
+    if (kind) projected.kind = kind;
+    if (entry.family) projected.family = entry.family;
+    if (!missing) {
+      if (entry.unavailable) projected.unavailable = entry.unavailable;
+      if (entry.signInRefusal) projected.signInRefusal = true;
+      else if (entry.checking) projected.checking = true;
+    } else {
       // The picker lists it anyway, with its Install… row (Leo 2026-10-26: "show all harnesses").
-      ...(missing ? { notInstalled: true as const } : {}),
-      ...(entry.topModels ? { top: entry.topModels } : {}),
-    });
+      projected.notInstalled = true;
+    }
+    if (entry.topModels) projected.top = entry.topModels;
+    out.push(projected);
   }
   // The chat folder's own profiles are acpmux's alone; the model catalog never lists them.
   for (let i = 0; i < folderEntries.length; i += 1) out.push(folderEntries[i]!);

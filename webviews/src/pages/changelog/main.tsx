@@ -7,6 +7,7 @@ import { createPageClient, type PageClient } from "../shared/pageClient";
 import { createStrings } from "../shared/i18n";
 import { holdFirstPaint } from "../shared/paintGate";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import table from "./generated/strings.json";
 import { ChangelogPage } from "./ChangelogPage";
 import { routeChipHost } from "./ChangePullRequest";
@@ -51,22 +52,61 @@ export function mountChangelogPage(root: HTMLElement, client: PageClient | null 
       </UiProvider>,
     );
   render();
-  void store.start(parseSpan(location.hash));
+  let lastHash = location.hash;
+  void store.start(parseSpan(lastHash));
   // The first frame shown is the final first screen, not "Loading…" (perceived speed).
   void holdFirstPaint(store.firstScreen());
   // The host moves an open page to a new update's span (`PageWebView.open(route:)`), and the
   // route carries the Debug Settings design and the change a click asked for (`area=`, `entry=`).
-  window.addEventListener("hashchange", () => {
+  const onHashChange = () => {
+    lastHash = location.hash;
     render();
-    void store.setSpan(parseSpan(location.hash));
-  });
-  globalThis.document?.defaultView?.addEventListener("languagechange", () => {
+    void store.setSpan(parseSpan(lastHash));
+  };
+  const onLanguageChange = () => {
     const next = createStrings(table);
     if (next.language === strings.language) return;
     strings = next;
     document.title = strings.t("changelog.page.title");
     render();
+  };
+  const view = globalThis.document?.defaultView;
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    window.addEventListener("hashchange", onHashChange);
+    view?.addEventListener("languagechange", onLanguageChange);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    window.removeEventListener("hashchange", onHashChange);
+    view?.removeEventListener("languagechange", onLanguageChange);
+  };
+  onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+      return;
+    }
+    attach();
+    let needsRender = false;
+    const nextStrings = createStrings(table);
+    if (nextStrings.language !== strings.language) {
+      strings = nextStrings;
+      document.title = strings.t("changelog.page.title");
+      needsRender = true;
+    }
+    const nextHash = location.hash;
+    const hashChanged = nextHash !== lastHash;
+    if (hashChanged) {
+      lastHash = nextHash;
+      needsRender = true;
+    }
+    if (needsRender) render();
+    if (hashChanged) void store.setSpan(parseSpan(nextHash));
   });
+  if (!isPageHidden()) attach();
   return store;
 }
 

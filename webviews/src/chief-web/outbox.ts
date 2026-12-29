@@ -1,3 +1,4 @@
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import type { GuestPrompts } from "../agent-session/guest/guestPrompts";
 import { ChiefUnavailable, InvalidClientMessageId, type ChiefApi } from "./api";
 import { ChiefAccessError, ExpiredSession } from "./wire";
@@ -8,7 +9,7 @@ type Clock = {
   clear(timer: unknown): void;
 };
 const clock: Clock = {
-  now: Date.now,
+  now: () => Date.now(),
   set: (run, ms) => setTimeout(run, ms),
   clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 };
@@ -20,6 +21,8 @@ export class ChiefOutbox {
   private stopped = false;
   private active?: AbortController;
   private timer?: unknown;
+  private stopVisibility?: () => void;
+  private pendingDueAt?: number;
   private retry?: { id: string; attempt: number; at: number };
 
   constructor(
@@ -59,22 +62,71 @@ export class ChiefOutbox {
     this.retry = undefined;
   }
 
-  private cancelTimer(): void {
+  private clearRawTimer(): void {
     if (this.timer !== undefined) this.time.clear(this.timer);
     this.timer = undefined;
   }
 
+  private cancelTimer(): void {
+    this.clearRawTimer();
+    this.pendingDueAt = undefined;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+  }
+
+  private armWait(dueAt: number, nowAt: number): void {
+    this.pendingDueAt = dueAt;
+    const schedule = (delayMs: number) => {
+      this.timer = this.time.set(() => {
+        this.cancelTimer();
+        this.pump();
+      }, delayMs);
+    };
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (this.stopped || !this.online || this.pendingDueAt === undefined) {
+        this.cancelTimer();
+        return;
+      }
+      if (hidden) {
+        this.clearRawTimer();
+        return;
+      }
+      const remaining = this.pendingDueAt - this.time.now();
+      if (remaining > 0) {
+        if (this.timer === undefined) schedule(remaining);
+      } else {
+        this.cancelTimer();
+        this.pump();
+      }
+    });
+    if (!isPageHidden()) {
+      const remaining = dueAt - nowAt;
+      if (remaining > 0) schedule(remaining);
+      else {
+        this.cancelTimer();
+        this.pump();
+      }
+    }
+  }
+
+  private isSending(clientId: string): boolean {
+    const list = this.prompts.list();
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i]!.clientId === clientId) return list[i]!.state === "sending";
+    }
+    return false;
+  }
+
   private pump(): void {
-    if (this.stopped || !this.online || this.active || this.timer !== undefined) return;
+    if (this.stopped || !this.online || this.active || this.timer !== undefined || this.pendingDueAt !== undefined)
+      return;
     const prompt = this.prompts.unsent()[0];
     if (!prompt) return;
     if (this.retry?.id !== prompt.clientId) this.retry = undefined;
-    const wait = (this.retry?.at ?? 0) - this.time.now();
-    if (wait > 0) {
-      this.timer = this.time.set(() => {
-        this.timer = undefined;
-        this.pump();
-      }, wait);
+    const nowAt = this.time.now();
+    const dueAt = this.retry?.at ?? 0;
+    if (dueAt - nowAt > 0) {
+      this.armWait(dueAt, nowAt);
       return;
     }
     const request = new AbortController();
@@ -91,7 +143,7 @@ export class ChiefOutbox {
             this.stop();
             this.terminal(error instanceof ExpiredSession ? "expired" : "inaccessible");
             // A wire receipt may win the race against a late HTTP/network failure.
-          } else if (this.prompts.list().find((entry) => entry.clientId === prompt.clientId)?.state !== "sending") {
+          } else if (!this.isSending(prompt.clientId)) {
             return;
           } else if (
             !(error instanceof InvalidClientMessageId) &&
