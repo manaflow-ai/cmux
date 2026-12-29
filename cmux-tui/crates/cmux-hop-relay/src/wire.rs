@@ -53,7 +53,7 @@ pub fn plain_class(datagram: &[u8]) -> u8 {
 pub fn encode_bind(ticket: &[u8]) -> Vec<u8> {
     let len = u16::try_from(ticket.len()).unwrap_or(u16::MAX);
     let payload = ticket.get(..usize::from(len)).unwrap_or(ticket);
-    let mut out = Vec::with_capacity(4 + payload.len());
+    let mut out = Vec::with_capacity(4usize.saturating_add(payload.len()));
     out.push(MAGIC);
     out.push(T_BIND);
     out.extend_from_slice(&len.to_be_bytes());
