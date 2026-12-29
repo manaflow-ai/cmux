@@ -91,7 +91,7 @@ final class CmuxDialogGroupBox: NSView {
 final class CmuxDialogHeaderCloseButton: ClickableButton {
     private static let closeSymbol: NSImage? = {
         let config = NSImage.SymbolConfiguration(pointSize: TypeScale.Base.detail, weight: TypeScale.emphasis)
-        return NSImage(systemSymbolName: "xmark", accessibilityDescription: CmuxDialogStrings.cancel)?.withSymbolConfiguration(config)
+        return NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?.withSymbolConfiguration(config)
     }()
 
     private var hovering = false { didSet { if hovering != oldValue { applyTheme() } } }

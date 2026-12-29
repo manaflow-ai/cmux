@@ -97,6 +97,7 @@ final class PaletteRowCell: NSTableCellView {
     private var cachedSymbols: [SymbolKey: NSImage] = [:]
     private var renderedTitleKey: TitleRenderKey?
     private var renderedSubtitleKey: SubtitleRenderKey?
+    private var subtitleIsAttributed = false
     var resolveSymbol: @MainActor (String, CGFloat) -> NSImage? = { PaletteText.symbol($0, size: $1) }
     var buildHighlightedTitle: @MainActor (String, [Int], NSFont?) -> NSAttributedString = { PaletteRowCell.highlighted($0, $1, face: $2) }
     var buildHighlightedSubtitle: @MainActor (String, [Int]) -> NSAttributedString = { PaletteRowCell.highlightedSubtitle($0, $1) }
@@ -246,7 +247,10 @@ final class PaletteRowCell: NSTableCellView {
             }
             if subtitleHighlights.isEmpty {
                 renderedSubtitleKey = nil
-                if subtitle.stringValue != subtitleText { subtitle.stringValue = subtitleText }
+                if subtitleIsAttributed || subtitle.stringValue != subtitleText {
+                    subtitle.stringValue = subtitleText
+                    subtitleIsAttributed = false
+                }
             } else {
                 let rowFont = PaletteLayout.rowFont
                 let subKey = resolvedPrimary.flatMap { p in
@@ -257,6 +261,7 @@ final class PaletteRowCell: NSTableCellView {
                 if subKey == nil || renderedSubtitleKey != subKey || subtitle.attributedStringValue.string != subtitleText {
                     subtitle.attributedStringValue = buildHighlightedSubtitle(subtitleText, subtitleHighlights)
                     renderedSubtitleKey = subKey
+                    subtitleIsAttributed = true
                 }
             }
             swatch.colors = ball.map { [$0.color.ballRGB] } ?? swatches

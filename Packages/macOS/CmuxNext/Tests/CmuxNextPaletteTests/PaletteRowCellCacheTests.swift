@@ -95,4 +95,21 @@ import Testing
         #expect(subHi0 == subHi6)
         #expect(subHi0 != subBase)
     }
+
+    @Test func clearingSubtitleHighlightsOnSameTextResetsAttributedStyling() {
+        _ = NSApplication.shared
+        let cell = PaletteRowCell()
+        cell.configure(makeRow(title: "Open Terminal", subtitle: "Workspace alpha", highlights: [], subtitleHighlights: [10, 11]), isSelected: false)
+        let subFields = cell.subviews.compactMap { $0 as? NSTextField }.filter { $0.stringValue == "Workspace alpha" }
+        #expect(subFields.count == 1)
+        let subField = subFields[0]
+        let hiFontBefore = subField.attributedStringValue.attribute(.font, at: 10, effectiveRange: nil) as? NSFont
+        let plainFontBefore = subField.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        #expect(hiFontBefore != plainFontBefore)
+
+        cell.configure(makeRow(title: "Open Terminal", subtitle: "Workspace alpha", highlights: [], subtitleHighlights: []), isSelected: false)
+        let fontAt0After = subField.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        let fontAt10After = subField.attributedStringValue.attribute(.font, at: 10, effectiveRange: nil) as? NSFont
+        #expect(fontAt0After == fontAt10After)
+    }
 }
