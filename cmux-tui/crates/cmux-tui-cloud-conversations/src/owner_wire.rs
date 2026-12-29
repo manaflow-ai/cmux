@@ -97,7 +97,8 @@ impl CloudConversations {
     /// Waits up to `timeout` for the lease generation to move past
     /// `generation`, for a shutdown, or for [`Self::wake_lease_waiters`].
     pub fn wait_lease_change(&self, generation: u64, timeout: Duration) {
-        let deadline = Instant::now() + timeout;
+        let now = Instant::now();
+        let deadline = now.checked_add(timeout).unwrap_or(now);
         loop {
             let seen = self.inner.signal_now();
             if self.inner.generation() != generation
@@ -138,4 +139,120 @@ impl CloudConversations {
             expires_at: Some(expires_at),
         });
     }
+}
+
+/// Zero-DOM check whether a serialized JSON object's top-level `"t"` field
+/// equals `expected` (avoids building a `serde_json::Value` tree per outbox frame).
+pub(crate) fn frame_type_is(frame: &str, expected: &str) -> bool {
+    enum Field {
+        Type,
+        Other,
+    }
+    impl<'de> serde::Deserialize<'de> for Field {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct Visit;
+            impl serde::de::Visitor<'_> for Visit {
+                type Value = Field;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a JSON field name")
+                }
+                fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                    Ok(if v == "t" { Field::Type } else { Field::Other })
+                }
+            }
+            d.deserialize_identifier(Visit)
+        }
+    }
+    struct Check<'a>(&'a str);
+    impl<'de> serde::de::DeserializeSeed<'de> for Check<'_> {
+        type Value = bool;
+        fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+            struct Visit<'a>(&'a str);
+            impl<'de> serde::de::Visitor<'de> for Visit<'_> {
+                type Value = bool;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a JSON object")
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> Result<Self::Value, A::Error> {
+                    struct StrEq<'a>(&'a str);
+                    impl<'de> serde::de::DeserializeSeed<'de> for StrEq<'_> {
+                        type Value = bool;
+                        fn deserialize<D: serde::Deserializer<'de>>(
+                            self,
+                            d: D,
+                        ) -> Result<Self::Value, D::Error> {
+                            struct V<'a>(&'a str);
+                            impl<'de> serde::de::Visitor<'de> for V<'_> {
+                                type Value = bool;
+                                fn expecting(
+                                    &self,
+                                    f: &mut std::fmt::Formatter<'_>,
+                                ) -> std::fmt::Result {
+                                    f.write_str("a JSON value")
+                                }
+                                fn visit_str<E: serde::de::Error>(
+                                    self,
+                                    v: &str,
+                                ) -> Result<bool, E> {
+                                    Ok(v == self.0)
+                                }
+                                fn visit_bool<E>(self, _: bool) -> Result<bool, E> {
+                                    Ok(false)
+                                }
+                                fn visit_i64<E>(self, _: i64) -> Result<bool, E> {
+                                    Ok(false)
+                                }
+                                fn visit_u64<E>(self, _: u64) -> Result<bool, E> {
+                                    Ok(false)
+                                }
+                                fn visit_f64<E>(self, _: f64) -> Result<bool, E> {
+                                    Ok(false)
+                                }
+                                fn visit_unit<E>(self) -> Result<bool, E> {
+                                    Ok(false)
+                                }
+                                fn visit_seq<S: serde::de::SeqAccess<'de>>(
+                                    self,
+                                    mut seq: S,
+                                ) -> Result<bool, S::Error> {
+                                    while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                                    Ok(false)
+                                }
+                                fn visit_map<M: serde::de::MapAccess<'de>>(
+                                    self,
+                                    mut m: M,
+                                ) -> Result<bool, M::Error> {
+                                    while m
+                                        .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>(
+                                        )?
+                                        .is_some()
+                                    {}
+                                    Ok(false)
+                                }
+                            }
+                            d.deserialize_any(V(self.0))
+                        }
+                    }
+                    let mut matched = false;
+                    while let Some(key) = map.next_key::<Field>()? {
+                        match key {
+                            Field::Type => {
+                                matched = map.next_value_seed(StrEq(self.0))?;
+                            }
+                            Field::Other => {
+                                map.next_value::<serde::de::IgnoredAny>()?;
+                            }
+                        }
+                    }
+                    Ok(matched)
+                }
+            }
+            d.deserialize_map(Visit(self.0))
+        }
+    }
+    let mut de = serde_json::Deserializer::from_str(frame);
+    serde::de::DeserializeSeed::deserialize(Check(expected), &mut de).unwrap_or(false)
 }
