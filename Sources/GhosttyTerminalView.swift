@@ -5277,7 +5277,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
                         forKey: event.keyCode
                     )
                 }
-                keyDown(with: event)
+                processTerminalKeyDown(event)
             case .keyUp(let event):
                 _ = removeFirstPendingInputReplayAction()
                 keyUp(with: event)
@@ -7386,12 +7386,17 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     }
 
     override func keyDown(with event: NSEvent) {
+        terminalAccessibilityText.cancelPasteRetry()
+        processTerminalKeyDown(event)
+    }
+
+    /// Replayed keys already interrupted the insertion current at arrival.
+    func processTerminalKeyDown(_ event: NSEvent) {
         // A fresh press invalidates the gesture's alternate-screen answer before
         // any early return, so a later repeat never reuses one from another key.
         if !event.isARepeat { textEditingGestureAlternateScreenAtPress = nil }
         // A disconnected shared-terminal view sends nothing until Reattach.
         if terminalSurface?.sharingViewDetached == true { return }
-        terminalAccessibilityText.cancelPasteRetry()
         if routeInputDuringClipboardRead(event) { return }
         let cancelledDeferredAdmission = terminalSurface?.didReceiveExplicitInput() == true
 #if DEBUG
@@ -14493,8 +14498,7 @@ extension GhosttyNSView: NSTextInputClient {
         terminalSurface?.didReceiveExplicitInput()
         recordDirectAgentHibernationTerminalInput()
         sendTextToSurfaceAfterInputNotification(
-            chars,
-            preserveLiteralEscape: preserveLiteralEscape,
+            chars, preserveLiteralEscape: preserveLiteralEscape,
             insertion: terminalAccessibilityText.insertion
         )
     }
@@ -14508,14 +14512,11 @@ extension GhosttyNSView: NSTextInputClient {
             estimatedBytes: chars.utf8.count,
             replay: { [weak self] in
                 self?.sendTextToSurfaceAfterInputNotification(
-                    chars,
-                    preserveLiteralEscape: preserveLiteralEscape,
+                    chars, preserveLiteralEscape: preserveLiteralEscape,
                     insertion: insertion
                 )
             }
-        ) {
-            return
-        }
+        ) { return }
         guard ensureSurfaceReadyForInput() != nil else { return }
 #if DEBUG
         let typingTimingStart = CmuxTypingTiming.start()

@@ -161,8 +161,8 @@ extension GhosttyNSView {
             let payload = TerminalAccessibilityText.pastePayload(
                 Self.sanitizeExternalCommittedText(body)
             )
-            if !payload.isEmpty, terminalSurface.sendText(payload) {
-                terminalAccessibilityText.insertion?.accept(payload)
+            if !payload.isEmpty {
+                pasteAccessibilityPayload(payload, insertion: terminalAccessibilityText.insertion)
             }
             if !lineBreaks.isEmpty {
                 withExternalCommittedText {
@@ -180,5 +180,17 @@ extension GhosttyNSView {
         }
         terminalAccessibilityText.invalidate()
         retainAccessibilityValueChangedFrameDemand()
+    }
+
+    private func pasteAccessibilityPayload(_ payload: String, insertion: TerminalAccessibilityText.Insertion?) {
+        // Keep the receipt with the queued input. A discarded or rejected
+        // write must leave the client's fallback intact.
+        if deferRuntimeInputDuringClipboardRead(
+            estimatedBytes: payload.utf8.count,
+            replay: { [weak self] in self?.pasteAccessibilityPayload(payload, insertion: insertion) }
+        ) { return }
+        if terminalSurface?.sendTextResult(payload) == .sent {
+            insertion?.accept(payload)
+        }
     }
 }

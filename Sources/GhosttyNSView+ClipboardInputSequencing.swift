@@ -157,7 +157,7 @@ extension GhosttyNSView {
     private func replayClipboardDeferredEvent(_ event: NSEvent) {
         switch event.type {
         case .keyDown:
-            keyDown(with: event)
+            processTerminalKeyDown(event)
         case .keyUp:
             keyUp(with: event)
         case .flagsChanged:
