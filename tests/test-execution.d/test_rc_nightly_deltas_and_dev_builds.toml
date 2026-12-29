@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_rc_nightly_deltas_and_dev_builds.py"
+lane = "manual"
+reason = "Covers RC/nightly delta sparse-checkout .xcode-version, GitHub release feed fallback & TLS retry in scripts/nightly/deltas-variant-from-feed.sh, and rc/** warm cache/cancel-in-progress handling in reload-build.yml. Run directly: python3 -m unittest -v tests/test_rc_nightly_deltas_and_dev_builds.py"
