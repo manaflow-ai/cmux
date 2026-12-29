@@ -234,9 +234,7 @@ final class WorkspaceRowView: SidebarRowView {
         prBadge.lineBreakMode = .byTruncatingTail
         tabCount.alignment = .right
         tabCount.font = Typography.system(.monospacedDigit, size: SidebarStyle.subtitleFont.pointSize, weight: .regular)
-        progressTrack.addSublayer(progressFill)
-        progressTrack.isHidden = true
-        layer?.addSublayer(progressTrack)
+        configureProgressLayers()
         placeholderBar.wantsLayer = true
         placeholderBar.layer?.cornerRadius = Metrics.chipCornerRadius(height: SidebarStyle.placeholderBarHeight)
         placeholderBar.isHidden = true

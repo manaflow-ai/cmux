@@ -48,7 +48,7 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     private let nameRow = SpaceComposerRow()
     private let iconSlot = SpaceComposerRow()
     private let iconImage = NSImageView()
-    private let iconDash = CAShapeLayer()
+    let iconDash = CAShapeLayer()
     private let nameField = NSTextField()
     private let profileRow = SpaceComposerRow()
     private let profileGlyph = NSImageView()
@@ -88,10 +88,9 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         iconSlot.onPress = { [weak self] slot in self?.onPickIcon?(slot) }
         iconSlot.setAccessibilityRole(.button)
         iconSlot.setAccessibilityLabel(Strings.spaceComposerIcon)
+        iconDash.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "strokeColor": NSNull()]
+        iconDash.fillColor = nil; iconDash.lineWidth = 1; iconDash.lineDashPattern = [2, 2]
         iconSlot.layer?.addSublayer(iconDash)
-        iconDash.fillColor = nil
-        iconDash.lineWidth = 1
-        iconDash.lineDashPattern = [2, 2]
         iconImage.imageScaling = .scaleProportionallyDown
         iconSlot.addSubview(iconImage)
         nameRow.addSubview(iconSlot)

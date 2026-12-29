@@ -20,6 +20,14 @@ final class VisitCoachmarkCardNSView: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
 
+        bubbleLayer.actions = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "path": NSNull(),
+            "shadowPath": NSNull(),
+            "strokeColor": NSNull(),
+            "lineWidth": NSNull(),
+        ]
         bubbleLayer.fillColor = NSColor(white: 0.115, alpha: 0.97).cgColor // colour-allow: approved immersive onboarding studio palette
         bubbleLayer.strokeColor = NSColor.white.withAlphaComponent(0.16).cgColor
         bubbleLayer.lineWidth = 0.9
