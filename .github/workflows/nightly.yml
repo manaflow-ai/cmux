@@ -5835,24 +5835,20 @@ jobs:
       - name: Forget the kept clone's sparse-checkout mode
         if: runner.environment == 'self-hosted'
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          [ -d "$ws/.git" ] || exit 0
-          for key in core.sparseCheckout core.sparseCheckoutCone index.sparse extensions.worktreeConfig; do
-            git -C "$ws" config --local --unset-all "$key" 2>/dev/null || true
-          done
-          rm -f "$ws/.git/config.worktree" "$ws/.git/info/sparse-checkout"
-
+        run: >-
+          w="${GITHUB_WORKSPACE:-$PWD}"; [ -d "$w/.git" ]||exit 0;
+          { for k in core.sparseCheckout core.sparseCheckoutCone index.sparse extensions.worktreeConfig; do git -C "$w" config --local --unset-all "$k"||:; done;
+          rm -f "$w/.git/config.worktree" "$w/.git/info/sparse-checkout"; git -C "$w" clean -ffdx||:; } 2>/dev/null
       - *github-token-for-git
       - name: Checkout build ref
         uses: *a-checkout
         timeout-minutes: 20
         with:
           persist-credentials: false
+          clean: false
           ref: &published-source-ref ${{ needs.published-build.outputs.resolve_build_sha }}
           filter: blob:none
-          sparse-checkout: |
-            scripts
+          sparse-checkout: scripts
       - name: Checkout publication tooling at the workflow commit
         uses: *a-checkout
         timeout-minutes: 20
