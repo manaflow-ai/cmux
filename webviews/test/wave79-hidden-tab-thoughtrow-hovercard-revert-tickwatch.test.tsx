@@ -252,10 +252,7 @@ describe("Wave 79 hidden-tab layout-read and rAF loop guards", () => {
       dispatchVisibility(document, true);
       await act(async () => {
         root.render(
-          <ThoughtRow
-            item={{ id: "t-hidden", kind: "thought", text: "A very long background reasoning block", durationMs: 2000 }}
-            streaming
-          />,
+          <ThoughtRow item={{ kind: "thought", text: "A very long background reasoning block" }} streaming />,
         );
       });
       expect(measureCalls).toBe(0);
@@ -286,7 +283,7 @@ describe("Wave 79 hidden-tab layout-read and rAF loop guards", () => {
         sessionId: "s-hover",
         title: "Background session",
         status: "done",
-      } as unknown as Parameters<SessionHoverStore["set"]>[0][number],
+      } as unknown as Parameters<typeof store.set>[0][number],
     ]);
 
     let rectReads = 0;
