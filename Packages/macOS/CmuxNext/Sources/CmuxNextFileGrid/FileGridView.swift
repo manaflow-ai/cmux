@@ -21,6 +21,30 @@ public import AppKit
 /// grid.onDrop = { pasteboard in saver.canSave(pasteboard) }
 /// ```
 public final class FileGridView: NSView {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedAppearanceKey: Equatable {
+        let text, secondaryText, selection, dropHighlight, tileFill: ColorKey
+        let tileSide, cornerRadius, sampledNestedRadius, scale: CGFloat
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let emptyText: String
+        let emptyHidden: Bool
+    }
+
+    private struct DropHighlightKey: Equatable {
+        let isHighlighted: Bool
+        let color: ColorKey
+    }
+
     private let cache: ThumbnailCache
     private let iconCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -37,6 +61,11 @@ public final class FileGridView: NSView {
     /// The file a Shift-click extends from (kept by id, so a relisting does not move it).
     private var anchorID: String?
     private let writer = FileGridPasteboard()
+    private var appliedAppearanceKey: AppliedAppearanceKey?
+    private var lastLayoutKey: LayoutKey?
+    private var appliedDropHighlightKey: DropHighlightKey?
+    var onApplyAppearance: (@MainActor () -> Void)?
+    var onLayoutFrames: (@MainActor () -> Void)?
 
     /// Colors and tile size; a change redraws the visible tiles.
     public var appearanceValues: FileGridAppearance {
@@ -45,7 +74,11 @@ public final class FileGridView: NSView {
 
     /// Shown in the middle while the grid has no items.
     public var emptyText: String = "" {
-        didSet { emptyLabel.stringValue = emptyText }
+        didSet {
+            guard emptyText != oldValue else { return }
+            emptyLabel.stringValue = emptyText
+            needsLayout = true
+        }
     }
 
     /// Runs a command (all but Quick Look, which the grid shows itself) on the selected files.
@@ -94,7 +127,11 @@ public final class FileGridView: NSView {
         let changed = items.compactMap { item in itemsByID[item.id].map { $0 == item ? nil : item.id } ?? nil }
         let newOrder = items.map(\.id)
         itemsByID = next
-        emptyLabel.isHidden = !items.isEmpty
+        let hideEmpty = !items.isEmpty
+        if emptyLabel.isHidden != hideEmpty {
+            emptyLabel.isHidden = hideEmpty
+            needsLayout = true
+        }
         guard newOrder != order || !changed.isEmpty else { return }
         order = newOrder
         var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
@@ -137,10 +174,17 @@ public final class FileGridView: NSView {
 
     public override func layout() {
         super.layout()
-        scrollView.frame = bounds
-        let width = min(bounds.width - 40, 360)
-        let size = emptyLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        emptyLabel.frame = CGRect(x: (bounds.width - width) / 2, y: (bounds.height - size.height) / 2, width: width, height: size.height)
+        let key = LayoutKey(bounds: bounds, emptyText: emptyText, emptyHidden: emptyLabel.isHidden)
+        guard lastLayoutKey != key else { return }
+        lastLayoutKey = key
+        if scrollView.frame != bounds { scrollView.frame = bounds }
+        if !emptyLabel.isHidden {
+            let width = min(bounds.width - 40, 360)
+            let size = emptyLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+            let nextFrame = CGRect(x: (bounds.width - width) / 2, y: (bounds.height - size.height) / 2, width: width, height: size.height)
+            if emptyLabel.frame != nextFrame { emptyLabel.frame = nextFrame }
+        }
+        onLayoutFrames?()
     }
 
     // MARK: Setup
@@ -188,6 +232,20 @@ public final class FileGridView: NSView {
     }
 
     private func applyAppearance() {
+        let scale = window?.backingScaleFactor ?? 2
+        let key = AppliedAppearanceKey(
+            text: ColorKey(appearanceValues.text),
+            secondaryText: ColorKey(appearanceValues.secondaryText),
+            selection: ColorKey(appearanceValues.selection),
+            dropHighlight: ColorKey(appearanceValues.dropHighlight),
+            tileFill: ColorKey(appearanceValues.tileFill),
+            tileSide: appearanceValues.tileSide,
+            cornerRadius: appearanceValues.cornerRadius,
+            sampledNestedRadius: appearanceValues.nestedCornerRadius(appearanceValues.cornerRadius, 6, nil),
+            scale: scale
+        )
+        guard appliedAppearanceKey != key else { return }
+        appliedAppearanceKey = key
         let side = appearanceValues.tileSide
         layoutValues.itemSize = CGSize(width: side + 12, height: side + 12 + FileGridCell.nameHeight)
         emptyLabel.textColor = appearanceValues.secondaryText
@@ -195,11 +253,15 @@ public final class FileGridView: NSView {
         layoutValues.invalidateLayout()
         for case let cell as FileGridCell in collectionView.visibleItems() {
             guard let item = cell.item else { continue }
-            cell.configure(item, appearance: appearanceValues, cache: cache, icons: iconCache, scale: window?.backingScaleFactor ?? 2)
+            cell.configure(item, appearance: appearanceValues, cache: cache, icons: iconCache, scale: scale)
         }
+        onApplyAppearance?()
     }
 
     private func setDropHighlight(_ on: Bool) {
+        let key = DropHighlightKey(isHighlighted: on, color: ColorKey(appearanceValues.dropHighlight))
+        guard appliedDropHighlightKey != key else { return }
+        appliedDropHighlightKey = key
         scrollView.layer?.borderWidth = on ? 2 : 0
         scrollView.layer?.borderColor = appearanceValues.dropHighlight.cgColor
     }

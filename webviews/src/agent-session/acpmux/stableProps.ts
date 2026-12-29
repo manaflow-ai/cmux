@@ -100,7 +100,8 @@ export class Stabilizer {
     let kid = place.kids?.get(step);
     if (!kid) {
       kid = newPlace(place, step);
-      (place.kids ??= new Map()).set(step, kid);
+      if (place.kids === undefined) place.kids = new Map();
+      place.kids.set(step, kid);
     }
     return kid;
   }

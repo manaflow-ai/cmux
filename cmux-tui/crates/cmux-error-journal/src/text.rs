@@ -10,19 +10,41 @@ pub fn utf8_prefix(text: &str, bytes: usize) -> String {
     if text.len() <= bytes {
         return text.to_owned();
     }
-    let mut end = 0;
-    for (index, _) in text.grapheme_indices(true) {
-        if index > bytes {
-            break;
+    let end = if text.is_ascii() {
+        let raw = text.as_bytes();
+        // UAX #29's only multi-byte ASCII grapheme cluster is `\r\n`.
+        if bytes > 0
+            && raw.get(bytes) == Some(&b'\n')
+            && raw.get(bytes.saturating_sub(1)) == Some(&b'\r')
+        {
+            bytes.saturating_sub(1)
+        } else {
+            bytes
         }
-        end = index;
-    }
-    format!("{}…", text.get(..end).unwrap_or_default())
+    } else {
+        let mut end = 0;
+        for (index, _) in text.grapheme_indices(true) {
+            if index > bytes {
+                break;
+            }
+            end = index;
+        }
+        end
+    };
+    let prefix = text.get(..end).unwrap_or_default();
+    let mut out = String::with_capacity(prefix.len().saturating_add(3));
+    out.push_str(prefix);
+    out.push('…');
+    out
 }
 
 /// Swift's `CharacterSet.whitespaces`: tab and the space separators (Zs).
+#[inline]
 pub fn is_swift_whitespace(character: char) -> bool {
-    character == '\t' || get_general_category(character) == GeneralCategory::SpaceSeparator
+    if character.is_ascii() {
+        return matches!(character, ' ' | '\t');
+    }
+    get_general_category(character) == GeneralCategory::SpaceSeparator
 }
 
 /// `trimmingCharacters(in: .whitespaces)`.
@@ -31,7 +53,11 @@ pub fn trim_whitespaces(text: &str) -> &str {
 }
 
 /// Swift's `CharacterSet.alphanumerics`: letters, marks and numbers.
+#[inline]
 pub fn is_swift_alphanumeric(character: char) -> bool {
+    if character.is_ascii() {
+        return character.is_ascii_alphanumeric();
+    }
     use GeneralCategory as G;
     matches!(
         get_general_category(character),
@@ -54,16 +80,22 @@ pub fn is_swift_alphanumeric(character: char) -> bool {
 pub fn split_lines(text: &str, omit_empty: bool) -> Vec<&str> {
     let bytes = text.as_bytes();
     let mut lines = Vec::new();
-    let mut start = 0;
-    for (index, &byte) in bytes.iter().enumerate() {
-        if byte == b'\n' && (index == 0 || bytes.get(index - 1) != Some(&b'\r')) {
-            lines.push(text.get(start..index).unwrap_or_default());
-            start = index + 1;
+    let mut start = 0usize;
+    let mut cursor = 0usize;
+    while let Some(rel) = bytes.get(cursor..).and_then(|s| s.iter().position(|&b| b == b'\n')) {
+        let index = cursor.saturating_add(rel);
+        if index == 0 || bytes.get(index.saturating_sub(1)) != Some(&b'\r') {
+            let line = text.get(start..index).unwrap_or_default();
+            if !omit_empty || !line.is_empty() {
+                lines.push(line);
+            }
+            start = index.saturating_add(1);
         }
+        cursor = index.saturating_add(1);
     }
-    lines.push(text.get(start..).unwrap_or_default());
-    if omit_empty {
-        lines.retain(|line| !line.is_empty());
+    let tail = text.get(start..).unwrap_or_default();
+    if !omit_empty || !tail.is_empty() {
+        lines.push(tail);
     }
     lines
 }
@@ -71,13 +103,15 @@ pub fn split_lines(text: &str, omit_empty: bool) -> Vec<&str> {
 /// The byte index just past the first "\n" that separates lines (see [`split_lines`]).
 pub fn after_first_line_break(text: &str) -> Option<usize> {
     let bytes = text.as_bytes();
-    bytes
-        .iter()
-        .enumerate()
-        .find(|&(index, &byte)| {
-            byte == b'\n' && (index == 0 || bytes.get(index - 1) != Some(&b'\r'))
-        })
-        .map(|(index, _)| index + 1)
+    let mut cursor = 0usize;
+    while let Some(rel) = bytes.get(cursor..).and_then(|s| s.iter().position(|&b| b == b'\n')) {
+        let index = cursor.saturating_add(rel);
+        if index == 0 || bytes.get(index.saturating_sub(1)) != Some(&b'\r') {
+            return Some(index.saturating_add(1));
+        }
+        cursor = index.saturating_add(1);
+    }
+    None
 }
 
 /// Swift's `split(separator: ":")` (empty pieces dropped).
@@ -167,17 +201,67 @@ pub fn parse_iso8601(text: &str) -> Option<f64> {
     Some(seconds as f64 + millis as f64 / 1000.0)
 }
 
-/// `ISO8601DateFormatter().string(from:)` of a time in milliseconds: `YYYY-MM-DDTHH:MM:SSZ`, UTC.
-pub fn format_iso8601_ms(ms: i64) -> String {
+/// Appends `YYYY-MM-DDTHH:MM:SSZ` (UTC) for `ms` directly into `out`.
+pub(crate) fn push_iso8601_ms(out: &mut String, ms: i64) {
     let seconds = ms.div_euclid(1000);
     let (year, month, day) = civil_from_days(seconds.div_euclid(86_400));
     let of_day = seconds.rem_euclid(86_400);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        of_day / 3600,
-        of_day % 3600 / 60,
-        of_day % 60
-    )
+    let hour = of_day / 3600;
+    let minute = (of_day % 3600) / 60;
+    let second = of_day % 60;
+    if (0..=9999).contains(&year)
+        && let (Ok(y), Ok(m), Ok(d), Ok(h), Ok(mi), Ok(s)) = (
+            u32::try_from(year),
+            u8::try_from(month),
+            u8::try_from(day),
+            u8::try_from(hour),
+            u8::try_from(minute),
+            u8::try_from(second),
+        )
+    {
+        let dig = |v: u32| b'0'.saturating_add(u8::try_from(v).unwrap_or(0));
+        let d2 = |v: u8| (b'0'.saturating_add(v / 10), b'0'.saturating_add(v % 10));
+        let (m0, m1) = d2(m);
+        let (d0, d1) = d2(d);
+        let (h0, h1) = d2(h);
+        let (mi0, mi1) = d2(mi);
+        let (s0, s1) = d2(s);
+        let buf = [
+            dig(y / 1000),
+            dig((y / 100) % 10),
+            dig((y / 10) % 10),
+            dig(y % 10),
+            b'-',
+            m0,
+            m1,
+            b'-',
+            d0,
+            d1,
+            b'T',
+            h0,
+            h1,
+            b':',
+            mi0,
+            mi1,
+            b':',
+            s0,
+            s1,
+            b'Z',
+        ];
+        if let Ok(formatted) = std::str::from_utf8(&buf) {
+            out.push_str(formatted);
+            return;
+        }
+    }
+    use std::fmt::Write as _;
+    let _ = write!(out, "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z");
+}
+
+/// `ISO8601DateFormatter().string(from:)` of a time in milliseconds: `YYYY-MM-DDTHH:MM:SSZ`, UTC.
+pub fn format_iso8601_ms(ms: i64) -> String {
+    let mut out = String::with_capacity(20);
+    push_iso8601_ms(&mut out, ms);
+    out
 }
 
 /// Swift's `Int64((seconds * 1000).rounded())`.

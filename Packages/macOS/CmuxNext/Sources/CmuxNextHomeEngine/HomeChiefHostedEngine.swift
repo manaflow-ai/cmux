@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+public import CmuxNextHostedChief
 public import Foundation
 import CmuxNextHomeModel
 
@@ -14,11 +15,8 @@ import CmuxNextHomeModel
 public nonisolated struct HomeChiefHostedEngine: HomeChiefEngineSource {
     /// One request to the Cloud service as the signed-in user: the status and the body. Throws
     /// ``Failure/signedOut`` with no signed-in account, any other error when it was not reached.
-    public typealias Send = @MainActor @Sendable (_ method: String, _ path: String, _ body: Data?) async throws -> (status: Int, body: Data)
-
-    public enum Failure: Error, Sendable {
-        case signedOut
-    }
+    public typealias Send = HostedChiefBrainSend
+    public typealias Failure = HostedChiefBrainFailure
 
     /// The Chief's agent id (`agent_…`); nil while the Chief list has not been read.
     let chief: @MainActor @Sendable () -> String?

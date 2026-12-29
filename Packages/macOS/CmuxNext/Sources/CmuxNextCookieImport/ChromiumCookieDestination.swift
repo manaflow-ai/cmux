@@ -1,6 +1,5 @@
 public import CmuxNextBrowserImport
 public import CmuxNextCompat
-public import CmuxNextWakeups
 import Foundation
 
 /// Imported cookies go to the target profile's Chromium cookie jar

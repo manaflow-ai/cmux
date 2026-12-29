@@ -1,7 +1,6 @@
 public import CmuxNextAgentGit
 public import CmuxNextCompat
 public import CmuxNextPageContract
-import CmuxNextWakeups
 public import Foundation
 
 /// A design mode comment on a browser page as the session host keeps it (`diff-comments-threads-v1`,

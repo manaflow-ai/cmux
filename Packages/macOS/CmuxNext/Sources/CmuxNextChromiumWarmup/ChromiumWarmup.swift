@@ -1,6 +1,5 @@
 public import AppKit
 public import CmuxNextCompat
-import CmuxNextWakeups
 public import Foundation
 
 /// Starts Chromium before the first Chromium tab needs it, so its two
