@@ -52,6 +52,8 @@ export const COMMAND_KIND_COUNT: Record<CommandKind, StringKey> = {
 const AT_COMMAND = String.raw`(?:^|[;&|(])\s*(?:(?:timeout\s+\S+|env|time|nice|\w+=\S*)\s+)*`;
 const atCommand = (tools: string) => new RegExp(`${AT_COMMAND}(?:${tools})`);
 
+// A message to another agent, waiting on its reply.
+const SEND_COMMAND = /\b(?:acpmux|lane-gh)\s+send\b/;
 // A reviewer at work: router-review, a review box, a Codex review, a gh review.
 const REVIEW = atCommand(
   String.raw`router-review\b|sessions\s+new\s+[^;&|]*--review\b|codex\s+(?:exec\s+)?review\b|gh\s+pr\s+review\b`,
@@ -78,14 +80,34 @@ const BUILD = atCommand(
   String.raw`cmux-ci\s+(?:compile-check|run|build)\b|cargo\s+(?:build|check|clippy)\b|swift\s+build\b|xcodebuild\b|make\b|(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?build\b|(?:bunx\s+|npx\s+)?(?:vite\s+build|tsc)\b|cmake\s+--build\b|ninja\b|gradle\b`,
 );
 
-/// The kind of work a background command does, from its command line.
-export function commandKind(command: string): CommandKind {
+const WAIT_HINT = /sleep|wait|watch|tail|while|until/;
+const BUILD_HINT = /build|make|cargo|tsc|cmux-ci|ninja|gradle/;
+
+const MAX_KIND_CACHE_ENTRIES = 512;
+const MAX_KIND_CACHE_KEY_LENGTH = 512;
+const commandKindCache = new Map<string, CommandKind>();
+
+function classifyCommandKind(command: string): CommandKind {
   // A message to another agent, waiting on its reply.
-  if (/\b(?:acpmux|lane-gh)\s+send\b/.test(command) || acpmuxSend(command)) return "sends";
-  if (REVIEW.test(command)) return "reviews";
-  if (WAIT.test(command)) return "waits";
-  if (TEST.test(command)) return "tests";
-  if (BUILD.test(command)) return "builds";
+  if ((command.includes("send") && SEND_COMMAND.test(command)) || acpmuxSend(command)) return "sends";
+  if (command.includes("review") && REVIEW.test(command)) return "reviews";
+  if (WAIT_HINT.test(command) && WAIT.test(command)) return "waits";
+  if ((command.includes("test") || command.includes("jest")) && TEST.test(command)) return "tests";
+  if (BUILD_HINT.test(command) && BUILD.test(command)) return "builds";
   if (servesCommand(command)) return "servers";
   return "commands";
+}
+
+/// The kind of work a background command does, from its command line.
+export function commandKind(command: string): CommandKind {
+  if (command.length === 0) return "commands";
+  if (command.length <= MAX_KIND_CACHE_KEY_LENGTH) {
+    const cached = commandKindCache.get(command);
+    if (cached !== undefined) return cached;
+    const kind = classifyCommandKind(command);
+    if (commandKindCache.size >= MAX_KIND_CACHE_ENTRIES) commandKindCache.clear();
+    commandKindCache.set(command, kind);
+    return kind;
+  }
+  return classifyCommandKind(command);
 }
