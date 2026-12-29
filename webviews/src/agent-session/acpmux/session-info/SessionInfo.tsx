@@ -807,8 +807,12 @@ export function SessionInfo({
     </SessionInfoSection>
   );
   // A workflow Background tasks lists (Labs) is not a Subagents row too.
-  const workflowIds = new Set(workflows.map((workflow) => workflow.id));
-  const listedAgents = workflowIds.size > 0 ? agents.filter((agent) => !workflowIds.has(agent.id)) : agents;
+  let listedAgents = agents;
+  if (workflows.length > 0) {
+    const workflowIds = new Set<string>();
+    for (let i = 0; i < workflows.length; i += 1) workflowIds.add(workflows[i]!.id);
+    listedAgents = agents.filter((agent) => !workflowIds.has(agent.id));
+  }
   // The running limit line ("Started chats: 2 of 16 at once") shows only while started chats run or
   // wait for a slot: it counts chats, not subagents, so beside subagents alone it read as theirs
   // (Lucas, 2026-11-05, Session Info lab: "we should hide it by default then").

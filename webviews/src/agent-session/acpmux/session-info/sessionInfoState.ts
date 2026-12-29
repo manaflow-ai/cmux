@@ -134,14 +134,17 @@ const widthOf = (value: unknown) =>
 /// (folded in 3, open again since 4), Context again from 5 (one line since 5, its breakdown a fold).
 const SECTIONS_VERSION = 5;
 const SINCE: Partial<Record<SessionInfoSectionId, number>> = { context: 5, sources: 3, outputs: 4 };
+const DEFAULT_SECTION_IDS = Object.keys(DEFAULT_SECTIONS) as SessionInfoSectionId[];
 
 function sectionsOf(value: unknown): SessionInfoSections {
   if (!value || typeof value !== "object") return DEFAULT_SECTIONS;
   const stored = value as Partial<Record<SessionInfoSectionId | "v", unknown>>;
   const version = typeof stored.v === "number" ? stored.v : 1;
   const sections = { ...DEFAULT_SECTIONS };
-  for (const id of Object.keys(DEFAULT_SECTIONS) as SessionInfoSectionId[])
+  for (let i = 0; i < DEFAULT_SECTION_IDS.length; i += 1) {
+    const id = DEFAULT_SECTION_IDS[i]!;
     if (typeof stored[id] === "boolean" && version >= (SINCE[id] ?? 0)) sections[id] = stored[id];
+  }
   return sections;
 }
 
@@ -226,7 +229,8 @@ export function createSessionInfoStore(storage: () => Storage | undefined = () =
   const adoptStrays = (index: [string, number][]) => {
     if (swept) return index;
     swept = true;
-    const known = new Set(index.map(([sessionId]) => sessionId));
+    const known = new Set<string>();
+    for (let i = 0; i < index.length; i += 1) known.add(index[i]![0]);
     const strays: [string, number][] = [];
     for (const key of paneKeys()) {
       const sessionId = key.slice(SESSION_INFO_PANE_PREFIX.length);

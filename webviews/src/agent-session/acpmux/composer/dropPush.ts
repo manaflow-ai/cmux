@@ -73,8 +73,12 @@ export function receivePushedDrop(detail: unknown): void {
 }
 
 /// The page took a DOM drop of `files`: their push, if it has not come yet, is waited for.
-export function noteDomDrop(files: readonly File[]): void {
-  lastDrop = { at: performance.now(), names: new Set(files.map((file) => file.name.normalize("NFC"))) };
+export function noteDomDrop(files: ArrayLike<File>): void {
+  const names = new Set<string>();
+  for (let i = 0; i < files.length; i += 1) {
+    names.add(files[i]!.name.normalize("NFC"));
+  }
+  lastDrop = { at: performance.now(), names };
 }
 
 /// Forgets every push (tests).
@@ -93,7 +97,7 @@ export function listenForDropPush(target: EventTarget): void {
     "drop",
     (event) => {
       const files = (event as DragEvent).dataTransfer?.files;
-      if (files?.length) noteDomDrop(Array.from(files));
+      if (files?.length) noteDomDrop(files);
     },
     true,
   );

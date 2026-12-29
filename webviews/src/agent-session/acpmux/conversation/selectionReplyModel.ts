@@ -152,7 +152,14 @@ function selectedTextRects(range: Range, node: Node): DOMRect[] {
   part.selectNodeContents(node);
   if (node === range.startContainer) part.setStart(node, range.startOffset);
   if (node === range.endContainer) part.setEnd(node, range.endOffset);
-  return Array.from(part.getClientRects?.() ?? []).filter((rect) => rect.width > 0);
+  const list = part.getClientRects?.();
+  if (!list || list.length === 0) return [];
+  const out: DOMRect[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const rect = list[i]!;
+    if (rect.width > 0) out.push(rect);
+  }
+  return out;
 }
 
 /// The selected transcript text and where its end is (viewport px), or undefined when the
@@ -160,26 +167,39 @@ function selectedTextRects(range: Range, node: Node): DOMRect[] {
 export function selectionReplyTarget(doc: Document): SelectionReplyTarget | undefined {
   const selection = doc.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
-  for (const node of [selection.anchorNode, selection.focusNode]) {
-    const element = elementOf(node);
-    if (!element?.closest("[data-row-id]") || element.closest(EXCLUDED)) return undefined;
-  }
+  const anchorEl = elementOf(selection.anchorNode);
+  if (!anchorEl?.closest("[data-row-id]") || anchorEl.closest(EXCLUDED)) return undefined;
+  const focusEl = elementOf(selection.focusNode);
+  if (!focusEl?.closest("[data-row-id]") || focusEl.closest(EXCLUDED)) return undefined;
   // A cmux link chip quotes as its link (chipCopy.ts).
   const text = selectionText(selection).trim();
   if (!text) return undefined;
   const range = selection.getRangeAt(0);
-  const rects = Array.from(range.getClientRects?.() ?? []).filter((rect) => rect.width || rect.height);
-  // A selection that runs to the start of the next block ends in a caret-thin box there: its last
-  // character is the last box with a width.
-  const wide = rects.filter((rect) => rect.width > 0);
+  const rawRects = range.getClientRects?.();
+  let firstWide: DOMRect | undefined;
+  let lastWide: DOMRect | undefined;
+  let firstAny: DOMRect | undefined;
+  let lastAny: DOMRect | undefined;
+  if (rawRects) {
+    for (let i = 0; i < rawRects.length; i += 1) {
+      const rect = rawRects[i]!;
+      if (!rect.width && !rect.height) continue;
+      if (!firstAny) firstAny = rect;
+      lastAny = rect;
+      if (rect.width > 0) {
+        if (!firstWide) firstWide = rect;
+        lastWide = rect;
+      }
+    }
+  }
   // The first and last selected characters are measured in their own text nodes, so no element box
   // the range holds stands in for them (selectedTextRects); the range's boxes are the fallback.
   const lastText = edgeTextOf(range, false);
   const firstText = edgeTextOf(range, true);
   const lastRects = selectedTextRects(range, lastText);
   const firstRects = firstText === lastText ? lastRects : selectedTextRects(range, firstText);
-  const last = lastRects[lastRects.length - 1] ?? (wide.length ? wide : rects)[(wide.length ? wide : rects).length - 1];
-  const first = firstRects[0] ?? wide[0];
+  const last = lastRects[lastRects.length - 1] ?? lastWide ?? lastAny;
+  const first = firstRects[0] ?? firstWide;
   // A backward drag ends at the range's start: the chip goes where the pointer let go.
   const backward =
     selection.anchorNode !== null &&
@@ -191,7 +211,7 @@ export function selectionReplyTarget(doc: Document): SelectionReplyTarget | unde
   // caret-thin box where the pointer is not: the chip goes on the first or last selected character.
   // Leo, 2026-11-11: "if you go close, you still get it. But if you go deep into it, there's
   // something that messes up there."
-  const rect = (backward ? (first ?? rects[0]) : last) ?? range.getBoundingClientRect?.();
+  const rect = (backward ? (first ?? firstAny) : last) ?? range.getBoundingClientRect?.();
   if (!rect) return { text, left: 0, top: 0, bottom: 0 };
   const end = last ? { right: last.right, top: last.top, bottom: last.bottom } : undefined;
   return {
@@ -262,9 +282,18 @@ export function transcriptClip(doc: Document, node: Node | null): { top: number;
   }
   // A composer dock drawn over the transcript's foot (bottomStack.css `data-dock="float"`).
   const dock = doc.querySelector(".acpmux-dock");
-  for (const element of dock ? [dock, ...Array.from(dock.children)] : []) {
-    const box = element.getBoundingClientRect();
-    if (box.height && box.top > top && box.top < bottom && box.bottom >= bottom - 1) bottom = box.top;
+  if (dock) {
+    const dockBox = dock.getBoundingClientRect();
+    if (dockBox.height && dockBox.top > top && dockBox.top < bottom && dockBox.bottom >= bottom - 1) {
+      bottom = dockBox.top;
+    }
+    const children = dock.children;
+    for (let i = 0; i < children.length; i += 1) {
+      const childBox = children[i]!.getBoundingClientRect();
+      if (childBox.height && childBox.top > top && childBox.top < bottom && childBox.bottom >= bottom - 1) {
+        bottom = childBox.top;
+      }
+    }
   }
   return { top, bottom };
 }
@@ -284,7 +313,9 @@ export function transcriptTextProbe(doc: Document): TextProbe {
   const part = doc.createRange();
   return (box) => {
     const found: PlaceRect[] = [];
-    for (const row of Array.from(doc.querySelectorAll("[data-row-id]"))) {
+    const rows = doc.querySelectorAll("[data-row-id]");
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
       if (row.parentElement?.closest("[data-row-id]")) continue;
       const rowBox = row.getBoundingClientRect();
       // A row's content can draw past its box: a prompt's age and Copy hang under its bubble, and
@@ -300,8 +331,12 @@ export function transcriptTextProbe(doc: Document): TextProbe {
       for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
         if (!node.data.trim()) continue;
         part.selectNodeContents(node);
-        for (const rect of Array.from(part.getClientRects?.() ?? []))
+        const rects = part.getClientRects?.();
+        if (!rects) continue;
+        for (let r = 0; r < rects.length; r += 1) {
+          const rect = rects[r]!;
           if (rect.width && rect.height && crosses(box, rect)) found.push(rect);
+        }
       }
     }
     return found;
