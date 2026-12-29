@@ -64,7 +64,8 @@ export function diff(before: readonly TargetState[], after: readonly TargetState
     next.set(targetId(state), state);
   }
   const changes: Change[] = [];
-  for (const state of before) {
+  for (let i = 0; i < before.length; i += 1) {
+    const state = before[i]!;
     const other = next.get(targetId(state));
     if (other && !sameState(state, other)) changes.push({ before: state, after: other });
   }
@@ -79,6 +80,7 @@ export class AppearanceHistory {
   private undoHead = 0;
   private redoStack: HistoryEntry[] = [];
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   /** Bumped on every change, for useSyncExternalStore. */
   version = 0;
 
@@ -197,11 +199,17 @@ export class AppearanceHistory {
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   }
 
   private emit(): void {
     this.version += 1;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    this.listenersSnapshot ??= Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }

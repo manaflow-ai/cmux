@@ -132,7 +132,7 @@ pub fn ensure_gone(dir: &Path, wait: Duration) -> Result<(), Option<u32>> {
         unsafe {
             let ours = libc::getpgrp();
             if libc::getpgid(pid) == pid && pid != ours {
-                libc::kill(-pid, libc::SIGKILL);
+                libc::kill(pid.checked_neg().unwrap_or(pid), libc::SIGKILL);
             } else {
                 libc::kill(pid, libc::SIGKILL);
             }

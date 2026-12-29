@@ -331,11 +331,24 @@ function SceneSlider({ node, dispatch, disabled }: { node: SceneNode; dispatch: 
 function fieldStyle(props: SceneNode["props"]): CSSProperties | undefined {
   const { fontSize, fontWeight, fontStyle, fontFamily } = textStyle(props);
   const style: CSSProperties = {};
-  if (fontSize !== undefined) style.fontSize = fontSize;
-  if (fontWeight !== undefined) style.fontWeight = fontWeight;
-  if (fontStyle !== undefined) style.fontStyle = fontStyle;
-  if (fontFamily !== undefined) style.fontFamily = fontFamily;
-  return Object.keys(style).length ? style : undefined;
+  let hasStyle = false;
+  if (fontSize !== undefined) {
+    style.fontSize = fontSize;
+    hasStyle = true;
+  }
+  if (fontWeight !== undefined) {
+    style.fontWeight = fontWeight;
+    hasStyle = true;
+  }
+  if (fontStyle !== undefined) {
+    style.fontStyle = fontStyle;
+    hasStyle = true;
+  }
+  if (fontFamily !== undefined) {
+    style.fontFamily = fontFamily;
+    hasStyle = true;
+  }
+  return hasStyle ? style : undefined;
 }
 
 /** A Text with `date` and `dateStyle`: formatted here and ticked by the shared clock (sceneDate.ts),

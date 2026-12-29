@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 import Dispatch
 
 /// Asks a macOS service that may never answer, off the main thread and with a limit.

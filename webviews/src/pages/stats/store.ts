@@ -18,21 +18,30 @@ export interface StatsSnapshot {
   unavailable?: boolean;
 }
 
+const defaultOffsetMinutes = (): number => -new Date().getTimezoneOffset();
+const UNAVAILABLE_MESSAGES: Readonly<Record<string, typeof OWNER_SENTENCE>> = {
+  "cmux.stats.unavailable": OWNER_SENTENCE,
+};
+
 export class StatsStore {
   // Nothing is on its way until the first read, so picking the default range first still reads it.
   private snapshot: StatsSnapshot = { range: RANGES[RANGES.length - 1], loading: false };
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private request = 0;
 
   constructor(
     private readonly client: PageClient | null,
     /** The person's UTC offset in minutes, east positive. */
-    private readonly offsetMinutes: () => number = () => -new Date().getTimezoneOffset(),
+    private readonly offsetMinutes: () => number = defaultOffsetMinutes,
   ) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   getSnapshot = () => this.snapshot;
@@ -72,13 +81,16 @@ export class StatsStore {
       this.set({
         range,
         loading: false,
-        failed: { message: unavailable ? userMessage(error, { [error.code]: OWNER_SENTENCE }) : undefined },
+        failed: { message: unavailable ? userMessage(error, UNAVAILABLE_MESSAGES) : undefined },
       });
     }
   }
 
   private set(snapshot: StatsSnapshot) {
     this.snapshot = snapshot;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    this.listenersSnapshot ??= Array.from(this.listeners);
+    const listeners = this.listenersSnapshot;
+    for (let i = 0; i < listeners.length; i += 1) listeners[i]!();
   }
 }

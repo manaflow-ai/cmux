@@ -37,29 +37,36 @@ const SNIPPET_LIMIT = 80;
 export type Box = { x: number; y: number; width: number; height: number };
 type Size = { width: number; height: number };
 
-const ORDER: Record<LabelPlacement, LabelSide[]> = {
+const ORDER: Record<LabelPlacement, readonly LabelSide[]> = {
   above: ["above", "below", "right", "left"],
   below: ["below", "above", "right", "left"],
   side: ["right", "left", "above", "below"],
   inside: ["inside"],
 };
 
-const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
+const FALLBACK_ORDER: Record<LabelPlacement, readonly LabelSide[]> = {
+  above: ["above", "below", "right", "left", "inside"],
+  below: ["below", "above", "right", "left", "inside"],
+  side: ["right", "left", "above", "below", "inside"],
+  inside: ["inside", "inside"],
+};
 
-const overlapArea = (a: Box, b: Box) =>
-  Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) *
-  Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+const clamp = (value: number, low: number, high: number) => (value < low ? low : value > high ? high : value);
 
-/** The part of `box` inside the viewport (a box past an edge is measured from what shows). */
-function visiblePart(box: Box, view: Size): Box {
-  const x = clamp(box.x, 0, view.width);
-  const y = clamp(box.y, 0, view.height);
-  return {
-    x,
-    y,
-    width: clamp(box.x + box.width, 0, view.width) - x,
-    height: clamp(box.y + box.height, 0, view.height) - y,
-  };
+function overlapAreaScalars(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+): number {
+  const ox = Math.min(ax + aw, bx + bw) - Math.max(ax, bx);
+  if (ox <= 0) return 0;
+  const oy = Math.min(ay + ah, by + bh) - Math.max(ay, by);
+  return oy <= 0 ? 0 : ox * oy;
 }
 
 /** Where the label goes for `target` (viewport px): its top-left corner and the side it took. */
@@ -69,64 +76,116 @@ export function placeLabel(
   view: Size,
   placement: LabelPlacement,
 ): { x: number; y: number; side: LabelSide } {
-  const t = visiblePart(target, view);
+  /** The part of `box` inside the viewport (a box past an edge is measured from what shows). */
+  const vw = view.width;
+  const vh = view.height;
+  const tx = clamp(target.x, 0, vw);
+  const ty = clamp(target.y, 0, vh);
+  const tw = clamp(target.x + target.width, 0, vw) - tx;
+  const th = clamp(target.y + target.height, 0, vh) - ty;
+
+  const lw = label.width;
+  const lh = label.height;
   const minX = UI_POINTER_EDGE;
   const minY = UI_POINTER_EDGE;
   // The last top-left corner that keeps the label whole on screen; a label wider (or taller) than
   // the viewport has none, so its bound stays at the near edge: it starts there and runs past the far one.
-  const lastX = view.width - UI_POINTER_EDGE - label.width;
-  const lastY = view.height - UI_POINTER_EDGE - label.height;
-  const maxX = Math.max(minX, lastX);
-  const maxY = Math.max(minY, lastY);
+  const lastX = vw - UI_POINTER_EDGE - lw;
+  const lastY = vh - UI_POINTER_EDGE - lh;
+  const maxX = minX > lastX ? minX : lastX;
+  const maxY = minY > lastY ? minY : lastY;
   const gap = UI_POINTER_LABEL_GAP;
-  const spot = (side: LabelSide) => {
-    switch (side) {
-      case "above":
-        return { x: clamp(t.x, minX, maxX), y: t.y - gap - label.height };
-      case "below":
-        return { x: clamp(t.x, minX, maxX), y: t.y + t.height + gap };
-      case "right":
-        return { x: t.x + t.width + gap, y: clamp(t.y, minY, maxY) };
-      case "left":
-        return { x: t.x - gap - label.width, y: clamp(t.y, minY, maxY) };
-      default:
-        return { x: clamp(t.x + gap, minX, maxX), y: clamp(t.y + gap, minY, maxY) };
-    }
-  };
+
   const sides = ORDER[placement];
-  for (const side of sides) {
-    const at = spot(side);
-    const inside = at.x >= minX && at.y >= minY && at.x <= lastX && at.y <= lastY;
-    if (inside && (side === "inside" || overlapArea({ ...at, ...label }, t) === 0)) return { ...at, side };
+  for (let i = 0; i < sides.length; i += 1) {
+    const side = sides[i]!;
+    let ax: number;
+    let ay: number;
+    if (side === "above") {
+      ax = clamp(tx, minX, maxX);
+      ay = ty - gap - lh;
+    } else if (side === "below") {
+      ax = clamp(tx, minX, maxX);
+      ay = ty + th + gap;
+    } else if (side === "right") {
+      ax = tx + tw + gap;
+      ay = clamp(ty, minY, maxY);
+    } else if (side === "left") {
+      ax = tx - gap - lw;
+      ay = clamp(ty, minY, maxY);
+    } else {
+      ax = clamp(tx + gap, minX, maxX);
+      ay = clamp(ty + gap, minY, maxY);
+    }
+    if (
+      ax >= minX &&
+      ay >= minY &&
+      ax <= lastX &&
+      ay <= lastY &&
+      (side === "inside" || overlapAreaScalars(ax, ay, lw, lh, tx, ty, tw, th) === 0)
+    ) {
+      return { x: ax, y: ay, side };
+    }
   }
+
   // No side fits whole: every side's spot pulled on screen, the one that covers the element least.
-  let best = { x: minX, y: minY, side: "over" as LabelSide };
+  let bestX = minX;
+  let bestY = minY;
   let bestArea = Number.POSITIVE_INFINITY;
-  for (const side of [...sides, "inside" as const]) {
-    const at = spot(side);
-    const x = clamp(at.x, minX, maxX);
-    const y = clamp(at.y, minY, maxY);
-    const area = overlapArea({ x, y, ...label }, t);
+  const fallback = FALLBACK_ORDER[placement];
+  for (let i = 0; i < fallback.length; i += 1) {
+    const side = fallback[i]!;
+    let ax: number;
+    let ay: number;
+    if (side === "above") {
+      ax = clamp(tx, minX, maxX);
+      ay = ty - gap - lh;
+    } else if (side === "below") {
+      ax = clamp(tx, minX, maxX);
+      ay = ty + th + gap;
+    } else if (side === "right") {
+      ax = tx + tw + gap;
+      ay = clamp(ty, minY, maxY);
+    } else if (side === "left") {
+      ax = tx - gap - lw;
+      ay = clamp(ty, minY, maxY);
+    } else {
+      ax = clamp(tx + gap, minX, maxX);
+      ay = clamp(ty + gap, minY, maxY);
+    }
+    const x = clamp(ax, minX, maxX);
+    const y = clamp(ay, minY, maxY);
+    const area = overlapAreaScalars(x, y, lw, lh, tx, ty, tw, th);
     if (area < bestArea) {
-      best = { x, y, side: "over" };
+      bestX = x;
+      bestY = y;
       bestArea = area;
     }
   }
-  return best;
+  return { x: bestX, y: bestY, side: "over" };
 }
 
 /** The edge the hint takes: the top, unless something it must not cover is there and not at the bottom. */
 export function hintEdge(hint: Size, view: Size, obstacles: readonly Box[]): "top" | "bottom" {
-  const x = (view.width - hint.width) / 2 - HINT_CLEARANCE;
-  const width = hint.width + 2 * HINT_CLEARANCE;
+  const bx = (view.width - hint.width) / 2 - HINT_CLEARANCE;
+  const bx2 = bx + hint.width + 2 * HINT_CLEARANCE;
   const height = hint.height + 2 * HINT_CLEARANCE;
-  const top = { x, y: UI_POINTER_EDGE - HINT_CLEARANCE, width, height };
-  const bottom = { x, y: view.height - UI_POINTER_EDGE - hint.height - HINT_CLEARANCE, width, height };
-  const covers = (box: Box) =>
-    obstacles.some(
-      (o) => o.x <= box.x + box.width && box.x <= o.x + o.width && o.y <= box.y + box.height && box.y <= o.y + o.height,
-    );
-  return covers(top) && !covers(bottom) ? "bottom" : "top";
+  const topY = UI_POINTER_EDGE - HINT_CLEARANCE;
+  const topY2 = topY + height;
+  const bottomY = view.height - UI_POINTER_EDGE - hint.height - HINT_CLEARANCE;
+  const bottomY2 = bottomY + height;
+  let coversTop = false;
+  let coversBottom = false;
+  for (let i = 0; i < obstacles.length; i += 1) {
+    const o = obstacles[i]!;
+    if (o.x > bx2 || bx > o.x + o.width) continue;
+    const oy = o.y;
+    const oy2 = oy + o.height;
+    if (!coversTop && oy <= topY2 && topY <= oy2) coversTop = true;
+    if (!coversBottom && oy <= bottomY2 && bottomY <= oy2) coversBottom = true;
+    if (coversTop && coversBottom) return "top";
+  }
+  return coversTop ? "bottom" : "top";
 }
 
 /** What the label says about an element. `snippet` is null for an element with no text. */

@@ -36,6 +36,7 @@ export const FOCUS_FRESH_MS = 30_000;
 
 const KEY = "cmux.acpmux.backgroundFocus";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 const optionalString = (value: unknown) => (typeof value === "string" && value.length > 0 ? value : undefined);
 
@@ -48,13 +49,11 @@ const parse = (raw: string | null | undefined): BackgroundFocus | undefined => {
     const processId = optionalString(value.processId);
     const taskId = optionalString(value.taskId);
     if (!toolCallId && !processId && !taskId) return undefined;
-    return {
-      sessionId: value.sessionId,
-      ...(toolCallId ? { toolCallId } : {}),
-      ...(processId ? { processId } : {}),
-      ...(taskId ? { taskId } : {}),
-      at: value.at,
-    };
+    const out: BackgroundFocus = { sessionId: value.sessionId, at: value.at };
+    if (toolCallId) out.toolCallId = toolCallId;
+    if (processId) out.processId = processId;
+    if (taskId) out.taskId = taskId;
+    return out;
   } catch {
     return undefined;
   }
@@ -78,7 +77,10 @@ const stored = () => {
 let current = stored();
 
 const notify = () => {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 };
 
 /// Whether a background task matches a focus request (by tool call id, process id, or task id).
@@ -96,23 +98,19 @@ export function matchesBackgroundFocus(
 
 /// Asks the chat's panel, in this page or another, to open on `target`'s command.
 export function requestBackgroundFocus(sessionId: string, target: BackgroundTaskTarget, at = Date.now()) {
-  const fields =
-    typeof target === "string"
-      ? { toolCallId: optionalString(target) }
-      : {
-          toolCallId: optionalString(target.toolCallId),
-          processId: optionalString(target.processId),
-          taskId: optionalString(target.id),
-        };
-  if (!fields.toolCallId && !fields.processId && !fields.taskId) return;
+  const toolCallId = typeof target === "string" ? optionalString(target) : optionalString(target.toolCallId);
+  const processId = typeof target === "string" ? undefined : optionalString(target.processId);
+  const taskId = typeof target === "string" ? undefined : optionalString(target.id);
+  if (!toolCallId && !processId && !taskId) return;
   // Two clicks in the same millisecond still read as two requests.
-  current = {
+  const next: BackgroundFocus = {
     sessionId,
-    ...(fields.toolCallId ? { toolCallId: fields.toolCallId } : {}),
-    ...(fields.processId ? { processId: fields.processId } : {}),
-    ...(fields.taskId ? { taskId: fields.taskId } : {}),
     at: Math.max(at, (current?.at ?? 0) + 1),
   };
+  if (toolCallId) next.toolCallId = toolCallId;
+  if (processId) next.processId = processId;
+  if (taskId) next.taskId = taskId;
+  current = next;
   try {
     const storage = globalThis.localStorage;
     if (storage) {
@@ -164,10 +162,11 @@ const subscribe = (listener: () => void) => {
     globalThis.addEventListener?.("storage", onStorage);
   }
   listeners.add(listener);
+  listenersSnapshot = null;
   // Sync with anything another tab wrote before this page subscribed.
   refreshFromStorage();
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) {
       globalThis.removeEventListener?.("storage", onStorage);
     }

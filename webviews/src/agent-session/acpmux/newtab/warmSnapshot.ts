@@ -59,20 +59,19 @@ export function seedWarmNewTab(value: unknown): void {
     return;
   }
   if (!parsed || typeof parsed !== "object") return;
-  let sessions: Sessions = EMPTY_SESSIONS;
+  let sessions: Sessions[number][] | undefined;
   if (Array.isArray(parsed.sessions) && parsed.sessions.length > 0) {
-    const raw = parsed.sessions as unknown[];
-    const valid: Sessions[number][] = [];
-    for (let i = 0; i < raw.length; i += 1) {
-      const entry = raw[i];
+    const rawSessions = parsed.sessions as unknown[];
+    for (let i = 0; i < rawSessions.length; i += 1) {
+      const entry = rawSessions[i];
       if (entry && typeof entry === "object" && typeof (entry as { sessionId?: unknown }).sessionId === "string") {
-        valid.push(entry as Sessions[number]);
+        if (!sessions) sessions = [entry as Sessions[number]];
+        else sessions.push(entry as Sessions[number]);
       }
     }
-    if (valid.length > 0) sessions = valid;
   }
   if (deviceChats().length === 0 && Array.isArray(parsed.device)) setDeviceChats(parsed.device);
-  if (sessions.length === 0 || listedOnce) return;
+  if (!sessions || listedOnce) return;
   warm = sessions;
   notifyListeners();
 }

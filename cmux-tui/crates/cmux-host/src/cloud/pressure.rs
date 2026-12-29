@@ -23,7 +23,7 @@
 
 use std::path::Path;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 /// How often the role reads the files: three small `/proc` files a second, and a report only
 /// when the block changes, so the cost stays flat.
@@ -52,26 +52,71 @@ pub struct Reading {
     pub cpus: u64,
 }
 
-fn kib(meminfo: &str, key: &str) -> Option<u64> {
-    meminfo
-        .lines()
-        .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
-        .and_then(|rest| rest.split_whitespace().next()?.parse().ok())
+fn parse_kib_value(rest: &str) -> Option<u64> {
+    rest.split_ascii_whitespace().next()?.parse().ok()
+}
+
+fn parse_oom_kills(vmstat: &str) -> u64 {
+    let parse_rest = |after_key: &str| -> Option<u64> {
+        let line = after_key.split('\n').next().unwrap_or(after_key);
+        line.trim().parse::<u64>().ok()
+    };
+    if let Some(rest) = vmstat.strip_prefix("oom_kill ")
+        && let Some(val) = parse_rest(rest)
+    {
+        return val;
+    }
+    let mut hay = vmstat;
+    while let Some(pos) = hay.find("\noom_kill ") {
+        let after = match hay.get(pos.saturating_add(10)..) {
+            Some(s) => s,
+            None => break,
+        };
+        if let Some(val) = parse_rest(after) {
+            return val;
+        }
+        hay = after;
+    }
+    0
 }
 
 /// The three files' text into a reading, or None when one does not parse.
 pub fn parse(meminfo: &str, vmstat: &str, stat: &str) -> Option<Reading> {
-    let mem_total_kib = kib(meminfo, "MemTotal").filter(|t| *t > 0)?;
-    let mem_available_kib = kib(meminfo, "MemAvailable")?;
+    let mut mem_total_kib: Option<u64> = None;
+    let mut mem_available_kib: Option<u64> = None;
+    for line in meminfo.lines() {
+        if mem_total_kib.is_none()
+            && let Some(rest) = line.strip_prefix("MemTotal:")
+        {
+            mem_total_kib = parse_kib_value(rest);
+            if mem_available_kib.is_some() {
+                break;
+            }
+        } else if mem_available_kib.is_none()
+            && let Some(rest) = line.strip_prefix("MemAvailable:")
+        {
+            mem_available_kib = parse_kib_value(rest);
+            if mem_total_kib.is_some() {
+                break;
+            }
+        }
+    }
+    let mem_total_kib = mem_total_kib.filter(|t| *t > 0)?;
+    let mem_available_kib = mem_available_kib?;
     // An older kernel without the counter: no OOM rise is ever read.
-    let oom_kills =
-        vmstat.lines().find_map(|l| l.strip_prefix("oom_kill ")?.trim().parse().ok()).unwrap_or(0);
-    let running: u64 =
-        stat.lines().find_map(|l| l.strip_prefix("procs_running ")?.trim().parse().ok())?;
-    let cpus = stat
-        .lines()
-        .filter(|l| l.starts_with("cpu") && l.as_bytes().get(3).is_some_and(u8::is_ascii_digit))
-        .count() as u64;
+    let oom_kills = parse_oom_kills(vmstat);
+    let mut running: Option<u64> = None;
+    let mut cpus: u64 = 0;
+    for line in stat.lines() {
+        if line.starts_with("cpu") && line.as_bytes().get(3).is_some_and(u8::is_ascii_digit) {
+            cpus = cpus.saturating_add(1);
+        } else if running.is_none()
+            && let Some(rest) = line.strip_prefix("procs_running ")
+        {
+            running = rest.trim().parse().ok();
+        }
+    }
+    let running = running?;
     if cpus == 0 {
         return None;
     }
@@ -101,17 +146,20 @@ pub struct Pressure {
 impl Pressure {
     /// `activity.pressure`, or None while nothing is short and no OOM kill was seen.
     pub fn to_json(&self) -> Option<Value> {
+        if !self.memory_low && !self.cpu_pegged && self.oom_rise_at.is_none() {
+            return None;
+        }
         let mut out = Map::new();
         if self.memory_low {
-            out.insert("memory".to_owned(), json!("low"));
+            out.insert("memory".to_owned(), Value::String("low".to_owned()));
         }
         if self.cpu_pegged {
-            out.insert("cpu".to_owned(), json!("pegged"));
+            out.insert("cpu".to_owned(), Value::String("pegged".to_owned()));
         }
         if let Some(at) = self.oom_rise_at {
-            out.insert("oom_rise_at".to_owned(), json!(at));
+            out.insert("oom_rise_at".to_owned(), Value::from(at));
         }
-        (!out.is_empty()).then_some(Value::Object(out))
+        Some(Value::Object(out))
     }
 }
 

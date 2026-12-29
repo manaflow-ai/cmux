@@ -9,13 +9,83 @@ type HostRead = { output?: string; next?: number; exit?: { code?: number; signal
 /// Output kept to find the last line.
 const TAIL = 4096;
 
+function trimSlice(text: string, start: number, end: number): string | undefined {
+  let lo = start;
+  let hi = end;
+  while (lo < hi) {
+    const c = text.charCodeAt(lo);
+    if (c === 32 || (c >= 9 && c <= 13)) {
+      lo += 1;
+    } else if (c >= 128) {
+      const trimmed = text.slice(lo, hi).trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    } else {
+      break;
+    }
+  }
+  if (lo >= hi) return undefined;
+  while (hi > lo) {
+    const c = text.charCodeAt(hi - 1);
+    if (c === 32 || (c >= 9 && c <= 13)) {
+      hi -= 1;
+    } else if (c >= 128) {
+      const trimmed = text.slice(lo, hi).trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    } else {
+      break;
+    }
+  }
+  return text.slice(lo, hi);
+}
+
 /// The last non-empty line of a command's output, escape sequences removed.
-export const lastLine = (text: string): string | undefined =>
-  cleanShellOutput(text)
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .at(-1);
+export const lastLine = (text: string): string | undefined => {
+  if (!text) return undefined;
+  // CSI and single-character ESC sequences never span newlines; only OSC (`\u001b]`) can.
+  if (!text.includes("\u001b]")) {
+    const hasEsc = text.includes("\u001b");
+    const hasCr = text.includes("\r");
+    let end = text.length;
+    while (end > 0) {
+      const nl = text.lastIndexOf("\n", end - 1);
+      let start = nl + 1;
+      let lineEnd = end;
+      if (hasEsc) {
+        const rawLine =
+          hasCr && end < text.length && lineEnd > start && text.charCodeAt(lineEnd - 1) === 13
+            ? text.slice(start, lineEnd - 1)
+            : text.slice(start, lineEnd);
+        const cleanedLine = cleanShellOutput(rawLine);
+        const line = trimSlice(cleanedLine, 0, cleanedLine.length);
+        if (line !== undefined) return line;
+        end = nl;
+        continue;
+      }
+      if (hasCr) {
+        if (end < text.length && lineEnd > start && text.charCodeAt(lineEnd - 1) === 13) {
+          lineEnd -= 1;
+        }
+        if (lineEnd > start) {
+          const cr = text.lastIndexOf("\r", lineEnd - 1);
+          if (cr >= start) start = cr + 1;
+        }
+      }
+      const line = trimSlice(text, start, lineEnd);
+      if (line !== undefined) return line;
+      end = nl;
+    }
+    return undefined;
+  }
+  const cleaned = cleanShellOutput(text);
+  let end = cleaned.length;
+  while (end > 0) {
+    const nl = cleaned.lastIndexOf("\n", end - 1);
+    const line = trimSlice(cleaned, nl + 1, end);
+    if (line !== undefined) return line;
+    end = nl;
+  }
+  return undefined;
+};
 
 /// A command that exited with a failure; `line` is its last output line, when it printed one.
 export class HostCommandFailed extends Error {

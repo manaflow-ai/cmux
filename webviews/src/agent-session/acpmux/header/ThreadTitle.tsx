@@ -67,13 +67,7 @@ function ThreadTitleView({
   const name = (
     <span className="acpmux-thread-title" onDoubleClick={onRename}>
       {icon || harness || formerNames?.length ? (
-        <AgentIdentityChip
-          name={title}
-          {...(icon && { icon })}
-          {...(harness && { harness })}
-          {...(formerNames && { formerNames })}
-          {...(fka && { fka })}
-        />
+        <AgentIdentityChip name={title} icon={icon} harness={harness} formerNames={formerNames} fka={fka} />
       ) : (
         title
       )}

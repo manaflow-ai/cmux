@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// A tab's top frame waits for a verification email: it shows a field

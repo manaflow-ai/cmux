@@ -43,4 +43,18 @@ import Testing
         #expect(IPhonePairingSeed.fromEnvironment([IPhonePairingSeed.environmentKey: "/tmp/seed.json"]) == nil)
         #endif
     }
+
+    @Test func entryMatchingParityAcrossCaseAndUnicode() {
+        let req = MobileHostPairRequest(phoneDeviceID: "AbCd-1234", name: "My Phone", identityKey: "04aabb",
+                                        approvalKey: "04ccdd")
+        let match = IPhonePairingSeed.Entry(id: "abcd-1234", name: "My Phone", identityKey: "04AABB", approvalKey: "04CCDD")
+        let wrongKey = IPhonePairingSeed.Entry(id: "abcd-1234", name: "My Phone", identityKey: "04AAEE", approvalKey: "04CCDD")
+        let empty = IPhonePairingSeed.Entry(id: nil, name: nil, identityKey: "04AABB", approvalKey: nil)
+        #expect(match.matches(req))
+        #expect(!wrongKey.matches(req))
+        #expect(!empty.matches(req))
+        let unicodeReq = MobileHostPairRequest(phoneDeviceID: "caf\u{00E9}", name: "P", identityKey: "04", approvalKey: "04")
+        let unicodeEntry = IPhonePairingSeed.Entry(id: "CAF\u{00C9}", name: nil, identityKey: nil, approvalKey: nil)
+        #expect(unicodeEntry.matches(unicodeReq))
+    }
 }
