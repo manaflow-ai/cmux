@@ -26,7 +26,7 @@ import Testing
     @Test func dialogCloseButtonCachesResolvedLayerState() throws {
         final class Target: NSObject { @objc func act() {} }
         let target = Target()
-        let button = CmuxDialogCloseButton(target: target, action: #selector(Target.act))
+        let button = CmuxDialogHeaderCloseButton(target: target, action: #selector(Target.act))
         let rest = try #require(button.appliedLayerState)
         button.viewDidChangeEffectiveAppearance()
         #expect(button.appliedLayerState == rest)
