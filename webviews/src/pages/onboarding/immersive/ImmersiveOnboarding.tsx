@@ -383,13 +383,9 @@ function ImmersiveOnboardingPage({
   // Stage 5 (Import) lands with zero icon pop-in or vertical layout shift.
   useDarkTemplateIcons(state.importer?.rows ?? []);
 
-  useEffect(() => {
-    if (state.stageIndex !== 6) setFinaleLaunching(false);
-    if (state.stageIndex !== 2) setAgentsInlineSignIn(false);
-    if (state.stageIndex !== 0) {
-      setSplashIdle(false);
-    }
-  }, [state.stageIndex]);
+  if (state.stageIndex !== 6 && finaleLaunching) setFinaleLaunching(false);
+  if (state.stageIndex !== 2 && agentsInlineSignIn) setAgentsInlineSignIn(false);
+  if (state.stageIndex !== 0 && splashIdle) setSplashIdle(false);
 
   const overlayCtaReady =
     state.surface === "overlay" &&

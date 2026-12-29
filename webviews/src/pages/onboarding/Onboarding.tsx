@@ -313,13 +313,11 @@ export function OnboardingPage({
   );
   const stepHistoryRef = useRef(stepHistory);
   stepHistoryRef.current = stepHistory;
-  useEffect(() => {
-    // Leaving the step (Back to the step before) starts the walk over at its first screen when it comes back.
-    if (step !== "makeItYours") {
-      setScreen(0);
-      setHistory(EMPTY_HISTORY);
-    }
-  }, [step]);
+  // Leaving the step (Back to the step before) starts the walk over at its first screen when it comes back.
+  if (step !== "makeItYours") {
+    if (screen !== 0) setScreen(0);
+    if (history !== EMPTY_HISTORY) setHistory(EMPTY_HISTORY);
+  }
   const browserOnline = useOnline();
   const online = onlineOverride ?? browserOnline;
   // The agents step's in-place sign-in, from the host's `signInReadiness` (none: as before).
