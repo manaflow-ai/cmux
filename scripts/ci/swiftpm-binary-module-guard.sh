@@ -92,7 +92,7 @@ for dep in state.get("object", {}).get("dependencies", []):
 # PKGDIR's manifest or a local dependency's manifest names. An xcframework no
 # manifest names stays out, so a lane that downloads GhosttyKit.xcframework for
 # another package does not change this package's digest.
-swiftpm__binary_module_digest_shell() {
+swiftpm_binary_module_digest() {
   local pkgdir="$1" scratch="$2" root roots=() dir manifests=() manifest
   root="$(git -C "$pkgdir" rev-parse --show-toplevel 2>/dev/null || pwd)"
   [ ! -d "$scratch/artifacts" ] || roots+=("$scratch/artifacts")
@@ -114,142 +114,6 @@ swiftpm__binary_module_digest_shell() {
         | sed "s#  $root/#  #" || true
     fi
   } | swiftpm__sha256 | cut -d' ' -f1
-}
-
-swiftpm_binary_module_digest() {
-  local pkgdir="$1" scratch="$2"
-  if command -v python3 >/dev/null 2>&1 && command -v swift >/dev/null 2>&1; then
-    local out
-    if out="$(python3 -I - "$pkgdir" "$scratch" <<'PY_DIGEST'
-from concurrent.futures import ThreadPoolExecutor
-import hashlib
-import json
-import os
-import subprocess
-import sys
-
-pkgdir, scratch = sys.argv[1], sys.argv[2]
-
-# Reuse caller-captured `swift --version` bytes when provided; otherwise overlap `swift --version` with scanning.
-import base64
-_cached_swift_b64 = os.environ.get("CMUX_SWIFTPM__SWIFT_VERSION_B64", "")
-swift_out_cached = base64.b64decode(_cached_swift_b64) if _cached_swift_b64 else None
-swift_proc = None if swift_out_cached is not None else subprocess.Popen(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-
-git_res = subprocess.run(
-    ["git", "-C", pkgdir, "rev-parse", "--show-toplevel"],
-    stdout=subprocess.PIPE,
-    stderr=subprocess.DEVNULL,
-    text=True,
-)
-root = git_res.stdout.rstrip("\r\n") if git_res.returncode == 0 and git_res.stdout.strip() else os.getcwd()
-
-roots = []
-artifacts_dir = f"{scratch}/artifacts"
-if os.path.isdir(artifacts_dir):
-    roots.append(artifacts_dir)
-
-manifests = []
-pkg_manifest = f"{pkgdir}/Package.swift"
-if os.path.isfile(pkg_manifest):
-    manifests.append(pkg_manifest)
-elif os.path.isdir(f"{pkgdir}/Packages"):
-    for dp, dns, fns in os.walk(f"{pkgdir}/Packages", followlinks=False):
-        dns[:] = [d for d in dns if d != ".build" and not d.startswith(".build-")]
-        for fn in fns:
-            if fn == "Package.swift":
-                p = os.path.join(dp, fn)
-                if not os.path.islink(p):
-                    manifests.append(p)
-
-ws_state = f"{scratch}/workspace-state.json"
-if os.path.isfile(ws_state):
-    try:
-        with open(ws_state, "r", encoding="utf-8") as fh:
-            state = json.load(fh)
-        for dep in state.get("object", {}).get("dependencies", []):
-            ref = dep.get("packageRef", {})
-            if ref.get("kind") == "fileSystem" and ref.get("location"):
-                cand = os.path.join(ref["location"], "Package.swift")
-                if os.path.isfile(cand):
-                    manifests.append(cand)
-    except (OSError, ValueError):
-        pass
-
-manifest_blobs = []
-for m in manifests:
-    try:
-        with open(m, "rb") as fh:
-            manifest_blobs.append(fh.read())
-    except OSError:
-        pass
-
-if manifest_blobs:
-    def _referenced(name: str) -> bool:
-        needle = os.fsencode(name)
-        return any(needle in blob for blob in manifest_blobs)
-
-    try:
-        with os.scandir(root) as it:
-            for entry in it:
-                if entry.name.endswith(".xcframework") and entry.is_dir(follow_symlinks=False):
-                    if _referenced(entry.name):
-                        roots.append(f"{root}/{entry.name}")
-    except OSError:
-        pass
-    pkgs_dir = f"{root}/Packages"
-    if os.path.isdir(pkgs_dir):
-        for dp, dns, _fns in os.walk(pkgs_dir, followlinks=False):
-            dns[:] = [d for d in dns if d != ".build" and not d.startswith(".build-")]
-            for d in dns:
-                if d.endswith(".xcframework"):
-                    full = os.path.join(dp, d)
-                    if not os.path.islink(full) and _referenced(d):
-                        roots.append(full)
-
-EXTS = (".h", ".hpp", ".modulemap", ".apinotes")
-files = []
-for r in roots:
-    for dp, _dns, fns in os.walk(r, followlinks=False):
-        for fn in fns:
-            if fn.endswith(EXTS):
-                full = os.path.join(dp, fn)
-                if not os.path.islink(full) and os.path.isfile(full):
-                    files.append(full)
-
-files.sort(key=os.fsencode)
-
-file_digest = getattr(hashlib, "file_digest", None)
-def _hash_one(path: str) -> str:
-    with open(path, "rb") as fh:
-        if file_digest is not None:
-            return file_digest(fh, "sha256").hexdigest()
-        h = hashlib.sha256()
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-        return h.hexdigest()
-
-if len(files) >= 32:
-    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
-        digests = list(pool.map(_hash_one, files))
-else:
-    digests = [_hash_one(p) for p in files]
-
-swift_out = swift_out_cached if swift_out_cached is not None else swift_proc.communicate()[0]
-outer = hashlib.sha256()
-outer.update(swift_out)
-root_prefix = f"{root}/"
-for path, dig in zip(files, digests):
-    disp = path[len(root_prefix):] if path.startswith(root_prefix) else path
-    outer.update(os.fsencode(f"{dig}  {disp}\n"))
-print(outer.hexdigest())
-PY_DIGEST
-    )"; then
-      printf '%s\n' "$out"
-      return 0
-    fi
-  fi
-  swiftpm__binary_module_digest_shell "$pkgdir" "$scratch"
 }
 
 # A resolve's output (FILE) shows a network fetch failure: git, curl or a release download lost the connection
@@ -332,230 +196,9 @@ github_git_auth_env() {
 # shellcheck source=scripts/ci/github-egress-direct.sh
 source "$(dirname "${BASH_SOURCE[0]}")/github-egress-direct.sh"
 
-swiftpm__extract_scratch_path() {
-  local pkgdir="$1" scratch=""
-  shift
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --scratch-path) [ "$#" -lt 2 ] || { scratch="$2"; shift; } ;;
-      --scratch-path=*) scratch="${1#--scratch-path=}" ;;
-    esac
-    shift
-  done
-  [ -n "$scratch" ] || scratch="$pkgdir/.build"
-  printf '%s\n' "$scratch"
-}
-
-swiftpm__resolve_inputs_digest() {
-  local pkgdir="$1" scratch="$2"
-  shift 2
-  command -v python3 >/dev/null 2>&1 && command -v swift >/dev/null 2>&1 || return 1
-  [ -f "$scratch/workspace-state.json" ] && [ -f "$pkgdir/Package.swift" ] || return 1
-  python3 -I - "$pkgdir" "$scratch" "$@" <<'PY_RESOLVE_DIGEST'
-import glob
-import hashlib
-import json
-import os
-import subprocess
-import sys
-
-pkgdir, scratch = sys.argv[1], sys.argv[2]
-extra_args = sys.argv[3:]
-
-ws_path = os.path.join(scratch, "workspace-state.json")
-pkg_manifest = os.path.join(pkgdir, "Package.swift")
-if not os.path.isfile(ws_path) or not os.path.isfile(pkg_manifest):
-    sys.exit(1)
-
-import base64
-_cached_swift_b64 = os.environ.get("CMUX_SWIFTPM__SWIFT_VERSION_B64", "")
-swift_out_cached = base64.b64decode(_cached_swift_b64) if _cached_swift_b64 else None
-swift_proc = None if swift_out_cached is not None else subprocess.Popen(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-def _bail():
-    if swift_proc is not None:
-        swift_proc.communicate()
-    sys.exit(1)
-
-try:
-    with open(ws_path, "rb") as fh:
-        ws_bytes = fh.read()
-    ws = json.loads(ws_bytes.decode("utf-8"))
-except (OSError, ValueError):
-    _bail()
-
-obj = ws.get("object")
-if not isinstance(obj, dict):
-    _bail()
-
-pkgdir_real = os.path.realpath(pkgdir)
-scratch_real = os.path.realpath(scratch)
-checkouts_dir = os.path.join(scratch_real, "checkouts")
-
-manifest_dirs = [pkgdir_real]
-has_remote_dep = False
-for dep in obj.get("dependencies") or []:
-    if not isinstance(dep, dict):
-        _bail()
-    ref = dep.get("packageRef") or {}
-    kind = ref.get("kind") or ""
-    state = dep.get("state") or {}
-    state_name = state.get("name") or ""
-    if kind == "fileSystem" or state_name == "local":
-        loc = ref.get("location") or ""
-        if not loc:
-            _bail()
-        loc_abs = loc if os.path.isabs(loc) else os.path.join(pkgdir_real, loc)
-        if not os.path.isdir(loc_abs) or not os.path.isfile(os.path.join(loc_abs, "Package.swift")):
-            _bail()
-        manifest_dirs.append(os.path.realpath(loc_abs))
-    else:
-        has_remote_dep = True
-        subpath = dep.get("subpath") or ""
-        if subpath and not os.path.isdir(os.path.join(checkouts_dir, subpath)):
-            _bail()
-
-for art in obj.get("artifacts") or []:
-    if not isinstance(art, dict):
-        _bail()
-    art_path = art.get("path") or ""
-    if not art_path or not os.path.exists(art_path):
-        _bail()
-    source = art.get("source") or {}
-    if source.get("type") == "remote":
-        art_real = os.path.realpath(art_path)
-        if art_real != scratch_real and not art_real.startswith(scratch_real + os.sep):
-            _bail()
-
-resolved_path = os.path.join(pkgdir_real, "Package.resolved")
-resolved_exists = os.path.isfile(resolved_path)
-if has_remote_dep and not resolved_exists:
-    swift_proc.communicate()
-    sys.exit(1)
-
-manifest_files = set()
-for mdir in manifest_dirs:
-    for pattern in ("Package.swift", "Package@swift-*.swift"):
-        for cand in glob.glob(os.path.join(mdir, pattern)):
-            if os.path.isfile(cand):
-                manifest_files.add(cand)
-
-def hash_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-if swift_out_cached is not None:
-    swift_out = swift_out_cached
-else:
-    swift_out, _ = swift_proc.communicate()
-    if swift_proc.returncode != 0:
-        sys.exit(1)
-
-# SwiftPM serializes workspace-state.json sets/dictionaries (artifacts, dependencies, prebuilts)
-# in per-process hash-randomized order, so `swift build` reorders arrays after `swift package resolve`.
-# Canonicalize those lists semantically so identical resolution graphs hit the warm resolve cache.
-canonical_obj = {}
-for k, v in obj.items():
-    if k in ("artifacts", "dependencies", "prebuilts") and isinstance(v, list):
-        canonical_obj[k] = sorted(
-            (json.dumps(item, sort_keys=True, separators=(",", ":")) for item in v)
-        )
-    else:
-        canonical_obj[k] = v
-canonical_ws = {k: (canonical_obj if k == "object" else v) for k, v in ws.items()}
-ws_canonical_bytes = json.dumps(canonical_ws, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-outer = hashlib.sha256()
-outer.update(b"v2\n")
-outer.update(swift_out)
-outer.update(b"\0")
-outer.update(pkgdir_real.encode("utf-8"))
-outer.update(b"\0")
-outer.update(scratch_real.encode("utf-8"))
-outer.update(b"\0")
-outer.update(json.dumps(extra_args, separators=(",", ":")).encode("utf-8"))
-outer.update(b"\0")
-outer.update(os.environ.get("CMUX_TERMINAL_CLIENT_MODEL_ONLY", "").encode("utf-8"))
-outer.update(b"\0")
-outer.update(os.environ.get("CMUX_SWIFTPM_TARGET_LINUX", "").encode("utf-8"))
-outer.update(b"\0")
-outer.update(hashlib.sha256(ws_canonical_bytes).hexdigest().encode("ascii"))
-outer.update(b"\0")
-if resolved_exists:
-    outer.update(hash_file(resolved_path).encode("ascii"))
-outer.update(b"\0")
-for mf in sorted(manifest_files):
-    outer.update(mf.encode("utf-8"))
-    outer.update(b"=")
-    outer.update(hash_file(mf).encode("ascii"))
-    outer.update(b"\n")
-print(outer.hexdigest())
-PY_RESOLVE_DIGEST
-}
-
-swiftpm_cached_bin_path() {
-  local pkgdir="$1" scratch stamp key_hash cached_key cached_path resolved_path=""
-  shift
-  scratch="$(swiftpm__extract_scratch_path "$pkgdir" "$@")"
-  stamp="$scratch/.cmux-ci-bin-path"
-  key_hash=""
-  if [ "${CMUX_SWIFTPM_BIN_PATH_CACHE:-1}" != 0 ] && command -v python3 >/dev/null 2>&1; then
-    key_hash="$(python3 -I - "$pkgdir" "$scratch" "$@" <<'PY_BIN_KEY' 2>/dev/null || true
-import base64, hashlib, json, os, subprocess, sys
-pkgdir, scratch = sys.argv[1], sys.argv[2]
-args = sys.argv[3:]
-_cached_b64 = os.environ.get("CMUX_SWIFTPM__SWIFT_VERSION_B64", "")
-if _cached_b64:
-    swift_stdout = base64.b64decode(_cached_b64)
-else:
-    p = subprocess.run(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if p.returncode != 0:
-        sys.exit(1)
-    swift_stdout = p.stdout
-h = hashlib.sha256()
-h.update(swift_stdout)
-h.update(b"\0")
-h.update(os.path.realpath(pkgdir).encode("utf-8"))
-h.update(b"\0")
-h.update(os.path.realpath(scratch).encode("utf-8"))
-h.update(b"\0")
-h.update(json.dumps(args, separators=(",", ":")).encode("utf-8"))
-print(h.hexdigest())
-PY_BIN_KEY
-)"
-    if [ -n "$key_hash" ] && [ -f "$stamp" ]; then
-      cached_key="$(sed -n '1p' "$stamp" 2>/dev/null || true)"
-      cached_path="$(sed -n '2p' "$stamp" 2>/dev/null || true)"
-      if [ "$cached_key" = "$key_hash" ] && [ -n "$cached_path" ] && [ -d "$cached_path" ]; then
-        printf '%s\n' "$cached_path"
-        return 0
-      fi
-    fi
-  fi
-  resolved_path="$(swift build "$@" --package-path "$pkgdir" --show-bin-path)" || return $?
-  if [ -n "$key_hash" ] && [ -n "$resolved_path" ] && [ -d "$scratch" ]; then
-    local tmp_stamp="$stamp.$$.tmp"
-    if printf '%s\n%s\n' "$key_hash" "$resolved_path" > "$tmp_stamp" 2>/dev/null; then
-      mv -f "$tmp_stamp" "$stamp" 2>/dev/null || rm -f "$tmp_stamp"
-    fi
-  fi
-  printf '%s\n' "$resolved_path"
-}
-
 swiftpm_resolve_package() {
-  local pkgdir="$1" log delays tries try=1 delay code scratch resolve_stamp resolve_digest=""
+  local pkgdir="$1" log delays tries try=1 delay code
   shift
-  scratch="$(swiftpm__extract_scratch_path "$pkgdir" "$@")"
-  resolve_stamp="$scratch/.cmux-resolve-inputs"
-  if [ "${CMUX_SWIFTPM_RESOLVE_CACHE:-1}" != 0 ] && [ -f "$resolve_stamp" ]; then
-    resolve_digest="$(swiftpm__resolve_inputs_digest "$pkgdir" "$scratch" "$@" 2>/dev/null || true)"
-    if [ -n "$resolve_digest" ] && [ "$resolve_digest" = "$(cat "$resolve_stamp" 2>/dev/null || true)" ]; then
-      echo "ci-phase swift package resolve skipped (warm .build inputs unchanged)"
-      return 0
-    fi
-  fi
   github_git_auth_env
   github_egress_probe
   swiftpm_seed_binary_artifacts "$pkgdir" "$@"
@@ -567,15 +210,6 @@ swiftpm_resolve_package() {
     swift package resolve --package-path "$pkgdir" "$@" < /dev/null >"$log" 2>&1 || code=$?
     if [ "$code" -eq 0 ]; then
       rm -f "$log"
-      if [ "${CMUX_SWIFTPM_RESOLVE_CACHE:-1}" != 0 ] && [ -f "$scratch/workspace-state.json" ]; then
-        resolve_digest="$(swiftpm__resolve_inputs_digest "$pkgdir" "$scratch" "$@" 2>/dev/null || true)"
-        if [ -n "$resolve_digest" ]; then
-          local tmp_resolve_stamp="$resolve_stamp.$$.tmp"
-          if printf '%s\n' "$resolve_digest" > "$tmp_resolve_stamp" 2>/dev/null; then
-            mv -f "$tmp_resolve_stamp" "$resolve_stamp" 2>/dev/null || rm -f "$tmp_resolve_stamp"
-          fi
-        fi
-      fi
       return 0
     fi
     echo "ci-phase swift package resolve failed in $pkgdir (try $try of $tries, exit $code); its last lines:"
@@ -599,20 +233,8 @@ swiftpm_resolve_package() {
   done
 }
 
-swiftpm_capture_swift_version_b64() {
-  command -v python3 >/dev/null 2>&1 && command -v swift >/dev/null 2>&1 || return 0
-  python3 -I -c 'import base64, subprocess, sys
-p = subprocess.run(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-if p.returncode == 0 and p.stdout:
-    sys.stdout.write(base64.b64encode(p.stdout).decode("ascii"))' 2>/dev/null || true
-}
-
 swiftpm_binary_module_guard() {
   local pkgdir="$1" scratch="${2:-$1/.build}" stamp digest previous="" resolve_args=() resolved=0
-  local _swift_ver_b64="${CMUX_SWIFTPM__SWIFT_VERSION_B64:-}"
-  if [ -z "$_swift_ver_b64" ]; then
-    _swift_ver_b64="$(swiftpm_capture_swift_version_b64)"
-  fi
   [ "$scratch" = "$pkgdir/.build" ] || resolve_args=(--scratch-path "$scratch")
   stamp="$scratch/$swiftpm_binary_module_inputs_file"
   # Resolution fetches and unpacks the commit's binary artifacts. When it fails
@@ -623,7 +245,7 @@ swiftpm_binary_module_guard() {
   # the stamp (nothing builds on them now) and returns 75 (no verdict)
   # and the caller decides (a lane of several packages records it for this one
   # package and goes on; a step of one package ends with 75, never 1).
-  CMUX_SWIFTPM__SWIFT_VERSION_B64="$_swift_ver_b64" swiftpm_resolve_package "$pkgdir" ${resolve_args[@]+"${resolve_args[@]}"} || resolved=$?
+  swiftpm_resolve_package "$pkgdir" ${resolve_args[@]+"${resolve_args[@]}"} || resolved=$?
   if [ "$resolved" -eq 75 ]; then
     # No test runs on unresolved packages, so the outputs and the digest stay:
     # the next resolve that succeeds purges only when the headers changed
@@ -634,7 +256,7 @@ swiftpm_binary_module_guard() {
   if [ "$resolved" -ne 0 ]; then
     digest=""
   else
-    digest="$(CMUX_SWIFTPM__SWIFT_VERSION_B64="$_swift_ver_b64" swiftpm_binary_module_digest "$pkgdir" "$scratch")"
+    digest="$(swiftpm_binary_module_digest "$pkgdir" "$scratch")"
   fi
   [ ! -f "$stamp" ] || previous="$(cat "$stamp")"
   if [ -n "$digest" ] && [ "$digest" = "$previous" ]; then
@@ -645,15 +267,8 @@ swiftpm_binary_module_guard() {
   for entry in "$scratch"/out "$scratch"/*-apple-* "$scratch"/debug "$scratch"/release; do
     [ ! -e "$entry" ] || had_outputs=1
   done
-  local saved_resolve_stamp=""
-  if [ "$resolved" -eq 0 ] && [ "${CMUX_SWIFTPM_RESOLVE_CACHE:-1}" != 0 ] && [ -f "$scratch/.cmux-resolve-inputs" ]; then
-    saved_resolve_stamp="$(cat "$scratch/.cmux-resolve-inputs" 2>/dev/null || true)"
-  fi
   swiftpm_purge_build_outputs "$scratch"
   mkdir -p "$scratch"
-  if [ -n "$saved_resolve_stamp" ]; then
-    printf '%s\n' "$saved_resolve_stamp" > "$scratch/.cmux-resolve-inputs" 2>/dev/null || true
-  fi
   if [ -z "$digest" ]; then
     rm -f "$stamp"
     echo "ci-phase swift package resolve failed in $pkgdir: removed the build outputs in $scratch"
@@ -805,118 +420,4 @@ swiftpm_unverified_build() {
 
 swiftpm_stale_module_failure() {
   bash "$(dirname "${BASH_SOURCE[0]}")/../cmux-next/stale-pcm-retry-needed.sh" "$1"
-}
-
-# swiftpm_manifest_missing_dep_failure LOG: SwiftBuild's dependency scan warned
-# that a target is missing a Package.swift dependency on module M, AND linking
-# that exact target failed with Undefined symbols referencing M. Purging .build
-# and rebuilding from clean outputs cannot fix Package.swift, so an unverified
-# warm build fails fast instead of looping a 30-59m full cold rebuild
-# (2026-12-26: CmuxNextFilesUITests missing CmuxNextDaemonService).
-swiftpm_manifest_missing_dep_failure() {
-  local log="$1"
-  grep -q "is missing a dependency on '" "$log" 2>/dev/null || return 1
-  grep -q "Undefined symbols for architecture" "$log" 2>/dev/null || return 1
-  python3 - "$log" <<'DEP_PY'
-import re, sys
-text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
-missing = {}
-for m in re.finditer(
-    r"warning: '([^']+)-product' is missing a dependency on '([^']+)' because dependency scan of Swift module '([^']+)'",
-    text,
-):
-    missing.setdefault(m.group(3), set()).add(m.group(2))
-if not missing:
-    sys.exit(1)
-failed_targets = set(re.findall(r"error: Ld .*/([^/\s]+)\.xctest/Contents/MacOS/\1\b", text))
-undef_start = text.rfind("Undefined symbols for architecture")
-undef_tail = text[undef_start:] if undef_start >= 0 else ""
-for target, mods in missing.items():
-    if target in failed_targets and any(f"{mod}." in undef_tail for mod in mods):
-        sys.exit(0)
-sys.exit(1)
-DEP_PY
-}
-
-# swiftpm_mk_fw_snapshot_dir BIN_PATH: create a temporary snapshot directory on
-# the same filesystem/APFS volume as BIN_PATH (outside BIN_PATH itself so
-# SwiftBuild stale-file removal over Products/<Config>/ never touches it).
-# Keeping the snapshot on the same APFS volume makes `cp -c -a` use O(1)
-# clonefile instead of falling back to cross-volume byte copies (EXDEV)
-# between ephemeral build volumes and /var/folders.
-swiftpm_mk_fw_snapshot_dir() {
-  local bin_path="${1:-}" cand="" dir=""
-  if [ -n "$bin_path" ]; then
-    cand="$(dirname "$bin_path")"
-    while [ -n "$cand" ] && [ "$cand" != "/" ] && [ "$cand" != "." ] && [ ! -d "$cand" ]; do
-      cand="$(dirname "$cand")"
-    done
-    if [ -n "$cand" ] && [ -d "$cand" ] && [ -w "$cand" ]; then
-      dir="$(mktemp -d "$cand/.cmux-fw-snap.XXXXXX" 2>/dev/null || true)"
-    fi
-  fi
-  if [ -z "$dir" ]; then
-    dir="$(mktemp -d -t swift-suite-fw.XXXXXX 2>/dev/null || mktemp -d)"
-  fi
-  printf '%s\n' "$dir"
-}
-
-# swiftpm_copy_tree SRC DST: copy a framework bundle preserving symlinks and
-# metadata. Uses APFS clonefile (`cp -c -a`) on macOS when possible so snapshots
-# cost ~0 extra blocks and milliseconds, falling back to `cp -a`.
-swiftpm_copy_tree() {
-  local src="$1" dst="$2"
-  rm -rf -- "$dst"
-  cp -c -a "$src" "$dst" 2>/dev/null || cp -a "$src" "$dst"
-}
-
-# swiftpm_snapshot_frameworks BIN_PATH SNAPSHOT_DIR / swiftpm_restore_frameworks:
-# On Xcode 27+ SwiftBuild, running a second `swift build --target <Other>` runs
-# stale-file removal over out/Products/<Config>/ and deletes processed dynamic
-# `.xcframework` bundles (such as Sparkle.framework) that the second target does
-# not depend on, breaking dlopen() of earlier test bundles (fleet 2026-12-27:
-# b74c5f33, c24909eb, e123c0c8, 5f7dbe89, 77e72456). Snapshot built `.framework`
-# bundles after each target build and restore any deleted ones once all targets
-# finish building.
-swiftpm_snapshot_frameworks() {
-  local bin_path="$1" snapshot_dir="$2" fw name dst
-  [ -d "$bin_path" ] || return 0
-  mkdir -p "$snapshot_dir"
-  for fw in "$bin_path"/*.framework; do
-    [ -d "$fw" ] || continue
-    name="${fw##*/}"
-    dst="$snapshot_dir/$name"
-    # Skip re-deleting & re-cloning an already-snapshotted unchanged framework across targets 2..N.
-    [ -d "$dst" ] && [ ! "$fw" -nt "$dst" ] && continue
-    swiftpm_copy_tree "$fw" "$dst"
-  done
-  if [ -d "$bin_path/PackageFrameworks" ]; then
-    mkdir -p "$snapshot_dir/PackageFrameworks"
-    for fw in "$bin_path/PackageFrameworks"/*.framework; do
-      [ -d "$fw" ] || continue
-      name="${fw##*/}"
-      dst="$snapshot_dir/PackageFrameworks/$name"
-      [ -d "$dst" ] && [ ! "$fw" -nt "$dst" ] && continue
-      swiftpm_copy_tree "$fw" "$dst"
-    done
-  fi
-}
-
-swiftpm_restore_frameworks() {
-  local bin_path="$1" snapshot_dir="$2" fw name
-  [ -d "$bin_path" ] && [ -d "$snapshot_dir" ] || return 0
-  for fw in "$snapshot_dir"/*.framework; do
-    [ -d "$fw" ] || continue
-    name="${fw##*/}"
-    [ -e "$bin_path/$name" ] || swiftpm_copy_tree "$fw" "$bin_path/$name"
-  done
-  if [ -d "$snapshot_dir/PackageFrameworks" ]; then
-    mkdir -p "$bin_path/PackageFrameworks"
-    for fw in "$snapshot_dir/PackageFrameworks"/*.framework; do
-      [ -d "$fw" ] || continue
-      name="${fw##*/}"
-      [ -e "$bin_path/PackageFrameworks/$name" ] \
-        || swiftpm_copy_tree "$fw" "$bin_path/PackageFrameworks/$name"
-    done
-  fi
 }

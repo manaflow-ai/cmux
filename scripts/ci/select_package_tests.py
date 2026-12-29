@@ -11,7 +11,6 @@ scripts) or unknown, and an unknown path selects every package.
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import re
 import sys
 from functools import lru_cache
@@ -59,7 +58,6 @@ GLOBAL_INPUTS = (
     "scripts/ci/select_package_tests.py",
     "scripts/cmux-next/compile-string-catalogs.sh",
     "scripts/cmux-next/pin-cmux-tui.sh",
-    "scripts/cmux-next/cmux-tui-tree-inputs.txt",  # pin-cmux-tui.sh reads it beside itself
     "scripts/ci/verify-binary-archs.sh",
     "scripts/download-prebuilt-ghosttykit.sh",
     "scripts/install-rust-ci.sh",
@@ -73,18 +71,9 @@ GLOBAL_INPUTS = (
     "cmux-next-ios/rust/scripts/build-xcframework.sh",
     "ghostty",
 )
-_GLOBAL_INPUTS_SET = frozenset(GLOBAL_INPUTS)
 
-# Paths that cannot reach a package test (except specific declared files under
-# PACKAGE_EXTRA_INPUTS / PACKAGE_EXTRA_GLOBS, which are matched before this
-# allowlist). Anything not listed here, not under Packages/, and not a declared
-# package input or path dependency selects every package and enters every
-# package's pkg-reuse key.
-#
-# Audited directories deliberately KEPT OUT because Swift packages or their
-# tests read them directly: persisted-formats/, schemas/, art/, samples/,
-# first-party-apps/, plans/, design/, config/, Native/, cmux-next-ios/,
-# vendor/, ci/, App/, Assets.xcassets/, Prototypes/.
+# Paths that cannot reach a package test. Anything not listed here, not under
+# Packages/, and not a path dependency selects every package.
 UNRELATED_PREFIXES = (
     "Resources/",
     "cmux.xcodeproj/",
@@ -101,61 +90,8 @@ UNRELATED_PREFIXES = (
     "scripts/",
     "workers/",
     "tests_v2/",
-    "images/",
-    "webviews/",
-    "cloud-ts/",
-    "cmux-next-android/",
-    "release-notes/",
-    "backend/",
-    "server/",
-    "services/",
-    "clients/",
-    "deploy/",
-    "evals/",
-    "vault/",
-    "mux/",
-    "cmux-browser/",
-    "cmux-screen/",
-    "agent-chat/",
-    "experiments/",
-    "capture-scratch/",
-    "cmux-next-exact/",
-    "markdown-obsidian-parity/",
-    ".agents/",
-    ".asc/",
-    ".greptile/",
-    ".lane-notes/",
 )
 UNRELATED_SUFFIXES = (".md",)
-
-# Specific files outside Packages/ that a package's SwiftPM build plugin or
-# test suite reads directly (under directories otherwise in UNRELATED_PREFIXES).
-# Declaring them here scopes invalidation to only that package and its
-# transitive dependents, preventing false cache hits without busting all 51
-# Swift packages on unrelated edits under those prefixes.
-PACKAGE_EXTRA_INPUTS: dict[str, tuple[str, ...]] = {
-    "CmuxDeviceHub": (
-        "webviews/src/ui/deviceGlyphKinds.json",
-    ),
-    "CmuxNext": (
-        "webviews/src/ui/deviceGlyphKinds.json",
-        "webviews/src/agent-session/acpmux/flickerLog.ts",
-        "webviews/src/agent-session/acpmux/icons/computerUseTile.png",
-        "webviews/src/gallery/golden/looks.json",
-        "webviews/src/pages/home-channels/chiefBackendList.fixture.json",
-        "webviews/test/fixtures/chat-sim/replay-lane-session.ndjson",
-        "webviews/test/fixtures/mermaid-front-door.mmd",
-        "webviews/test/fixtures/new-tab-intents.json",
-    ),
-}
-
-# Single-segment glob patterns outside Packages/ that a package's tests read
-# (e.g. PageDevServerTests enumerates webviews/src/pages/*/main.tsx).
-PACKAGE_EXTRA_GLOBS: dict[str, tuple[str, ...]] = {
-    "CmuxNext": (
-        "webviews/src/pages/*/main.tsx",
-    ),
-}
 
 
 def package_dirs(root: Path) -> dict[str, str]:
@@ -169,13 +105,11 @@ def package_dirs(root: Path) -> dict[str, str]:
 def path_dependencies(root: Path, directory: str) -> set[str]:
     """Repository-relative directories the package at `directory` depends on by path."""
     manifest = root / directory / "Package.swift"
-    resolved_root = root.resolve()
-    base_dir = root / directory
     found = set()
     for relative in PATH_DEPENDENCY.findall(manifest.read_text(encoding="utf-8")):
-        resolved = (base_dir / relative).resolve()
+        resolved = (root / directory / relative).resolve()
         try:
-            found.add(resolved.relative_to(resolved_root).as_posix())
+            found.add(resolved.relative_to(root.resolve()).as_posix())
         except ValueError:
             continue
     return found
@@ -192,59 +126,25 @@ def dependency_reader(root: Path):
     return read
 
 
-def _reachable_directories(root: Path, name: str, dirs: dict[str, str], *, dependencies=None) -> set[str]:
-    """Every local directory `name` reaches via its own folder and transitive path dependencies."""
+def input_prefixes(root: Path, name: str, dirs: dict[str, str], *, dependencies=None) -> set[str]:
+    """Every directory prefix whose contents feed `name`'s tests."""
     dependencies = dependency_reader(root) if dependencies is None else dependencies
-    visited: set[str] = set()
+    prefixes: set[str] = set()
     pending = [dirs[name]]
     while pending:
         directory = pending.pop()
-        normalized = directory.rstrip("/")
-        if normalized in visited:
+        prefix = directory.rstrip("/") + "/"
+        if prefix in prefixes:
             continue
-        visited.add(normalized)
+        prefixes.add(prefix)
         pending.extend(dependencies(directory))
-    return visited
-
-
-def input_prefixes(root: Path, name: str, dirs: dict[str, str], *, dependencies=None) -> set[str]:
-    """Every directory or file prefix whose contents feed `name`'s tests."""
-    dir_to_name = {directory.rstrip("/"): pkg_name for pkg_name, directory in dirs.items()}
-    visited = _reachable_directories(root, name, dirs, dependencies=dependencies)
-    prefixes = {directory + "/" for directory in visited}
-    for directory in visited:
-        pkg_name = dir_to_name.get(directory)
-        if pkg_name:
-            for extra in PACKAGE_EXTRA_INPUTS.get(pkg_name, ()):
-                prefixes.add(extra.rstrip("/") + "/")
     return prefixes
-
-
-def input_globs(root: Path, name: str, dirs: dict[str, str], *, dependencies=None) -> set[str]:
-    """Every single-segment glob pattern whose matches feed `name`'s tests."""
-    dir_to_name = {directory.rstrip("/"): pkg_name for pkg_name, directory in dirs.items()}
-    visited = _reachable_directories(root, name, dirs, dependencies=dependencies)
-    globs: set[str] = set()
-    for directory in visited:
-        pkg_name = dir_to_name.get(directory)
-        if pkg_name:
-            globs.update(PACKAGE_EXTRA_GLOBS.get(pkg_name, ()))
-    return globs
 
 
 def under(path: str, prefix: str) -> bool:
     """True for a file below the directory `prefix`, or for the directory itself,
     which is how a submodule's revision change appears in a diff."""
     return path.startswith(prefix) or path == prefix.rstrip("/")
-
-
-def matches_glob(path: str, pattern: str) -> bool:
-    """Segment-wise fnmatch so `*` never crosses `/` boundaries."""
-    path_parts = path.split("/")
-    pattern_parts = pattern.split("/")
-    return len(path_parts) == len(pattern_parts) and all(
-        fnmatch.fnmatchcase(part, pat) for part, pat in zip(path_parts, pattern_parts)
-    )
 
 
 def select(root: Path, packages: list[str], changed: list[str] | None) -> list[str]:
@@ -258,16 +158,12 @@ def select(root: Path, packages: list[str], changed: list[str] | None) -> list[s
 
     dependencies = dependency_reader(root)
     inputs = {name: input_prefixes(root, name, dirs, dependencies=dependencies) for name in packages}
-    globs = {name: input_globs(root, name, dirs, dependencies=dependencies) for name in packages}
     known = set().union(*inputs.values()) if inputs else set()
-    known_globs = set().union(*globs.values()) if globs else set()
     for path in changed:
-        if path in _GLOBAL_INPUTS_SET:
+        if path in GLOBAL_INPUTS:
             print(f"{path} is an input of the package test job; selecting every package", file=sys.stderr)
             return packages
-        if (path.startswith("Packages/")
-                or any(under(path, prefix) for prefix in known)
-                or any(matches_glob(path, pattern) for pattern in known_globs)):
+        if path.startswith("Packages/") or any(under(path, prefix) for prefix in known):
             continue
         if path.startswith(UNRELATED_PREFIXES) or path.endswith(UNRELATED_SUFFIXES):
             continue
@@ -276,11 +172,7 @@ def select(root: Path, packages: list[str], changed: list[str] | None) -> list[s
     return [
         name
         for name in packages
-        if any(
-            any(under(path, prefix) for prefix in inputs[name])
-            or any(matches_glob(path, pattern) for pattern in globs[name])
-            for path in changed
-        )
+        if any(under(path, prefix) for path in changed for prefix in inputs[name])
     ]
 
 
@@ -294,26 +186,14 @@ def routed_input_prefixes(root: Path) -> frozenset[str]:
     )
 
 
-@lru_cache(maxsize=1)
-def routed_input_globs(root: Path) -> frozenset[str]:
-    """Known package glob inputs outside Packages/."""
-    dirs = package_dirs(root)
-    dependencies = dependency_reader(root)
-    return frozenset(
-        pattern for name in dirs for pattern in input_globs(root, name, dirs, dependencies=dependencies)
-    )
-
-
 def is_routed_input(path: str, root: Path) -> bool:
     """Inputs eligible to start the targeted PR lane, excluding global sweeps.
 
     Use the same dependency graph as selection: a vendor submodule revision or
     source change can affect package tests just as a change inside Packages/ can.
     """
-    return (
-        path.startswith("Packages/")
-        or any(under(path, prefix) for prefix in routed_input_prefixes(root))
-        or any(matches_glob(path, pattern) for pattern in routed_input_globs(root))
+    return path.startswith("Packages/") or any(
+        under(path, prefix) for prefix in routed_input_prefixes(root)
     )
 
 
