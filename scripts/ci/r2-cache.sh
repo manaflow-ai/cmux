@@ -116,9 +116,28 @@ bucket_fetch() { # <relative object path> <destination file>
   # other run stalled on job 141276173202 (2026-11-29 08:05Z), held the caller's 420 s bound to its end, and the cold
   # build after it ran past the job's 65 minutes; the feat-cmux-next channel held another hour. Under 256 KiB/s for
   # R2_CACHE_STALL_S seconds (30) is a stall; curl's --retry treats the cut as transient and starts the object over.
+  # Large objects (default >= 64 MiB, such as the 1.1 GiB deps + 3.75 GiB workspace clippy base seeds) use bounded
+  # parallel HTTP Range curl streams with os.pwrite (matching multipart save's 6-way parallelism) when the server
+  # advertises Accept-Ranges: bytes, falling back seamlessly to single-stream curl on any miss/error/small file.
+  local url="${CI_CACHE_R2_PUBLIC_URL%/}/$1"
+  local parts="${R2_CACHE_DOWNLOAD_PARTS:-6}"
+  local parallel_fetch="$script_dir/r2_parallel_fetch.py"
+  if [[ "$1" == */objects/* ]] && [[ "$parts" =~ ^[0-9]+$ ]] && (( parts > 1 )) \
+      && [[ -f "$parallel_fetch" ]] && command -v python3 >/dev/null 2>&1; then
+    local p_status=0
+    run_fetch python3 -I "$parallel_fetch" "$url" "$2" "$parts" \
+      "${R2_CACHE_PARALLEL_MIN_BYTES:-67108864}" \
+      "${R2_CACHE_DOWNLOAD_PART_BYTES:-67108864}" \
+      "${R2_CACHE_STALL_S:-30}" || p_status=$?
+    if [[ "$p_status" == 0 && -s "$2" ]]; then
+      return 0
+    fi
+    rm -f "$2"
+    [[ "$p_status" == 124 ]] && return 124
+  fi
   run_fetch curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
     --speed-limit 262144 --speed-time "${R2_CACHE_STALL_S:-30}" \
-    --connect-timeout 15 --max-time 900 -o "$2" "${CI_CACHE_R2_PUBLIC_URL%/}/$1"
+    --connect-timeout 15 --max-time 900 -o "$2" "$url"
 }
 
 # The host's object store (CMUX_HOST_OBJECT_CACHE, a directory every runner slot on the box shares; the runner

@@ -1,8 +1,7 @@
-public import CmuxNextSettings
-import CmuxNextCompat
+public import CmuxNextCompat
 import os
 
-/// Reads, writes and follows `browser.import.cookieBanner` (``BrowserCookieBannerSetting``), the
+/// Reads, writes and follows `browser.import.cookieBanner`, the
 /// Import Cookies banner's on/off: Don't Show Again writes `false`, Show Import Cookies Banner `true`.
 ///
 /// ```swift
@@ -11,15 +10,15 @@ import os
 /// ```
 @MainActor
 public struct CookieBannerSwitch {
-    private let settings: SettingsController
+    private let settings: any BrowserImportSettingsAccess
 
     /// - Parameter settings: The cmux.json the value is read from and written to.
-    public init(settings: SettingsController) {
+    public init(settings: any BrowserImportSettingsAccess) {
         self.settings = settings
     }
 
     /// Whether the banner may show (on when the key is absent).
-    public var isOn: Bool { settings.snapshot.browserImportCookieBanner }
+    public var isOn: Bool { settings.browserImportCookieBanner }
 
     /// Writes `shown` unless the file already holds it. A run of an action writes as its caller
     /// (`SettingWriter.currentRun`); a click on the banner writes as the person.
@@ -29,11 +28,10 @@ public struct CookieBannerSwitch {
     @discardableResult
     public func set(_ shown: Bool) -> Task<Void, Never>? {
         guard isOn != shown else { return nil }
-        let writer = SettingWriter.currentRun()
         let settings = settings
         // task-owner: one cmux.json write the person or caller asked for; `follow` applies it
         return Task {
-            do { try await settings.setSetting(at: BrowserCookieBannerSetting.configPath, to: .bool(shown), by: writer) } catch {
+            do { try await settings.setBrowserImportCookieBanner(shown) } catch {
                 Logger(subsystem: "com.cmuxterm.app.next", category: "browser-import")
                     .error("browser.import.cookieBanner write failed: \(String(describing: error), privacy: .public)")
             }
@@ -47,7 +45,7 @@ public struct CookieBannerSwitch {
         // task-owner: the caller's (OnboardingService.cookieBannerFollow)
         return Task {
             var last: Bool?
-            for await on in ObservationStream({ settings.snapshot.browserImportCookieBanner }) {
+            for await on in ObservationStream({ settings.browserImportCookieBanner }) {
                 changed(on, last)
                 last = on
             }

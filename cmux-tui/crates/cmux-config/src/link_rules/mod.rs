@@ -401,7 +401,9 @@ fn normalized_host_slow(trimmed: &str) -> Option<String> {
             None => rest.to_owned(),
         };
     } else if let Some(colon) = value.rfind(':')
-        && value[colon + 1..].chars().all(char::is_numeric)
+        && value
+            .get(colon.saturating_add(1)..)
+            .is_some_and(|port| port.chars().all(char::is_numeric))
         && value.matches(':').count() == 1
     {
         value.truncate(colon);
@@ -599,22 +601,22 @@ fn glob_matches_ignore_case(pattern: &str, name: &str) -> bool {
             if let Some(&pb) = p.get(pi)
                 && (pb == b'?' || pb == nb.to_ascii_lowercase())
             {
-                pi += 1;
-                ni += 1;
+                pi = pi.saturating_add(1);
+                ni = ni.saturating_add(1);
             } else if p.get(pi) == Some(&b'*') {
                 star = Some(pi);
                 mark = ni;
-                pi += 1;
+                pi = pi.saturating_add(1);
             } else if let Some(star) = star {
-                pi = star + 1;
-                mark += 1;
+                pi = star.saturating_add(1);
+                mark = mark.saturating_add(1);
                 ni = mark;
             } else {
                 return false;
             }
         }
         while p.get(pi) == Some(&b'*') {
-            pi += 1;
+            pi = pi.saturating_add(1);
         }
         return pi == p.len();
     }
@@ -626,22 +628,22 @@ fn glob_matches_ignore_case(pattern: &str, name: &str) -> bool {
         if let Some(&pc) = p.get(pi)
             && (pc == '?' || pc == nc)
         {
-            pi += 1;
-            ni += 1;
+            pi = pi.saturating_add(1);
+            ni = ni.saturating_add(1);
         } else if p.get(pi) == Some(&'*') {
             star = Some(pi);
             mark = ni;
-            pi += 1;
+            pi = pi.saturating_add(1);
         } else if let Some(star) = star {
-            pi = star + 1;
-            mark += 1;
+            pi = star.saturating_add(1);
+            mark = mark.saturating_add(1);
             ni = mark;
         } else {
             return false;
         }
     }
     while p.get(pi) == Some(&'*') {
-        pi += 1;
+        pi = pi.saturating_add(1);
     }
     pi == p.len()
 }
