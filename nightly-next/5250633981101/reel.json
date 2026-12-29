@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "build": "5250633981101",
+  "notes": "notes/5250633981101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 91046,
+      "title": "perf(acpmux): zero-alloc streaming RPC envelope parse, pre-sized to_line, and claude-stdio Cow/lock-order wins (PR #1l)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91051,
+      "title": "perf(webviews): hibernate parked copy/escape/hover timers and cut suffix/said allocations (wave 4o)",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91061,
+      "title": "perf(cmux-computer-use-ffi): cache tools list, direct JSON encoding, zero-clone call parsing, and panic-ratchet burn-down",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91059,
+      "title": "perf(nightly): sync 12 pigz/kache/keychain/cpu-budget shell scripts from cmux-infra",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90900,
+      "title": "perf(macos): optimize pure Swift runtime hot paths across CmuxNextUpdater, CmuxNextNotifications, CmuxNextCloud, CmuxNextDesignTokens, and CmuxNextHome (Wave 39C)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90900/hv-98cf2d25ba8f-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 91038,
+      "title": "perf(macos): cache MacScreenButton title/intrinsicSize, zero-alloc SidebarToggleGlyph/Monogram/OnboardingPopup CoreGraphics drawing (Wave 72)",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91050,
+      "title": "perf(nightly): sync 20 pigz/APFS-CoW/parallel-signer scripts from cmux-infra",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91049,
+      "title": "perf(webviews): hibernate parked boundary/delivery/paste/queue/slot/hat timers and cut mention/inline/prompt/kind allocations (Wave 4N)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91040,
+      "title": "perf(rust): optimize hot paths in cmux-tier-caps, cmux-wire-lockstep, and cmux-phone-page (Wave 44A)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91048,
+      "title": "perf(nightly): sync install-create-dmg.sh persistent cache and proxy fallback from cmux-infra",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91047,
+      "title": "perf(nightly): publish language packs in-process with keep-alive R2 and largest-first scheduling",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91044,
+      "title": "perf(ci): collapse multi-target swift-isolation-typecheck builds on warm .build slots",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91027,
+      "title": "perf(macos): cache AppScenePanel, GlassMenuStepperRow, IncognitoBadge, HomeLinkPreviewCard, HomeChiefFormGroup, and TerminalCopyModeBadge (PR #28)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/91027/hv-a63fc52ddce4-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 91032,
+      "title": "perf(webviews): hibernate parked caret/scroll/lasting/turn/steady timers and cut presence/rules allocations (Wave 4M)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/91032/hv-1341dfa0d6c0-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 91034,
+      "title": "perf(cmux-tui-runtime): compiled catalog IR & zero-alloc base64/selectors, lock-free stream_progress, O(1) page_router_table, bulk shell_runs, single-stat/utimensat tool_packs, and 144->0 panic-ratchet (Wave 89)",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
