@@ -114,8 +114,13 @@ describe("Wave 41: hidden-tab resize & scroll-follow guards", () => {
   });
 
   afterEach(async () => {
-    await settleReact(root);
-    root = undefined;
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = undefined;
+    }
+    await settleReact();
     dom?.window.close();
     dom = undefined;
     for (const [key, value] of saved) {
