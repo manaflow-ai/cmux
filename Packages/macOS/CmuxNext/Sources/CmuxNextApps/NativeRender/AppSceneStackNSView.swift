@@ -76,20 +76,23 @@ class AppSceneStackNSView: AppSceneNodeNSView {
         if spacers > 0 && drawsInWidgetTile {
             var measuredWidths = [CGFloat](repeating: rect.width, count: count)
             var measuredHeights = [CGFloat](repeating: 0, count: count)
+            var fullWidthHeights = [CGFloat](repeating: 0, count: count)
             var totalHeight = spacing * CGFloat(count - 1)
             for index in 0..<count {
                 let child = childViews[index]
-                let width = child.isSpacer ? rect.width : min(child.naturalWidth ?? rect.width, rect.width)
+                let width = min(child.naturalWidth ?? rect.width, rect.width)
                 let height = child.height(width: width)
+                let fullHeight = width == rect.width ? height : child.height(width: rect.width)
                 measuredWidths[index] = width
                 measuredHeights[index] = height
-                totalHeight += width == rect.width ? height : child.height(width: rect.width)
+                fullWidthHeights[index] = fullHeight
+                totalHeight += fullHeight
             }
             let slack = max(0, rect.height - totalHeight) / CGFloat(spacers)
             for index in 0..<count {
                 let child = childViews[index]
                 if child.isSpacer, slack > 0 {
-                    let height = measuredHeights[index] + slack
+                    let height = fullWidthHeights[index] + slack
                     let frame = CGRect(x: rect.minX, y: y, width: rect.width, height: height)
                     if child.frame != frame { child.frame = frame }
                     y += height + spacing
@@ -144,7 +147,7 @@ class AppSceneStackNSView: AppSceneNodeNSView {
                 : child.firstBaseline(width: width) ?? height
             heights[index] = height
             baselines[index] = baseline
-            if baseline > line { line = baseline }
+            if index == 0 || baseline > line { line = baseline }
         }
         var tops = [CGFloat](repeating: 0, count: count)
         var maxHeight: CGFloat = 0
@@ -152,7 +155,7 @@ class AppSceneStackNSView: AppSceneNodeNSView {
             let top = line - baselines[index]
             tops[index] = top
             let bottom = top + heights[index]
-            if bottom > maxHeight { maxHeight = bottom }
+            if index == 0 || bottom > maxHeight { maxHeight = bottom }
         }
         return (tops, heights, maxHeight)
     }

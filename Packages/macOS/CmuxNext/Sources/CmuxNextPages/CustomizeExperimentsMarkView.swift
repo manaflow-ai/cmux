@@ -23,6 +23,7 @@ public final class CustomizeExperimentsMarkView: NSView {
         let font: NSFont?
         let space1: CGFloat
         let space2: CGFloat
+        let cornerRadius: CGFloat
         let scale: CGFloat
     }
 
@@ -91,6 +92,7 @@ public final class CustomizeExperimentsMarkView: NSView {
 
     override public func layout() {
         super.layout()
+        let radius = Metrics.chipCornerRadius(height: bounds.height)
         let key = LayoutKey(
             width: bounds.width,
             height: bounds.height,
@@ -100,12 +102,12 @@ public final class CustomizeExperimentsMarkView: NSView {
             font: label.font,
             space1: Metrics.space1,
             space2: Metrics.space2,
+            cornerRadius: radius,
             scale: window?.backingScaleFactor ?? 2
         )
         guard cachedLayoutKey != key else { return }
         cachedLayoutKey = key
         if glass.frame != bounds { glass.frame = bounds }
-        let radius = Metrics.chipCornerRadius(height: bounds.height)
         if glass.cornerRadius != radius { glass.cornerRadius = radius } // radius-allow: the chip's glass, app health's chip shape; Turn Off rounds as a tab // concentric-allow: matches app health's chip beside it
         let side = Self.glyphSide
         let glyphFrame = NSRect(x: inset, y: (bounds.height - side) / 2, width: side, height: side)
