@@ -14,7 +14,7 @@ export type NativeInfoTone = "running" | "waiting" | "failed" | "done" | "muted"
 /// A clicked native row in page CSS pixels, used by existing page popovers.
 export type NativeInfoRect = { left: number; top: number; right: number; bottom: number };
 
-/// A button at a row's trailing edge (Stop, Reconnect, the limit's − and +).
+/// A button at a row's trailing edge (Stop, Reconnect, the limit's − and +), or one row menu item.
 export type NativeInfoButton = {
   /// Its accessible name and tooltip; shown as text when it has no symbol.
   label: string;
@@ -22,6 +22,10 @@ export type NativeInfoButton = {
   symbol?: string;
   action: string;
   disabled?: boolean;
+  /// Row menu item only: inserts a divider before this item when prior items exist.
+  separatorBefore?: boolean;
+  /// Row menu item only: inserts a section header (e.g. "Remote") before this item.
+  sectionTitle?: string;
 };
 
 export type NativeInfoRow = {

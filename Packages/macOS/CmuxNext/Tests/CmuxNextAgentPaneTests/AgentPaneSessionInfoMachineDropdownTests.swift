@@ -16,7 +16,10 @@ struct AgentPaneSessionInfoMachineDropdownTests {
                 "rows": [[
                     "id": "machine", "symbol": "desktopcomputer", "title": "studio-mac", "trailing": "Local",
                     "menuLabel": "Place",
-                    "menu": [["label": "Move to Cloud (cloud-home)", "action": "environment.machine:move-cloud:peer:cloud-home"]],
+                    "menu": [
+                        ["label": "Move to Cloud", "action": "environment.machine:move-cloud"],
+                        ["label": "Move to workstation-1", "action": "environment.machine:move-remote:peer:workstation-1", "separatorBefore": true, "sectionTitle": "Remote"],
+                    ],
                 ]],
             ]],
         ]
@@ -31,7 +34,9 @@ struct AgentPaneSessionInfoMachineDropdownTests {
         let machine = try #require(content.lines.first { $0.line.title == "studio-mac" })
         #expect(machine.acceptsFirstResponder)
         #expect(machine.accessibilityRole() == .popUpButton)
-        #expect(machine.line.menu.map(\.label) == ["Move to Cloud (cloud-home)"])
+        #expect(machine.line.menu.map(\.label) == ["Move to Cloud", "Move to workstation-1"])
+        #expect(machine.line.menu[1].separatorBefore == true)
+        #expect(machine.line.menu[1].sectionTitle == "Remote")
         // The trailing chevron indicator is owned by the row, so it must not create a duplicate Tab stop or VoiceOver button.
         let nestedButtons = all(machine).compactMap { $0 as? SessionInfoButtonView }
         #expect(nestedButtons.count == 1)

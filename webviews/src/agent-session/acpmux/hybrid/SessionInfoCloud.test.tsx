@@ -385,11 +385,20 @@ test("machineMenuEntries surfaces bidirectional Move to <machine> and Move to Lo
     },
     translate,
   );
-  expect(fromLocal.map((entry) => [entry.id, entry.label, entry.subtitle, entry.symbol])).toEqual([
-    ["move-cloud:peer:cloud-box", "Move to Cloud (cloud-box)", "Connected", "server.rack"],
-    ["move-cloud", "Move to Cloud", undefined, "icloud.and.arrow.up"],
+  expect(
+    fromLocal.map((entry) => [
+      entry.id,
+      entry.label,
+      entry.subtitle,
+      entry.symbol,
+      entry.separatorBefore,
+      entry.sectionTitle,
+    ]),
+  ).toEqual([
+    ["move-cloud", "Move to Cloud", undefined, "icloud.and.arrow.up", undefined, undefined],
+    ["move-remote:peer:cloud-box", "Move to cloud-box", "Connected", "server.rack", true, "Remote"],
   ]);
-  fromLocal[0]!.run();
+  fromLocal[1]!.run();
   expect(moved).toEqual(["peer:cloud-box"]);
 
   const fromRemote = machineMenuEntries(
@@ -408,9 +417,18 @@ test("machineMenuEntries surfaces bidirectional Move to <machine> and Move to Lo
     },
     translate,
   );
-  expect(fromRemote.map((entry) => [entry.id, entry.label, entry.subtitle, entry.symbol])).toEqual([
-    ["move-local", "Move to Local", "Studio Mac", "laptopcomputer"],
-    ["move-cloud:peer:build-box", "Move to Cloud (build-box)", undefined, "server.rack"],
+  expect(
+    fromRemote.map((entry) => [
+      entry.id,
+      entry.label,
+      entry.subtitle,
+      entry.symbol,
+      entry.separatorBefore,
+      entry.sectionTitle,
+    ]),
+  ).toEqual([
+    ["move-local", "Move to Local", "Studio Mac", "laptopcomputer", undefined, undefined],
+    ["move-remote:peer:build-box", "Move to build-box", undefined, "server.rack", true, "Remote"],
   ]);
   fromRemote[0]!.run();
   expect(moved).toEqual(["peer:cloud-box", "local"]);
@@ -431,9 +449,18 @@ test("machineMenuEntries surfaces bidirectional Move to <machine> and Move to Lo
     },
     translate,
   );
-  expect(remoteWithLocalNamedPeer.map((entry) => [entry.id, entry.label, entry.subtitle, entry.symbol])).toEqual([
-    ["move-local", "Move to Local", "Studio Mac", "laptopcomputer"],
-    ["move-cloud:peer:studio", "Move to Cloud (Studio Mac)", undefined, "server.rack"],
+  expect(
+    remoteWithLocalNamedPeer.map((entry) => [
+      entry.id,
+      entry.label,
+      entry.subtitle,
+      entry.symbol,
+      entry.separatorBefore,
+      entry.sectionTitle,
+    ]),
+  ).toEqual([
+    ["move-local", "Move to Local", "Studio Mac", "laptopcomputer", undefined, undefined],
+    ["move-remote:peer:studio", "Move to Studio Mac", undefined, "server.rack", true, "Remote"],
   ]);
 });
 

@@ -354,17 +354,39 @@ export function MachineChipView({
         )}
         {row ? (
           <>
-            {rowMoveItems.map((item) => (
-              <MenuItem
-                key={item.id}
-                data-value={`machine-${item.id}`}
-                disabled={item.disabled}
-                {...(item.subtitle ? { subtitle: item.subtitle } : {})}
-                onSelect={() => runMachineMoveItem(item, actions, choices)}
-              >
-                <MenuName className="acpmux-machine-menu-row-name">{item.label}</MenuName>
-              </MenuItem>
-            ))}
+            {rowMoveItems
+              .filter((item) => item.group === "primary")
+              .map((item) => (
+                <MenuItem
+                  key={item.id}
+                  data-value={`machine-${item.id}`}
+                  disabled={item.disabled}
+                  {...(item.subtitle ? { subtitle: item.subtitle } : {})}
+                  onSelect={() => runMachineMoveItem(item, actions, choices)}
+                >
+                  <MenuName className="acpmux-machine-menu-row-name">{item.label}</MenuName>
+                </MenuItem>
+              ))}
+            {rowMoveItems.some((item) => item.group === "remote") && (
+              <>
+                {(rows.cancel || rowMoveItems.some((item) => item.group === "primary")) && <MenuSeparator />}
+                <MenuGroup label={t("machineChip.remoteSection")}>
+                  {rowMoveItems
+                    .filter((item) => item.group === "remote")
+                    .map((item) => (
+                      <MenuItem
+                        key={item.id}
+                        data-value={`machine-${item.id}`}
+                        disabled={item.disabled}
+                        {...(item.subtitle ? { subtitle: item.subtitle } : {})}
+                        onSelect={() => runMachineMoveItem(item, actions, choices)}
+                      >
+                        <MenuName className="acpmux-machine-menu-row-name">{item.label}</MenuName>
+                      </MenuItem>
+                    ))}
+                </MenuGroup>
+              </>
+            )}
             {!rowHasActionableBody && <p className="acpmux-machine-menu-note">{t("machineChip.nowhere")}</p>}
             {rowFailed && (
               <div className="acpmux-machine-menu-failed" data-cause={move?.failure?.cause}>

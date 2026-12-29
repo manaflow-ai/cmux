@@ -145,7 +145,7 @@ const MOVING_TO_CLOUD: MoveView = {
 };
 
 describe("machineMoveItems pure model", () => {
-  test("local chat with single Cloud Home shows Move to Cloud (cloud-home)", () => {
+  test("local chat with single Cloud machine shows clean Move to Cloud (no noisy hostname)", () => {
     const items = machineMoveItems(
       {
         where: { kind: "local", name: "studio-mac" },
@@ -161,8 +161,10 @@ describe("machineMoveItems pure model", () => {
     expect(items).toEqual([
       {
         id: "move-cloud:peer:cloud-home",
-        label: "Move to Cloud (cloud-home)",
+        label: "Move to Cloud",
         direction: "toCloud",
+        targetKind: "cloud",
+        group: "primary",
         runKind: "target",
         targetId: "peer:cloud-home",
       },
@@ -189,7 +191,7 @@ describe("machineMoveItems pure model", () => {
     expect(items[0]?.subtitle).toBe("room for 4");
   });
 
-  test("local chat with default Cloud v2 and a single active Cloud machine shows Move to Cloud (cloud-home)", () => {
+  test("local chat with default Cloud v2 and a single active Cloud machine shows clean Move to Cloud", () => {
     const items = machineMoveItems(
       {
         where: { kind: "local", name: "studio-mac" },
@@ -207,8 +209,10 @@ describe("machineMoveItems pure model", () => {
     expect(items).toEqual([
       {
         id: "move-cloud",
-        label: "Move to Cloud (cloud-home)",
+        label: "Move to Cloud",
         direction: "toCloud",
+        targetKind: "cloud",
+        group: "primary",
         runKind: "place-cloud",
       },
     ]);
@@ -267,6 +271,8 @@ describe("machineMoveItems pure model", () => {
         id: "move-local",
         label: "Move to Local",
         direction: "toLocal",
+        targetKind: "local",
+        group: "primary",
         runKind: "target",
         targetId: "local",
       },
@@ -290,6 +296,8 @@ describe("machineMoveItems pure model", () => {
         id: "move-local",
         label: "Move to Local",
         direction: "toLocal",
+        targetKind: "local",
+        group: "primary",
         runKind: "place-local",
       },
     ]);
@@ -311,6 +319,8 @@ describe("machineMoveItems pure model", () => {
         id: "move-local",
         label: "Move to Local",
         direction: "toLocal",
+        targetKind: "local",
+        group: "primary",
         runKind: "offload-bringBack",
       },
     ]);
@@ -324,13 +334,13 @@ describe("Session Info top-right machine dropdown (web component)", () => {
     await settle();
   }
 
-  test("1-click Move to Cloud (cloud-home) dispatches existing moveTo transport", async () => {
+  test("1-click Move to Cloud for single Cloud target dispatches existing moveTo transport", async () => {
     const { calls, actions } = recorder();
     const targets: HeaderMoveTarget[] = [{ id: "peer:cloud-home", label: "cloud-home", kind: "cloud" }];
     await drawRow({ machine: { kind: "local", name: "studio-mac" }, targets }, actions);
     await openMenu();
 
-    expect(menuItemTexts()).toEqual(["Move to Cloud (cloud-home)"]);
+    expect(menuItemTexts()).toEqual(["Move to Cloud"]);
     const item = document.querySelector<HTMLElement>('[data-value="machine-move-cloud:peer:cloud-home"]')!;
     await act(async () => item.click());
     await settle();
@@ -453,7 +463,7 @@ describe("Session Info top-right machine dropdown (web component)", () => {
     await openMenu();
     const menuText = document.querySelector(".acpmux-machine-menu")?.textContent ?? "";
     expect(menuText.toLowerCase()).not.toContain("autocloud");
-    expect(menuItemTexts()).toContain("Move to Cloud (cloud-home)");
+    expect(menuItemTexts()).toContain("Move to Cloud");
 
     const moveItem = document.querySelector<HTMLElement>('[data-value="machine-move-cloud:peer:cloud-home"]')!;
     await act(async () => moveItem.click());
@@ -495,7 +505,7 @@ describe("Session Info top-right machine dropdown (web component)", () => {
     );
     await settle();
     await openMenu();
-    expect(menuItemTexts()).toEqual(["Move to Cloud (cloud-home)"]);
+    expect(menuItemTexts()).toEqual(["Move to Cloud"]);
     await act(async () => document.querySelector<HTMLElement>('[data-value="machine-move-cloud"]')!.click());
     await settle();
     expect(moved).toEqual([["move", "sess-local"]]);
@@ -552,7 +562,7 @@ describe("Native Session Info machine menu entries", () => {
       },
       translate,
     );
-    expect(localEntries.map((entry) => entry.label)).toEqual(["Move to Cloud (cloud-home)"]);
+    expect(localEntries.map((entry) => entry.label)).toEqual(["Move to Cloud"]);
     localEntries[0]!.run();
     expect(calls.moveTo).toEqual(["peer:cloud-home"]);
 
@@ -634,12 +644,13 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
       },
       translate,
     );
-    expect(withSshAndCloudV2.map((item) => item.label)).toEqual([
-      "Move to Cloud (build-box)",
-      "Move to Cloud (cloud-home)",
+    expect(withSshAndCloudV2.map((item) => ({ id: item.id, label: item.label, group: item.group }))).toEqual([
+      { id: "move-cloud", label: "Move to Cloud", group: "primary" },
+      { id: "move-remote:ssh-build", label: "Move to build-box", group: "remote" },
     ]);
 
-    // P0: An SSH machine sharing a display name with the single Cloud machine must NOT hide the Cloud move.
+    // P0: An SSH machine sharing a display name with the single Cloud machine must NOT hide the Cloud move
+    // and must NEVER be mislabeled "Move to Cloud (leo-home)".
     const sshSameNameAsCloud = machineMoveItems(
       {
         where: { kind: "local", name: "studio-mac" },
@@ -654,9 +665,16 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
       },
       translate,
     );
-    expect(sshSameNameAsCloud.map((item) => ({ id: item.id, runKind: item.runKind, label: item.label }))).toEqual([
-      { id: "move-cloud:peer:leo-home", runKind: "target", label: "Move to Cloud (leo-home)" },
-      { id: "move-cloud", runKind: "place-cloud", label: "Move to Cloud (leo-home)" },
+    expect(
+      sshSameNameAsCloud.map((item) => ({
+        id: item.id,
+        runKind: item.runKind,
+        label: item.label,
+        group: item.group,
+      })),
+    ).toEqual([
+      { id: "move-cloud", runKind: "place-cloud", label: "Move to Cloud", group: "primary" },
+      { id: "move-remote:peer:leo-home", runKind: "target", label: "Move to leo-home", group: "remote" },
     ]);
 
     // A Cloud target with the same display name but a DIFFERENT stable ID also keeps both moves.
@@ -723,7 +741,9 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
       },
       translate,
     );
-    expect(cloudOff.map((item) => item.id)).toEqual(["move-cloud:ssh-1"]);
+    expect(cloudOff.map((item) => ({ id: item.id, label: item.label, group: item.group }))).toEqual([
+      { id: "move-remote:ssh-1", label: "Move to build-box", group: "remote" },
+    ]);
 
     // While retrying a failed move (and not moving), remote targets are suppressed so Retry stands alone.
     const retrying = machineMoveItems(
@@ -831,7 +851,7 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
       ?.rows.find((r) => r.id === "machine");
     expect(initialMachine?.working).toBeUndefined();
     expect(initialMachine?.menu?.map((m) => ({ label: m.label, disabled: m.disabled === true }))).toEqual([
-      { label: "Move to Cloud (cloud-home)", disabled: false },
+      { label: "Move to Cloud", disabled: false },
     ]);
 
     // Trigger the native menu action while pane.moveToMachine remains pending.
@@ -848,7 +868,7 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
     expect(busyMachine?.working).toBe(true);
     expect(busyMachine?.trailing).toBe(translate("machineChip.state.switching"));
     expect(busyMachine?.menu?.map((m) => ({ label: m.label, disabled: m.disabled === true }))).toEqual([
-      { label: "Move to Cloud (cloud-home)", disabled: true },
+      { label: "Move to Cloud", disabled: true },
     ]);
 
     // Settling clears the pending busy state and re-enables the row.
@@ -1056,5 +1076,205 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
     } finally {
       console.warn = origWarn;
     }
+  });
+});
+
+describe("Wave 345A: Cloud vs Remote/Mesh/SSH machine labeling", () => {
+  const REMOTE_MACHINE_TARGETS: HeaderMoveTarget[] = [
+    { id: "peer:workstation-1", label: "workstation-1", kind: "ssh" },
+    { id: "peer:build-server-1", label: "build-server-1", kind: "ssh" },
+    { id: "peer:lab-mini-1", label: "lab-mini-1", kind: "ssh" },
+    { id: "peer:gpu-box-4", label: "gpu-box-4", kind: "ssh" },
+    { id: "peer:mesh-node-2", label: "mesh-node-2", kind: "ssh" },
+  ];
+
+  test("Remote/Mesh/SSH targets render Move to <name> under Remote group and NEVER Move to Cloud (...)", () => {
+    const items = machineMoveItems(
+      {
+        where: { kind: "local", name: "studio-mac" },
+        moving: false,
+        retrying: false,
+        offloads: ["move"],
+        offloadReasons: {},
+        targets: REMOTE_MACHINE_TARGETS,
+        cloudMachines: [{ id: "m1", name: "cloud-home", stage: "ready" }],
+        cloudEnabled: true,
+      },
+      translate,
+    );
+
+    expect(
+      items.map((item) => ({ id: item.id, label: item.label, targetKind: item.targetKind, group: item.group })),
+    ).toEqual([
+      { id: "move-cloud", label: "Move to Cloud", targetKind: "cloud", group: "primary" },
+      { id: "move-remote:peer:workstation-1", label: "Move to workstation-1", targetKind: "ssh", group: "remote" },
+      { id: "move-remote:peer:build-server-1", label: "Move to build-server-1", targetKind: "ssh", group: "remote" },
+      { id: "move-remote:peer:lab-mini-1", label: "Move to lab-mini-1", targetKind: "ssh", group: "remote" },
+      { id: "move-remote:peer:gpu-box-4", label: "Move to gpu-box-4", targetKind: "ssh", group: "remote" },
+      {
+        id: "move-remote:peer:mesh-node-2",
+        label: "Move to mesh-node-2",
+        targetKind: "ssh",
+        group: "remote",
+      },
+    ]);
+
+    for (const remoteItem of items.filter((item) => item.targetKind === "ssh")) {
+      expect(remoteItem.label).not.toContain("Cloud");
+    }
+  });
+
+  test("web dropdown separates Move to Cloud from Remote group with Move to <name> rows", async () => {
+    const { calls, actions } = recorder();
+    root = createRoot(installDom());
+    await act(async () =>
+      root!.render(
+        <MachineChipView
+          trigger="row"
+          machine={{ kind: "local", name: "studio-mac" }}
+          offloads={["move"]}
+          targets={REMOTE_MACHINE_TARGETS}
+          actions={actions}
+        />,
+      ),
+    );
+    await settle();
+    await openMenu();
+
+    expect(menuItemTexts()).toEqual([
+      "Move to Cloud",
+      "Move to workstation-1",
+      "Move to build-server-1",
+      "Move to lab-mini-1",
+      "Move to gpu-box-4",
+      "Move to mesh-node-2",
+    ]);
+    expect(document.querySelector(".acpmux-machine-menu .ui-separator")).not.toBeNull();
+    expect(document.querySelector(".acpmux-machine-menu .ui-menu-group-label")?.textContent).toBe("Remote");
+
+    // Clicking a Remote machine dispatches moveTo with its peer target id.
+    const workstation = document.querySelector<HTMLElement>('[data-value="machine-move-remote:peer:workstation-1"]')!;
+    await act(async () => workstation.click());
+    await settle();
+    expect(calls.moveTo).toEqual(["peer:workstation-1"]);
+  });
+
+  test("native machineMenuEntries puts Move to Cloud first, then separator + Remote header + Move to <name>, and Move to Local when remote", () => {
+    const { calls, actions } = recorder();
+    const localEntries = machineMenuEntries(
+      {
+        onCloud: false,
+        where: { kind: "local", name: "studio-mac" },
+        place: undefined,
+        offloads: ["move"],
+        offloadReasons: {},
+        targets: REMOTE_MACHINE_TARGETS,
+        actions,
+      },
+      translate,
+    );
+    expect(
+      localEntries.map((entry) => ({
+        label: entry.label,
+        symbol: entry.symbol,
+        separatorBefore: entry.separatorBefore,
+        sectionTitle: entry.sectionTitle,
+      })),
+    ).toEqual([
+      { label: "Move to Cloud", symbol: "icloud.and.arrow.up", separatorBefore: undefined, sectionTitle: undefined },
+      { label: "Move to workstation-1", symbol: "server.rack", separatorBefore: true, sectionTitle: "Remote" },
+      { label: "Move to build-server-1", symbol: "server.rack", separatorBefore: undefined, sectionTitle: undefined },
+      { label: "Move to lab-mini-1", symbol: "server.rack", separatorBefore: undefined, sectionTitle: undefined },
+      { label: "Move to gpu-box-4", symbol: "server.rack", separatorBefore: undefined, sectionTitle: undefined },
+      {
+        label: "Move to mesh-node-2",
+        symbol: "server.rack",
+        separatorBefore: undefined,
+        sectionTitle: undefined,
+      },
+    ]);
+
+    // On a Remote/SSH machine: Move to Local first, then separator + Remote group for other peers.
+    const remoteEntries = machineMenuEntries(
+      {
+        onCloud: false,
+        where: { kind: "ssh", name: "workstation-1" },
+        place: undefined,
+        offloads: [],
+        offloadReasons: {},
+        targets: [{ id: "local", label: "", kind: "local" }, ...REMOTE_MACHINE_TARGETS],
+        actions,
+        localName: "studio-mac",
+      },
+      translate,
+    );
+    expect(remoteEntries.map((entry) => entry.label)).toEqual([
+      "Move to Local",
+      "Move to build-server-1",
+      "Move to lab-mini-1",
+      "Move to gpu-box-4",
+      "Move to mesh-node-2",
+    ]);
+    expect(remoteEntries[0]?.symbol).toBe("laptopcomputer");
+    expect(remoteEntries[1]?.separatorBefore).toBe(true);
+    expect(remoteEntries[1]?.sectionTitle).toBe("Remote");
+
+    remoteEntries[0]!.run();
+    remoteEntries[1]!.run();
+    expect(calls.moveTo).toEqual(["local", "peer:build-server-1"]);
+  });
+
+  test("moving from one Cloud machine to another Cloud machine names the target Cloud machine", () => {
+    const items = machineMoveItems(
+      {
+        where: { kind: "cloud", name: "cloud-home" },
+        moving: false,
+        retrying: false,
+        offloads: [],
+        offloadReasons: {},
+        targets: [
+          { id: "local", label: "", kind: "local" },
+          { id: "cloud-2", label: "team-home", kind: "cloud" },
+        ],
+        cloudEnabled: true,
+      },
+      translate,
+    );
+    expect(items.map((item) => ({ label: item.label, targetKind: item.targetKind, group: item.group }))).toEqual([
+      { label: "Move to Local", targetKind: "local", group: "primary" },
+      { label: "Move to Cloud (team-home)", targetKind: "cloud", group: "primary" },
+    ]);
+  });
+
+  test("native machineMenuEntries separates moveError and Cloud gate from the Remote section", () => {
+    const { actions } = recorder();
+    const entries = machineMenuEntries(
+      {
+        onCloud: false,
+        where: { kind: "local", name: "studio-mac" },
+        place: undefined,
+        offloads: [],
+        offloadReasons: {},
+        targets: REMOTE_MACHINE_TARGETS.slice(0, 2),
+        actions,
+        choices: {
+          modes: ["local", "cloud"],
+          pin: "local",
+          blocked: { why: "signed-out" },
+          setPin: () => undefined,
+        },
+        moveError: "Peer rejected the move.",
+      },
+      translate,
+    );
+
+    const remoteFirst = entries.find((entry) => entry.id === "move-remote:peer:workstation-1");
+    const failed = entries.find((entry) => entry.id === "failed");
+    const gate = entries.find((entry) => entry.id === "place-gate:signed-out");
+    expect(remoteFirst?.sectionTitle).toBe("Remote");
+    expect(remoteFirst?.separatorBefore).toBe(true);
+    expect(failed?.label).toBe("Peer rejected the move.");
+    expect(failed?.separatorBefore).toBe(true);
+    expect(gate?.separatorBefore).toBe(true);
   });
 });

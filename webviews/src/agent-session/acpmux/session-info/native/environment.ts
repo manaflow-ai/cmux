@@ -258,12 +258,28 @@ export function environmentSection(
   // The composer chip's menu on the row, when the page built it; else the symmetric move menu above.
   let machineMenu:
     | {
-        menu: { label: string; subtitle?: string; symbol?: string; action: string; disabled?: boolean }[];
+        menu: {
+          label: string;
+          subtitle?: string;
+          symbol?: string;
+          action: string;
+          disabled?: boolean;
+          separatorBefore?: boolean;
+          sectionTitle?: string;
+        }[];
         menuLabel: string;
       }
     | undefined;
   if (moves && input.machineMenu?.length) {
-    const menu: { label: string; subtitle?: string; symbol?: string; action: string; disabled?: boolean }[] = [];
+    const menu: {
+      label: string;
+      subtitle?: string;
+      symbol?: string;
+      action: string;
+      disabled?: boolean;
+      separatorBefore?: boolean;
+      sectionTitle?: string;
+    }[] = [];
     for (let i = 0; i < input.machineMenu.length; i += 1) {
       const entry = input.machineMenu[i]!;
       menu.push({
@@ -272,6 +288,8 @@ export function environmentSection(
         ...(entry.symbol ? { symbol: entry.symbol } : {}),
         action: actions.add(`environment.machine:${entry.id}`, entry.run),
         ...(entry.disabled ? { disabled: true } : {}),
+        ...(entry.separatorBefore ? { separatorBefore: true } : {}),
+        ...(entry.sectionTitle ? { sectionTitle: entry.sectionTitle } : {}),
       });
     }
     machineMenu = { menu, menuLabel: t("place.label") };
