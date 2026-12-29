@@ -1,4 +1,3 @@
-public import CmuxNextWakeups
 public import Foundation
 import CmuxNextCompat
 
@@ -35,7 +34,7 @@ public final class BundledExecutable: Sendable {
     /// is `bin/cmux`), else `<Resources>/bin/cmux`.
     public static func cli(resources: URL?, work: BackgroundWork,
                            environment: [String: String] = ProcessInfo.processInfo.environment) -> BundledExecutable {
-        BundledExecutable(resources: resources, name: "cmux", work: work, override: environment[DaemonLauncher.binaryOverrideKey])
+        BundledExecutable(resources: resources, name: "cmux", work: work, override: environment["CMUX_NEXT_TUI_BIN"])
     }
 
     /// The executable, or nil when this build does not carry it. The first call reads the file system on the

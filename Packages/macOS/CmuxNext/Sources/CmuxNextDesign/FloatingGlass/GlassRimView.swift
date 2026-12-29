@@ -5,9 +5,17 @@ public import AppKit
 /// clicks.
 @MainActor
 public final class GlassRimView: NSView {
+    private struct ColorsKey: Equatable {
+        let top: FloatingGlassLook.Gray
+        let bottom: FloatingGlassLook.Gray
+    }
+
     let gradient = CAGradientLayer()
     private let stroke = CAShapeLayer()
     private(set) var cachedLayoutKey: (size: CGSize, width: CGFloat, lineWidth: CGFloat, radius: CGFloat, fadeDepth: CGFloat?)?
+    private var appliedColorsKey: ColorsKey?
+    var layoutApplyCount = 0
+    var colorsApplyCount = 0
 
     /// The continuous corner radius of the surface it outlines.
     public var cornerRadius: CGFloat {
@@ -48,6 +56,11 @@ public final class GlassRimView: NSView {
 
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     public override func layout() {
         super.layout()
         let scale = max(window?.backingScaleFactor ?? 2, 1)
@@ -66,6 +79,7 @@ public final class GlassRimView: NSView {
             return
         }
         cachedLayoutKey = (bounds.size, width, lineWidth, radius, fadeDepth)
+        layoutApplyCount += 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.frame = bounds
@@ -80,6 +94,10 @@ public final class GlassRimView: NSView {
 
     private func applyColors() {
         let bottom = fadeDepth == nil ? look.rimBottom : FloatingGlassLook.Gray(white: look.rimTop.white, alpha: 0)
+        let key = ColorsKey(top: look.rimTop, bottom: bottom)
+        guard appliedColorsKey != key else { return }
+        appliedColorsKey = key
+        colorsApplyCount += 1
         gradient.colors = [look.rimTop.nsColor.cgColor, bottom.nsColor.cgColor]
     }
 }

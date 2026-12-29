@@ -7,6 +7,7 @@ import { FileIcon } from "../../file-icons";
 import { Button } from "../../ui/Button";
 import { DrivenList, DrivenRow } from "../../ui/DrivenList";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { Menu, MenuButton, MenuCheckboxItem, MenuItem, MenuPopup } from "../../ui/Menu";
 import { Tabs, TabsList, TabsTrigger } from "../../ui/Tabs";
 import { Tooltip, TooltipProvider } from "../../ui/Tooltip";
@@ -166,10 +167,53 @@ function ToolbarQuickOpen({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const id = requestAnimationFrame(() =>
-      focusRoute(inputRef.current, "person", "quick open popover focuses search input"),
-    );
-    return () => cancelAnimationFrame(id);
+    const doc = inputRef.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    let id = 0;
+    let stopVisibility: (() => void) | undefined;
+    let focused = false;
+    const cancel = () => {
+      if (id) {
+        cancelAnimationFrame(id);
+        id = 0;
+      }
+      stopVisibility?.();
+      stopVisibility = undefined;
+    };
+    const scheduleFocus = () => {
+      if (focused || id) return;
+      if (isPageHidden(doc)) {
+        if (!stopVisibility && doc && typeof doc.addEventListener === "function") {
+          stopVisibility = onPageVisibilityChange((hidden) => {
+            if (!hidden) {
+              stopVisibility?.();
+              stopVisibility = undefined;
+              scheduleFocus();
+            }
+          }, doc);
+        }
+        return;
+      }
+      if (!stopVisibility && doc && typeof doc.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (hidden && id) {
+            cancelAnimationFrame(id);
+            id = 0;
+          } else if (!hidden && !focused && !id) {
+            scheduleFocus();
+          }
+        }, doc);
+      }
+      id = requestAnimationFrame(() => {
+        id = 0;
+        if (isPageHidden(doc)) return;
+        focused = true;
+        stopVisibility?.();
+        stopVisibility = undefined;
+        focusRoute(inputRef.current, "person", "quick open popover focuses search input");
+      });
+    };
+    scheduleFocus();
+    return cancel;
   }, []);
 
   return (

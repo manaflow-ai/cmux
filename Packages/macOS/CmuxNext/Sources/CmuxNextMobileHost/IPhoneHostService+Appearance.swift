@@ -22,8 +22,22 @@ enum ThemePhone {
 
     /// `#rrggbb` of an opaque color.
     static func hex(_ color: ThemeRGB) -> String {
-        String(format: "#%02x%02x%02x", Int((min(max(color.red, 0), 1) * 255).rounded()),
-               Int((min(max(color.green, 0), 1) * 255).rounded()), Int((min(max(color.blue, 0), 1) * 255).rounded()))
+        let r = Int((min(max(color.red, 0), 1) * 255).rounded())
+        let g = Int((min(max(color.green, 0), 1) * 255).rounded())
+        let b = Int((min(max(color.blue, 0), 1) * 255).rounded())
+        return String(unsafeUninitializedCapacity: 7) { dst in
+            let digits: StaticString = "0123456789abcdef"
+            digits.withUTF8Buffer { lut in
+                dst[0] = 0x23 // "#"
+                dst[1] = lut[(r >> 4) & 0x0F]
+                dst[2] = lut[r & 0x0F]
+                dst[3] = lut[(g >> 4) & 0x0F]
+                dst[4] = lut[g & 0x0F]
+                dst[5] = lut[(b >> 4) & 0x0F]
+                dst[6] = lut[b & 0x0F]
+            }
+            return 7
+        }
     }
 
     /// The appearance of `input` and `tokens` (the app store's), with the tint the windows lay
