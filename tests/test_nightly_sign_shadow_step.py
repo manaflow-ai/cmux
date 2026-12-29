@@ -149,5 +149,12 @@ class NightlySignShadowStepTest(unittest.TestCase):
         self.assertLess(manifest_idx, receipt_idx)
         self.assertLess(receipt_idx, manifest_out_idx)
 
+    def test_fast_notarization_zip_sha256_and_stage_timings(self):
+        self.assertIn("/usr/bin/ditto -c -k --zlibCompressionLevel 1 --keepParent", self.code)
+        self.assertIn("/usr/bin/openssl dgst -sha256 -r", self.code)
+        self.assertIn("shasum -a 256", self.code)
+        self.assertIn("nightly-sign-shadow: timings extract=", self.code)
+
+
 if __name__ == "__main__":
     unittest.main()

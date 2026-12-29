@@ -504,7 +504,7 @@ zip="$dir/app.zip"
 mnt="$(mktemp -d)"
 if bounded 120 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null; then
   app="$(ls -d "$mnt"/*.app 2>/dev/null | head -1)"
-  [ -n "$app" ] && bounded 300 ditto -c -k --keepParent "$app" "$zip"
+  [ -n "$app" ] && bounded 300 ditto -c -k --zlibCompressionLevel 1 --keepParent "$app" "$zip"
   bounded 60 hdiutil detach -quiet "$mnt" || bounded 60 hdiutil detach -force -quiet "$mnt"
 fi
 rmdir "$mnt" 2>/dev/null

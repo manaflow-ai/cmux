@@ -12,6 +12,6 @@ else
   artifact_name="cmux-next-base-app-${HEAD_SHA}"
 fi
 archive="$RUNNER_TEMP/${artifact_name}.app.zip"
-/usr/bin/ditto -c -k --keepParent "$app" "$archive"
+/usr/bin/ditto -c -k --zlibCompressionLevel 1 --keepParent "$app" "$archive"
 echo "artifact_name=$artifact_name" >> "$GITHUB_OUTPUT"
 echo "archive=$archive" >> "$GITHUB_OUTPUT"

@@ -33,6 +33,15 @@ identity="Developer ID Application: Manaflow, Inc. (7WLXT3NR37)"
 [ -x scripts/sign-cmux-bundle.sh ] || { echo "nightly-sign-shadow: no scripts/sign-cmux-bundle.sh in this checkout" >&2; exit 2; }
 [ -f scripts/signed-app-manifest.py ] || { echo "nightly-sign-shadow: no scripts/signed-app-manifest.py in this checkout" >&2; exit 2; }
 
+sha256_hex() {
+  # On macOS arm64, /usr/bin/openssl uses hardware SHA-256 (~1.4x faster than Perl /usr/bin/shasum).
+  if [ -x /usr/bin/openssl ]; then
+    /usr/bin/openssl dgst -sha256 -r "$@" | awk '{print $1}'
+  else
+    shasum -a 256 "$@" | awk '{print $1}'
+  fi
+}
+
 work="$(mktemp -d "${TMPDIR:-/tmp}/nightly-sign-shadow.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/in"
@@ -51,7 +60,8 @@ grep -q '/v1/codesign' "$client" \
   || { echo "nightly-sign-shadow: $client has no codesign command (/v1/codesign); build-fleet/signer/install.py apply" >&2; exit 2; }
 
 # Stage 1: overlap input digest and loopback health check with prepared-app tarball extraction.
-shasum -a 256 "$CMUX_CI_PREPARED_APP" | awk '{print $1}' > "$work/input.sha" &
+t0=$(date +%s)
+sha256_hex "$CMUX_CI_PREPARED_APP" > "$work/input.sha" &
 sha_pid=$!
 python3 -I "$client" health > "$work/health.out" 2>&1 &
 health_pid=$!
@@ -68,6 +78,7 @@ health_rc=0
 wait "$health_pid" || health_rc=$?
 [ ! -s "$work/health.out" ] || cat "$work/health.out"
 [ "$health_rc" -eq 0 ] || exit "$health_rc"
+t_extract=$(( $(date +%s) - t0 ))
 
 # nightly.yml packages the app after its channel identity step, so the one .app is named for its channel
 # (cmux NIGHTLY.app); an older run's tarball holds cmux.app.
@@ -85,28 +96,38 @@ CMUX_NEXT_LANGUAGE_PACKS=1 CMUX_NEXT_LANGUAGE_PACKS_OUT="$work/language-packs" \
 CMUX_NEXT_TOOL_PACKS=1 CMUX_NEXT_TOOL_PACKS_TOOLS=cmux-cloud-v2-bridge \
 CMUX_CODESIGN_TOOL="$shim" CMUX_SIGNING_KEYCHAIN_TOOL=/usr/bin/true CMUX_SIGN_MODE=all \
   ./scripts/sign-cmux-bundle.sh "$app" "$entitlements" "$identity"
-echo "nightly-sign-shadow: signed by /v1/codesign in $(( $(date +%s) - started )) s"
+t_sign=$(( $(date +%s) - started ))
+echo "nightly-sign-shadow: signed by /v1/codesign in ${t_sign} s"
 
 # Stage 2: overlap read-only deep codesign verification with notarization zip creation; join verify
-# before notarizing so an invalid signature is never submitted to Apple.
+# before notarizing so an invalid signature is never submitted to Apple. Level-1 zlib cuts single-threaded
+# ditto zip time ~2.4x (~27s -> ~11s on an 868 MiB app) with only ~8.5% more upload bytes.
+t0=$(date +%s)
 codesign --verify --deep --strict --verbose=2 "$app" > "$work/verify.log" 2>&1 &
 verify_pid=$!
 ditto_rc=0
-/usr/bin/ditto -c -k --keepParent "$app" "$work/cmux.zip" || ditto_rc=$?
+/usr/bin/ditto -c -k --zlibCompressionLevel 1 --keepParent "$app" "$work/cmux.zip" || ditto_rc=$?
 verify_rc=0
 wait "$verify_pid" || verify_rc=$?
 [ ! -s "$work/verify.log" ] || cat "$work/verify.log"
 [ "$verify_rc" -eq 0 ] || exit "$verify_rc"
 [ "$ditto_rc" -eq 0 ] || exit "$ditto_rc"
+t_zip_verify=$(( $(date +%s) - t0 ))
 
+t0=$(date +%s)
 python3 -I "$client" notarize --file "$work/cmux.zip" --kind zip
+t_notarize=$(( $(date +%s) - t0 ))
+
+t0=$(date +%s)
 xcrun stapler staple "$app"
+t_staple=$(( $(date +%s) - t0 ))
 
 # Stage 3: overlap read-only spctl assessment, signed tarball digest, and per-Mach-O manifest generation
 # after stapling, then emit results in the exact original order.
+t0=$(date +%s)
 spctl --assess --type execute --verbose=4 "$app" > "$work/spctl.log" 2>&1 &
 spctl_pid=$!
-(cd "$work/in" && tar -cf - "$app_name" | shasum -a 256 | awk '{print $1}') > "$work/signed.sha" &
+(cd "$work/in" && tar -cf - "$app_name" | sha256_hex) > "$work/signed.sha" &
 signed_sha_pid=$!
 python3 -I scripts/signed-app-manifest.py manifest "$app" --encode > "$work/manifest.out" 2>"$work/manifest.err" &
 manifest_pid=$!
@@ -125,6 +146,9 @@ wait "$manifest_pid" || manifest_rc=$?
 [ "$spctl_rc" -eq 0 ] || exit "$spctl_rc"
 [ "$signed_sha_rc" -eq 0 ] || exit "$signed_sha_rc"
 [ "$manifest_rc" -eq 0 ] || exit "$manifest_rc"
+t_post=$(( $(date +%s) - t0 ))
+
+echo "nightly-sign-shadow: timings extract=${t_extract}s sign=${t_sign}s zip_verify=${t_zip_verify}s notarize=${t_notarize}s staple=${t_staple}s post=${t_post}s"
 
 signed_sha="$(cat "$work/signed.sha")"
 python3 -I - "$input_sha" "$signed_sha" "$CMUX_JOB_ID" "$identity" <<'PY'
