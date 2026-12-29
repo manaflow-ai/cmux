@@ -28,7 +28,21 @@ public final class SendFeedbackView: NSView {
     var draft = FeedbackDraft()
     private(set) var isSubmitting = false
     private(set) var didSend = false
+    struct PaintState: Equatable {
+        let isEmailHighlighted: Bool
+        let overLimit: Bool
+        let increaseContrast: Bool
+        let cornerRadius: CGFloat
+        let primary: CGColor
+        let secondary: CGColor
+        let tertiary: CGColor
+        let danger: CGColor
+        let focusRing: CGColor
+        let caret: CGColor
+    }
+
     private(set) var isEmailHighlighted = false
+    var appliedPaintState: PaintState?
     /// The red line's text, nil while it is hidden.
     var problemText: String?
     /// The send in flight (tests await it).
