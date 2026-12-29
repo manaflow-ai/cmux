@@ -12,6 +12,46 @@ import Testing
 /// Uses a raw Python receiver, with no shell prompt, Codex, or agent hooks in the data path.
 @MainActor
 extension TerminalPlainTextPasteStartupTests {
+    @Test("An injected paste after an unchanged AX readback inserts dictation once")
+    func dictationPasteAfterUnchangedReadback() async throws {
+        defer { NSPasteboard.general.clearContents() }
+        let fixture = try PlainPastePTYFixture(optimized: true)
+        defer { fixture.close() }
+        try await fixture.waitUntilReady()
+        try await fixture.warmWorkerLaunchPath()
+        try #require(fixture.window.makeFirstResponder(fixture.view))
+
+        let key = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: fixture.window.windowNumber, context: nil,
+            characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9
+        ))
+        let posted = try #require(key.cgEvent)
+        posted.setIntegerValueField(.eventSourceUnixProcessID, value: 1)
+        let retry = try #require(NSEvent(cgEvent: posted))
+        try #require(GhosttyNSView.isKeyEventPostedByAnotherProcess(retry))
+
+        // The raw receiver never echoes. A client verifying its AX write
+        // immediately sees the old screen and retries with Cmd+V (#21815).
+        let words = "dictated words"
+        let before = try #require(fixture.view.accessibilityValue() as? String)
+        fixture.view.setAccessibilitySelectedText(words)
+        try #require(fixture.view.accessibilityValue() as? String == before)
+        NSPasteboard.general.clearContents()
+        try #require(NSPasteboard.general.setString(words, forType: .string))
+        try #require(fixture.view.performKeyEquivalentAfterMenuMiss(with: retry))
+
+        // The first bracketed paste ends the receipt. A separator before an
+        // intentional repeat distinguishes it from the earlier fallback.
+        fixture.view.insertText(" / ")
+        fixture.view.paste(nil)
+        let receipt = try await fixture.receipt(trial: 0)
+        let bytes = try #require(receipt["hex"] as? String)
+        let expected = words + " / \u{1b}[200~" + words + "\u{1b}[201~"
+        #expect(bytes == expected.utf8.map { String($0, radix: 16).leftPaddedByte }.joined())
+    }
+
     @Test("Dictation paste retains requested text after the sender restores the clipboard")
     func clipboardRestorationAfterNativePaste() async throws {
         defer { NSPasteboard.general.clearContents() }
