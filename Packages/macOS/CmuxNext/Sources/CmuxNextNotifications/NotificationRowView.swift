@@ -24,10 +24,59 @@ final class NotificationRowView: NSView {
     private let context = NotificationsPanelStyle.label("", font: Typography.caption)
     private let body = NotificationsPanelStyle.label("", font: Typography.body)
     private let close = NSButton(image: NSImage.icon(.actionClose, size: .iconFloor), target: nil, action: nil)
-    /// Each label and the color it draws in, applied in the view's theme scope.
-    private var tinted: [(ChromeLabel, NotificationsPanelStyle.Tone)] { [(title, .primary), (time, .tertiary), (context, .tertiary), (body, .secondary)] }
     var isSelected = false { didSet { if isSelected != oldValue { needsDisplay = true } } }
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ColorsKey: Equatable {
+        let primary: ColorKey
+        let secondary: ColorKey
+        let tertiary: ColorKey
+    }
+
+    private struct LayerKey: Equatable {
+        let isSelected: Bool
+        let selection: ColorKey?
+        let attention: ColorKey
+    }
+
+    private struct LinesKey: Equatable {
+        let width: CGFloat
+        let titleFont: NSFont?
+        let timeFont: NSFont?
+        let contextFont: NSFont?
+        let bodyFont: NSFont?
+        let inset: CGFloat
+        let lineGap: CGFloat
+        let textX: CGFloat
+        let space6: CGFloat
+    }
+
     private var pointerHover: PointerHover?
+    private var appliedColorsKey: ColorsKey?
+    private var appliedLayerKey: LayerKey?
+    private var cachedLines: (key: LinesKey, lines: Lines)?
+    private var cachedCloseHeight: (space6: CGFloat, height: CGFloat)?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onUpdateLayer: (@MainActor () -> Void)?
+    var onComputeLines: (@MainActor () -> Void)?
 
     private static let timeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
@@ -47,7 +96,7 @@ final class NotificationRowView: NSView {
         setAccessibilityRole(.button)
         setAccessibilityIdentifier("cmux.notifications.row")
         pointerHover = PointerHover(self) { [weak self] hovering in self?.callbacks.hover(hovering) }
-        apply(row, now: now)
+        apply(row, timeText: Self.timeText(row, now: now))
     }
 
     @available(*, unavailable)
@@ -58,27 +107,63 @@ final class NotificationRowView: NSView {
 
     override func updateLayer() {
         performWithTheme {
-            layer?.backgroundColor = isSelected ? Palette.selectionFill.cgColor : nil
-            dot.layer?.backgroundColor = Palette.attention.cgColor
+            let selectionColor = isSelected ? Palette.selectionFill : nil
+            let attentionColor = Palette.attention
+            let selectionKey = selectionColor.flatMap { ColorKey($0, in: effectiveAppearance) }
+            let key: LayerKey?
+            if let attentionKey = ColorKey(attentionColor, in: effectiveAppearance),
+               (!isSelected || selectionKey != nil) {
+                key = LayerKey(isSelected: isSelected, selection: selectionKey, attention: attentionKey)
+            } else {
+                key = nil
+            }
+            if let key, appliedLayerKey == key { return }
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                layer?.backgroundColor = selectionColor?.cgColor
+                dot.layer?.backgroundColor = attentionColor.cgColor
+            }
+            appliedLayerKey = key
+            onUpdateLayer?()
         }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyColors()
+        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
+        needsDisplay = true
     }
 
     private func applyColors() {
+        var changed = false
         performWithTheme {
-            for (label, tone) in tinted { label.textColor = tone.color }
-            close.contentTintColor = Palette.textTertiary
+            let primary = Palette.textPrimary
+            let secondary = Palette.textSecondary
+            let tertiary = Palette.textTertiary
+            let key: ColorsKey?
+            if let p = ColorKey(primary, in: effectiveAppearance),
+               let s = ColorKey(secondary, in: effectiveAppearance),
+               let t = ColorKey(tertiary, in: effectiveAppearance) {
+                key = ColorsKey(primary: p, secondary: s, tertiary: t)
+            } else {
+                key = nil
+            }
+            if let key, appliedColorsKey == key { return }
+            title.textColor = primary
+            time.textColor = tertiary
+            context.textColor = tertiary
+            body.textColor = secondary
+            close.contentTintColor = tertiary
+            appliedColorsKey = key
+            changed = true
+            onApplyColors?()
         }
-        needsDisplay = true
+        if changed { needsDisplay = true }
     }
 
     private func build() {
@@ -98,22 +183,26 @@ final class NotificationRowView: NSView {
     /// Shows `row`, its time relative to `now`; false when the row already showed exactly that.
     @discardableResult
     func configure(_ row: NotificationsPanelRow, now: Date) -> Bool {
-        guard row != self.row || Self.timeText(row, now: now) != time.stringValue else { return false }
-        apply(row, now: now)
+        let nextTime = Self.timeText(row, now: now)
+        guard row != self.row || nextTime != time.stringValue else { return false }
+        apply(row, timeText: nextTime)
         return true
     }
 
-    private func apply(_ row: NotificationsPanelRow, now: Date) {
+    private func apply(_ row: NotificationsPanelRow, timeText: String) {
         self.row = row
+        cachedLines = nil
         dot.isHidden = !row.unread
-        title.stringValue = row.subtitle.map { "\(row.title) · \($0)" } ?? row.title
-        title.font = row.unread ? Typography.bodyEmphasized : Typography.body
-        time.stringValue = Self.timeText(row, now: now)
+        let nextTitle = row.subtitle.map { "\(row.title) · \($0)" } ?? row.title
+        if title.stringValue != nextTitle { title.stringValue = nextTitle }
+        let nextFont = row.unread ? Typography.bodyEmphasized : Typography.body
+        if title.font != nextFont { title.font = nextFont }
+        if time.stringValue != timeText { time.stringValue = timeText }
         let caption = [row.sourceLabel, row.workspaceTitle].compactMap { $0 }.joined(separator: " · ")
-        context.stringValue = caption
-        context.isHidden = caption.isEmpty
-        body.stringValue = row.body
-        body.isHidden = row.body.isEmpty
+        if context.stringValue != caption { context.stringValue = caption }
+        if context.isHidden != caption.isEmpty { context.isHidden = caption.isEmpty }
+        if body.stringValue != row.body { body.stringValue = row.body }
+        if body.isHidden != row.body.isEmpty { body.isHidden = row.body.isEmpty }
         setAccessibilityLabel([row.title, row.sourceLabel, row.workspaceTitle, row.body].compactMap { $0 }.joined(separator: ", "))
         needsLayout = true
     }
@@ -139,6 +228,21 @@ final class NotificationRowView: NSView {
     /// The frames of the text in a row `width` wide, and the row's height. A label's frame
     /// is its text plus the label's side padding, outside the text column.
     private func lines(width: CGFloat) -> Lines {
+        let key = LinesKey(
+            width: width,
+            titleFont: title.font,
+            timeFont: time.font,
+            contextFont: context.font,
+            bodyFont: body.font,
+            inset: Self.inset,
+            lineGap: Self.lineGap,
+            textX: Self.textX,
+            space6: Metrics.space6
+        )
+        if let cachedLines, cachedLines.key == key {
+            return cachedLines.lines
+        }
+        onComputeLines?()
         let pad = title.alignmentRectInsets.left
         let textWidth = Self.textWidth(width), x = Self.textX - pad
         // Title and time share the first baseline; the time keeps its width, the title truncates.
@@ -160,7 +264,9 @@ final class NotificationRowView: NSView {
             bodyFrame = NSRect(x: x, y: bottom + Self.lineGap, width: textWidth + 2 * pad, height: height)
             bottom = bodyFrame.maxY
         }
-        return Lines(title: titleFrame, time: timeFrame, context: contextFrame, body: bodyFrame, height: ceil(bottom + Self.inset))
+        let result = Lines(title: titleFrame, time: timeFrame, context: contextFrame, body: bodyFrame, height: ceil(bottom + Self.inset))
+        cachedLines = (key, result)
+        return result
     }
 
     /// The row's height at `width` for what it shows now: a text measure, no layout pass.
@@ -176,7 +282,14 @@ final class NotificationRowView: NSView {
         body.frame = lines.body
         let side = Metrics.space2
         dot.frame = NSRect(x: Self.inset, y: lines.title.midY - side / 2, width: side, height: side)
-        let closeHeight = max(close.intrinsicContentSize.height, Metrics.space6)
+        let closeHeight: CGFloat
+        if let cached = cachedCloseHeight, cached.space6 == Metrics.space6 {
+            closeHeight = cached.height
+        } else {
+            let measured = max(close.intrinsicContentSize.height, Metrics.space6)
+            cachedCloseHeight = (Metrics.space6, measured)
+            closeHeight = measured
+        }
         close.frame = NSRect(x: bounds.width - Self.inset - Metrics.space6, y: lines.title.midY - closeHeight / 2,
                              width: Metrics.space6, height: closeHeight)
     }

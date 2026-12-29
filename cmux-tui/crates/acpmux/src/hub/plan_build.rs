@@ -524,7 +524,7 @@ impl Hub {
                 "harness": m.harness,
                 "status": build_status(
                     m.status,
-                    m.last_turn.as_ref().map(|t| t.get("status").and_then(Value::as_str).unwrap_or("")),
+                    m.last_turn.as_ref().and_then(|t| t.get_str("status")).as_deref().or(m.last_turn.as_ref().map(|_| "")),
                     self.waits_for_slot(&m),
                 ),
                 "archived": archived,

@@ -190,11 +190,13 @@ public final class SystemNowPlaying: NowPlayingSource {
 
     /// The image drawn into a `side`-pixel square, as PNG. Downsamples oversized artwork through
     /// ImageIO before drawing so large album covers never allocate full-resolution bitmaps.
+    private nonisolated static let artworkRGBSpace = CGColorSpaceCreateDeviceRGB()
+
     nonisolated static func png(_ data: Data, side: Int) -> Data? {
         guard side > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = decodedArtwork(from: source, targetSide: side),
               let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      space: artworkRGBSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))

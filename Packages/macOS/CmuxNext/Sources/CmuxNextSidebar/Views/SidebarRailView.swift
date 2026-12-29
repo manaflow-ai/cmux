@@ -13,6 +13,14 @@ public import CmuxNextDesign
 public final class SidebarRailView: NSView {
     /// The rail's hover card source; the pointer goes to it.
     weak var cards: SidebarRailHoverCards?
+    /// The workspace whose rail mark is under the pointer (nil when leaving, hidden, or over a gap/group).
+    var onHoverWorkspace: ((WorkspaceID?) -> Void)?
+    private var hoveredWorkspace: WorkspaceID?
+    private var lastPointerLocation: NSPoint?
+
+    override public var isHidden: Bool {
+        didSet { if isHidden { clearHoveredWorkspace() } }
+    }
     private(set) weak var model: SidebarModel?
     private var observation: Task<Void, Never>?
     private var trackingArea: NSTrackingArea?
@@ -102,6 +110,11 @@ public final class SidebarRailView: NSView {
         let next = SidebarRailLayout(groups: marks, top: topInset, available: max(0, bounds.height - topInset - Metrics.space4))
         guard next != railLayout else { return }
         railLayout = next
+        if let point = lastPointerLocation {
+            updateHoveredWorkspace(at: point)
+        } else if hoveredWorkspace != nil {
+            clearHoveredWorkspace()
+        }
         needsDisplay = true
     }
 
@@ -135,9 +148,46 @@ public final class SidebarRailView: NSView {
         keepVisibleRectTrackingArea(&trackingArea, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways])
     }
 
-    override public func mouseMoved(with event: NSEvent) { pointer(event) }
-    override public func mouseEntered(with event: NSEvent) { pointer(event) }
-    override public func mouseExited(with event: NSEvent) { pointer(event) }
+    override public func mouseMoved(with event: NSEvent) {
+        updateHoveredWorkspace(at: convert(event.locationInWindow, from: nil))
+        pointer(event)
+    }
+    override public func mouseEntered(with event: NSEvent) {
+        updateHoveredWorkspace(at: convert(event.locationInWindow, from: nil))
+        pointer(event)
+    }
+    override public func mouseExited(with event: NSEvent) {
+        clearHoveredWorkspace()
+        pointer(event)
+    }
+    override public func viewDidHide() {
+        super.viewDidHide()
+        clearHoveredWorkspace()
+    }
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { clearHoveredWorkspace() }
+    }
+
+    func updateHoveredWorkspace(at point: CGPoint?) {
+        lastPointerLocation = point
+        let next: WorkspaceID? = point.flatMap { p in
+            guard let tick = tick(at: p), case let .workspace(id) = tick.mark.target else { return nil }
+            return id
+        }
+        setHoveredWorkspace(next)
+    }
+
+    func clearHoveredWorkspace() {
+        lastPointerLocation = nil
+        setHoveredWorkspace(nil)
+    }
+
+    private func setHoveredWorkspace(_ next: WorkspaceID?) {
+        guard next != hoveredWorkspace else { return }
+        hoveredWorkspace = next
+        onHoverWorkspace?(next)
+    }
 
     private func pointer(_ event: NSEvent) {
         cards?.pointerMoved(to: window.map { $0.convertPoint(toScreen: event.locationInWindow) })

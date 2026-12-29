@@ -91,6 +91,18 @@ CHROMIUM_PREWARM = ("prewarm-chromium-moved", "prewarm-update-moved")
 # 2026-11-28 launched at load 7-60, partly from the prewarm's own Chromium start, so the idle row never filled.
 SETTLE_LOAD = 5.0
 SETTLE_MAX_S = 90.0
+# Step classes that own the Mac exclusively: waiting up to SETTLE_MAX_S for 1-minute load to fall below SETTLE_LOAD
+# can actually settle on an exclusive/isolated host (or locally when unset). On a shared Mac (`CMUX_CI_STEP_CLASS=light`
+# such as update-launch-proxy, which only reads load-invariant proc_pid_rusage counters), concurrent CI jobs keep
+# load1 around 10-30 permanently, so waiting 90 s x 5 rounds burned ~455 s/run with 0/5 settled.
+EXCLUSIVE_STEP_CLASSES = ("", "exclusive", "isolated")
+
+
+def settle_max_seconds(step_class: str | None = None) -> float:
+    """How long the update arm waits for load1 < SETTLE_LOAD: SETTLE_MAX_S on an exclusive/local host, 0 on a shared
+    CI step so load-invariant proxy runs (rusage counters) do not sleep 90 s/round waiting on other jobs."""
+    raw = os.environ.get("CMUX_CI_STEP_CLASS", "") if step_class is None else step_class
+    return SETTLE_MAX_S if raw.strip().lower() in EXCLUSIVE_STEP_CLASSES else 0.0
 
 
 def _readable(fds, timeout=None):
@@ -777,7 +789,7 @@ def extra_arm(smoke, mount_app: Path, bundle_id: str, executable: str, seconds: 
                 app = placed / "app" / app.name
             (root / "m").mkdir()
             if arm in UPDATE_ARMS:
-                before["settle"] = settle_load()
+                before["settle"] = settle_load(max_s=settle_max_seconds())
             row = launch(smoke, root, app, executable, root / "m", seconds, "measured", log_premain=log_premain)
         return {"arm": arm, "before": before, **row}
     finally:
