@@ -2,14 +2,19 @@ import AppKit
 import CmuxNextDesign
 import QuartzCore
 
-private final class AccentGlowLayer: CALayer {
-    struct ShapeKey: Equatable {
+nonisolated private final class AccentGlowLayer: CALayer {
+    nonisolated struct ShapeKey: Equatable {
         let size: CGSize
         let corner: CGFloat
         let spill: CGFloat
     }
 
-    var appliedShapeKey: ShapeKey?
+    @MainActor var appliedShapeKey: ShapeKey?
+
+    override init() { super.init() }
+    override init(layer: Any) { super.init(layer: layer) }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
 }
 
 /// The theme's accent glow (`appearance.accentGlow.*`, `ThemeFlourishes.Glow`): a soft light of
