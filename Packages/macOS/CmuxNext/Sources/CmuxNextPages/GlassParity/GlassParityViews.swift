@@ -128,7 +128,6 @@ final class GlassParityFlippedView: NSView {
 final class GlassParityTextView: NSView {
     private let lines: [(String, NSColor)]
     private let smoothing: Bool
-    private var cachedLines: (appearance: NSAppearance.Name, fontSize: CGFloat, ascender: CGFloat, descender: CGFloat, ctLines: [CTLine])?
     static let lineHeight: CGFloat = 18
     static let origin = CGPoint(x: 12, y: 8)
 
@@ -156,33 +155,21 @@ final class GlassParityTextView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        cachedLines = nil
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let appearance = effectiveAppearance.name
-        let fontSize = TypeScale.body
-        let entry: (appearance: NSAppearance.Name, fontSize: CGFloat, ascender: CGFloat, descender: CGFloat, ctLines: [CTLine])
-        if let cached = cachedLines, cached.appearance == appearance, cached.fontSize == fontSize {
-            entry = cached
-        } else {
-            let font = NSFont.systemFont(ofSize: fontSize)
-            let built = lines.map { text, color in
-                CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color]))
-            }
-            entry = (appearance, fontSize, font.ascender, font.descender, built)
-            cachedLines = entry
-        }
+        let font = NSFont.systemFont(ofSize: TypeScale.body)
         context.setShouldSmoothFonts(smoothing)
         // Core Text at the exact baseline: NSAttributedString.draw(at:) places its own baseline from the
         // typesetter's line metrics and drew every line a pixel below WebKit's whatever top it was given (fleet
         // step e21b4763: the native pixels did not move when the top moved by 0.62 pt).
         context.saveGState()
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)  // this view is flipped
-        for (index, line) in entry.ctLines.enumerated() {
-            context.textPosition = CGPoint(x: Self.origin.x, y: Self.baseline(line: index, ascender: entry.ascender, descender: entry.descender))
+        for (index, (text, color)) in lines.enumerated() {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color]))
+            context.textPosition = CGPoint(x: Self.origin.x, y: Self.baseline(line: index, ascender: font.ascender, descender: font.descender))
             CTLineDraw(line, context)
         }
         context.restoreGState()
@@ -196,10 +183,12 @@ final class GlassParityRowFill: NSView {
     var state: GlassParityPlayground.RowState = .rest {
         didSet { if state != oldValue { needsDisplay = true } }
     }
-    private let rowPath: NSBezierPath
+    private let row: CGRect
+    private let radius: CGFloat
 
     init(frame: NSRect, row: CGRect, radius: CGFloat) {
-        rowPath = NSBezierPath(roundedRect: row, xRadius: radius, yRadius: radius)
+        self.row = row
+        self.radius = radius
         super.init(frame: frame)
     }
 
@@ -218,7 +207,7 @@ final class GlassParityRowFill: NSView {
         guard state != .rest else { return }
         performWithTheme {
             (state == .pressed ? Palette.pressedFill : Palette.hoverFill).setFill()
-            rowPath.fill()
+            NSBezierPath(roundedRect: row, xRadius: radius, yRadius: radius).fill()
         }
     }
 }
