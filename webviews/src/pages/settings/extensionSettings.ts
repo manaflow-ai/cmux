@@ -61,44 +61,45 @@ function kindOf(schema: Record<string, unknown>): ExtensionSettingKind | null {
 function readSettings(schema: unknown): ExtensionSetting[] {
   const properties = record(record(schema)?.properties);
   if (!properties) return [];
-  return Object.entries(properties).flatMap(([key, value]): ExtensionSetting[] => {
-    const property = record(value);
+  const out: ExtensionSetting[] = [];
+  for (const key in properties) {
+    if (!Object.prototype.hasOwnProperty.call(properties, key)) continue;
+    const property = record(properties[key]);
     const kind = property && kindOf(property);
-    if (!property || !kind) return [];
-    return [
-      {
-        key,
-        title: label(property.title) ?? key,
-        help: label(property.description),
-        kind,
-        choices: kind === "choice" ? (property.enum as string[]) : [],
-        minimum: number(property.minimum),
-        maximum: number(property.maximum),
-        maxLength: number(property.maxLength),
-        devOnly: property["x-cmux-devOnly"] === true,
-        default: property.default ?? null,
-      },
-    ];
-  });
+    if (!property || !kind) continue;
+    out.push({
+      key,
+      title: label(property.title) ?? key,
+      help: label(property.description),
+      kind,
+      choices: kind === "choice" ? (property.enum as string[]) : [],
+      minimum: number(property.minimum),
+      maximum: number(property.maximum),
+      maxLength: number(property.maxLength),
+      devOnly: property["x-cmux-devOnly"] === true,
+      default: property.default ?? null,
+    });
+  }
+  return out;
 }
 
 /** `apps.settings.list`'s apps, each with at least one setting to draw. */
 export function readExtensionSettings(value: unknown): ExtensionSettings[] {
   const apps = record(value)?.apps;
   if (!Array.isArray(apps)) return [];
-  return apps.flatMap((item): ExtensionSettings[] => {
-    const app = record(item);
-    if (!app || typeof app.app !== "string") return [];
+  const out: ExtensionSettings[] = [];
+  for (let i = 0; i < apps.length; i += 1) {
+    const app = record(apps[i]);
+    if (!app || typeof app.app !== "string") continue;
     const settings = readSettings(app.schema);
-    if (settings.length === 0) return [];
-    return [
-      {
-        app: app.app,
-        name: label(app.name) ?? app.app,
-        enabled: app.enabled !== false,
-        settings,
-        values: record(app.values) ?? {},
-      },
-    ];
-  });
+    if (settings.length === 0) continue;
+    out.push({
+      app: app.app,
+      name: label(app.name) ?? app.app,
+      enabled: app.enabled !== false,
+      settings,
+      values: record(app.values) ?? {},
+    });
+  }
+  return out;
 }

@@ -14,13 +14,11 @@ export type RetryModel = { id: string; name: string; release?: string; family?: 
 /** The rows shown at once (`latest`) and the ones folded under More models (`more`), each in order. */
 export type RetrySections = { latest: RetryModel[]; more: RetryModel[] };
 
+const CLAUDE_PREFIX_RE = /^claude\s+/i;
+const WS_RUN_RE = /\s+/g;
+
 /** "Claude Opus 5.5" and "Opus 5.5" are one name. */
-const nameKey = (name: string) =>
-  name
-    .replace(/^claude\s+/i, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+const nameKey = (name: string) => name.replace(CLAUDE_PREFIX_RE, "").replace(WS_RUN_RE, " ").trim().toLowerCase();
 
 /** Each model once, in list order. Of two rows for the same model the first stays, unless the second
  *  is `current`, so the model the chat runs is always the checked row. */
@@ -83,9 +81,17 @@ export function retryModelSections(
   // A running model can be temporarily unavailable to the probe while still being the only
   // valid checked choice for this turn. Treat just that row as available for grouping; App.tsx
   // filters unavailable alternatives before constructing this list.
-  const candidates = unique.map((model) =>
-    isCurrent(model) && model.unavailable ? { ...model, unavailable: undefined } : model,
-  );
+  let clonedCurrent = false;
+  for (let i = 0; i < unique.length; i += 1) {
+    const model = unique[i]!;
+    if (isCurrent(model) && model.unavailable) {
+      clonedCurrent = true;
+      break;
+    }
+  }
+  const candidates = clonedCurrent
+    ? unique.map((model) => (isCurrent(model) && model.unavailable ? { ...model, unavailable: undefined } : model))
+    : unique;
   // A deduplicated row still represents each provider/alias identity the harness reported.
   let mappedTop: string[] | undefined;
   if (top) {
@@ -122,7 +128,12 @@ export function retryModelSections(
     }
   }
   const { shown, more } = relevantModelSections(candidates, mappedTop, current);
-  const original = new Map(unique.map((model) => [model.id, model]));
+  if (!clonedCurrent) return { latest: shown, more };
+  const original = new Map<string, RetryModel>();
+  for (let i = 0; i < unique.length; i += 1) {
+    const model = unique[i]!;
+    original.set(model.id, model);
+  }
   return {
     latest: shown.map((model) => original.get(model.id) ?? model),
     more: more.map((model) => original.get(model.id) ?? model),
