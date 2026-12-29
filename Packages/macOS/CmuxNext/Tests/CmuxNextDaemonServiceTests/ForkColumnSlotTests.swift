@@ -1,5 +1,6 @@
 import CmuxNextDaemon
 import Testing
+import CmuxNextDaemonService
 
 /// Fork to New Column Right / Left (u18673): where the fork's column opens beside the chat's.
 @Suite struct ForkColumnSlotTests {

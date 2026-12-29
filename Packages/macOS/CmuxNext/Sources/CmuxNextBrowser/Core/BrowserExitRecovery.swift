@@ -1,4 +1,5 @@
 public import CmuxNextCompat
+public import CmuxNextBrowserCore
 
 /// Whether a tab whose content process ended loads its page again by itself: once, and only when
 /// the system ended the process for memory.
