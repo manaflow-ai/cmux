@@ -44,7 +44,28 @@ final class HomeChiefOnboardingBubble: NSView {
     var hasTail = true { didSet { if hasTail != oldValue { needsLayout = true } } }
     private var scale: CGFloat = 1
     private var textColor = NSColor.labelColor
+    private struct StyleKey: Equatable {
+        let text: String
+        let scale: CGFloat
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+    }
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let outgoing: Bool
+        let hasTail: Bool
+        let scale: CGFloat
+        let backing: CGFloat
+    }
     private var lastGradientKey: (topY: CGFloat, height: CGFloat, span: CGFloat, topDown: Bool)?
+    private var styledKey: StyleKey?
+    private var cachedTextSize: (maxWidth: CGFloat, size: CGSize)?
+    private var cachedLayoutKey: LayoutKey?
+    private(set) var restyleBuildCount = 0
+    private(set) var textMeasureCount = 0
+    private(set) var pathBuildCount = 0
     private var attributed = NSAttributedString()
 
     static var padX: CGFloat { HomeBubbleStyle.padX }
@@ -129,7 +150,20 @@ final class HomeChiefOnboardingBubble: NSView {
         CATransaction.commit()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if styledKey != nil { restyle() }
+    }
+
     private func restyle() {
+        var resolved: NSColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolved = textColor.usingColorSpace(.extendedSRGB)
+        }
+        let key = resolved.map {
+            StyleKey(text: text, scale: scale, r: $0.redComponent, g: $0.greenComponent, b: $0.blueComponent, a: $0.alphaComponent)
+        }
+        if let key, styledKey == key { return }
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = Self.lineHeight * scale
         paragraph.maximumLineHeight = Self.lineHeight * scale
@@ -137,14 +171,22 @@ final class HomeChiefOnboardingBubble: NSView {
         attributed = NSAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: size), .foregroundColor: textColor, .paragraphStyle: paragraph, .kern: Self.kern * scale,
         ])
+        styledKey = key
+        cachedTextSize = nil
+        restyleBuildCount += 1
         ink.attributed = attributed
         needsLayout = true
     }
 
     private func textSize(maxWidth: CGFloat) -> CGSize {
-        let rect = attributed.boundingRect(with: CGSize(width: max(1, maxWidth), height: .greatestFiniteMagnitude),
+        let clamped = max(1, maxWidth)
+        if let cached = cachedTextSize, cached.maxWidth == clamped { return cached.size }
+        textMeasureCount += 1
+        let rect = attributed.boundingRect(with: CGSize(width: clamped, height: .greatestFiniteMagnitude),
                                            options: [.usesLineFragmentOrigin])
-        return CGSize(width: ceil(rect.width), height: ceil(rect.height))
+        let measured = CGSize(width: ceil(rect.width), height: ceil(rect.height))
+        cachedTextSize = (clamped, measured)
+        return measured
     }
 
     /// The body's size when it may be up to `width` wide: its text's widest line plus the padding.
@@ -156,23 +198,28 @@ final class HomeChiefOnboardingBubble: NSView {
     override func layout() {
         super.layout()
         let backing = window?.backingScaleFactor ?? 2
-        let path = Self.path(body: bounds, outgoing: outgoing, tail: hasTail, scale: scale)
-        let drop = hasTail ? ceil(HomeBubbleStyle.tailDrop(outgoing: outgoing) * scale) : 0
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shape.contentsScale = backing
-        shape.frame = bounds
-        shape.path = path
-        // The gradient layer extends below the body so the hanging tail is never clipped.
-        gradient.contentsScale = backing
-        gradient.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + drop)
-        gradientMask.contentsScale = backing
-        gradientMask.frame = gradient.bounds
-        gradientMask.path = path
-        CATransaction.commit()
+        let layoutKey = LayoutKey(bounds: bounds, outgoing: outgoing, hasTail: hasTail, scale: scale, backing: backing)
+        if cachedLayoutKey != layoutKey || shape.path == nil {
+            cachedLayoutKey = layoutKey
+            pathBuildCount += 1
+            let path = Self.path(body: bounds, outgoing: outgoing, tail: hasTail, scale: scale)
+            let drop = hasTail ? ceil(HomeBubbleStyle.tailDrop(outgoing: outgoing) * scale) : 0
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            shape.contentsScale = backing
+            shape.frame = bounds
+            shape.path = path
+            // The gradient layer extends below the body so the hanging tail is never clipped.
+            gradient.contentsScale = backing
+            gradient.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + drop)
+            gradientMask.contentsScale = backing
+            gradientMask.frame = gradient.bounds
+            gradientMask.path = path
+            CATransaction.commit()
+            ink.frame = CGRect(x: Self.padX * scale, y: Self.padY * scale, width: max(0, bounds.width - 2 * Self.padX * scale),
+                               height: max(0, bounds.height - 2 * Self.padY * scale))
+        }
         updateGradientPoints()
-        ink.frame = CGRect(x: Self.padX * scale, y: Self.padY * scale, width: max(0, bounds.width - 2 * Self.padX * scale),
-                           height: max(0, bounds.height - 2 * Self.padY * scale))
     }
 
     /// The shared `MessagesLabHome` bubble outline (`BubblePath.make`) in this view's flipped space.

@@ -5,10 +5,12 @@ import QuartzCore
 
 /// Some cells of one line of the terminal, drawn as the page's canvas draws them: `ui-monospace`
 /// (SF Mono), each glyph centered in its cell, the line's middle at `lineY`.
-private final class SplashOpeningGlyphsView: NSView {
+final class SplashOpeningGlyphsView: NSView {
     private let glyphs: [SplashIntroLeadIn.Glyph]
     private let metrics: SplashOpeningTextMetrics
     private let lineY: CGFloat
+    private var cachedLines: [(line: CTLine, x: CGFloat)]?
+    private(set) var lineBuildCount = 0
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -27,6 +29,23 @@ private final class SplashOpeningGlyphsView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    private func resolvedLines() -> [(line: CTLine, x: CGFloat)] {
+        if let cachedLines { return cachedLines }
+        lineBuildCount += 1
+        let built: [(line: CTLine, x: CGFloat)] = glyphs.map { glyph in
+            let color = NSColor(srgbRed: glyph.rgb.red / 255, green: glyph.rgb.green / 255, blue: glyph.rgb.blue / 255, alpha: 1) // colour-allow: approved immersive onboarding studio palette
+            let text = NSAttributedString(string: String(glyph.character), attributes: [
+                .font: glyph.bold ? metrics.boldFont : metrics.font, .foregroundColor: color,
+            ])
+            let line = CTLineCreateWithAttributedString(text)
+            let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            let centerX = SplashOpeningTextMetrics.padLeft + CGFloat(glyph.column) * metrics.charW + metrics.charW * 0.5
+            return (line, centerX - width * 0.5)
+        }
+        cachedLines = built
+        return built
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
@@ -38,16 +57,9 @@ private final class SplashOpeningGlyphsView: NSView {
         ctx.setShouldSmoothFonts(ProcessFontSmoothing.chrome.smoothsStems)
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         let baseline = lineY + metrics.middleToBaseline
-        for glyph in glyphs {
-            let color = NSColor(srgbRed: glyph.rgb.red / 255, green: glyph.rgb.green / 255, blue: glyph.rgb.blue / 255, alpha: 1) // colour-allow: approved immersive onboarding studio palette
-            let text = NSAttributedString(string: String(glyph.character), attributes: [
-                .font: glyph.bold ? metrics.boldFont : metrics.font, .foregroundColor: color,
-            ])
-            let line = CTLineCreateWithAttributedString(text)
-            let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-            let centerX = SplashOpeningTextMetrics.padLeft + CGFloat(glyph.column) * metrics.charW + metrics.charW * 0.5
-            ctx.textPosition = CGPoint(x: centerX - width * 0.5, y: baseline)
-            CTLineDraw(line, ctx)
+        for item in resolvedLines() {
+            ctx.textPosition = CGPoint(x: item.x, y: baseline)
+            CTLineDraw(item.line, ctx)
         }
         ctx.restoreGState()
     }

@@ -34,8 +34,10 @@ final class DensityOverlayView: NSView {
     private var toolbarInsets: [NSLayoutConstraint] = []
     private var statusInsets: [NSLayoutConstraint] = []
     private var separatorHeights: [NSLayoutConstraint] = []
-    /// The reference menu as last built: the built-in references and the title.
+    private struct ChromeStyleKey: Equatable { let tokens: ThemeTokens; let drawsLines: Bool; let density: DensityTokens; let font: NSFont; let liveTitle: String }
     private var builtMenu: (references: [URL], title: String)?
+    private var chromeStyleKey: ChromeStyleKey?
+    private(set) var chromeApplyCount = 0
     private var appeared = false
     // task-owner: the view's `following` and `chrome`, started when it joins a window and cancelled when it leaves.
     private var following: Task<Void, Never>?
@@ -264,36 +266,38 @@ final class DensityOverlayView: NSView {
     func render() {
         let tokens = SettingsTheme.shared.tokens
         let space1 = Metrics.space1, space2 = Metrics.space2, space3 = Metrics.space3, space5 = Metrics.space5
-
-        toolbarInsets[0].constant = Metrics.titlebarHeight
-        toolbarInsets[1].constant = space5
-        toolbarInsets[2].constant = space5
-        toolbarInsets[3].constant = space3
-        statusInsets[0].constant = space3
-        statusInsets[1].constant = space5
-        statusInsets[2].constant = space5
-        statusInsets[3].constant = space3
-        for height in separatorHeights { height.constant = Metrics.dividerThickness }
-        toolbar.spacing = space3
-        firstRow.spacing = space3
-        secondRow.spacing = space5
-        nudges.spacing = space1
-        for case let row as NSStackView in secondRow.arrangedSubviews where row !== nudges { row.spacing = space2 }
-
-        let separator = Borders.drawsLines ? tokens.separator.nsColor.cgColor : NSColor.clear.cgColor
-        topSeparator.layer?.backgroundColor = separator
-        bottomSeparator.layer?.backgroundColor = separator
-        let tint = tokens.focusRing.nsColor
-        for slider in [opacity, zoom, threshold] { slider.trackFillColor = tint }
-        modePicker.selectedSegmentBezelColor = tint
-        live.bezelColor = tint
-        live.attributedTitle = NSAttributedString(string: DensityOverlayStrings.live, attributes: [
-            .font: Typography.body, .foregroundColor: tokens.textPrimary.nsColor,
-        ])
-        for button in buttons { button.tokens = tokens }
-        for caption in captions { caption.textColor = tokens.textSecondary.nsColor }
-        offsetLabel.textColor = tokens.textSecondary.nsColor
-        status.textColor = tokens.textSecondary.nsColor
+        let bodyFont = Typography.body, liveTitle = DensityOverlayStrings.live
+        let styleKey = ChromeStyleKey(tokens: tokens, drawsLines: Borders.drawsLines, density: Metrics.tokens, font: bodyFont, liveTitle: liveTitle)
+        if chromeStyleKey != styleKey {
+            chromeStyleKey = styleKey
+            chromeApplyCount += 1
+            toolbarInsets[0].constant = Metrics.titlebarHeight
+            toolbarInsets[1].constant = space5
+            toolbarInsets[2].constant = space5
+            toolbarInsets[3].constant = space3
+            statusInsets[0].constant = space3
+            statusInsets[1].constant = space5
+            statusInsets[2].constant = space5
+            statusInsets[3].constant = space3
+            for height in separatorHeights { height.constant = Metrics.dividerThickness }
+            toolbar.spacing = space3
+            firstRow.spacing = space3
+            secondRow.spacing = space5
+            nudges.spacing = space1
+            for case let row as NSStackView in secondRow.arrangedSubviews where row !== nudges { row.spacing = space2 }
+            let separator = Borders.drawsLines ? tokens.separator.nsColor.cgColor : NSColor.clear.cgColor
+            topSeparator.layer?.backgroundColor = separator
+            bottomSeparator.layer?.backgroundColor = separator
+            let tint = tokens.focusRing.nsColor
+            for slider in [opacity, zoom, threshold] { slider.trackFillColor = tint }
+            modePicker.selectedSegmentBezelColor = tint
+            live.bezelColor = tint
+            live.attributedTitle = NSAttributedString(string: liveTitle, attributes: [.font: bodyFont, .foregroundColor: tokens.textPrimary.nsColor])
+            for button in buttons { button.tokens = tokens }
+            for caption in captions { caption.textColor = tokens.textSecondary.nsColor }
+            offsetLabel.textColor = tokens.textSecondary.nsColor
+            status.textColor = tokens.textSecondary.nsColor
+        }
 
         renderReferenceMenu()
         if let index = DensityOverlayModel.Mode.allCases.firstIndex(of: model.mode), modePicker.selectedSegment != index {

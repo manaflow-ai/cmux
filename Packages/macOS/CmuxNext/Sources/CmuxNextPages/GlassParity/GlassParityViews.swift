@@ -126,8 +126,14 @@ final class GlassParityFlippedView: NSView {
 /// labels: each line's glyphs sit where CSS puts them in its line box (half the leading above the font's
 /// ascent), with no text field cell insets.
 final class GlassParityTextView: NSView {
+    private struct LineCacheKey: Equatable {
+        let font: NSFont
+        let rgba: [CGFloat]
+    }
     private let lines: [(String, NSColor)]
     private let smoothing: Bool
+    private var cachedLines: (key: LineCacheKey, items: [(line: CTLine, baseline: CGFloat)])?
+    private(set) var lineBuildCount = 0
     static let lineHeight: CGFloat = 18
     static let origin = CGPoint(x: 12, y: 8)
 
@@ -158,6 +164,33 @@ final class GlassParityTextView: NSView {
         needsDisplay = true
     }
 
+    private func resolvedLines(font: NSFont) -> [(line: CTLine, baseline: CGFloat)] {
+        var resolvedColors: [NSColor] = []
+        var rgba: [CGFloat] = []
+        var allResolved = true
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for (_, color) in lines {
+                if let srgb = color.usingColorSpace(.extendedSRGB) {
+                    resolvedColors.append(srgb)
+                    rgba.append(contentsOf: [srgb.redComponent, srgb.greenComponent, srgb.blueComponent, srgb.alphaComponent])
+                } else {
+                    allResolved = false
+                    resolvedColors.append(color)
+                }
+            }
+        }
+        let key = allResolved ? LineCacheKey(font: font, rgba: rgba) : nil
+        if let key, let cached = cachedLines, cached.key == key { return cached.items }
+        lineBuildCount += 1
+        let items: [(line: CTLine, baseline: CGFloat)] = zip(lines.enumerated(), resolvedColors).map { pair, resolvedColor in
+            let (index, (text, _)) = pair
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: resolvedColor]))
+            return (line, Self.baseline(line: index, ascender: font.ascender, descender: font.descender))
+        }
+        if let key { cachedLines = (key, items) }
+        return items
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let font = NSFont.systemFont(ofSize: TypeScale.body)
@@ -167,10 +200,9 @@ final class GlassParityTextView: NSView {
         // step e21b4763: the native pixels did not move when the top moved by 0.62 pt).
         context.saveGState()
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)  // this view is flipped
-        for (index, (text, color)) in lines.enumerated() {
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color]))
-            context.textPosition = CGPoint(x: Self.origin.x, y: Self.baseline(line: index, ascender: font.ascender, descender: font.descender))
-            CTLineDraw(line, context)
+        for item in resolvedLines(font: font) {
+            context.textPosition = CGPoint(x: Self.origin.x, y: item.baseline)
+            CTLineDraw(item.line, context)
         }
         context.restoreGState()
     }
