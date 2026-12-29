@@ -1281,9 +1281,26 @@ run_suite() {
       fi
     fi
   fi
+  local skip_update_args=()
+  if [ "${CMUX_SWIFTPM_SKIP_UPDATE:-1}" != 0 ] && [ -f "$suite_package/Package.resolved" ]; then
+    skip_update_args=(--skip-update)
+  fi
   if [ "$targeted_build" = 1 ]; then
     local targeted_fw_snapshot=""
-    build_suite_targets() {
+    warm_all_tests_ready() {
+      local min_n="${CMUX_SWIFT_SUITE_WARM_BUILD_TESTS_MIN_TARGETS:-4}"
+      local target declared_count=0
+      [[ "$min_n" =~ ^[1-9][0-9]*$ ]] || return 1
+      [ "${#targeted_targets[@]}" -ge "$min_n" ] || return 1
+      [ -d "$targeted_bin_path" ] || return 1
+      while IFS= read -r target; do
+        [ -n "$target" ] || continue
+        [ -d "$targeted_bin_path/$target.xctest" ] || return 1
+        declared_count=$((declared_count + 1))
+      done < <(python3 scripts/ci/swift_static_suites.py test-targets "$suite_package" 2>/dev/null || true)
+      [ "$declared_count" -gt 0 ]
+    }
+    build_suite_targets_individually() {
       local t s=0 idx=0 total="${#targeted_targets[@]}"
       if [ -n "$targeted_fw_snapshot" ]; then
         rm -rf "$targeted_fw_snapshot"
@@ -1293,7 +1310,7 @@ run_suite() {
       for t in "${targeted_targets[@]}"; do
         idx=$((idx + 1))
         echo "Building target $t ($suite_package)"
-        swift build --target "$t" "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 \
+        swift build --target "$t" "${configuration[@]}" ${skip_update_args[@]+"${skip_update_args[@]}"} --package-path "$suite_package" < /dev/null 2>&1 \
           | tee -a "$build_log" || {
             s=$?
             if [ -n "$targeted_fw_snapshot" ]; then
@@ -1313,6 +1330,18 @@ run_suite() {
         targeted_fw_snapshot=""
       fi
       return 0
+    }
+    build_suite_targets() {
+      if warm_all_tests_ready; then
+        echo "Warm slot has all test bundles for $suite_package: collapsing ${#targeted_targets[@]} targeted builds into one swift build --build-tests"
+        : > "$build_log"
+        if swift build --build-tests "${configuration[@]}" ${skip_update_args[@]+"${skip_update_args[@]}"} --package-path "$suite_package" < /dev/null 2>&1 \
+            | tee "$build_log"; then
+          return 0
+        fi
+        echo "::warning title=Warm --build-tests fallback::$suite_package: single-pass --build-tests failed; falling back to ${#targeted_targets[@]} targeted build(s)"
+      fi
+      build_suite_targets_individually
     }
     echo "::group::swift build --target (${targeted_targets[*]}) ${configuration[*]} $suite_package"
     build_status=0
@@ -1364,7 +1393,7 @@ run_suite() {
   echo "::group::swift build --build-tests ${configuration[*]} $suite_package"
   build_status=0
   build_log="$(mktemp -t swift-suite-build.XXXXXX)"
-  swift build --build-tests "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 \
+  swift build --build-tests "${configuration[@]}" ${skip_update_args[@]+"${skip_update_args[@]}"} --package-path "$suite_package" < /dev/null 2>&1 \
     | tee "$build_log" || build_status=$?
   # Backstop for a stale module the guard did not see (a header outside a
   # binary target), or for a failed build on a .build an unfinished step left

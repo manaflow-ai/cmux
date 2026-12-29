@@ -431,14 +431,31 @@ if [ -n "$web_bundles_job" ]; then
 fi
 
 build_log="$evidence_dir/build.log"
+skip_update_args=()
+if [ "${CMUX_SWIFTPM_SKIP_UPDATE:-1}" != 0 ] && [ -f "$package_path/Package.resolved" ]; then
+  skip_update_args=(--skip-update)
+fi
 if [ "$targeted_build" -eq 1 ]; then
-  build_targeted_targets() {
+  warm_all_tests_ready() {
+    local min_n="${CMUX_SWIFT_SUITE_WARM_BUILD_TESTS_MIN_TARGETS:-4}"
+    local target declared_count=0
+    [[ "$min_n" =~ ^[1-9][0-9]*$ ]] || return 1
+    [ "${#targeted_targets[@]}" -ge "$min_n" ] || return 1
+    [ -d "$bin_path" ] || return 1
+    while IFS= read -r target; do
+      [ -n "$target" ] || continue
+      [ -d "$bin_path/$target.xctest" ] || return 1
+      declared_count=$((declared_count + 1))
+    done < <(python3 scripts/ci/swift_static_suites.py test-targets "$package_path" 2>/dev/null || true)
+    [ "$declared_count" -gt 0 ]
+  }
+  build_targeted_targets_individually() {
     local t s=0 idx=0 total="${#targeted_targets[@]}" fw_snapshot=""
     : > "$build_log"
     for t in "${targeted_targets[@]}"; do
       idx=$((idx + 1))
       echo "Building target $t ($package_path)"
-      swift build --target "$t" ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" < /dev/null 2>&1 \
+      swift build --target "$t" ${debug_info_args[@]+"${debug_info_args[@]}"} ${skip_update_args[@]+"${skip_update_args[@]}"} --package-path "$package_path" < /dev/null 2>&1 \
         | tee -a "$build_log" || {
           s=$?
           [ -z "$fw_snapshot" ] || rm -rf "$fw_snapshot"
@@ -454,6 +471,18 @@ if [ "$targeted_build" -eq 1 ]; then
       rm -rf "$fw_snapshot"
     fi
     return 0
+  }
+  build_targeted_targets() {
+    if warm_all_tests_ready; then
+      echo "Warm slot has all test bundles for $package_path: collapsing ${#targeted_targets[@]} targeted builds into one swift build --build-tests"
+      : > "$build_log"
+      if swift build --build-tests ${debug_info_args[@]+"${debug_info_args[@]}"} ${skip_update_args[@]+"${skip_update_args[@]}"} --package-path "$package_path" < /dev/null 2>&1 \
+          | tee "$build_log"; then
+        return 0
+      fi
+      echo "::warning title=Warm --build-tests fallback::$package_path: single-pass --build-tests failed; falling back to ${#targeted_targets[@]} targeted build(s)"
+    fi
+    build_targeted_targets_individually
   }
   echo "Targeted Swift test build (${#targeted_targets[@]} target(s): ${targeted_targets[*]}) for ${#only_suites[@]} suite(s)."
   build_status=0

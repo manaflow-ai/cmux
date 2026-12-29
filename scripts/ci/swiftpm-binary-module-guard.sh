@@ -879,20 +879,25 @@ swiftpm_copy_tree() {
 # bundles after each target build and restore any deleted ones once all targets
 # finish building.
 swiftpm_snapshot_frameworks() {
-  local bin_path="$1" snapshot_dir="$2" fw name
+  local bin_path="$1" snapshot_dir="$2" fw name dst
   [ -d "$bin_path" ] || return 0
   mkdir -p "$snapshot_dir"
   for fw in "$bin_path"/*.framework; do
     [ -d "$fw" ] || continue
     name="${fw##*/}"
-    swiftpm_copy_tree "$fw" "$snapshot_dir/$name"
+    dst="$snapshot_dir/$name"
+    # Skip re-deleting & re-cloning an already-snapshotted unchanged framework across targets 2..N.
+    [ -d "$dst" ] && [ ! "$fw" -nt "$dst" ] && continue
+    swiftpm_copy_tree "$fw" "$dst"
   done
   if [ -d "$bin_path/PackageFrameworks" ]; then
     mkdir -p "$snapshot_dir/PackageFrameworks"
     for fw in "$bin_path/PackageFrameworks"/*.framework; do
       [ -d "$fw" ] || continue
       name="${fw##*/}"
-      swiftpm_copy_tree "$fw" "$snapshot_dir/PackageFrameworks/$name"
+      dst="$snapshot_dir/PackageFrameworks/$name"
+      [ -d "$dst" ] && [ ! "$fw" -nt "$dst" ] && continue
+      swiftpm_copy_tree "$fw" "$dst"
     done
   fi
 }

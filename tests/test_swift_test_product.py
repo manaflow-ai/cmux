@@ -643,6 +643,193 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
             self.assertNotIn("test --skip-build", calls_text)
             self.assertNotIn("--filter", calls_text)
 
+    def test_warm_multi_target_collapses_to_build_tests_with_skip_update_and_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            pkg = repo / "Packages/macOS/MultiWarm"
+            for rel in ("scripts/ci", "scripts/ci/package-test-lane"):
+                (repo / rel).mkdir(parents=True, exist_ok=True)
+            for name in (
+                "package-test-lane.sh",
+                "swift-test-debug-info.sh",
+                "swift_static_suites.py",
+                "run_swift_test_bundle.py",
+                "hung_test_watchdog.py",
+                "run_with_timeout.py",
+                "ci_process_tree.py",
+                "require_swift_test_execution.py",
+                "swiftpm-binary-module-guard.sh",
+                "swiftpm_prefetch_binary_artifacts.py",
+                "github-egress-direct.sh",
+                "swift_test_product.py",
+            ):
+                src = ROOT / "scripts/ci" / name
+                if src.is_file():
+                    (repo / "scripts/ci" / name).write_bytes(src.read_bytes())
+                    (repo / "scripts/ci" / name).chmod(src.stat().st_mode)
+            (repo / "scripts/ci/package-test-lane/swift_suite_outcomes.py").write_text("import sys; sys.exit(0)\n")
+            (repo / "scripts/ci/swift_package_submodules.py").write_text("import sys\n")
+
+            targets = ["T1Tests", "T2Tests", "T3Tests", "T4Tests", "T5Tests"]
+            pkg.mkdir(parents=True)
+            (pkg / "Package.resolved").write_text('{"pins": [], "version": 2}\n')
+            target_decls = ",\n".join(f'        .testTarget(name: "{t}")' for t in targets)
+            (pkg / "Package.swift").write_text(
+                f'// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: "MultiWarm", targets: [\n{target_decls}\n])\n'
+            )
+            for t in targets:
+                d = pkg / "Tests" / t
+                d.mkdir(parents=True)
+                (d / f"{t}.swift").write_text(f"import Testing\n@Suite struct {t}Suite {{ @Test func ok() {{}} }}\n")
+
+            # Verify swift_static_suites.py test-targets lists all 5 declared targets.
+            tt_res = subprocess.run(
+                [sys.executable, str(repo / "scripts/ci/swift_static_suites.py"), "test-targets", str(pkg)],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(tt_res.stdout.splitlines(), targets)
+
+            dev = root / "Xcode.app/Contents/Developer"
+            tc_bin = dev / "Toolchains/XcodeDefault.xctoolchain/usr/bin"
+            tc_libexec = dev / "Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm"
+            platform = dev / "Platforms/MacOSX.platform"
+            sdk = platform / "Developer/SDKs/MacOSX.sdk"
+            for d in (tc_bin, tc_libexec, platform / "Developer/Library/Frameworks", sdk, root / "bin", root / "tmp"):
+                d.mkdir(parents=True, exist_ok=True)
+            bin_products = pkg / ".build/out/Products/Debug"
+            bin_products.mkdir(parents=True)
+            log = root / "calls.log"
+            for tool in (tc_bin / "swift-test", tc_bin / "xctest", tc_libexec / "swiftpm-xctest-helper"):
+                tool.write_text("#!/bin/bash\nexit 0\n")
+                tool.chmod(0o755)
+            (tc_libexec / "swiftpm-testing-helper").write_text(
+                "#!/bin/bash\n"
+                'for a in "$@"; do\n'
+                '  if [ "$a" = --list-tests ]; then\n'
+                '    for t in T1Tests T2Tests T3Tests T4Tests; do echo "${t}.${t}Suite/ok()"; done\n'
+                '    exit 0\n'
+                '  fi\n'
+                'done\n'
+                'echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds."\n'
+            )
+            (tc_libexec / "swiftpm-testing-helper").chmod(0o755)
+            (root / "bin/xcrun").write_text(
+                "#!/bin/bash\n"
+                'case "$*" in\n'
+                f'  *"--find swift-test"*) echo "{tc_bin}/swift-test" ;;\n'
+                f'  *"--find xctest"*) echo "{tc_bin}/xctest" ;;\n'
+                f'  *"--show-sdk-platform-path"*) echo "{platform}" ;;\n'
+                f'  *"--show-sdk-path"*) echo "{sdk}" ;;\n'
+                '  *) exit 1 ;;\n'
+                'esac\n'
+            )
+            (root / "bin/xcrun").chmod(0o755)
+            (root / "bin/xcodebuild").write_text("#!/bin/bash\necho 'Xcode 27.2'\n")
+            (root / "bin/xcodebuild").chmod(0o755)
+            (root / "bin/swift").write_text(
+                "#!/bin/bash\n"
+                'if [ "$1" = --version ]; then echo "Apple Swift version 6.4.2"; exit 0; fi\n'
+                'if [ "$1" = package ]; then exit 0; fi\n'
+                'for a in "$@"; do\n'
+                f'  if [ "$a" = --show-bin-path ]; then echo "{bin_products}"; exit 0; fi\n'
+                'done\n'
+                'echo "swift $*" >> "$FAKE_LOG"\n'
+                'if [ "$1" = build ] && [ "$2" = --build-tests ] && [ "${FAIL_BUILD_TESTS:-0}" = 1 ]; then\n'
+                '  echo "error: unrelated T5Tests failed to compile"\n'
+                '  exit 1\n'
+                'fi\n'
+                'if [ "$1" = build ]; then\n'
+                '  target=""\n'
+                '  prev=""\n'
+                '  for a in "$@"; do\n'
+                '    if [ "$prev" = --target ]; then target="$a"; fi\n'
+                '    prev="$a"\n'
+                '  done\n'
+                '  if [ -n "$target" ]; then\n'
+                f'    mkdir -p "{bin_products}/$target.xctest/Contents/MacOS"\n'
+                f'    : > "{bin_products}/$target.xctest/Contents/MacOS/$target"\n'
+                '  fi\n'
+                '  echo "Build complete! (0.10 sec)"\n'
+                'fi\n'
+            )
+            (root / "bin/swift").chmod(0o755)
+
+            env = {
+                **os.environ,
+                "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+                "FAKE_LOG": str(log),
+                "DEVELOPER_DIR": str(dev),
+                "RUNNER_TEMP": str(root / "tmp"),
+                "CMUX_PACKAGE_LANE_TEST_OS": "Darwin",
+            }
+            for k in ("GITHUB_OUTPUT", "GITHUB_ACTIONS", "CMUX_SWIFT_TEST_DEBUG_INFO", "CMUX_SWIFT_SANITIZE",
+                      "CMUX_SWIFT_SUITE_CONFIGURATION", "CMUX_SWIFT_SUITE_TARGETED_BUILD",
+                      "CMUX_SWIFT_SUITE_WARM_BUILD_TESTS_MIN_TARGETS", "CMUX_SWIFTPM_SKIP_UPDATE"):
+                env.pop(k, None)
+
+            filters_arg = "T1TestsSuite,T2TestsSuite,T3TestsSuite,T4TestsSuite"
+
+            # Case 1: Cold/partial slot (T5Tests.xctest missing) stays on 4 individual --target calls with --skip-update.
+            for t in targets[:4]:
+                (bin_products / f"{t}.xctest/Contents/MacOS").mkdir(parents=True, exist_ok=True)
+                (bin_products / f"{t}.xctest/Contents/MacOS/{t}").write_text("")
+            r1 = subprocess.run(
+                ["bash", "scripts/ci/package-test-lane.sh", "suite", "Packages/macOS/MultiWarm", filters_arg],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            calls1 = log.read_text().splitlines()
+            self.assertEqual(len(calls1), 4, calls1)
+            self.assertTrue(all("--target " in c and "--skip-update" in c for c in calls1), calls1)
+
+            # Case 2: Warm slot (all 5 declared .xctest bundles exist) collapses 4 targets -> ONE --build-tests --skip-update.
+            (bin_products / "T5Tests.xctest/Contents/MacOS").mkdir(parents=True, exist_ok=True)
+            (bin_products / "T5Tests.xctest/Contents/MacOS/T5Tests").write_text("")
+            log.write_text("")
+            r2 = subprocess.run(
+                ["bash", "scripts/ci/package-test-lane.sh", "suite", "Packages/macOS/MultiWarm", filters_arg],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            calls2 = log.read_text().splitlines()
+            self.assertEqual(len(calls2), 1, calls2)
+            self.assertIn("swift build --build-tests ", calls2[0])
+            self.assertIn("--skip-update", calls2[0])
+
+            # Case 3: Warm --build-tests fails on unrelated T5Tests -> falls back cleanly to 4 targeted builds (zero false positive).
+            log.write_text("")
+            r3 = subprocess.run(
+                ["bash", "scripts/ci/package-test-lane.sh", "suite", "Packages/macOS/MultiWarm", filters_arg],
+                cwd=repo, env={**env, "FAIL_BUILD_TESTS": "1"}, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+            calls3 = log.read_text().splitlines()
+            self.assertEqual(len(calls3), 5, calls3)
+            self.assertIn("--build-tests", calls3[0])
+            self.assertEqual(sum(1 for c in calls3[1:] if "--target " in c), 4, calls3)
+
+            # Case 4: swiftpm_snapshot_frameworks skips unchanged frameworks on subsequent calls and updates newer ones.
+            snap_res = subprocess.run(
+                [
+                    "bash", "-c",
+                    f'set -euo pipefail; source "{repo}/scripts/ci/swiftpm-binary-module-guard.sh"; '
+                    f'bin="{root}/fw-bin"; snap="{root}/fw-snap"; mkdir -p "$bin/Sparkle.framework"; '
+                    'echo v1 > "$bin/Sparkle.framework/ver"; '
+                    'swiftpm_snapshot_frameworks "$bin" "$snap"; '
+                    'echo sentinel > "$snap/Sparkle.framework/keep"; '
+                    'swiftpm_snapshot_frameworks "$bin" "$snap"; '
+                    'test -f "$snap/Sparkle.framework/keep"; '
+                    'touch -t 203001010000 "$bin/Sparkle.framework"; '
+                    'echo v2 > "$bin/Sparkle.framework/ver"; '
+                    'swiftpm_snapshot_frameworks "$bin" "$snap"; '
+                    'test ! -f "$snap/Sparkle.framework/keep"; '
+                    'grep -qx v2 "$snap/Sparkle.framework/ver"',
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(snap_res.returncode, 0, snap_res.stdout + snap_res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

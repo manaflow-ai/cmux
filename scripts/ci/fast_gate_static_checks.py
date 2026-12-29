@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import errno
 import hashlib
 import json
 import os
@@ -33,6 +34,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
@@ -406,24 +408,239 @@ def concurrency_completed(name: str, result: tuple[int, str, float]) -> bool:
 def run(argv: list[str], root: Path) -> tuple[int, str, float]:
     start = time.monotonic()
     try:
-        p = run_bounded([a.replace("{root}", str(root)) for a in argv], cwd=root, capture_output=True, text=True,
-                           timeout=TIMEOUT_S, env={**os.environ, "GITHUB_WORKSPACE": str(root)})
+        p = run_bounded(
+            [a.replace("{root}", str(root)) for a in argv],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_S,
+            env={**os.environ, "GITHUB_WORKSPACE": str(root), "PYTHONDONTWRITEBYTECODE": "1"},
+        )
         return p.returncode, p.stdout + p.stderr, time.monotonic() - start
     except subprocess.TimeoutExpired as e:
         return 124, f"timed out after {TIMEOUT_S} s\n{e.stdout or ''}{e.stderr or ''}", time.monotonic() - start
 
 
-def export(repo: Path, rev: str, into: Path) -> None:
-    """REV's tree into INTO, streamed from git archive into tar (the tree is about 1.6 GB: holding it in memory first
-    cost a runner that much RAM and the copy's time)."""
-    archive = subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", rev], stdout=subprocess.PIPE, start_new_session=True)
+_EXPORT_TLS = threading.local()
+_FAST_EXPORT_MAX_ARCHIVE_PATHS = 4000
+_FAST_EXPORT_ARCHIVE_CHUNK = 500
+
+
+def _base_temp_parent(repo: Path) -> str | None:
+    """Prefer a writable sibling directory on the same filesystem as `repo` so base export can hardlink."""
+    parent = repo.parent
+    if parent != repo and parent.is_dir() and os.access(str(parent), os.W_OK | os.X_OK):
+        return str(parent)
+    return None
+
+
+def _stream_archive(
+    repo: Path,
+    rev: str,
+    into: Path,
+    paths: list[str] | None = None,
+    abort_event: threading.Event | None = None,
+) -> bool:
+    """Stream `git archive` into `tar -x`, terminating early when `abort_event` is set.
+
+    Returns True when completed, False when aborted early.
+    """
+    cmd = ["git", "-C", str(repo), "archive", "--format=tar", rev]
+    if paths:
+        cmd.append("--")
+        cmd.extend(paths)
+    archive = subprocess.Popen(cmd, stdout=subprocess.PIPE, start_new_session=True)
+    untar = subprocess.Popen(["tar", "-x", "-C", str(into)], stdin=archive.stdout, start_new_session=True)
+    assert archive.stdout is not None
+    archive.stdout.close()
     try:
-        subprocess.run(["tar", "-x", "-C", str(into)], stdin=archive.stdout, check=True)
-    finally:
-        archive.stdout.close()
-        if archive.wait() != 0:
-            raise subprocess.CalledProcessError(archive.returncode, "git archive")
+        while True:
+            rc = untar.poll()
+            if rc is not None:
+                break
+            if abort_event is not None and abort_event.is_set():
+                for proc in (archive, untar):
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                for proc in (archive, untar):
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        proc.wait()
+                return False
+            time.sleep(0.05)
+        arch_rc = archive.wait()
+        if rc != 0:
+            raise subprocess.CalledProcessError(rc, "tar")
+        if arch_rc != 0:
+            raise subprocess.CalledProcessError(arch_rc, "git archive")
+        return True
+    except BaseException:
+        for proc in (archive, untar):
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                proc.wait()
+        raise
+
+
+def _try_fast_export(
+    repo: Path,
+    rev: str,
+    into: Path,
+    abort_event: threading.Event | None = None,
+) -> tuple[bool, bool]:
+    """Materialize `rev` into `into` by hardlinking unchanged clean tracked files on the same FS
+    and streaming `git archive` only for changed/dirty/sparse/non-regular entries.
+
+    Returns (handled, aborted): handled=False means caller should fall back to full `git archive`.
+    """
+    if os.environ.get("CMUX_STATIC_CHECKS_FAST_EXPORT", "1").strip().lower() in ("0", "false", "off", "no"):
+        return False, False
+    try:
+        if os.stat(repo).st_dev != os.stat(into).st_dev:
+            return False, False
+    except OSError:
+        return False, False
+    head_check = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD^{commit}"],
+                                capture_output=True)
+    if head_check.returncode != 0:
+        return False, False
+    if abort_event is not None and abort_event.is_set():
+        return True, True
+    try:
+        changed_raw = subprocess.check_output(
+            ["git", "-C", str(repo), "diff", "--no-renames", "--name-only", "-z", rev, "HEAD"]
+        )
+        dirty_raw = subprocess.check_output(["git", "-C", str(repo), "diff", "--name-only", "-z", "HEAD"])
+        tree_raw = subprocess.check_output(["git", "-C", str(repo), "ls-tree", "-r", "-z", rev])
+    except (OSError, subprocess.CalledProcessError):
+        return False, False
+
+    skip = {p for p in changed_raw.decode("utf-8", "surrogateescape").split("\0") if p}
+    skip.update(p for p in dirty_raw.decode("utf-8", "surrogateescape").split("\0") if p)
+    skip.update(skip_worktree_paths(repo))
+
+    repo_s = str(repo)
+    into_s = str(into)
+    dirs: set[str] = set()
+    links: list[tuple[str, str, str]] = []
+    need_archive: list[str] = []
+    for entry in tree_raw.split(b"\0"):
+        if not entry:
+            continue
+        meta, _, rel_b = entry.partition(b"\t")
+        if not rel_b:
+            continue
+        mode = meta.split(b" ", 1)[0]
+        rel = rel_b.decode("utf-8", "surrogateescape")
+        if mode == b"160000":
+            dirs.add(os.path.join(into_s, rel))
+            continue
+        if mode not in (b"100644", b"100755") or rel in skip:
+            need_archive.append(rel)
+            continue
+        dst = os.path.join(into_s, rel)
+        parent = os.path.dirname(dst)
+        if parent and parent != into_s:
+            dirs.add(parent)
+        links.append((os.path.join(repo_s, rel), dst, rel))
+
+    if not links or len(need_archive) > _FAST_EXPORT_MAX_ARCHIVE_PATHS:
+        return False, False
+
+    for d in sorted(dirs):
+        if abort_event is not None and abort_event.is_set():
+            return True, True
+        os.makedirs(d, exist_ok=True)
+
+    # Probe one link before fanning out so unsupported-hardlink FS errors bail cleanly.
+    fatal_errnos = {errno.EXDEV, errno.EPERM, errno.EACCES, errno.EOPNOTSUPP}
+    link_fallback: list[str] = []
+
+    def _link_chunk(chunk: list[tuple[str, str, str]]) -> tuple[list[str], bool]:
+        missed: list[str] = []
+        for idx, (src, dst, rel) in enumerate(chunk):
+            if abort_event is not None and (idx & 63) == 0 and abort_event.is_set():
+                return missed, False
+            try:
+                os.link(src, dst)
+            except OSError as err:
+                if err.errno in fatal_errnos:
+                    return missed, True
+                missed.append(rel)
+        return missed, False
+
+    first_src, first_dst, first_rel = links[0]
+    try:
+        os.link(first_src, first_dst)
+    except OSError as err:
+        if err.errno in fatal_errnos:
+            return False, False
+        link_fallback.append(first_rel)
+
+    rest = links[1:]
+    if rest and not (abort_event is not None and abort_event.is_set()):
+        if len(rest) >= 512:
+            workers = min(8, os.cpu_count() or 4)
+            chunk_sz = max(256, (len(rest) + workers - 1) // workers)
+            chunks = [rest[i : i + chunk_sz] for i in range(0, len(rest), chunk_sz)]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as link_pool:
+                for missed, fatal in link_pool.map(_link_chunk, chunks):
+                    if fatal:
+                        return False, False
+                    link_fallback.extend(missed)
+        else:
+            missed, fatal = _link_chunk(rest)
+            if fatal:
+                return False, False
+            link_fallback.extend(missed)
+
+    if abort_event is not None and abort_event.is_set():
+        return True, True
+
+    need_archive.extend(link_fallback)
+    if len(need_archive) > _FAST_EXPORT_MAX_ARCHIVE_PATHS:
+        return False, False
+    for i in range(0, len(need_archive), _FAST_EXPORT_ARCHIVE_CHUNK):
+        if not _stream_archive(repo, rev, into, need_archive[i : i + _FAST_EXPORT_ARCHIVE_CHUNK], abort_event):
+            return True, True
+    return True, False
+
+
+def export(repo: Path, rev: str, into: Path) -> None:
+    """REV's tree into INTO, hardlinking unchanged clean tracked files on the same filesystem
+    (streaming only changed/dirty/sparse entries via git archive) and falling back to full
+    `git archive | tar -x` across filesystems or on huge diffs."""
+    abort_event = getattr(_EXPORT_TLS, "abort_event", None)
+    handled, aborted = _try_fast_export(repo, rev, into, abort_event)
+    if aborted:
+        return
+    if not handled:
+        # Clean any partial dirs/files if fast export bailed mid-flight before full archive fallback.
+        for child in list(into.iterdir()):
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                try:
+                    child.unlink()
+                except OSError:
+                    pass
+        if not _stream_archive(repo, rev, into, None, abort_event):
+            return
+    if abort_event is not None and abort_event.is_set():
+        return
     give_history(repo, rev, into)
+    if abort_event is not None and abort_event.is_set():
+        return
     lay_head_overlay(repo, into)
 
 
@@ -454,13 +671,22 @@ def lay_head_overlay(repo: Path, into: Path) -> int:
     ]
     for parent in sorted({(into / rel).parent for rel in rels}):
         parent.mkdir(parents=True, exist_ok=True)
+    def _copy_overlay(rel: str) -> None:
+        dst = into / rel
+        # Unlink first so copying over a hardlinked base file never mutates `repo` or raises SameFileError.
+        try:
+            dst.unlink()
+        except FileNotFoundError:
+            pass
+        shutil.copy2(repo / rel, dst)
+
     if len(rels) >= 16:
         workers = min(8, os.cpu_count() or 4)
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            list(pool.map(lambda rel: shutil.copy2(repo / rel, into / rel), rels))
+            list(pool.map(_copy_overlay, rels))
     else:
         for rel in rels:
-            shutil.copy2(repo / rel, into / rel)
+            _copy_overlay(rel)
     laid = len(rels)
     if laid:
         print(f"static checks: laid the merge checkout's overlay ({laid} file(s) under scripts/ci and tests) on the base")
@@ -649,14 +875,26 @@ def _resolve_disk_cache_dir() -> Path | None:
     else:
         if "CMUX_CI_SHARED_CACHE_DIR" in os.environ:
             shared = os.environ.get("CMUX_CI_SHARED_CACHE_DIR", "").strip()
+            if not shared:
+                return None
+            base = Path(shared) / "static-checks-base-cache"
         else:
             shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
-        if not shared:
-            return None
-        base = Path(shared) / "static-checks-base-cache"
+            if shared:
+                base = Path(shared) / "static-checks-base-cache"
+            else:
+                job_base = os.environ.get("NEW_RED_ONLY_BASE_CACHE", "").strip()
+                if not job_base:
+                    return None
+                job_base_path = Path(job_base)
+                if job_base_path.is_symlink() or not job_base_path.is_dir():
+                    return None
+                base = job_base_path / "static-checks-base-cache"
+    if base.is_symlink():
+        return None
     try:
         base.mkdir(parents=True, exist_ok=True)
-        return base if os.access(base, os.R_OK | os.W_OK) else None
+        return base if os.access(str(base), os.R_OK | os.W_OK) else None
     except OSError:
         return None
 
@@ -891,7 +1129,7 @@ def main(argv: list[str] | None = None) -> int:
         _cache_get(cache_ctx["seen_key"], cache_ctx["sock"], cache_ctx["disk"]) is not None
         if cache_ctx is not None else False
     )
-    with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp, \
+    with tempfile.TemporaryDirectory(prefix="static-checks-base-", dir=_base_temp_parent(repo)) as tmp, \
             concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(guards) + 1) as pool:
         base_root = tmp
         merge_base = copy_base(repo, args.base, args.head)
@@ -910,14 +1148,24 @@ def main(argv: list[str] | None = None) -> int:
         def _lookup_cached_base(names: list[str]) -> None:
             if cache_ctx is None or not names:
                 return
-            for name in names:
+            if len(names) == 1:
+                name = names[0]
                 doc = _cache_get(guard_keys[name], cache_ctx["sock"], cache_ctx["disk"])
+                if doc is not None and isinstance(doc.get("rc"), int) and isinstance(doc.get("out"), str):
+                    cached_base[name] = (doc["rc"], doc["out"], 0.0)
+                return
+            futs = {
+                name: pool.submit(_cache_get, guard_keys[name], cache_ctx["sock"], cache_ctx["disk"])
+                for name in names
+            }
+            for name, fut in futs.items():
+                doc = fut.result()
                 if doc is not None and isinstance(doc.get("rc"), int) and isinstance(doc.get("out"), str):
                     cached_base[name] = (doc["rc"], doc["out"], 0.0)
 
         if base_seen:
-            # A prior run already evaluated this exact (base_sha, overlay): skip the speculative 1.6 GB
-            # git archive export and resolve any merge reds from the base cache first.
+            # A prior run already evaluated this exact (base_sha, overlay): skip the speculative
+            # export and resolve any merge reds from the base cache first.
             results = {n: f.result() for n, f in merge_futs.items()}
             reds = [n for n, (rc, _, _) in results.items() if rc != 0]
             _lookup_cached_base(reds)
@@ -937,14 +1185,26 @@ def main(argv: list[str] | None = None) -> int:
                 base_root = BASE_CACHE_SENTINEL_ROOT
         else:
             # Cold base_sha: run export + base beside merge (BaseBesideMerge), but skip launching on_base
-            # for guards that already passed on merge while export() was running or already hit cache.
+            # for guards that already passed on merge while export() was running or already hit cache,
+            # and abort speculative export immediately if all merge guards pass (reds == []).
             _lookup_cached_base([name for name, _, _ in guards])
-            exported = pool.submit(export, repo, args.base, Path(tmp))
+            abort_export = threading.Event()
+
+            def _run_speculative_export() -> None:
+                _EXPORT_TLS.abort_event = abort_export
+                try:
+                    export(repo, args.base, Path(tmp))
+                finally:
+                    _EXPORT_TLS.abort_event = None
+
+            exported = pool.submit(_run_speculative_export)
 
             def on_base(name: str, cmd: list[str]) -> tuple[int, str, float]:
                 if name in cached_base:
                     return cached_base[name]
                 exported.result()
+                if abort_export.is_set():
+                    return (0, "", 0.0)
                 mf = merge_futs[name]
                 if mf.done():
                     try:
@@ -959,13 +1219,17 @@ def main(argv: list[str] | None = None) -> int:
             base_futs = {name: pool.submit(on_base, name, cmd) for name, cmd, _ in guards}
             results = {n: f.result() for n, f in merge_futs.items()}
             reds = [n for n, (rc, _, _) in results.items() if rc != 0]
-            base_results = {n: base_futs[n].result() for n in reds}
-            for n, f in base_futs.items():
-                if n not in base_results:
-                    f.cancel()
             if not reds:
+                abort_export.set()
+                base_results = {}
+                for f in base_futs.values():
+                    f.cancel()
                 base_root = ""
             else:
+                base_results = {n: base_futs[n].result() for n in reds}
+                for n, f in base_futs.items():
+                    if n not in base_results:
+                        f.cancel()
                 exported.result()
             if cache_ctx is not None:
                 _cache_put(cache_ctx["seen_key"], {"seen": True}, cache_ctx["sock"], cache_ctx["disk"])
@@ -980,7 +1244,7 @@ def main(argv: list[str] | None = None) -> int:
                 reds, results, base_results, pre_roots, changed, omitted_paths
             )
             if need_full_head:
-                head_tmp = tempfile.mkdtemp(prefix="static-checks-head-")
+                head_tmp = tempfile.mkdtemp(prefix="static-checks-head-", dir=_base_temp_parent(repo))
                 head_root = head_tmp
                 try:
                     export(repo, args.head, Path(head_tmp))

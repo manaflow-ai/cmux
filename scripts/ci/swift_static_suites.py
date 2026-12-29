@@ -830,7 +830,7 @@ def suites_need_same_tree_tui(package_dir: Path, filters: list[str]) -> bool:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("mode", choices=("list", "check", "targets", "needs-tui"))
+    parser.add_argument("mode", choices=("list", "check", "targets", "needs-tui", "test-targets"))
     parser.add_argument("package")
     parser.add_argument("filters", nargs="*")
     parser.add_argument("--configuration", default="debug", choices=("debug", "release"))
@@ -844,6 +844,11 @@ def main(argv: list[str]) -> int:
     if not (package_dir / "Package.swift").is_file():
         print(f"swift_static_suites: {package_dir} has no Package.swift", file=sys.stderr)
         return 2
+    if args.mode == "test-targets":
+        declared = sorted(manifest_test_targets(package_dir))
+        if declared:
+            print("\n".join(declared))
+        return 0
     if args.mode == "needs-tui":
         print("needs-tui" if suites_need_same_tree_tui(package_dir, args.filters) else "no-tui")
         return 0

@@ -228,12 +228,101 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             shared = Path(td) / "shared"
             shared.mkdir()
-            clean = {k: v for k, v in os.environ.items()
-                     if k not in ("CMUX_STATIC_CHECKS_BASE_CACHE_DIR", "CMUX_CI_SHARED_CACHE_DIR", "CI_SHARED_CACHE_DIR")}
+            job_base = Path(td) / "job-base"
+            job_base.mkdir()
+            clean = {
+                k: v for k, v in os.environ.items()
+                if k not in (
+                    "CMUX_STATIC_CHECKS_BASE_CACHE_DIR",
+                    "CMUX_CI_SHARED_CACHE_DIR",
+                    "CI_SHARED_CACHE_DIR",
+                    "NEW_RED_ONLY_BASE_CACHE",
+                )
+            }
             with mock.patch.dict(os.environ, {**clean, "CI_SHARED_CACHE_DIR": str(shared)}, clear=True):
                 self.assertEqual(mod._resolve_disk_cache_dir(), shared / "static-checks-base-cache")
             with mock.patch.dict(os.environ, {**clean, "CMUX_CI_SHARED_CACHE_DIR": "", "CI_SHARED_CACHE_DIR": str(shared)}, clear=True):
                 self.assertIsNone(mod._resolve_disk_cache_dir())
+            # L3 fallback to NEW_RED_ONLY_BASE_CACHE when shared cache dirs are unset.
+            with mock.patch.dict(os.environ, {**clean, "NEW_RED_ONLY_BASE_CACHE": str(job_base)}, clear=True):
+                self.assertEqual(mod._resolve_disk_cache_dir(), job_base / "static-checks-base-cache")
+            # Rule #0: explicit empty CMUX_CI_SHARED_CACHE_DIR still disables disk cache even if NEW_RED_ONLY_BASE_CACHE is set.
+            with mock.patch.dict(os.environ, {**clean, "CMUX_CI_SHARED_CACHE_DIR": "", "NEW_RED_ONLY_BASE_CACHE": str(job_base)}, clear=True):
+                self.assertIsNone(mod._resolve_disk_cache_dir())
+            # Fail-closed: symlinked NEW_RED_ONLY_BASE_CACHE is refused.
+            sym = Path(td) / "job-base-link"
+            sym.symlink_to(job_base)
+            with mock.patch.dict(os.environ, {**clean, "NEW_RED_ONLY_BASE_CACHE": str(sym)}, clear=True):
+                self.assertIsNone(mod._resolve_disk_cache_dir())
+
+    def test_fast_export_hardlinks_unchanged_and_isolates_changed_dirty_overlay_and_symlinks(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "src").mkdir()
+            git(root, "init", "-q")
+            (root / "src/unchanged.txt").write_text("same-content\n", encoding="utf-8")
+            (root / "src/changed.txt").write_text("base-v1\n", encoding="utf-8")
+            (root / "src/dirty.txt").write_text("base-clean\n", encoding="utf-8")
+            (root / "scripts/ci/g.py").write_text("# committed\n", encoding="utf-8")
+            (root / "src/link.txt").symlink_to("unchanged.txt")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "base")
+            base_sha = git(root, "rev-parse", "HEAD").strip()
+
+            (root / "src/changed.txt").write_text("head-v2\n", encoding="utf-8")
+            git(root, "commit", "-q", "-am", "head")
+            # Uncommitted edits: dirty non-overlay must NOT leak to base; overlay edit MUST copy without mutating repo.
+            (root / "src/dirty.txt").write_text("uncommitted-scratch\n", encoding="utf-8")
+            (root / "scripts/ci/g.py").write_text("# overlay\n", encoding="utf-8")
+
+            into = Path(td) / "base-fast"
+            into.mkdir()
+            mod.export(root, base_sha, into)
+            self.assertEqual((into / "src/unchanged.txt").read_text(), "same-content\n")
+            self.assertEqual(os.stat(into / "src/unchanged.txt").st_ino, os.stat(root / "src/unchanged.txt").st_ino)
+            self.assertEqual((into / "src/changed.txt").read_text(), "base-v1\n")
+            self.assertNotEqual(os.stat(into / "src/changed.txt").st_ino, os.stat(root / "src/changed.txt").st_ino)
+            self.assertEqual((into / "src/dirty.txt").read_text(), "base-clean\n")
+            self.assertEqual((into / "scripts/ci/g.py").read_text(), "# overlay\n")
+            self.assertNotEqual(os.stat(into / "scripts/ci/g.py").st_ino, os.stat(root / "scripts/ci/g.py").st_ino)
+            self.assertTrue((into / "src/link.txt").is_symlink())
+            self.assertEqual(os.readlink(into / "src/link.txt"), "unchanged.txt")
+
+            # Kill switch CMUX_STATIC_CHECKS_FAST_EXPORT=0 falls back to full git archive (distinct inode).
+            into_slow = Path(td) / "base-slow"
+            into_slow.mkdir()
+            with mock.patch.dict(os.environ, {"CMUX_STATIC_CHECKS_FAST_EXPORT": "0"}, clear=False):
+                mod.export(root, base_sha, into_slow)
+            self.assertEqual((into_slow / "src/unchanged.txt").read_text(), "same-content\n")
+            self.assertNotEqual(os.stat(into_slow / "src/unchanged.txt").st_ino, os.stat(root / "src/unchanged.txt").st_ino)
+
+    def test_green_merge_aborts_speculative_export_without_blocking(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            self._make_repo(root)
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/f.txt\n", encoding="utf-8")
+            guards = [("fast green", ["python3", "-c", "print('ok')"], ("x/",))]
+            saw_abort = threading.Event()
+
+            def blocking_archive(repo, rev, into, paths=None, abort_event=None):
+                if abort_event is not None and abort_event.wait(timeout=5.0):
+                    saw_abort.set()
+                    return False
+                return True
+
+            env_patch = {"CMUX_STATIC_CHECKS_BASE_CACHE": "0", "CMUX_STATIC_CHECKS_FAST_EXPORT": "0"}
+            t0 = time.monotonic()
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.object(mod, "_stream_archive", side_effect=blocking_archive), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+            elapsed = time.monotonic() - t0
+            self.assertEqual(rc, 0)
+            self.assertTrue(saw_abort.is_set(), "green merge must signal abort_event to speculative export")
+            self.assertLess(elapsed, 2.0, f"green merge blocked on speculative export ({elapsed:.2f}s)")
 
 
 if __name__ == "__main__":
