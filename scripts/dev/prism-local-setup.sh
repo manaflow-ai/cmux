@@ -24,6 +24,7 @@ ENV_DROPIN="$REAL_HOME/.config/cmux-prismd/env.sh"
 PLIST_PATH="$REAL_HOME/Library/LaunchAgents/$LABEL.plist"
 WARM_PLIST_PATH="$REAL_HOME/Library/LaunchAgents/$WARM_LABEL.plist"
 WARM_INTERVAL_S="600"
+WARM_TIMEOUT_S="300"
 WARM_MAX_BYTES="17179869184"
 WARM_MIN_FREE_BYTES="10737418240"
 WARM_REPOS=()
@@ -91,6 +92,7 @@ Options:
   --repo DIR                Git repository path (repeatable for install-warm-agent / warm-all; default: current dir)
   --ref REF                 Git ref to pre-warm (repeatable for install-warm-agent / warm-all)
   --interval-s N            Periodic warm LaunchAgent interval in seconds (default: 600, bounds [60, 86400])
+  --timeout-s N             Per-commit ingest timeout in seconds for warm-all / warm agent (default: 300, bounds [10, 3600])
   --max-bytes N             CAS store GC cap in bytes for warm agent (default: 17179869184 = 16 GiB)
   --min-free-bytes N        CAS store free-space floor in bytes for warm agent (default: 10737418240 = 10 GiB)
   --warm-plist PATH         Periodic warm LaunchAgent plist path (default: ~/Library/LaunchAgents/com.cmuxterm.hq.prism-warm.plist)
@@ -146,6 +148,7 @@ while [[ $# -gt 0 ]]; do
     --repo) HOOK_REPO="${2:?missing value for --repo}"; WARM_REPOS+=("$HOOK_REPO"); shift 2 ;;
     --ref) WARM_REFS+=("${2:?missing value for --ref}"); shift 2 ;;
     --interval-s) WARM_INTERVAL_S="${2:?missing value for --interval-s}"; shift 2 ;;
+    --timeout-s) WARM_TIMEOUT_S="${2:?missing value for --timeout-s}"; shift 2 ;;
     --max-bytes) WARM_MAX_BYTES="${2:?missing value for --max-bytes}"; shift 2 ;;
     --min-free-bytes) WARM_MIN_FREE_BYTES="${2:?missing value for --min-free-bytes}"; shift 2 ;;
     --warm-plist) WARM_PLIST_PATH="${2:?missing value for --warm-plist}"; shift 2 ;;
@@ -901,21 +904,24 @@ elif cmd in ("install-hooks", "uninstall-hooks"):
         out_obj["custom_hooks_path"] = custom_hp
     print(json.dumps(out_obj, indent=2, sort_keys=True))
 elif cmd == "render-warm-plist":
-    # argv: label setup_sh store_path log_dir bin_dir interval_s max_bytes min_free_bytes repos_json refs_json
+    # argv: label setup_sh store_path log_dir bin_dir interval_s timeout_s max_bytes min_free_bytes repos_json refs_json
     w_label = sys.argv[2]
     w_setup = Path(sys.argv[3]).expanduser().resolve()
     w_store = sys.argv[4]
     w_log = sys.argv[5]
     w_bin = sys.argv[6]
     w_interval = int(sys.argv[7])
-    w_max_bytes = int(sys.argv[8])
-    w_min_free = int(sys.argv[9])
-    w_repos = json.loads(sys.argv[10])
-    w_refs = json.loads(sys.argv[11])
+    w_timeout = int(sys.argv[8])
+    w_max_bytes = int(sys.argv[9])
+    w_min_free = int(sys.argv[10])
+    w_repos = json.loads(sys.argv[11])
+    w_refs = json.loads(sys.argv[12])
     if not re.match(r"^[A-Za-z0-9._-]+$", w_label):
         raise SystemExit(f"unsafe LaunchAgent label: {w_label!r}")
     if w_interval < 60 or w_interval > 86400:
         raise SystemExit(f"interval-s must be within [60, 86400], got {w_interval}")
+    if w_timeout < 10 or w_timeout > 3600:
+        raise SystemExit(f"timeout-s must be within [10, 3600], got {w_timeout}")
     if w_max_bytes <= 0 or w_max_bytes > 256 * 1024 * 1024 * 1024:
         raise SystemExit(f"max-bytes out of bounds: {w_max_bytes}")
     if w_min_free < 0 or w_min_free > 1024 * 1024 * 1024 * 1024:
@@ -944,6 +950,8 @@ elif cmd == "render-warm-plist":
         str(w_max_bytes),
         "--min-free-bytes",
         str(w_min_free),
+        "--timeout-s",
+        str(w_timeout),
     ]
     for rs in clean_repos:
         prog_args.extend(["--repo", rs])
@@ -968,15 +976,16 @@ elif cmd == "render-warm-plist":
     }
     print(plistlib.dumps(w_plist, fmt=plistlib.FMT_XML, sort_keys=True).decode("utf-8"), end="")
 elif cmd == "warm-all":
-    # argv: worktree_py store_path max_bytes min_free_bytes no_gc emit_json repos_json refs_json
+    # argv: worktree_py store_path max_bytes min_free_bytes timeout_s no_gc emit_json repos_json refs_json
     wt_py = Path(sys.argv[2]).expanduser().resolve()
     w_store = sys.argv[3]
     w_max_bytes = int(sys.argv[4])
     w_min_free = int(sys.argv[5])
-    no_gc = sys.argv[6] == "1"
-    emit_json = sys.argv[7] == "1"
-    w_repos = json.loads(sys.argv[8])
-    w_refs = json.loads(sys.argv[9]) or ["refs/remotes/origin/feat-cmux-next", "refs/remotes/origin/main", "HEAD"]
+    w_timeout = max(1, min(int(sys.argv[6]), 3600))
+    no_gc = sys.argv[7] == "1"
+    emit_json = sys.argv[8] == "1"
+    w_repos = json.loads(sys.argv[9])
+    w_refs = json.loads(sys.argv[10]) or ["refs/remotes/origin/feat-cmux-next", "refs/remotes/origin/main", "HEAD"]
     disabled = (
         os.environ.get("CMUX_PRISMD_DISABLE", "").strip() == "1"
         or os.environ.get("CMUX_PRISM_WARM", "1").strip().lower() in ("0", "off", "false", "no")
@@ -1019,7 +1028,16 @@ elif cmd == "warm-all":
             ]
             if no_gc or not is_last:
                 wcmd.append("--no-gc")
-            proc = subprocess.run(wcmd, cwd=str(rp), capture_output=True, text=True, timeout=120, check=False)
+            try:
+                proc = subprocess.run(wcmd, cwd=str(rp), capture_output=True, text=True, timeout=w_timeout, check=False)
+            except subprocess.TimeoutExpired:
+                any_err = True
+                ref_reports.append({"ref": rf, "commit": sha, "ok": False, "error": f"prism-warm {sha[:12]} timed out after {w_timeout}s"})
+                continue
+            except OSError as exc:
+                any_err = True
+                ref_reports.append({"ref": rf, "commit": sha, "ok": False, "error": f"prism-warm {sha[:12]} exec error: {exc}"})
+                continue
             if proc.returncode != 0:
                 any_err = True
                 ref_reports.append({"ref": rf, "commit": sha, "ok": False, "error": (proc.stderr or proc.stdout).strip()[:200]})
@@ -1069,7 +1087,7 @@ case "$ACTION" in
     else
       _REFS_JSON="[]"
     fi
-    WARM_PLIST_CONTENT="$(run_py_helper render-warm-plist "$WARM_LABEL" "$SCRIPT_DIR/prism-local-setup.sh" "$STORE_PATH" "$LOG_DIR" "$BIN_DIR" "$WARM_INTERVAL_S" "$WARM_MAX_BYTES" "$WARM_MIN_FREE_BYTES" "$_REPOS_JSON" "$_REFS_JSON")"
+    WARM_PLIST_CONTENT="$(run_py_helper render-warm-plist "$WARM_LABEL" "$SCRIPT_DIR/prism-local-setup.sh" "$STORE_PATH" "$LOG_DIR" "$BIN_DIR" "$WARM_INTERVAL_S" "$WARM_TIMEOUT_S" "$WARM_MAX_BYTES" "$WARM_MIN_FREE_BYTES" "$_REPOS_JSON" "$_REFS_JSON")"
     if [[ "$DRY_RUN" == "1" ]]; then
       echo "=== [dry-run] $WARM_PLIST_PATH (0644) ==="
       printf '%s\n' "$WARM_PLIST_CONTENT"
@@ -1105,7 +1123,7 @@ case "$ACTION" in
     else
       _REFS_JSON="[]"
     fi
-    run_py_helper warm-all "$REPO_ROOT_DEFAULT/scripts/cmux_worktree.py" "$STORE_PATH" "$WARM_MAX_BYTES" "$WARM_MIN_FREE_BYTES" "$WARM_NO_GC" "$WARM_JSON" "$_REPOS_JSON" "$_REFS_JSON"
+    run_py_helper warm-all "$REPO_ROOT_DEFAULT/scripts/cmux_worktree.py" "$STORE_PATH" "$WARM_MAX_BYTES" "$WARM_MIN_FREE_BYTES" "$WARM_TIMEOUT_S" "$WARM_NO_GC" "$WARM_JSON" "$_REPOS_JSON" "$_REFS_JSON"
     exit $?
     ;;
   doctor)
