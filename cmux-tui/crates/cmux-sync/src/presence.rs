@@ -181,7 +181,7 @@ impl Presence {
         let Some(devices) = self.seen.get_mut(member) else {
             return false;
         };
-        if !devices.get(device).is_some_and(|s| s.beat.seq < seq) {
+        if devices.get(device).is_none_or(|s| s.beat.seq >= seq) {
             return false;
         }
         devices.remove(device);

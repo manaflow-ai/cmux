@@ -251,7 +251,7 @@ fn format_usize_buf(mut n: usize, buf: &mut [u8; 20]) -> &[u8] {
     loop {
         pos -= 1;
         if let Some(slot) = buf.get_mut(pos) {
-            *slot = b'0' + (n % 10) as u8;
+            *slot = b'0'.saturating_add(u8::try_from(n % 10).unwrap_or(0));
         }
         n /= 10;
         if n == 0 {
