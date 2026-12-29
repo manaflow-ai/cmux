@@ -102,7 +102,7 @@ describe("Wave 42: hidden-tab streaming scroll and overflow-flash guards", () =>
       title: "dev server",
       command: "bun run dev",
       state: "running",
-      kind: "shell",
+      kind: "command",
     };
 
     await act(async () => {
@@ -158,7 +158,6 @@ describe("Wave 42: hidden-tab streaming scroll and overflow-flash guards", () =>
 
     const makeView = (output: string): SetupView => ({
       run: {
-        id: "wt-1",
         state: "running",
         startedMs: Date.now() - 1000,
         script: "bun install",
@@ -215,8 +214,26 @@ describe("Wave 42: hidden-tab streaming scroll and overflow-flash guards", () =>
     const container = doc.getElementById("root")!;
     const strings = { language: "en", t: (key: string) => key, format: (key: string) => key };
     const builds = [
-      { build: "101", date: "2026-12-28", version: "2.0.0-nightly.101", titles: ["fix a"], kept: true },
-      { build: "100", date: "2026-12-27", version: "2.0.0-nightly.100", titles: ["fix b"], kept: true },
+      {
+        build: "101",
+        date: "2026-12-28",
+        version: "2.0.0-nightly.101",
+        titles: ["fix a"],
+        installed: false,
+        kept: true,
+        switchable: true,
+        pulled: false,
+      },
+      {
+        build: "100",
+        date: "2026-12-27",
+        version: "2.0.0-nightly.100",
+        titles: ["fix b"],
+        installed: false,
+        kept: true,
+        switchable: true,
+        pulled: false,
+      },
     ];
     const actions = {
       openChangelog: () => undefined,
