@@ -8,6 +8,32 @@ public import AppKit
 /// stays full and still.
 @MainActor
 public final class CmuxToastCountdownRing: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let lineWidth: CGFloat
+    }
+
+    private struct ThemeKey: Equatable {
+        let ring: ColorKey
+        let track: ColorKey
+        let scale: CGFloat
+    }
+
     /// The ring's side, a little wider than the close button it circles.
     static let side: CGFloat = 24
     private let ring = CAShapeLayer()
@@ -17,6 +43,10 @@ public final class CmuxToastCountdownRing: NSView {
     public let duration: Duration
     /// Whether the ring is emptying now (tests, the playground).
     public private(set) var isRunning = false
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedThemeKey: ThemeKey?
+    var onLayoutRebuild: (@MainActor () -> Void)?
+    var onApplyColors: (@MainActor () -> Void)?
 
     /// - Parameter duration: The toast's shown time (``CmuxToastTuning/shownDuration(of:)``).
     public init(duration: Duration) {
@@ -46,7 +76,8 @@ public final class CmuxToastCountdownRing: NSView {
 
     public override func layout() {
         super.layout()
-        if cachedPathBounds != bounds || ring.path == nil {
+        let key = LayoutKey(bounds: bounds, lineWidth: ring.lineWidth)
+        if appliedLayoutKey != key || ring.path == nil {
             cachedPathBounds = bounds
             let inset = ring.lineWidth / 2
             // From twelve o'clock, emptying counterclockwise toward it.
@@ -56,11 +87,13 @@ public final class CmuxToastCountdownRing: NSView {
             path.addArc(center: center, radius: radius, startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi, clockwise: true)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            ring.frame = bounds
-            track.frame = bounds
+            if ring.frame != bounds { ring.frame = bounds }
+            if track.frame != bounds { track.frame = bounds }
             ring.path = path
             track.path = path
             CATransaction.commit()
+            appliedLayoutKey = key
+            onLayoutRebuild?()
         }
         applyColors()
     }
@@ -97,9 +130,21 @@ public final class CmuxToastCountdownRing: NSView {
     }
 
     private func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            ring.strokeColor = Palette.toastText(.secondary).cgColor
-            track.strokeColor = Palette.toastText(.tertiary).withAlphaComponent(0.25).cgColor
+            let ringColor = Palette.toastText(.secondary)
+            let trackColor = Palette.toastText(.tertiary).withAlphaComponent(0.25)
+            let key: ThemeKey?
+            if let ringKey = ColorKey(ringColor), let trackKey = ColorKey(trackColor) {
+                key = ThemeKey(ring: ringKey, track: trackKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            ring.strokeColor = ringColor.cgColor
+            track.strokeColor = trackColor.cgColor
+            appliedThemeKey = key
+            onApplyColors?()
         }
     }
 }

@@ -121,7 +121,9 @@ impl Hunks {
     pub fn covers(&self, side: Side, start: u32, end: u32) -> bool {
         start >= 1
             && start <= end
-            && self.ranges(side).any(|(first, count)| start >= first && end < first + count)
+            && self
+                .ranges(side)
+                .any(|(first, count)| start >= first && end < first.saturating_add(count))
     }
 
     /// The line ranges `side` shows, as `10-24, 80-95`; empty when none.
@@ -130,7 +132,7 @@ impl Hunks {
             .ranges(side)
             .map(|(first, count)| match count {
                 1 => first.to_string(),
-                _ => format!("{first}-{}", first + count - 1),
+                _ => format!("{first}-{}", first.saturating_add(count).saturating_sub(1)),
             })
             .collect();
         ranges.join(", ")
@@ -199,10 +201,12 @@ fn unquote(quoted: &str) -> Option<String> {
             b'f' => 12,
             b'v' => 11,
             digit @ b'0'..=b'7' => {
-                let mut value = u32::from(digit - b'0');
+                let mut value = u32::from(digit.saturating_sub(b'0'));
                 for _ in 0..2 {
                     let digit = rest.next().filter(u8::is_ascii_digit)?;
-                    value = value * 8 + u32::from(digit - b'0');
+                    value = value
+                        .saturating_mul(8)
+                        .saturating_add(u32::from(digit.saturating_sub(b'0')));
                 }
                 u8::try_from(value).ok()?
             }

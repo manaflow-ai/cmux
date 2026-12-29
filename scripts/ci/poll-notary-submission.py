@@ -17,6 +17,12 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deadline_http  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+_STDLIB_URLOPEN = urllib.request.urlopen
+
 
 API_BASE = "https://appstoreconnect.apple.com"
 SUBMISSION_ID = re.compile(r"[A-Za-z0-9._-]+\Z")
@@ -95,8 +101,12 @@ def _api(token: str, submission_id: str) -> tuple[int, dict]:
         headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return response.status, json.loads(response.read() or b"{}")
+        opener = urllib.request.urlopen
+        if opener is not _STDLIB_URLOPEN:
+            with opener(request, timeout=30) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        status, raw, _ = _HTTP_POOL.request(request, 30, raise_errors=True)
+        return status, json.loads(raw or b"{}")
     except urllib.error.HTTPError as error:
         try:
             body = json.loads(error.read() or b"{}")

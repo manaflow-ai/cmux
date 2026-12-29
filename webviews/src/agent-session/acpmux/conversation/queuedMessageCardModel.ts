@@ -16,16 +16,16 @@ export function heldLook(root: { dataset: DOMStringMap } | undefined = globalThi
 /// documents and audio as the same file chips (a sent prompt's own bubble has them in the
 /// composer's attachments instead).
 export function heldFiles(parts: AcpmuxRow["inlineParts"]): FileAttachmentInfo[] {
-  const media = (parts ?? []).flatMap((part): FileAttachmentInfo[] =>
-    (part.kind === "document" || part.kind === "audio") && part.companionOf === undefined
-      ? [
-          {
-            name: part.name,
-            ...(part.mimeType ? { mimeType: part.mimeType } : {}),
-            ...(part.size ? { size: part.size } : {}),
-          },
-        ]
-      : [],
-  );
-  return [...(recordedFiles(parts) ?? []), ...media];
+  const out: FileAttachmentInfo[] = recordedFiles(parts) ?? [];
+  if (!parts) return out;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if ((part.kind === "document" || part.kind === "audio") && part.companionOf === undefined) {
+      const info: FileAttachmentInfo = { name: part.name };
+      if (part.mimeType) info.mimeType = part.mimeType;
+      if (part.size) info.size = part.size;
+      out.push(info);
+    }
+  }
+  return out;
 }

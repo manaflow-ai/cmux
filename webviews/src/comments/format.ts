@@ -3,9 +3,8 @@ import { diffExcerptFor, excerptFor, type CommentFileDiff } from "./anchor";
 import type { DiffCommentRecord } from "./types";
 
 export function commentBasename(filePath: string): string {
-  const segments = filePath.split("/");
-  const base = segments[segments.length - 1];
-  return base != null && base !== "" ? base : filePath;
+  const slash = filePath.lastIndexOf("/");
+  return slash >= 0 && slash + 1 < filePath.length ? filePath.slice(slash + 1) : filePath;
 }
 
 export function commentDisplayName(comment: Pick<DiffCommentRecord, "filePath" | "startLine" | "endLine">): string {
@@ -43,9 +42,18 @@ export function commentSubmissionText(
  * the agent reads the review top to bottom.
  */
 export function commentsPromptText(comments: readonly DiffCommentRecord[]): string {
-  const ordered = [...comments].sort(
-    (a, b) => compareLocale(a.filePath, b.filePath) || a.startLine - b.startLine || a.endLine - b.endLine,
-  );
-  const blocks = ordered.map((comment) => (comment.submissionText ?? commentSubmissionText(comment, null)).trimEnd());
-  return `${blocks.join("\n\n")}\n`;
+  if (comments.length === 0) return "\n";
+  const ordered =
+    comments.length > 1
+      ? comments
+          .slice()
+          .sort((a, b) => compareLocale(a.filePath, b.filePath) || a.startLine - b.startLine || a.endLine - b.endLine)
+      : comments;
+  let out = "";
+  for (let i = 0; i < ordered.length; i += 1) {
+    const comment = ordered[i]!;
+    if (i > 0) out += "\n\n";
+    out += (comment.submissionText ?? commentSubmissionText(comment, null)).trimEnd();
+  }
+  return `${out}\n`;
 }

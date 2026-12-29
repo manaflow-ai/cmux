@@ -5,23 +5,31 @@
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
-use crate::ffi::CmuxLaunchShellDisplay;
-use crate::plan::{Display, Frame};
+use serde::Deserialize;
+
+use crate::ffi::{CmuxLaunchShellDisplay, with_displays};
 use crate::relaunch_cover::{
-    CoverManifest, CoverNow, CoverPlan, CoverReason, Reveal, RevealStep, SwapStyle, clear_images,
-    cover_plan, take, write,
+    CoverManifest, CoverNow, CoverReason, CoverSurface, Rect, Reveal, RevealStep, SwapStyle,
+    clear_images, cover_plan, take, write,
 };
 
 unsafe fn c_str<'a>(p: *const c_char) -> Option<&'a str> {
     if p.is_null() { None } else { unsafe { CStr::from_ptr(p) }.to_str().ok() }
 }
 
-fn c_string(s: String) -> *mut c_char {
-    CString::new(s).map_or(std::ptr::null_mut(), CString::into_raw)
+fn c_string_bytes(bytes: Vec<u8>) -> *mut c_char {
+    CString::new(bytes).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
 fn steps_json(steps: &[RevealStep]) -> *mut c_char {
-    c_string(serde_json::to_string(steps).unwrap_or_else(|_| "[]".into()))
+    if steps.is_empty() {
+        return CString::new("[]").map_or(std::ptr::null_mut(), CString::into_raw);
+    }
+    let mut bytes = Vec::with_capacity(steps.len().saturating_mul(64).saturating_add(3));
+    if serde_json::to_writer(&mut bytes, steps).is_err() {
+        return CString::new("[]").map_or(std::ptr::null_mut(), CString::into_raw);
+    }
+    c_string_bytes(bytes)
 }
 
 /// Frees a string this module returned. Null does nothing.
@@ -73,29 +81,46 @@ pub unsafe extern "C" fn cmux_relaunch_cover_take_plan(
     else {
         return std::ptr::null_mut();
     };
-    let displays: Vec<Display> = if displays.is_null() || display_count == 0 {
-        Vec::new()
-    } else {
-        unsafe { std::slice::from_raw_parts(displays, display_count) }
-            .iter()
-            .map(|d| Display {
-                frame: Frame { x: d.x, y: d.y, width: d.width, height: d.height },
-                scale: d.scale,
-            })
-            .collect()
-    };
-    let restoring: Vec<String> = serde_json::from_str(restoring).unwrap_or_default();
-    let restoring: Vec<&str> = restoring.iter().map(String::as_str).collect();
+    let restoring_owned: Vec<String> = serde_json::from_str(restoring).unwrap_or_default();
     let dir = Path::new(dir);
     let manifest = take(dir);
-    let now = CoverNow { now_ms, max_age_ms, displays: &displays, restoring: &restoring };
-    let plan = cover_plan(manifest.as_ref(), dir, &now);
+    let plan = unsafe {
+        with_displays(displays, display_count, |displays| {
+            if restoring_owned.len() <= 8 {
+                let mut stack = [""; 8];
+                for (dst, src) in stack.iter_mut().zip(restoring_owned.iter()) {
+                    *dst = src.as_str();
+                }
+                let restoring = stack.get(..restoring_owned.len()).unwrap_or(&[]);
+                let now = CoverNow { now_ms, max_age_ms, displays, restoring };
+                cover_plan(manifest.as_ref(), dir, &now)
+            } else {
+                let restoring: Vec<&str> = restoring_owned.iter().map(String::as_str).collect();
+                let now = CoverNow { now_ms, max_age_ms, displays, restoring: &restoring };
+                cover_plan(manifest.as_ref(), dir, &now)
+            }
+        })
+    };
     if plan.reason != CoverReason::Show
         && let Some(m) = &manifest
     {
         clear_images(dir, m);
     }
-    c_string(plan.to_json())
+    let mut bytes = Vec::with_capacity(plan.windows.len().saturating_mul(256).saturating_add(64));
+    let _ = serde_json::to_writer(&mut bytes, &plan);
+    c_string_bytes(bytes)
+}
+
+#[derive(Deserialize)]
+struct ClearWindowWire {
+    #[serde(default)]
+    image_path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ClearPlanWire {
+    #[serde(default)]
+    windows: Vec<ClearWindowWire>,
 }
 
 /// Removes every picture the plan named (the covers are all gone).
@@ -107,17 +132,35 @@ pub unsafe extern "C" fn cmux_relaunch_cover_clear(dir: *const c_char, plan_json
     let (Some(dir), Some(plan)) = (unsafe { c_str(dir) }, unsafe { c_str(plan_json) }) else {
         return;
     };
-    let Ok(plan) = serde_json::from_str::<serde_json::Value>(plan) else { return };
+    let Ok(plan) = serde_json::from_str::<ClearPlanWire>(plan) else { return };
     let dir = Path::new(dir);
-    for path in
-        plan["windows"].as_array().into_iter().flatten().filter_map(|w| w["image_path"].as_str())
-    {
+    for path in plan.windows.iter().filter_map(|w| w.image_path.as_deref()) {
         let path = Path::new(path);
         // Only files inside the cover folder.
         if path.parent() == Some(dir) {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+#[derive(Deserialize)]
+struct ShowWindowWire {
+    id: String,
+    #[allow(dead_code)]
+    frame: Rect,
+    #[allow(dead_code)]
+    order: u32,
+    #[allow(dead_code)]
+    key: bool,
+    #[allow(dead_code)]
+    image_path: String,
+    surfaces: Vec<CoverSurface>,
+}
+
+#[derive(Deserialize)]
+struct ShowPlanWire {
+    reason: String,
+    windows: Vec<ShowWindowWire>,
 }
 
 /// A launch's reveal bookkeeping for the plan `plan_json` (what `take_plan` returned), in style
@@ -133,32 +176,15 @@ pub unsafe extern "C" fn cmux_relaunch_cover_reveal_new(
     opened_ms: u64,
 ) -> *mut Reveal {
     let Some(json) = (unsafe { c_str(plan_json) }) else { return std::ptr::null_mut() };
-    let Some(plan) = plan_from_json(json) else { return std::ptr::null_mut() };
-    Box::into_raw(Box::new(Reveal::new(SwapStyle::from_u8(style), &plan, opened_ms)))
-}
-
-fn plan_from_json(json: &str) -> Option<CoverPlan> {
-    use crate::relaunch_cover::{CoverSurface, PlannedWindow, Rect};
-    let v: serde_json::Value = serde_json::from_str(json).ok()?;
-    if v["reason"].as_str()? != "show" {
-        return None;
+    let Ok(plan) = serde_json::from_str::<ShowPlanWire>(json) else { return std::ptr::null_mut() };
+    if plan.reason != "show" {
+        return std::ptr::null_mut();
     }
-    let windows = v["windows"]
-        .as_array()?
-        .iter()
-        .map(|w| {
-            Some(PlannedWindow {
-                id: w["id"].as_str()?.to_owned(),
-                frame: serde_json::from_value::<Rect>(w["frame"].clone()).ok()?,
-                order: u32::try_from(w["order"].as_u64()?).ok()?,
-                key: w["key"].as_bool()?,
-                image_path: w["image_path"].as_str()?.into(),
-                surfaces: serde_json::from_value::<Vec<CoverSurface>>(w["surfaces"].clone())
-                    .ok()?,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(CoverPlan { reason: CoverReason::Show, failed_window: None, windows })
+    Box::into_raw(Box::new(Reveal::from_owned_windows(
+        SwapStyle::from_u8(style),
+        plan.windows.into_iter().map(|w| (w.id, w.surfaces)),
+        opened_ms,
+    )))
 }
 
 /// Frees a reveal. Null does nothing.

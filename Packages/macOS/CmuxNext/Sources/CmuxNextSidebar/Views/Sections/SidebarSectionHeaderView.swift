@@ -15,8 +15,42 @@ final class SidebarSectionHeaderView: NSView {
     /// centers on the items' trailing column, not on its own frame's.
     var trailingTrim: CGFloat = 0 { didSet { if trailingTrim != oldValue { needsLayout = true } } }
     /// Set by the hover owner (`PointerHover`, cx-3wu5).
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct InkKey: Equatable {
+        let name: ColorKey
+        let chevron: ColorKey
+        let scale: CGFloat
+    }
+
     var isHovered = false { didSet { if isHovered != oldValue { updateChevron(); needsDisplay = true } } }
     private var pointerHover: PointerHover?
+    private var configuredTitle: String?
+    private var configuredCollapsed: Bool?
+    private var appliedChevron: (collapsed: Bool, size: CGFloat)?
+    private var cachedTitleHeight: (text: String, font: NSFont, height: CGFloat)?
+    private var appliedInkKey: InkKey?
+    var resolveChevron: @MainActor (Bool) -> NSImage? = { SidebarStyle.chevron(collapsed: $0) }
+    var measureTitleHeight: @MainActor (ChromeLabel) -> CGFloat = { ceil($0.intrinsicContentSize.height) }
+    var onApplyInk: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -44,17 +78,35 @@ final class SidebarSectionHeaderView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func configure(title: String, collapsed: Bool) {
-        name.stringValue = title
+        let titleChanged = configuredTitle != title || name.stringValue != title
+        let collapsedChanged = configuredCollapsed != collapsed
+        guard titleChanged || collapsedChanged else { return }
+        configuredTitle = title
+        configuredCollapsed = collapsed
         self.collapsed = collapsed
-        setAccessibilityLabel(title)
-        setAccessibilityExpanded(!collapsed)
-        setAccessibilityHelp(collapsed ? SectionStrings.expand : SectionStrings.collapse)
-        updateChevron()
-        needsLayout = true
+        if titleChanged {
+            name.stringValue = title
+            cachedTitleHeight = nil
+            setAccessibilityLabel(title)
+            needsLayout = true
+        }
+        if collapsedChanged {
+            setAccessibilityExpanded(!collapsed)
+            setAccessibilityHelp(collapsed ? SectionStrings.expand : SectionStrings.collapse)
+            updateChevron()
+        }
+    }
+
+    private func syncChevronImage(size: CGFloat) {
+        if let applied = appliedChevron, applied.collapsed == collapsed, applied.size == size, chevron.image != nil {
+            return
+        }
+        chevron.image = resolveChevron(collapsed)
+        appliedChevron = (collapsed, size)
     }
 
     private func updateChevron() {
-        chevron.image = SidebarStyle.chevron(collapsed: collapsed)
+        syncChevronImage(size: Metrics.smallIconSize)
         // Fades in place: the chevron stays mounted (stability rule).
         let alpha: CGFloat = collapsed || isHovered ? 1 : 0
         guard chevron.alphaValue != alpha else { return }
@@ -64,11 +116,26 @@ final class SidebarSectionHeaderView: NSView {
 
     override func updateLayer() {
         performWithTheme {
-            name.textColor = Palette.textSecondary
-            chevron.contentTintColor = Palette.textTertiary
+            let nameColor = Palette.textSecondary
+            let chevronColor = Palette.textTertiary
+            let scale = window?.backingScaleFactor ?? 2
+            let inkKey: InkKey?
+            if let nKey = ColorKey(nameColor, in: effectiveAppearance),
+               let cKey = ColorKey(chevronColor, in: effectiveAppearance) {
+                inkKey = InkKey(name: nKey, chevron: cKey, scale: scale)
+            } else {
+                inkKey = nil
+            }
+            if inkKey == nil || appliedInkKey != inkKey {
+                name.textColor = nameColor
+                chevron.contentTintColor = chevronColor
+                appliedInkKey = inkKey
+                onApplyInk?()
+            }
             // A click folds the section: hover shows the row hover fill (cx-qno.17).
             if let layer {
-                layer.cornerRadius = SidebarStyle.rowCornerRadius
+                let radius = SidebarStyle.rowCornerRadius
+                if layer.cornerRadius != radius { layer.cornerRadius = radius }
                 ChromeHover.paint(layer, isHovered ? Palette.hoverFill : nil, animated: window != nil)
             }
         }
@@ -79,9 +146,17 @@ final class SidebarSectionHeaderView: NSView {
         let b = bounds
         // The fill's gap, then the rows' content inset: the name starts where workspace titles start.
         let inset = SidebarStyle.horizontalInset + SidebarStyle.contentInset
-        name.font = SidebarStyle.headerFont
-        let th = ceil(name.intrinsicContentSize.height)
+        let font = SidebarStyle.headerFont
+        if name.font != font { name.font = font }
+        let th: CGFloat
+        if let cached = cachedTitleHeight, cached.text == name.stringValue, cached.font == font {
+            th = cached.height
+        } else {
+            th = measureTitleHeight(name)
+            cachedTitleHeight = (name.stringValue, font, th)
+        }
         let chevronSide = Metrics.smallIconSize
+        if chevron.image != nil { syncChevronImage(size: chevronSide) }
         // Its chevron centers on the trailing column its item rows' marks share (Leo 2026-10-28: "the alignment"): an
         // item's fill is inset by `horizontalInset` in a frame `trailingTrim` wider than this header's.
         let rowWidth = b.width - trailingTrim - SidebarStyle.horizontalInset
@@ -89,6 +164,11 @@ final class SidebarSectionHeaderView: NSView {
         // The label cell draws inside its frame: the text starts at the inset, with workspace titles.
         let nameX = inset - SidebarStyle.labelCellPadding
         name.frame = NSRect(x: nameX, y: SidebarStyle.textY(name, centerY: b.midY), width: max(0, chevron.frame.minX - Metrics.space2 - nameX), height: th)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
