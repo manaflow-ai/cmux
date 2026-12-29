@@ -68,6 +68,7 @@ A call refused by the API limit that resets within HANDOFF_WAIT_MAX_S, and befor
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -75,6 +76,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -401,17 +403,30 @@ def newest_feat_push(repo: str) -> Mapping[str, Any] | None:
         return None
 
 
+_TOKEN_LOCK = threading.Lock()
+
+
 def _gh(*args: str, run_id: int | None = None) -> subprocess.CompletedProcess[str]:
+    with _TOKEN_LOCK:
+        used_token = os.environ.get("GH_TOKEN")
     result = subprocess.run(["gh", *args], capture_output=True, text=True)
-    spare = os.environ.get("GH_TOKEN_SPARE")
     refused = f"{result.stderr}\n{result.stdout}"
-    if result.returncode != 0 and spare and spare != os.environ.get("GH_TOKEN") and RATE_LIMIT_TEXT.search(refused):
-        # One switch for the whole hand-off: the spare token is now GH_TOKEN, so a second refusal is final.
-        print("::notice title=tree hand-off token::GH_TOKEN is rate limited; the hand-off continues on GH_TOKEN_SPARE")
-        os.environ["GH_TOKEN"] = spare
-        del os.environ["GH_TOKEN_SPARE"]
-        result = subprocess.run(["gh", *args], capture_output=True, text=True)
-        refused = f"{result.stderr}\n{result.stdout}"
+    if result.returncode != 0 and RATE_LIMIT_TEXT.search(refused):
+        retry = False
+        with _TOKEN_LOCK:
+            spare = os.environ.get("GH_TOKEN_SPARE")
+            current = os.environ.get("GH_TOKEN")
+            if current != used_token:
+                retry = True
+            elif spare and spare != current:
+                # One switch for the whole hand-off: the spare token is now GH_TOKEN, so a second refusal is final.
+                print("::notice title=tree hand-off token::GH_TOKEN is rate limited; the hand-off continues on GH_TOKEN_SPARE")
+                os.environ["GH_TOKEN"] = spare
+                del os.environ["GH_TOKEN_SPARE"]
+                retry = True
+        if retry:
+            result = subprocess.run(["gh", *args], capture_output=True, text=True)
+            refused = f"{result.stderr}\n{result.stdout}"
     if result.returncode != 0 and RATE_LIMIT_TEXT.search(refused):
         raise QuotaRefused(_rate_limit_retry_before(refused), run_id)
     return result
@@ -476,14 +491,21 @@ def rerun_manifest(repo: str, run_id: int) -> tuple[subprocess.CompletedProcess[
     return _gh("run", "rerun", str(run_id), "--repo", repo, run_id=run_id), "the whole run"
 
 
-def _delete_marker(repo: str, artifact: int, deferred: int) -> None:
+def _delete_marker_msg(repo: str, artifact: int, deferred: int) -> str | None:
     # Right after the re-run the delete can answer 404: the marker is gone already
     # (2026-11-13: run 43364473890 re-ran its deferred run and went red on that 404).
     deleted = _gh("api", "-X", "DELETE", f"repos/{repo}/actions/artifacts/{artifact}", run_id=deferred)
     if deleted.returncode != 0 and MARKER_GONE.search(deleted.stderr):
-        print(f"Deferred marker {artifact} of run {deferred} was already gone.")
-    elif deleted.returncode != 0:
-        print(f"::warning::could not delete deferred marker {artifact} of run {deferred}: {deleted.stderr.strip()}")
+        return f"Deferred marker {artifact} of run {deferred} was already gone."
+    if deleted.returncode != 0:
+        return f"::warning::could not delete deferred marker {artifact} of run {deferred}: {deleted.stderr.strip()}"
+    return None
+
+
+def _delete_marker(repo: str, artifact: int, deferred: int) -> None:
+    msg = _delete_marker_msg(repo, artifact, deferred)
+    if msg:
+        print(msg)
 
 
 def deferred_runs(repo: str, candidates: Sequence[tuple[int, int, str, Mapping[str, Any]]]) -> dict[int, Mapping[str, Any]]:
@@ -503,11 +525,23 @@ def deferred_runs(repo: str, candidates: Sequence[tuple[int, int, str, Mapping[s
     if page.returncode == 0:
         runs = json.loads(page.stdout).get("workflow_runs", [])
         embedded.update({int(run["id"]): run for run in runs if run.get("id") is not None})
-    still_missing = [row for row in missing if row[1] not in embedded]
-    for _, deferred, _, _ in still_missing:
-        result = _gh("api", f"repos/{repo}/actions/runs/{deferred}", run_id=deferred)
-        if result.returncode == 0 and result.stdout.strip():
-            embedded[deferred] = json.loads(result.stdout)
+    still_missing = [row[1] for row in missing if row[1] not in embedded]
+    if len(still_missing) > 1:
+        def _fetch_one(deferred: int) -> tuple[int, Mapping[str, Any] | None]:
+            result = _gh("api", f"repos/{repo}/actions/runs/{deferred}", run_id=deferred)
+            if result.returncode == 0 and result.stdout.strip():
+                return deferred, json.loads(result.stdout)
+            return deferred, None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(still_missing))) as pool:
+            for deferred, record in [fut.result() for fut in [pool.submit(_fetch_one, d) for d in still_missing]]:
+                if record is not None:
+                    embedded[deferred] = record
+    else:
+        for deferred in still_missing:
+            result = _gh("api", f"repos/{repo}/actions/runs/{deferred}", run_id=deferred)
+            if result.returncode == 0 and result.stdout.strip():
+                embedded[deferred] = json.loads(result.stdout)
     return embedded
 
 
@@ -519,30 +553,46 @@ def rerun_published(repo: str, run_id: int, key: str) -> None:
         print(f"No run of tree {key} deferred to it.")
         return
     records = deferred_runs(repo, candidates)
-    failed = []
-    for artifact, deferred, branch, _ in candidates:
+
+    def _process_one(artifact: int, deferred: int, branch: str) -> tuple[list[str], str | None]:
+        lines: list[str] = []
         run = records.get(deferred)
         if run is None:
-            failed.append(f"could not read run {deferred} ({branch}) from the batched run list")
-            continue
+            return lines, f"could not read run {deferred} ({branch}) from the batched run list"
         allowed, why = may_rerun(run, PUBLISHED_MAX_ATTEMPT)
         if not allowed:
-            print(f"Not re-running run {deferred} ({branch}): {why}.")
-            continue
+            lines.append(f"Not re-running run {deferred} ({branch}): {why}.")
+            return lines, None
         same = same_failure(run, *_job_reader(repo), prior_jobs=prior_attempt_jobs(repo))
         if same:
-            print(f"::notice title=re-run skipped::not re-running run {deferred} ({branch}): {same}.")
-            continue
+            lines.append(f"::notice title=re-run skipped::not re-running run {deferred} ({branch}): {same}.")
+            return lines, None
         rerun, what = rerun_manifest(repo, deferred)
         if rerun.returncode != 0 and RERUN_REFUSED.search(rerun.stderr):
-            print(f"::notice title=re-run refused::GitHub will not re-run run {deferred} ({branch}) now: "
-                  f"{rerun.stderr.strip()}. Its marker stays; the manifest sweep re-runs it once it has ended.")
-            continue
+            lines.append(f"::notice title=re-run refused::GitHub will not re-run run {deferred} ({branch}) now: "
+                         f"{rerun.stderr.strip()}. Its marker stays; the manifest sweep re-runs it once it has ended.")
+            return lines, None
         if rerun.returncode != 0:
-            failed.append(f"could not re-run run {deferred} ({branch}): {rerun.stderr.strip()}")
-            continue
-        print(f"Re-ran run {deferred} ({branch}, {why}; {what}): tree {key} is published, and that run writes its commit manifest from it.")
-        _delete_marker(repo, artifact, deferred)
+            return lines, f"could not re-run run {deferred} ({branch}): {rerun.stderr.strip()}"
+        lines.append(f"Re-ran run {deferred} ({branch}, {why}; {what}): tree {key} is published, and that run writes its commit manifest from it.")
+        del_msg = _delete_marker_msg(repo, artifact, deferred)
+        if del_msg:
+            lines.append(del_msg)
+        return lines, None
+
+    if len(candidates) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+            futs = [pool.submit(_process_one, artifact, deferred, branch) for artifact, deferred, branch, _ in candidates]
+            outcomes = [fut.result() for fut in futs]
+    else:
+        outcomes = [_process_one(artifact, deferred, branch) for artifact, deferred, branch, _ in candidates]
+
+    failed = []
+    for lines, err in outcomes:
+        for line in lines:
+            print(line)
+        if err is not None:
+            failed.append(err)
     if failed:
         raise RuntimeError("; ".join(failed))
 

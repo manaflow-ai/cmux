@@ -448,6 +448,55 @@ class MigratedHttpPoolTests(unittest.TestCase):
         with mock.patch.object(pub_mod.urllib.request, "urlopen", return_value=fake_resp):
             self.assertEqual(pub_mod.read_feed("https://example.invalid/feed.xml"), "<mocked/>")
 
+    def test_cmux_next_push_attribution_parallel_runs_and_comments(self) -> None:
+        attr_mod = _load_script("cmux_next_push_attribution", "cmux_next_push_attribution.py")
+        events_barrier = threading.Barrier(2, timeout=5.0)
+        jobs_barrier = threading.Barrier(3, timeout=5.0)
+        upsert_barrier = threading.Barrier(2, timeout=5.0)
+        sha_head = "a" * 40
+        sha_mid = "b" * 40
+        sha_good = "c" * 40
+        sha_old = "d" * 40
+
+        def fake_gh_api(path: str):
+            if "/runs/100/jobs" in path:
+                return {"total_count": 1, "jobs": [{"name": "build", "status": "completed", "conclusion": "failure", "steps": []}]}
+            if "/workflows/cmux-next.yml/runs" in path:
+                events_barrier.wait()
+                if "event=push" in path:
+                    return {"workflow_runs": [
+                        {"id": 99, "status": "completed", "head_sha": sha_mid},
+                        {"id": 98, "status": "completed", "head_sha": sha_good},
+                    ]}
+                return {"workflow_runs": [
+                    {"id": 97, "status": "completed", "head_sha": sha_old},
+                ]}
+            if "/jobs?" in path:
+                jobs_barrier.wait()
+                if "/runs/99/" in path:
+                    return {"total_count": 1, "jobs": [{"name": "build", "status": "completed", "conclusion": "failure", "steps": []}]}
+                return {"total_count": 1, "jobs": [{"name": "build", "status": "completed", "conclusion": "success", "steps": []}]}
+            raise AssertionError(f"unexpected gh_api: {path}")
+
+        posted: list[int] = []
+        posted_lock = threading.Lock()
+
+        def fake_upsert(repo, number, kind, body, **kwargs):
+            upsert_barrier.wait()
+            with posted_lock:
+                posted.append(number)
+
+        with mock.patch.object(attr_mod, "gh_api", side_effect=fake_gh_api), \
+                mock.patch.object(attr_mod, "pull_requests", return_value=[101, 102]), \
+                mock.patch.object(attr_mod, "compare_commits", return_value=[]), \
+                mock.patch.object(attr_mod.pr_status, "upsert", side_effect=fake_upsert), \
+                mock.patch("sys.stdout", io.StringIO()):
+            rc = attr_mod.attribute([
+                "--repo", "o/r", "--run-id", "100", "--sha", sha_head, "--events", "push,workflow_dispatch",
+            ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(posted), [101, 102])
+
 
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False

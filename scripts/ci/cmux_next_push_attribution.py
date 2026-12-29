@@ -39,6 +39,7 @@ base Mac tier (daemon tests, generated files, scheme compile) runs only in the
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -285,9 +286,15 @@ def merged_pulls(repo: str, sha: str, branch: str) -> list[int]:
 
 def merged_pulls_batch(repo: str, shas: list[str], branch: str) -> dict[str, list[int]]:
     """merged_pulls for many commits in one GraphQL query (a rebase merge's commits, autofix
-    pushes); a failed query falls back to one REST read per commit."""
+    pushes); a failed query falls back to parallel REST reads per commit."""
     if len(shas) > 100:
-        return {**merged_pulls_batch(repo, shas[:100], branch), **merged_pulls_batch(repo, shas[100:], branch)}
+        chunks = [shas[i:i + 100] for i in range(0, len(shas), 100)]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
+            parts = [fut.result() for fut in [pool.submit(merged_pulls_batch, repo, chunk, branch) for chunk in chunks]]
+        merged: dict[str, list[int]] = {}
+        for part in parts:
+            merged.update(part)
+        return merged
     if not shas:
         return {}
     owner, _, name = repo.partition("/")
@@ -300,6 +307,10 @@ def merged_pulls_batch(repo: str, shas: list[str], branch: str) -> dict[str, lis
                       .get("nodes", []) if pull.get("baseRefName") == branch and pull.get("mergedAt")]
                 for i, sha in enumerate(shas)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        if len(shas) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(shas))) as pool:
+                futs = {sha: pool.submit(merged_pulls, repo, sha, branch) for sha in shas}
+                return {sha: futs[sha].result() for sha in shas}
         return {sha: merged_pulls(repo, sha, branch) for sha in shas}
 
 
@@ -325,8 +336,10 @@ def pull_requests(repo: str, base: str, head: str, branch: str) -> list[int]:
                     numbers.append(found)
         return numbers
     compare = gh_api(f"repos/{repo}/compare/{base}...{head}")
-    for commit in compare.get("commits", []):
-        for number in merged_pulls(repo, commit["sha"], branch):
+    compare_shas = [commit["sha"] for commit in compare.get("commits", [])]
+    by_sha = merged_pulls_batch(repo, compare_shas, branch)
+    for sha in compare_shas:
+        for number in by_sha.get(sha, []):
             if number not in numbers:
                 numbers.append(number)
     return numbers
@@ -510,23 +523,30 @@ def attribute(argv: list[str]) -> int:
         report("No failed check job in this run.")
         return 0
     events = [event for event in args.events.split(",") if event in ("push", "workflow_dispatch")] or ["push"]
+
+    def _list_event_runs(event: str) -> list[dict]:
+        return gh_api(
+            f"repos/{args.repo}/actions/workflows/{args.workflow}/runs"
+            f"?branch={args.branch}&event={event}&per_page={SCANNED_RUNS}"
+        )["workflow_runs"]
+
+    if len(events) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(events)) as pool:
+            event_run_lists = [fut.result() for fut in [pool.submit(_list_event_runs, event) for event in events]]
+    else:
+        event_run_lists = [_list_event_runs(events[0])]
     runs = sorted(
-        (
-            run
-            for event in events
-            for run in gh_api(
-                f"repos/{args.repo}/actions/workflows/{args.workflow}/runs"
-                f"?branch={args.branch}&event={event}&per_page={SCANNED_RUNS}"
-            )["workflow_runs"]
-        ),
+        (run for group in event_run_lists for run in group),
         key=lambda run: run["id"],
         reverse=True,
     )[:SCANNED_RUNS]
-    history = [
-        (tested_sha(run), run_jobs(args.repo, run["id"]))
-        for run in runs
-        if run["id"] < args.run_id and run.get("status") == "completed"
-    ]
+    eligible_runs = [run for run in runs if run["id"] < args.run_id and run.get("status") == "completed"]
+    if len(eligible_runs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(eligible_runs))) as pool:
+            job_futs = [pool.submit(run_jobs, args.repo, run["id"]) for run in eligible_runs]
+            history = [(tested_sha(run), fut.result()) for run, fut in zip(eligible_runs, job_futs)]
+    else:
+        history = [(tested_sha(run), run_jobs(args.repo, run["id"])) for run in eligible_runs]
     earlier = [(sha, jobs) for sha, jobs in history if sha != args.sha]
     long_red = never_passed(failed, earlier)
     if long_red:
@@ -556,7 +576,7 @@ def attribute(argv: list[str]) -> int:
             report(f"{job}: culprit unresolved at {verdict['culprit']} ({len(prs)} merged PRs or a direct push).")
     report(f"### cmux-next push attribution\n\nFailed: {', '.join(failed)}. Last passed at {good}. "
            f"Pull requests in range: {', '.join(f'#{n}' for n in numbers) or 'none'}.")
-    for number, proofs in exact.items():
+    def _post_culprit(number: int, proofs: list[tuple[str, dict]]) -> None:
         pull = gh_api(f"repos/{args.repo}/pulls/{number}")
         owner = (pull.get("user") or {}).get("login", "") if isinstance(pull, dict) else ""
         body = "\n\n".join(culprit_body(run_url, args.sha, job, verdict, args.run_id, owner)
@@ -566,18 +586,37 @@ def attribute(argv: list[str]) -> int:
         else:
             pr_status.upsert(args.repo, number, "push-culprit", body,
                              legacy="<!-- cmux-next-push-culprit:")
+
+    if len(exact) > 1 and not args.dry_run:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(exact))) as pool:
+            culprit_futs = [pool.submit(_post_culprit, number, proofs) for number, proofs in exact.items()]
+            for fut in culprit_futs:
+                fut.result()
+    else:
+        for number, proofs in exact.items():
+            _post_culprit(number, proofs)
     if not should_comment(numbers):
         if numbers:
             report(f"{len(numbers)} pull requests in range: no comments (more than {MAX_COMMENTED_PRS}). "
                    "The job has been red for a while; its owner needs the run, not each author.")
         return 0
     body = comment_body(run_url, args.sha, failed, good, numbers, args.run_id)
-    for number in numbers:
-        if args.dry_run:
-            print(f"--- would comment on #{number}:\n{body}")
-            continue
-        pr_status.upsert(args.repo, number, "push-attribution", body,
-                         legacy="<!-- cmux-next-push-attribution:")
+    if args.dry_run or len(numbers) <= 1:
+        for number in numbers:
+            if args.dry_run:
+                print(f"--- would comment on #{number}:\n{body}")
+                continue
+            pr_status.upsert(args.repo, number, "push-attribution", body,
+                             legacy="<!-- cmux-next-push-attribution:")
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(numbers))) as pool:
+            comment_futs = [
+                pool.submit(pr_status.upsert, args.repo, number, "push-attribution", body,
+                            legacy="<!-- cmux-next-push-attribution:")
+                for number in numbers
+            ]
+            for fut in comment_futs:
+                fut.result()
     return 0
 
 

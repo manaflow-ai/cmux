@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import io
 import unittest
 import unittest.mock
@@ -496,6 +497,47 @@ class CommandTests(unittest.TestCase):
     def test_published_cap_is_a_backstop(self):
         self.assertTrue(handoff.may_rerun({"status": "completed", "run_attempt": 3}, handoff.PUBLISHED_MAX_ATTEMPT)[0])
         self.assertFalse(handoff.may_rerun({"status": "completed", "run_attempt": 5}, handoff.PUBLISHED_MAX_ATTEMPT)[0])
+
+    def test_published_reruns_and_page_miss_fetches_run_in_parallel(self):
+        miss_barrier = threading.Barrier(3, timeout=5.0)
+        rerun_barrier = threading.Barrier(3, timeout=5.0)
+        state = {
+            "artifacts": [marker(31, 12), marker(32, 13), marker(33, 14)],
+            "runs": {
+                "12": {"status": "completed", "run_attempt": 1},
+                "13": {"status": "completed", "run_attempt": 1},
+                "14": {"status": "completed", "run_attempt": 1},
+            },
+            "run_list_ids": [],
+        }
+        calls: list[list[str]] = []
+        tokens: list[str] = []
+        lock = threading.Lock()
+
+        def gated_run(cmd, **_kw):
+            args = list(cmd[1:])
+            path = next((a for a in args[1:] if a.startswith("repos/")), "")
+            if args[:1] == ["api"] and path in (
+                "repos/o/r/actions/runs/12",
+                "repos/o/r/actions/runs/13",
+                "repos/o/r/actions/runs/14",
+            ):
+                miss_barrier.wait()
+            elif args[:2] == ["run", "rerun"]:
+                rerun_barrier.wait()
+            with lock:
+                return _fake_gh_run(cmd, state, calls, tokens)
+
+        stdout_buf = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {"GH_TOKEN": "t", "CMUX_TUI_HANDOFF_WAIT_MAX_S": "0"}, clear=False), \
+                unittest.mock.patch.object(handoff, "HANDOFF_WAIT_MAX_S", 0), \
+                unittest.mock.patch.object(handoff.subprocess, "run", side_effect=gated_run), \
+                unittest.mock.patch("sys.stdout", stdout_buf):
+            rc = handoff.main(["--repo", "o/r", "--run-id", "99", "--key", KEY, "--published"])
+        self.assertEqual(rc, 0, stdout_buf.getvalue())
+        lines = [line for line in stdout_buf.getvalue().splitlines() if line.startswith("Re-ran run ")]
+        # Deterministic candidates order: newest run first (14, 13, 12).
+        self.assertEqual([line.split()[2] for line in lines], ["14", "13", "12"])
 
     def test_every_candidate_capped_warns(self):
         state = {"jobs_pages": [[job(1, "build", "failure", "cargo build")]],
