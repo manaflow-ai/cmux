@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52609623575",
+  "recorded_at": "2026-12-29T20:58:42Z",
+  "reason": "cmux-tui 71ccc2d03a00 changes the image's cmux-tui (pinned 02003678d5d4)",
+  "dry_run": false,
+  "cmux_tui": "71ccc2d03a0058dd130198483ad8aba0528e777b",
+  "fixes": [
+    {
+      "sha": "71ccc2d03a0058dd130198483ad8aba0528e777b",
+      "mergedAt": "2026-12-29T18:08:10Z",
+      "subject": "perf(cmux-tui-link-sync): zero-alloc streaming base JSON, stand-in matching, and hex encoding across sync_cli (#91332)"
+    },
+    {
+      "sha": "a44c24cdad01fc5b0e5c0db9dc25efd020dadd96",
+      "mergedAt": "2026-12-29T17:51:40Z",
+      "subject": "build(rust): consolidate 8 cmux-tui crate integration test suites from 32 to 20 binaries (wave 71) (#91320)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T20:58:42Z",
+    "snapshot_id": "sh-1495d3b92e344a629a4f448fc7a5c534",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52609623575): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0a4e4a3438aeeaf05a9c71b15aa9835fc2570455",
+    "image": "cloud-native-auto-71ccc2d0-52609623575-1",
+    "revision": "ci-52609623575-1",
+    "at": "2026-12-29T20:58:42Z"
+  },
+  "rolled_back": false
+}
