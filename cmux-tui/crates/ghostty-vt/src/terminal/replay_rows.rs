@@ -4,6 +4,13 @@
 
 use super::*;
 
+#[inline]
+fn count_crlf(bytes: &[u8]) -> usize {
+    memchr::memchr_iter(b'\r', bytes)
+        .filter(|&i| bytes.get(i.saturating_add(1)) == Some(&b'\n'))
+        .count()
+}
+
 impl Terminal {
     pub(super) fn vt_replay_text_range_bounded(
         &mut self,
@@ -62,9 +69,9 @@ impl Terminal {
     /// source wrapped, keeping the physical row count, and marks the wrap so
     /// the target re-flows the line at another width. Every other row keeps
     /// its own line break.
-    fn replay_soft_wrap_rows(&self, range: ReplayRowRange) -> (BTreeSet<u64>, BTreeSet<u64>) {
-        let mut joins = BTreeSet::new();
-        let mut breaks = BTreeSet::new();
+    fn replay_soft_wrap_rows(&self, range: ReplayRowRange) -> (Vec<u64>, Vec<u64>) {
+        let mut joins = Vec::new();
+        let mut breaks = Vec::new();
         let last_col = self.cols().saturating_sub(1);
         for row in range.start..range.end {
             if self.row_flag(sys::GHOSTTY_POINT_TAG_SCREEN, row, sys::GHOSTTY_ROW_DATA_WRAP)
@@ -80,9 +87,9 @@ impl Terminal {
                 && self.row_prints_to_its_end(last_col, row)
                 && self.screen_cell_has_text(0, row.saturating_add(1));
             if joinable {
-                joins.insert(row);
+                joins.push(row);
             } else {
-                breaks.insert(row);
+                breaks.push(row);
             }
         }
         (joins, breaks)
@@ -170,7 +177,8 @@ impl Terminal {
         // The gap's rows (none without `skip`) are never formatted, and a row
         // below it counts its line breaks without them.
         let in_skip = |row: u64| skip.is_some_and(|skip| skip.start <= row && row <= skip.end);
-        let skipped_rows = skip.map_or(0, |skip| skip.end - skip.start + 1);
+        let skipped_rows =
+            skip.map_or(0, |skip| skip.end.saturating_sub(skip.start).saturating_add(1));
         let skipped_before = |row: u64| match skip {
             Some(skip) if row > skip.end => skipped_rows,
             _ => 0,
@@ -178,10 +186,11 @@ impl Terminal {
         if let Some(skip) = skip {
             // The row above the gap ends a segment; no row of the gap does.
             segment_ends.retain(|row| !in_skip(*row));
-            segment_ends.insert(skip.start - 1);
+            segment_ends.insert(skip.start.saturating_sub(1));
         }
         let mut segment_start = range.start;
-        let replay_rows = range.end - range.start + 1 - skipped_rows;
+        let replay_rows =
+            range.end.saturating_sub(range.start).saturating_add(1).saturating_sub(skipped_rows);
         let screen_rows = u64::from(self.rows().max(1));
         // A replay with retained scrollback can contain exactly one viewport
         // of rows while still carrying a sparse history prefix in Ghostty's
@@ -213,9 +222,9 @@ impl Terminal {
             joins.retain(|row| !segment_ends.contains(row));
             joins
         } else {
-            BTreeSet::new()
+            Vec::new()
         };
-        let joins_before = |row: u64| joins.range(range.start..row).count();
+        let joins_before = |row: u64| joins.partition_point(|&joined| joined < row);
         let mut emitted_breaks = 0usize;
         for segment_end in segment_ends.iter().copied() {
             if segment_end < segment_start {
@@ -228,12 +237,12 @@ impl Terminal {
             // next segment then prints again (VT fuzz finding E2: the replay drew the character twice and scrolled).
             if cols > 1
                 && matches!(
-                    self.screen_cell(cols - 1, segment_end),
+                    self.screen_cell(cols.saturating_sub(1), segment_end),
                     Some((_, CellWidth::SpacerHead))
                 )
             {
                 selection.end = self
-                    .grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, cols - 2, segment_end)
+                    .grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, cols.saturating_sub(2), segment_end)
                     .ok_or(Error::InvalidValue)?;
             }
             let first = segment_start == range.start;
@@ -246,14 +255,16 @@ impl Terminal {
             else {
                 return Ok(None);
             };
-            emitted_breaks = emitted_breaks
-                .saturating_add(chunk.windows(2).filter(|bytes| *bytes == b"\r\n").count());
+            emitted_breaks = emitted_breaks.saturating_add(count_crlf(&chunk));
             bytes.extend_from_slice(&chunk);
             if row_exact {
-                let expected_breaks =
-                    usize::try_from(segment_end - range.start - skipped_before(segment_end))
-                        .unwrap_or(usize::MAX)
-                        .saturating_sub(joins_before(segment_end));
+                let expected_breaks = usize::try_from(
+                    segment_end
+                        .saturating_sub(range.start)
+                        .saturating_sub(skipped_before(segment_end)),
+                )
+                .unwrap_or(usize::MAX)
+                .saturating_sub(joins_before(segment_end));
                 if joining && emitted_breaks > expected_breaks {
                     return Err(Error::InvalidValue);
                 }
@@ -285,8 +296,9 @@ impl Terminal {
             }
         }
         if row_exact {
-            let expected_breaks =
-                usize::try_from(replay_rows - 1).unwrap_or(usize::MAX).saturating_sub(joins.len());
+            let expected_breaks = usize::try_from(replay_rows.saturating_sub(1))
+                .unwrap_or(usize::MAX)
+                .saturating_sub(joins.len());
             if joining && emitted_breaks > expected_breaks {
                 return Err(Error::InvalidValue);
             }
