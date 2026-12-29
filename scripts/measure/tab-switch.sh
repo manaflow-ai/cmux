@@ -283,25 +283,34 @@ tsw_configure_build_caches() {
   fi
   if [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
     local cargo_root="$CI_SHARED_CACHE_DIR/tab-switch-cargo"
-    if [[ -z "${CMUX_CI_STEP_CLASS:-}" || "${CMUX_CI_STEP_CLASS:-}" == exclusive ]]; then
-      local cap_gib="${TSW_CARGO_CAP_GIB:-8}" used_kib=""
-      if [[ "$cap_gib" =~ ^[0-9]+$ ]] && [[ -d "$cargo_root" ]]; then
-        used_kib="$(du -sk "$cargo_root" 2>/dev/null | cut -f1 || true)"
-        if [[ "${used_kib:-0}" =~ ^[0-9]+$ ]] && (( used_kib > cap_gib * 1048576 )); then
-          echo "TSW cargo target cache is $((used_kib / 1048576)) GiB (> ${cap_gib} GiB cap); resetting"
-          rm -rf "$cargo_root"
-        fi
-      fi
-    fi
     if mkdir -p "$cargo_root" 2>/dev/null && [[ -w "$cargo_root" ]]; then
+      local cap_gib="${TSW_CARGO_CAP_GIB:-8}" helper="" target_dir="" used_kib=""
+      for helper in optchat-chief cmux-mobile-host screen-sharing-helper acpmux; do
+        target_dir="$cargo_root/$helper"
+        if [[ ( -z "${CMUX_CI_STEP_CLASS:-}" || "${CMUX_CI_STEP_CLASS:-}" == exclusive ) && "$cap_gib" =~ ^[0-9]+$ && -d "$target_dir" ]]; then
+          used_kib="$(du -sk "$target_dir" 2>/dev/null | cut -f1 || true)"
+          if [[ "${used_kib:-0}" =~ ^[0-9]+$ ]] && (( used_kib > cap_gib * 1048576 )); then
+            echo "TSW cargo target cache $helper is $((used_kib / 1048576)) GiB (> ${cap_gib} GiB cap); resetting"
+            rm -rf "$target_dir"
+          fi
+        fi
+        mkdir -p "$target_dir" 2>/dev/null || true
+      done
       : "${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:=$cargo_root/optchat-chief}"
       : "${CMUX_NEXT_MOBILE_HOST_TARGET_DIR:=$cargo_root/cmux-mobile-host}"
       : "${CMUX_NEXT_SCREEN_HELPER_TARGET_DIR:=$cargo_root/screen-sharing-helper}"
-      : "${CMUX_TUI_CLIENT_TARGET_DIR:=$cargo_root/cmux-tui}"
+      : "${CMUX_TUI_CLIENT_TARGET_DIR:=$CI_SHARED_CACHE_DIR/cmux-tui-client-target}"
+      : "${CMUX_NEXT_ACPMUX_TARGET_DIR:=$cargo_root/acpmux}"
       export CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR CMUX_NEXT_MOBILE_HOST_TARGET_DIR \
-        CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR
+        CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR CMUX_NEXT_ACPMUX_TARGET_DIR
     fi
   fi
+  if [[ -z "${CMUX_RELOAD_COMPILATION_CACHE:-}" ]]; then
+    export CMUX_RELOAD_COMPILATION_CACHE=1
+  fi
+  : "${CARGO_PROFILE_RELEASE_LTO:=thin}"
+  : "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:=16}"
+  export CARGO_PROFILE_RELEASE_LTO CARGO_PROFILE_RELEASE_CODEGEN_UNITS
   if [[ " ${CMUX_RELOAD_XCODEBUILD_SETTINGS:-} " != *" DEBUG_INFORMATION_FORMAT="* ]]; then
     CMUX_RELOAD_XCODEBUILD_SETTINGS="${CMUX_RELOAD_XCODEBUILD_SETTINGS:+$CMUX_RELOAD_XCODEBUILD_SETTINGS }DEBUG_INFORMATION_FORMAT=dwarf DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO"
     export CMUX_RELOAD_XCODEBUILD_SETTINGS

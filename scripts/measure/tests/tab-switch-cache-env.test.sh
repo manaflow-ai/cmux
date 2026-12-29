@@ -10,7 +10,8 @@ source "$repo/scripts/measure/tab-switch.sh"
 
 # 1. Host helper cache prefers account home, sets Cargo target dirs, and disables dsymutil.
 (
-  unset CMUX_HOST_HELPER_CACHE_ROOT CMUX_RELOAD_XCODEBUILD_SETTINGS CMUX_CI_STEP_CLASS
+  unset CMUX_HOST_HELPER_CACHE_ROOT CMUX_RELOAD_XCODEBUILD_SETTINGS CMUX_RELOAD_COMPILATION_CACHE \
+    CARGO_PROFILE_RELEASE_LTO CARGO_PROFILE_RELEASE_CODEGEN_UNITS CMUX_CI_STEP_CLASS
   unset CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR CMUX_NEXT_MOBILE_HOST_TARGET_DIR
   unset CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR
   export TSW_ACCOUNT_HOME="$tmp/account"
@@ -19,6 +20,10 @@ source "$repo/scripts/measure/tab-switch.sh"
   [[ "$CMUX_HOST_HELPER_CACHE_ROOT" == "$tmp/account/Library/Caches/cmux-nightly-next/host-caches" ]]
   [[ "$CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR" == "$tmp/shared/tab-switch-cargo/optchat-chief" ]]
   [[ "$CMUX_NEXT_MOBILE_HOST_TARGET_DIR" == "$tmp/shared/tab-switch-cargo/cmux-mobile-host" ]]
+  [[ "$CMUX_TUI_CLIENT_TARGET_DIR" == "$tmp/shared/cmux-tui-client-target" ]]
+  [[ "$CMUX_RELOAD_COMPILATION_CACHE" == "1" ]]
+  [[ "$CARGO_PROFILE_RELEASE_LTO" == "thin" ]]
+  [[ "$CARGO_PROFILE_RELEASE_CODEGEN_UNITS" == "16" ]]
   [[ "$CMUX_RELOAD_XCODEBUILD_SETTINGS" == *"DEBUG_INFORMATION_FORMAT=dwarf"* ]]
   [[ "$CMUX_RELOAD_XCODEBUILD_SETTINGS" == *"DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO"* ]]
 )
