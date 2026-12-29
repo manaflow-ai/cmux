@@ -444,29 +444,43 @@ export function stripJsonComments(source: string): string {
 /** The verified looks from each setup's text (by folder under the examples root, `looks/ember`),
  * in folder order. A setup that does not parse, or that the index marks `needs`, is left out. */
 export function verifiedLooks(index: GalleryIndex, setups: ReadonlyMap<string, string>): VerifiedLook[] {
-  const waiting = new Set(index.entries.filter((entry) => entry.needs).map((entry) => entry.path));
-  const folders = [...setups.keys()]
-    .filter((folder) => LOOK_FOLDERS.some((root) => folder.startsWith(root)) && !waiting.has(folder))
-    .sort();
-  return folders.flatMap((folder) => {
+  const waiting = new Set<string>();
+  const entries = index.entries;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.needs) waiting.add(entry.path);
+  }
+  const folders: string[] = [];
+  for (const folder of setups.keys()) {
+    if (waiting.has(folder)) continue;
+    for (let r = 0; r < LOOK_FOLDERS.length; r += 1) {
+      if (folder.startsWith(LOOK_FOLDERS[r]!)) {
+        folders.push(folder);
+        break;
+      }
+    }
+  }
+  folders.sort();
+  const out: VerifiedLook[] = [];
+  for (let i = 0; i < folders.length; i += 1) {
+    const folder = folders[i]!;
     try {
       const setup = JSON.parse(stripJsonComments(setups.get(folder)!)) as {
         id?: string;
         name?: string;
         tagline?: string;
       };
-      if (!setup.id || !setup.name) return [];
-      return [
-        {
-          id: setup.id,
-          name: setup.name,
-          tagline: setup.tagline ?? "",
-          reference: `${index.repository}/${index.root}/${folder}@${index.ref}`,
-          folder,
-        },
-      ];
+      if (!setup.id || !setup.name) continue;
+      out.push({
+        id: setup.id,
+        name: setup.name,
+        tagline: setup.tagline ?? "",
+        reference: `${index.repository}/${index.root}/${folder}@${index.ref}`,
+        folder,
+      });
     } catch {
-      return [];
+      // Malformed cmux-setup.json is skipped.
     }
-  });
+  }
+  return out;
 }

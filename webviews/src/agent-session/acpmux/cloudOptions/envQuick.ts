@@ -19,6 +19,16 @@ import { guessProjectRepo } from "../projectRepos";
 
 /// The platform's rule for a variable's name (environmentModel.ts `validateEnvironment`).
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const LEADING_DOT_SLASH_RE = /^(\.\/)+/;
+const EDGE_SLASH_RE = /^\/+|\/+$/g;
+const LEADING_SLASH_RE = /^\/+/;
+const MULTI_SLASH_RE = /\/{2,}/g;
+const TRAILING_SLASH_ONLY_RE = /\/+$/g;
+const DOTENV_QUOTE_RE = /[\s#"'`\\\r\n]/;
+
+function cleanRelPath(path: string): string {
+  return path.replaceAll("\\", "/").replace(LEADING_DOT_SLASH_RE, "").replace(LEADING_SLASH_RE, "");
+}
 
 /// Catches credentials beyond `KEY_SHAPED` suffixes (`DATABASE_URL`, `REDIS_URL`, `STRIPE_KEY`, `SENTRY_DSN`,
 /// `*_CREDENTIAL`, `*_AUTH`, `*_CERT`, `*_COOKIE`, ...) without matching unrelated words like `AUTHOR_NAME` or `KEYBOARD`.
@@ -111,9 +121,20 @@ export const BLANK_ROW_ID = "envq-blank";
 /// The selected folder's base name (`/Users/me/cmuxterm-hq/` -> `cmuxterm-hq`).
 export function folderDisplayName(cwd: string | undefined): string | undefined {
   if (!cwd) return undefined;
-  const trimmed = cwd.replace(/[\\/]+$/, "");
-  if (!trimmed) return undefined;
-  const last = trimmed.split(/[\\/]/).at(-1)?.trim();
+  let end = cwd.length;
+  while (end > 0) {
+    const ch = cwd.charCodeAt(end - 1);
+    if (ch !== 47 /* / */ && ch !== 92 /* \ */) break;
+    end -= 1;
+  }
+  if (end === 0) return undefined;
+  let start = end;
+  while (start > 0) {
+    const ch = cwd.charCodeAt(start - 1);
+    if (ch === 47 /* / */ || ch === 92 /* \ */) break;
+    start -= 1;
+  }
+  const last = cwd.slice(start, end).trim();
   return last || undefined;
 }
 
@@ -125,16 +146,30 @@ export function matchingFolderEnvironment(
 ): CloudEnvironment | undefined {
   const repoLower = repo?.trim().toLowerCase();
   if (repoLower) {
-    const byRepo = environments.filter((environment) => environment.repo?.trim().toLowerCase() === repoLower);
-    if (byRepo.length > 0) return byRepo.find((environment) => environment.scope === "personal") ?? byRepo[0];
+    let firstMatch: CloudEnvironment | undefined;
+    for (let i = 0; i < environments.length; i += 1) {
+      const environment = environments[i]!;
+      if (environment.repo?.trim().toLowerCase() !== repoLower) continue;
+      if (environment.scope === "personal") return environment;
+      if (!firstMatch) firstMatch = environment;
+    }
+    if (firstMatch) return firstMatch;
   }
   const guessedRepoName = cwd ? guessProjectRepo(cwd)?.name : undefined;
-  const candidates = [folderDisplayName(cwd), guessedRepoName, repo, repo?.split("/").at(-1)]
-    .map((item) => item?.trim().toLowerCase())
-    .filter((item): item is string => !!item);
-  for (const target of candidates) {
-    const matches = environments.filter((environment) => environment.name.trim().toLowerCase() === target);
-    if (matches.length > 0) return matches.find((environment) => environment.scope === "personal") ?? matches[0];
+  const repoSlash = repo ? repo.lastIndexOf("/") : -1;
+  const repoTail = repo ? (repoSlash >= 0 ? repo.slice(repoSlash + 1) : repo) : undefined;
+  const rawCandidates = [folderDisplayName(cwd), guessedRepoName, repo, repoTail];
+  for (let c = 0; c < rawCandidates.length; c += 1) {
+    const target = rawCandidates[c]?.trim().toLowerCase();
+    if (!target) continue;
+    let firstMatch: CloudEnvironment | undefined;
+    for (let i = 0; i < environments.length; i += 1) {
+      const environment = environments[i]!;
+      if (environment.name.trim().toLowerCase() !== target) continue;
+      if (environment.scope === "personal") return environment;
+      if (!firstMatch) firstMatch = environment;
+    }
+    if (firstMatch) return firstMatch;
   }
   return undefined;
 }
@@ -224,15 +259,18 @@ export function quickEnvironment(
 
 /// Builds editable rows from a Cloud environment (plain variables first, then stored write-only secrets).
 export function quickRowsFromEnvironment(environment: CloudEnvironment): QuickEnvRow[] {
-  return [
-    ...environment.env_vars.map((item): QuickEnvRow => ({ id: quickRowId(), name: item.name, value: item.value })),
-    ...environment.secrets.map((item): QuickEnvRow => ({
-      id: quickRowId(),
-      name: item.name,
-      value: "",
-      storedSecret: true,
-    })),
-  ];
+  const rows: QuickEnvRow[] = [];
+  const envVars = environment.env_vars;
+  for (let i = 0; i < envVars.length; i += 1) {
+    const item = envVars[i]!;
+    rows.push({ id: quickRowId(), name: item.name, value: item.value });
+  }
+  const secrets = environment.secrets;
+  for (let i = 0; i < secrets.length; i += 1) {
+    const item = secrets[i]!;
+    rows.push({ id: quickRowId(), name: item.name, value: "", storedSecret: true });
+  }
+  return rows;
 }
 
 /// Merges pasted `.env` pairs into the editable rows at `index` (same Vercel semantics as `EnvironmentFields`),
@@ -252,9 +290,13 @@ export function mergeQuickRows(
     (pair): QuickEnvRow => ({ id: quickRowId(), name: pair.name, value: pair.value }),
     canReplace,
   );
-  return merged
-    .filter((row) => row.name !== "" || row.value !== "" || row.storedSecret === true)
-    .map((row) => (row.id === BLANK_ROW_ID ? { ...row, id: quickRowId() } : row));
+  const out: QuickEnvRow[] = [];
+  for (let i = 0; i < merged.length; i += 1) {
+    const row = merged[i]!;
+    if (row.name === "" && row.value === "" && row.storedSecret !== true) continue;
+    out.push(row.id === BLANK_ROW_ID ? { ...row, id: quickRowId() } : row);
+  }
+  return out;
 }
 
 /// What a paste added: the plain variables (`set`), key-shaped secret pairs (`secretPairs`, plus their `secret`
@@ -322,15 +364,15 @@ export function buildQuickDraftPatch(
   const routes = secretRoutesSupported(environment);
   const invalid: string[] = [];
   const heldSecrets: string[] = [];
-  const nonEmpty = draftRows.filter((row) => row.name.trim() !== "" || row.value !== "");
 
   // Deduplicate by trimmed name (last row wins, matching dotenv semantics).
   const ordered = new Map<string, QuickEnvRow>();
-  for (const row of nonEmpty) {
+  for (let i = 0; i < draftRows.length; i += 1) {
+    const row = draftRows[i]!;
     const name = row.name.trim();
+    if (name === "" && row.value === "") continue;
     if (!NAME.test(name)) {
-      if (name) invalid.push(name);
-      else invalid.push("(empty)");
+      invalid.push(name || "(empty)");
       continue;
     }
     ordered.delete(name);
@@ -358,16 +400,29 @@ export function buildQuickDraftPatch(
     }
   }
 
-  const removeSecrets = environment.secrets
-    .filter((secret) => !keptSecretNames.has(secret.name))
-    .map((secret) => secret.name);
+  const removeSecrets: string[] = [];
+  const secrets = environment.secrets;
+  for (let i = 0; i < secrets.length; i += 1) {
+    const name = secrets[i]!.name;
+    if (!keptSecretNames.has(name)) removeSecrets.push(name);
+  }
 
   const patch: EnvironmentPatch = {};
-  if (!sameEnvVars(nextEnvVars, environment.env_vars)) patch.env_vars = nextEnvVars;
-  if (setSecrets.length > 0) patch.set_secrets = setSecrets;
-  if (removeSecrets.length > 0) patch.remove_secrets = removeSecrets;
+  let hasChanges = false;
+  if (!sameEnvVars(nextEnvVars, environment.env_vars)) {
+    patch.env_vars = nextEnvVars;
+    hasChanges = true;
+  }
+  if (setSecrets.length > 0) {
+    patch.set_secrets = setSecrets;
+    hasChanges = true;
+  }
+  if (removeSecrets.length > 0) {
+    patch.remove_secrets = removeSecrets;
+    hasChanges = true;
+  }
 
-  return { patch, hasChanges: Object.keys(patch).length > 0, invalid, heldSecrets };
+  return { patch, hasChanges, invalid, heldSecrets };
 }
 
 function sameEnvVars(a: readonly EnvironmentVariable[], b: readonly EnvironmentVariable[]): boolean {
@@ -405,17 +460,17 @@ export function normalizeDirectory(raw: string): string | null {
     const code = cleaned.charCodeAt(i);
     if (code < 0x20 || code === 0x7f) return null;
   }
-  let stripped = cleaned
-    .replace(/^(\.\/)+/, "")
-    .replace(/^\/+|\/+$/g, "")
-    .replace(/\/{2,}/g, "/");
+  let stripped = cleaned.replace(LEADING_DOT_SLASH_RE, "").replace(EDGE_SLASH_RE, "").replace(MULTI_SLASH_RE, "/");
   if (stripped === "" || stripped === ".") return ROOT_DIRECTORY;
   if (stripped === ".env") return ROOT_DIRECTORY;
-  if (stripped.endsWith("/.env")) stripped = stripped.slice(0, -5).replace(/\/+$/g, "");
+  if (stripped.endsWith("/.env")) stripped = stripped.slice(0, -5).replace(TRAILING_SLASH_ONLY_RE, "");
   if (stripped === "" || stripped === ".") return ROOT_DIRECTORY;
   const parts = stripped.split("/");
-  if (parts.some((part) => part === "" || part === "." || part === "..")) return null;
-  return parts.join("/");
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (part === "" || part === "." || part === "..") return null;
+  }
+  return stripped;
 }
 
 /// Relative `.env` path in `environment.files` for a non-root directory (`apps/web` -> `apps/web/.env`).
@@ -424,14 +479,14 @@ export const directoryEnvFilePath = (directory: string) => `${directory}/.env`;
 /// All nested directories that currently have a `<dir>/.env` file stored on this environment.
 export function nestedEnvDirectories(environment: CloudEnvironment): string[] {
   const dirs = new Set<string>();
-  for (const file of environment.files ?? []) {
-    const normalized = file.path
-      .replaceAll("\\", "/")
-      .replace(/^(\.\/)+/, "")
-      .replace(/^\/+/, "");
-    if (!normalized.endsWith("/.env")) continue;
-    const dir = normalizeDirectory(normalized.slice(0, -5));
-    if (dir) dirs.add(dir);
+  const files = environment.files;
+  if (files) {
+    for (let i = 0; i < files.length; i += 1) {
+      const normalized = cleanRelPath(files[i]!.path);
+      if (!normalized.endsWith("/.env")) continue;
+      const dir = normalizeDirectory(normalized.slice(0, -5));
+      if (dir) dirs.add(dir);
+    }
   }
   return [...dirs].sort();
 }
@@ -440,36 +495,47 @@ export function nestedEnvDirectories(environment: CloudEnvironment): string[] {
 export function quickRowsForDirectory(environment: CloudEnvironment, directory: string): QuickEnvRow[] {
   if (directory === ROOT_DIRECTORY) return quickRowsFromEnvironment(environment);
   const target = directoryEnvFilePath(directory);
-  const file = (environment.files ?? []).find(
-    (entry) =>
-      entry.path
-        .replaceAll("\\", "/")
-        .replace(/^(\.\/)+/, "")
-        .replace(/^\/+/, "") === target,
-  );
+  const files = environment.files;
+  let file: EnvironmentFile | undefined;
+  if (files) {
+    for (let i = 0; i < files.length; i += 1) {
+      const entry = files[i]!;
+      if (cleanRelPath(entry.path) === target) {
+        file = entry;
+        break;
+      }
+    }
+  }
   if (!file?.content) return [];
   const pairs = parseDotenv(file.content);
   if (!pairs) return [];
-  return pairs.map((pair): QuickEnvRow => ({ id: quickRowId(), name: pair.name, value: pair.value }));
+  const rows: QuickEnvRow[] = [];
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i]!;
+    rows.push({ id: quickRowId(), name: pair.name, value: pair.value });
+  }
+  return rows;
 }
 
 /// Serializes variables as a clean `.env` file.
 export function formatDotenv(variables: readonly EnvironmentVariable[]): string {
   if (variables.length === 0) return "";
-  return (
-    variables
-      .map(({ name, value }) => {
-        const needsQuotes = value === "" || /[\s#"'`\\\r\n]/.test(value);
-        if (!needsQuotes) return `${name}=${value}`;
-        const escaped = value
-          .replaceAll("\\", "\\\\")
-          .replaceAll('"', '\\"')
-          .replaceAll("\n", "\\n")
-          .replaceAll("\r", "\\r");
-        return `${name}="${escaped}"`;
-      })
-      .join("\n") + "\n"
-  );
+  const lines: string[] = [];
+  for (let i = 0; i < variables.length; i += 1) {
+    const { name, value } = variables[i]!;
+    const needsQuotes = value === "" || DOTENV_QUOTE_RE.test(value);
+    if (!needsQuotes) {
+      lines.push(`${name}=${value}`);
+    } else {
+      const escaped = value
+        .replaceAll("\\", "\\\\")
+        .replaceAll('"', '\\"')
+        .replaceAll("\n", "\\n")
+        .replaceAll("\r", "\\r");
+      lines.push(`${name}="${escaped}"`);
+    }
+  }
+  return `${lines.join("\n")}\n`;
 }
 
 /// Computes the `cloud.environment.update` patch for either root (`env_vars`/`secrets`) or a nested directory (`files`).
@@ -480,10 +546,11 @@ export function buildQuickDirectoryPatch(
 ): QuickDraftBuild {
   if (directory === ROOT_DIRECTORY) return buildQuickDraftPatch(environment, draftRows);
   const invalid: string[] = [];
-  const nonEmpty = draftRows.filter((row) => row.name.trim() !== "" || row.value !== "");
   const ordered = new Map<string, EnvironmentVariable>();
-  for (const row of nonEmpty) {
+  for (let i = 0; i < draftRows.length; i += 1) {
+    const row = draftRows[i]!;
     const name = row.name.trim();
+    if (name === "" && row.value === "") continue;
     if (!NAME.test(name)) {
       invalid.push(name || "(empty)");
       continue;
@@ -492,19 +559,20 @@ export function buildQuickDirectoryPatch(
     ordered.set(name, { name, value: row.value });
   }
   const target = directoryEnvFilePath(directory);
-  const existingFiles = (environment.files ?? []).map((file): EnvironmentFile => ({
-    path: file.path,
-    ...(file.content !== undefined ? { content: file.content } : {}),
-  }));
-  const otherFiles = existingFiles.filter(
-    (file) =>
-      file.path
-        .replaceAll("\\", "/")
-        .replace(/^(\.\/)+/, "")
-        .replace(/^\/+/, "") !== target,
-  );
-  const content = formatDotenv([...ordered.values()]);
-  const nextFiles = content ? [...otherFiles, { path: target, content }] : otherFiles;
+  const rawFiles = environment.files ?? [];
+  const existingFiles: EnvironmentFile[] = [];
+  const nextFiles: EnvironmentFile[] = [];
+  for (let i = 0; i < rawFiles.length; i += 1) {
+    const file = rawFiles[i]!;
+    const copy: EnvironmentFile =
+      file.content !== undefined ? { path: file.path, content: file.content } : { path: file.path };
+    existingFiles.push(copy);
+    if (cleanRelPath(file.path) !== target) nextFiles.push(copy);
+  }
+  const orderedVars: EnvironmentVariable[] = [];
+  for (const variable of ordered.values()) orderedVars.push(variable);
+  const content = formatDotenv(orderedVars);
+  if (content) nextFiles.push({ path: target, content });
   const changed = !sameEnvFiles(nextFiles, existingFiles);
   const patch: EnvironmentPatch = changed ? { files: nextFiles } : {};
   return { patch, hasChanges: changed, invalid, heldSecrets: [] };
@@ -522,22 +590,25 @@ export function buildQuickDirectoryRenamePatch(
   }
   const oldPath = directoryEnvFilePath(oldDir);
   const newPath = directoryEnvFilePath(newDir);
-  const clean = (path: string) =>
-    path
-      .replaceAll("\\", "/")
-      .replace(/^(\.\/)+/, "")
-      .replace(/^\/+/, "");
-  const existingFiles = (environment.files ?? []).map((file): EnvironmentFile => ({
-    path: file.path,
-    ...(file.content !== undefined ? { content: file.content } : {}),
-  }));
+  const rawFiles = environment.files ?? [];
+  const existingFiles: EnvironmentFile[] = [];
+  const nextFiles: EnvironmentFile[] = [];
+  for (let i = 0; i < rawFiles.length; i += 1) {
+    const file = rawFiles[i]!;
+    const copy: EnvironmentFile =
+      file.content !== undefined ? { path: file.path, content: file.content } : { path: file.path };
+    existingFiles.push(copy);
+    const cleaned = cleanRelPath(file.path);
+    if (cleaned !== oldPath && cleaned !== newPath) nextFiles.push(copy);
+  }
   const invalid: string[] = [];
   const sourceVars: EnvironmentVariable[] = [];
   if (activeDraftRows) {
     const ordered = new Map<string, string>();
-    for (const row of activeDraftRows) {
-      if (row.name.trim() === "" && row.value === "") continue;
+    for (let i = 0; i < activeDraftRows.length; i += 1) {
+      const row = activeDraftRows[i]!;
       const name = row.name.trim();
+      if (name === "" && row.value === "") continue;
       if (!NAME.test(name)) {
         invalid.push(name || "(empty)");
         continue;
@@ -547,22 +618,27 @@ export function buildQuickDirectoryRenamePatch(
     }
     for (const [name, value] of ordered) sourceVars.push({ name, value });
   } else {
-    for (const row of quickRowsForDirectory(environment, oldDir)) {
+    const oldRows = quickRowsForDirectory(environment, oldDir);
+    for (let i = 0; i < oldRows.length; i += 1) {
+      const row = oldRows[i]!;
       sourceVars.push({ name: row.name, value: row.value });
     }
   }
   const merged = new Map<string, string>();
-  for (const row of quickRowsForDirectory(environment, newDir)) merged.set(row.name, row.value);
-  for (const item of sourceVars) {
+  const targetRows = quickRowsForDirectory(environment, newDir);
+  for (let i = 0; i < targetRows.length; i += 1) {
+    const row = targetRows[i]!;
+    merged.set(row.name, row.value);
+  }
+  for (let i = 0; i < sourceVars.length; i += 1) {
+    const item = sourceVars[i]!;
     merged.delete(item.name);
     merged.set(item.name, item.value);
   }
-  const otherFiles = existingFiles.filter((file) => {
-    const cleaned = clean(file.path);
-    return cleaned !== oldPath && cleaned !== newPath;
-  });
-  const content = formatDotenv([...merged].map(([name, value]) => ({ name, value })));
-  const nextFiles = content ? [...otherFiles, { path: newPath, content }] : otherFiles;
+  const mergedVars: EnvironmentVariable[] = [];
+  for (const [name, value] of merged) mergedVars.push({ name, value });
+  const content = formatDotenv(mergedVars);
+  if (content) nextFiles.push({ path: newPath, content });
   const changed = !sameEnvFiles(nextFiles, existingFiles);
   return { patch: changed ? { files: nextFiles } : {}, hasChanges: changed, invalid, heldSecrets: [] };
 }
