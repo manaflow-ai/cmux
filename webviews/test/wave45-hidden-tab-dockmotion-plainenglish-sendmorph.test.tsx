@@ -7,7 +7,7 @@ import { parsePatchFiles } from "@pierre/diffs";
 import { watchDockMotion } from "../src/agent-session/acpmux/list/listDockMotion";
 import { PlainEnglishView, type PlainEnglishFile } from "../src/diff-viewer/PlainEnglishView";
 import { SummaryStore, type SummaryFileDiff } from "../src/diff-viewer/hunkSummaries";
-import type { DiffViewerLabelResolver } from "../src/diff-viewer/labels";
+import type { DiffViewerLabelResolver } from "../src/labels";
 import { MOTION_SETTLE_MS } from "../src/motion/scale.generated";
 import { noteSendFromLatest, noteSendOrigins, playSendMorph } from "../src/agent-session/acpmux/conversation/sendMorph";
 import { settleReact } from "./support/domTeardown";
