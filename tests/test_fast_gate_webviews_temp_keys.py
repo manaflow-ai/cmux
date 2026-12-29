@@ -20,7 +20,9 @@ import subprocess
 import shutil
 import contextlib
 import io
+import json
 import os
+import socket
 import threading
 import time
 from unittest import mock
@@ -397,6 +399,252 @@ class EarlyBaseOverlapTests(unittest.TestCase):
                         f"base prep must start before slow merge check finishes: {events}")
         self.assertLess(elapsed, 0.55, f"expected overlap to finish near 0.35s, took {elapsed:.3f}s ({events})")
 
+
+
+class _FakePrismdWebviewsServer:
+    def __init__(self, sock_path: str) -> None:
+        self._sock_path = sock_path
+        self._stop = threading.Event()
+        self.ac_store: dict[str, bytes] = {}
+        self.put_headers: list[dict[str, str]] = []
+        self.requests: list[tuple[str, str]] = []
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.bind(sock_path)
+        self._sock.listen(16)
+        self._sock.settimeout(0.2)
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _read_request(self, conn):
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return None
+            buf += chunk
+        head, rest = buf.split(b"\r\n\r\n", 1)
+        lines = head.decode("utf-8", errors="replace").split("\r\n")
+        parts = lines[0].split(" ")
+        if len(parts) < 2:
+            return None
+        method, raw_path = parts[0], parts[1]
+        headers: dict[str, str] = {}
+        for ln in lines[1:]:
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        content_len = int(headers.get("content-length", "0") or "0")
+        while len(rest) < content_len:
+            chunk = conn.recv(min(65536, content_len - len(rest)))
+            if not chunk:
+                break
+            rest += chunk
+        return method, raw_path, headers, rest[:content_len]
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                conn.settimeout(2.0)
+                try:
+                    parsed = self._read_request(conn)
+                except OSError:
+                    continue
+                if parsed is None:
+                    continue
+                method, raw_path, headers, req_body = parsed
+                path = raw_path.split("?", 1)[0]
+                self.requests.append((method, path))
+                if (method, path) == ("POST", "/v1/ac/has"):
+                    req_json = json.loads(req_body.decode("utf-8"))
+                    keys = req_json.get("keys") or []
+                    present = [k for k in keys if f"/v1/ac/{k}" in self.ac_store]
+                    missing = [k for k in keys if f"/v1/ac/{k}" not in self.ac_store]
+                    body = json.dumps({"present": present, "missing": missing}).encode("utf-8")
+                    status = "200 OK"
+                elif path.startswith("/v1/ac/"):
+                    if method == "PUT":
+                        self.ac_store[path] = req_body
+                        self.put_headers.append(headers)
+                        body = b'{"ok":true}'
+                        status = "201 Created"
+                    elif method == "GET":
+                        if path in self.ac_store:
+                            body = self.ac_store[path]
+                            status = "200 OK"
+                        else:
+                            body = b'{"error":"miss"}'
+                            status = "404 Not Found"
+                    else:
+                        body = b'{"error":"method not allowed"}'
+                        status = "405 Method Not Allowed"
+                else:
+                    body = b'{"error":"not found"}'
+                    status = "404 Not Found"
+                resp = (
+                    f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
+                    f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+                ).encode("utf-8") + body
+                try:
+                    conn.sendall(resp)
+                except OSError:
+                    pass
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=2.0)
+        try:
+            os.unlink(self._sock_path)
+        except OSError:
+            pass
+
+
+class PrismActionCache(unittest.TestCase):
+    def test_scoped_cross_commit_hit_invalidation_dirty_and_opt_out(self) -> None:
+        if not hasattr(socket, "AF_UNIX"):
+            self.skipTest("AF_UNIX required")
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "webviews" / "src").mkdir(parents=True)
+            (repo / "Sources").mkdir(parents=True)
+            (repo / "webviews" / "src" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (repo / "Sources" / "App.swift").write_text("let a = 1\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True,
+                timeout=10,
+            )
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismdWebviewsServer(sock)
+            calls: list[str] = []
+            fail_checks: set[str] = set()
+
+            def fake_run(wv, check, fixit=False):
+                calls.append(check)
+                if check in fail_checks:
+                    return (1, f"{check}: simulated failure\n")
+                return (0, f"{check}: green\n")
+
+            def invoke(extra_args=(), env_extra=None):
+                buf = io.StringIO()
+                env_patch = {"PRISM_DAEMON_SOCKET": sock, "WEBVIEWS_CHECKS_JOBS": "2"}
+                if env_extra:
+                    env_patch.update(env_extra)
+                with (
+                    mock.patch.dict(os.environ, env_patch, clear=False),
+                    mock.patch.object(checks, "_bun_version", return_value="1.2.3"),
+                    mock.patch.object(checks, "run_check", side_effect=fake_run),
+                    mock.patch.object(checks, "crash_retried", side_effect=lambda w, c, rc, out, f=False: (rc, out, False)),
+                    contextlib.redirect_stdout(buf),
+                ):
+                    rc = checks.main([
+                        "--repo", str(repo), "--no-install",
+                        "--only", "check:fixed-waits", "--only", "check:catalog-keys",
+                        *extra_args,
+                    ])
+                return rc, buf.getvalue()
+
+            try:
+                # 1. Cold run executes both and populates /v1/ac/ci-webviews/<digest64> with TTL header
+                rc1, out1 = invoke()
+                self.assertEqual(rc1, 0, out1)
+                self.assertEqual(sorted(calls), ["check:catalog-keys", "check:fixed-waits"])
+                self.assertEqual(len(srv.ac_store), 2)
+                self.assertTrue(all(k.startswith("/v1/ac/ci-webviews/") for k in srv.ac_store))
+                self.assertTrue(all(h.get("x-prism-ttl-seconds") == "604800" for h in srv.put_headers))
+                self.assertIn(("POST", "/v1/ac/has"), srv.requests)
+
+                # 2. Warm run on same clean tree hits prismd for BOTH checks without calling run_check
+                calls.clear()
+                rc2, out2 = invoke()
+                self.assertEqual(rc2, 0, out2)
+                self.assertEqual(calls, [])
+                self.assertIn("webviews checks: 2/2 cached (prismd)", out2)
+                self.assertIn("webviews checks: all passed", out2)
+
+                # 3. Cross-commit scoped hit: unrelated Swift commit keeps pure webviews check cached, invalidates cross-surface check
+                (repo / "Sources" / "App.swift").write_text("let a = 2\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "add", "Sources/App.swift"], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2-swift"],
+                    check=True,
+                    timeout=10,
+                )
+                calls.clear()
+                rc3, out3 = invoke()
+                self.assertEqual(rc3, 0, out3)
+                self.assertEqual(calls, ["check:catalog-keys"])
+                self.assertIn("webviews checks: 1/2 cached (prismd)", out3)
+
+                # 4. Webviews edit invalidates check:fixed-waits
+                (repo / "webviews" / "src" / "a.ts").write_text("export const x = 2;\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "add", "webviews/src/a.ts"], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c3-webviews"],
+                    check=True,
+                    timeout=10,
+                )
+                calls.clear()
+                rc4, out4 = invoke()
+                self.assertEqual(rc4, 0, out4)
+                self.assertEqual(sorted(calls), ["check:catalog-keys", "check:fixed-waits"])
+                self.assertNotIn("cached (prismd)", out4)
+
+                # 5. Opt-outs (--no-prism-cache, CMUX_PRISMD_DISABLE=1, Rule #0 PRISM_DAEMON_SOCKET="") bypass cache
+                for extra_args, env_override in (
+                    (["--no-prism-cache"], {}),
+                    ([], {"CMUX_PRISMD_DISABLE": "1"}),
+                    ([], {"PRISM_DAEMON_SOCKET": ""}),
+                ):
+                    calls.clear()
+                    rc_opt, out_opt = invoke(extra_args=extra_args, env_extra=env_override)
+                    self.assertEqual(rc_opt, 0, out_opt)
+                    self.assertEqual(sorted(calls), ["check:catalog-keys", "check:fixed-waits"])
+                    self.assertNotIn("cached (prismd)", out_opt)
+
+                # 6. Dirty tree fails closed (no cached hit, no write)
+                (repo / "webviews" / "src" / "a.ts").write_text("export const x = 3;\n", encoding="utf-8")
+                calls.clear()
+                rc_dirty, out_dirty = invoke()
+                self.assertEqual(rc_dirty, 0, out_dirty)
+                self.assertEqual(sorted(calls), ["check:catalog-keys", "check:fixed-waits"])
+                self.assertNotIn("cached (prismd)", out_dirty)
+                subprocess.run(["git", "-C", str(repo), "checkout", "--", "webviews/src/a.ts"], check=True, timeout=10)
+
+                # 7. Failing checks are NEVER cached
+                (repo / "webviews" / "src" / "a.ts").write_text("export const x = 4;\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "add", "webviews/src/a.ts"], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c4-fail"],
+                    check=True,
+                    timeout=10,
+                )
+                fail_checks.add("check:fixed-waits")
+                calls.clear()
+                rc_fail, _ = invoke()
+                self.assertEqual(rc_fail, 1)
+                fail_checks.clear()
+                calls.clear()
+                rc_pass, out_pass = invoke()
+                self.assertEqual(rc_pass, 0, out_pass)
+                # check:catalog-keys passed on c4-fail so it hits; check:fixed-waits failed so it MUST re-run!
+                self.assertEqual(calls, ["check:fixed-waits"])
+                self.assertIn("webviews checks: 1/2 cached (prismd)", out_pass)
+            finally:
+                srv.close()
 
 if __name__ == "__main__":
     unittest.main()

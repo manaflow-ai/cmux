@@ -46,6 +46,7 @@ import argparse
 import concurrent.futures
 import contextlib
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -53,6 +54,7 @@ from collections import Counter
 import re
 import signal
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -63,6 +65,10 @@ try:
     import fcntl
 except ImportError:  # Windows
     fcntl = None
+try:
+    import pwd
+except ImportError:  # Windows
+    pwd = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
@@ -914,6 +920,359 @@ class BaseTree:
             shutil.rmtree(self.path.parent, ignore_errors=True)
 
 
+_PRISM_WEBVIEWS_AC_SCOPE = "ci-webviews"
+_PRISM_WEBVIEWS_AC_SCHEMA = "cmux-webviews-checks/v1"
+_PRISM_WEBVIEWS_AC_TTL_S = 604800
+_PRISM_CONNECT_TIMEOUT_S = 0.5
+_PRISM_IO_TIMEOUT_S = 2.0
+_PRISM_MAX_OUTPUT_BYTES = 56000
+_PRISM_MAX_BODY_BYTES = 60000
+_PRISM_HAS_BATCH_SIZE = 256
+
+# Pure webviews/ checks that read ONLY files under webviews/ (plus optional CMUX_WEB_LINT_CHANGED_FILES).
+# Keying these on HEAD:webviews lets commits/PRs touching Swift/Rust/CI/backend/docs hit prismd cross-commit.
+_PRISM_PURE_WEBVIEWS_CHECKS = frozenset({
+    "check:effect-cleanup",
+    "check:browser-lanes",
+    "check:fixed-waits",
+    "check:whole-list-rows",
+    "check:unbounded-list-maps",
+    "check:design-tokens",
+    "check:ui-review",
+    "check:popup-hover-reveals",
+    "check:surface-bypass",
+    "check:status-outside-dot",
+    "check:refresh-exports",
+    "check:stable-ref-reads",
+})
+_PRISM_TYPECHECK_EXTRA_PATHS = (
+    "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+    "cmux-tui/crates/cmux-github-refs",
+    "cmux-tui/Cargo.toml",
+    "cmux-tui/Cargo.lock",
+    "schemas/settings",
+)
+
+
+class _PrismUnixConn(http.client.HTTPConnection):
+    def __init__(self, sock_path: str, timeout: float = _PRISM_IO_TIMEOUT_S) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self) -> None:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._sock_path)
+        self.sock = s
+
+
+def _prism_is_disabled(env: dict[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if e.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return True
+    if e.get("CMUX_PRISM_DAEMON", "").strip().lower() in ("0", "off", "false", "no"):
+        return True
+    if e.get("CMUX_WEBVIEWS_CHECKS_NO_PRISM_CACHE", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    return False
+
+
+def _prism_probe_socket(path: str, timeout_s: float = _PRISM_CONNECT_TIMEOUT_S) -> bool:
+    if not path or not hasattr(socket, "AF_UNIX"):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def _prism_resolve_socket(env: dict[str, str] | None = None) -> str:
+    if not hasattr(socket, "AF_UNIX"):
+        return ""
+    e = os.environ if env is None else env
+    if _prism_is_disabled(e):
+        return ""
+    # Rule #0 (Yield-If-Set): preserve explicit PRISM_DAEMON_SOCKET, including "".
+    if "PRISM_DAEMON_SOCKET" in e:
+        explicit = e.get("PRISM_DAEMON_SOCKET", "").strip()
+        return explicit if (explicit and _prism_probe_socket(explicit)) else ""
+    candidates: list[str] = []
+    if e.get("CMUX_PRISMD_SOCKET"):
+        candidates.append(e["CMUX_PRISMD_SOCKET"])
+    real_home = ""
+    if pwd is not None:
+        try:
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            real_home = ""
+    if real_home:
+        candidates.append(os.path.join(real_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    env_home = e.get("HOME", "")
+    if env_home and env_home != real_home:
+        candidates.append(os.path.join(env_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    candidates.append("/run/cmux-prismd/prismd.sock")
+    for cand in candidates:
+        if _prism_probe_socket(cand):
+            return cand
+    return ""
+
+
+def _prism_ac_has_batch(sock_path: str, digests: list[str]) -> set[str] | None:
+    if not sock_path or not digests:
+        return set()
+    prefix = f"{_PRISM_WEBVIEWS_AC_SCOPE}/"
+    present: set[str] = set()
+    for i in range(0, len(digests), _PRISM_HAS_BATCH_SIZE):
+        chunk = digests[i : i + _PRISM_HAS_BATCH_SIZE]
+        body = json.dumps({"keys": [prefix + d for d in chunk]}, separators=(",", ":")).encode("utf-8")
+        conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+        try:
+            conn.request(
+                "POST",
+                "/v1/ac/has",
+                body=body,
+                headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
+            )
+            resp = conn.getresponse()
+            raw = resp.read(262144)
+            if resp.status != 200:
+                return None
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("present"), list):
+                return None
+            for k in data["present"]:
+                if isinstance(k, str):
+                    present.add(k[len(prefix):] if k.startswith(prefix) else k)
+        except Exception:  # noqa: BLE001 - fail-open local cache
+            return None
+        finally:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+    return present
+
+
+def _prism_ac_get(sock_path: str, digest_hex: str) -> dict | None:
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_WEBVIEWS_AC_SCOPE}/{digest_hex}")
+        resp = conn.getresponse()
+        raw = resp.read(_PRISM_MAX_BODY_BYTES + 16384)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return None
+        if data.get("schema") != _PRISM_WEBVIEWS_AC_SCHEMA or data.get("ok") is not True:
+            return None
+        if not isinstance(data.get("output"), str):
+            return None
+        return data
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
+    try:
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return False
+    if len(body) > _PRISM_MAX_BODY_BYTES:
+        return False
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_WEBVIEWS_AC_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_WEBVIEWS_AC_TTL_S),
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_git(repo: Path, *args: str) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _prism_repo_is_clean(repo: Path, pathspecs: tuple[str, ...] = ()) -> bool:
+    args = ["status", "--porcelain", "--untracked-files=normal"]
+    if pathspecs:
+        args.extend(["--", *pathspecs])
+    status = _prism_git(repo, *args)
+    return status == ""
+
+
+def _prism_ls_tree_entries(repo: Path, ref: str, pathspecs: tuple[str, ...]) -> list[list[str]] | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "ls-tree", "-z", ref, "--", *pathspecs],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    entries: list[list[str]] = []
+    for rec in proc.stdout.split(b"\0"):
+        if not rec:
+            continue
+        tab = rec.find(b"\t")
+        if tab <= 0:
+            return None
+        meta = rec[:tab].decode("utf-8", errors="replace").split()
+        if len(meta) < 3:
+            return None
+        rel = os.fsdecode(rec[tab + 1:])
+        entries.append([rel, meta[0], meta[2]])
+    entries.sort()
+    return entries
+
+
+def _prism_xcstrings_stage(repo: Path) -> list[list[str]] | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "ls-files", "--stage", "-z", "--", "*.xcstrings"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    entries: list[list[str]] = []
+    for rec in proc.stdout.split(b"\0"):
+        if not rec:
+            continue
+        tab = rec.find(b"\t")
+        if tab <= 0:
+            return None
+        meta = rec[:tab].decode("utf-8", errors="replace").split()
+        if len(meta) < 3:
+            return None
+        rel = os.fsdecode(rec[tab + 1:])
+        entries.append([rel, meta[0], meta[1]])
+    entries.sort()
+    return entries
+
+
+def _prism_changed_scope_digest(env: dict[str, str] | None = None) -> str:
+    e = os.environ if env is None else env
+    changed_path = e.get(CHANGED_FILES_ENV, "").strip()
+    if not changed_path:
+        return "full-scan"
+    try:
+        lines = sorted({ln.strip() for ln in Path(changed_path).read_text(encoding="utf-8").splitlines() if ln.strip()})
+    except OSError:
+        return ""
+    webviews_lines = [ln for ln in lines if ln == "webviews" or ln.startswith("webviews/")]
+    return "scoped:" + hashlib.sha256("\n".join(webviews_lines).encode("utf-8")).hexdigest()
+
+
+def _prism_build_head_cache_keys(repo: Path, webviews: Path, checks: list[str], *, fixit: bool = True) -> dict[str, str]:
+    """Compute sound content-addressed prismd AC keys for clean-tree webviews HEAD checks."""
+    head_tree = _prism_git(repo, "rev-parse", "--verify", "HEAD^{tree}")
+    if not head_tree:
+        return {}
+    changed_digest = _prism_changed_scope_digest()
+    if not changed_digest:
+        return {}
+    try:
+        script_sha = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
+    except OSError:
+        return {}
+    webviews_trees = _prism_ls_tree_entries(repo, "HEAD", ("webviews",))
+    if not webviews_trees:
+        return {}
+
+    bun_ver = _bun_version()
+    base_meta = {
+        "schema": _PRISM_WEBVIEWS_AC_SCHEMA,
+        "script_sha256": script_sha,
+        "bun": bun_ver,
+        "platform": sys.platform,
+        "arch": platform.machine(),
+        "fixit": bool(fixit),
+        "changed_scope": changed_digest,
+    }
+
+    typecheck_extra = None
+    typecheck_xcstrings = None
+    typecheck_strings_sha = None
+    if "typecheck" in checks:
+        typecheck_extra = _prism_ls_tree_entries(repo, "HEAD", ("webviews", *_PRISM_TYPECHECK_EXTRA_PATHS))
+        typecheck_xcstrings = _prism_xcstrings_stage(repo)
+        gen_strings = webviews / "generated" / "strings.json"
+        if gen_strings.is_file():
+            try:
+                typecheck_strings_sha = hashlib.sha256(gen_strings.read_bytes()).hexdigest()
+            except OSError:
+                typecheck_strings_sha = None
+        else:
+            typecheck_strings_sha = "absent"
+
+    keys: dict[str, str] = {}
+    for check in checks:
+        if check in _PRISM_PURE_WEBVIEWS_CHECKS:
+            key_doc = {**base_meta, "tier": "webviews-scoped", "check": check, "webviews_trees": webviews_trees}
+        elif check == "typecheck":
+            if typecheck_extra is None or typecheck_xcstrings is None or typecheck_strings_sha is None:
+                key_doc = {**base_meta, "tier": "repo-tree", "check": check, "head_tree": head_tree}
+            else:
+                key_doc = {
+                    **base_meta,
+                    "tier": "typecheck-scoped",
+                    "check": check,
+                    "trees": typecheck_extra,
+                    "xcstrings": typecheck_xcstrings,
+                    "generated_strings_sha": typecheck_strings_sha,
+                }
+        else:
+            key_doc = {**base_meta, "tier": "repo-tree", "check": check, "head_tree": head_tree}
+        keys[check] = hashlib.sha256(
+            json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+    return keys
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="", help="the base sha (or ref) to compare with; none charges every red")
@@ -925,6 +1284,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip", action="append", default=[], metavar="CHECK", help="leave this check out (repeat)")
     parser.add_argument("--advisory-out", type=Path, default=None,
                         help="the nightly: lint-class reds go to this JSON report and never fail the run")
+    parser.add_argument("--no-prism-cache", action="store_true",
+                        help="disable fail-open local prismd Action Cache lookup/write for clean-tree webviews checks")
     args = parser.parse_args(argv)
     unknown = sorted(set(args.only + args.skip) - set(CHECKS))
     if unknown:
@@ -960,13 +1321,34 @@ def main(argv: list[str] | None = None) -> int:
         # The checks are independent reads of the one installed tree: run them side by side (the serial sum was
         # 280 s of 35 checks on 2026-11-28, the longest 63 s), then judge them in CHECKS order so the output and
         # the base comparison read as before. WEBVIEWS_CHECKS_JOBS=1 restores the serial order.
+        prism_sock = ""
+        prism_head_sha = ""
+        prism_keys: dict[str, str] = {}
+        prism_cached_results: dict[str, tuple[int, str]] = {}
+        prism_clean_scope: tuple[str, ...] = ("webviews",) if (checks and all(c in _PRISM_PURE_WEBVIEWS_CHECKS for c in checks)) else ()
+        if not args.no_prism_cache and webviews.is_dir():
+            prism_sock = _prism_resolve_socket()
+            if prism_sock and _prism_repo_is_clean(repo, prism_clean_scope):
+                prism_head_sha = _prism_git(repo, "rev-parse", "--verify", "HEAD") or ""
+                if prism_head_sha:
+                    prism_keys = _prism_build_head_cache_keys(repo, webviews, checks, fixit=True)
+                    if prism_keys:
+                        present = _prism_ac_has_batch(prism_sock, list(dict.fromkeys(prism_keys.values())))
+                        for check in checks:
+                            ck = prism_keys.get(check)
+                            if ck and (present is None or ck in present):
+                                cached_doc = _prism_ac_get(prism_sock, ck)
+                                if cached_doc is not None:
+                                    prism_cached_results[check] = (0, cached_doc["output"])
+
         jobs = max(1, int(os.environ.get("WEBVIEWS_CHECKS_JOBS") or min(usable_cpus(), 6)))
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
         base_pool: concurrent.futures.ThreadPoolExecutor | None = None
         base_prep_pool: concurrent.futures.ThreadPoolExecutor | None = None
         base_ready_future: concurrent.futures.Future | None = None
         early_base_futures: dict[str, concurrent.futures.Future] = {}
-        futures = {check: pool.submit(run_check, webviews, check, True) for check in submit_order(checks)}
+        uncached_checks = [c for c in checks if c not in prism_cached_results]
+        futures = {check: pool.submit(run_check, webviews, check, True) for check in submit_order(uncached_checks)}
 
         def _base_has_script(base_wv: Path, check: str) -> bool:
             script = NEW_CHECK_SCRIPTS.get(check)
@@ -998,7 +1380,7 @@ def main(argv: list[str] | None = None) -> int:
         # the others held; killed again, it is an infra red named as one, never compared as findings.
         # Non-killed failing checks start base worktree setup + base comparison as soon as they fail (overlapping
         # with long checks like check:bundle-matrix), using thread-local env drops so merge checks stay scoped.
-        done: dict[str, tuple[int, str]] = {}
+        done: dict[str, tuple[int, str]] = dict(prism_cached_results)
         if jobs > 1 and base is not None:
             future_to_check = {fut: check for check, fut in futures.items()}
             for fut in concurrent.futures.as_completed(future_to_check):
@@ -1013,17 +1395,37 @@ def main(argv: list[str] | None = None) -> int:
                         base_pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
                     early_base_futures[check] = base_pool.submit(_run_base_when_ready, check)
         else:
-            done = {check: futures[check].result() for check in checks}
+            for check in uncached_checks:
+                done[check] = futures[check].result()
         pool.shutdown(wait=True)
         merge_judged: dict[str, tuple[int, str, bool, str]] = {}
         need_base: list[str] = []
         for check in checks:
             orig_code, orig_output = done[check]
+            if check in prism_cached_results:
+                merge_judged[check] = (0, orig_output, False, "")
+                continue
             code, output, killed = crash_retried(webviews, check, orig_code, orig_output, True)
             retry_output = output if (code and output is not orig_output) else ""
             merge_judged[check] = (code, output, killed, retry_output)
             if not killed and code != 0 and base is not None:
                 need_base.append(check)
+        if prism_sock and prism_keys and prism_head_sha:
+            to_put = [
+                (prism_keys[check], merge_judged[check][1])
+                for check in uncached_checks
+                if check in prism_keys
+                and merge_judged[check][0] == 0
+                and not merge_judged[check][2]
+                and len(merge_judged[check][1].encode("utf-8", errors="replace")) <= _PRISM_MAX_OUTPUT_BYTES
+            ]
+            if to_put and _prism_repo_is_clean(repo, prism_clean_scope) and _prism_git(repo, "rev-parse", "--verify", "HEAD") == prism_head_sha:
+                for ck, out_text in to_put:
+                    _prism_ac_put(
+                        prism_sock,
+                        ck,
+                        {"schema": _PRISM_WEBVIEWS_AC_SCHEMA, "ok": True, "output": out_text},
+                    )
         # Run any remaining failing check's base comparison side by side too (same pool width and submit_order),
         # then report and judge in CHECKS order so output, annotations and verdicts match serial execution byte-for-byte.
         if base_ready_future is not None:
@@ -1151,6 +1553,8 @@ def main(argv: list[str] | None = None) -> int:
         report = {"failed": [{"check": c, "findings": shown.get(c, [])[:ADVISORY_EXCERPT]} for c in advisory]}
         args.advisory_out.parent.mkdir(parents=True, exist_ok=True)
         args.advisory_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if prism_cached_results:
+        safe_print(f"webviews checks: {len(prism_cached_results)}/{len(checks)} cached (prismd)", flush=True)
     safe_print(f"webviews checks: {', '.join(failed) + ' failed' if failed else 'all passed'}", flush=True)
     if failed and not any(c not in advisory for c in failed):
         _mark_excused("advisory-only:" + ",".join(failed))
