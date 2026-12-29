@@ -20,16 +20,31 @@ export const DEFAULT_STATUS_VERB_CONFIG: StatusVerbConfig = {
 };
 
 const THINKING_CONFIG: StatusVerbConfig = DEFAULT_STATUS_VERB_CONFIG;
+const ROTATE_VERBS = [] as const;
+const ROTATE_CONFIG: StatusVerbConfig = { mode: "rotate", verbs: ROTATE_VERBS };
+const WHITESPACE_RUN_RE = /\s+/g;
 
 const cleanVerb = (value: unknown): string | undefined => {
   if (typeof value !== "string") return undefined;
-  const verb = value.trim().replace(/\s+/g, " ");
+  const verb = value.trim().replace(WHITESPACE_RUN_RE, " ");
   return verb.length > 0 ? verb : undefined;
 };
 
 const verbsFrom = (value: unknown): string[] => {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [];
-  return [...new Set(values.map(cleanVerb).filter((verb): verb is string => verb !== undefined))];
+  const raw = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : undefined;
+  if (!raw || raw.length === 0) return [];
+  const out: string[] = [];
+  const seen = raw.length > 1 ? new Set<string>() : undefined;
+  for (let i = 0; i < raw.length; i += 1) {
+    const verb = cleanVerb(raw[i]);
+    if (verb === undefined) continue;
+    if (seen) {
+      if (seen.has(verb)) continue;
+      seen.add(verb);
+    }
+    out.push(verb);
+  }
+  return out;
 };
 
 /// The setting's mode and comma-separated custom list, as they arrive from ChatDisplay's map.
@@ -38,7 +53,7 @@ export function resolveStatusVerbConfig(values: unknown): StatusVerbConfig {
   const record = values as Record<string, unknown>;
   const mode = record["agentPane.display.statusVerbs.mode"];
   const custom = record["agentPane.display.statusVerbs.custom"];
-  if (mode === "rotate") return { mode: "rotate", verbs: [] };
+  if (mode === "rotate") return ROTATE_CONFIG;
   if (mode === "thinking") return THINKING_CONFIG;
   if (mode === "custom") {
     const verbs = verbsFrom(custom);
@@ -47,10 +62,14 @@ export function resolveStatusVerbConfig(values: unknown): StatusVerbConfig {
   return DEFAULT_STATUS_VERB_CONFIG;
 }
 
-const sameConfig = (left: StatusVerbConfig, right: StatusVerbConfig) =>
-  left.mode === right.mode &&
-  left.verbs.length === right.verbs.length &&
-  left.verbs.every((verb, i) => verb === right.verbs[i]);
+const sameConfig = (left: StatusVerbConfig, right: StatusVerbConfig): boolean => {
+  if (left === right) return true;
+  if (left.mode !== right.mode || left.verbs.length !== right.verbs.length) return false;
+  for (let i = 0; i < left.verbs.length; i += 1) {
+    if (left.verbs[i] !== right.verbs[i]) return false;
+  }
+  return true;
+};
 
 let current: StatusVerbConfig = DEFAULT_STATUS_VERB_CONFIG;
 const listeners = new Set<() => void>();
