@@ -7,13 +7,18 @@ import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)";
 type ThemeWindow = Window & { cmuxTheme?: { current?: { colorScheme?: string } | null } };
 
+const NOOP = () => undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 let watchedWindow: Window | null = null;
 let attachedWindow: Window | null = null;
 let attachedMedia: MediaQueryList | undefined;
 let unsubscribeVisibility: (() => void) | undefined;
 const notify = () => {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 };
 
 function attachListeners(win: Window): void {
@@ -41,8 +46,9 @@ function read(): "light" | "dark" {
 
 export function subscribeColorScheme(listener: () => void): () => void {
   const win = globalThis.window;
-  if (!win) return () => undefined;
+  if (!win) return NOOP;
   listeners.add(listener);
+  listenersSnapshot = null;
   if (!watchedWindow) {
     watchedWindow = win;
     const doc = win.document;
@@ -56,7 +62,7 @@ export function subscribeColorScheme(listener: () => void): () => void {
     }, doc);
   }
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) {
       unsubscribeVisibility?.();
       unsubscribeVisibility = undefined;

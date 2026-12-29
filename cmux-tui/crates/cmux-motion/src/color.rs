@@ -27,12 +27,16 @@ pub fn mix_rgba(from: [f64; 4], to: [f64; 4], t: f64, space: ColorSpace) -> [f64
     if alpha <= 0. {
         return [0., 0., 0., 0.];
     }
-    let a = components(from, space);
-    let b = components(to, space);
-    let mut mixed = [0.; 3];
-    for i in 0..3 {
-        mixed[i] = (a[i] * from[3] + (b[i] * to[3] - a[i] * from[3]) * t) / alpha;
-    }
+    let [a0, a1, a2] = components(from, space);
+    let [b0, b1, b2] = components(to, space);
+    let fa = from[3];
+    let ta = to[3];
+    let inv_alpha = 1. / alpha;
+    let mixed = [
+        (a0 * fa + (b0 * ta - a0 * fa) * t) * inv_alpha,
+        (a1 * fa + (b1 * ta - a1 * fa) * t) * inv_alpha,
+        (a2 * fa + (b2 * ta - a2 * fa) * t) * inv_alpha,
+    ];
     let [r, g, bl] = color(mixed, space);
     [r, g, bl, alpha.clamp(0., 1.)]
 }

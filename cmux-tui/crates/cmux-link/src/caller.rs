@@ -167,7 +167,7 @@ pub fn peer_pid(fd: std::os::fd::RawFd) -> io::Result<Option<u32>> {
 #[cfg(target_vendor = "apple")]
 pub fn peer_pid(fd: std::os::fd::RawFd) -> io::Result<Option<u32>> {
     let mut pid: libc::pid_t = 0;
-    let mut length = size_of::<libc::pid_t>() as libc::socklen_t;
+    let mut length = libc::socklen_t::try_from(size_of::<libc::pid_t>()).unwrap_or(0);
     // SAFETY: both out-pointers are valid for writes of the lengths passed.
     let result = unsafe {
         libc::getsockopt(
