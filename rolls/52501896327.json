@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52501896327",
+  "recorded_at": "2026-12-29T10:50:15Z",
+  "reason": "cmux-tui 1f7042e4240d changes the image's cmux-tui (pinned 52900bb63fe4)",
+  "dry_run": false,
+  "cmux_tui": "1f7042e4240d0f1c47abd252122b187a2fb57888",
+  "fixes": [
+    {
+      "sha": "1f7042e4240d0f1c47abd252122b187a2fb57888",
+      "mergedAt": "2026-12-29T10:15:55Z",
+      "subject": "perf(cmux-wg-tun): batch burst accounting and clocks, zero-alloc utun/resolve paths, and panic-ratchet burn-down (#91039)"
+    },
+    {
+      "sha": "83dd33eecccb58ab9ac092bc2bcfe7cf2a5ffd47",
+      "mergedAt": "2026-12-29T10:05:49Z",
+      "subject": "perf(cmux-next,webviews,policy): slim turn-states & agent-pane session scans and cache verified daemon endpoint (#90696)"
+    },
+    {
+      "sha": "6e482a05e6242179bbe3ceec0bd76651db8a89a3",
+      "mergedAt": "2026-12-29T01:58:46-08:00",
+      "subject": "fix(cmux-tui-core): skip .git dirs without valid HEAD during git HEAD discovery (#91012)"
+    },
+    {
+      "sha": "996f71c7ec48aa8d273a23a65525ecebc99eccde",
+      "mergedAt": "2026-12-29T09:53:58Z",
+      "subject": "perf(cmux-netwatch): stack pollfd buffer, single-check event decode, and panic-ratchet burn-down (#91023)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T10:50:15Z",
+    "snapshot_id": "sh-077eeb2217b84c42b04c51390ea0dc9c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52501896327): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d1ed879f872f37822bea03e2b5147d3b27a5c2b6",
+    "image": "cloud-native-auto-1f7042e4-52501896327-1",
+    "revision": "ci-52501896327-1",
+    "at": "2026-12-29T10:50:15Z"
+  },
+  "rolled_back": false
+}
