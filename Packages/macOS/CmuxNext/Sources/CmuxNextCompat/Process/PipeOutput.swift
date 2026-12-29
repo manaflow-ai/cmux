@@ -1,5 +1,5 @@
+#if canImport(Darwin)
 public import Foundation
-import CmuxNextCompat
 import Darwin
 
 /// A child's stdout or stderr through a pipe, drained on its own thread while the child writes, so a chatty child
@@ -158,3 +158,4 @@ public final class PipeOutput: Sendable {
         }
     }
 }
+#endif
