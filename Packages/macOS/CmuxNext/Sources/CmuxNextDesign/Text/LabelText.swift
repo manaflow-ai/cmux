@@ -69,7 +69,7 @@ enum LabelText {
 
     private struct ParagraphStyleKey: Hashable {
         let alignment: Int
-        let lineBreak: Int
+        let lineBreak: UInt
         let strategy: UInt
         let tightens: Bool
     }
