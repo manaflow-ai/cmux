@@ -79,6 +79,8 @@ struct DiffFingerprintCapabilityTests {
         let frames = Self.frames(log)
         // The control connection and the git link's own connection: the link did reach the host.
         #expect(frames.filter { $0 == "identify" }.count == 2, "the git link did not dial its own connection: \(frames)")
+        #expect(frames.filter { $0 == "set-client-info" }.count == 2, "both links register their capabilities: \(frames)")
+        #expect(frames.filter { $0 == "subscribe" }.count == 1, "only the control link needs events: \(frames)")
         let asked = frames.filter { $0 == "git.fingerprint" }.count
         if modern {
             #expect(answers == Array(repeating: String(repeating: "f", count: 64), count: 3))

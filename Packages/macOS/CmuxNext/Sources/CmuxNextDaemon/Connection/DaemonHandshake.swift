@@ -26,7 +26,7 @@ struct DaemonHandshake {
         case let refusal?:
             throw await refuse(identity, refusal, on: transport)
         }
-        _ = try (replies[1].get(), replies[2].get())
+        for reply in replies.dropFirst() { _ = try reply.get() }
         return (identity, handshake.userOriginAllowed)
     }
 
