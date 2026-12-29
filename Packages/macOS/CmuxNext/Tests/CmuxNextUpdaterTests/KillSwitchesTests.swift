@@ -1,3 +1,4 @@
+@testable import CmuxNextWebUpdates
 import CmuxNextCompat
 import CmuxNextTestSupport
 import CmuxUpdater

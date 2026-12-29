@@ -1,6 +1,5 @@
-public import CmuxNextControl
-import CmuxNextPageContract
-public import CmuxNextUpdater
+import CmuxNextSettings
+public import CmuxNextWebUpdates
 public import Foundation
 
 /// The control methods that move this Mac to another build, for the App's control router:
@@ -9,11 +8,11 @@ public import Foundation
 /// revert nightlies to an older version convieniently".
 @MainActor
 public struct UpdateBuildControl {
-    public let updater: UpdaterService
+    public let updater: any UpdateBuildControlHost
     /// The daemons' state roots a rollback's store check reads (nil: cmux-tui's default).
     public let stateDirectories: @MainActor () -> [URL?]
 
-    public init(updater: UpdaterService, stateDirectories: @escaping @MainActor () -> [URL?]) {
+    public init(updater: any UpdateBuildControlHost, stateDirectories: @escaping @MainActor () -> [URL?]) {
         self.updater = updater
         self.stateDirectories = stateDirectories
     }
@@ -31,9 +30,9 @@ public struct UpdateBuildControl {
                 let directories = stateDirectories()
                 return .followUp {
                     do {
-                        let kept = try await UpdateDropBack(updater).run(to: build, checkOnly: check, stateDirectories: directories)
-                        return check ? .object(["allowed": true, "build": .string(kept.build)]) : .object(["rolled_back_to": .string(kept.build)])
-                    } catch let refusal as RollbackRefusal {
+                        let kept = try await updater.rollbackBuild(to: build, checkOnly: check, stateDirectories: directories)
+                        return check ? .object(["allowed": true, "build": .string(kept)]) : .object(["rolled_back_to": .string(kept)])
+                    } catch let refusal as UpdateBuildRollbackRefusal {
                         if check { return .object(["allowed": false, "reason": .string(refusal.message)]) }
                         throw ControlError(code: "rollback_refused", message: refusal.message)
                     }
@@ -43,11 +42,11 @@ public struct UpdateBuildControl {
             // with its date, commit, first change titles, and whether `updates.switch_build` takes it.
             // It reads the feed's notes, verdicts and pulled list, so it gets more than the 2 s deadline.
             .mainActor("updates.builds") { call in
-                let limit = UpdaterService.recentBuildsLimit(call.params["limit"]?.doubleValue)
+                let limit = Self.recentBuildsLimit(call.params["limit"]?.doubleValue)
                 return .followUp {
                     let builds = await updater.recentBuilds(limit: limit)
                     return await MainActor.run {
-                        JSONValue.object(["installed": .string(updater.identity.build), "switches": .bool(updater.switchesBuilds),
+                        JSONValue.object(["installed": .string(updater.runningBuild), "switches": .bool(updater.switchesBuilds),
                                           "builds": .array(builds.map(Self.json))])
                     }
                 }
@@ -68,6 +67,11 @@ public struct UpdateBuildControl {
                 }
             }.withDeadline(.fixed(.seconds(600))),
         ]
+    }
+
+    nonisolated static func recentBuildsLimit(_ value: Double?) -> Int {
+        guard let value, value.isFinite, let whole = Int(exactly: value.rounded(.down)) else { return 10 }
+        return max(1, min(50, whole))
     }
 
     nonisolated static func json(_ build: RecentBuild) -> JSONValue {

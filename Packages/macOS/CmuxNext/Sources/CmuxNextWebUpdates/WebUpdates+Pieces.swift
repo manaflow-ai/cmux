@@ -1,7 +1,5 @@
 import CmuxNextCompat
-import CmuxNextControl
-import CmuxNextPageContract
-import CmuxNextUpdater
+public import CmuxNextPageContract
 import Foundation
 
 // The web pieces switched out remotely (cmuxterm-hq docs/design/ship-without-update.md). A web
@@ -139,10 +137,11 @@ extension WebUpdates {
     }
 
     /// `updates.web.pieces.check`: one read now, then the status.
-    func piecesChecked(drill: Bool? = nil) async -> JSONValue {
+    package var piecesJSON: JSONValue? { pieces?.json }
+
+    package func refreshPieces(drill: Bool? = nil) async {
         if let drill { piecesDrill = drill }
         await readPieces(offline: false)?.value
-        return Self.json(self)
     }
 
     /// At launch, before the first page loads: the pieces that were switched out when cmux last

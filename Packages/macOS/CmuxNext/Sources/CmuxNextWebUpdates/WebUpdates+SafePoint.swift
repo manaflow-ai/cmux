@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextPageContract
-import CmuxNextUpdater
 import CmuxNextWakeups
 import CoreGraphics
 import os
