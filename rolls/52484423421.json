@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52484423421",
+  "recorded_at": "2026-12-29T08:58:54Z",
+  "reason": "cmux-tui 0db68f745419 changes the image's cmux-tui (pinned f6ccfa1e570a)",
+  "dry_run": false,
+  "cmux_tui": "0db68f745419e6c903caa6cc95ee4308222e2bd8",
+  "fixes": [
+    {
+      "sha": "0db68f745419e6c903caa6cc95ee4308222e2bd8",
+      "mergedAt": "2026-12-29T00:20:34-08:00",
+      "subject": "perf(acpmux): store remaining SessionMeta JSON fields as CompactJson with zero-alloc scalar reads (PR #1i) (#90226)"
+    },
+    {
+      "sha": "623879df485ef6225815414fe9c8d6dcbeb3f741",
+      "mergedAt": "2026-12-29T08:00:21Z",
+      "subject": "build(rust): fold 11 more acpmux standalone integration test binaries into existing harnesses (wave 68) (#90968)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T08:58:54Z",
+    "snapshot_id": "sh-53f98f91dc9444e68b2b4122222fccb7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52484423421): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "aaee7ba4c86a9a73401728289146964486875f36",
+    "image": "cloud-native-auto-0db68f74-52484423421-1",
+    "revision": "ci-52484423421-1",
+    "at": "2026-12-29T08:58:54Z"
+  },
+  "rolled_back": false
+}
