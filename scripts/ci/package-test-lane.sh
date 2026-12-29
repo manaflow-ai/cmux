@@ -175,8 +175,13 @@ esac
 # the physical core count unless the caller set one. The variable is
 # experimental in swift-testing and is ignored by a toolchain without it.
 if [ -z "${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-}" ]; then
-  SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$(sysctl -n hw.physicalcpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+  _swt_cpus="$(sysctl -n hw.physicalcpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+  if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]] && [ "$CMUX_CI_CPU_BUDGET" -lt "$_swt_cpus" ]; then
+    _swt_cpus="$CMUX_CI_CPU_BUDGET"
+  fi
+  SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$_swt_cpus"
   export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH
+  unset _swt_cpus
 fi
 if [ "$phase" = suite ]; then
   echo "Swift Testing configured width: SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"
@@ -210,6 +215,7 @@ sanitize_link_flags=(-Xlinker -no_compact_unwind)
 # builds and the test runs below share it (scripts/ci/swift-test-debug-info.sh).
 # shellcheck source=scripts/ci/swift-test-debug-info.sh
 source "$(dirname "${BASH_SOURCE[0]}")/swift-test-debug-info.sh" || exit 2
+git config --global --add safe.directory "$(pwd -P)"
 # A reused .build drops its build outputs when a binary target's headers
 # change (CCmuxAppFFI or GhosttyNextKit pin): scripts/ci/swiftpm-binary-module-guard.sh.
 # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
@@ -271,7 +277,7 @@ reuse_package_results() {
     if [ ! -f "$reused_packages" ]; then
       python3 scripts/ci/reuse_package_results.py --repository "${GITHUB_REPOSITORY:-}" \
         --branch "${CMUX_PACKAGE_REUSE_BRANCH:-}" --current-run-id "${GITHUB_RUN_ID:-0}" \
-        --selected "$selected" --keys "$package_keys" --reused "$reused_packages" || : > "$reused_packages"
+        --selected "$selected" --keys "$package_keys" --reused "$reused_packages" --repo . || : > "$reused_packages"
     fi
     grep -vxF -f "$reused_packages" "$selected" > "$selected.remaining" || true
     mv "$selected.remaining" "$selected"
@@ -279,9 +285,15 @@ reuse_package_results() {
 }
 
 # record_passed PACKAGE...: write the input keys of these packages (each passed
-# here or was reused) as passed-packages.json for the workflow to publish.
+# here or was reused) as passed-packages.json for the workflow to publish, and
+# fail-open seed local prismd L1 Action Cache for cross-branch/commit reuse.
 record_passed() {
-  [ -f "$package_keys" ] && [ "$#" -gt 0 ] || return 0
+  [ "$#" -gt 0 ] || return 0
+  local prism_keys="${PACKAGE_INPUT_KEYS_FILE:-$package_keys}"
+  if [ -f "$prism_keys" ] && [ -f scripts/ci/reuse_package_results.py ]; then
+    python3 -I scripts/ci/reuse_package_results.py --keys "$prism_keys" --repo . --record-packages "$@" >/dev/null 2>&1 || true
+  fi
+  [ -f "$package_keys" ] || return 0
   local directory="$work/passed-packages"
   mkdir -p "$directory"
   python3 - "$package_keys" "$directory/passed-packages.json" "$@" <<'PY'
@@ -829,9 +841,25 @@ expand_each_filters() {
   local discovery_status=0 discovery_log
   list="$(mktemp -t swift-suite-list.XXXXXX)" filters="$(mktemp -t swift-suite-filters.XXXXXX)"
   discovery_log="$(mktemp -t swift-suite-discovery.XXXXXX)"
-  SWIFT_BACKTRACE=enable=no python3 scripts/ci/run_with_timeout.py --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
-    -- swift test list ${configuration[@]+"${configuration[@]}"} --package-path "$package" --skip-build \
-    < /dev/null > "$list" 2> "$discovery_log" || discovery_status=$?
+  if [ "${targeted_build:-0}" = 1 ]; then
+    SWIFT_BACKTRACE=enable=no python3 scripts/ci/run_with_timeout.py --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
+      -- python3 scripts/ci/run_swift_test_bundle.py --list "${targeted_bundle_args[@]}" \
+        --xctest-helper "$targeted_xctest_helper" --helper "$targeted_testing_helper" \
+        --platform "$targeted_platform_path" --sdk "$targeted_sdk_path" \
+        --out "$targeted_all_tests" --xctest-out "$targeted_xctest_tests" \
+      < /dev/null > /dev/null 2> "$discovery_log" || discovery_status=$?
+    [ ! -f "$targeted_all_tests" ] || cp "$targeted_all_tests" "$list"
+  elif [ "${linux_direct_xctest:-0}" = 1 ]; then
+    SWIFT_BACKTRACE=enable=no python3 scripts/ci/run_with_timeout.py --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
+      -- python3 scripts/ci/run_swift_test_bundle.py --list --linux-binary "$linux_xctest_bin" \
+        --out "$targeted_all_tests" --xctest-out "$targeted_xctest_tests" \
+      < /dev/null > /dev/null 2> "$discovery_log" || discovery_status=$?
+    [ ! -f "$targeted_all_tests" ] || cp "$targeted_all_tests" "$list"
+  else
+    SWIFT_BACKTRACE=enable=no python3 scripts/ci/run_with_timeout.py --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
+      -- swift test list ${configuration[@]+"${configuration[@]}"} --package-path "$package" --skip-build \
+      < /dev/null > "$list" 2> "$discovery_log" || discovery_status=$?
+  fi
   # A toolchain/SDK mismatch first shows in discovery, whatever its exit: name it, as the test step does, before
   # its lines read as "unrecognized Swift test discovery record" (base run 46008833629).
   if cat "$list" >> "$discovery_log" && toolchain_mismatch "$discovery_log" "$package (swift test list)"; then
@@ -844,33 +872,39 @@ expand_each_filters() {
     cat "$discovery_log" >&2
     exit "$discovery_status"
   fi
-  python3 scripts/ci/require_swift_test_execution.py --list-filters "$list" > "$filters" 2> "$discovery_log" || discovery_status=$?
-  if [ "$discovery_status" -ne 0 ]; then
-    cat "$discovery_log" >&2
-    record_suite_outcome discovery "$discovery_status" "$discovery_log"
-    exit "$discovery_status"
-  fi
+  local has_each=0
   for filter in "${suite_filters[@]}"; do
-    [[ "$filter" == each:* ]] || { expanded+=("$filter"); continue; }
-    if [ "$lane_os" = Linux ]; then
-      echo "package-test-lane.sh: $filter runs on macOS only" >&2; exit 2
-    fi
-    word="${filter#each:}"
-    matched=0
-    while IFS= read -r line; do
-      suite="$(filter_label "$line")"
-      suite="${suite#*.}"
-      if [[ "$suite" == *"$word"* ]]; then
-        expanded+=("$line") found+=("$line")
-        matched=$((matched + 1))
-      fi
-    done < "$filters"
-    if [ "$matched" -eq 0 ]; then
-      echo "::error title=Swift suite no result::$filter in $package: no suite name holds $word" >&2; exit 2
-    fi
-    echo "$filter: $matched suites, each in its own process"
+    [[ "$filter" != each:* ]] || { has_each=1; break; }
   done
-  suite_filters=("${expanded[@]}")
+  if [ "$has_each" -eq 1 ]; then
+    python3 scripts/ci/require_swift_test_execution.py --list-filters "$list" > "$filters" 2> "$discovery_log" || discovery_status=$?
+    if [ "$discovery_status" -ne 0 ]; then
+      cat "$discovery_log" >&2
+      record_suite_outcome discovery "$discovery_status" "$discovery_log"
+      exit "$discovery_status"
+    fi
+    for filter in "${suite_filters[@]}"; do
+      [[ "$filter" == each:* ]] || { expanded+=("$filter"); continue; }
+      if [ "$lane_os" = Linux ]; then
+        echo "package-test-lane.sh: $filter runs on macOS only" >&2; exit 2
+      fi
+      word="${filter#each:}"
+      matched=0
+      while IFS= read -r line; do
+        suite="$(filter_label "$line")"
+        suite="${suite#*.}"
+        if [[ "$suite" == *"$word"* ]]; then
+          expanded+=("$line") found+=("$line")
+          matched=$((matched + 1))
+        fi
+      done < "$filters"
+      if [ "$matched" -eq 0 ]; then
+        echo "::error title=Swift suite no result::$filter in $package: no suite name holds $word" >&2; exit 2
+      fi
+      echo "$filter: $matched suites, each in its own process"
+    done
+    suite_filters=("${expanded[@]}")
+  fi
   local requested=()
   for filter in "${suite_filters[@]}"; do
     requested+=("--require-filter=$(swift_filter "$filter")")
@@ -917,7 +951,7 @@ require_display_screen() {
   local out err rc=0
   # stdout only is the answer: AppKit may log a harmless line on stderr in a real Aqua session.
   err="$(mktemp -t display-screen.XXXXXX)"
-  out="$(perl -e 'alarm shift; exec @ARGV or exit 127' 30 osascript -l JavaScript \
+  out="$(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 30 osascript -l JavaScript \
     -e 'ObjC.import("AppKit"); $.NSScreen.screens.count' < /dev/null 2>"$err")" || rc=$?
   out="${out//[[:space:]]/}"
   if [ "$rc" -eq 0 ] && [[ "$out" =~ ^[1-9][0-9]*$ ]]; then
@@ -936,22 +970,48 @@ require_display_screen() {
 # simulator steps fill it) gives it in seconds; a miss builds it, as cmux-next-ios-kit.yml does.
 ensure_mobile_link_ffi() {
   local xcf=cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
-  local work key rc=0
+  local work key rc=0 ffi_probe="" ffi_rc=0 probe_rc=0
   [ ! -f "$xcf/Info.plist" ] || { echo "CmuxMobileLinkFFI.xcframework: present"; return 0; }
   export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin"
   work="$(mktemp -d "${TMPDIR:-/tmp}/kit-ffi.XXXXXX")"
   key="$(python3 -I scripts/ci/ios_ffi_cache.py key "$PWD" "$work/inputs.json" 2>"$work/key.log")" || rc=$?
   if [ "$rc" -eq 0 ] && [[ "$key" =~ ^[0-9a-f]{64}$ ]] \
-    && python3 -I scripts/ci/ios_ffi_cache.py restore "$PWD" "$key" >"$work/restore.log" 2>&1 && [ -f "$xcf/Info.plist" ]; then
+    && python3 -I scripts/ci/ios_ffi_cache.py restore "$PWD" "$key" "$work/inputs.json" >"$work/restore.log" 2>&1 && [ -f "$xcf/Info.plist" ]; then
     echo "CmuxMobileLinkFFI.xcframework: cache hit ${key:0:12}"
+    rm -rf "$work"
     return 0
   fi
   echo "::group::CmuxMobileLinkFFI.xcframework build (no cache entry)"
-  if ! JOBS="${JOBS:-8}" bash cmux-next-ios/rust/scripts/build-xcframework.sh; then
+  if [ "$rc" -eq 0 ] && [[ "$key" =~ ^[0-9a-f]{64}$ ]]; then
+    python3 -I scripts/ci/ios_ffi_cache.py probe "$work/inputs.json" "$work/tip.json" >>"$work/ffi-cache.log" 2>&1 &
+    ffi_probe=$!
+  fi
+  rm -f "$work/ffi-build.rc"
+  ffi_rc=0
+  JOBS="${JOBS:-8}" python3 -I scripts/ci/ios_ffi_cache.py build "$PWD" "$work/ffi-build.rc" bash cmux-next-ios/rust/scripts/build-xcframework.sh || ffi_rc=$?
+  if [ -f "$work/ffi-build.rc" ]; then
+    ffi_rc="$(cat "$work/ffi-build.rc")"
+  else
+    ffi_rc=0
+    JOBS="${JOBS:-8}" bash cmux-next-ios/rust/scripts/build-xcframework.sh || ffi_rc=$?
+  fi
+  if [ "$ffi_rc" -ne 0 ]; then
+    if [ -n "$ffi_probe" ]; then
+      kill "$ffi_probe" 2>/dev/null || true
+      wait "$ffi_probe" 2>/dev/null || true
+    fi
+    rm -rf "$work"
     echo "::endgroup::"
     echo "::error title=CmuxMobileLinkFFI build failed::package-test-lane.sh: build-xcframework.sh failed; no kit test ran" >&2
     exit 1
   fi
+  if [ -n "$ffi_probe" ]; then
+    probe_rc=0
+    wait "$ffi_probe" || probe_rc=$?
+    [ "$probe_rc" -eq 0 ] || rm -f "$work/tip.json"
+    python3 -I scripts/ci/ios_ffi_cache.py store "$PWD" "$work/inputs.json" "$work/tip.json" >>"$work/ffi-cache.log" 2>&1 || true
+  fi
+  rm -rf "$work"
   echo "::endgroup::"
 }
 
@@ -1011,11 +1071,35 @@ run_suite() {
   # source (scripts/ci/swift_static_suites.py; 2026-12-03 an omnibar gate lost two 13-minute CmuxNext builds
   # per shard this way). The build-time guard below still reads what the build really holds.
   # CMUX_SWIFT_STATIC_SUITE_CHECK=0 skips it should the reader ever be wrong.
+  local absent_rows=()
   if [ "$lane_os" != Linux ] && [ "${CMUX_SWIFT_STATIC_SUITE_CHECK:-1}" != 0 ]; then
     local static_configuration=debug
     [ "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" != release ] || static_configuration=release
-    python3 scripts/ci/swift_static_suites.py check "$suite_package" "${suite_filters[@]}" \
-      --configuration "$static_configuration" || exit 1
+    # SWIFT_SUITES_ONLY=1: a change picked these suites, not a person (swift-test-fleet-wait.sh). Its route reads the
+    # pull request merged with its base, so a suite only the base has can be among them. It did not run here; that is no
+    # reason to run none of the others.
+    if [ "${SWIFT_SUITES_ONLY:-}" = 1 ]; then
+      local sorted_suites sorted_as sorted_name kept_suites=()
+      sorted_suites="$(python3 scripts/ci/swift_static_suites.py check "$suite_package" "${suite_filters[@]}" \
+        --configuration "$static_configuration" --sort)" || exit 1
+      while read -r sorted_as sorted_name; do
+        case "$sorted_as" in
+          kept) kept_suites+=("$sorted_name") ;;
+          gone) absent_rows+=("$(printf '%-48s %-24s %6ss' "$sorted_name" "skipped (not in this commit)" 0)") ;;
+        esac
+      done < <(printf '%s\n' "$sorted_suites")
+      if [ "${#kept_suites[@]}" -eq 0 ]; then
+        printf 'Swift suite results (%s):\n' "$suite_package"
+        printf '%-48s %-24s %7s\n' suite result time
+        printf '%s\n' "${absent_rows[@]}"
+        echo "0 of ${#absent_rows[@]} suites ran: this commit has none of them (exit 77)"
+        exit 77
+      fi
+      suite_filters=("${kept_suites[@]}")
+    else
+      python3 scripts/ci/swift_static_suites.py check "$suite_package" "${suite_filters[@]}" \
+        --configuration "$static_configuration" || exit 1
+    fi
   fi
   local suite_outcome_state outcome_status=0 outcome_filter outcome_configuration outcome_args=()
   suite_outcome_state="$(mktemp -t swift-suite-outcome.XXXXXX)"
@@ -1030,15 +1114,144 @@ run_suite() {
   if { [ "$outcome_status" -eq 1 ] || [ "$outcome_status" -eq 2 ]; } && [ -s "${CMUX_CI_SUITE_FAILURE_FILE:-/dev/null}" ]; then
     exit "$outcome_status"
   fi
+  local suite_prism_state="" suite_prism_hits="" prism_hit_count=0 prism_hit_rows=() prism_passed_filters=()
+  if [ -f scripts/ci/reuse_package_results.py ] && [ "${#suite_filters[@]}" -gt 0 ]; then
+    suite_prism_state="$(mktemp -t swift-suite-prism-state.XXXXXX)"
+    suite_prism_hits="$(mktemp -t swift-suite-prism-hits.XXXXXX)"
+    local prism_filter_args=() pf
+    for pf in "${suite_filters[@]}"; do
+      prism_filter_args+=(--filter "$pf")
+    done
+    python3 scripts/ci/run_with_timeout.py --timeout-seconds 15 -- \
+      python3 -I scripts/ci/reuse_package_results.py --suite-check \
+      --repo . --package "$suite_package" \
+      --state "$suite_prism_state" --hits-out "$suite_prism_hits" \
+      --suite-config "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" \
+      --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-}" \
+      --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-}" \
+      --suite-sanitize "${CMUX_SWIFT_SANITIZE:-}" \
+      "${prism_filter_args[@]}" || : > "$suite_prism_hits"
+    if [ -s "$suite_prism_hits" ]; then
+      local prism_remaining=()
+      for pf in "${suite_filters[@]}"; do
+        if grep -qxF -- "$pf" "$suite_prism_hits"; then
+          prism_hit_count=$((prism_hit_count + 1))
+          prism_hit_rows+=("$(printf '%-48s %-24s %6ss' "$(filter_label "$pf")" "passed (prismd)" 0)")
+        else
+          prism_remaining+=("$pf")
+        fi
+      done
+      if [ "${#prism_remaining[@]}" -eq 0 ] && [ "$prism_hit_count" -gt 0 ]; then
+        local cached_rows=("${prism_hit_rows[@]}" ${absent_rows[@]+"${absent_rows[@]}"})
+        local cached_table
+        cached_table="$(printf '%-48s %-24s %7s\n' suite result time; printf '%s\n' "${cached_rows[@]}")"
+        printf 'Swift suite results (%s):\n%s\n' "$suite_package" "$cached_table"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          printf '### Swift suites (%s)\n\n```\n%s\n```\n' "$suite_package" "$cached_table" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        echo "All $prism_hit_count suites passed ($prism_hit_count cached via prismd)."
+        record_suite_outcome passed 0
+        rm -f "$suite_prism_state" "$suite_prism_hits"
+        return 0
+      fi
+      if [ "$prism_hit_count" -gt 0 ]; then
+        suite_filters=("${prism_remaining[@]}")
+      fi
+    fi
+  fi
   # On Linux, CmuxNext builds only its Linux shape (CMUX_SWIFTPM_TARGET_LINUX: targets that read
   # neither the web bundles nor cmux-tui's daemon), and the swift container has no curl to fetch bun.
+  # Overlap ensure_web_bundles (needed before swift build) with fleet-test-products / swiftpm prefetch,
+  # and overlap ensure_cmux_tui_tree (needed only at test runtime) with both prefetch and swift build.
+  local web_bundles_pid="" web_bundles_log=""
+  local cmux_tui_pid="" cmux_tui_log="" cmux_tui_path_file=""
+  local targeted_targets_pid="" targeted_targets_file=""
+  cleanup_suite_setup_bg() {
+    if [ -n "$web_bundles_pid" ]; then
+      kill "$web_bundles_pid" 2>/dev/null || true
+      wait "$web_bundles_pid" 2>/dev/null || true
+      web_bundles_pid=""
+    fi
+    if [ -n "$cmux_tui_pid" ]; then
+      kill "$cmux_tui_pid" 2>/dev/null || true
+      wait "$cmux_tui_pid" 2>/dev/null || true
+      cmux_tui_pid=""
+    fi
+    if [ -n "$targeted_targets_pid" ]; then
+      kill "$targeted_targets_pid" 2>/dev/null || true
+      wait "$targeted_targets_pid" 2>/dev/null || true
+      targeted_targets_pid=""
+    fi
+    if [ -n "${catalogs_pid:-}" ]; then
+      kill "$catalogs_pid" 2>/dev/null || true
+      wait "$catalogs_pid" 2>/dev/null || true
+      catalogs_pid=""
+    fi
+    rm -f ${web_bundles_log:+"$web_bundles_log"} ${cmux_tui_log:+"$cmux_tui_log"} ${cmux_tui_path_file:+"$cmux_tui_path_file"} ${targeted_targets_file:+"$targeted_targets_file"} ${catalogs_log:+"$catalogs_log"}
+  }
+  join_web_bundles_bg() {
+    [ -n "$web_bundles_pid" ] || return 0
+    local rc=0
+    wait "$web_bundles_pid" || rc=$?
+    web_bundles_pid=""
+    [ ! -s "$web_bundles_log" ] || cat "$web_bundles_log"
+    rm -f "$web_bundles_log"
+    web_bundles_log=""
+    return "$rc"
+  }
+  join_cmux_tui_bg() {
+    [ -n "$cmux_tui_pid" ] || return 0
+    local rc=0 resolved_tui=""
+    wait "$cmux_tui_pid" || rc=$?
+    cmux_tui_pid=""
+    [ ! -s "$cmux_tui_log" ] || cat "$cmux_tui_log"
+    if [ "$rc" -eq 0 ] && [ -s "$cmux_tui_path_file" ]; then
+      resolved_tui="$(head -n 1 "$cmux_tui_path_file")"
+      [ -z "$resolved_tui" ] || [ ! -x "$resolved_tui" ] || export CMUX_NEXT_TUI_TREE_PATH="$resolved_tui"
+    fi
+    rm -f "$cmux_tui_log" "$cmux_tui_path_file"
+    cmux_tui_log=""
+    cmux_tui_path_file=""
+    return "$rc"
+  }
   if [ "$lane_os" != Linux ]; then
-    case "$suite_package" in
-      Packages/macOS/CmuxNext|Packages/macOS/CmuxNativeSidebarGallery)
-        ensure_web_bundles ;;
-    esac
-    if [ "$suite_package" = Packages/macOS/CmuxNext ]; then
-      ensure_cmux_tui_tree
+    if [ "${CMUX_PACKAGE_LANE_OVERLAP_SETUP:-1}" != 0 ]; then
+      case "$suite_package" in
+        Packages/macOS/CmuxNext|Packages/macOS/CmuxNativeSidebarGallery)
+          web_bundles_log="$(mktemp -t swift-web-bundles.XXXXXX)"
+          ( ensure_web_bundles ) >"$web_bundles_log" 2>&1 &
+          web_bundles_pid=$!
+          ;;
+      esac
+      if [ "$suite_package" = Packages/macOS/CmuxNext ] && [ -z "${CMUX_NEXT_TUI_TREE_PATH:-}" ]; then
+        cmux_tui_log="$(mktemp -t swift-cmux-tui.XXXXXX)"
+        cmux_tui_path_file="$(mktemp -t swift-cmux-tui-path.XXXXXX)"
+        (
+          tui_needed=1
+          if [ "${CMUX_PACKAGE_LANE_SKIP_UNUSED_TUI:-1}" != 0 ]; then
+            tui_verdict="$(python3 scripts/ci/swift_static_suites.py needs-tui "$suite_package" "${suite_filters[@]}" 2>/dev/null || true)"
+            [ "$tui_verdict" != "no-tui" ] || tui_needed=0
+          fi
+          if [ "$tui_needed" = 1 ]; then
+            ensure_cmux_tui_tree
+            [ -z "${CMUX_NEXT_TUI_TREE_PATH:-}" ] || printf '%s\n' "$CMUX_NEXT_TUI_TREE_PATH" > "$cmux_tui_path_file"
+          fi
+        ) >"$cmux_tui_log" 2>&1 &
+        cmux_tui_pid=$!
+      fi
+    else
+      case "$suite_package" in
+        Packages/macOS/CmuxNext|Packages/macOS/CmuxNativeSidebarGallery)
+          ensure_web_bundles ;;
+      esac
+      if [ "$suite_package" = Packages/macOS/CmuxNext ] && [ -z "${CMUX_NEXT_TUI_TREE_PATH:-}" ]; then
+        local tui_needed=1 tui_verdict=""
+        if [ "${CMUX_PACKAGE_LANE_SKIP_UNUSED_TUI:-1}" != 0 ]; then
+          tui_verdict="$(python3 scripts/ci/swift_static_suites.py needs-tui "$suite_package" "${suite_filters[@]}" 2>/dev/null || true)"
+          [ "$tui_verdict" != "no-tui" ] || tui_needed=0
+        fi
+        [ "$tui_needed" != 1 ] || ensure_cmux_tui_tree
+      fi
     fi
   fi
   local scratch="$suite_package/.build${CMUX_SWIFT_SANITIZE:+-sanitize-$CMUX_SWIFT_SANITIZE}"
@@ -1060,22 +1273,192 @@ run_suite() {
     fi
     echo "::endgroup::"
   fi
+  local targeted_build=0 targeted_targets=() targeted_bin_path="" targeted_bundle_args=()
+  local targeted_xctest_tool="" targeted_xctest_helper="" targeted_testing_helper=""
+  local targeted_platform_path="" targeted_sdk_path="" targeted_all_tests="" targeted_xctest_tests=""
   if [ "$fleet_products" != 1 ]; then
-  swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
+  local suite_swift_ver_b64="${CMUX_SWIFTPM__SWIFT_VERSION_B64:-}"
+  if [ -z "$suite_swift_ver_b64" ] && declare -F swiftpm_capture_swift_version_b64 >/dev/null 2>&1; then
+    suite_swift_ver_b64="$(swiftpm_capture_swift_version_b64)"
+  fi
+  # Overlap static target discovery (reads Package.swift + Tests/ only, never .build/)
+  # with swiftpm_binary_module_guard and ensure_web_bundles.
+  if [ "$lane_os" != Linux ] && [ -z "${CMUX_SWIFT_SANITIZE:-}" ] && [ "${CMUX_SWIFT_SUITE_TARGETED_BUILD:-1}" != 0 ]; then
+    local static_target_configuration=debug
+    [ "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" != release ] || static_target_configuration=release
+    targeted_targets_file="$(mktemp -t swift-suite-targets.XXXXXX)"
+    python3 scripts/ci/swift_static_suites.py targets "$suite_package" "${suite_filters[@]}" \
+      --configuration "$static_target_configuration" > "$targeted_targets_file" 2>/dev/null < /dev/null &
+    targeted_targets_pid=$!
+  fi
+  CMUX_SWIFTPM__SWIFT_VERSION_B64="$suite_swift_ver_b64" swiftpm_binary_module_guard "$suite_package" "$scratch" || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; } # 75: fetch failed, no test ran
+  join_web_bundles_bg || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; }
+  local build_log build_status=0 target_name
+  # On Xcode 27+ (SwiftBuild), each test target links its own `<Target>.xctest` bundle under
+  # `.build/out/Products/<Config>`. Build only the test target(s) our filters can reach instead
+  # of `--build-tests` (all 96 test targets / ~15k tasks in CmuxNext), then discover and run
+  # directly against those built bundles via run_swift_test_bundle.py. Falls back to
+  # `--build-tests` on Linux, sanitizers, native/Xcode 26 build layouts, or ambiguous filters.
+  if [ -n "$targeted_targets_pid" ]; then
+    wait "$targeted_targets_pid" || true
+    targeted_targets_pid=""
+    if [ -f "$targeted_targets_file" ]; then
+      while IFS= read -r target_name; do
+        [ -n "$target_name" ] && targeted_targets+=("$target_name")
+      done < "$targeted_targets_file"
+      rm -f "$targeted_targets_file"
+      targeted_targets_file=""
+    fi
+    if [ "${#targeted_targets[@]}" -gt 0 ]; then
+      if declare -F swiftpm_cached_bin_path >/dev/null 2>&1; then
+        targeted_bin_path="$(CMUX_SWIFTPM__SWIFT_VERSION_B64="$suite_swift_ver_b64" swiftpm_cached_bin_path "$suite_package" "${configuration[@]}" 2>/dev/null || true)"
+      else
+        targeted_bin_path="$(swift build "${configuration[@]}" --package-path "$suite_package" --show-bin-path 2>/dev/null || true)"
+      fi
+      if [[ "$targeted_bin_path" == */out/Products/* ]]; then
+        local swift_test_bin=""
+        swift_test_bin="$(xcrun --find swift-test 2>/dev/null || true)"
+        targeted_xctest_tool="$(xcrun --find xctest 2>/dev/null || true)"
+        targeted_platform_path="$(xcrun --sdk macosx --show-sdk-platform-path 2>/dev/null || true)"
+        targeted_sdk_path="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+        if [ -n "$swift_test_bin" ]; then
+          targeted_xctest_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-xctest-helper"
+          targeted_testing_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-testing-helper"
+        fi
+        if [ -x "$targeted_xctest_tool" ] && [ -x "$targeted_xctest_helper" ] && [ -x "$targeted_testing_helper" ] \
+          && [ -d "$targeted_platform_path" ]; then
+          targeted_build=1
+        fi
+      fi
+    fi
+  fi
+  local skip_update_args=()
+  if [ "${CMUX_SWIFTPM_SKIP_UPDATE:-1}" != 0 ] && [ -f "$suite_package/Package.resolved" ]; then
+    skip_update_args=(--skip-update)
+  fi
+  if [ "$targeted_build" = 1 ]; then
+    local targeted_fw_snapshot=""
+    warm_all_tests_ready() {
+      local min_n="${CMUX_SWIFT_SUITE_WARM_BUILD_TESTS_MIN_TARGETS:-4}"
+      local target declared_count=0
+      [[ "$min_n" =~ ^[1-9][0-9]*$ ]] || return 1
+      [ "${#targeted_targets[@]}" -ge "$min_n" ] || return 1
+      [ -d "$targeted_bin_path" ] || return 1
+      while IFS= read -r target; do
+        [ -n "$target" ] || continue
+        [ -d "$targeted_bin_path/$target.xctest" ] || return 1
+        declared_count=$((declared_count + 1))
+      done < <(python3 scripts/ci/swift_static_suites.py test-targets "$suite_package" 2>/dev/null || true)
+      [ "$declared_count" -gt 0 ]
+    }
+    build_suite_targets_individually() {
+      local t s=0 idx=0 total="${#targeted_targets[@]}"
+      if [ -n "$targeted_fw_snapshot" ]; then
+        rm -rf "$targeted_fw_snapshot"
+        targeted_fw_snapshot=""
+      fi
+      : > "$build_log"
+      for t in "${targeted_targets[@]}"; do
+        idx=$((idx + 1))
+        echo "Building target $t ($suite_package)"
+        swift build --target "$t" "${configuration[@]}" ${skip_update_args[@]+"${skip_update_args[@]}"} --package-path "$suite_package" < /dev/null 2>&1 \
+          | tee -a "$build_log" || {
+            s=$?
+            if [ -n "$targeted_fw_snapshot" ]; then
+              rm -rf "$targeted_fw_snapshot"
+              targeted_fw_snapshot=""
+            fi
+            return "$s"
+          }
+        if [ "$total" -gt 1 ] && [ "$idx" -lt "$total" ]; then
+          [ -n "$targeted_fw_snapshot" ] || targeted_fw_snapshot="$(swiftpm_mk_fw_snapshot_dir "$targeted_bin_path")"
+          swiftpm_snapshot_frameworks "$targeted_bin_path" "$targeted_fw_snapshot"
+        fi
+      done
+      if [ -n "$targeted_fw_snapshot" ]; then
+        swiftpm_restore_frameworks "$targeted_bin_path" "$targeted_fw_snapshot"
+        rm -rf "$targeted_fw_snapshot"
+        targeted_fw_snapshot=""
+      fi
+      return 0
+    }
+    build_suite_targets() {
+      if warm_all_tests_ready; then
+        echo "Warm slot has all test bundles for $suite_package: collapsing ${#targeted_targets[@]} targeted builds into one swift build --build-tests"
+        : > "$build_log"
+        if swift build --build-tests "${configuration[@]}" ${skip_update_args[@]+"${skip_update_args[@]}"} --package-path "$suite_package" < /dev/null 2>&1 \
+            | tee "$build_log"; then
+          return 0
+        fi
+        echo "::warning title=Warm --build-tests fallback::$suite_package: single-pass --build-tests failed; falling back to ${#targeted_targets[@]} targeted build(s)"
+      fi
+      build_suite_targets_individually
+    }
+    echo "::group::swift build --target (${targeted_targets[*]}) ${configuration[*]} $suite_package"
+    build_status=0
+    build_log="$(mktemp -t swift-suite-build.XXXXXX)"
+    build_suite_targets || build_status=$?
+    if [ "$build_status" -ne 0 ] && swiftpm_unverified_build "$scratch"; then
+      if swiftpm_manifest_missing_dep_failure "$build_log" && ! swiftpm_stale_module_failure "$build_log"; then
+        echo "::error title=Missing Package.swift dependency::$suite_package: SwiftBuild reported an undeclared target dependency; skipping clean rebuild because purging .build cannot fix Package.swift"
+      else
+        echo "::warning title=Unfinished warm build::$suite_package: the build failed on the .build an unfinished step left; building again from clean outputs"
+        swiftpm_purge_build_outputs "$scratch"
+        swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
+        build_status=0
+        build_suite_targets || build_status=$?
+      fi
+    elif [ "$build_status" -ne 0 ] && swiftpm_stale_module_failure "$build_log"; then
+      echo "::warning title=Stale precompiled module::$suite_package: the warm build read a stale explicit module; building again from clean outputs"
+      swiftpm_purge_build_outputs "$scratch"
+      swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
+      build_status=0
+      build_suite_targets || build_status=$?
+    fi
+    if [ "$build_status" -ne 0 ]; then
+      cleanup_suite_setup_bg
+      [ -z "$targeted_fw_snapshot" ] || rm -rf "$targeted_fw_snapshot"
+      record_suite_outcome compile "$build_status" "$build_log"
+      exit "$build_status"
+    fi
+    [ -z "$targeted_fw_snapshot" ] || rm -rf "$targeted_fw_snapshot"
+    rm -f "$build_log"
+    for target_name in "${targeted_targets[@]}"; do
+      if [ -d "$targeted_bin_path/$target_name.xctest" ]; then
+        targeted_bundle_args+=(--bundle "$targeted_bin_path/$target_name.xctest")
+      else
+        targeted_build=0
+        targeted_bundle_args=()
+        echo "::warning title=Targeted build fallback::$suite_package: $target_name.xctest not found in $targeted_bin_path; falling back to --build-tests"
+        break
+      fi
+    done
+    if [ "$targeted_build" = 1 ]; then
+      targeted_all_tests="$(mktemp -t swift-suite-all-tests.XXXXXX)"
+      targeted_xctest_tests="$(mktemp -t swift-suite-xctest-tests.XXXXXX)"
+      record_built_ref "$suite_package"
+    fi
+    echo "::endgroup::"
+  fi
+  if [ "$targeted_build" != 1 ]; then
   echo "::group::swift build --build-tests ${configuration[*]} $suite_package"
-  local build_log build_status=0
+  build_status=0
   build_log="$(mktemp -t swift-suite-build.XXXXXX)"
-  swift build --build-tests "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 \
+  swift build --build-tests "${configuration[@]}" ${skip_update_args[@]+"${skip_update_args[@]}"} --package-path "$suite_package" < /dev/null 2>&1 \
     | tee "$build_log" || build_status=$?
   # Backstop for a stale module the guard did not see (a header outside a
   # binary target), or for a failed build on a .build an unfinished step left
   # (swiftpm_unverified_build): one build from clean outputs, as a cold slot would do.
   if [ "$build_status" -ne 0 ] && swiftpm_unverified_build "$scratch"; then
-    echo "::warning title=Unfinished warm build::$suite_package: the build failed on the .build an unfinished step left; building again from clean outputs"
-    swiftpm_purge_build_outputs "$scratch"
-    swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
-    build_status=0
-    swift build --build-tests "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 | tee "$build_log" || build_status=$?
+    if swiftpm_manifest_missing_dep_failure "$build_log" && ! swiftpm_stale_module_failure "$build_log"; then
+      echo "::error title=Missing Package.swift dependency::$suite_package: SwiftBuild reported an undeclared target dependency; skipping clean rebuild because purging .build cannot fix Package.swift"
+    else
+      echo "::warning title=Unfinished warm build::$suite_package: the build failed on the .build an unfinished step left; building again from clean outputs"
+      swiftpm_purge_build_outputs "$scratch"
+      swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
+      build_status=0
+      swift build --build-tests "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 | tee "$build_log" || build_status=$?
+    fi
   elif [ "$build_status" -ne 0 ] && swiftpm_stale_module_failure "$build_log"; then
     echo "::warning title=Stale precompiled module::$suite_package: the warm build read a stale explicit module; building again from clean outputs"
     swiftpm_purge_build_outputs "$scratch"
@@ -1084,6 +1467,7 @@ run_suite() {
     swift build --build-tests "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 | tee "$build_log" || build_status=$?
   fi
   if [ "$build_status" -ne 0 ]; then
+    cleanup_suite_setup_bg
     record_suite_outcome compile "$build_status" "$build_log"
     exit "$build_status"
   fi
@@ -1091,11 +1475,41 @@ run_suite() {
   record_built_ref "$suite_package"
   echo "::endgroup::"
   fi
+  fi
+  # On Linux, SwiftPM builds one ELF *PackageTests.xctest binary under .build/<triple>/<config>.
+  # Discover and run filters directly against it via run_swift_test_bundle.py --linux-binary to skip
+  # SwiftPM `[0/1] Planning build` on `swift test list` and every `swift test --skip-build --filter`.
+  local linux_direct_xctest=0 linux_xctest_bin=""
+  if [ "$lane_os" = Linux ] && [ "$targeted_build" != 1 ] && [ "${CMUX_SWIFT_LINUX_DIRECT_XCTEST:-1}" != 0 ]; then
+    local linux_cfg="${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" linux_bins=() cand_bin=""
+    for cand_bin in "$scratch"/x86_64-unknown-linux-gnu/"$linux_cfg"/*PackageTests.xctest \
+                    "$scratch"/aarch64-unknown-linux-gnu/"$linux_cfg"/*PackageTests.xctest; do
+      [ -f "$cand_bin" ] && [ -x "$cand_bin" ] && linux_bins+=("$cand_bin")
+    done
+    if [ "${#linux_bins[@]}" -eq 0 ] && declare -F swiftpm_cached_bin_path >/dev/null 2>&1; then
+      local linux_bp=""
+      linux_bp="$(CMUX_SWIFTPM__SWIFT_VERSION_B64="${suite_swift_ver_b64:-}" swiftpm_cached_bin_path "$suite_package" "${configuration[@]}" 2>/dev/null || true)"
+      if [ -n "$linux_bp" ] && [ -d "$linux_bp" ]; then
+        for cand_bin in "$linux_bp"/*PackageTests.xctest; do
+          [ -f "$cand_bin" ] && [ -x "$cand_bin" ] && linux_bins+=("$cand_bin")
+        done
+      fi
+    fi
+    if [ "${#linux_bins[@]}" -eq 1 ]; then
+      linux_xctest_bin="${linux_bins[0]}"
+      targeted_all_tests="$(mktemp -t swift-suite-all-tests.XXXXXX)"
+      targeted_xctest_tests="$(mktemp -t swift-suite-xctest-tests.XXXXXX)"
+      linux_direct_xctest=1
+    fi
+  fi
   # swift build copies String Catalogs into the resource bundles uncompiled; without the
   # compiled <lang>.lproj tables, localization suites fail (cmux-next.yml runs the same step).
   # (xcstringstool is Xcode's: on Linux the listed packages have no catalogs, and their CI job proves it.)
+  local catalogs_pid="" catalogs_log="" catalogs_rc=0
   if [ "$lane_os" != Linux ] && [ -x scripts/cmux-next/compile-string-catalogs.sh ]; then
-    (cd "$suite_package" && "$OLDPWD/scripts/cmux-next/compile-string-catalogs.sh")
+    catalogs_log="$(mktemp -t swift-suite-catalogs.XXXXXX)"
+    (cd "$suite_package" && CMUX_SWIFT_BIN_PATH="$targeted_bin_path" "$OLDPWD/scripts/cmux-next/compile-string-catalogs.sh") > "$catalogs_log" 2>&1 < /dev/null &
+    catalogs_pid=$!
   fi
   # One build serves every suite. Each suite runs in its own `swift test` so the
   # summary has a result per suite and one failure does not hide the others.
@@ -1112,23 +1526,70 @@ run_suite() {
   # the base-red excuse never excuses it.
   # A suite that ran none of its tests because every one of them needs a display is not a result either
   # way, and display tests gate nothing (Leo, 2026-10-31: "i dont like doing display tests anymore"): it
-  # reads "skipped (needs a display)" with a notice and does not fail the step, unless the step asked for a
-  # display (CMUX_TEST_REQUIRE_GUI=1, or cmux-ci's --display marks it CMUX_CI_DISPLAY_ROUTED=1).
+  # reads "skipped (needs a display)" with a notice and does not fail a step whose other suites ran, unless the
+  # step asked for a display (CMUX_TEST_REQUIRE_GUI=1, or cmux-ci's --display marks it CMUX_CI_DISPLAY_ROUTED=1).
+  # A step in which no suite ran at all has no answer for whoever named the suites: it exits 77 (nothing ran, no
+  # result) and one line says why. The suites a change picks for a pull request run in swift-test-fleet-step.sh,
+  # which only reports them as not run.
+  join_web_bundles_bg || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; }
+  join_cmux_tui_bg || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; }
   local each_found
   each_found="$(mktemp -t swift-suite-each.XXXXXX)"
   expand_each_filters "$suite_package"
-  local log filter status started result failed=0 first_failure_status=0 display_only=0 rows=()
-  local ran skipped reason reasons daemon_skips display_skips hint display_step_skips
+  if [ -n "$catalogs_pid" ]; then
+    wait "$catalogs_pid" || catalogs_rc=$?
+    catalogs_pid=""
+    [ ! -s "$catalogs_log" ] || cat "$catalogs_log"
+    rm -f "$catalogs_log"
+    catalogs_log=""
+    if [ "$catalogs_rc" -ne 0 ]; then
+      exit "$catalogs_rc"
+    fi
+  fi
+  local log filter status started result failed=0 first_failure_status=0 display_only=0 ran_suites="$prism_hit_count" not_run_why=""
+  local rows=(${prism_hit_rows[@]+"${prism_hit_rows[@]}"})
+  local ran skipped reason reasons daemon_skips display_skips hint display_step_skips product_name product=()
+  local suite_package_abs=""
+  [ "$targeted_build" != 1 ] && [ "$linux_direct_xctest" != 1 ] || suite_package_abs="$(cd "$suite_package" && pwd -P)"
   for filter in "${suite_filters[@]}"; do
     echo "::group::swift test --filter $filter"
     log="$(mktemp -t swift-suite-test.XXXXXX)"
     started=$SECONDS
     status=0
-    python3 scripts/ci/hung_test_watchdog.py \
-      --stall-seconds "${CMUX_SWIFT_TEST_STALL_SECONDS:-180}" \
-      --timeout-seconds "${CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS:-900}" \
-      --sample-seconds 5 --label "$filter" --log "$log" \
-      -- swift test "${configuration[@]}" --package-path "$suite_package" --skip-build --filter "$(swift_filter "$filter")" < /dev/null || status=$?
+    if [ "$targeted_build" = 1 ]; then
+      CMUX_MAIN_THREAD_CHECKER="${CMUX_MAIN_THREAD_CHECKER:-off}" \
+      python3 scripts/ci/hung_test_watchdog.py \
+        --stall-seconds "${CMUX_SWIFT_TEST_STALL_SECONDS:-180}" \
+        --timeout-seconds "${CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS:-900}" \
+        --sample-seconds 5 --label "$filter" --log "$log" \
+        -- python3 scripts/ci/run_swift_test_bundle.py "${targeted_bundle_args[@]}" \
+          --xctest "$targeted_xctest_tool" --helper "$targeted_testing_helper" \
+          --platform "$targeted_platform_path" --sdk "$targeted_sdk_path" \
+          --cwd "$suite_package_abs" \
+          --tests "$targeted_all_tests" --xctest-tests "$targeted_xctest_tests" \
+          --filter "$(swift_filter "$filter")" < /dev/null || status=$?
+    elif [ "$linux_direct_xctest" = 1 ]; then
+      python3 scripts/ci/hung_test_watchdog.py \
+        --stall-seconds "${CMUX_SWIFT_TEST_STALL_SECONDS:-180}" \
+        --timeout-seconds "${CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS:-900}" \
+        --sample-seconds 5 --label "$filter" --log "$log" \
+        -- python3 scripts/ci/run_swift_test_bundle.py --linux-binary "$linux_xctest_bin" \
+          --cwd "$suite_package_abs" \
+          --tests "$targeted_all_tests" --xctest-tests "$targeted_xctest_tests" \
+          --filter "$(swift_filter "$filter")" < /dev/null || status=$?
+    else
+      # Only the suite's own test bundle starts; without this every bundle of the package does (swift_test_product.py).
+      product=()
+      if [ -d "$suite_package/.build/out/Products/Debug" ]; then
+        product_name="$(python3 scripts/ci/swift_test_product.py "$suite_package" "$filter")" || product_name=""
+        [ -z "$product_name" ] || product=(--test-product "$product_name")
+      fi
+      python3 scripts/ci/hung_test_watchdog.py \
+        --stall-seconds "${CMUX_SWIFT_TEST_STALL_SECONDS:-180}" \
+        --timeout-seconds "${CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS:-900}" \
+        --sample-seconds 5 --label "$filter" --log "$log" \
+        -- swift test "${configuration[@]}" --package-path "$suite_package" --skip-build ${product[@]+"${product[@]}"} --filter "$(swift_filter "$filter")" < /dev/null || status=$?
+    fi
     if toolchain_mismatch "$log" "$filter in $suite_package"; then
       [ "$status" -ne 0 ] || status=1
     elif [ "$status" -eq 0 ]; then
@@ -1149,8 +1610,8 @@ run_suite() {
           echo "$filter: skipped $reason"
           reasons=$((reasons + 1))
           # The suites' own display traits: "the drag tests need a display", "needs an awake display ...",
-          # "run on a GUI host", "no GUI login session".
-          if printf '%s' "$reason" | grep -qiE 'display|screen|GUI'; then display_skips=$((display_skips + 1)); fi
+          # "run on a GUI host", "no GUI login session". Whole words, as require_swift_test_execution.py reads them.
+          if printf '%s' "$reason" | grep -qiwE 'displays?|screens?|GUI'; then display_skips=$((display_skips + 1)); fi
         done < <(tail -n +2 "$log.skips")
       fi
       if [ "$skipped" -gt 0 ] && [ "${CMUX_TEST_REQUIRE_GUI:-}" = 1 ]; then
@@ -1167,7 +1628,7 @@ run_suite() {
        [ "${CMUX_CI_DISPLAY_ROUTED:-}" != 1 ]; then
       display_only=$((display_only + 1))
       result="skipped (needs a display)"
-      echo "::notice title=Swift suite needs a display::$filter in $suite_package: none of its $skipped tests ran (each needs a display); display tests gate nothing, so the step goes on. Run it on a display worker with cmux-ci run --display"
+      echo "::notice title=Swift suite needs a display::$filter in $suite_package: none of its $skipped tests ran (each needs a display). Run it on a display worker with cmux-ci run --display"
     elif [ "$status" -eq 0 ] && [ "$ran" -eq 0 ] && [ "$daemon_skips" -eq 0 ] && [ "$skipped" -gt 0 ] &&
          grep -qxF -- "$filter" "$each_found"; then
       result="skipped (all $skipped skipped)"
@@ -1194,6 +1655,7 @@ run_suite() {
       result="passed, $skipped skipped"
     elif [ "$status" -eq 0 ]; then
       result=passed
+      prism_passed_filters+=("$filter")
     elif [ "$skipped" -gt 0 ] && [ "${CMUX_TEST_REQUIRE_GUI:-}" = 1 ]; then
       failed=$((failed + 1))
       [ "$first_failure_status" -ne 0 ] || first_failure_status="$status"
@@ -1213,22 +1675,41 @@ run_suite() {
     if [ "$status" -ne 0 ]; then
       record_suite_outcome assertion "$status" "$log"
     fi
+    [ "$ran" -eq 0 ] || ran_suites=$((ran_suites + 1))
     rows+=("$(printf '%-48s %-24s %6ss' "$(filter_label "$filter")" "$result" "$((SECONDS - started))")")
   done
-  local table
+  if [ "${#prism_passed_filters[@]}" -gt 0 ] && [ -n "$suite_prism_state" ] && [ -s "$suite_prism_state" ] && [ -f scripts/ci/reuse_package_results.py ]; then
+    python3 -I scripts/ci/reuse_package_results.py --repo . --state "$suite_prism_state" --suite-record "${prism_passed_filters[@]}" >/dev/null 2>&1 || true
+  fi
+  rm -f ${suite_prism_state:+"$suite_prism_state"} ${suite_prism_hits:+"$suite_prism_hits"}
+  rows+=(${absent_rows[@]+"${absent_rows[@]}"})
+  local table total_suites=$((${#suite_filters[@]} + prism_hit_count))
   table="$(printf '%-48s %-24s %7s\n' suite result time; printf '%s\n' "${rows[@]}")"
   printf 'Swift suite results (%s):\n%s\n' "$suite_package" "$table"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf '### Swift suites (%s)\n\n```\n%s\n```\n' "$suite_package" "$table" >> "$GITHUB_STEP_SUMMARY"
   fi
   if [ "$failed" -ne 0 ]; then
-    echo "$failed of ${#suite_filters[@]} suites failed or gave no result."
+    echo "$failed of $total_suites suites failed or gave no result."
     exit "$first_failure_status"
   fi
-  if [ "$display_only" -gt 0 ]; then
-    echo "$((${#suite_filters[@]} - display_only)) of ${#suite_filters[@]} suites passed; $display_only skipped (needs a display, not gating)."
+  if [ "$ran_suites" -eq 0 ]; then
+    not_run_why="its own traits skipped every test (the reasons are above)"
+    [ "$display_only" -ne "$total_suites" ] || not_run_why="needs a display; run it with cmux-ci run --display"
+    echo "::error title=No suite ran::0 of $total_suites suites ran: $not_run_why (required tests did not run: no result, exit 77)"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '0 of %s suites ran: %s\n' "$total_suites" "$not_run_why" >> "$GITHUB_STEP_SUMMARY"
+    exit 77
+  fi
+  if [ "$ran_suites" -lt "$((total_suites - display_only))" ]; then
+    echo "$ran_suites of $total_suites suites passed; $((total_suites - ran_suites)) skipped (their own traits, not gating)."
+  elif [ "$display_only" -gt 0 ]; then
+    echo "$((total_suites - display_only)) of $total_suites suites passed; $display_only skipped (needs a display, not gating)."
   else
-    echo "All ${#suite_filters[@]} suites passed."
+    if [ "$prism_hit_count" -gt 0 ]; then
+      echo "All $total_suites suites passed ($prism_hit_count cached via prismd)."
+    else
+      echo "All $total_suites suites passed."
+    fi
     record_suite_outcome passed 0
   fi
 }
@@ -1241,7 +1722,7 @@ compile_one() {
   local log="$1" status=0
   shift
   swift build "$@" < /dev/null 2>&1 | tee "$log" || status=$?
-  if [ "$status" -ne 0 ] && { swiftpm_unverified_build "$compile_scratch" || swiftpm_stale_module_failure "$log"; }; then
+  if [ "$status" -ne 0 ] && { swiftpm_stale_module_failure "$log" || { swiftpm_unverified_build "$compile_scratch" && ! swiftpm_manifest_missing_dep_failure "$log"; }; }; then
     echo "::warning title=Stale precompiled module::the warm build read a stale explicit module or an unfinished step's .build; building again from clean outputs"
     swiftpm_purge_build_outputs "$compile_scratch"
     swiftpm_binary_module_guard "$compile_pkgdir" "$compile_scratch" || exit $? # 75: fetch failed, nothing compiled
@@ -1279,45 +1760,99 @@ run_compile_tests() {
   sed 's/^/  /' "$plan"
   select_xcode
   echo "Xcode: $DEVELOPER_DIR"
-  local words target log status started failed=0 rows=() builds submodules submodule refused
-  local debug_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
-  log="$(mktemp -t swift-compile-tests.XXXXXX)"
-  # The plan on fd 9: nothing a build step reads from stdin can eat its lines.
-  while read -r -a words <&9; do
-    [ "${#words[@]}" -gt 0 ] || continue
-    compile_pkgdir="${words[0]}"
-    compile_scratch="$compile_pkgdir/.build"
-    if grep -q 'GhosttyKit\.xcframework' "$compile_pkgdir/Package.swift"; then
-      ensure_ghosttykit
+  local words target status started failed=0 rows=() builds submodules submodule refused
+  local testability_args=(-Xswiftc -enable-testing)
+  local ct_dir
+  ct_dir="$(mktemp -d "${TMPDIR:-/tmp}/swift-compile-tests.XXXXXX")"
+
+  # Compile one planned package, writing its summary rows to $1 and its failure count to $2.
+  # Returns non-zero only on setup/infrastructure failure (e.g. exit 75 from swiftpm_binary_module_guard).
+  compile_tests_one_package() {
+    local row_file="$1" fail_file="$2" skip_shared_prereqs="$3"
+    shift 3
+    local pkg_words=("$@")
+    local compile_pkgdir="${pkg_words[0]}"
+    local compile_scratch="$compile_pkgdir/.build"
+    local debug_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
+    local log pkg_failed=0 pkg_rows=() target status started refused builds
+    log="$(mktemp -t swift-compile-tests.XXXXXX)"
+    if [ "$skip_shared_prereqs" != 1 ]; then
+      if grep -q 'GhosttyKit\.xcframework' "$compile_pkgdir/Package.swift"; then
+        ensure_ghosttykit || { rm -f "$log"; return $?; }
+      fi
     fi
+    local compile_web_pid="" compile_web_log=""
     if [ "$compile_pkgdir" = Packages/macOS/CmuxNext ]; then
-      ensure_web_bundles
+      if [ "${CMUX_PACKAGE_LANE_OVERLAP_SETUP:-1}" != 0 ]; then
+        compile_web_log="$(mktemp -t swift-compile-web.XXXXXX)"
+        ( ensure_web_bundles ) >"$compile_web_log" 2>&1 &
+        compile_web_pid=$!
+      else
+        ensure_web_bundles || { rm -f "$log"; return $?; }
+      fi
     fi
-    # A fleet step checks the commit out with every submodule deinitialized:
-    # populate the ones this package reaches (run-swift-testing-suites.sh does too).
-    submodules=()
-    while IFS= read -r submodule; do
-      [ -n "$(ls -A "$submodule" 2>/dev/null)" ] || submodules+=("$submodule")
-    done < <(python3 scripts/ci/swift_package_submodules.py "$PWD" "$compile_pkgdir")
-    if [ "${#submodules[@]}" -gt 0 ]; then
-      git submodule update --init --depth 1 -- "${submodules[@]}"
+    if [ "$skip_shared_prereqs" != 1 ]; then
+      # A fleet step checks the commit out with every submodule deinitialized:
+      # populate the ones this package reaches (run-swift-testing-suites.sh does too).
+      local submodules=() submodule
+      while IFS= read -r submodule; do
+        [ -n "$(ls -A "$submodule" 2>/dev/null)" ] || submodules+=("$submodule")
+      done < <(python3 scripts/ci/swift_package_submodules.py "$PWD" "$compile_pkgdir")
+      if [ "${#submodules[@]}" -gt 0 ]; then
+        git submodule update --init --depth 1 -- "${submodules[@]}" || {
+          local sm_rc=$?
+          if [ -n "$compile_web_pid" ]; then kill "$compile_web_pid" 2>/dev/null || true; wait "$compile_web_pid" 2>/dev/null || true; rm -f "$compile_web_log"; fi
+          rm -f "$log"
+          return "$sm_rc"
+        }
+      fi
     fi
-    swiftpm_binary_module_guard "$compile_pkgdir" "$compile_scratch" || exit $? # 75: fetch failed, nothing compiled
-    if [ "${#words[@]}" -gt 1 ]; then
-      builds=("${words[@]:1}")
+    swiftpm_binary_module_guard "$compile_pkgdir" "$compile_scratch" || {
+      local rc=$?
+      if [ -n "$compile_web_pid" ]; then kill "$compile_web_pid" 2>/dev/null || true; wait "$compile_web_pid" 2>/dev/null || true; rm -f "$compile_web_log"; fi
+      rm -f "$log"
+      return "$rc"
+    } # 75: fetch failed, nothing compiled
+    if [ -n "$compile_web_pid" ]; then
+      local web_rc=0
+      wait "$compile_web_pid" || web_rc=$?
+      [ ! -s "$compile_web_log" ] || cat "$compile_web_log"
+      rm -f "$compile_web_log"
+      if [ "$web_rc" -ne 0 ]; then rm -f "$log"; return "$web_rc"; fi
+    fi
+    local collapse_threshold="${CMUX_COMPILE_TESTS_ALL_THRESHOLD:-8}"
+    local collapsed_targets=()
+    if [ "${#pkg_words[@]}" -gt 1 ]; then
+      builds=("${pkg_words[@]:1}")
+      if [[ "$collapse_threshold" =~ ^[1-9][0-9]*$ ]] && [ "${#builds[@]}" -ge "$collapse_threshold" ]; then
+        collapsed_targets=("${builds[@]}")
+        echo "compile-tests: $compile_pkgdir has ${#collapsed_targets[@]} planned test targets (>= $collapse_threshold); compiling via single swift build --build-tests pass"
+        started=$SECONDS
+        status=0
+        echo "::group::swift build --build-tests $compile_pkgdir (${#collapsed_targets[@]} planned targets)"
+        compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} "${testability_args[@]}" --package-path "$compile_pkgdir" || status=$?
+        echo "::endgroup::"
+        if [ "$status" -eq 0 ]; then
+          pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "build-tests (${#collapsed_targets[@]} targets)" compiled "$((SECONDS - started))")")
+          builds=()
+        else
+          echo "::warning title=compile-tests::swift build --build-tests failed for $compile_pkgdir (exit $status); verifying the ${#collapsed_targets[@]} planned targets individually to isolate planned-target errors"
+          builds=("${collapsed_targets[@]}")
+        fi
+      fi
     else
       builds=(--build-tests)
     fi
-    for target in "${builds[@]}"; do
+    for target in ${builds[@]+"${builds[@]}"}; do
       started=$SECONDS
       status=0
       refused=0
       if [ "$target" = --build-tests ]; then
         echo "::group::swift build --build-tests $compile_pkgdir"
-        compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} --package-path "$compile_pkgdir" || status=$?
+        compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} "${testability_args[@]}" --package-path "$compile_pkgdir" || status=$?
       else
         echo "::group::swift build --target $target ($compile_pkgdir)"
-        compile_one "$log" ${debug_args[@]+"${debug_args[@]}"} --package-path "$compile_pkgdir" --target "$target" || status=$?
+        compile_one "$log" ${debug_args[@]+"${debug_args[@]}"} "${testability_args[@]}" --package-path "$compile_pkgdir" --target "$target" || status=$?
         # A SwiftPM that will not build one test target on its own: build them
         # all, once, in place of this package's remaining targets.
         if [ "$status" -ne 0 ] && grep -qiE "no (target|module) named|unknown target" "$log"; then
@@ -1325,24 +1860,175 @@ run_compile_tests() {
           refused=1
           target=--build-tests
           status=0
-          compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} --package-path "$compile_pkgdir" || status=$?
+          compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} "${testability_args[@]}" --package-path "$compile_pkgdir" || status=$?
         fi
       fi
       echo "::endgroup::"
       if [ "$status" -eq 0 ]; then
-        rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${target#--}" compiled "$((SECONDS - started))")")
+        pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${target#--}" compiled "$((SECONDS - started))")")
       else
-        failed=$((failed + 1))
-        rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${target#--}" FAILED "$((SECONDS - started))")")
+        pkg_failed=$((pkg_failed + 1))
+        pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${target#--}" FAILED "$((SECONDS - started))")")
         echo "::error title=Test target did not compile::$compile_pkgdir: ${target#--} (exit $status)"
         # The verdict now, before any later setup can end the run.
         echo "compile-tests: a test target did not compile: ${compile_pkgdir##*/} ${target#--}"
       fi
       [ "$refused" -eq 0 ] || break
     done
-    [ "$failed" -ne 0 ] || record_built_ref "$compile_pkgdir"
-  done 9< "$plan"
-  rm -f "$log"
+    # Record built-ref per package so a failure in another package never leaves this clean .build unverified.
+    [ "$pkg_failed" -ne 0 ] || record_built_ref "$compile_pkgdir"
+    rm -f "$log"
+    if [ "${#pkg_rows[@]}" -gt 0 ]; then
+      printf '%s\n' "${pkg_rows[@]}" > "$row_file"
+    else
+      : > "$row_file"
+    fi
+    printf '%s\n' "$pkg_failed" > "$fail_file"
+    return 0
+  }
+
+  # Read the whole plan into memory so CmuxNext runs solo (full cores + web bundles) while independent
+  # packages can compile in parallel without competing over stdin or repo-level git/GhosttyKit setup.
+  local plan_lines=() line
+  while IFS= read -r line; do
+    [[ -n "${line// /}" ]] || continue
+    plan_lines+=("$line")
+  done < "$plan"
+
+  local solo_indices=() par_indices=() idx=0
+  for line in "${plan_lines[@]}"; do
+    read -r -a words < <(printf '%s\n' "$line")
+    if [ "${words[0]}" = Packages/macOS/CmuxNext ]; then
+      solo_indices+=("$idx")
+    else
+      par_indices+=("$idx")
+    fi
+    idx=$((idx + 1))
+  done
+
+  local ct_jobs="${CMUX_COMPILE_TESTS_JOBS:-4}"
+  if ! [[ "$ct_jobs" =~ ^[1-9][0-9]*$ ]]; then ct_jobs=1; fi
+  local ct_per_job_budget=""
+  if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
+    local by_grant=$((CMUX_CI_CPU_BUDGET / 2))
+    [ "$by_grant" -ge 1 ] || by_grant=1
+    [ "$by_grant" -ge "$ct_jobs" ] || ct_jobs="$by_grant"
+    ct_per_job_budget=$((CMUX_CI_CPU_BUDGET / ct_jobs))
+    [ "$ct_per_job_budget" -ge 1 ] || ct_per_job_budget=1
+  fi
+  if [ "${#par_indices[@]}" -le 1 ]; then
+    ct_jobs=1
+  elif [ "$ct_jobs" -gt "${#par_indices[@]}" ]; then
+    ct_jobs="${#par_indices[@]}"
+  fi
+
+  # Run solo packages (e.g. Packages/macOS/CmuxNext) first with the full CPU grant.
+  local setup_rc=0
+  for idx in ${solo_indices[@]+"${solo_indices[@]}"}; do
+    read -r -a words < <(printf '%s\n' "${plan_lines[$idx]}")
+    compile_tests_one_package "$ct_dir/$idx.rows" "$ct_dir/$idx.fail" 0 "${words[@]}" || {
+      setup_rc=$?
+      rm -rf "$ct_dir"
+      exit "$setup_rc"
+    }
+  done
+
+  if [ "${#par_indices[@]}" -gt 0 ]; then
+    if [ "$ct_jobs" -le 1 ]; then
+      for idx in "${par_indices[@]}"; do
+        read -r -a words < <(printf '%s\n' "${plan_lines[$idx]}")
+        compile_tests_one_package "$ct_dir/$idx.rows" "$ct_dir/$idx.fail" 0 "${words[@]}" || {
+          setup_rc=$?
+          rm -rf "$ct_dir"
+          exit "$setup_rc"
+        }
+      done
+    else
+      # Initialize shared repo-level prerequisites (GhosttyKit, git submodules) once before fan-out
+      # so parallel package compiles never race on git submodule update or GhosttyKit extraction.
+      local need_ghostty=0 all_submodules=() sub_seen=" "
+      for idx in "${par_indices[@]}"; do
+        read -r -a words < <(printf '%s\n' "${plan_lines[$idx]}")
+        if grep -q 'GhosttyKit\.xcframework' "${words[0]}/Package.swift"; then need_ghostty=1; fi
+        while IFS= read -r submodule; do
+          [ -n "$submodule" ] || continue
+          if [ -z "$(ls -A "$submodule" 2>/dev/null)" ] && [[ "$sub_seen" != *" $submodule "* ]]; then
+            sub_seen+="$submodule "
+            all_submodules+=("$submodule")
+          fi
+        done < <(python3 scripts/ci/swift_package_submodules.py "$PWD" "${words[0]}")
+      done
+      if [ "$need_ghostty" -eq 1 ]; then
+        ensure_ghosttykit || { setup_rc=$?; rm -rf "$ct_dir"; exit "$setup_rc"; }
+      fi
+      if [ "${#all_submodules[@]}" -gt 0 ]; then
+        git submodule update --init --depth 1 -- "${all_submodules[@]}" || { setup_rc=$?; rm -rf "$ct_dir"; exit "$setup_rc"; }
+      fi
+
+      echo "compile-tests: building ${#par_indices[@]} independent Swift packages, $ct_jobs at a time${ct_per_job_budget:+ (CMUX_CI_CPU_BUDGET=$ct_per_job_budget each)}"
+      local active_pids=() active_idxs=() next_pids=() next_idxs=() p_i pid done_idx rc
+      for idx in "${par_indices[@]}"; do
+        while [ "${#active_pids[@]}" -ge "$ct_jobs" ]; do
+          next_pids=()
+          next_idxs=()
+          for ((p_i = 0; p_i < ${#active_pids[@]}; p_i++)); do
+            pid="${active_pids[$p_i]}"
+            done_idx="${active_idxs[$p_i]}"
+            if kill -0 "$pid" 2>/dev/null; then
+              next_pids+=("$pid")
+              next_idxs+=("$done_idx")
+            else
+              rc=0
+              wait "$pid" || rc=$?
+              printf '%s\n' "$rc" > "$ct_dir/$done_idx.rc"
+            fi
+          done
+          active_pids=(${next_pids[@]+"${next_pids[@]}"})
+          active_idxs=(${next_idxs[@]+"${next_idxs[@]}"})
+          [ "${#active_pids[@]}" -lt "$ct_jobs" ] || sleep 0.1
+        done
+        read -r -a words < <(printf '%s\n' "${plan_lines[$idx]}")
+        (
+          if [ -n "$ct_per_job_budget" ]; then
+            export CMUX_CI_CPU_BUDGET="$ct_per_job_budget"
+            source "$(dirname "$lane_script")/swift-test-debug-info.sh" || exit 2
+          fi
+          compile_tests_one_package "$ct_dir/$idx.rows" "$ct_dir/$idx.fail" 1 "${words[@]}"
+        ) >"$ct_dir/$idx.out" 2>&1 &
+        active_pids+=("$!")
+        active_idxs+=("$idx")
+      done
+      for ((p_i = 0; p_i < ${#active_pids[@]}; p_i++)); do
+        rc=0
+        wait "${active_pids[$p_i]}" || rc=$?
+        printf '%s\n' "$rc" > "$ct_dir/${active_idxs[$p_i]}.rc"
+      done
+      for idx in "${par_indices[@]}"; do
+        [ ! -s "$ct_dir/$idx.out" ] || cat "$ct_dir/$idx.out"
+        rc="$(cat "$ct_dir/$idx.rc" 2>/dev/null || echo 1)"
+        if [ "$rc" -ne 0 ] && [ "$setup_rc" -eq 0 ]; then
+          setup_rc="$rc"
+        fi
+      done
+      if [ "$setup_rc" -ne 0 ]; then
+        rm -rf "$ct_dir"
+        exit "$setup_rc"
+      fi
+    fi
+  fi
+
+  # Assemble rows and failure counts in exact original plan order.
+  local row_line pkg_f
+  for ((idx = 0; idx < ${#plan_lines[@]}; idx++)); do
+    if [ -f "$ct_dir/$idx.rows" ]; then
+      while IFS= read -r row_line; do
+        [ -n "$row_line" ] && rows+=("$row_line")
+      done < "$ct_dir/$idx.rows"
+    fi
+    pkg_f="$(cat "$ct_dir/$idx.fail" 2>/dev/null || echo 0)"
+    failed=$((failed + pkg_f))
+  done
+  rm -rf "$ct_dir"
   local table
   table="$(printf '%-34s %-30s %-10s %7s\n' package target result time; printf '%s\n' "${rows[@]}")"
   printf 'compile-tests results:\n%s\n' "$table"
