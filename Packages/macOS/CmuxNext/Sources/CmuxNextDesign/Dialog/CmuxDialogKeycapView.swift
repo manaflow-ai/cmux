@@ -8,19 +8,47 @@ import CmuxNextDesignTokens
 /// under it does.
 @MainActor
 final class CmuxDialogKeycapView: NSView {
-    let label: ChromeLabel
-    let style: CmuxDialogKeycapStyle
-    /// The plate's corner when its owner sets it (a tooltip's, concentric with the tooltip); nil: the style's, concentric
-    /// with the dialog button.
-    let cornerOverride: CGFloat?
-
     struct MetricsKey: Equatable {
         let text: String
         let font: NSFont?
         let scale: CGFloat
     }
 
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct PaintKey: Equatable {
+        let ink: ColorKey
+        let glyph: ColorKey
+        let scale: CGFloat
+    }
+
+    let label: ChromeLabel
+    let style: CmuxDialogKeycapStyle
+    /// The plate's corner when its owner sets it (a tooltip's, concentric with the tooltip); nil: the style's, concentric
+    /// with the dialog button.
+    let cornerOverride: CGFloat?
     private(set) var cachedNaturalSize: (key: MetricsKey, size: NSSize)?
+    private var appliedPaintKey: PaintKey?
+    var measureNaturalSize: @MainActor (ChromeLabel) -> NSSize = { $0.naturalSize }
+    var onPaint: (@MainActor () -> Void)?
 
     init(_ glyph: String, style: CmuxDialogKeycapStyle = .linearKbd, cornerRadius: CGFloat? = nil) { // concentric-allow: the owner passes its own nested corner (a tooltip's radius less the keycap inset)
         label = ChromeLabel(labelWithString: glyph)
@@ -40,7 +68,7 @@ final class CmuxDialogKeycapView: NSView {
     private func currentNaturalSize() -> NSSize {
         let key = MetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
         if let cached = cachedNaturalSize, cached.key == key { return cached.size }
-        let size = label.naturalSize
+        let size = measureNaturalSize(label)
         cachedNaturalSize = (key, size)
         return size
     }
@@ -67,23 +95,39 @@ final class CmuxDialogKeycapView: NSView {
 
     /// Colors the plate (the title's ink, faint) and the glyph (the key hint's ink).
     func paint(ink: NSColor, glyph: NSColor) {
-        layer?.backgroundColor = style.fillAlpha > 0 ? ink.withAlphaComponent(style.fillAlpha).cgColor : nil
-        layer?.borderWidth = style.borderAlpha > 0 ? 1 : 0
-        layer?.borderColor = ink.withAlphaComponent(style.borderAlpha).cgColor
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
+        let key: PaintKey?
+        if let inkKey = ColorKey(ink, in: effectiveAppearance),
+           let glyphKey = ColorKey(glyph, in: effectiveAppearance) {
+            key = PaintKey(ink: inkKey, glyph: glyphKey, scale: scale)
+        } else {
+            key = nil
+        }
+        if let key, appliedPaintKey == key { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = style.fillAlpha > 0 ? ink.withAlphaComponent(style.fillAlpha).cgColor : nil
+            layer?.borderWidth = style.borderAlpha > 0 ? 1 : 0
+            layer?.borderColor = ink.withAlphaComponent(style.borderAlpha).cgColor
+        }
         label.textColor = glyph.withAlphaComponent(glyph.alphaComponent * style.glyphAlpha)
+        appliedPaintKey = key
+        onPaint?()
     }
 
     // The button sets the plate's frame in its own layout, after the plate's layout pass: the corner follows the
     // size here too, so it never keeps the corner of an earlier size.
     override func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.size != newSize
         super.setFrameSize(newSize)
-        layer?.cornerRadius = plateCornerRadius(fitting: newSize) // concentric-allow: the style's concentric corner, or the owner's nested one
-        needsLayout = true
+        let radius = plateCornerRadius(fitting: newSize)
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius } // concentric-allow: the style's concentric corner, or the owner's nested one
+        if changed { needsLayout = true }
     }
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = plateCornerRadius(fitting: bounds.size) // concentric-allow: the style's concentric corner, or the owner's nested one
+        let radius = plateCornerRadius(fitting: bounds.size)
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius } // concentric-allow: the style's concentric corner, or the owner's nested one
         let size = currentNaturalSize()
         label.frame = NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
                              width: size.width, height: size.height)
