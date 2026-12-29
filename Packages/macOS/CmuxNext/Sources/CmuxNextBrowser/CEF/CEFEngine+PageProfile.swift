@@ -111,7 +111,7 @@ extension CEFEngine {
             guard let reply = try await devTools(browserID: browserID, method: method, params: arguments) else {
                 throw CEFPageProfileError.pageGone(browserID)
             }
-            return await Self.decodeDevToolsObject(reply)
+            return await decodeDevToolsObject(reply)
         }
         var profile = CEFPageProfile()
         _ = try await call("HeapProfiler.enable")
@@ -168,8 +168,8 @@ extension CEFEngine {
         return selfMicros.filter { !$0.key.hasPrefix("(idle)") && !$0.key.hasPrefix("(program)") }
             .sorted { $0.value > $1.value }.prefix(15).map { ($0.key, (Double($0.value) / 100).rounded() / 10) }
     }
+}
 
-    @concurrent nonisolated private static func decodeDevToolsObject(_ reply: String) async -> sending [String: Any] {
-        (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]
-    }
+@concurrent nonisolated private func decodeDevToolsObject(_ reply: String) async -> sending [String: Any] {
+    (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]
 }
