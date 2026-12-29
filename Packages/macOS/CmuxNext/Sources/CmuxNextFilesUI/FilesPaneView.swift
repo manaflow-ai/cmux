@@ -39,7 +39,7 @@ public final class FilesPaneView: NSView {
     private let content = NSView()
     private let status = NSTextField(labelWithString: "")
     let zoomSlider = NSSlider(value: 96, minValue: 32, maxValue: 256, target: nil, action: nil)
-    private let byteFormatter: ByteCountFormatter = {
+    private static let byteFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         return formatter
@@ -157,7 +157,7 @@ public final class FilesPaneView: NSView {
         case .loading: return FilesStrings.loading
         case .failed(let message): return FilesStrings.cannotOpen + " " + message
         case .ready:
-            let free = available?.bytes.map { FilesStrings.available(byteFormatter.string(fromByteCount: $0)) }
+            let free = available?.bytes.map { FilesStrings.available(Self.byteFormatter.string(fromByteCount: $0)) }
             let counts = model.entries.isEmpty ? FilesStrings.empty
                 : model.selection.isEmpty ? FilesStrings.items(model.entries.count)
                 : FilesStrings.selected(model.selection.count, of: model.entries.count)
