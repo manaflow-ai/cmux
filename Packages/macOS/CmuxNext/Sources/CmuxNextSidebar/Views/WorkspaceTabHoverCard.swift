@@ -25,7 +25,12 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
     private var machine: SidebarMachine?
     private var selectedIndex = 0
     private var showsKeyboardSelection = false
+    private var hoveredRowIndex: Int?
+    private var isReconfiguringRows = false
+    private var hoveredTabID: TabID?
     var onSelect: ((TabID) -> Void)?
+    /// The tab row currently hovered by pointer or highlighted by keyboard (nil when none).
+    var onHoverTab: ((TabID?) -> Void)?
     /// A row's ✕ was pressed: close that tab. Nil shows no ✕.
     var onClose: ((TabID) -> Void)? { didSet { rowViews.forEach(wireClose) } }
 
@@ -52,17 +57,57 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
 
     func configure(title: String, tabs: [SidebarTab], now: Date = Date(), machine: SidebarMachine? = nil) {
         let ordered = style.groupsByKind ? Self.grouped(tabs) : tabs
-        let changed = workspace != title || self.tabs.map(\.id) != ordered.map(\.id)
+        let workspaceChanged = workspace != title
+        let changed = workspaceChanged || self.tabs.map(\.id) != ordered.map(\.id)
         let selected = self.tabs.indices.contains(selectedIndex) ? self.tabs[selectedIndex].id : nil
         if changed { showsKeyboardSelection = false }
+        let retainedHoverIndex = workspaceChanged ? nil : hoveredRowIndex
+        if workspaceChanged {
+            hoveredRowIndex = nil
+            isReconfiguringRows = true
+            for row in rowViews { row.isHovered = false }
+            isReconfiguringRows = false
+        }
         workspace = title
         self.tabs = ordered
         self.now = now
         self.machine = machine
         isHidden = tabs.isEmpty
         selectedIndex = selected.flatMap { id in ordered.firstIndex { $0.id == id } } ?? 0
+        isReconfiguringRows = true
         updateRows()
+        if let index = retainedHoverIndex, index < tabs.count, index < rowViews.count {
+            rowViews[index].isHovered = true
+            hoveredRowIndex = index
+        } else {
+            hoveredRowIndex = nil
+        }
+        isReconfiguringRows = false
+        syncHoverTab()
         if changed { scrollView.contentView.scroll(to: .zero) }
+    }
+
+    /// Clears hover/keyboard prewarm state when the card hides or deactivates.
+    func clearHoverPrewarm() {
+        hoveredRowIndex = nil
+        showsKeyboardSelection = false
+        isReconfiguringRows = true
+        for row in rowViews { row.isHovered = false }
+        isReconfiguringRows = false
+        syncHoverTab()
+    }
+
+    private func syncHoverTab() {
+        let next: TabID? = if let index = hoveredRowIndex, tabs.indices.contains(index) {
+            tabs[index].id
+        } else if showsKeyboardSelection, tabs.indices.contains(selectedIndex) {
+            tabs[selectedIndex].id
+        } else {
+            nil
+        }
+        guard next != hoveredTabID else { return }
+        hoveredTabID = next
+        onHoverTab?(next)
     }
 
     // MARK: Layout
@@ -148,13 +193,23 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
                 self.updateSelection()
                 self.onSelect?(self.tabs[index].id)
             }
+            row.onHoverChange = { [weak self, weak row] hovering in
+                guard let self, !self.isReconfiguringRows, let row,
+                      let index = self.rowViews.firstIndex(where: { $0 === row }),
+                      index < self.tabs.count else { return }
+                if hovering { self.hoveredRowIndex = index }
+                else if self.hoveredRowIndex == index { self.hoveredRowIndex = nil }
+                self.syncHoverTab()
+            }
             wireClose(row)
             document.addSubview(row)
             rowViews.append(row)
         }
         for index in rowViews.indices {
-            rowViews[index].isHidden = index >= count
-            if index < count { rowViews[index].configure(tabs[index], now: now, machine: machine) }
+            let hidden = index >= count
+            rowViews[index].isHidden = hidden
+            if hidden { rowViews[index].isHovered = false }
+            else { rowViews[index].configure(tabs[index], now: now, machine: machine) }
         }
         let groups = items(upTo: count).compactMap { item -> String? in
             if case let .group(name) = item { return name }
@@ -260,9 +315,11 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
     }
 
     private func moveSelection(by delta: Int) {
+        hoveredRowIndex = nil
         showsKeyboardSelection = true
         selectedIndex = (selectedIndex + delta + tabs.count) % tabs.count
         updateSelection()
+        syncHoverTab()
         rowViews[selectedIndex].scrollToVisible(rowViews[selectedIndex].bounds)
     }
 

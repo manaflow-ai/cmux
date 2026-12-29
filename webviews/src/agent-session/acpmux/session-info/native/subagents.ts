@@ -88,10 +88,13 @@ export function subagentsSection(
   t: Translate,
 ): NativeInfoSection | undefined {
   const { limits, sessions, waiting } = input;
-  let agents = input.agents;
-  if (input.workflows?.length) {
-    const workflowIds = new Set<string>();
+  let workflowIds: Set<string> | undefined;
+  if (input.workflows && input.workflows.length > 0) {
+    workflowIds = new Set<string>();
     for (let i = 0; i < input.workflows.length; i += 1) workflowIds.add(input.workflows[i]!.id);
+  }
+  let agents: readonly Subagent[] = input.agents;
+  if (workflowIds) {
     const filtered: Subagent[] = [];
     for (let i = 0; i < input.agents.length; i += 1) {
       const agent = input.agents[i]!;
@@ -176,7 +179,7 @@ export function subagentsSection(
     if (live(subagentStatus(agent, waiting, now))) liveAgents.push(agent);
     else ended.push(agentLine(agent, 0));
   }
-  if (liveAgents.length > 1) liveAgents.sort(waitsFirst);
+  liveAgents.sort(waitsFirst);
   const nestedAgents = nestAgents(liveAgents);
   const children = orderedSessions(sessions);
   const waitingChildren: SubagentLine[] = [];
@@ -195,7 +198,7 @@ export function subagentsSection(
     running.push(agentLine(entry.agent, entry.depth));
   }
   for (let i = 0; i < runningChildren.length; i += 1) running.push(runningChildren[i]!);
-  if (ended.length > 1) ended.sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
+  ended.sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
   const endedCounts = (lines: readonly SubagentLine[]): string => {
     let done = 0;
     let failed = 0;
@@ -263,7 +266,8 @@ export function subagentsSection(
   let waveIndex = 0;
   for (let i = 0; i < shownCount; i += 1) {
     const item = running[i]!;
-    rows.push(line(item, working(item.status) ? waveIndex++ : undefined));
+    const index = working(item.status) ? waveIndex++ : undefined;
+    rows.push(line(item, index));
   }
   if (running.length > SUBAGENTS_SHOWN) {
     const onShowAll = input.onShowAll;

@@ -34,6 +34,10 @@ const GITHUB_PULL_OR_ISSUE_URL =
   /(?<![\w-])github\.com\/([A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)\/(?:pull|issues)\/([1-9][0-9]{0,9})(?![0-9])/gi;
 const GITHUB_REF_HREF = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\/([1-9][0-9]{0,9})$/i;
 
+function pushAll(out: ReactNode[], nodes: readonly ReactNode[]): void {
+  for (let i = 0; i < nodes.length; i += 1) out.push(nodes[i]);
+}
+
 function digitCount(n: number): number {
   return n >= 1 ? Math.floor(Math.log10(n)) : 0;
 }
@@ -57,14 +61,17 @@ function bareFallbackBounds(
     const d = digitCount(number);
     minDigits = minDigits === undefined ? d : Math.min(minDigits, d);
   };
-  for (const ref of refs) {
+  for (let i = 0; i < refs.length; i += 1) {
+    const ref = refs[i]!;
     if (ref.kind !== "reference" || ref.bare !== undefined) continue;
     const match = GITHUB_REF_HREF.exec(ref.href);
     if (match) note(match[1]!, Number(match[2]!));
   }
   if (text.includes("github.com/")) {
     GITHUB_PULL_OR_ISSUE_URL.lastIndex = 0;
-    for (const match of text.matchAll(GITHUB_PULL_OR_ISSUE_URL)) note(match[1]!, Number(match[2]!));
+    for (let match = GITHUB_PULL_OR_ISSUE_URL.exec(text); match !== null; match = GITHUB_PULL_OR_ISSUE_URL.exec(text)) {
+      note(match[1]!, Number(match[2]!));
+    }
   }
   return { otherRepo, minDigits };
 }
@@ -94,16 +101,26 @@ function linkedGithubText(
     return flags !== undefined && (flags & PROSE_LINKS_MASK) === 0 ? [text] : linkedText(text, key, flags);
   }
   const fallbackRepo = allowBareFallback ? repository : undefined;
-  const hasBare = fallbackRepo !== undefined && refs.some((ref) => ref.kind === "reference" && ref.bare !== undefined);
-  const bounds = hasBare ? bareFallbackBounds(text, fallbackRepo, refs) : undefined;
+  let hasBare = false;
+  if (fallbackRepo !== undefined) {
+    for (let i = 0; i < refs.length; i += 1) {
+      const ref = refs[i]!;
+      if (ref.kind === "reference" && ref.bare !== undefined) {
+        hasBare = true;
+        break;
+      }
+    }
+  }
+  const bounds = hasBare ? bareFallbackBounds(text, fallbackRepo!, refs) : undefined;
   const out: ReactNode[] = [];
   const noLinks = flags !== undefined && (flags & PROSE_LINKS_MASK) === 0;
   let at = 0;
-  refs.forEach((reference, index) => {
+  for (let index = 0; index < refs.length; index += 1) {
+    const reference = refs[index]!;
     if (reference.start > at) {
       const slice = text.slice(at, reference.start);
       if (noLinks) out.push(slice);
-      else out.push(...linkedText(slice, `${key}-${index}-before`, flags));
+      else pushAll(out, linkedText(slice, `${key}-${index}-before`, flags));
     }
     if (reference.kind === "helper")
       out.push(
@@ -151,13 +168,40 @@ function linkedGithubText(
         </UrlChip>,
       );
     at = reference.end;
-  });
+  }
   if (at < text.length) {
     const tail = text.slice(at);
     if (noLinks) out.push(tail);
-    else out.push(...linkedText(tail, `${key}-after`, flags));
+    else pushAll(out, linkedText(tail, `${key}-after`, flags));
   }
   return out;
+}
+
+function appendLinkedFragment(
+  out: ReactNode[],
+  fragment: string,
+  key: string,
+  opts: InlineOptions,
+  hasHelpers: boolean,
+): void {
+  const fragmentFlags = scanProseFlags(fragment);
+  if ((fragmentFlags & PROSE_ONLY_MASK) === 0 && !hasHelpers) {
+    out.push(fragment);
+    return;
+  }
+  const nodes = linkedGithubText(
+    fragment,
+    key,
+    opts.githubRepository,
+    opts.linkGithubReferences !== false,
+    opts.commits === "quiet",
+    opts.linkBareReferences !== false,
+    !opts.insideLink,
+    opts.helpers,
+    opts.allowBareFallback !== false,
+    fragmentFlags,
+  );
+  pushAll(out, (fragmentFlags & PROSE_LONG_TOKEN) !== 0 ? softBreakNodes(nodes, key) : nodes);
 }
 
 /// Plain prose: a started chat's name is its chip; the rest links GitHub references and URLs.
@@ -176,13 +220,21 @@ export function proseText(text: string, key: string, opts: InlineOptions, preSca
     const out: ReactNode[] = [];
     let at = 0;
     let index = 0;
-    for (const match of text.matchAll(DIRECTIVE_RE)) {
-      if (match.index > at) out.push(...proseText(text.slice(at, match.index), `${key}-an${index}`, opts));
+    DIRECTIVE_RE.lastIndex = 0;
+    for (let match = DIRECTIVE_RE.exec(text); match !== null; match = DIRECTIVE_RE.exec(text)) {
+      if (match.index > at) {
+        const savedLastIndex = DIRECTIVE_RE.lastIndex;
+        try {
+          pushAll(out, proseText(text.slice(at, match.index), `${key}-an${index}`, opts));
+        } finally {
+          DIRECTIVE_RE.lastIndex = savedLastIndex;
+        }
+      }
       out.push(<AnnotationRef key={`${key}-ar${index++}`} index={Number(match[1])} id={match[2] || undefined} />);
       at = match.index + match[0].length;
     }
     if (index) {
-      if (at < text.length) out.push(...proseText(text.slice(at), `${key}-ant`, opts));
+      if (at < text.length) pushAll(out, proseText(text.slice(at), `${key}-ant`, opts));
       return out;
     }
   }
@@ -193,12 +245,13 @@ export function proseText(text: string, key: string, opts: InlineOptions, preSca
       const rest = { ...opts, tools: undefined };
       const out: ReactNode[] = [];
       let at = 0;
-      tools.forEach((word, index) => {
-        if (word.start > at) out.push(...proseText(text.slice(at, word.start), `${key}-tw${index}`, rest));
+      for (let index = 0; index < tools.length; index += 1) {
+        const word = tools[index]!;
+        if (word.start > at) pushAll(out, proseText(text.slice(at, word.start), `${key}-tw${index}`, rest));
         out.push(<ToolBadge key={`${key}-tb${index}`} tool={toolOfHref(word.href)!.id} />);
         at = word.end;
-      });
-      if (at < text.length) out.push(...proseText(text.slice(at), `${key}-twt`, rest));
+      }
+      if (at < text.length) pushAll(out, proseText(text.slice(at), `${key}-twt`, rest));
       return out;
     }
   }
@@ -207,15 +260,20 @@ export function proseText(text: string, key: string, opts: InlineOptions, preSca
     const pieces = splitClaims(text, opts.claims);
     if (pieces.length > 1 || typeof pieces[0] !== "string") {
       const plain = { ...opts, claims: undefined };
-      return pieces.flatMap((piece, at): ReactNode[] =>
-        typeof piece === "string"
-          ? proseText(piece, `${key}-c${at}`, plain)
-          : [
-              <ClaimMark key={`${key}-c${at}`} claim={piece.claim}>
-                {proseText(piece.text, `${key}-c${at}-t`, plain)}
-              </ClaimMark>,
-            ],
-      );
+      const out: ReactNode[] = [];
+      for (let at = 0; at < pieces.length; at += 1) {
+        const piece = pieces[at]!;
+        if (typeof piece === "string") {
+          pushAll(out, proseText(piece, `${key}-c${at}`, plain));
+        } else {
+          out.push(
+            <ClaimMark key={`${key}-c${at}`} claim={piece.claim}>
+              {proseText(piece.text, `${key}-c${at}-t`, plain)}
+            </ClaimMark>,
+          );
+        }
+      }
+      return out;
     }
   }
   if ((flags & PROSE_TIME) === 0 && !hasStarted && !hasSkills) {
@@ -243,86 +301,43 @@ export function proseText(text: string, key: string, opts: InlineOptions, preSca
         out.push(<TimeHover key={`${key}-${index++}`} token={part} />);
         continue;
       }
-      const partFlags = scanProseFlags(part);
-      if ((partFlags & PROSE_ONLY_MASK) === 0 && !hasHelpers) {
-        out.push(part);
-        index += 1;
-        continue;
-      }
       const current = `${key}-${index++}`;
-      const nodes = linkedGithubText(
-        part,
-        current,
-        opts.githubRepository,
-        opts.linkGithubReferences !== false,
-        opts.commits === "quiet",
-        opts.linkBareReferences !== false,
-        !opts.insideLink,
-        opts.helpers,
-        opts.allowBareFallback !== false,
-        partFlags,
-      );
-      const broken = (partFlags & PROSE_LONG_TOKEN) !== 0 ? softBreakNodes(nodes, current) : nodes;
-      for (let j = 0; j < broken.length; j += 1) out.push(broken[j]);
+      appendLinkedFragment(out, part, current, opts, hasHelpers);
     }
     return out;
   }
-  for (const part of parts) {
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
     if (typeof part !== "string") {
       out.push(<TimeHover key={`${key}-${index++}`} token={part} />);
       continue;
     }
     const pieces = opts.started?.mentions.length ? splitMentions(part, opts.started.mentions) : [part];
-    out.push(
-      ...pieces.flatMap((piece): ReactNode[] => {
-        const current = `${key}-${index++}`;
-        if (typeof piece === "string" && opts.skills?.size) {
-          const words = splitSkillText(piece, opts.skills);
-          if (words.length > 1 || typeof words[0] !== "string")
-            return words.flatMap((word, at): ReactNode[] =>
-              typeof word === "string"
-                ? softBreakNodes(
-                    linkedGithubText(
-                      word,
-                      `${current}-${at}`,
-                      opts.githubRepository,
-                      opts.linkGithubReferences !== false,
-                      opts.commits === "quiet",
-                      opts.linkBareReferences !== false,
-                      !opts.insideLink,
-                      opts.helpers,
-                      opts.allowBareFallback !== false,
-                    ),
-                    `${current}-${at}`,
-                  )
-                : [<SkillWord key={`${current}-${at}`} {...word} />],
-            );
+    for (let p = 0; p < pieces.length; p += 1) {
+      const piece = pieces[p]!;
+      const current = `${key}-${index++}`;
+      if (typeof piece !== "string") {
+        out.push(
+          <StartedSessionChip key={current} mention={piece.mention} text={piece.text} onOpen={opts.started!.open} />,
+        );
+        continue;
+      }
+      if (opts.skills?.size) {
+        const words = splitSkillText(piece, opts.skills);
+        if (words.length > 1 || typeof words[0] !== "string") {
+          for (let at = 0; at < words.length; at += 1) {
+            const word = words[at]!;
+            if (typeof word === "string") {
+              appendLinkedFragment(out, word, `${current}-${at}`, opts, hasHelpers);
+            } else {
+              out.push(<SkillWord key={`${current}-${at}`} {...word} />);
+            }
+          }
+          continue;
         }
-        return typeof piece === "string"
-          ? softBreakNodes(
-              linkedGithubText(
-                piece,
-                current,
-                opts.githubRepository,
-                opts.linkGithubReferences !== false,
-                opts.commits === "quiet",
-                opts.linkBareReferences !== false,
-                !opts.insideLink,
-                opts.helpers,
-                opts.allowBareFallback !== false,
-              ),
-              current,
-            )
-          : [
-              <StartedSessionChip
-                key={current}
-                mention={piece.mention}
-                text={piece.text}
-                onOpen={opts.started!.open}
-              />,
-            ];
-      }),
-    );
+      }
+      appendLinkedFragment(out, piece, current, opts, hasHelpers);
+    }
   }
   return out;
 }

@@ -63,7 +63,25 @@ export type TeamAuditAnswer =
 export type TeamAuditSaved = { kind: "saved"; path: string } | Exclude<TeamAuditAnswer, { kind: "ready" }>;
 
 const DAY_MS = 86_400_000;
+const ALL_AUDIT_GROUPS = new Set<string>([...TEAM_AUDIT_GROUPS, ...USAGE_EXPORT_GROUPS]);
+const USAGE_PRIVACY_SET = new Set<string>(USAGE_PRIVACY_LEVELS);
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const PERCENT_FORMAT: Intl.NumberFormatOptions = { style: "percent", maximumFractionDigits: 0 };
+const DAY_FORMAT: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  weekday: "short",
+  timeZone: "UTC",
+};
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+function hasOwnKey(recordValue: Record<string, string> | undefined): boolean {
+  if (!recordValue) return false;
+  for (const key in recordValue) {
+    if (Object.prototype.hasOwnProperty.call(recordValue, key)) return true;
+  }
+  return false;
+}
 
 /// The read for `range` ending today (UTC) grouped by `group`; `csv` asks for the file instead. A
 /// drill-down's slice goes as `where` (an export read only: usageExport.ts).
@@ -79,7 +97,7 @@ export function teamAuditParams(
     until: utcDay(now),
     groupBy: group,
     format,
-    ...(where && Object.keys(where).length > 0 ? { where } : {}),
+    ...(hasOwnKey(where) ? { where } : {}),
   };
 }
 
@@ -100,20 +118,12 @@ const EXPORT_MEASURES = [
   "minutesPerPr",
 ] as const;
 
-function readExportMeasures(body: Record<string, unknown>): UsageExportTotals {
-  const out: UsageExportTotals = {};
-  for (const name of EXPORT_MEASURES) {
-    const value = body[name];
-    if (typeof value === "number" && Number.isFinite(value) && value >= 0) out[name] = value;
-  }
-  if (body.outlier === true) out.outlier = true;
-  return out;
-}
+const EMPTY_RECORD: Record<string, unknown> = {};
 
 function readTotals(value: unknown): TeamAuditTotals & UsageExportTotals {
-  const body = record(value) ?? {};
+  const body = record(value) ?? EMPTY_RECORD;
   const rate = body.cacheHitRate;
-  return {
+  const out: TeamAuditTotals & UsageExportTotals = {
     inputTokens: num(body.inputTokens),
     outputTokens: num(body.outputTokens),
     cacheReadTokens: num(body.cacheReadTokens),
@@ -123,11 +133,17 @@ function readTotals(value: unknown): TeamAuditTotals & UsageExportTotals {
     toolCalls: num(body.toolCalls),
     wallMs: num(body.wallMs),
     sessions: num(body.sessions),
-    ...(typeof body.machineMs === "number" && Number.isFinite(body.machineMs) && body.machineMs >= 0
-      ? { machineMs: body.machineMs }
-      : {}),
-    ...readExportMeasures(body),
   };
+  if (typeof body.machineMs === "number" && Number.isFinite(body.machineMs) && body.machineMs >= 0) {
+    out.machineMs = body.machineMs;
+  }
+  for (let i = 0; i < EXPORT_MEASURES.length; i += 1) {
+    const name = EXPORT_MEASURES[i]!;
+    const measure = body[name];
+    if (typeof measure === "number" && Number.isFinite(measure) && measure >= 0) out[name] = measure;
+  }
+  if (body.outlier === true) out.outlier = true;
+  return out;
 }
 
 function readStatus(body: Record<string, unknown>): Exclude<TeamAuditAnswer, { kind: "ready" }> {
@@ -150,16 +166,26 @@ export function readTeamAudit(value: unknown): TeamAuditAnswer {
   const body = record(value) ?? {};
   const audit = record(body.audit);
   if (body.status !== "ok" || !audit) return readStatus(body);
-  const range = record(audit.range) ?? {};
-  const groupBy = [...TEAM_AUDIT_GROUPS, ...USAGE_EXPORT_GROUPS].find((group) => group === audit.groupBy) ?? "person";
-  const privacy = USAGE_PRIVACY_LEVELS.find((level) => level === audit.privacy);
-  const rows = (Array.isArray(audit.rows) ? audit.rows : []).flatMap((raw): TeamAuditRow[] => {
-    const row = record(raw);
-    const key = text(row?.key);
-    if (!row || !key) return [];
-    const label = text(row.label);
-    return [{ ...readTotals(row), key, ...(label ? { label } : {}) }];
-  });
+  const range = record(audit.range) ?? EMPTY_RECORD;
+  const groupBy =
+    typeof audit.groupBy === "string" && ALL_AUDIT_GROUPS.has(audit.groupBy) ? (audit.groupBy as UsageGroup) : "person";
+  const privacy =
+    typeof audit.privacy === "string" && USAGE_PRIVACY_SET.has(audit.privacy)
+      ? (audit.privacy as UsagePrivacy)
+      : undefined;
+  const rows: TeamAuditRow[] = [];
+  if (Array.isArray(audit.rows)) {
+    for (let i = 0; i < audit.rows.length; i += 1) {
+      const row = record(audit.rows[i]);
+      const key = text(row?.key);
+      if (!row || !key) continue;
+      const entry = readTotals(row) as TeamAuditRow;
+      entry.key = key;
+      const label = text(row.label);
+      if (label) entry.label = label;
+      rows.push(entry);
+    }
+  }
   return {
     kind: "ready",
     reply: {
@@ -186,21 +212,14 @@ export const auditTokensIn = (totals: TeamAuditTotals) => totals.inputTokens + t
 /// A hit rate as a whole percent in the page's language; a dash when there was no input.
 export function formatHitRate(rate: number | null, locale?: string): string {
   if (rate === null) return "–";
-  return intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(rate);
+  return intl.NumberFormat(locale, PERCENT_FORMAT).format(rate);
 }
 
 /// What a row's key reads as: a day as a date, a machine that is the person's own as its label, the
 /// platform's `none` as `none` (localized by the screen), anything else as the key.
 export function auditRowLabel(group: UsageGroup, row: TeamAuditRow, locale?: string): string {
-  if (group === "day" && /^\d{4}-\d{2}-\d{2}$/.test(row.key)) {
-    return intl
-      .DateTimeFormat(locale, {
-        month: "short",
-        day: "numeric",
-        weekday: "short",
-        timeZone: "UTC",
-      })
-      .format(new Date(`${row.key}T12:00:00Z`));
+  if (group === "day" && ISO_DAY_RE.test(row.key)) {
+    return intl.DateTimeFormat(locale, DAY_FORMAT).format(new Date(`${row.key}T12:00:00Z`));
   }
   return row.label ?? row.key;
 }

@@ -10,6 +10,10 @@
 #   nx-remote --needs gui -- scripts/measure/blocking-probe.sh [--config=bench] [sweep arguments]
 # Every other argument goes to scripts/cmux-next/every-action-sweep.py.
 set -euo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(git rev-parse --show-toplevel)"
 root="$(pwd)"
 # A fleet step (cmux-ci sets CMUX_CI_STEP_KEY) or an nx-remote job (NX_JOB_ID) only: it builds and runs the
@@ -94,6 +98,7 @@ if ! grep -q '^selftest' "$out/preflight.tsv" 2>/dev/null || ! grep -q '^#final	
 fi
 echo "blocking-probe: preflight ok ($(grep -c 'interpos' "$out/preflight.txt") dyld interposing lines)"
 
+if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches blocking-probe; fi
 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 \
   | tee "$out/reload.log"
 app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"

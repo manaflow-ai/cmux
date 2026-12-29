@@ -17,6 +17,7 @@
 // looking at, and the transcript keeps the latest row (or the reader's row) still as it does for any
 // row that changes height.
 import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// The longest an opening chat is held unseen for its parts to settle. KaTeX's chunk and an image the
 /// host reads from disk settle in a frame or two; a diagram's renderer can take longer, and a chat is
@@ -98,15 +99,15 @@ export function holdUntilSettled(node: HTMLElement | null, show: () => void): ((
     show();
     return undefined;
   }
+  const doc = node.ownerDocument;
   const before = node.style.opacity;
   node.style.opacity = "0";
   let released = false;
   let frame: number | undefined;
   let showFallback: number | undefined;
+  let stopVisibility: (() => void) | undefined;
   let shown = false;
-  const finishShow = () => {
-    if (shown) return;
-    shown = true;
+  const clearRelease = () => {
     if (frame !== undefined) {
       cancelAnimationFrame(frame);
       frame = undefined;
@@ -115,6 +116,13 @@ export function holdUntilSettled(node: HTMLElement | null, show: () => void): ((
       window.clearTimeout(showFallback);
       showFallback = undefined;
     }
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  const finishShow = () => {
+    if (shown) return;
+    shown = true;
+    clearRelease();
     node.style.opacity = before;
     show();
   };
@@ -123,10 +131,23 @@ export function holdUntilSettled(node: HTMLElement | null, show: () => void): ((
     released = true;
     stop();
     window.clearTimeout(timer);
+    if (isPageHidden(doc)) {
+      finishShow();
+      return;
+    }
+    if (doc && typeof doc.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) finishShow();
+      }, doc);
+    }
     // The frame after the last part settled lays it out and the transcript places its row (its
     // ResizeObserver, before that frame paints); the frame after that is the first one shown.
     // Cap stalled rAF on an occluded/offscreen page so the scroller can never stay opacity 0.
     frame = requestAnimationFrame(() => {
+      if (shown || isPageHidden(doc)) {
+        finishShow();
+        return;
+      }
       frame = requestAnimationFrame(() => {
         frame = undefined;
         finishShow();
@@ -143,8 +164,7 @@ export function holdUntilSettled(node: HTMLElement | null, show: () => void): ((
     shown = true;
     stop();
     window.clearTimeout(timer);
-    if (showFallback !== undefined) window.clearTimeout(showFallback);
-    if (frame !== undefined) cancelAnimationFrame(frame);
+    clearRelease();
     node.style.opacity = before;
   };
 }

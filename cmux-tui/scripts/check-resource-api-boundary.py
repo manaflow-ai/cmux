@@ -2772,6 +2772,8 @@ def _operation_catalog(
         resource_text = "".join(
             source.read_text(encoding="utf-8")
             for source in (
+                path.parent.parent / "crates/cmux-tui-runtime/src/resource.rs",
+                path.parent.parent / "crates/cmux-tui-runtime/src/resource/envelope.rs",
                 path.parent.parent / "crates/cmux-tui-core/src/resource.rs",
                 path.parent.parent / "crates/cmux-tui-core/src/resource/envelope.rs",
             )
@@ -3223,7 +3225,9 @@ def check_contracts(tui: Path) -> list[Diagnostic]:
     catalog_schema = tui / "spec/resource-operations-v2.schema.json"
     catalog = tui / "spec/resource-operations-v2.json"
     inventory = tui / "spec/inventory.json"
-    resource = tui / "crates/cmux-tui-core/src/resource.rs"
+    resource = tui / "crates/cmux-tui-runtime/src/resource.rs"
+    if not resource.exists():
+        resource = tui / "crates/cmux-tui-core/src/resource.rs"
 
     markdown_prefixes = _markdown_prefixes(markdown, diagnostics)
     schema_prefixes = _schema_prefixes(schema, diagnostics)

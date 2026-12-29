@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { preparedSearchOptions } from "../preparedSearch";
 import { useStore } from "../context";
 import { SearchField } from "./SearchField";
@@ -81,15 +82,48 @@ function typeKey(input: HTMLInputElement, key: string): void {
 function useFrameHold(frames: number, active: boolean, onDone: () => void): void {
   useEffect(() => {
     if (!active) return;
-    const pending = { frame: 0 };
-    const hold = (left: number) => {
-      pending.frame = requestAnimationFrame(() => (left > 1 ? hold(left - 1) : onDone()));
+    const doc = typeof document === "undefined" ? undefined : document;
+    let frame: number | undefined;
+    let finished = false;
+    let stopVisibility: (() => void) | undefined;
+    const cancelFrame = () => {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        frame = undefined;
+      }
     };
-    hold(frames);
-    const bound = setTimeout(onDone, preparedSearchOptions.holdBoundMs);
-    return () => {
-      cancelAnimationFrame(pending.frame);
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      cancelFrame();
       clearTimeout(bound);
+      stopVisibility?.();
+      stopVisibility = undefined;
+      onDone();
+    };
+    const hold = (left: number) => {
+      if (finished || isPageHidden(doc)) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        if (finished || isPageHidden(doc)) return;
+        if (left > 1) hold(left - 1);
+        else finish();
+      });
+    };
+    const bound = setTimeout(finish, preparedSearchOptions.holdBoundMs);
+    if (doc && typeof doc.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) cancelFrame();
+        else if (!finished && frame === undefined) hold(1);
+      }, doc);
+    }
+    if (!isPageHidden(doc)) hold(frames);
+    return () => {
+      finished = true;
+      cancelFrame();
+      clearTimeout(bound);
+      stopVisibility?.();
+      stopVisibility = undefined;
     };
   }, [frames, active, onDone]);
 }

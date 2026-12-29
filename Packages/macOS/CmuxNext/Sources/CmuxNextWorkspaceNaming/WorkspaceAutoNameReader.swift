@@ -1,6 +1,6 @@
 public import CmuxNextDaemon
 public import Foundation
-import CmuxNextBrowserCore
+import CmuxNextWakeups
 
 /// Reads what `WorkspaceAutoName` needs from the app's live sources: the
 /// setting, the Debug Settings variant and a front tab's names. Reading in an
@@ -190,7 +190,7 @@ public struct WorkspaceAutoNameReader {
         let url = page?.url ?? tab.url.flatMap(URL.init(string:))
         // The New Tab page is "New Tab", as its tab reads, never its address's host ("newtab"; Lucas 2026-11-14). The live
         // page's address only when there is one: the saved address lags a navigation by up to 500 ms.
-        if BrowserNewTabPage.isNewTabPage(url) {
+        if BrowserNewTabURL.isNewTabPage(url) {
             return hold.newTabName()
         }
         if let title = clean(page?.title), title != clean(url?.absoluteString), title != clean(tab.url) { return title }

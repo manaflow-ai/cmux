@@ -110,10 +110,10 @@ export function saveViewerPrefs(prefs: ViewerPrefs, writes: DiffWrites): void {
     // Preferences are a convenience; a failed save never surfaces. The outbox keeps writes of the
     // same keys in order and sends only the newest of a burst (diff-writes.ts).
     const keys = Object.keys(sanitized);
-    if (keys.length > 1) keys.sort();
     if (keys.length > 0) {
+      const resourceKey = keys.length === 1 ? keys[0]! : keys.sort().join(",");
       writes.dispatch("prefs", {
-        resource: `prefs:${keys.join(",")}`,
+        resource: `prefs:${resourceKey}`,
         write: { method: "viewerPrefs.set", params: { preferences: sanitized } },
       });
     }

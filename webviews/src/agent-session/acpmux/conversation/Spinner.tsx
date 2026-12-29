@@ -20,14 +20,18 @@ type SpinnerProps = {
 export type SpinnerLook = "track" | "arc" | "dots";
 
 const OFFSCREEN_ATTR = "data-spinner-offscreen";
-const spinnerObservers = new WeakMap<
-  Document,
-  { observer: IntersectionObserver; targets: Set<Element>; stopVisibility: () => void }
->();
+type SpinnerObserverEntry = {
+  observer: IntersectionObserver;
+  targets: Set<Element>;
+  paused: boolean;
+  stopVisibility: () => void;
+};
+const spinnerObservers = new WeakMap<Document, SpinnerObserverEntry>();
 
 /** Pauses infinite spinner compositor animations when a spinner is scrolled outside the viewport (or inside a
- * hidden container / parked tab) using one shared IntersectionObserver per document. A 48px rootMargin restarts
- * the spin before the row enters view, and `installSpinnerClock` realigns it to the shared Unix phase on animationstart. */
+ * hidden container) using one shared IntersectionObserver per document. Disconnects while the document is
+ * parked (`isPageHidden`) and re-observes active targets on unhide. A 48px rootMargin restarts the spin
+ * before the row enters view, and `installSpinnerClock` realigns it to the shared Unix phase on animationstart. */
 function observeSpinnerVisibility(element: Element): () => void {
   const doc = element.ownerDocument;
   const Observer = doc.defaultView?.IntersectionObserver;
@@ -46,27 +50,37 @@ function observeSpinnerVisibility(element: Element): () => void {
       },
       { rootMargin: "48px", threshold: 0 },
     );
-    const stopVisibility = onPageVisibilityChange((hidden) => {
+    const entry: SpinnerObserverEntry = {
+      observer,
+      targets,
+      paused: isPageHidden(doc),
+      stopVisibility: () => {},
+    };
+    entry.stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden) {
-        observer.disconnect();
-        for (const target of targets) target.setAttribute(OFFSCREEN_ATTR, "");
+        if (entry.paused) return;
+        entry.paused = true;
+        entry.observer.disconnect();
+        for (const target of entry.targets) target.setAttribute(OFFSCREEN_ATTR, "");
       } else {
-        for (const target of targets) observer.observe(target);
+        if (!entry.paused) return;
+        entry.paused = false;
+        for (const target of entry.targets) entry.observer.observe(target);
       }
     }, doc);
-    shared = { observer, targets, stopVisibility };
+    shared = entry;
     spinnerObservers.set(doc, shared);
   }
   shared.targets.add(element);
-  if (isPageHidden(doc)) element.setAttribute(OFFSCREEN_ATTR, "");
+  if (shared.paused) element.setAttribute(OFFSCREEN_ATTR, "");
   else shared.observer.observe(element);
   return () => {
     element.removeAttribute(OFFSCREEN_ATTR);
     shared.targets.delete(element);
-    shared.observer.unobserve(element);
+    if (!shared.paused) shared.observer.unobserve(element);
     if (shared.targets.size === 0) {
-      shared.stopVisibility();
       shared.observer.disconnect();
+      shared.stopVisibility();
       if (spinnerObservers.get(doc) === shared) spinnerObservers.delete(doc);
     }
   };

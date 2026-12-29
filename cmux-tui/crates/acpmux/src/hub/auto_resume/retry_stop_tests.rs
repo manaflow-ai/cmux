@@ -108,7 +108,7 @@ async fn an_exited_agent_retry_drops_a_correction_stopped_during_admission() {
     }
     session.meta.lock().unwrap().last_turn = Some(json!({
         "turnId":"cut","promptId":"original","status":"failed","errorText":"agent process closed"
-    }));
+    }).into());
     hub.set_waiting_for_test(&session, "cut", RetryReason::Transport);
     let (entered, wait) = tokio::sync::oneshot::channel();
     let (release, gate) = tokio::sync::oneshot::channel();

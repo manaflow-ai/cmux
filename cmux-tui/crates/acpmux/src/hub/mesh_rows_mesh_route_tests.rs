@@ -47,10 +47,13 @@ fn mesh_failure_projection_says_a_chat_cannot_run_on_its_machine() {
     meta.status = SessionStatus::Running;
     assert_eq!(mesh_failure_reason(&meta), None, "a new turn is running");
     meta.status = SessionStatus::Idle;
-    meta.last_turn = Some(json!({"status": "failed", "errorKind": "agent.exited",
-        "errorText": "the agent exited"}));
+    meta.last_turn = Some(
+        json!({"status": "failed", "errorKind": "agent.exited",
+        "errorText": "the agent exited"})
+        .into(),
+    );
     assert_eq!(mesh_failure_reason(&meta), None, "not a refusal of this machine");
-    meta.last_turn = Some(json!({"status": "completed", "endedAt": 3}));
+    meta.last_turn = Some(json!({"status": "completed", "endedAt": 3}).into());
     assert_eq!(mesh_failure_reason(&meta), None);
 }
 
