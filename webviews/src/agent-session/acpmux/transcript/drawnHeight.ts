@@ -58,13 +58,15 @@ export type QueueDrawn = (
 export const noQueue = () => {};
 
 export function drawnHeightOf(node: HTMLElement): number | undefined {
-  if (isPageHidden(node.ownerDocument)) return undefined;
   // A row whose contents the page skips (mounted away from the view, conversation/offscreenRows.ts)
   // is as high as it was placed: that is no drawn height, and it must not overwrite the estimate.
   if (skippedRow(node)) return undefined;
   // A shelved row (conversation/shelvedRows.ts) is as high as it was placed, the same way.
   if (shelvedRow(node)) return undefined;
   const height = node.getBoundingClientRect().height;
+  // A parked tab kept drawn offscreen (`useHiddenRelease`) still reports valid positive heights,
+  // while a collapsed hidden tab can report 0 with a client rect; never overwrite cached heights with 0 while hidden.
+  if (isPageHidden(node.ownerDocument)) return height > 0 ? height : undefined;
   return height > 0 || node.getClientRects().length > 0 ? height : undefined;
 }
 
@@ -76,11 +78,13 @@ export function drawnHeightFromEntry(
   entry: Pick<ResizeObserverEntry, "target"> & { borderBoxSize?: ResizeObserverEntry["borderBoxSize"] },
 ): number | undefined {
   const node = entry.target as HTMLElement;
-  if (isPageHidden(node.ownerDocument) || skippedRow(node) || shelvedRow(node)) return undefined;
+  if (skippedRow(node) || shelvedRow(node)) return undefined;
+  const hidden = isPageHidden(node.ownerDocument);
   const raw = entry.borderBoxSize;
   const box = Array.isArray(raw) ? raw[0] : (raw as ResizeObserverSize | undefined);
   if (box && typeof box.blockSize === "number" && Number.isFinite(box.blockSize)) {
     if (box.blockSize > 0) return box.blockSize;
+    if (hidden) return undefined;
     if (typeof box.inlineSize === "number" && box.inlineSize > 0) return 0;
   }
   return drawnHeightOf(node);

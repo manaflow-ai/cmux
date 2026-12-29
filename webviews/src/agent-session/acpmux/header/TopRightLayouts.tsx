@@ -251,11 +251,36 @@ function MorphControl({
   const byKeyboard = useRef(false);
   const face = morphFace(tools, order);
   const openCount = openTools(tools, order).length;
+  const restoreFocusCleanup = useRef<(() => void) | undefined>(undefined);
+  const clearRestoreFocus = () => {
+    restoreFocusCleanup.current?.();
+    restoreFocusCleanup.current = undefined;
+  };
+  useEffect(() => clearRestoreFocus, []);
   useEffect(() => {
     if (!open) return;
+    clearRestoreFocus();
     const doc = root.current?.ownerDocument;
-    if (isPageHidden(doc)) {
+    const closeForHide = () => {
+      const hadFocus = Boolean(doc?.activeElement && root.current?.contains(doc.activeElement));
       setOpen(false);
+      if (!hadFocus) return;
+      focusRoute(trigger.current, "person", "Page hide closed the morph set: back to its control", {
+        preventScroll: true,
+      });
+      if (doc && typeof doc.addEventListener === "function") {
+        clearRestoreFocus();
+        restoreFocusCleanup.current = onPageVisibilityChange((hidden) => {
+          if (hidden) return;
+          clearRestoreFocus();
+          focusRoute(trigger.current, "person", "Page show restored focus after morph set closed on hide", {
+            preventScroll: true,
+          });
+        }, doc);
+      }
+    };
+    if (isPageHidden(doc)) {
+      closeForHide();
       return;
     }
     const away = (event: PointerEvent) => {
@@ -288,7 +313,7 @@ function MorphControl({
     const stopVisibility =
       doc && typeof doc.addEventListener === "function"
         ? onPageVisibilityChange((hidden) => {
-            if (hidden) setOpen(false);
+            if (hidden) closeForHide();
           }, doc)
         : undefined;
     // From the keyboard, the set's first icon takes focus, as a toolbar's does.

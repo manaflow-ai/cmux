@@ -204,11 +204,19 @@ describe("Wave 56: hidden-tab guards in TopRightLayouts, pinnedLiveLine, drawnHe
     });
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
 
-    // Hiding closes the open morph set.
+    // Focus inside the open morph set: hiding closes it and restores focus to trigger on show.
+    const setBtn = host.querySelector<HTMLButtonElement>(".acpmux-topright-morph-set button")!;
+    setBtn.focus();
+    expect(dom.window.document.activeElement).toBe(setBtn);
     await act(async () => {
       setHidden(true);
     });
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    dom.window.document.body.focus();
+    await act(async () => {
+      setHidden(false);
+    });
+    expect(dom.window.document.activeElement).toBe(trigger);
 
     // Reopen while visible and pick a tool to start glide ghost; hiding cancels ghost and removes it from body.
     setHidden(false);
@@ -272,49 +280,54 @@ describe("Wave 56: hidden-tab guards in TopRightLayouts, pinnedLiveLine, drawnHe
     expect(animations.every((a) => a.cancelled)).toBe(true);
   });
 
-  test("drawnHeightOf and drawnHeightFromEntry return undefined without layout reads while hidden", () => {
+  test("drawnHeightOf and drawnHeightFromEntry keep positive offscreen heights measurable while rejecting collapsed 0px hidden heights", () => {
     const doc = dom.window.document;
     const node = doc.createElement("div");
     doc.body.appendChild(node);
 
+    let currentHeight = 0;
     let rectReads = 0;
     node.getBoundingClientRect = () => {
       rectReads += 1;
       return {
-        height: 64,
-        width: 300,
+        height: currentHeight,
+        width: currentHeight > 0 ? 300 : 0,
         top: 0,
         left: 0,
-        right: 300,
-        bottom: 64,
+        right: currentHeight > 0 ? 300 : 0,
+        bottom: currentHeight,
         x: 0,
         y: 0,
         toJSON: () => ({}),
       } as DOMRect;
     };
-    node.getClientRects = () => [{ height: 64, width: 300 }] as unknown as DOMRectList;
+    node.getClientRects = () => [{ height: currentHeight, width: 300 }] as unknown as DOMRectList;
 
-    // 1. Hidden page returns undefined with zero layout reads.
+    // 1. Collapsed 0px measurement on a hidden page returns undefined (and borderBoxSize 0 skips getBoundingClientRect).
     setHidden(true);
-    expect(drawnHeightOf(node)).toBeUndefined();
     expect(
       drawnHeightFromEntry({
         target: node,
-        borderBoxSize: [{ blockSize: 64, inlineSize: 300 }] as unknown as readonly ResizeObserverSize[],
+        borderBoxSize: [{ blockSize: 0, inlineSize: 300 }] as unknown as readonly ResizeObserverSize[],
       }),
     ).toBeUndefined();
     expect(rectReads).toBe(0);
+    expect(drawnHeightOf(node)).toBeUndefined();
 
-    // 2. Visible page reads height normally.
-    setHidden(false);
+    // 2. Rows kept laid out offscreen on a parked tab (positive height) remain measurable so returning has no gaps/overlap.
+    currentHeight = 64;
     expect(drawnHeightOf(node)).toBe(64);
-    expect(rectReads).toBe(1);
     expect(
       drawnHeightFromEntry({
         target: node,
         borderBoxSize: [{ blockSize: 80, inlineSize: 300 }] as unknown as readonly ResizeObserverSize[],
       }),
     ).toBe(80);
+
+    // 3. Visible page still reports laid-out 0px rows normally.
+    setHidden(false);
+    currentHeight = 0;
+    expect(drawnHeightOf(node)).toBe(0);
   });
 
   test("foldAnchor keepFold and foldHolding drop hidden holds without reading 0x0 rects or corrupting scrollTop", () => {
