@@ -41,8 +41,11 @@ enum SidebarContextMenus {
             let shown = (model.workspace(first)?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let title = !shown.isEmpty ? shown : owner?.store.workspace(id: first.rawValue)
                 .map { services.shownWorkspaceName($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            // The Description field starts from the workspace's description (classic's row menu edited it).
+            let description = owner?.store.workspace(id: first.rawValue)?.workspaceDescription
             MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: selection ? nil : title,
-                                       rename: "renameWorkspace")
+                                       rename: "renameWorkspace", description: description,
+                                       describe: "editWorkspaceDescription", clearDescription: "palette.clearWorkspaceDescription")
             if !trailing.isEmpty {
                 menu.addItem(.separator())
                 for item in trailing { menu.addItem(item) }

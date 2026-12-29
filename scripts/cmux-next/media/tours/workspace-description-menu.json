@@ -1,0 +1,13 @@
+{
+  "title": "Edit a workspace's description from its right-click menu: the Description field under the name (debug.object_menu); needs --whole-host for the menu shots",
+  "steps": [
+    {"title": "Launch", "wait": 3, "shot": false},
+    {"title": "New workspace", "cmux": ["workspace", "new", "--name", "Release"], "shot": false},
+    {"title": "Show the Release workspace", "cmux": ["workspace", "name:Release", "focus"], "wait": 2, "shot": false},
+    {"title": "Expanded rows: a row's second line leads with its description", "rpc": {"method": "action.run", "params": {"action": "sidebar.density.expanded"}}, "wait": 1.5},
+    {"title": "The workspace menu: an empty Description field under the name", "rpc": {"method": "debug.object_menu", "params": {"menu": "workspace"}}, "wait": 1.5, "display": true, "optional": "the menu shot needs --whole-host"},
+    {"title": "Tab to Description, type it, Return: the menu closes and the row shows it", "rpc": {"method": "debug.object_menu", "params": {"type": "Ship the beta to testers"}}, "wait": 2.5, "optional": "debug.object_menu is DEBUG only"},
+    {"title": "The menu again: the field holds the saved description", "rpc": {"method": "debug.object_menu", "params": {"menu": "workspace"}}, "wait": 1.5, "display": true, "optional": "the menu shot needs --whole-host"},
+    {"title": "Close the menu", "rpc": {"method": "debug.object_menu", "params": {"dismiss": true}}, "wait": 1.5, "optional": "debug.object_menu is DEBUG only"}
+  ]
+}

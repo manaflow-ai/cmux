@@ -6,7 +6,7 @@ import CmuxNextSettings
 import CmuxNextSettingsWindow
 import CmuxNextTabs
 
-/// `debug.object_menu {menu, folders?, choose?, window?}` (DEBUG builds, captures of the workspace, tab and pane
+/// `debug.object_menu {menu, folders?, choose?, type?, window?}` (DEBUG builds, captures of the workspace, tab and pane
 /// right-click menus: `tour:object-menu-copy`). Opens the menu a person's right-click opens, then, in a later
 /// call, its folders, so a change to those menus can show a before and after.
 /// - `menu: "workspace"`: a right-click on the shown workspace's sidebar row (`debug.mouse`'s `row`), the
@@ -115,29 +115,29 @@ enum DebugObjectMenu {
             events.forEach { NSApp.postEvent($0, atStart: false) }
             answer["folderKeys"] = .number(Double(events.count))
         }
+        if let text = params["type"]?.stringValue { // the workspace menu: Tab to its Description field, the text, Return (saves, closes)
+            let events = key("\t", 48, window) + text.flatMap { key(String($0), 0, window) } + arrow(36, window: window)
+            events.forEach { NSApp.postEvent($0, atStart: false) }
+            answer["typeKeys"] = .number(Double(events.count))
+        }
         if params["dismiss"]?.boolValue == true {
-            let escapes = (0..<4).flatMap { _ in
-                [NSEvent.EventType.keyDown, .keyUp].compactMap { type in
-                    NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                     windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
-                                     charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)
-                }
-            }
+            let escapes = (0..<4).flatMap { _ in key("\u{1b}", 53, window) }
             escapes.forEach { NSApp.postEvent($0, atStart: false) }
             answer["dismissKeys"] = .number(Double(escapes.count))
         }
         return .object(answer)
     }
 
-    /// Down (125), Right (124) or Return (36), pressed and released.
+    /// Down (125), Right (124) or Return (36), pressed and released; `key`: any key.
     private static func arrow(_ code: UInt16, window: NSWindow) -> [NSEvent] {
         let character = code == 36 ? "\r" : FunctionKeyCharacter.string(code == 125 ? NSDownArrowFunctionKey : NSRightArrowFunctionKey)
-        let flags: NSEvent.ModifierFlags = code == 36 ? [] : [.numericPad, .function]
-        return [NSEvent.EventType.keyDown, .keyUp].compactMap { type in
-            NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
-                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                             characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: code)
-        }
+        return key(character, code, window, code == 36 ? [] : [.numericPad, .function])
+    }
+
+    private static func key(_ character: String, _ code: UInt16, _ window: NSWindow, _ flags: NSEvent.ModifierFlags = []) -> [NSEvent] {
+        [NSEvent.EventType.keyDown, .keyUp].compactMap { NSEvent.keyEvent(with: $0, location: .zero, modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: character,
+            charactersIgnoringModifiers: character, isARepeat: false, keyCode: code) }
     }
 
     private static func page(_ controller: WindowController) -> BrowserEntry? {
