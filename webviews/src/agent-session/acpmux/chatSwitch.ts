@@ -12,6 +12,7 @@
 // transcript calls it on the next switch and on unmount). Motion off or a zero motion token: nothing.
 // Reduce Motion: the same elements fade, with no travel.
 import { prefersReducedMotion } from "../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { MOTION_MS, MOTION_SPRING } from "../../motion/scale.generated";
 import { springEasing } from "../../ui/motion/motionMode";
 import { motionToken } from "../../ui/motion/motionTokens";
@@ -34,7 +35,7 @@ type Part = { element: Element; delay: number; duration: number; from: Keyframe;
 function motionMode(doc: Document): "full" | "reduced" | "none" {
   const root = doc.documentElement;
   const view = doc.defaultView;
-  if (!view || !entranceAllowed(doc)) return "none";
+  if (!view || isPageHidden(doc) || !entranceAllowed(doc)) return "none";
   if (root.dataset.cmuxMotion === "off") return "none";
   const token = motionToken(root, "--agent-motion-in", doc);
   if (token && !(Number.parseFloat(token) > 0)) return "none";
@@ -45,12 +46,19 @@ function motionMode(doc: Document): "full" | "reduced" | "none" {
 /** The rows on screen in the scroller, bottom first (the reading position settles first). */
 function visibleRows(scroller: HTMLElement): HTMLElement[] {
   const view = scroller.getBoundingClientRect();
-  const rows: HTMLElement[] = [];
-  for (const row of scroller.querySelectorAll<HTMLElement>(".acpmux-row")) {
+  const measured: { row: HTMLElement; top: number }[] = [];
+  const nodes = scroller.querySelectorAll<HTMLElement>(".acpmux-row");
+  for (let i = 0; i < nodes.length; i += 1) {
+    const row = nodes[i]!;
     const box = row.getBoundingClientRect();
-    if (box.height > 0 && box.bottom > view.top && box.top < view.bottom) rows.push(row);
+    if (box.height > 0 && box.bottom > view.top && box.top < view.bottom) {
+      measured.push({ row, top: box.top });
+    }
   }
-  return rows.sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top);
+  if (measured.length > 1) measured.sort((a, b) => b.top - a.top);
+  const rows: HTMLElement[] = [];
+  for (let i = 0; i < measured.length; i += 1) rows.push(measured[i]!.row);
+  return rows;
 }
 
 /** The parts each arm moves, read in one pass (no layout writes until every rect is read). */
@@ -153,26 +161,60 @@ export function playChatSwitch(
   // Read where a part still moving is drawn before anything is cancelled (no write between reads).
   // Only a part still in flight starts from its drawn value; one whose motion finished (or never
   // started) is drawn at rest, so reading it would animate between equal values: no motion.
-  const moving = new Set(
-    previous?.animations
-      .filter((animation) => animation.playState === "running" || animation.playState === "paused")
-      .map((animation) => (animation.effect as KeyframeEffect | null)?.target),
-  );
-  const starts = parts.map((part) => (moving.has(part.element) ? current(part.element, part.from) : part.from));
+  let moving: Set<Element | null | undefined> | undefined;
+  const prevAnimations = previous?.animations;
+  if (prevAnimations && prevAnimations.length > 0) {
+    for (let i = 0; i < prevAnimations.length; i += 1) {
+      const animation = prevAnimations[i]!;
+      if (animation.playState === "running" || animation.playState === "paused") {
+        if (moving === undefined) moving = new Set();
+        moving.add((animation.effect as KeyframeEffect | null)?.target);
+      }
+    }
+  }
+  const starts: Keyframe[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    starts.push(moving?.has(part.element) ? current(part.element, part.from) : part.from);
+  }
   previous?.stop();
-  const animations = parts.map((part, index) =>
-    part.element.animate([starts[index]!, part.to], {
-      duration: part.duration,
-      delay: part.delay,
-      easing: mode === "reduced" ? "ease-out" : springEasing(SWITCH_SPRING, "ease-out", scroller.ownerDocument),
-      // Before its delay a part is drawn at its start, so nothing shows whole and then jumps back.
-      fill: "backwards",
-    }),
-  );
+  const easing = mode === "reduced" ? "ease-out" : springEasing(SWITCH_SPRING, "ease-out", scroller.ownerDocument);
+  const animations: Animation[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    animations.push(
+      part.element.animate([starts[i]!, part.to], {
+        duration: part.duration,
+        delay: part.delay,
+        easing,
+        // Before its delay a part is drawn at its start, so nothing shows whole and then jumps back.
+        fill: "backwards",
+      }),
+    );
+  }
+  let stopped = false;
+  let stopVisibility: (() => void) | undefined;
+  const clearVisibility = () => {
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearVisibility();
+    for (const animation of animations) animation.cancel();
+  };
+  const doc = scroller.ownerDocument;
+  if (animations.length > 0 && typeof doc?.addEventListener === "function") {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) stop();
+    }, doc);
+    if (animations.every((animation) => animation.finished && typeof animation.finished.then === "function")) {
+      void Promise.allSettled(animations.map((animation) => animation.finished)).then(clearVisibility);
+    }
+  }
   return {
     animations,
-    stop() {
-      for (const animation of animations) animation.cancel();
-    },
+    stop,
   };
 }

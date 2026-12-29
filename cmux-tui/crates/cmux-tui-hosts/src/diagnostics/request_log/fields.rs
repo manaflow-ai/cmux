@@ -2,8 +2,6 @@
 //! and the grammar each value must pass. A key that is not listed here is skipped unread; a
 //! listed key whose value does not pass its grammar (a name, a path, typed text) is dropped.
 
-use std::fmt::Write as _;
-
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 const LABEL_BYTES: usize = 48;
@@ -11,27 +9,6 @@ const LABEL_BYTES: usize = 48;
 pub(super) const ID_KEYS: [&str; 7] =
     ["workspace", "screen", "pane", "tab", "surface", "terminal", "browser"];
 const TERMINAL_KEY: usize = 5;
-/// The client names and kinds a record may hold: fixed words of cmux's own clients. A client sets
-/// its name and kind itself (`set-client-info`), and a TUI sends the computer's hostname as its
-/// name: any text that is not one of these words is not written.
-const CLIENT_WORDS: [&str; 15] = [
-    "agent",
-    "cmux-next",
-    "cmux-next-chief-profile-relay",
-    "cmux-next-home",
-    "cmux-next-mobile-compat",
-    "cmux-next-page-relay",
-    "frontend",
-    "ios",
-    "mac",
-    "machine",
-    "mcp",
-    "script",
-    "tui",
-    "web",
-    "web-client",
-];
-
 /// A short ASCII word that passed one of the grammars below: the only text a record holds.
 /// Two labels are equal when their words are: the bytes after `len` are always 0.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,14 +18,14 @@ pub struct Label {
 }
 
 impl Label {
+    #[inline]
     fn copied(text: &[u8]) -> Self {
         let len = text.len().min(LABEL_BYTES);
         let mut bytes = [0; LABEL_BYTES];
-        // `zip` stops at the shorter side: a longer text is cut at `LABEL_BYTES`.
         for (slot, byte) in bytes.iter_mut().zip(text) {
             *slot = *byte;
         }
-        Self { len: len as u8, bytes }
+        Self { len: u8::try_from(len).unwrap_or(LABEL_BYTES as u8), bytes }
     }
 
     pub(super) fn as_str(&self) -> &str {
@@ -95,15 +72,39 @@ impl Label {
         fits.then(|| Self::copied(bytes))
     }
 
-    fn number(value: u64) -> Self {
-        let mut text = String::with_capacity(20);
-        let _ = write!(text, "{value}");
-        Self::copied(text.as_bytes())
+    fn number(mut value: u64) -> Self {
+        let mut buf = [0u8; 20];
+        let mut pos = buf.len();
+        loop {
+            pos = pos.saturating_sub(1);
+            if let Some(slot) = buf.get_mut(pos) {
+                *slot = b'0'.wrapping_add((value % 10) as u8);
+            }
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        Self::copied(buf.get(pos..).unwrap_or(b"0"))
     }
 
-    /// A client's own name or kind (`set-client-info`), only when it is one of `CLIENT_WORDS`.
+    /// A client's own name or kind (`set-client-info`), only when it is one of the fixed client words.
     pub fn client(text: &str) -> Option<Self> {
-        CLIENT_WORDS.contains(&text).then(|| Self::copied(text.as_bytes()))
+        let allowed = match text.len() {
+            3 => matches!(text, "ios" | "mac" | "mcp" | "tui" | "web"),
+            5 => text == "agent",
+            6 => text == "script",
+            7 => text == "machine",
+            8 => text == "frontend",
+            9 => text == "cmux-next",
+            10 => text == "web-client",
+            14 => text == "cmux-next-home",
+            20 => text == "cmux-next-page-relay",
+            23 => text == "cmux-next-mobile-compat",
+            29 => text == "cmux-next-chief-profile-relay",
+            _ => false,
+        };
+        allowed.then(|| Self::copied(text.as_bytes()))
     }
 
     /// The kind word of a connection whose kind is the session's journal plugin
@@ -173,12 +174,7 @@ impl<'de> serde::Deserialize<'de> for Key {
             }
 
             fn visit_str<E>(self, key: &str) -> Result<Key, E> {
-                Ok(match key {
-                    "cmd" => Key::Name,
-                    "params" => Key::Params,
-                    "terminal_id" => Key::Id(TERMINAL_KEY),
-                    other => ID_KEYS.iter().position(|id| *id == other).map_or(Key::Other, Key::Id),
-                })
+                Ok(classify_json_key(key))
             }
         }
         deserializer.deserialize_str(KeyVisitor)
@@ -322,10 +318,63 @@ impl<'de> Visitor<'de> for Fields<'_> {
     }
 }
 
+#[inline]
+fn classify_json_key(key: &str) -> Key {
+    match key {
+        "cmd" => Key::Name,
+        "params" => Key::Params,
+        "workspace" => Key::Id(0),
+        "screen" => Key::Id(1),
+        "pane" => Key::Id(2),
+        "tab" => Key::Id(3),
+        "surface" => Key::Id(4),
+        "terminal" | "terminal_id" => Key::Id(TERMINAL_KEY),
+        "browser" => Key::Id(6),
+        _ => Key::Other,
+    }
+}
+
 /// The name and ids of `line`; nothing else of it is read into the record.
 pub(super) fn allowed_fields(line: &str) -> Allowed {
     let mut out = Allowed::default();
     let mut deserializer = serde_json::Deserializer::from_str(line);
     let _ = Fields { out: &mut out, top: true }.deserialize(&mut deserializer);
     out
+}
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::*;
+
+    #[test]
+    fn label_number_and_client_words_match_expected() {
+        for n in [0u64, 1, 9, 10, 42, 999_999, u64::MAX] {
+            assert_eq!(Label::number(n).as_str(), n.to_string());
+        }
+        for allowed in [
+            "agent",
+            "cmux-next",
+            "cmux-next-chief-profile-relay",
+            "cmux-next-home",
+            "cmux-next-mobile-compat",
+            "cmux-next-page-relay",
+            "frontend",
+            "ios",
+            "mac",
+            "machine",
+            "mcp",
+            "script",
+            "tui",
+            "web",
+            "web-client",
+        ] {
+            assert_eq!(
+                Label::client(allowed).map(|l| l.as_str().to_owned()).as_deref(),
+                Some(allowed)
+            );
+        }
+        for rejected in ["", "Mac", "unknown-host.local", "cmux", "plugin"] {
+            assert!(Label::client(rejected).is_none(), "should reject {rejected:?}");
+        }
+    }
 }

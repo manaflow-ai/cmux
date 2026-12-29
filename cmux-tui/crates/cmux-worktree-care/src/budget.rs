@@ -88,14 +88,15 @@ impl Samples {
         if samples.len() >= 2 * MAX_SAMPLES {
             samples.push(sample);
             let keep = samples.len().saturating_sub(MAX_SAMPLES);
-            let text: String = samples
-                .iter()
-                .skip(keep)
-                .filter_map(|s| serde_json::to_string(s).ok())
-                .map(|line| line + "\n")
-                .collect();
+            let kept = samples.get(keep..).unwrap_or_default();
+            let mut buf = Vec::with_capacity(kept.len().saturating_mul(64));
+            for s in kept {
+                if serde_json::to_writer(&mut buf, s).is_ok() {
+                    buf.push(b'\n');
+                }
+            }
             let temporary = self.path.with_extension("tmp");
-            std::fs::write(&temporary, text)
+            std::fs::write(&temporary, &buf)
                 .map_err(|e| format!("{}: {e}", temporary.display()))?;
             return std::fs::rename(&temporary, &self.path)
                 .map_err(|e| format!("{}: {e}", self.path.display()));
@@ -145,24 +146,42 @@ pub fn fill_rate(samples: &[Sample], now_ms: u64) -> Option<f64> {
 /// Least-squares slope, bytes per hour, of the samples in `start..=end`;
 /// `None` under [`MIN_SAMPLES`] or a span under `min_span_ms`.
 fn slope(samples: &[Sample], start: u64, end: u64, min_span_ms: u64) -> Option<f64> {
-    let window: Vec<&Sample> =
-        samples.iter().filter(|s| s.at_ms >= start && s.at_ms <= end).collect();
-    let (first, last) = (window.first()?, window.last()?);
-    if window.len() < MIN_SAMPLES || last.at_ms.saturating_sub(first.at_ms) < min_span_ms {
+    let mut first_at: Option<u64> = None;
+    let mut last_at = 0u64;
+    let mut count = 0usize;
+    let mut sum_x = 0.0f64;
+    let mut sum_y = 0.0f64;
+    for s in samples {
+        if s.at_ms < start || s.at_ms > end {
+            continue;
+        }
+        let t0 = *first_at.get_or_insert(s.at_ms);
+        last_at = s.at_ms;
+        count += 1;
+        sum_x += s.at_ms.saturating_sub(t0) as f64 / (HOUR_MS as f64);
+        sum_y += s.used as f64;
+    }
+    let t0 = first_at?;
+    if count < MIN_SAMPLES || last_at.saturating_sub(t0) < min_span_ms {
         return None;
     }
-    let points: Vec<(f64, f64)> = window
-        .iter()
-        .map(|s| (s.at_ms.saturating_sub(first.at_ms) as f64 / HOUR_MS as f64, s.used as f64))
-        .collect();
-    let n = points.len() as f64;
-    let mean_x = points.iter().map(|p| p.0).sum::<f64>() / n;
-    let mean_y = points.iter().map(|p| p.1).sum::<f64>() / n;
-    let variance: f64 = points.iter().map(|p| (p.0 - mean_x).powi(2)).sum();
+    let n = count as f64;
+    let mean_x = sum_x / n;
+    let mean_y = sum_y / n;
+    let mut variance = 0.0f64;
+    let mut covariance = 0.0f64;
+    for s in samples {
+        if s.at_ms < start || s.at_ms > end {
+            continue;
+        }
+        let dx = s.at_ms.saturating_sub(t0) as f64 / (HOUR_MS as f64) - mean_x;
+        let dy = s.used as f64 - mean_y;
+        variance += dx * dx;
+        covariance += dx * dy;
+    }
     if variance <= f64::EPSILON {
         return None;
     }
-    let covariance: f64 = points.iter().map(|p| (p.0 - mean_x) * (p.1 - mean_y)).sum();
     Some(covariance / variance)
 }
 

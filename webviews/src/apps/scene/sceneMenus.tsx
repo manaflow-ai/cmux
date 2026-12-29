@@ -1,4 +1,5 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../ui/Menu";
 import type { NativePopupDescription, NativePopupEvent, NativePopupRow } from "../../ui/nativePopup";
 import type { SceneDispatch } from "./SceneRenderer";
@@ -17,30 +18,39 @@ type Entry = {
 
 function entries(value: unknown, path: number[] = [], depth = 0): Entry[] {
   if (!Array.isArray(value) || depth > 64) return [];
-  return value.map((raw, index) => {
-    const item = sceneRecord(raw);
+  const out: Entry[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const item = sceneRecord(value[index]);
     const next = [...path, index];
-    return {
+    const entry: Entry = {
       path: next,
       title: sceneText(item.title),
       symbol: typeof item.symbol === "string" ? item.symbol : undefined,
       disabled: item.disabled === true,
       destructive: item.destructive === true,
       divider: item.divider === true,
-      ...(Array.isArray(item.children) ? { children: entries(item.children, next, depth + 1) } : {}),
     };
-  });
+    if (Array.isArray(item.children)) entry.children = entries(item.children, next, depth + 1);
+    out.push(entry);
+  }
+  return out;
 }
 
 function rows(items: Entry[]): NativePopupRow[] {
-  return items.map((item) => ({
-    id: item.path.join("."),
-    kind: item.divider ? "separator" : item.children ? "submenu" : "action",
-    label: item.title,
-    icon: item.symbol,
-    disabled: item.disabled,
-    ...(item.children ? { children: rows(item.children) } : {}),
-  }));
+  const out: NativePopupRow[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const row: NativePopupRow = {
+      id: item.path.join("."),
+      kind: item.divider ? "separator" : item.children ? "submenu" : "action",
+      label: item.title,
+      icon: item.symbol,
+      disabled: item.disabled,
+    };
+    if (item.children) row.children = rows(item.children);
+    out.push(row);
+  }
+  return out;
 }
 
 function MenuRows({ items, pick }: { items: Entry[]; pick: (path: number[]) => void }) {
@@ -79,13 +89,24 @@ function useSceneMenu(value: unknown, node: string, dispatch: SceneDispatch) {
     model: { side: "bottom", align: "start", width: 220, rows: rows(items) },
     onEvent(event) {
       if (event.type !== "pick" || !event.id) return;
-      const path = event.id.split(".").map(Number);
       let level = items;
       let found: Entry | undefined;
-      for (const index of path) {
-        found = level.find((item) => item.path[item.path.length - 1] === index);
+      let start = 0;
+      const id = event.id;
+      const len = id.length;
+      while (start <= len) {
+        const dot = id.indexOf(".", start);
+        const end = dot === -1 ? len : dot;
+        const index = Number(id.slice(start, end));
+        const direct = Number.isInteger(index) && index >= 0 && index < level.length ? level[index] : undefined;
+        found =
+          direct && direct.path[direct.path.length - 1] === index
+            ? direct
+            : level.find((item) => item.path[item.path.length - 1] === index);
         if (!found || found.disabled || found.divider) return;
         level = found.children ?? [];
+        if (dot === -1) break;
+        start = dot + 1;
       }
       if (found && !found.children) pick(found.path);
     },
@@ -136,6 +157,16 @@ export function SceneContextMenu({
   const menu = useSceneMenu(value, node, dispatch);
   const [point, setPoint] = useState<{ x: number; y: number }>();
   const target = useRef<HTMLElement | null>(null);
+  const isOpen = point !== undefined;
+  useEffect(() => {
+    if (!isOpen) return;
+    const doc = target.current?.ownerDocument ?? document;
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) setPoint(undefined);
+    }, doc);
+    if (isPageHidden(doc)) setPoint(undefined);
+    return stop;
+  }, [isOpen]);
   return (
     <Menu
       open={point !== undefined}
@@ -150,7 +181,7 @@ export function SceneContextMenu({
         data-popup-open={point ? "" : undefined}
         onContextMenu={(event) => {
           // An inner scene node owns its own context menu.
-          if (event.defaultPrevented || !menu.items.length) return;
+          if (event.defaultPrevented || !menu.items.length || isPageHidden(event.currentTarget.ownerDocument)) return;
           event.preventDefault();
           event.stopPropagation();
           target.current =
@@ -158,7 +189,14 @@ export function SceneContextMenu({
           setPoint({ x: event.clientX, y: event.clientY });
         }}
         onKeyDown={(event) => {
-          if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            isPageHidden(event.currentTarget.ownerDocument)
+          ) {
+            return;
+          }
           const isContextKey =
             event.key === "ContextMenu" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
           const isShiftF10 = event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;

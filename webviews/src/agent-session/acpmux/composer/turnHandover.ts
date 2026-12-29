@@ -14,6 +14,7 @@
 // HANDOVER_MS if no turn comes (acpmux then has something else to say: a pause, a held prompt).
 // One timer only while handing over; none at rest.
 import { useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { QueuedPrompt } from "../model";
 
 /// The longest Stop stays with nothing running before the next turn starts.
@@ -21,7 +22,12 @@ export const HANDOVER_MS = 2_000;
 
 /// Whether `queue` holds a prompt acpmux runs next on its own.
 export function runsNext(queue: readonly QueuedPrompt[], paused: boolean): boolean {
-  return !paused && queue.some((entry) => !entry.held && !entry.heldByStop && !entry.awaitingOwner);
+  if (paused) return false;
+  for (let i = 0; i < queue.length; i += 1) {
+    const entry = queue[i]!;
+    if (!entry.held && !entry.heldByStop && !entry.awaitingOwner) return true;
+  }
+  return false;
 }
 
 /// The handover's state across renders: the running state the composer last drew, and whether the
@@ -70,15 +76,53 @@ export function useTurnHandover(working: boolean, queue: readonly QueuedPrompt[]
   const handing = handsOver(state, working, next);
   useEffect(() => {
     if (!handing) return undefined;
-    const timer = setTimeout(
-      () =>
-        setState((current) => {
-          current.watch.expire();
-          return { watch: current.watch };
-        }),
-      HANDOVER_MS,
-    );
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + HANDOVER_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const expireNow = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      setState((current) => {
+        current.watch.expire();
+        return { watch: current.watch };
+      });
+    };
+    const arm = (at: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        expireNow();
+        return;
+      }
+      // timeout: composer handover hold bound; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        expireNow();
+      }, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [handing]);
   return handing;
 }

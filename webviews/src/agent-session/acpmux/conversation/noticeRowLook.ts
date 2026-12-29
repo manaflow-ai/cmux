@@ -10,21 +10,31 @@ import { useSyncExternalStore } from "react";
 /// (the relay's name, the raw head). The native host sends no value, so the default holds there.
 export type NoticeRowLook = "dot" | "tint" | "trailing" | "off";
 
-const LOOKS: readonly NoticeRowLook[] = ["dot", "tint", "trailing", "off"];
 let current: NoticeRowLook = "dot";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The theme carried a look: the transcript follows at once. Anything else keeps the default.
 export function configureNoticeRowLook(value: unknown): void {
-  const next = LOOKS.find((look) => look === value) ?? "dot";
+  const next: NoticeRowLook = value === "tint" || value === "trailing" || value === "off" ? value : "dot";
   if (next === current) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 

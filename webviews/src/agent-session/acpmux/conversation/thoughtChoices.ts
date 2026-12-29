@@ -5,15 +5,21 @@
 // Its values are the open-state store's "thought" space (disclosureStore.ts).
 import { pageSpace } from "./disclosureStore";
 
-const VIEWS = ["thinking", "verbose"] as const;
+const THINKING_PREFIX = "thinking:";
+const VERBOSE_PREFIX = "verbose:";
+
+function viewPrefixOffset(key: string): number {
+  if (key.startsWith(THINKING_PREFIX)) return THINKING_PREFIX.length;
+  if (key.startsWith(VERBOSE_PREFIX)) return VERBOSE_PREFIX.length;
+  return 0;
+}
 
 /// The row a thought's choice shows in: its id is `<row id>:thought:<n>`, after a view's prefix. A
 /// thought's choice is not kept per chat, so the row is credited in no chat ("").
 export const thoughtChoices = pageSpace("thought", (key) => {
-  const view = VIEWS.find((name) => key.startsWith(`${name}:`));
-  const id = view ? key.slice(view.length + 1) : key;
-  const at = id.indexOf(":thought:");
-  return at < 0 ? undefined : id.slice(0, at);
+  const offset = viewPrefixOffset(key);
+  const at = key.indexOf(":thought:", offset);
+  return at < 0 ? undefined : key.slice(offset, at);
 });
 
 /// Forgets every open choice on thoughts whose id `match` names (in every view), so they draw closed
@@ -21,8 +27,8 @@ export const thoughtChoices = pageSpace("thought", (key) => {
 export function forgetThoughtChoices(match: (id: string) => boolean): void {
   thoughtChoices.deleteWhere((key, open) => {
     if (!open) return false;
-    const view = VIEWS.find((name) => key.startsWith(`${name}:`));
-    return match(view ? key.slice(view.length + 1) : key);
+    const offset = viewPrefixOffset(key);
+    return match(offset > 0 ? key.slice(offset) : key);
   });
 }
 
@@ -34,8 +40,8 @@ export function thoughtChoicesNaming(rowId: string): string {
   const prefix = `${rowId}:thought:`;
   let out = "";
   for (const [key, open] of thoughtChoices) {
-    const view = VIEWS.find((name) => key.startsWith(`${name}:`));
-    if (!(view ? key.slice(view.length + 1) : key).startsWith(prefix)) continue;
+    const offset = viewPrefixOffset(key);
+    if (!key.startsWith(prefix, offset)) continue;
     out += `${out === "" ? "" : ","}${key}=${open ? 1 : 0}`;
   }
   return out;

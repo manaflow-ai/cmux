@@ -1,4 +1,3 @@
-public import CmuxNextDaemon
 import CmuxNextCompat
 import os
 
@@ -77,31 +76,6 @@ extension WindowRules {
         else { return nil }
         if reply.kind == "workspace", let workspace = reply.workspace { return .workspace(workspace, pane: reply.pane, tab: reply.tab) }
         return reply.kind == "home" ? .home(why: reply.why ?? "") : nil
-    }
-
-    /// ``launchLanding(last:workspaceLive:tab:)`` for the relaunch's front saved window `record`, `workspace` the live
-    /// tree's lookup. Its top page Home, or the home workspace, is Home; else its workspace and the tab its focused pane
-    /// showed (a tab whose process ended after a reboot is `ended`: the daemon relaunches it). Nil for a window on
-    /// another top page (Settings, History), which reopens on that page as saved, and when the FFI does not answer.
-    @MainActor
-    public func launchLanding(front record: WindowRecord, workspace: (String) -> WorkspaceModel?) -> LaunchLanding? {
-        struct Saved: Encodable { var dead, relaunch: Bool }
-        struct Live: Encodable { var home: Bool; var tab: Saved? }
-        struct Facts: Encodable { var page, workspace, pane, tab: String?; var live: Live? }
-        struct Landing: Decodable { var kind: String; var why: String?; var workspace: String?; var pane: String?; var tab: String? }
-        struct Reply: Decodable { var landing: Landing? }
-        let id = record.workspaceKey?.rawValue, pane = id.flatMap { record.focusedPanes[$0] } ?? record.focusedPane
-        let tab = pane.flatMap { record.selectedTabs[$0] }
-        let live = id.flatMap(workspace).map { live in
-            let saved = live.screens.lazy.flatMap(\.panes).first { $0.id == pane }?.tabs.first { $0.id == tab }
-            return Live(home: live.isAnyHome, tab: saved.map { Saved(dead: $0.dead, relaunch: $0.relaunch != nil) })
-        }
-        let facts = Facts(page: record.page, workspace: id, pane: pane, tab: tab, live: live)
-        guard let landing = call("window_launch_front_landing", facts, as: Reply.self)?.landing else { return nil }
-        if landing.kind == "workspace", let workspace = landing.workspace {
-            return .workspace(workspace, pane: landing.pane, tab: landing.tab)
-        }
-        return landing.kind == "home" ? .home(why: landing.why ?? "") : nil
     }
 
     /// Lands Home for a relaunch whose saved workspace the daemon lacks, once Home's workspace is listed: no timer,

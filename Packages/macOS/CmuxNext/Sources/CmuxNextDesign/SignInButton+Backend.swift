@@ -45,6 +45,24 @@ extension SignInButton {
 
 /// The small secondary line under a Sign In button.
 final class SignInBackendLabel: ChromeLabel {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private var appliedColorKey: ColorKey?
+    var onApplyColors: (@MainActor () -> Void)?
+
     convenience init(_ line: String) {
         self.init(labelWithString: line)
         translatesAutoresizingMaskIntoConstraints = false
@@ -70,6 +88,13 @@ final class SignInBackendLabel: ChromeLabel {
     }
 
     private func applyColors() {
-        performWithTheme { textColor = Palette.textSecondary }
+        performWithTheme {
+            let secondary = Palette.textSecondary
+            let key = ColorKey(secondary)
+            guard appliedColorKey != key else { return }
+            appliedColorKey = key
+            textColor = secondary
+            onApplyColors?()
+        }
     }
 }

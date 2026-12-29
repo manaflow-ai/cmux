@@ -24,7 +24,7 @@ pub struct MintAuthKey {
 
 pub struct AdminClient {
     base: String,
-    token: String,
+    auth_header: String,
     http: reqwest::Client,
 }
 
@@ -50,7 +50,7 @@ impl AdminClient {
     pub fn new(base: &str, token: &str) -> Self {
         Self {
             base: base.trim_end_matches('/').to_owned(),
-            token: token.to_owned(),
+            auth_header: format!("Bearer {token}"),
             http: http_client(),
         }
     }
@@ -60,11 +60,16 @@ impl AdminClient {
     }
 
     fn auth(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        request.header("authorization", format!("Bearer {}", self.token))
+        request.header("authorization", self.auth_header.as_str())
     }
 
     pub async fn create_tailnet(&self, name: &str, require_approval: bool) -> anyhow::Result<()> {
-        let body = serde_json::json!({"name": name, "require_approval": require_approval});
+        #[derive(Serialize)]
+        struct CreateTailnetRef<'a> {
+            name: &'a str,
+            require_approval: bool,
+        }
+        let body = CreateTailnetRef { name, require_approval };
         check(self.auth(self.http.post(self.url("/v1/tailnets"))).json(&body).send().await?)
             .await?;
         Ok(())

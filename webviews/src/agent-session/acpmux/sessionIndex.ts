@@ -60,7 +60,11 @@ export class SessionIndex {
 
   /// The entries `mark` picks, in list order.
   of(mark: SessionMark): AcpmuxSessionEntry[] {
-    return this.marked[mark].map((at) => this.sessions[at]!);
+    const list = this.marked[mark];
+    const len = list.length;
+    const out: AcpmuxSessionEntry[] = [];
+    for (let i = 0; i < len; i++) out.push(this.sessions[list[i]!]!);
+    return out;
   }
 
   /// Whether any entry is marked `mark`.
@@ -70,15 +74,32 @@ export class SessionIndex {
 
   static build(sessions: readonly AcpmuxSessionEntry[]): SessionIndex {
     const positions = new Map<string, number>();
-    const marked = Object.fromEntries(MARK_NAMES.map((mark) => [mark, [] as number[]])) as Record<
-      SessionMark,
-      number[]
-    >;
-    sessions.forEach((entry, at) => {
+    const waiting: number[] = [];
+    const openPullRequest: number[] = [];
+    const working: number[] = [];
+    const started: number[] = [];
+    const forked: number[] = [];
+    const settled: number[] = [];
+    for (let at = 0, len = sessions.length; at < len; at++) {
+      const entry = sessions[at]!;
       positions.set(entry.sessionId, at);
-      for (const mark of MARK_NAMES) if (MARKS[mark](entry)) marked[mark].push(at);
+      if (!entry.archived && waitsOnPerson(entry)) waiting.push(at);
+      const prState = entry.pullRequest?.state;
+      if (prState === "open" || prState === "draft") openPullRequest.push(at);
+      const ind = entry.indicator;
+      if (ind === "working" || ind === "input") working.push(at);
+      if (entry.startedBy || entry.spawnedBy) started.push(at);
+      if (entry.parentId !== undefined && entry.forkSeq !== undefined) forked.push(at);
+      if (entry.settled !== undefined) settled.push(at);
+    }
+    return new SessionIndex(sessions, positions, {
+      waiting,
+      openPullRequest,
+      working,
+      started,
+      forked,
+      settled,
     });
-    return new SessionIndex(sessions, positions, marked);
   }
 
   /// The index of `sessions`, which is this index's list with the entries at `changed` replaced by
@@ -86,21 +107,34 @@ export class SessionIndex {
   /// when an id at one of them is not the one it replaced.
   derive(sessions: readonly AcpmuxSessionEntry[], changed: readonly number[]): SessionIndex | undefined {
     if (sessions.length !== this.sessions.length) return undefined;
-    for (const at of changed) if (sessions[at]?.sessionId !== this.sessions[at]?.sessionId) return undefined;
-    let marked = this.marked;
-    for (const mark of MARK_NAMES) {
-      let positions = marked[mark];
-      for (const at of changed) {
-        const want = MARKS[mark](sessions[at]!);
-        const where = sortedIndex(positions, at);
-        if (want === (positions[where] === at)) continue;
-        positions = want
-          ? [...positions.slice(0, where), at, ...positions.slice(where)]
-          : [...positions.slice(0, where), ...positions.slice(where + 1)];
-      }
-      if (positions !== marked[mark]) marked = { ...marked, [mark]: positions };
+    const changedLen = changed.length;
+    for (let i = 0; i < changedLen; i++) {
+      const at = changed[i]!;
+      if (sessions[at]?.sessionId !== this.sessions[at]?.sessionId) return undefined;
     }
-    return new SessionIndex(sessions, this.positions, marked);
+    if (changedLen === 0) return new SessionIndex(sessions, this.positions, this.marked);
+    let nextMarked: Record<SessionMark, readonly number[]> | undefined;
+    for (let m = 0; m < MARK_NAMES.length; m++) {
+      const mark = MARK_NAMES[m]!;
+      const pred = MARKS[mark];
+      const base = this.marked[mark];
+      let positions: number[] | undefined;
+      for (let i = 0; i < changedLen; i++) {
+        const at = changed[i]!;
+        const want = pred(sessions[at]!);
+        const cur = positions ?? base;
+        const where = sortedIndex(cur, at);
+        if (want === (cur[where] === at)) continue;
+        if (positions === undefined) positions = base.slice();
+        if (want) positions.splice(where, 0, at);
+        else positions.splice(where, 1);
+      }
+      if (positions !== undefined) {
+        if (nextMarked === undefined) nextMarked = { ...this.marked };
+        nextMarked[mark] = positions;
+      }
+    }
+    return new SessionIndex(sessions, this.positions, nextMarked ?? this.marked);
   }
 }
 
@@ -148,7 +182,27 @@ export function replacedSince<T>(from: readonly T[] | undefined, to: readonly T[
 }
 
 /// `at` with each position once, in its first order.
-const once = (at: number[]): number[] => (at.length < 2 ? at : [...new Set(at)]);
+function once(at: number[]): number[] {
+  const len = at.length;
+  if (len < 2) return at;
+  if (len === 2) return at[0] === at[1] ? [at[0]!] : at;
+  if (len <= 8) {
+    const out: number[] = [at[0]!];
+    for (let i = 1; i < len; i++) {
+      const value = at[i]!;
+      let dup = false;
+      for (let j = 0; j < out.length; j++) {
+        if (out[j] === value) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) out.push(value);
+    }
+    return out;
+  }
+  return Array.from(new Set(at));
+}
 
 /// The nearest list `to` was made from in place (`noteReplaced`, up to `STEPS` back) that `known`
 /// accepts, with the positions replaced since: O(steps), no entry read. Undefined when none is.
@@ -156,13 +210,16 @@ export function replacedFrom<T>(
   to: readonly T[],
   known: (list: readonly T[]) => boolean,
 ): { from: readonly T[]; at: number[] } | undefined {
+  if (known(to)) return { from: to, at: [] };
   const at: number[] = [];
   let list: readonly T[] = to;
-  for (let steps = 0; !known(list); steps++) {
+  for (let steps = 0; ; steps++) {
     const step = madeFrom.get(list);
     if (!step || steps >= STEPS) return undefined;
-    at.push(...step.at);
+    const stepAt = step.at;
+    for (let i = 0; i < stepAt.length; i++) at.push(stepAt[i]!);
     list = step.from as readonly T[];
+    if (known(list)) break;
   }
   // A session changed twice since is one position.
   return { from: list, at: once(at) };
@@ -191,7 +248,7 @@ export function sessionIndex(sessions: readonly AcpmuxSessionEntry[]): SessionIn
       if (sessions[at] !== last.sessions[at]) changed.push(at);
     if (changed.length <= PATCHED) index = last.derive(sessions, changed);
   }
-  index ??= SessionIndex.build(sessions);
+  if (index === undefined) index = SessionIndex.build(sessions);
   indexes.set(sessions, index);
   if (sessions.length > PATCHED) lastIndexed = index;
   return index;

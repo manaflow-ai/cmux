@@ -224,7 +224,7 @@ class Host implements GlassHost {
         opacity: round(Math.min(1, Math.max(0, finite(Number.parseFloat(style.opacity), 1)))),
       };
     };
-    const first = read();
+    const first = this.pageHidden() ? undefined : read();
     const level = options.level ?? (element.getAttribute(LEVEL_ATTRIBUTE) as GlassLevel | null) ?? "popover";
     const surface = this.add(
       { level, ...(first ?? { left: 0, top: 0, right: 0, bottom: 0, radius: 0, opacity: 0 }) },
@@ -456,10 +456,17 @@ class Host implements GlassHost {
   private report(): boolean {
     if (!this.live) return false;
     const applies = this.applies();
+    const hidden = this.pageHidden();
     const states: GlassSurfaceState[] = [];
     const entries: Entry[] = [];
     for (const [id, entry] of this.entries) {
       if (entry.read) {
+        if (hidden) {
+          if (entry.element && !entry.element.isConnected) {
+            this.close(id);
+          }
+          continue;
+        }
         const now = entry.read();
         if (!now) {
           if (entry.element && !entry.element.isConnected) {

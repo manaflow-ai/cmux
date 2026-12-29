@@ -29,11 +29,11 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     let content_w = area.width.saturating_sub(1) as usize;
     let hovered_row = |hover: Option<(u16, u16)>, y: u16| {
         hover
-            .map(|(hx, hy)| hy == y && hx >= area.x && hx < area.x + area.width - 1)
+            .map(|(hx, hy)| hy == y && hx >= area.x && hx < area.right().saturating_sub(1))
             .unwrap_or(false)
     };
     let paint_row = |buf: &mut Buffer, y: u16, style: Style| {
-        for x in area.x..area.x + area.width - 1 {
+        for x in area.x..area.right().saturating_sub(1) {
             if let Some(cell) = buf.cell_mut((x, y)) {
                 cell.set_style(style);
             }
@@ -46,7 +46,7 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
             Some(h) => format!("New session on {h}"),
             None => "New session".to_owned(),
         };
-        let rect = Rect { x: area.x, y: area.y, width: area.width - 1, height: 1 };
+        let rect = Rect { x: area.x, y: area.y, width: area.width.saturating_sub(1), height: 1 };
         let hot = hovered_row(app.hover, rect.y) || (focused && app.selected == usize::MAX);
         let style = if hot {
             ground.bg(c.sidebar_selected_bg).fg(c.sidebar_selected_fg)
@@ -56,15 +56,21 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
         if hot {
             paint_row(buf, rect.y, style);
         }
-        buf.set_stringn(area.x + 1, area.y, "✎", 1, style.fg(c.muted_fg));
-        buf.set_stringn(area.x + 3, area.y, &label, content_w.saturating_sub(3), style);
+        buf.set_stringn(area.x.saturating_add(1), area.y, "✎", 1, style.fg(c.muted_fg));
+        buf.set_stringn(
+            area.x.saturating_add(3),
+            area.y,
+            &label,
+            content_w.saturating_sub(3),
+            style,
+        );
         app.buttons.push((rect, ButtonAction::NewDraft));
     }
     // Footer.
     let footer_h: u16 = if area.height > 6 { 2 } else { 0 };
     if footer_h > 0 {
-        let y = area.y + area.height - 1;
-        let rect = Rect { x: area.x, y, width: area.width - 1, height: 1 };
+        let y = area.bottom().saturating_sub(1);
+        let rect = Rect { x: area.x, y, width: area.width.saturating_sub(1), height: 1 };
         let hot = hovered_row(app.hover, y);
         let style = if hot {
             ground.bg(c.sidebar_selected_bg).fg(c.sidebar_selected_fg)
@@ -74,12 +80,19 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
         if hot {
             paint_row(buf, y, style);
         }
-        buf.set_stringn(area.x + 1, y, "+", 1, style);
-        buf.set_stringn(area.x + 3, y, "Add host", content_w.saturating_sub(3), style);
+        buf.set_stringn(area.x.saturating_add(1), y, "+", 1, style);
+        buf.set_stringn(
+            area.x.saturating_add(3),
+            y,
+            "Add host",
+            content_w.saturating_sub(3),
+            style,
+        );
         app.buttons.push((rect, ButtonAction::AddHost));
     }
     // Rows: drafts first, then sessions grouped by host and project.
-    let mut rows: Vec<Value> = Vec::with_capacity(app.sessions.len() + app.drafts.len());
+    let mut rows: Vec<Value> =
+        Vec::with_capacity(app.sessions.len().saturating_add(app.drafts.len()));
     for d in &app.drafts {
         let preview = d.text.text();
         let title = if preview.trim().is_empty() {
@@ -116,10 +129,15 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     for &i in &filtered {
         let Some(row) = rows.get(i) else { continue };
         let g = group_of(row);
-        if !members.contains_key(&g) {
-            order.push(g.clone());
+        match members.entry(g) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                order.push(v.key().clone());
+                v.insert(vec![i]);
+            }
+            std::collections::hash_map::Entry::Occupied(mut o) => {
+                o.get_mut().push(i);
+            }
         }
-        members.entry(g).or_default().push(i);
     }
     let mut entries: Vec<Entry> = Vec::new();
     let selected = app.selected;
@@ -146,7 +164,7 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
         if open {
             entries.extend(idxs.into_iter().map(Entry::Row));
         } else {
-            let hidden = idxs.len() - GROUP_ROWS;
+            let hidden = idxs.len().saturating_sub(GROUP_ROWS);
             entries.extend(idxs.into_iter().take(GROUP_ROWS).map(Entry::Row));
             entries.push(Entry::More(g, hidden));
         }
@@ -154,8 +172,8 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     // Per-frame work: an entry per listed row and header, in view or not.
     #[cfg(test)]
     cmux_view_rows::frame_work::built(entries.len());
-    let body_y = area.y + 2;
-    let body_h = area.height.saturating_sub(2 + footer_h) as usize;
+    let body_y = area.y.saturating_add(2);
+    let body_h = usize::from(area.height.saturating_sub(2u16.saturating_add(footer_h)));
     let sel_pos =
         entries.iter().position(|e| matches!(e, Entry::Row(i) if *i == selected)).unwrap_or(0);
     let offset = if body_h == 0 {
@@ -165,20 +183,18 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     };
     app.sidebar_offset = offset;
     app.sidebar_rows.clear();
-    app.sidebar_order = entries
-        .iter()
-        .filter_map(|e| match e {
-            Entry::Row(i) => Some(*i),
-            _ => None,
-        })
-        .collect();
+    app.sidebar_order.clear();
+    app.sidebar_order.extend(entries.iter().filter_map(|e| match e {
+        Entry::Row(i) => Some(*i),
+        _ => None,
+    }));
     for (line, entry) in entries.iter().skip(offset).take(body_h).enumerate() {
-        let y = body_y + line as u16;
+        let y = body_y.saturating_add(sat_u16(line));
         match entry {
             Entry::Blank => {}
             Entry::More(group, hidden) => {
                 let label = format!("Show more ({hidden})");
-                let rect = Rect { x: area.x, y, width: area.width - 1, height: 1 };
+                let rect = Rect { x: area.x, y, width: area.width.saturating_sub(1), height: 1 };
                 let hot = hovered_row(app.hover, y);
                 let style = if hot {
                     ground.bg(c.sidebar_selected_bg).fg(c.status_fg)
@@ -188,24 +204,31 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
                 if hot {
                     paint_row(buf, y, style);
                 }
-                buf.set_stringn(area.x + 3, y, &label, content_w.saturating_sub(4), style);
+                buf.set_stringn(
+                    area.x.saturating_add(3),
+                    y,
+                    &label,
+                    content_w.saturating_sub(4),
+                    style,
+                );
                 app.buttons.push((rect, ButtonAction::ShowGroup(group.clone())));
             }
             Entry::Header(name, cwd) => {
-                buf.set_stringn(area.x + 1, y, "▢", 1, ground.fg(c.sidebar_dim_fg));
+                buf.set_stringn(area.x.saturating_add(1), y, "▢", 1, ground.fg(c.sidebar_dim_fg));
                 let plus_w = if cwd.is_some() { 3 } else { 0 };
-                let name_w = content_w.saturating_sub(4 + plus_w);
+                let name_w = content_w.saturating_sub(4usize.saturating_add(plus_w));
                 buf.set_stringn(
-                    area.x + 3,
+                    area.x.saturating_add(3),
                     y,
                     truncate(name, name_w),
                     name_w,
                     ground.fg(c.sidebar_dim_fg),
                 );
                 if let Some(path) = cwd {
-                    let x = area.x + area.width.saturating_sub(4);
-                    let hot =
-                        app.hover.map(|(hx, hy)| hy == y && hx >= x && hx < x + 3).unwrap_or(false);
+                    let x = area.x.saturating_add(area.width.saturating_sub(4));
+                    let hot = app
+                        .hover
+                        .is_some_and(|(hx, hy)| hy == y && hx >= x && hx < x.saturating_add(3));
                     let style = if hot {
                         ground.bg(c.sidebar_selected_bg).fg(c.sidebar_selected_fg)
                     } else {
@@ -282,21 +305,24 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
                     ("", row_style)
                 };
                 let indent: u16 = if is_draft { 1 } else { 3 };
-                let name_w =
-                    content_w.saturating_sub(indent as usize + if mark.is_empty() { 1 } else { 3 });
+                let name_w = content_w.saturating_sub(
+                    usize::from(indent).saturating_add(if mark.is_empty() { 1 } else { 3 }),
+                );
                 let shown = if is_draft { format!("✎ {name}") } else { name.to_owned() };
                 buf.set_stringn(
-                    area.x + indent,
+                    area.x.saturating_add(indent),
                     y,
                     truncate(&shown, name_w),
                     name_w,
                     if is_sel { row_style.add_modifier(Modifier::BOLD) } else { row_style },
                 );
                 if !mark.is_empty() {
-                    buf.set_stringn(area.x + area.width - 3, y, mark, 1, mark_style);
+                    buf.set_stringn(area.right().saturating_sub(3), y, mark, 1, mark_style);
                 }
-                app.sidebar_rows
-                    .push((Rect { x: area.x, y, width: area.width - 1, height: 1 }, idx));
+                app.sidebar_rows.push((
+                    Rect { x: area.x, y, width: area.width.saturating_sub(1), height: 1 },
+                    idx,
+                ));
             }
         }
     }
@@ -306,10 +332,16 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
             Some(h) => format!("No sessions on {h}"),
             None => "No sessions yet".to_owned(),
         };
-        buf.set_stringn(area.x + 1, body_y, &what, content_w, ground.fg(c.sidebar_dim_fg));
         buf.set_stringn(
-            area.x + 1,
-            body_y + 1,
+            area.x.saturating_add(1),
+            body_y,
+            &what,
+            content_w,
+            ground.fg(c.sidebar_dim_fg),
+        );
+        buf.set_stringn(
+            area.x.saturating_add(1),
+            body_y.saturating_add(1),
             "Ctrl-t starts one",
             content_w,
             ground.fg(c.sidebar_dim_fg),
@@ -317,7 +349,12 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     }
     // Scrollbar at the inner edge when the list overflows.
     if entries.len() > body_h && body_h > 0 {
-        let track = Rect { x: area.x + area.width - 2, y: body_y, width: 1, height: body_h as u16 };
+        let track = Rect {
+            x: area.right().saturating_sub(2),
+            y: body_y,
+            width: 1,
+            height: sat_u16(body_h),
+        };
         let thumb = crate::scroll::thumb_geometry(entries.len(), body_h, offset, track.height);
         draw_thumb(
             buf,
@@ -330,11 +367,11 @@ pub(super) fn draw_sidebar(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     }
     // The resize handle column stays the sidebar shade; a hover or drag
     // shows a thin mark so the affordance is discoverable.
-    let rule_x = area.x + area.width - 1;
+    let rule_x = area.right().saturating_sub(1);
     let rule_hot =
         app.sidebar_drag.is_some() || app.hover.map(|(hx, _)| hx == rule_x).unwrap_or(false);
     if rule_hot {
-        for y in area.y..area.y + area.height {
+        for y in area.y..area.bottom() {
             if let Some(cell) = buf.cell_mut((rule_x, y)) {
                 cell.set_symbol("▏").set_style(ground.fg(c.border_active_fg));
             }

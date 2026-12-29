@@ -44,6 +44,7 @@ export const MAX_SHELL_CHIPS = 3;
 
 export class ShellRuns {
   private runs: ShellRun[] = [];
+  private byId = new Map<string, ShellRun>();
   private raw = new Map<string, string>();
   private hostIds = new Map<string, string>();
   private stopping = new Set<string>();
@@ -63,7 +64,7 @@ export class ShellRuns {
   snapshot = () => this.runs;
 
   get(id: string): ShellRun | undefined {
-    return this.runs.find((run) => run.id === id);
+    return this.byId.get(id);
   }
 
   forSession(sessionId: string | undefined): ShellRun[] {
@@ -72,15 +73,35 @@ export class ShellRuns {
 
   /// The chat's newest command still running: the one Ctrl-C stops.
   running(sessionId: string | undefined): ShellRun | undefined {
-    return this.forSession(sessionId)
-      .filter((run) => run.status === "running")
-      .at(-1);
+    for (let i = this.runs.length - 1; i >= 0; i -= 1) {
+      const run = this.runs[i]!;
+      if (run.sessionId === sessionId && run.status === "running") return run;
+    }
+    return undefined;
   }
 
   /// Runs started in a chat that had no session yet join `sessionId`.
   claim(sessionId: string) {
-    if (!this.runs.some((run) => run.sessionId === undefined)) return;
-    this.runs = this.runs.map((run) => (run.sessionId === undefined ? { ...run, sessionId } : run));
+    let changed = false;
+    for (let i = 0; i < this.runs.length; i += 1) {
+      if (this.runs[i]!.sessionId === undefined) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+    const next: ShellRun[] = [];
+    for (let i = 0; i < this.runs.length; i += 1) {
+      const run = this.runs[i]!;
+      if (run.sessionId === undefined) {
+        const claimed = { ...run, sessionId };
+        this.byId.set(claimed.id, claimed);
+        next.push(claimed);
+      } else {
+        next.push(run);
+      }
+    }
+    this.runs = next;
     this.emit();
   }
 
@@ -88,14 +109,15 @@ export class ShellRuns {
     const run: ShellRun = {
       id: crypto.randomUUID(),
       command,
-      ...(where.cwd ? { cwd: where.cwd } : {}),
-      ...(where.sessionId ? { sessionId: where.sessionId } : {}),
       startedAt: this.now(),
       status: "running",
       output: "",
       truncated: false,
       version: 1,
     };
+    if (where.cwd) run.cwd = where.cwd;
+    if (where.sessionId) run.sessionId = where.sessionId;
+    this.byId.set(run.id, run);
     this.runs = [...this.runs, run];
     this.emit();
     void this.pump(run.id, command, where.cwd);
@@ -108,14 +130,15 @@ export class ShellRuns {
     const run: ShellRun = {
       id: crypto.randomUUID(),
       command,
-      ...(where.cwd ? { cwd: where.cwd } : {}),
-      ...(where.sessionId ? { sessionId: where.sessionId } : {}),
       startedAt: this.now(),
       status: "running",
       output: "",
       truncated: false,
       version: 1,
     };
+    if (where.cwd) run.cwd = where.cwd;
+    if (where.sessionId) run.sessionId = where.sessionId;
+    this.byId.set(run.id, run);
     this.runs = [...this.runs, run];
     this.emit();
     void this.pumpHostRun(run.id, hostId);
@@ -133,7 +156,7 @@ export class ShellRuns {
 
   private async pump(id: string, command: string, cwd?: string) {
     try {
-      const started = await this.callNative<{ id: string }>("shell.run", { command, ...(cwd ? { cwd } : {}) });
+      const started = await this.callNative<{ id: string }>("shell.run", cwd ? { command, cwd } : { command });
       await this.pumpHostRun(id, started.id);
     } catch (error) {
       this.update(id, {
@@ -158,11 +181,12 @@ export class ShellRuns {
         if (read.exit) {
           const stopped = this.stopping.has(id) && read.exit.code === undefined;
           const code = read.exit.code;
-          this.update(id, {
+          const patch: Partial<ShellRun> = {
             status: stopped ? "stopped" : code === 0 ? "done" : "failed",
-            ...(code !== undefined ? { exitCode: code } : {}),
             endedAt: this.now(),
-          });
+          };
+          if (code !== undefined) patch.exitCode = code;
+          this.update(id, patch);
           return;
         }
       }
@@ -191,7 +215,18 @@ export class ShellRuns {
   }
 
   private update(id: string, change: Partial<ShellRun>) {
-    this.runs = this.runs.map((run) => (run.id === id ? { ...run, ...change, version: run.version + 1 } : run));
+    const prev = this.byId.get(id);
+    if (!prev) return;
+    const updated: ShellRun = { ...prev, ...change, version: prev.version + 1 };
+    this.byId.set(id, updated);
+    const next = this.runs.slice();
+    for (let i = 0; i < next.length; i += 1) {
+      if (next[i]!.id === id) {
+        next[i] = updated;
+        break;
+      }
+    }
+    this.runs = next;
     this.emit();
   }
 
@@ -207,11 +242,12 @@ export function composerShell(
   runs: ShellRuns,
   chat: { cwd?: string; sessionId?: string },
 ): (command: string) => ShellRun {
-  return (command) =>
-    runs.start(command, {
-      ...(chat.cwd ? { cwd: chat.cwd } : {}),
-      ...(chat.sessionId ? { sessionId: chat.sessionId } : {}),
-    });
+  return (command) => {
+    const where: { cwd?: string; sessionId?: string } = {};
+    if (chat.cwd) where.cwd = chat.cwd;
+    if (chat.sessionId) where.sessionId = chat.sessionId;
+    return runs.start(command, where);
+  };
 }
 
 // oxlint-disable-next-line no-control-regex
@@ -230,26 +266,33 @@ export function cleanShellOutput(raw: string): string {
   if (plain.includes("\u001b")) {
     plain = plain.replace(SHELL_OSC_RE, "").replace(SHELL_CSI_RE, "").replace(SHELL_ESC_RE, "");
   }
-  if (plain.includes("\r\n")) plain = plain.replace(SHELL_CRLF_RE, "\n");
   if (!plain.includes("\r")) return plain;
-  return plain
-    .split("\n")
-    .map((line) => line.slice(line.lastIndexOf("\r") + 1))
-    .join("\n");
+  plain = plain.replace(SHELL_CRLF_RE, "\n");
+  if (!plain.includes("\r")) return plain;
+  const lines = plain.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const cr = line.lastIndexOf("\r");
+    if (cr >= 0) lines[i] = line.slice(cr + 1);
+  }
+  return lines.join("\n");
 }
 
 /// The chat's rows with each command block placed where it ran. The same array when there are none.
 export function withShellRows(rows: AcpmuxRow[], runs: readonly ShellRun[]): AcpmuxRow[] {
-  return insertByTime(
-    rows,
-    runs.map((run) => ({
+  if (runs.length === 0) return rows;
+  const extra: AcpmuxRow[] = [];
+  for (let i = 0; i < runs.length; i += 1) {
+    const run = runs[i]!;
+    extra.push({
       id: `shell-${run.id}`,
       kind: SHELL_ROW,
       at: run.startedAt,
       version: run.version,
       shell: run,
-    })),
-  );
+    });
+  }
+  return insertByTime(rows, extra);
 }
 
 /// `rows` with each of `extra` (rows the page adds) before the first chat row that came later.
@@ -257,13 +300,22 @@ export function withShellRows(rows: AcpmuxRow[], runs: readonly ShellRun[]): Acp
 /// The same array when there are none.
 export function insertByTime(rows: AcpmuxRow[], extra: AcpmuxRow[]): AcpmuxRow[] {
   if (extra.length === 0) return rows;
-  const added = new Set(extra.map((row) => row.id));
-  const out = [...rows];
-  for (const row of [...extra].sort((a, b) => a.at - b.at)) {
-    const at = out.findIndex((item) => !added.has(item.id) && (item.below === true || item.at > row.at));
-    if (at < 0) out.push(row);
-    else out.splice(at, 0, row);
+  const added = new Set<string>();
+  for (let i = 0; i < extra.length; i += 1) added.add(extra[i]!.id);
+  const sorted = extra.length > 1 ? extra.slice().sort((a, b) => a.at - b.at) : extra;
+  const out: AcpmuxRow[] = [];
+  let r = 0;
+  for (let e = 0; e < sorted.length; e += 1) {
+    const row = sorted[e]!;
+    while (r < rows.length) {
+      const item = rows[r]!;
+      if (!added.has(item.id) && (item.below === true || item.at > row.at)) break;
+      out.push(item);
+      r += 1;
+    }
+    out.push(row);
   }
+  while (r < rows.length) out.push(rows[r++]!);
   return out;
 }
 
@@ -310,8 +362,20 @@ export function shellContextAttachments(
 
 /// Keeps the newest `MAX_SHELL_CHIPS` command chips, other attachments as they are.
 export function cappedShellChips(attachments: ComposerAttachment[]): ComposerAttachment[] {
-  const chips = attachments.filter((attachment) => attachment.shellRun);
-  if (chips.length <= MAX_SHELL_CHIPS) return attachments;
-  const drop = new Set(chips.slice(0, chips.length - MAX_SHELL_CHIPS).map((chip) => chip.id));
-  return attachments.filter((attachment) => !drop.has(attachment.id));
+  let count = 0;
+  for (let i = 0; i < attachments.length; i += 1) {
+    if (attachments[i]!.shellRun) count += 1;
+  }
+  if (count <= MAX_SHELL_CHIPS) return attachments;
+  let toDrop = count - MAX_SHELL_CHIPS;
+  const out: ComposerAttachment[] = [];
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (attachment.shellRun && toDrop > 0) {
+      toDrop -= 1;
+      continue;
+    }
+    out.push(attachment);
+  }
+  return out;
 }

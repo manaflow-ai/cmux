@@ -49,6 +49,7 @@ package final class FeedNeedsYouSection: NSView {
 
     /// Tells the pinned section's host to measure it again (set when it is pinned).
     package var onResize: (() -> Void)?
+    private var cachedHeight: CGFloat = 0
 
     package init(page: NSView) {
         super.init(frame: .zero)
@@ -77,10 +78,13 @@ package final class FeedNeedsYouSection: NSView {
         return ceil((padding * 2 + headerHeight + rows) * zoom)
     }
 
-    override package var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height(waiting: waiting, hubCards: hubCards, zoom: zoom)) }
-    override package var fittingSize: NSSize { NSSize(width: frame.width, height: Self.height(waiting: waiting, hubCards: hubCards, zoom: zoom)) }
+    override package var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: cachedHeight) }
+    override package var fittingSize: NSSize { NSSize(width: frame.width, height: cachedHeight) }
 
     private func resized() {
+        let nextHeight = Self.height(waiting: waiting, hubCards: hubCards, zoom: zoom)
+        guard nextHeight != cachedHeight else { return }
+        cachedHeight = nextHeight
         invalidateIntrinsicContentSize()
         onResize?()
     }

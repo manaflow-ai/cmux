@@ -18,7 +18,8 @@ import {
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { watchPress } from "../../../ui/pressRelease";
 import { KeyHint } from "../../../ui/KeyHint";
-import { contextDescription } from "../../../ui/popupDescriptors";
+import { contextDescription, type ContextDescriptorInput } from "../../../ui/popupDescriptors";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { experimentArm } from "../../../experiments/experiment";
 import { COMPOSER_LABELS } from "../composerModel";
 import { Icon } from "../icons/Icon";
@@ -51,89 +52,137 @@ export function SendMenu({
 }) {
   const t = useT();
   const look = experimentArm(sendMenuLook);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const timerCleanup = useRef<(() => void) | undefined>(undefined);
   // A long press opened the menu: the click that ends that press is not a send.
   const pressed = useRef(false);
   // The press's watch (pressRelease.ts): its release, the window's blur or a release the page
   // never heard ends the long press.
   const stopPress = useRef<() => void>(undefined);
   const stopTimer = () => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
+    timerCleanup.current?.();
+    timerCleanup.current = undefined;
     stopPress.current?.();
     stopPress.current = undefined;
   };
   useEffect(() => stopTimer, []);
   const toggleLabel = t(COMPOSER_LABELS.queueFollowUpsOnReturn);
   const showToggle = followUpToggle !== undefined;
-  const items: ContextMenuItem[] = [
-    ...choices.map((choice) => {
-      const label = t(SEND_LABELS[choice]);
-      const glyphs = SEND_KEYS[choice]?.glyphs;
-      return {
-        id: choice,
-        ariaLabel: label,
-        ...(look === "icons" ? { icon: <Icon name={SEND_ICONS[choice]} size={14} /> } : {}),
-        label: (
-          <>
-            <span className="ui-menu-label">{label}</span>
-            {glyphs &&
-              (look === "caps" ? (
-                <KeyHint keys={glyphs.join("")} className="ui-menu-shortcut acpmux-send-menu-caps" aria-hidden="true" />
-              ) : (
-                <span className="ui-menu-shortcut" aria-hidden="true">
-                  <KeyHint keys={glyphs.join("")} />
-                </span>
-              ))}
-          </>
-        ),
-        onSelect: () => onChoose(choice),
-      };
-    }),
-    ...(showToggle
-      ? [
-          {
-            id: "queueFollowUpsOnReturn",
-            label: toggleLabel,
-            checked: followUpToggle.checked,
-            separatorBefore: choices.length > 0,
-            onSelect: followUpToggle.onToggle,
-          },
-        ]
-      : []),
-  ];
-  const model = contextDescription([
-    ...choices.map((choice) => ({
+  const items: ContextMenuItem[] = [];
+  const modelItems: ContextDescriptorInput[] = [];
+  const showIcons = look === "icons";
+  for (let i = 0; i < choices.length; i += 1) {
+    const choice = choices[i]!;
+    const label = t(SEND_LABELS[choice]);
+    const glyphs = SEND_KEYS[choice]?.glyphs;
+    const shortcut = glyphs ? glyphs.join("") : undefined;
+    const item: ContextMenuItem = {
       id: choice,
-      label: t(SEND_LABELS[choice]),
-      shortcut: SEND_KEYS[choice]?.glyphs.join(""),
-      ...(look === "icons" ? { icon: SEND_ICONS[choice] } : {}),
-    })),
-    ...(showToggle
-      ? [
-          {
-            id: "queueFollowUpsOnReturn",
-            label: toggleLabel,
-            checked: followUpToggle.checked,
-            separatorBefore: choices.length > 0,
-          },
-        ]
-      : []),
-  ]);
+      ariaLabel: label,
+      label: (
+        <>
+          <span className="ui-menu-label">{label}</span>
+          {shortcut !== undefined &&
+            (look === "caps" ? (
+              <KeyHint keys={shortcut} className="ui-menu-shortcut acpmux-send-menu-caps" aria-hidden="true" />
+            ) : (
+              <span className="ui-menu-shortcut" aria-hidden="true">
+                <KeyHint keys={shortcut} />
+              </span>
+            ))}
+        </>
+      ),
+      onSelect: () => onChoose(choice),
+    };
+    const modelItem: ContextDescriptorInput = {
+      id: choice,
+      label,
+      shortcut,
+    };
+    if (showIcons) {
+      item.icon = <Icon name={SEND_ICONS[choice]} size={14} />;
+      modelItem.icon = SEND_ICONS[choice];
+    }
+    items.push(item);
+    modelItems.push(modelItem);
+  }
+  if (showToggle) {
+    items.push({
+      id: "queueFollowUpsOnReturn",
+      label: toggleLabel,
+      checked: followUpToggle.checked,
+      separatorBefore: choices.length > 0,
+      onSelect: followUpToggle.onToggle,
+    });
+    modelItems.push({
+      id: "queueFollowUpsOnReturn",
+      label: toggleLabel,
+      checked: followUpToggle.checked,
+      separatorBefore: choices.length > 0,
+    });
+  }
+  const model = contextDescription(modelItems);
   const onPointerDown = (event: PointerEvent<Element>) => {
     pressed.current = false;
     stopTimer();
     if (event.button !== 0 || items.length === 0) return;
     const target = event.target as Element;
+    const doc = target.ownerDocument;
+    if (isPageHidden(doc)) return;
     const at = { clientX: event.clientX, clientY: event.clientY };
-    stopPress.current = watchPress(target.ownerDocument, { pointerId: event.pointerId, end: stopTimer });
-    timer.current = setTimeout(() => {
-      timer.current = undefined;
-      if (!target.isConnected) return;
+    stopPress.current = watchPress(doc, { pointerId: event.pointerId, end: stopTimer });
+    const start = Date.now();
+    const dueAt = start + LONG_PRESS_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const cleanup = () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      if (timerCleanup.current === cleanup) timerCleanup.current = undefined;
+      if (!target.isConnected || isPageHidden(doc)) return;
       pressed.current = true;
       // The same path as a right-click at the pointer, so the menu opens where it is held.
       target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, ...at }));
-    }, LONG_PRESS_MS);
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      // timeout: long-press threshold to open Send menu; cancels if tab hides.
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done) return;
+        const nowAt = Date.now();
+        if (dueAt - nowAt > 0) {
+          arm(nowAt);
+          return;
+        }
+        finish();
+      }, left);
+    };
+    timerCleanup.current = cleanup;
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      // Hiding the tab mid-press ends the gesture immediately so no parked contextmenu fires.
+      if (hidden) stopTimer();
+    }, doc);
+    arm(start);
   };
   const onClickCapture = (event: ReactMouseEvent<Element>) => {
     const longPress = pressed.current;

@@ -108,7 +108,7 @@ pub fn replacement(deletes: &[Delete]) -> Generation {
         .filter(|delete| delete.status != STATUS_SUCCESS && delete.status != STATUS_NOT_FOUND)
         .filter_map(|delete| generation(&delete.account))
         .max();
-    names(kept.map_or(1, |top| top + 1))
+    names(kept.map_or(1, |top| top.saturating_add(1)))
 }
 
 #[cfg(test)]

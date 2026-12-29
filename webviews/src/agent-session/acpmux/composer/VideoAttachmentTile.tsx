@@ -70,7 +70,8 @@ export function VideoAttachmentTile({
       data-video-shape=""
       // Ready to send while its poster comes (Leo, 2026-11-10: "it's 99% of the time fine for it to
       // just to be a path"): the loading look, not busy, which says the chip is not attached yet.
-      {...(loading ? { "data-paste-look": look, "data-poster-loading": "" } : {})}
+      data-paste-look={loading ? look : undefined}
+      data-poster-loading={loading ? "" : undefined}
       style={videoShapeStyle(shape)}
       /* tooltip-allow: a video's poster shows no name */ title={title}
     >

@@ -56,12 +56,13 @@ use http::{
 #[cfg(feature = "http")]
 pub use http::{Gate, client, client_builder, client_builder_with, get};
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::error::Error;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock, RwLock};
 
 /// The `connects` hosts of docs/privacy.md, one per line; `*` stands for one
 /// part of a name filled in at run time (`*.atlassian.net`).
@@ -91,11 +92,18 @@ pub enum Mode {
 
 impl Mode {
     pub fn parse(text: &str) -> Option<Mode> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "enforce" | "1" | "on" => Some(Mode::Enforce),
-            "log" => Some(Mode::Log),
-            "off" | "0" => Some(Mode::Off),
-            _ => None,
+        let trimmed = text.trim();
+        if trimmed == "1"
+            || trimmed.eq_ignore_ascii_case("enforce")
+            || trimmed.eq_ignore_ascii_case("on")
+        {
+            Some(Mode::Enforce)
+        } else if trimmed.eq_ignore_ascii_case("log") {
+            Some(Mode::Log)
+        } else if trimmed == "0" || trimmed.eq_ignore_ascii_case("off") {
+            Some(Mode::Off)
+        } else {
+            None
         }
     }
 
@@ -248,21 +256,58 @@ pub enum Verdict {
     Unlisted,
 }
 
-fn listed() -> &'static [Vec<String>] {
-    static LISTED: OnceLock<Vec<Vec<String>>> = OnceLock::new();
+struct WildcardPattern {
+    parts: Box<[Box<str>]>,
+    /// Trailing `.label.label...` suffix of non-wildcard labels for O(1) rejection before splitting.
+    literal_suffix: Option<Box<str>>,
+}
+
+struct ListedIndex {
+    exact: HashSet<Box<str>>,
+    wildcards: Box<[WildcardPattern]>,
+}
+
+fn listed() -> &'static ListedIndex {
+    static LISTED: OnceLock<ListedIndex> = OnceLock::new();
     LISTED.get_or_init(|| {
-        HOSTS_TXT
+        let mut exact = HashSet::new();
+        let mut wildcards = Vec::new();
+        for line in HOSTS_TXT
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .map(|host| host.to_ascii_lowercase().split('.').map(str::to_owned).collect())
-            .collect()
+        {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains('*') {
+                let parts: Box<[Box<str>]> = lower.split('.').map(Box::<str>::from).collect();
+                let first_tail_literal = parts
+                    .iter()
+                    .rposition(|p| p.contains('*'))
+                    .map_or(0, |last_wild| last_wild + 1);
+                let literal_suffix = if first_tail_literal < parts.len() {
+                    let mut suf = String::new();
+                    for label in parts.get(first_tail_literal..).unwrap_or_default() {
+                        suf.push('.');
+                        suf.push_str(label);
+                    }
+                    Some(suf.into_boxed_str())
+                } else {
+                    None
+                };
+                wildcards.push(WildcardPattern { parts, literal_suffix });
+            } else {
+                exact.insert(lower.into_boxed_str());
+            }
+        }
+        ListedIndex { exact, wildcards: wildcards.into_boxed_slice() }
     })
 }
 
-fn named() -> &'static Mutex<BTreeSet<String>> {
-    static NAMED: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
-    NAMED.get_or_init(Mutex::default)
+static HAS_NAMED: AtomicBool = AtomicBool::new(false);
+
+fn named() -> &'static RwLock<HashSet<String>> {
+    static NAMED: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
+    NAMED.get_or_init(RwLock::default)
 }
 
 impl Verdict {
@@ -287,9 +332,11 @@ pub struct AuditEntry {
     pub refused: bool,
 }
 
-fn audit_log() -> &'static Mutex<BTreeSet<AuditEntry>> {
-    static AUDIT: OnceLock<Mutex<BTreeSet<AuditEntry>>> = OnceLock::new();
-    AUDIT.get_or_init(Mutex::default)
+type AuditKey = (&'static str, Verdict, bool);
+
+fn audit_log() -> &'static RwLock<BTreeMap<AuditKey, BTreeSet<String>>> {
+    static AUDIT: OnceLock<RwLock<BTreeMap<AuditKey, BTreeSet<String>>>> = OnceLock::new();
+    AUDIT.get_or_init(RwLock::default)
 }
 
 fn audit_path() -> Option<&'static std::path::Path> {
@@ -301,37 +348,97 @@ fn audit_path() -> Option<&'static std::path::Path> {
 /// Every connection the gate saw in this process, allowed and refused, once
 /// per (host, site, verdict).
 pub fn audit() -> Vec<AuditEntry> {
-    audit_log().lock().map(|seen| seen.iter().cloned().collect()).unwrap_or_default()
+    let mut entries = audit_log()
+        .read()
+        .map(|seen| {
+            let mut out = Vec::new();
+            for (&(site, verdict, refused), hosts) in seen.iter() {
+                for host in hosts {
+                    out.push(AuditEntry { host: host.clone(), site, verdict, refused });
+                }
+            }
+            out
+        })
+        .unwrap_or_default();
+    entries.sort();
+    entries
 }
 
-fn json_string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
+fn push_json_string(out: &mut String, text: &str) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'"' || b == b'\\' || b < 0x20 {
+            if start < i
+                && let Some(chunk) = text.get(start..i)
+            {
+                out.push_str(chunk);
+            }
+            match b {
+                b'"' => out.push_str("\\\""),
+                b'\\' => out.push_str("\\\\"),
+                ctrl => {
+                    out.push_str("\\u00");
+                    if let Some(&hi) = HEX.get(usize::from(ctrl >> 4)) {
+                        out.push(char::from(hi));
+                    }
+                    if let Some(&lo) = HEX.get(usize::from(ctrl & 0x0f)) {
+                        out.push(char::from(lo));
+                    }
+                }
+            }
+            start = i + 1;
         }
     }
+    if start < bytes.len()
+        && let Some(tail) = text.get(start..)
+    {
+        out.push_str(tail);
+    }
     out.push('"');
+}
+
+#[cfg(test)]
+fn audit_line(entry: &AuditEntry, mode: Mode, ts: u64) -> String {
+    audit_line_parts(&entry.host, entry.site, entry.verdict, entry.refused, mode, ts)
+}
+
+fn audit_line_parts(
+    host: &str,
+    site: &str,
+    verdict: Verdict,
+    refused: bool,
+    mode: Mode,
+    ts: u64,
+) -> String {
+    let mut out = String::with_capacity(96 + host.len() + site.len());
+    out.push_str("{\"ts\":");
+    let _ = write!(&mut out, "{ts}");
+    out.push_str(",\"host\":");
+    push_json_string(&mut out, host);
+    out.push_str(",\"site\":");
+    push_json_string(&mut out, site);
+    out.push_str(",\"verdict\":\"");
+    out.push_str(verdict.as_str());
+    out.push_str("\",\"mode\":\"");
+    out.push_str(mode.as_str());
+    out.push_str("\",\"refused\":");
+    out.push_str(if refused { "true" } else { "false" });
+    out.push_str("}\n");
     out
 }
 
-fn audit_line(entry: &AuditEntry, mode: Mode, ts: u64) -> String {
-    format!(
-        "{{\"ts\":{ts},\"host\":{},\"site\":{},\"verdict\":\"{}\",\"mode\":\"{}\",\"refused\":{}}}\n",
-        json_string(&entry.host),
-        json_string(entry.site),
-        entry.verdict.as_str(),
-        mode.as_str(),
-        entry.refused,
-    )
-}
-
-fn record(entry: AuditEntry, mode: Mode) {
-    let first = audit_log().lock().is_ok_and(|mut seen| seen.insert(entry.clone()));
+fn record(host: &str, site: &'static str, verdict: Verdict, refused: bool, mode: Mode) {
+    let key = (site, verdict, refused);
+    if audit_log().read().is_ok_and(|seen| seen.get(&key).is_some_and(|hosts| hosts.contains(host)))
+    {
+        return;
+    }
+    let first = audit_log()
+        .write()
+        .is_ok_and(|mut seen| seen.entry(key).or_default().insert(host.to_owned()));
     if !first {
         return;
     }
@@ -339,7 +446,7 @@ fn record(entry: AuditEntry, mode: Mode) {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    let line = audit_line(&entry, mode, ts);
+    let line = audit_line_parts(host, site, verdict, refused, mode, ts);
     let written = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -350,9 +457,11 @@ fn record(entry: AuditEntry, mode: Mode) {
     }
 }
 
-fn session() -> &'static Mutex<BTreeMap<String, usize>> {
-    static SESSION: OnceLock<Mutex<BTreeMap<String, usize>>> = OnceLock::new();
-    SESSION.get_or_init(Mutex::default)
+static SESSION_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+fn session() -> &'static RwLock<HashMap<String, usize>> {
+    static SESSION: OnceLock<RwLock<HashMap<String, usize>>> = OnceLock::new();
+    SESSION.get_or_init(RwLock::default)
 }
 
 const MAX_UNLISTED_LOG: usize = 4096;
@@ -366,11 +475,18 @@ fn unlisted_log() -> &'static Mutex<BTreeSet<(String, &'static str)>> {
 /// server's URL, an API endpoint, an SSH or git host). Takes a host name or a
 /// URL. Never call it with a host from the code or from a server's answer.
 pub fn allow_named(host_or_url: &str) {
-    let host = host_of(host_or_url);
-    if !host.is_empty()
-        && let Ok(mut set) = named().lock()
+    let host = host_of_cow(host_or_url);
+    if host.is_empty() {
+        return;
+    }
+    if HAS_NAMED.load(Ordering::Acquire)
+        && named().read().is_ok_and(|set| set.contains(host.as_ref()))
     {
-        set.insert(host);
+        return;
+    }
+    if let Ok(mut set) = named().write() {
+        set.insert(host.into_owned());
+        HAS_NAMED.store(true, Ordering::Release);
     }
 }
 
@@ -414,13 +530,14 @@ impl SessionHost {
 impl Drop for SessionHost {
     fn drop(&mut self) {
         if let Some(host) = self.host.take()
-            && let Ok(mut map) = session().lock()
+            && let Ok(mut map) = session().write()
             && let Some(count) = map.get_mut(&host)
         {
             *count -= 1;
             if *count == 0 {
                 map.remove(&host);
             }
+            SESSION_COUNT.fetch_sub(1, Ordering::Release);
         }
     }
 }
@@ -431,94 +548,160 @@ impl Drop for SessionHost {
 /// presigned object URL). An answer from a host that does not pass grants
 /// nothing. Never call it with a host from the code or a file.
 pub fn allow_session(host_or_url: &str, answered_by: &str) -> SessionHost {
-    let host = host_of(host_or_url);
+    let host = host_of_cow(host_or_url);
     if host.is_empty() || verdict(answered_by) == Verdict::Unlisted {
         return SessionHost { host: None };
     }
-    if let Ok(mut map) = session().lock() {
+    let host = host.into_owned();
+    if let Ok(mut map) = session().write() {
         *map.entry(host.clone()).or_default() += 1;
+        SESSION_COUNT.fetch_add(1, Ordering::Release);
     }
     SessionHost { host: Some(host) }
 }
 
 /// The lower-cased host of a URL or bare host name, without port or trailing dot.
-fn host_of(text: &str) -> String {
+/// Borrows the input slice with zero allocation whenever the host is already lowercase.
+pub(crate) fn host_of_cow(text: &str) -> Cow<'_, str> {
     let text = text.trim();
     let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = match rest.bytes().position(|b| matches!(b, b'/' | b'?' | b'#')) {
+        Some(end) => rest.get(..end).unwrap_or(rest),
+        None => rest,
+    };
     let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
     let host = if let Some(bracketed) = authority.strip_prefix('[') {
         bracketed.split(']').next().unwrap_or_default()
     } else {
         authority
             .rsplit_once(':')
-            .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
+            .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
             .map_or(authority, |(h, _)| h)
     };
-    host.trim_end_matches('.').to_ascii_lowercase()
+    let host = host.trim_end_matches('.');
+    if host.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(host.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(host)
+    }
 }
 
 /// Whether `label` matches `pattern`, where each `*` stands for one or more characters.
+/// Iterative two-pointer matcher: O(P * L) worst-case time, zero recursion.
 fn label_matches(pattern: &str, label: &str) -> bool {
-    fn glob(pattern: &[u8], label: &[u8]) -> bool {
-        match pattern.split_first() {
-            None => label.is_empty(),
-            Some((b'*', rest)) => {
-                (1..=label.len()).any(|at| label.get(at..).is_some_and(|tail| glob(rest, tail)))
+    if pattern == "*" {
+        return !label.is_empty();
+    }
+    let p = pattern.as_bytes();
+    let l = label.as_bytes();
+    if !p.contains(&b'*') {
+        return p == l;
+    }
+    let (mut pi, mut li) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_li = 0usize;
+    while li < l.len() {
+        match p.get(pi).copied() {
+            Some(b'*') => {
+                // Each `*` must match at least one byte; consume one now and allow backtracking for more.
+                pi += 1;
+                li += 1;
+                star_pi = Some(pi);
+                star_li = li;
             }
-            Some((c, rest)) => {
-                label.split_first().is_some_and(|(first, tail)| first == c && glob(rest, tail))
+            Some(pc) if l.get(li).copied() == Some(pc) => {
+                pi += 1;
+                li += 1;
+            }
+            _ => {
+                let Some(sp) = star_pi else {
+                    return false;
+                };
+                star_li += 1;
+                if star_li > l.len() {
+                    return false;
+                }
+                pi = sp;
+                li = star_li;
             }
         }
     }
-    glob(pattern.as_bytes(), label.as_bytes())
+    // Any remaining `*` in `pattern` requires at least one character, so it cannot match empty tail.
+    pi == p.len()
 }
 
 /// A host that never reaches a third party by name: an IP literal, a dotless name (resolved by
 /// the person's own search domains), a reserved suffix, or a private-network suffix (tailnet,
 /// `.internal`, `.lan`).
 fn is_local(host: &str) -> bool {
-    host.parse::<IpAddr>().is_ok()
-        || host == "localhost"
-        || (!host.is_empty() && !host.contains('.'))
-        || [
-            ".localhost",
-            ".test",
-            ".example",
-            ".invalid",
-            ".local",
-            ".home.arpa",
-            ".ts.net",
-            ".internal",
-            ".lan",
-        ]
-        .iter()
-        .any(|suffix| host.ends_with(suffix))
-        || host == "example.com"
-        || host.ends_with(".example.com")
+    let bytes = host.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if (first.is_ascii_digit() || bytes.contains(&b':')) && host.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let Some(dot) = host.rfind('.') else {
+        // Non-empty dotless name (including "localhost").
+        return true;
+    };
+    let Some(tld) = host.get(dot..) else {
+        return false;
+    };
+    match tld {
+        ".localhost" | ".test" | ".example" | ".invalid" | ".local" | ".internal" | ".lan" => true,
+        ".net" => host.ends_with(".ts.net"),
+        ".arpa" => host.ends_with(".home.arpa"),
+        ".com" => host == "example.com" || host.ends_with(".example.com"),
+        _ => false,
+    }
+}
+
+fn verdict_normalized(host: &str) -> Verdict {
+    if is_local(host) {
+        return Verdict::Local;
+    }
+    let index = listed();
+    if index.exact.contains(host) {
+        return Verdict::Listed;
+    }
+    for pattern in index.wildcards.iter() {
+        if let Some(suffix) = pattern.literal_suffix.as_deref()
+            && !host.ends_with(suffix)
+        {
+            continue;
+        }
+        let mut iter = host.split('.');
+        let mut matched = true;
+        for pat in pattern.parts.iter() {
+            let Some(label) = iter.next() else {
+                matched = false;
+                break;
+            };
+            if !label_matches(pat, label) {
+                matched = false;
+                break;
+            }
+        }
+        if matched && iter.next().is_none() {
+            return Verdict::Listed;
+        }
+    }
+    if HAS_NAMED.load(Ordering::Acquire) && named().read().is_ok_and(|set| set.contains(host)) {
+        return Verdict::Named;
+    }
+    if SESSION_COUNT.load(Ordering::Acquire) > 0
+        && session().read().is_ok_and(|map| map.contains_key(host))
+    {
+        return Verdict::Session;
+    }
+    Verdict::Unlisted
 }
 
 /// Why `host` (a host name or URL) may be reached, or [`Verdict::Unlisted`].
 pub fn verdict(host_or_url: &str) -> Verdict {
-    let host = host_of(host_or_url);
-    if is_local(&host) {
-        return Verdict::Local;
-    }
-    let labels: Vec<&str> = host.split('.').collect();
-    let hit = listed().iter().any(|pattern| {
-        pattern.len() == labels.len()
-            && pattern.iter().zip(&labels).all(|(p, l)| label_matches(p, l))
-    });
-    if hit {
-        return Verdict::Listed;
-    }
-    if named().lock().is_ok_and(|set| set.contains(&host)) {
-        return Verdict::Named;
-    }
-    if session().lock().is_ok_and(|map| map.contains_key(&host)) {
-        return Verdict::Session;
-    }
-    Verdict::Unlisted
+    let host = host_of_cow(host_or_url);
+    verdict_normalized(&host)
 }
 
 /// A connection the gate refused.
@@ -540,22 +723,20 @@ impl fmt::Display for Refused {
 
 impl Error for Refused {}
 
-/// Checks one connection to `host` (a host name or URL) made for `site` (the
-/// caller, as `crate::module`). Err only in [`Mode::Enforce`].
-pub fn check(host_or_url: &str, site: &'static str) -> Result<(), Refused> {
+pub(crate) fn check_normalized(host: &str, site: &'static str) -> Result<(), Refused> {
     let mode = mode();
     if mode == Mode::Off {
         return Ok(());
     }
-    let verdict = verdict(host_or_url);
-    let host = host_of(host_or_url);
+    let verdict = verdict_normalized(host);
     let refused = verdict == Verdict::Unlisted && mode == Mode::Enforce;
-    record(AuditEntry { host: host.clone(), site, verdict, refused }, mode);
+    record(host, site, verdict, refused, mode);
     if verdict != Verdict::Unlisted {
         return Ok(());
     }
+    let host_owned = host.to_owned();
     let first = unlisted_log().lock().is_ok_and(|mut seen| {
-        let key = (host.clone(), site);
+        let key = (host_owned.clone(), site);
         if seen.contains(&key) {
             return false;
         }
@@ -565,9 +746,19 @@ pub fn check(host_or_url: &str, site: &'static str) -> Result<(), Refused> {
         seen.insert(key)
     });
     if first {
-        eprintln!("egress.unlisted host={host} site={site} mode={}", mode.as_str());
+        eprintln!("egress.unlisted host={host_owned} site={site} mode={}", mode.as_str());
     }
-    if mode == Mode::Enforce { Err(Refused { host, site }) } else { Ok(()) }
+    if mode == Mode::Enforce { Err(Refused { host: host_owned, site }) } else { Ok(()) }
+}
+
+/// Checks one connection to `host` (a host name or URL) made for `site` (the
+/// caller, as `crate::module`). Err only in [`Mode::Enforce`].
+pub fn check(host_or_url: &str, site: &'static str) -> Result<(), Refused> {
+    if mode() == Mode::Off {
+        return Ok(());
+    }
+    let host = host_of_cow(host_or_url);
+    check_normalized(&host, site)
 }
 
 /// Every (host, site) the gate found unlisted in this process, refused or not.
@@ -610,8 +801,7 @@ pub mod ws {
         site: &'static str,
     ) -> Result<Request, WsError> {
         let request = request.into_client_request()?;
-        let host = request.uri().host().unwrap_or_default().to_owned();
-        check(&host, site).map_err(|refused| {
+        check(request.uri().host().unwrap_or_default(), site).map_err(|refused| {
             WsError::Io(std::io::Error::new(std::io::ErrorKind::PermissionDenied, refused))
         })?;
         Ok(request)

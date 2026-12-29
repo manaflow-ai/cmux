@@ -482,9 +482,13 @@ async fn a_cold_chat_is_not_woken_for_what_the_reader_rated_background() {
     });
     let cold = |session: &Session, expires: u64| {
         let mut m = session.meta.lock().unwrap();
-        m.usage = Some(json!({"sessionUpdate": "usage_update", "used": 200_000, "size": 1_000_000,
-            "_meta": {"acpmux": {"cacheExpiresAt": expires}}}));
-        m.last_turn = Some(json!({"turnId": "t0", "endedAt": expires.saturating_sub(300_000)}));
+        m.usage = Some(
+            json!({"sessionUpdate": "usage_update", "used": 200_000, "size": 1_000_000,
+            "_meta": {"acpmux": {"cacheExpiresAt": expires}}})
+            .into(),
+        );
+        m.last_turn =
+            Some(json!({"turnId": "t0", "endedAt": expires.saturating_sub(300_000)}).into());
     };
     // Scores by tag: "bg" background, "act" needs action.
     let rate = |prompt: String| -> Result<String, String> {
@@ -590,9 +594,12 @@ async fn explicit_gather_fyi_keeps_the_readers_background_hold() {
     let now = now_ms();
     {
         let mut meta = session.meta.lock().unwrap();
-        meta.usage = Some(json!({"used": 200_000,
-            "_meta": {"acpmux": {"cacheExpiresAt": now - 40 * 60_000}}}));
-        meta.last_turn = Some(json!({"endedAt": now - 45 * 60_000}));
+        meta.usage = Some(
+            json!({"used": 200_000,
+            "_meta": {"acpmux": {"cacheExpiresAt": now - 40 * 60_000}}})
+            .into(),
+        );
+        meta.last_turn = Some(json!({"endedAt": now - 45 * 60_000}).into());
     }
     let mut it = item("quiet-gather", "bridge", PromptClass::Fyi, now, "background update");
     it.gather = true;

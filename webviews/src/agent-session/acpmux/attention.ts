@@ -13,6 +13,7 @@
 // per away/back change and re-armed only when it fires early, turns the reader away. No work per
 // pointer move beyond comparing its point and a store. It listens only while something subscribes: a page with no chat
 // client (a guest's fed transcript) keeps no listener, and the last client's dispose removes them.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// How long without a pointer move, wheel, key or focus on the page before the reader counts as
 /// away. Long enough to read a reply without touching anything; short enough that stepping away
@@ -21,6 +22,13 @@ export const ATTENTION_IDLE_MS = 2 * 60_000;
 
 /// The inputs that say a hand is on the page; a pointer move only where the pointer moved (`pointer`).
 const INPUTS = ["pointermove", "pointerdown", "wheel", "keydown", "touchstart"] as const;
+const CAPTURE_PASSIVE: AddEventListenerOptions = { capture: true, passive: true };
+const CAPTURE_ONLY: EventListenerOptions = { capture: true };
+const DEFAULT_TIMERS = {
+  // timeout: reader attention idle timer; hibernates while hidden.
+  set: (fn: () => void, ms: number) => setTimeout(fn, ms),
+  clear: (id: unknown) => clearTimeout(id as ReturnType<typeof setTimeout>),
+};
 
 /// Whether a reader whose last input was at `lastInputAt` is still here at `now`.
 export function presentAt(lastInputAt: number, now: number, idleMs = ATTENTION_IDLE_MS): boolean {
@@ -38,7 +46,9 @@ export type Attention = {
   dispose(): void;
 };
 
-type AttentionTarget = Pick<Window, "addEventListener" | "removeEventListener">;
+type AttentionTarget = Pick<Window, "addEventListener" | "removeEventListener"> & {
+  document?: Document;
+};
 
 /// Watches `target` for input while it has a subscriber; with none it says the reader is here and
 /// listens to nothing. `now` and the timers are the page's unless a test passes its own.
@@ -46,24 +56,36 @@ export function createAttention(
   target: AttentionTarget,
   idleMs = ATTENTION_IDLE_MS,
   now: () => number = Date.now,
-  timers: { set: (fn: () => void, ms: number) => unknown; clear: (id: unknown) => void } = {
-    set: (fn, ms) => setTimeout(fn, ms),
-    clear: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
-  },
+  timers: { set: (fn: () => void, ms: number) => unknown; clear: (id: unknown) => void } = DEFAULT_TIMERS,
 ): Attention {
+  const doc = target.document;
   let lastInputAt = now();
   let here = true;
   let timer: unknown;
+  let attached = false;
+  let stopVisibility: (() => void) | undefined;
   const listeners = new Set<() => void>();
+  let listenersSnapshot: (() => void)[] | null = null;
   const changed = () => {
-    for (const listener of listeners) listener();
+    if (listeners.size === 0) return;
+    listenersSnapshot ??= Array.from(listeners);
+    const snapshot = listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+  };
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      timers.clear(timer);
+      timer = undefined;
+    }
   };
   const arm = (ms: number) => {
+    if (timer !== undefined || (doc && isPageHidden(doc))) return;
     timer = timers.set(check, Math.max(0, ms));
   };
   // The timer runs once per idle time at most: inputs since it was armed only push the next check out.
   function check(): void {
     timer = undefined;
+    if (doc && isPageHidden(doc)) return;
     const left = lastInputAt + idleMs - now();
     if (left > 0) return arm(left);
     if (!here) return;
@@ -102,23 +124,64 @@ export function createAttention(
     here = false;
     changed();
   };
-  const listen = (name: (typeof INPUTS)[number]) => (name.startsWith("pointer") ? pointer : input);
-  const start = () => {
-    for (const name of INPUTS) target.addEventListener(name, listen(name), { capture: true, passive: true });
+  const listen = (name: (typeof INPUTS)[number]) =>
+    name === "pointermove" || name === "pointerdown" ? pointer : input;
+  const attachListeners = () => {
+    if (attached) return;
+    attached = true;
+    for (let i = 0; i < INPUTS.length; i += 1) {
+      const name = INPUTS[i]!;
+      target.addEventListener(name, listen(name), CAPTURE_PASSIVE);
+    }
     target.addEventListener("focus", input);
     target.addEventListener("blur", blur);
-    // Watching starts with a reader here: whoever opened the chat did it by hand.
-    lastInputAt = now();
-    here = true;
-    clientX = clientY = screenX = screenY = NaN;
-    arm(idleMs);
   };
-  const stop = () => {
-    for (const name of INPUTS) target.removeEventListener(name, listen(name), { capture: true });
+  const detachListeners = () => {
+    if (!attached) return;
+    attached = false;
+    for (let i = 0; i < INPUTS.length; i += 1) {
+      const name = INPUTS[i]!;
+      target.removeEventListener(name, listen(name), CAPTURE_ONLY);
+    }
     target.removeEventListener("focus", input);
     target.removeEventListener("blur", blur);
-    if (timer !== undefined) timers.clear(timer);
-    timer = undefined;
+  };
+  const start = () => {
+    // Watching starts with a reader here: whoever opened the chat did it by hand.
+    const startNow = now();
+    lastInputAt = startNow;
+    here = true;
+    clientX = clientY = screenX = screenY = NaN;
+    if (doc) {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (listeners.size === 0) return;
+        if (hidden) {
+          clearTimer();
+          detachListeners();
+        } else {
+          attachListeners();
+          const left = lastInputAt + idleMs - now();
+          if (left <= 0) {
+            if (here) {
+              here = false;
+              changed();
+            }
+          } else {
+            arm(left);
+          }
+        }
+      }, doc);
+    }
+    if (!doc || !isPageHidden(doc)) {
+      attachListeners();
+      arm(idleMs);
+    }
+  };
+  const stop = () => {
+    stopVisibility?.();
+    stopVisibility = undefined;
+    detachListeners();
+    clearTimer();
     here = true;
   };
   return {
@@ -129,14 +192,18 @@ export function createAttention(
     subscribe(listener) {
       if (listeners.size === 0) start();
       listeners.add(listener);
+      listenersSnapshot = null;
       return () => {
-        if (!listeners.delete(listener) || listeners.size > 0) return;
+        if (!listeners.delete(listener)) return;
+        listenersSnapshot = null;
+        if (listeners.size > 0) return;
         stop();
       };
     },
     dispose() {
       if (listeners.size > 0) stop();
       listeners.clear();
+      listenersSnapshot = null;
     },
   };
 }

@@ -21,6 +21,7 @@ public struct TrafficLightsLine {
     /// for them (`TopRowLineAt2xTests`).
     public nonisolated static let buttonSide: CGFloat = 14
     public nonisolated static let nativeTitlebarHeight: CGFloat = 32
+    private nonisolated static let buttonTypes: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
 
     /// The close button's left edge, from the window's left edge, in a windowed minimal window on the default line
     /// (``TopRowLineLook/concentric``) at `scale`: where the red light's ink starts. The sidebar's rows sit so Home's
@@ -85,13 +86,12 @@ public struct TrafficLightsLine {
         let native = window.frame.height - window.contentLayoutRect.maxY
         let offsets = owner.offsets(for: window.styleMask)
         guard native > 0, !offsets.isEmpty else { return WindowTitlebar.trafficLightsFrame(in: window) }
-        let placement = placement(centerY: targetCenterY(in: window), buttonHeight: close.frame.height, nativeHeight: native,
-                                  scale: window.backingScaleFactor)
+        let placement = owner.placement(centerY: targetCenterY(in: window), buttonHeight: close.frame.height, nativeHeight: native,
+                                        scale: window.backingScaleFactor)
         let midY = window.frame.height - placement.centerY
         var frame: CGRect?
-        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            guard let button = window.standardWindowButton(type), !button.isHidden, button.window === window,
-                  let offset = offsets[type] else { continue }
+        for type in Self.buttonTypes {
+            guard let button = window.standardWindowButton(type), !button.isHidden, button.window === window, let offset = offsets[type] else { continue }
             let size = button.frame.size
             let rect = CGRect(x: placement.leadingX + offset, y: midY - size.height / 2, width: size.width, height: size.height)
             frame = frame.map { $0.union(rect) } ?? rect
@@ -118,15 +118,16 @@ public struct TrafficLightsLine {
               let titlebar = close.superview, let container = titlebar.superview, let frameView = container.superview else { return }
         let native = window.frame.height - window.contentLayoutRect.maxY
         guard native > 0 else { return }
-        let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
-        let buttons = types.compactMap { type in window.standardWindowButton(type).map { (type, $0) } }.filter { $0.1.superview === titlebar }
+        let miniaturize = window.standardWindowButton(.miniaturizeButton).flatMap { $0.superview === titlebar ? $0 : nil }
+        let zoom = window.standardWindowButton(.zoomButton).flatMap { $0.superview === titlebar ? $0 : nil }
         let owner = TrafficLightsOwner.of(window)
-        owner.watch(container: container, buttons: buttons.map(\.1), in: window)
+        owner.watch(container: container, close: close, miniaturize: miniaturize, zoom: zoom, in: window)
         let offsets = owner.offsets(for: window.styleMask)
         let leftToRight = window.windowTitlebarLayoutDirection == .leftToRight
+        let scale = window.backingScaleFactor
+        let windowHeight = window.frame.height
         let settled = owner.place {
-            let placement = placement(centerY: centerY, buttonHeight: close.frame.height, nativeHeight: native,
-                                      scale: window.backingScaleFactor)
+            let placement = owner.placement(centerY: centerY, buttonHeight: close.frame.height, nativeHeight: native, scale: scale)
             let containerFrame = CGRect(x: container.frame.minX,
                                         y: frameView.isFlipped ? 0 : frameView.bounds.maxY - placement.containerHeight,
                                         width: container.frame.width, height: placement.containerHeight)
@@ -134,13 +135,11 @@ public struct TrafficLightsLine {
             if container.frame != containerFrame { container.frame = containerFrame; moved = true }
             // The close button's left edge and the buttons' center, in window coordinates (bottom-left origin), then in
             // the titlebar view's.
-            let anchor = titlebar.convert(CGPoint(x: placement.leadingX, y: window.frame.height - placement.centerY), from: nil)
+            let anchor = titlebar.convert(CGPoint(x: placement.leadingX, y: windowHeight - placement.centerY), from: nil)
             let start = close.frame.minX
-            for (type, button) in buttons {
-                let x = leftToRight ? anchor.x + (offsets[type] ?? button.frame.minX - start) : button.frame.minX
-                let origin = CGPoint(x: x, y: anchor.y - button.frame.height / 2)
-                if button.frame.origin != origin { button.setFrameOrigin(origin); moved = true }
-            }
+            if owner.placeButton(.closeButton, close, anchor: anchor, start: start, offsets: offsets, leftToRight: leftToRight) { moved = true }
+            if let miniaturize, owner.placeButton(.miniaturizeButton, miniaturize, anchor: anchor, start: start, offsets: offsets, leftToRight: leftToRight) { moved = true }
+            if let zoom, owner.placeButton(.zoomButton, zoom, anchor: anchor, start: start, offsets: offsets, leftToRight: leftToRight) { moved = true }
             return !moved
         }
         // Where this placement left them, for the owner's next "AppKit moved them" (only a placement that settled).
@@ -180,6 +179,17 @@ public final class TrafficLightsOwner {
     private static var key: UInt8 = 0
     /// macOS's own spacing of the buttons for this window's style mask (``nativeOffsets(for:)``), read once per mask.
     private var spacing: (mask: UInt, offsets: [NSWindow.ButtonType: CGFloat])?
+    /// Last raw window styleMask resolved by ``offsets(for:)``, skipping `tilingMask` dictionary lookup on steady-state passes.
+    private(set) var cachedRawStyleMask: UInt?
+    /// Input key for the window's last resolved ``TrafficLightsLine/Placement``.
+    struct PlacementKey: Equatable {
+        var centerY: CGFloat?
+        var buttonHeight: CGFloat
+        var nativeHeight: CGFloat
+        var scale: CGFloat
+    }
+    /// Last resolved placement for this window, avoiding repeated core memo dictionary allocations on 120Hz layout passes.
+    private(set) var cachedPlacement: (key: PlacementKey, value: TrafficLightsLine.Placement)?
 
     /// The lights and their container as seen from the window's top-left corner, with what the placement reads from the
     /// window (its titlebar's height, its scale, its style). A live resize of the window moves the container with the
@@ -191,7 +201,9 @@ public final class TrafficLightsOwner {
         var styleMask: UInt
         var containerHeight: CGFloat
         var containerTopGap: CGFloat
-        var buttons: [CGPoint]
+        var closeButton: CGPoint
+        var miniaturizeButton: CGPoint?
+        var zoomButton: CGPoint?
 
         init?(in window: NSWindow) {
             guard let close = window.standardWindowButton(.closeButton), close.window === window,
@@ -202,11 +214,13 @@ public final class TrafficLightsOwner {
             styleMask = window.styleMask.rawValue
             containerHeight = container.frame.height
             containerTopGap = frameView.isFlipped ? container.frame.minY : frameView.bounds.maxY - container.frame.maxY
-            buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { type -> CGPoint? in
-                guard let button = window.standardWindowButton(type), button.superview === titlebar else { return nil }
+            func topOffset(_ button: NSButton) -> CGPoint {
                 let frame = button.convert(button.bounds, to: nil)
                 return CGPoint(x: frame.minX, y: height - frame.maxY) // from the window's top: a resize moves neither
             }
+            closeButton = topOffset(close)
+            miniaturizeButton = window.standardWindowButton(.miniaturizeButton).flatMap { $0.superview === titlebar ? topOffset($0) : nil }
+            zoomButton = window.standardWindowButton(.zoomButton).flatMap { $0.superview === titlebar ? topOffset($0) : nil }
         }
     }
     /// Where the last settled placement left the lights (``TrafficLightsLine/apply(in:centerY:)``); nil before one, or
@@ -237,11 +251,31 @@ public final class TrafficLightsOwner {
     /// ``nativeOffsets(for:)`` for `styleMask`, read once per tiling mask for this window: only a change of the bits
     /// that change macOS's tiling reads it again (full screen does not).
     func offsets(for styleMask: NSWindow.StyleMask) -> [NSWindow.ButtonType: CGFloat] {
+        if let spacing, cachedRawStyleMask == styleMask.rawValue { return spacing.offsets }
         let mask = Self.tilingMask(styleMask)
+        cachedRawStyleMask = styleMask.rawValue
         if let spacing, spacing.mask == mask.rawValue { return spacing.offsets }
         let offsets = Self.nativeOffsets(for: mask)
         spacing = (mask.rawValue, offsets)
         return offsets
+    }
+
+    func placeButton(_ type: NSWindow.ButtonType, _ button: NSButton, anchor: CGPoint, start: CGFloat,
+                     offsets: [NSWindow.ButtonType: CGFloat], leftToRight: Bool) -> Bool {
+        let x = leftToRight ? anchor.x + (offsets[type] ?? button.frame.minX - start) : button.frame.minX
+        let origin = CGPoint(x: x, y: anchor.y - button.frame.height / 2)
+        guard button.frame.origin != origin else { return false }
+        button.setFrameOrigin(origin)
+        return true
+    }
+
+    /// Cached per-window ``TrafficLightsLine/placement(centerY:buttonHeight:nativeHeight:scale:)`` lookup.
+    func placement(centerY: CGFloat?, buttonHeight: CGFloat, nativeHeight: CGFloat, scale: CGFloat) -> TrafficLightsLine.Placement {
+        let key = PlacementKey(centerY: centerY, buttonHeight: buttonHeight, nativeHeight: nativeHeight, scale: scale)
+        if let cachedPlacement, cachedPlacement.key == key { return cachedPlacement.value }
+        let value = TrafficLightsLine.placement(centerY: centerY, buttonHeight: buttonHeight, nativeHeight: nativeHeight, scale: scale)
+        cachedPlacement = (key, value)
+        return value
     }
 
     /// The bits of `styleMask` that decide macOS's tiling of the buttons, with every button there.
@@ -283,10 +317,11 @@ public final class TrafficLightsOwner {
         return false
     }
 
-    /// Hears `container` and `buttons` (once per view), and lets go of views that left `window`.
-    func watch(container: NSView, buttons: [NSView], in window: NSWindow) {
+    /// Hears `container` and the active traffic light buttons (once per view), and lets go of views that left `window`.
+    func watch(container: NSView, close: NSView, miniaturize: NSView?, zoom: NSView?, in window: NSWindow) {
         watched.removeAll { $0.view == nil || $0.view?.window !== window }
-        for view in [container] + buttons where !watched.contains(where: { $0.view === view }) {
+        func watchView(_ view: NSView) {
+            guard !watched.contains(where: { $0.view === view }) else { return }
             view.postsFrameChangedNotifications = true
             // At once: in AppKit's own call that changed it, before the frame draws (a queued delivery is a frame late).
             watched.append(Watched(view: view, observation: MainActorObservation(NSView.frameDidChangeNotification, object: view,
@@ -294,6 +329,10 @@ public final class TrafficLightsOwner {
                 self?.appKitMovedThem()
             }))
         }
+        watchView(container)
+        watchView(close)
+        if let miniaturize { watchView(miniaturize) }
+        if let zoom { watchView(zoom) }
     }
 
     /// AppKit moved a button or resized their container: back onto the line in the same call, and once more before the

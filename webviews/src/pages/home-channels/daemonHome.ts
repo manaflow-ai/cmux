@@ -258,14 +258,22 @@ function questionState(raw: unknown): HomeQuestionState {
   if (state.kind !== "answered") return { kind: "pending" };
   const answer = state.answer && typeof state.answer === "object" ? (state.answer as Json) : {};
   const selections: Record<string, { optionIds: string[]; other?: string }> = {};
-  const raws = answer.selections && typeof answer.selections === "object" ? (answer.selections as Json) : {};
-  for (const [item, value] of Object.entries(raws)) {
-    const selection = value && typeof value === "object" ? (value as Json) : {};
-    const ids = Array.isArray(selection.option_ids)
-      ? (selection.option_ids as unknown[]).filter((id) => typeof id === "string")
-      : [];
-    selections[item] = { optionIds: ids as string[] };
-    if (typeof selection.other === "string") selections[item].other = selection.other;
+  const raws = answer.selections && typeof answer.selections === "object" ? (answer.selections as Json) : undefined;
+  if (raws) {
+    for (const item in raws) {
+      if (!Object.hasOwn(raws, item)) continue;
+      const value = raws[item];
+      const selection = value && typeof value === "object" ? (value as Json) : undefined;
+      const ids: string[] = [];
+      if (selection && Array.isArray(selection.option_ids)) {
+        for (let i = 0; i < selection.option_ids.length; i += 1) {
+          const id = selection.option_ids[i];
+          if (typeof id === "string") ids.push(id);
+        }
+      }
+      selections[item] = { optionIds: ids };
+      if (selection && typeof selection.other === "string") selections[item].other = selection.other;
+    }
   }
   return { kind: "answered", selections };
 }
@@ -579,8 +587,16 @@ export function conversation(raw: Json, me: string): HomeConversation {
   };
   if (result.pinned && typeof raw.pin_position === "number") result.pinPosition = raw.pin_position;
   if (raw.marked_unread === true) result.markedUnread = true;
-  const readers = Object.entries(cursors).filter(([id, seq]) => id !== me && typeof seq === "number" && seq > 0);
-  if (readers.length > 0) result.readCursors = Object.fromEntries(readers.map(([id, seq]) => [id, { seq }]));
+  let readCursors: Record<string, { seq: number }> | undefined;
+  for (const id in cursors) {
+    if (!Object.hasOwn(cursors, id) || id === me) continue;
+    const seq = cursors[id];
+    if (typeof seq === "number" && seq > 0) {
+      if (!readCursors) readCursors = {};
+      readCursors[id] = { seq };
+    }
+  }
+  if (readCursors) result.readCursors = readCursors;
   const text = plain(last);
   if (text !== undefined) result.lastText = text;
   // The last message's time orders the list even when it was deleted (a read never moves a row).

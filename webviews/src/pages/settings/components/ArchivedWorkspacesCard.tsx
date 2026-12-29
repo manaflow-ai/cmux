@@ -6,7 +6,8 @@
 // Opened at this card by `#/settings/sidebar?focus=card.archivedWorkspaces`. The list is read with the
 // section (sectionQueries) and after each action; it does not poll.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useRevealWhenVisible } from "./useRevealWhenVisible";
 import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
 import type { ArchivedAction, ArchivedEntryWire } from "../ops";
@@ -27,9 +28,7 @@ export function ArchivedWorkspacesCard({ reveal = false }: { reveal?: boolean })
   const [error, setError] = useState<string | null>(null);
   const card = useRef<HTMLElement>(null);
   const drawn = query.isFetched;
-  useLayoutEffect(() => {
-    if (drawn && reveal) card.current?.scrollIntoView?.({ block: "start" });
-  }, [drawn, reveal]);
+  useRevealWhenVisible(card, drawn && reveal);
   const rows = state?.available ? (state.rows ?? []) : [];
   const run = (action: ArchivedAction, row: ArchivedEntryWire) => {
     setBusy(true);

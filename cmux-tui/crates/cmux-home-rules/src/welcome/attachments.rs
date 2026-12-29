@@ -96,7 +96,7 @@ pub fn trim(files: &[CacheFile], limit: i64, kept: &str) -> Vec<String> {
             continue;
         }
         remove.push(entry.path.clone());
-        total -= entry.size;
+        total = total.saturating_sub(entry.size);
     }
     remove
 }

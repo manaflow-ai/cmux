@@ -4,6 +4,7 @@
 // in flow between spacer blocks (as in DiffLines.tsx), with selection pinning and coordinated copy
 // across unmounted lines (virtualCopy.ts).
 import { defaultRangeExtractor, useVirtualizer, type Range as VirtualRange } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import {
   memo,
   useCallback,
@@ -17,6 +18,7 @@ import {
 import { watchPress } from "../../ui/pressRelease";
 import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { copiedTextLines, registerVirtualCopy } from "./virtualCopy";
 
 /** A line's height before the first one is measured (detail text, ~18 px lines). */
@@ -27,8 +29,36 @@ const MIN_OVERSCAN = 12;
 const NONE: readonly number[] = [];
 /** The key of the block below the lines: one element, mounted however far the lines scroll. */
 const END = "gap:end";
-const sameLines = (a: readonly number[], b: readonly number[]) =>
-  a.length === b.length && a.every((at, index) => at === b[index]);
+const sameLines = (a: readonly number[], b: readonly number[]) => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+};
+
+function sortedUniqueLines(a: number, b: number, c: number): readonly number[] {
+  let x = a >= 0 ? a : -1;
+  let y = b >= 0 && b !== x ? b : -1;
+  let z = c >= 0 && c !== x && c !== y ? c : -1;
+  if (x < 0) {
+    x = y;
+    y = z;
+    z = -1;
+  }
+  if (x < 0) {
+    x = y;
+    y = -1;
+  }
+  if (x < 0) return NONE;
+  if (y < 0) return z < 0 ? [x] : x < z ? [x, z] : [z, x];
+  if (z < 0) return x < y ? [x, y] : [y, x];
+  if (x > y) [x, y] = [y, x];
+  if (y > z) {
+    [y, z] = [z, y];
+    if (x > y) [x, y] = [y, x];
+  }
+  return [x, y, z];
+}
 
 /** The index of the line under `root` that holds `node`, or -1. */
 function lineOf(root: HTMLElement | null, node: Node | null): number {
@@ -45,9 +75,20 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node) return;
-    let lastHeight = node.clientHeight;
-    if (lastHeight > 0) setViewportHeight((previous) => (previous === lastHeight ? previous : lastHeight));
-    return observeElementResize(node, (entry) => {
+    const doc = node.ownerDocument;
+    let pending = false;
+    let lastHeight = 0;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      lastHeight = node.clientHeight;
+      if (lastHeight > 0) setViewportHeight((previous) => (previous === lastHeight ? previous : lastHeight));
+    }
+    const stopResize = observeElementResize(node, (entry) => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       const raw = entry?.contentRect?.height;
       const next = Math.round(raw && raw > 0 ? raw : node.clientHeight);
       if (next <= 0 || next === lastHeight) return;
@@ -56,6 +97,18 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
         flushSync(() => setViewportHeight((previous) => (previous === next ? previous : next)));
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending) return;
+      pending = false;
+      const next = node.clientHeight;
+      if (next <= 0 || next === lastHeight) return;
+      lastHeight = next;
+      setViewportHeight((previous) => (previous === next ? previous : next));
+    }, doc);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, []);
 
   const [pinned, setPinned] = useState<readonly number[]>(NONE);
@@ -63,10 +116,9 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
   const repin = useCallback(() => {
     const root = body.current;
     const selection = root?.ownerDocument.getSelection();
-    const ends = [pressed.current];
-    if (selection && selection.rangeCount > 0)
-      ends.push(lineOf(root, selection.anchorNode), lineOf(root, selection.focusNode));
-    const next = [...new Set(ends.filter((at) => at >= 0))].sort((a, b) => a - b);
+    const anchor = selection && selection.rangeCount > 0 ? lineOf(root, selection.anchorNode) : -1;
+    const focus = selection && selection.rangeCount > 0 ? lineOf(root, selection.focusNode) : -1;
+    const next = sortedUniqueLines(pressed.current, anchor, focus);
     setPinned((current) => (sameLines(current, next) ? current : next));
   }, []);
 
@@ -89,9 +141,23 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
   useEffect(() => {
     const doc = body.current?.ownerDocument;
     if (!doc) return;
-    doc.addEventListener("selectionchange", repin);
+    let pendingRepin = false;
+    const onSelectionChange = () => {
+      if (isPageHidden(doc)) {
+        pendingRepin = true;
+        return;
+      }
+      repin();
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pendingRepin) return;
+      pendingRepin = false;
+      repin();
+    }, doc);
+    doc.addEventListener("selectionchange", onSelectionChange);
     return () => {
-      doc.removeEventListener("selectionchange", repin);
+      stopVisibility();
+      doc.removeEventListener("selectionchange", onSelectionChange);
       stopPress.current?.();
     };
   }, [repin]);
@@ -105,11 +171,8 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
     overscan: Math.max(MIN_OVERSCAN, Math.ceil(viewportHeight / (lineHeight.current || LINE_ESTIMATE))),
     rangeExtractor: (range: VirtualRange) => {
       const indexes = defaultRangeExtractor(range);
-      for (const at of pinned)
-        if (at < lines.length && !indexes.includes(at)) {
-          indexes.push(at);
-          indexes.sort((a, b) => a - b);
-        }
+      const max = lines.length - 1;
+      for (let i = 0; i < pinned.length; i += 1) insertSortedUnique(indexes, pinned[i]!, max);
       return indexes;
     },
   });

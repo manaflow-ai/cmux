@@ -8,6 +8,10 @@ import CmuxNextDesign
 final class HomeChatColorsPreviewView: NSView {
     private let received = HomeChatColorsBubble(HomeChatColorsStrings.sampleReceived)
     private let sent = HomeChatColorsBubble(HomeChatColorsStrings.sampleSent)
+    private var appliedShown: HomeChatColorsPreview?
+    private var appliedLayerBackground: HomeColor?
+    var showApplyCount = 0
+    var layerUpdateCount = 0
 
     init() {
         super.init(frame: .zero)
@@ -37,6 +41,9 @@ final class HomeChatColorsPreviewView: NSView {
     private var background: NSColor = .clear
 
     func show(_ shown: HomeChatColorsPreview) {
+        guard appliedShown != shown else { return }
+        appliedShown = shown
+        showApplyCount += 1
         background = shown.background.nsColor
         received.show(shown.received)
         sent.show(shown.sent)
@@ -44,13 +51,26 @@ final class HomeChatColorsPreviewView: NSView {
     }
 
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = background.cgColor }
+
+    override func updateLayer() {
+        guard let color = appliedShown?.background else {
+            if layer?.backgroundColor != nil { layer?.backgroundColor = background.cgColor }
+            return
+        }
+        guard appliedLayerBackground != color else { return }
+        appliedLayerBackground = color
+        layerUpdateCount += 1
+        layer?.backgroundColor = background.cgColor
+    }
 }
 
 /// One sample message: a capsule in the bubble colour around its text.
 @MainActor
 final class HomeChatColorsBubble: NSView {
     private let label: NSTextField
+    private var appliedLayerFill: HomeColor?
+    var showApplyCount = 0
+    var layerUpdateCount = 0
 
     init(_ text: String) {
         label = NSTextField(labelWithString: text)
@@ -81,18 +101,31 @@ final class HomeChatColorsBubble: NSView {
     private(set) var shown: HomeChatColorsPreview.Pair?
 
     func show(_ pair: HomeChatColorsPreview.Pair) {
+        guard shown != pair else { return }
         shown = pair
+        showApplyCount += 1
         fill = pair.fill.nsColor
         label.textColor = pair.text.nsColor
         needsDisplay = true
     }
 
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = fill.cgColor }
+
+    override func updateLayer() {
+        guard let color = shown?.fill else {
+            if layer?.backgroundColor != nil { layer?.backgroundColor = fill.cgColor }
+            return
+        }
+        guard appliedLayerFill != color else { return }
+        appliedLayerFill = color
+        layerUpdateCount += 1
+        layer?.backgroundColor = fill.cgColor
+    }
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = bounds.height / 2
+        let radius = bounds.height / 2
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
     }
 }
 
@@ -100,12 +133,38 @@ final class HomeChatColorsBubble: NSView {
 /// glyph). Selected draws an accent ring just outside it, as Messages does.
 @MainActor
 final class HomeChatColorSwatch: NSControl {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct RingKey: Equatable {
+        let bounds: NSRect
+        let accent: ColorKey
+    }
+
     static let size: CGFloat = 18
 
     let color: HomeColor?
     private let auto: Bool
     private let glyph = NSImageView()
     var onPick: (() -> Void)?
+    private var ringLayer: CAShapeLayer?
+    private var appliedRingKey: RingKey?
+    private var appliedRingBounds: NSRect?
+    var ringUpdateCount = 0
+    var hasRingLayer: Bool { ringLayer != nil }
+    var ringLayerBuilt: Bool { ringLayer != nil }
 
     var isSelected = false {
         didSet {
@@ -150,7 +209,10 @@ final class HomeChatColorSwatch: NSControl {
     override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled }
     override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled }
     override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
+    override func drawFocusRingMask() {
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.fillEllipse(in: bounds)
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func keyDown(with event: NSEvent) {
@@ -160,32 +222,33 @@ final class HomeChatColorSwatch: NSControl {
 
     override func draw(_ dirtyRect: NSRect) {
         let circle = bounds
+        guard circle.width > 0, circle.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
         if let color {
-            color.nsColor.setFill()
-            NSBezierPath(ovalIn: circle).fill()
-            NSColor.labelColor.withAlphaComponent(0.18).setStroke()
-            stroke(circle, width: 1)
+            ctx.setFillColor(color.nsColor.cgColor)
+            ctx.fillEllipse(in: circle)
+            stroke(circle, width: 1, color: NSColor.labelColor.withAlphaComponent(0.18), in: ctx)
         } else {
-            NSColor.secondaryLabelColor.setStroke()
-            stroke(circle, width: 1)
+            stroke(circle, width: 1, color: NSColor.secondaryLabelColor, in: ctx)
         }
     }
 
     /// A ring of `width` inside `rect` (SwiftUI's strokeBorder).
-    private func stroke(_ rect: NSRect, width: CGFloat) {
-        let path = NSBezierPath(ovalIn: rect.insetBy(dx: width / 2, dy: width / 2))
-        path.lineWidth = width
-        path.stroke()
+    private func stroke(_ rect: NSRect, width: CGFloat, color: NSColor, in ctx: CGContext) {
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(width)
+        ctx.strokeEllipse(in: rect.insetBy(dx: width / 2, dy: width / 2))
     }
 
     // The selection ring sits 3 points outside the swatch, outside its bounds, so a layer draws it.
-    private lazy var ring: CAShapeLayer = {
+    private func ensureRingLayer(in hostLayer: CALayer) -> CAShapeLayer {
+        if let ringLayer { return ringLayer }
         let ring = CAShapeLayer()
         ring.fillColor = nil
         ring.lineWidth = 2
-        layer?.addSublayer(ring)
+        hostLayer.addSublayer(ring)
+        ringLayer = ring
         return ring
-    }()
+    }
 
     override func layout() {
         super.layout()
@@ -198,13 +261,36 @@ final class HomeChatColorSwatch: NSControl {
     }
 
     private func updateRing() {
-        guard layer != nil else { return }
-        ring.isHidden = !isSelected
-        ring.frame = bounds
-        ring.path = CGPath(ellipseIn: bounds.insetBy(dx: -3 + 1, dy: -3 + 1), transform: nil)
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            ring.strokeColor = NSColor.controlAccentColor.cgColor
+        guard let hostLayer = layer else { return }
+        guard isSelected else {
+            if let ringLayer, !ringLayer.isHidden {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                ringLayer.isHidden = true
+                CATransaction.commit()
+            }
+            appliedRingKey = nil
+            return
         }
+        let ring = ensureRingLayer(in: hostLayer)
+        let (accentKey, strokeCG) = performWithTheme { () -> (ColorKey, CGColor) in
+            let accent = Palette.accent
+            return (ColorKey(accent), accent.cgColor)
+        }
+        let key = RingKey(bounds: bounds, accent: accentKey)
+        guard appliedRingKey != key || ring.isHidden else { return }
+        appliedRingKey = key
+        ringUpdateCount += 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if ring.isHidden { ring.isHidden = false }
+        if appliedRingBounds != bounds || ring.path == nil {
+            appliedRingBounds = bounds
+            ring.frame = bounds
+            ring.path = CGPath(ellipseIn: bounds.insetBy(dx: -3 + 1, dy: -3 + 1), transform: nil)
+        }
+        ring.strokeColor = strokeCG
+        CATransaction.commit()
     }
 
     override func mouseDown(with event: NSEvent) {}

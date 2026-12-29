@@ -51,6 +51,15 @@ def run(listing, *args, declared="", path=None):
     )
 
 
+class SimulatorDeviceFamilies(unittest.TestCase):
+    def test_review_ipads_use_project_device_families(self):
+        # The app and its extensions must run in the same mode as the shipping targets
+        # whether the step builds them, builds the UI tests or reuses test products.
+        step = HELPER.with_name("cmux-next-ios-sim.sh").read_text()
+        commands = "\n".join(line for line in step.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotRegex(commands, r"\bTARGETED_DEVICE_FAMILY\s*=")
+
+
 class MissingRuntimeFiles(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

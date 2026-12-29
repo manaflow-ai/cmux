@@ -100,24 +100,28 @@ export function cmuxLinkInfoFrom(
   }
   if (!namesChat(target)) return undefined;
   const harness = (target.kind === "agent" ? target.harness : undefined) ?? reads.harness ?? resolved?.harness;
-  if (reads.listed && reads.card)
-    return {
+  if (reads.listed && reads.card) {
+    const out: CmuxLinkInfo = {
       kind: "chat",
       title: reads.card.title,
       sessionId: reads.listed,
-      ...(reads.host && { host: reads.host }),
-      ...(harness && { harness }),
     };
+    if (reads.host) out.host = reads.host;
+    if (harness) out.harness = harness;
+    return out;
+  }
   // A chat acpmux found but this page does not list (a peer's): its name for the title, never its
   // id; the id is kept for the click, which opens it as the agent link did (CmuxLinkChip.tsx).
-  if (resolved?.name)
-    return {
+  if (resolved?.name) {
+    const out: CmuxLinkInfo = {
       kind: "chat",
       title: resolved.name,
       sessionId: resolved.sessionId,
-      ...(resolved.host && { host: resolved.host }),
-      ...(harness && { harness }),
     };
+    if (resolved.host) out.host = resolved.host;
+    if (harness) out.harness = harness;
+    return out;
+  }
   return undefined;
 }
 
@@ -135,11 +139,17 @@ export function cmuxLinkInfo(
   const card = listed ? store?.get(listed) : undefined;
   const host = listed ? store?.host(listed) : undefined;
   const harness = listed ? store?.harness(listed) : undefined;
-  return cmuxLinkInfoFrom(
-    target,
-    { ...(listed && { listed }), ...(card && { card }), ...(host && { host }), ...(harness && { harness }) },
-    resolved,
-  );
+  const reads: {
+    listed?: string;
+    card?: SessionHoverInfo;
+    host?: string;
+    harness?: string;
+  } = {};
+  if (listed) reads.listed = listed;
+  if (card) reads.card = card;
+  if (host) reads.host = host;
+  if (harness) reads.harness = harness;
+  return cmuxLinkInfoFrom(target, reads, resolved);
 }
 
 const noStore = () => () => {};
@@ -206,20 +216,26 @@ export function useCmuxLink(href: string): { target?: CmuxLinkTarget; info?: Cmu
     () => (shown && store ? store.harness(shown) : undefined),
     () => (shown && store ? store.harness(shown) : undefined),
   );
-  const info = target
-    ? cmuxLinkInfoFrom(
-        target,
-        {
-          ...(place && { place }),
-          ...(shown && { listed: shown }),
-          ...(card && { card }),
-          ...(machine && { host: machine }),
-          ...(harness && { harness }),
-        },
-        resolved,
-      )
-    : undefined;
-  return { ...(target && { target }), ...(info && { info }) };
+  let info: CmuxLinkInfo | undefined;
+  if (target) {
+    const reads: {
+      place?: CmuxLinkPlace;
+      listed?: string;
+      card?: SessionHoverInfo;
+      host?: string;
+      harness?: string;
+    } = {};
+    if (place) reads.place = place;
+    if (shown) reads.listed = shown;
+    if (card) reads.card = card;
+    if (machine) reads.host = machine;
+    if (harness) reads.harness = harness;
+    info = cmuxLinkInfoFrom(target, reads, resolved);
+  }
+  const out: { target?: CmuxLinkTarget; info?: CmuxLinkInfo } = {};
+  if (target) out.target = target;
+  if (info) out.info = info;
+  return out;
 }
 
 /// The page's chat list for code outside React (the draft's links, composer/deeplinkTitles.ts):
@@ -229,8 +245,12 @@ export function useCmuxLink(href: string): { target?: CmuxLinkTarget; info?: Cmu
 let pageChats: SessionHoverStore | undefined;
 let offPageChats: (() => void) | undefined;
 const linkListeners = new Set<() => void>();
+let linkListenersSnapshot: (() => void)[] | null = null;
 const notifyLinks = () => {
-  for (const listener of linkListeners) listener();
+  if (linkListeners.size === 0) return;
+  linkListenersSnapshot ??= Array.from(linkListeners);
+  const snapshot = linkListenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 };
 export function setPageChats(store: SessionHoverStore | undefined): void {
   if (store === pageChats) return;
@@ -253,9 +273,10 @@ export function knownCmuxLink(href: string): CmuxLinkInfo | undefined {
 /// now) or the host's places.
 export function subscribeCmuxLinks(listener: () => void): () => void {
   linkListeners.add(listener);
+  linkListenersSnapshot = null;
   const offPlaces = subscribeLinkPlaces(listener);
   return () => {
-    linkListeners.delete(listener);
+    if (linkListeners.delete(listener)) linkListenersSnapshot = null;
     offPlaces();
   };
 }

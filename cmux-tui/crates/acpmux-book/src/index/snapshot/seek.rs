@@ -1,4 +1,4 @@
-use super::read::Frame;
+use super::read::FrameKey;
 use super::{
     CHECKPOINT_BYTES, Checkpoint, DiskSnapshot, HEADER_BYTES, Position, SEEK_BYTES, TRAILER_BYTES,
     read_at,
@@ -108,20 +108,24 @@ impl DiskSnapshot {
         let mut offset = entry.offset;
         let mut ordinal = entry.ordinal;
         loop {
-            match self.read_frame(&mut input)? {
-                Frame::Row(summary, len) => {
-                    let candidate = SortKey::of(&summary);
-                    if candidate > *key || (inclusive && candidate == *key) {
+            match self.read_frame_key(&mut input)? {
+                FrameKey::Row { last_activity, origin, chat_id, len } => {
+                    let cmp = key
+                        .last_activity
+                        .cmp(&last_activity)
+                        .then_with(|| origin.cmp(key.row.origin.as_ref()))
+                        .then_with(|| chat_id.cmp(key.row.chat_id.as_ref()));
+                    if cmp.is_gt() || (inclusive && cmp.is_eq()) {
                         return Ok(Position { offset, ordinal, record_len: Some(len), bytes_read });
                     }
-                    ordinal += 1;
-                    offset += len as u64;
+                    ordinal = ordinal.saturating_add(1);
+                    offset = offset.saturating_add(len as u64);
                 }
-                Frame::Skipped(len) => {
-                    ordinal += 1;
-                    offset += len as u64;
+                FrameKey::Skipped(len) => {
+                    ordinal = ordinal.saturating_add(1);
+                    offset = offset.saturating_add(len as u64);
                 }
-                Frame::End => break,
+                FrameKey::End => break,
             }
         }
         Ok(Position {
@@ -156,13 +160,11 @@ impl DiskSnapshot {
             let mut offset = HEADER_BYTES as u64;
             let mut current = 0;
             while current < ordinal {
-                match self.read_frame(&mut input)? {
-                    Frame::Row(_, len) | Frame::Skipped(len) => {
-                        offset += len as u64;
-                        current += 1;
-                    }
-                    Frame::End => return Err(super::fatal("snapshot ordinal")),
-                }
+                let Some(len) = self.skip_frame(&mut input)? else {
+                    return Err(super::fatal("snapshot ordinal"));
+                };
+                offset = offset.saturating_add(len as u64);
+                current = current.saturating_add(1);
             }
             return Ok((offset, ordinal));
         }
@@ -177,13 +179,11 @@ impl DiskSnapshot {
         let mut offset = entry.offset;
         let mut current = entry.ordinal;
         while current < ordinal {
-            match self.read_frame(&mut input)? {
-                Frame::Row(_, len) | Frame::Skipped(len) => {
-                    offset += len as u64;
-                    current += 1;
-                }
-                Frame::End => return Err(super::fatal("snapshot ordinal")),
-            }
+            let Some(len) = self.skip_frame(&mut input)? else {
+                return Err(super::fatal("snapshot ordinal"));
+            };
+            offset = offset.saturating_add(len as u64);
+            current = current.saturating_add(1);
         }
         Ok((offset, ordinal))
     }

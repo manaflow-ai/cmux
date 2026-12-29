@@ -61,8 +61,7 @@ struct BuiltIn {
 fn built_in() -> &'static BuiltIn {
     static LIST: OnceLock<BuiltIn> = OnceLock::new();
     LIST.get_or_init(|| {
-        let file: Value =
-            serde_json::from_str(&BUILT_IN.inflate()).expect("emulated-devices.json parses");
+        let file: Value = serde_json::from_str(&BUILT_IN.inflate()).unwrap_or(Value::Null);
         let chrome = file.get("chrome").cloned().unwrap_or(Value::Null);
         let chromium =
             chrome.get("chromium").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -163,7 +162,7 @@ pub const GROUPS: [&str; 6] = ["phone", "foldable", "tablet", "laptop", "desktop
 /// in `devices`, so `import-chrome-devices.py` can rewrite them.
 fn annotate(device: &Value, notes: Option<&Map<String, Value>>) -> Value {
     let mut device = device.clone();
-    let title = device["title"].as_str().unwrap_or_default().to_string();
+    let title = device.get("title").and_then(Value::as_str).unwrap_or_default().to_string();
     if let (Some(extra), Some(object)) = (
         notes.and_then(|notes| notes.get(&title)).and_then(Value::as_object),
         device.as_object_mut(),
@@ -216,7 +215,7 @@ pub fn add_custom(transaction: &Transaction<'_>, device: &Value) -> anyhow::Resu
         text.len() <= MAX_DEVICE_BYTES,
         "bad request: a device is at most {MAX_DEVICE_BYTES} bytes of JSON"
     );
-    let title = device["title"].as_str().unwrap_or_default().to_string();
+    let title = device.get("title").and_then(Value::as_str).unwrap_or_default().to_string();
     let exists = transaction
         .query_row("SELECT 1 FROM browser_custom_devices WHERE title = ?1", [&title], |_| Ok(()))
         .optional()?
@@ -333,21 +332,48 @@ pub fn stored_emulation(
 
 /// The device titled `name`: an exact title first (custom devices win), then
 /// a match that ignores case, spaces and punctuation.
+fn device_search_key_into(text: &str, out: &mut String) {
+    out.clear();
+    if text.is_ascii() {
+        for &b in text.as_bytes() {
+            if b.is_ascii_alphanumeric() || b == b'+' {
+                out.push(char::from(b.to_ascii_lowercase()));
+            }
+        }
+        return;
+    }
+    for c in text.chars() {
+        if c.is_alphanumeric() || c == '+' {
+            out.extend(c.to_lowercase());
+        }
+    }
+}
+
+fn find_in_devices<'a>(
+    custom_devices: &'a [Value],
+    built_in_devices: &'a [Value],
+    name: &str,
+) -> Option<&'a Value> {
+    let name = name.trim();
+    let title = |device: &'a Value| device.get("title").and_then(Value::as_str).unwrap_or_default();
+    if let Some(device) =
+        custom_devices.iter().chain(built_in_devices.iter()).find(|device| title(device) == name)
+    {
+        return Some(device);
+    }
+    let mut needle = String::with_capacity(name.len());
+    device_search_key_into(name, &mut needle);
+    let mut candidate = String::with_capacity(name.len().max(32));
+    custom_devices.iter().chain(built_in_devices.iter()).find(|device| {
+        device_search_key_into(title(device), &mut candidate);
+        candidate == needle
+    })
+}
+
 fn find(connection: &Connection, name: &str) -> anyhow::Result<Value> {
     let name = name.trim();
-    let mut all = custom(connection)?;
-    all.extend(built_in().devices.iter().cloned());
-    let title = |device: &Value| device["title"].as_str().unwrap_or_default().to_string();
-    if let Some(device) = all.iter().find(|device| title(device) == name) {
-        return Ok(device.clone());
-    }
-    let key = |text: &str| -> String {
-        text.chars()
-            .filter(|c| c.is_alphanumeric() || *c == '+')
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    all.iter().find(|device| key(&title(device)) == key(name)).cloned().ok_or_else(|| {
+    let custom_devices = custom(connection)?;
+    find_in_devices(&custom_devices, &built_in().devices, name).cloned().ok_or_else(|| {
         anyhow::anyhow!(
             "bad request: no device named {name:?}; browser.devices.list lists the devices"
         )
@@ -356,41 +382,57 @@ fn find(connection: &Connection, name: &str) -> anyhow::Result<Value> {
 
 /// Chrome's mode orientations, and the names a person types for them.
 fn orientation_name(value: &str) -> Option<&'static str> {
-    Some(match value.trim().to_ascii_lowercase().as_str() {
-        "vertical" | "portrait" => "vertical",
-        "horizontal" | "landscape" => "horizontal",
-        "vertical-spanned" | "unfolded-portrait" => "vertical-spanned",
-        "horizontal-spanned" | "unfolded-landscape" => "horizontal-spanned",
-        _ => return None,
-    })
+    let trimmed = value.trim();
+    if trimmed.eq_ignore_ascii_case("vertical") || trimmed.eq_ignore_ascii_case("portrait") {
+        Some("vertical")
+    } else if trimmed.eq_ignore_ascii_case("horizontal")
+        || trimmed.eq_ignore_ascii_case("landscape")
+    {
+        Some("horizontal")
+    } else if trimmed.eq_ignore_ascii_case("vertical-spanned")
+        || trimmed.eq_ignore_ascii_case("unfolded-portrait")
+    {
+        Some("vertical-spanned")
+    } else if trimmed.eq_ignore_ascii_case("horizontal-spanned")
+        || trimmed.eq_ignore_ascii_case("unfolded-landscape")
+    {
+        Some("horizontal-spanned")
+    } else {
+        None
+    }
 }
 
 /// The orientations `device` has, in Chrome's mode order; a device without
 /// modes has vertical and horizontal (Chrome's default).
 fn orientations(device: &Value) -> Vec<&'static str> {
-    let named: Vec<String> = match device.get("modes").and_then(Value::as_array) {
-        Some(modes) => modes
-            .iter()
-            .filter_map(|mode| mode.get("orientation").and_then(Value::as_str).map(str::to_string))
-            .collect(),
-        None => vec!["vertical".into(), "horizontal".into()],
-    };
-    let mut seen = Vec::new();
-    for name in named {
-        if let Some(name) = orientation_name(&name)
+    let screen = device.get("screen");
+    let mut seen = Vec::with_capacity(4);
+    let mut push_if_valid = |raw: &str| {
+        if let Some(name) = orientation_name(raw)
             && !seen.contains(&name)
             && (!name.ends_with("-spanned") || spans(device))
-            && device["screen"].get(name).is_some_and(Value::is_object)
+            && screen.and_then(|s| s.get(name)).is_some_and(Value::is_object)
         {
             seen.push(name);
         }
+    };
+    if let Some(modes) = device.get("modes").and_then(Value::as_array) {
+        for mode in modes {
+            if let Some(raw) = mode.get("orientation").and_then(Value::as_str) {
+                push_if_valid(raw);
+            }
+        }
+    } else {
+        push_if_valid("vertical");
+        push_if_valid("horizontal");
     }
     seen
 }
 
 /// Chrome reads a spanned screen only for a dual-screen or foldable device.
 fn spans(device: &Value) -> bool {
-    ["dual-screen", "foldable-screen"].iter().any(|key| device.get(*key) == Some(&json!(true)))
+    device.get("dual-screen").and_then(Value::as_bool) == Some(true)
+        || device.get("foldable-screen").and_then(Value::as_bool) == Some(true)
 }
 
 /// A string without control characters (a user agent or title goes to the engine as is).
@@ -584,16 +626,31 @@ fn resolve_fit(fit: &Value) -> Option<Value> {
 /// reduced version "<major>.0.0.0", the second "<major>.0.100.0".
 fn patch_user_agent(agent: &str, major: &str) -> String {
     if major.is_empty() {
-        return agent.to_string();
+        return agent.to_owned();
     }
-    let mut result = agent.to_string();
-    for value in [format!("{major}.0.0.0"), format!("{major}.0.100.0")] {
-        match result.find("%s") {
-            Some(index) => result.replace_range(index..index + 2, &value),
-            None => break,
+    let Some(first) = agent.find("%s") else {
+        return agent.to_owned();
+    };
+    let mut out = String::with_capacity(agent.len() + major.len().saturating_mul(2) + 16);
+    if let Some(prefix) = agent.get(..first) {
+        out.push_str(prefix);
+    }
+    out.push_str(major);
+    out.push_str(".0.0.0");
+    let rest = agent.get(first + 2..).unwrap_or_default();
+    if let Some(second) = rest.find("%s") {
+        if let Some(mid) = rest.get(..second) {
+            out.push_str(mid);
         }
+        out.push_str(major);
+        out.push_str(".0.100.0");
+        if let Some(tail) = rest.get(second + 2..) {
+            out.push_str(tail);
+        }
+    } else {
+        out.push_str(rest);
     }
-    result
+    out
 }
 
 /// Every string in `value` with "%s" patched as in the user agent.
@@ -729,4 +786,49 @@ pub fn resolve(stored: &str) -> Option<Value> {
         "safe_area_insets": safe_area,
         "chromium_calls": chromium_calls,
     }))
+}
+
+#[cfg(test)]
+mod perf_parity_tests {
+    use super::*;
+
+    #[test]
+    fn find_orientations_patch_user_agent_and_hex_preserve_exact_semantics() {
+        let devices = &built_in().devices;
+        assert!(!devices.is_empty());
+
+        // Exact and fuzzy device lookup match across built-in and custom lists.
+        let exact_title =
+            devices.first().and_then(|d| d.get("title")).and_then(Value::as_str).unwrap_or("");
+        assert_eq!(
+            find_in_devices(&[], devices, exact_title)
+                .and_then(|d| d.get("title"))
+                .and_then(Value::as_str),
+            Some(exact_title)
+        );
+        let fuzzy = find_in_devices(&[], devices, "  IPHONE-14 PRO MAX  ");
+        assert!(fuzzy.is_some());
+        assert!(find_in_devices(&[], devices, "definitely-not-a-device-xyz").is_none());
+
+        // Orientation name parsing is ASCII case-insensitive and trims whitespace.
+        assert_eq!(orientation_name("  Portrait "), Some("vertical"));
+        assert_eq!(orientation_name("LANDSCAPE"), Some("horizontal"));
+        assert_eq!(orientation_name("Unfolded-Portrait"), Some("vertical-spanned"));
+        assert_eq!(orientation_name("UNFOLDED-LANDSCAPE"), Some("horizontal-spanned"));
+        assert_eq!(orientation_name("diagonal"), None);
+
+        // patch_user_agent handles 0, 1, 2, and 3 placeholders and empty major identically.
+        assert_eq!(patch_user_agent("plain ua", "131"), "plain ua");
+        assert_eq!(patch_user_agent("Chrome/%s", ""), "Chrome/%s");
+        assert_eq!(patch_user_agent("Chrome/%s", "131"), "Chrome/131.0.0.0");
+        assert_eq!(
+            patch_user_agent("Chrome/%s Edge/%s Extra/%s", "131"),
+            "Chrome/131.0.0.0 Edge/131.0.100.0 Extra/%s"
+        );
+
+        // LUT hex encoding matches lowercase two-digit hex.
+        #[cfg(unix)]
+        assert_eq!(crate::language_packs::hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+        assert_eq!(crate::shell_integration::content_digest().len(), 16);
+    }
 }

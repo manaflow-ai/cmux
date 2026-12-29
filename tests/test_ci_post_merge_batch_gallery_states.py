@@ -253,6 +253,23 @@ class BunTmpdirTest(unittest.TestCase):
             # One already set is kept.
             self.assertEqual(self.run_restore(tmp, BUN_TMPDIR="/somewhere"), "")
 
+    def test_run_jobs_fetches_remaining_pages_concurrently(self) -> None:
+        import threading
+        import urllib.parse
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_api(path: str) -> dict:
+            page = int(urllib.parse.parse_qs(urllib.parse.urlparse(path).query)["page"][0])
+            if page in (2, 3):
+                barrier.wait()
+            count = 50 if page < 3 else 15
+            return {"total_count": 115, "jobs": [{"id": page * 100 + i} for i in range(count)]}
+
+        jobs = pmb.run_jobs("o/r", 77, api=fake_api)
+        self.assertEqual(len(jobs), 115)
+        self.assertEqual((jobs[0]["id"], jobs[50]["id"], jobs[100]["id"]), (100, 200, 300))
+
 
 if __name__ == "__main__":
     unittest.main()

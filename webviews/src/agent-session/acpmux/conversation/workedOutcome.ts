@@ -10,8 +10,6 @@ import { toolRunCategory, toolRunSummary } from "./toolRunSummary";
 import { mcpCall } from "./mcpCalls";
 import { editedPaths } from "../toolPaths";
 
-type Tool = NonNullable<AcpmuxActivity["tool"]>;
-
 export type WorkedOutcome = {
   commands: number;
   /// Distinct files the turn's edits changed.
@@ -32,39 +30,114 @@ const PR_URL = /github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/;
 /// Outputs past this are not searched for a pull request's address: the label stays cheap.
 const PR_OUTPUT_MAX = 16_000;
 
-const commandOf = (tool: Tool) => tool.command ?? (toolKind(tool) === "execute" ? tool.title : "");
+let lastScanHadTool = false;
 
 /// The outcome of a turn's calls.
 export function workedOutcome(items: readonly AcpmuxActivity[]): WorkedOutcome {
+  const len = items.length;
+  if (len === 0) {
+    lastScanHadTool = false;
+    return { commands: 0, files: 0, failed: 0 };
+  }
+  let hasTool = false;
   let commands = 0;
   let failed = 0;
   let tests: WorkedOutcome["tests"];
   let pr: WorkedOutcome["pr"];
-  const files = new Set<string>();
+  let firstFile: string | undefined;
+  let files: Set<string> | undefined;
   let unnamedEdits = 0;
-  for (const { tool } of items) {
+
+  for (let i = 0; i < len; i += 1) {
+    const tool = items[i]!.tool;
     if (!tool) continue;
-    const category = mcpCall(tool) ? "used" : toolRunCategory(toolKind(tool));
-    const command = commandOf(tool);
-    const test = category === "ran" && TEST_COMMAND.test(command);
-    if (category === "ran") commands += 1;
-    if (category === "edited") {
-      const named = tool.diffs?.length
-        ? [...tool.diffs, ...(tool.locations ?? [])].map(pathKey)
-        : editedPaths(tool).map((path) => toolCanonical(tool, path) ?? path);
-      if (!named.length) unnamedEdits += 1;
-      for (const path of named) files.add(path);
+    hasTool = true;
+    const isMcp = mcpCall(tool);
+    const kind = isMcp ? undefined : toolKind(tool);
+    const category = isMcp ? "used" : toolRunCategory(kind!);
+    let isTest = false;
+    let command = "";
+    if (category === "ran") {
+      commands += 1;
+      command = tool.command ?? (kind === "execute" ? tool.title : "");
+      if (
+        command.length > 0 &&
+        (command.includes("test") || command.includes("jest") || command.includes("rspec")) &&
+        TEST_COMMAND.test(command)
+      ) {
+        isTest = true;
+      }
+    } else if (category === "edited") {
+      const diffs = tool.diffs;
+      if (diffs && diffs.length > 0) {
+        for (let j = 0; j < diffs.length; j += 1) {
+          const key = pathKey(diffs[j]!);
+          if (files !== undefined) files.add(key);
+          else if (firstFile === undefined) firstFile = key;
+          else if (firstFile !== key) {
+            files = new Set<string>();
+            files.add(firstFile);
+            files.add(key);
+          }
+        }
+        const locs = tool.locations;
+        if (locs) {
+          for (let j = 0; j < locs.length; j += 1) {
+            const key = pathKey(locs[j]!);
+            if (files !== undefined) files.add(key);
+            else if (firstFile === undefined) firstFile = key;
+            else if (firstFile !== key) {
+              files = new Set<string>();
+              files.add(firstFile);
+              files.add(key);
+            }
+          }
+        }
+      } else {
+        const edited = editedPaths(tool);
+        if (edited.length === 0) unnamedEdits += 1;
+        else {
+          for (let j = 0; j < edited.length; j += 1) {
+            const path = edited[j]!;
+            const key = toolCanonical(tool, path) ?? path;
+            if (files !== undefined) files.add(key);
+            else if (firstFile === undefined) firstFile = key;
+            else if (firstFile !== key) {
+              files = new Set<string>();
+              files.add(firstFile);
+              files.add(key);
+            }
+          }
+        }
+      }
     }
-    if (test && tool.status !== "pending" && tool.status !== "in_progress")
-      tests = countsFailed(tool) ? "failed" : "passed";
-    else if (countsFailed(tool)) failed += 1;
-    const prCommand = category === "ran" ? PR_COMMAND.exec(command) : null;
-    if (prCommand && !countsFailed(tool) && tool.output && tool.output.length <= PR_OUTPUT_MAX) {
-      const url = PR_URL.exec(tool.output) ?? PR_URL.exec(command);
-      if (url) pr = { n: Number(url[1]), merged: prCommand[1] === "merge" };
+    const isFailed = countsFailed(tool);
+    if (isTest && tool.status !== "pending" && tool.status !== "in_progress") {
+      tests = isFailed ? "failed" : "passed";
+    } else if (isFailed) {
+      failed += 1;
+    }
+    if (
+      category === "ran" &&
+      !isFailed &&
+      tool.output &&
+      tool.output.length <= PR_OUTPUT_MAX &&
+      command.includes("gh")
+    ) {
+      const prCommand = PR_COMMAND.exec(command);
+      if (prCommand) {
+        const url = PR_URL.exec(tool.output) ?? PR_URL.exec(command);
+        if (url) pr = { n: Number(url[1]), merged: prCommand[1] === "merge" };
+      }
     }
   }
-  return { commands, files: files.size + unnamedEdits, failed, ...(tests && { tests }), ...(pr && { pr }) };
+
+  lastScanHadTool = hasTool;
+  const fileCount = (files !== undefined ? files.size : firstFile !== undefined ? 1 : 0) + unnamedEdits;
+  const outcome: WorkedOutcome = { commands, files: fileCount, failed };
+  if (tests !== undefined) outcome.tests = tests;
+  if (pr !== undefined) outcome.pr = pr;
+  return outcome;
 }
 
 /// One part of the line: its words, and whether it is a failure (drawn in the failure red).
@@ -85,9 +158,7 @@ export function workedCountParts(t: Translate, outcome: WorkedOutcome): WorkedPa
   return parts;
 }
 
-/// How the turn came out: "2 failed", "tests failed", "opened PR #482", in that order.
-export function workedResultParts(t: Translate, outcome: WorkedOutcome): WorkedPart[] {
-  const parts: WorkedPart[] = [];
+function appendResultParts(parts: WorkedPart[], t: Translate, outcome: WorkedOutcome): void {
   if (outcome.failed) parts.push({ text: t("tools.failedCount", { n: outcome.failed }), failed: true });
   if (outcome.tests === "failed") parts.push({ text: t("workedLine.testsFailed"), failed: true });
   if (outcome.tests === "passed") parts.push({ text: t("workedLine.testsPassed") });
@@ -97,6 +168,12 @@ export function workedResultParts(t: Translate, outcome: WorkedOutcome): WorkedP
         ? t("workedLine.prMerged", { n: outcome.pr.n })
         : t("workedLine.prOpened", { n: outcome.pr.n }),
     });
+}
+
+/// How the turn came out: "2 failed", "tests failed", "opened PR #482", in that order.
+export function workedResultParts(t: Translate, outcome: WorkedOutcome): WorkedPart[] {
+  const parts: WorkedPart[] = [];
+  appendResultParts(parts, t, outcome);
   return parts;
 }
 
@@ -104,24 +181,30 @@ export function workedResultParts(t: Translate, outcome: WorkedOutcome): WorkedP
 /// reads and searches are steps, not outcomes. A turn that edited and ran nothing reads as its run's
 /// own sentence ("Read 6 files").
 function workedWork(t: Translate, items: readonly AcpmuxActivity[], outcome: WorkedOutcome): string {
-  const phrases = [
-    ...(outcome.files
-      ? [outcome.files === 1 ? t("toolRun.edited.one") : t("toolRun.edited.other", { n: outcome.files })]
-      : []),
-    ...(outcome.commands
-      ? [outcome.commands === 1 ? t("toolRun.ran.one") : t("toolRun.ran.other", { n: outcome.commands })]
-      : []),
-  ];
-  if (!phrases.length) return toolRunSummary(t, items);
-  const text = phrases.join(t("toolRun.and"));
+  const hasFiles = outcome.files > 0;
+  const hasCommands = outcome.commands > 0;
+  if (!hasFiles && !hasCommands) return toolRunSummary(t, items);
+  let text: string;
+  if (hasFiles && hasCommands) {
+    const edited = outcome.files === 1 ? t("toolRun.edited.one") : t("toolRun.edited.other", { n: outcome.files });
+    const ran = outcome.commands === 1 ? t("toolRun.ran.one") : t("toolRun.ran.other", { n: outcome.commands });
+    text = `${edited}${t("toolRun.and")}${ran}`;
+  } else if (hasFiles) {
+    text = outcome.files === 1 ? t("toolRun.edited.one") : t("toolRun.edited.other", { n: outcome.files });
+  } else {
+    text = outcome.commands === 1 ? t("toolRun.ran.one") : t("toolRun.ran.other", { n: outcome.commands });
+  }
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /// The `outcome` arm: what the turn did ("Edited 2 files and ran 4 commands"), then how it came out.
 export function workedOutcomeParts(t: Translate, items: readonly AcpmuxActivity[]): WorkedPart[] {
-  if (!items.some((item) => item.tool)) return [];
+  if (items.length === 0) return [];
   const outcome = workedOutcome(items);
-  return [{ text: workedWork(t, items, outcome) }, ...workedResultParts(t, outcome)];
+  if (!lastScanHadTool) return [];
+  const parts: WorkedPart[] = [{ text: workedWork(t, items, outcome) }];
+  appendResultParts(parts, t, outcome);
+  return parts;
 }
 
 /// The `sentence` arm's words before the time: "Edited 2 files and ran 4 commands: tests failed",
@@ -130,7 +213,8 @@ export function workedSentence(
   t: Translate,
   items: readonly AcpmuxActivity[],
 ): { work: string; results: WorkedPart[] } | undefined {
-  if (!items.some((item) => item.tool)) return undefined;
+  if (items.length === 0) return undefined;
   const outcome = workedOutcome(items);
+  if (!lastScanHadTool) return undefined;
   return { work: workedWork(t, items, outcome), results: workedResultParts(t, outcome) };
 }

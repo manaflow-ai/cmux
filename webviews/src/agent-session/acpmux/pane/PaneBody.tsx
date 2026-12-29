@@ -2,6 +2,7 @@
 // header, transcript, side panels, asks, composer slot and dialogs), moved out of App.tsx as it was.
 // A plain render function AcpmuxPane calls inline for its `pane`, so React sees the same element
 // tree (no component boundary of its own); every hook stays in AcpmuxPane, and this holds no state.
+import { isPageHidden } from "../../../ui/visibleInterval";
 import type { HatPillPlace } from "../hatPillPlace.experiment";
 import type React from "react";
 import type { createCloudPlanSubscribe } from "../cloudPlanSubscribe";
@@ -240,6 +241,7 @@ export type PaneBodyDeps = NewTabShown &
     importError: string | undefined;
     sandbox: SandboxTab;
     newTabStartMachine: string | undefined;
+    newTabStartMachineFolder: string | undefined;
     leaveNewTabDraft: (text: string, attachments: ComposerAttachment[]) => void;
     takeNewTabDraft: () => { text: string; attachments: ComposerAttachment[] } | undefined;
     initialNewProject: boolean;
@@ -528,6 +530,21 @@ const PARKED_DOCK_STYLE = {
   pointerEvents: "none",
 } as const satisfies React.CSSProperties;
 
+export function openStatusIslandSession(
+  sessionId: string,
+  currentSessionId: string | undefined,
+  openOther: (sessionId: string) => void,
+  doc: Document = document,
+): void {
+  if (sessionId === currentSessionId) {
+    if (isPageHidden(doc)) return;
+    const failures = doc.querySelectorAll(".cv-turn-error__cause");
+    failures[failures.length - 1]?.scrollIntoView?.({ block: "nearest" });
+    return;
+  }
+  openOther(sessionId);
+}
+
 export function drawPaneBody({
   held,
   knowsWhatItIs,
@@ -586,6 +603,7 @@ export function drawPaneBody({
   importError,
   sandbox,
   newTabStartMachine,
+  newTabStartMachineFolder,
   leaveNewTabDraft,
   takeNewTabDraft,
   initialNewProject,
@@ -887,14 +905,12 @@ export function drawPaneBody({
               // The chat on screen: its failure is right here, at the foot of the transcript. Another
               // chat opens beside this one (`chat.asks.open`), which the host does only for a chat on
               // this Mac's acpmux and never from New Tab: there the card offers no Open Chat.
-              openSession: (sessionId) => {
-                if (sessionId === snapshot.sessionId) {
-                  const failures = document.querySelectorAll(".cv-turn-error__cause");
-                  failures[failures.length - 1]?.scrollIntoView({ block: "nearest" });
-                  return;
-                }
-                void callNative("chat.asks.open", { sessionId }).catch(() => undefined);
-              },
+              openSession: (sessionId) =>
+                openStatusIslandSession(
+                  sessionId,
+                  snapshot.sessionId,
+                  (targetId) => void callNative("chat.asks.open", { sessionId: targetId }).catch(() => undefined),
+                ),
               canOpen: (sessionId) =>
                 !showNewTab &&
                 (sessionId === snapshot.sessionId ||
@@ -981,6 +997,7 @@ export function drawPaneBody({
                       importSandboxed={sandbox.mode === "sandboxed"}
                       // The machine the person last picked for a new chat (cmux#46019), while acpmux lists it.
                       {...(newTabStartMachine ? { startMachine: newTabStartMachine } : {})}
+                      {...(newTabStartMachineFolder ? { startMachineFolder: newTabStartMachineFolder } : {})}
                       // The deferred chat that lists the commands starts only in a folder the pane already
                       // has: a `/` grants nothing (a grant would also trust the folder). Until it answers,
                       // the New Tab lists the newest chat's list there (folderCommands.ts).

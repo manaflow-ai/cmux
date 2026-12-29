@@ -19,6 +19,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { isAgentMotionOff } from "../../shared/motion";
 import { watchPress } from "../../../ui/pressRelease";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import { useFoldMotion } from "./foldMotion";
 import { heldPlace } from "./heldPlace";
@@ -46,6 +47,7 @@ function motionOn(): boolean {
 
 /// The vertical shift a section is drawn with now (a running slide included).
 function drawnShift(element: HTMLElement): number {
+  if (isPageHidden(element.ownerDocument)) return 0;
   const transform = getComputedStyle(element).transform;
   if (!transform || transform === "none") return 0;
   const match = /^matrix(?:3d)?\((.+)\)$/.exec(transform);
@@ -96,7 +98,11 @@ export function SessionInfoSectionList({
   look?: SessionInfoCompactLook;
 }) {
   const t = useT();
-  const saved = useSectionOrder(Object.keys(sections).filter(isAppId));
+  const appIds: SessionInfoSectionId[] = [];
+  for (const id in sections) {
+    if (Object.hasOwn(sections, id) && isAppId(id)) appIds.push(id);
+  }
+  const saved = useSectionOrder(appIds);
   // The pointer listeners last for the drag, while the catalog/storage can change underneath it.
   const latestOrder = useRef(saved);
   useLayoutEffect(() => {
@@ -107,7 +113,18 @@ export function SessionInfoSectionList({
   const [dragging, setDragging] = useState<SessionInfoSectionId>();
   // `capped`: the sections whose own Show more is open.
   const [uncapped, setUncapped] = useState<ReadonlySet<SessionInfoSectionId>>(new Set());
-  const base = draft ? [...draft, ...saved.filter((id) => !draft.includes(id))] : saved;
+  let base: readonly SessionInfoSectionId[];
+  if (draft) {
+    const draftSet = new Set(draft);
+    const merged = draft.slice();
+    for (let i = 0; i < saved.length; i += 1) {
+      const id = saved[i]!;
+      if (!draftSet.has(id)) merged.push(id);
+    }
+    base = merged;
+  } else {
+    base = saved;
+  }
   // The Show more line is an item of the order (sectionOrder.ts `MORE_LINE`); drawn only while a
   // section is under it, and only in the `more` look.
   const present = base.filter((id) => (id === MORE_LINE ? look === "more" && !!onMoreChange : sections[id]));
@@ -118,15 +135,21 @@ export function SessionInfoSectionList({
   const moreFold = useFoldMotion(
     more,
     (box) => {
+      if (isPageHidden(box.ownerDocument)) return 0;
       const line = findSlot(box, MORE_LINE);
       return line ? line.getBoundingClientRect().bottom - box.getBoundingClientRect().top : box.offsetHeight;
     },
     list,
   );
   // The held section stays drawn while it is under a closed line: it folds away on the drop.
-  const shown = (moreFold.drawn ? present : present.filter((id) => !tucked.includes(id) || id === dragging)).filter(
-    (id) => id !== MORE_LINE || tucked.length > 0,
-  );
+  const tuckedSet = !moreFold.drawn && tucked.length > 0 ? new Set(tucked) : undefined;
+  const shown: SessionInfoSectionId[] = [];
+  for (let i = 0; i < present.length; i += 1) {
+    const id = present[i]!;
+    if (id === MORE_LINE && tucked.length === 0) continue;
+    if (tuckedSet && tuckedSet.has(id) && id !== dragging) continue;
+    shown.push(id);
+  }
   const drag = useRef<Drag | undefined>(undefined);
   // Each section's layout top at the last commit, the order then, and the slides running.
   const places = useRef(new Map<SessionInfoSectionId, number>());
@@ -144,6 +167,21 @@ export function SessionInfoSectionList({
     const order = shown.join(" ");
     const moved = order !== lastOrder.current;
     lastOrder.current = order;
+    if (isPageHidden(root.ownerDocument)) {
+      for (const slide of slides.current.values()) slide.cancel();
+      slides.current.clear();
+      if (settle.current) {
+        const settlingNode = findSlot(root, settle.current.id);
+        if (settlingNode) {
+          settlingNode.style.transform = "";
+          delete settlingNode.dataset.settling;
+        }
+      }
+      places.current.clear();
+      settle.current = undefined;
+      focus.current = undefined;
+      return;
+    }
     const animate = motionOn();
     if (moved) {
       // A section that left keeps no place: shown again, it appears where it lands.
@@ -154,19 +192,24 @@ export function SessionInfoSectionList({
     // Read scroll offset and every section's layout place and drawn shift before any DOM write so
     // neither settling nor following triggers a second synchronous layout (cmux-perf/layout-thrash-in-loop).
     const heldScrolled = held ? (held.scroller?.scrollTop ?? 0) - held.startScroll : 0;
-    const measured = Array.from(root.children as HTMLCollectionOf<HTMLElement>, (node) => ({
-      node,
-      top: node.offsetTop,
-      // Only a slot with an active slide animation or inline transform can have a non-zero drawn shift.
-      shift:
-        moved &&
-        animate &&
-        (slides.current.has(node.dataset.slot as SessionInfoSectionId) ||
-          held?.id === node.dataset.slot ||
-          node.style.transform !== "")
-          ? drawnShift(node)
-          : 0,
-    }));
+    const children = root.children as HTMLCollectionOf<HTMLElement>;
+    const measured: { node: HTMLElement; top: number; shift: number }[] = [];
+    for (let i = 0; i < children.length; i += 1) {
+      const node = children[i]!;
+      measured.push({
+        node,
+        top: node.offsetTop,
+        // Only a slot with an active slide animation or inline transform can have a non-zero drawn shift.
+        shift:
+          moved &&
+          animate &&
+          (slides.current.has(node.dataset.slot as SessionInfoSectionId) ||
+            held?.id === node.dataset.slot ||
+            node.style.transform !== "")
+            ? drawnShift(node)
+            : 0,
+      });
+    }
     for (const { node, top, shift } of measured) {
       const id = node.dataset.slot as SessionInfoSectionId | undefined;
       if (!id) continue;
@@ -221,9 +264,18 @@ export function SessionInfoSectionList({
 
   useEffect(() => {
     const running = slides.current;
-    return () => {
+    const doc = list.current?.ownerDocument ?? document;
+    const cancelSlides = () => {
       for (const slide of running.values()) slide.cancel();
       running.clear();
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelSlides();
+    }, doc);
+    if (isPageHidden(doc)) cancelSlides();
+    return () => {
+      stopVisibility();
+      cancelSlides();
     };
   }, []);
 
@@ -252,8 +304,17 @@ export function SessionInfoSectionList({
       const held = drag.current;
       if (!held) return;
       const node = findSlot(list.current, held.id);
-      // Where it is drawn now: the settle starts there.
-      settle.current = { id: held.id, top: node ? node.offsetTop + drawnShift(node) : held.grabTop };
+      // Where it is drawn now: the settle starts there (skip layout reads if page hid).
+      const hidden = isPageHidden(list.current?.ownerDocument ?? document);
+      if (hidden) {
+        if (node) {
+          node.style.transform = "";
+          delete node.dataset.settling;
+        }
+        settle.current = undefined;
+      } else {
+        settle.current = { id: held.id, top: node ? node.offsetTop + drawnShift(node) : held.grabTop };
+      }
       drag.current = undefined;
       const final = cancel ? held.before : (flushedOrder ?? (list.current ? shownNow() : held.before));
       if (!cancel) setSectionOrder(final, latestOrder.current);
@@ -274,7 +335,7 @@ export function SessionInfoSectionList({
       placeFrame = 0;
       const held = drag.current;
       const root = list.current;
-      if (!held || !root) return undefined;
+      if (!held || !root || isPageHidden(root.ownerDocument)) return undefined;
       // Batch every layout read (scrollTop, offsetTop, offsetHeight) before writing the dragged
       // section's transform so 120Hz pointer/scroll updates never trigger write-then-read thrash.
       const scrolled = (held.scroller?.scrollTop ?? 0) - held.startScroll;
@@ -312,6 +373,7 @@ export function SessionInfoSectionList({
       return next;
     };
     const schedulePlace = () => {
+      if (isPageHidden(list.current?.ownerDocument ?? document)) return;
       if (typeof requestAnimationFrame !== "function") {
         place();
         return;
@@ -350,7 +412,7 @@ export function SessionInfoSectionList({
   const reorder: Reorder = {
     dragging,
     start: (id, event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
       const node = slot(id);
       if (!node) return;
       event.preventDefault();

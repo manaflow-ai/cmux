@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { SubsessionLimits } from "../model";
 import { clampRunning, MAX_RUNNING } from "../subsessionLimits";
 import { nextSubagentLimitAsk, type SubagentLimitAsk } from "./native/limit";
@@ -64,8 +65,50 @@ export function useSubagentLimitController({
   }, [chatId]);
   useEffect(() => {
     if (!refused) return;
-    const timer = setTimeout(() => setRefused(undefined), REFUSAL_MS);
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + REFUSAL_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      setRefused(undefined);
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        fire();
+        return;
+      }
+      // timeout: clear subagent-limit refusal notice; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        fire();
+      }, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [refused]);
 
   const current = limits?.maxRunning ?? MAX_RUNNING.min;

@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 import zipfile
@@ -124,6 +125,26 @@ class Lookup(unittest.TestCase):
         self.assertEqual(result["hit"], "true", result)
         self.assertEqual(Path(result["archive"]).read_bytes(), APP)
         self.assertEqual(result["source_run_id"], "7")
+
+    def test_try_record_fetches_run_and_jobs_concurrently_and_uses_keepalive_pool(self):
+        api = fake(setup(7))
+        barrier = threading.Barrier(2, timeout=5)
+        orig_json = api.json
+
+        def barrier_json(path: str) -> dict:
+            if path.startswith("actions/runs/7") and "/artifacts" not in path:
+                barrier.wait()
+            return orig_json(path)
+
+        api.json = barrier_json  # type: ignore[method-assign]
+        result = self.lookup(api)
+        self.assertEqual(result["hit"], "true", result)
+        self.assertEqual(result["source_run_id"], "7")
+
+        real_api = reuse.Api("tok", REPO, "https://api.github.com", 10**12)
+        with unittest.mock.patch.object(reuse._API_POOL, "request", return_value=(200, b'{"ok": 1}', {})) as pool_req:
+            self.assertEqual(real_api.json("actions/runs/7"), {"ok": 1})
+        pool_req.assert_called_once()
 
     def test_the_newest_trusted_record_wins_and_a_broken_one_falls_back(self):
         result = self.lookup(fake(setup(7, "2026-10-24T09:00:00Z"), setup(8, "2026-10-24T10:00:00Z")))

@@ -293,26 +293,39 @@ export class AppsStore {
       if (generation !== this.generation) return;
       // The icons already loaded go on first, so a listing that did not change keeps its object
       // (and its memoized card) across the reload.
-      const listed = keepUnchangedApps(
-        this.snapshot.catalog,
-        catalog.apps.filter(listedInStore).map((app) => {
-          const icon = this.withIcon(app.id, app.icon);
-          return icon === app.icon ? app : { ...app, icon };
-        }),
-      );
+      const listedCandidates: CatalogApp[] = [];
+      for (let i = 0; i < catalog.apps.length; i += 1) {
+        const app = catalog.apps[i]!;
+        if (!listedInStore(app)) continue;
+        const icon = this.withIcon(app.id, app.icon);
+        listedCandidates.push(icon === app.icon ? app : { ...app, icon });
+      }
+      const listed = keepUnchangedApps(this.snapshot.catalog, listedCandidates);
       // Installed rows carry no icon: they take their listing's.
-      const iconOf = new Map(listed.map((app) => [app.id, app.icon]));
-      const installedRows = installed.apps
-        .filter(listedInStore)
-        .map((app) => (app.icon || !iconOf.get(app.id) ? app : { ...app, icon: iconOf.get(app.id) }));
-      const installedIds = new Set(installedRows.map((app) => app.id));
+      const iconOf = new Map<string, AppIconRef | undefined>();
+      for (let i = 0; i < listed.length; i += 1) iconOf.set(listed[i]!.id, listed[i]!.icon);
+      const installedRows: InstalledApp[] = [];
+      const installedIds = new Set<string>();
+      for (let i = 0; i < installed.apps.length; i += 1) {
+        const app = installed.apps[i]!;
+        if (!listedInStore(app)) continue;
+        const fallbackIcon = app.icon ? undefined : iconOf.get(app.id);
+        const row = fallbackIcon ? { ...app, icon: fallbackIcon } : app;
+        installedRows.push(row);
+        installedIds.add(row.id);
+      }
       const acceptUpdates = updatesGeneration === this.updatesGeneration;
-      const updates = (
-        acceptUpdates
-          ? (updateResponse.result?.updates ?? installedRows.flatMap(updateFromInstalled))
-          : this.snapshot.updates
-      ).filter((update) => installedIds.has(update.app));
-      const updatesByApp = new Map(updates.map((update) => [update.app, update]));
+      const rawUpdates = acceptUpdates
+        ? (updateResponse.result?.updates ?? installedRows.flatMap(updateFromInstalled))
+        : this.snapshot.updates;
+      const updates: AppUpdate[] = [];
+      const updatesByApp = new Map<string, AppUpdate>();
+      for (let i = 0; i < rawUpdates.length; i += 1) {
+        const update = rawUpdates[i]!;
+        if (!installedIds.has(update.app)) continue;
+        updates.push(update);
+        updatesByApp.set(update.app, update);
+      }
       const mergedInstalled = installedRows.map((app) => {
         const update = updatesByApp.get(app.id);
         if (!update) return app;
@@ -385,9 +398,16 @@ export class AppsStore {
     try {
       const result = await listUpdates(this.client);
       if (updatesGeneration !== this.updatesGeneration) return;
-      const installedIds = new Set(this.snapshot.installed.map((app) => app.id));
-      const updates = result.updates.filter((update) => installedIds.has(update.app));
-      const updatesByApp = new Map(updates.map((update) => [update.app, update]));
+      const installedIds = new Set<string>();
+      for (let i = 0; i < this.snapshot.installed.length; i += 1) installedIds.add(this.snapshot.installed[i]!.id);
+      const updates: AppUpdate[] = [];
+      const updatesByApp = new Map<string, AppUpdate>();
+      for (let i = 0; i < result.updates.length; i += 1) {
+        const update = result.updates[i]!;
+        if (!installedIds.has(update.app)) continue;
+        updates.push(update);
+        updatesByApp.set(update.app, update);
+      }
       this.set({
         updates,
         updatesLoading: false,
@@ -806,7 +826,7 @@ export class AppsStore {
     const action = `${op}\u0000${JSON.stringify(params)}`;
     const pending = this.inFlight.get(action);
     if (pending) return pending;
-    const call = this.run(op, params, options).finally(() => {
+    const call = this.run(op, params, options, action).finally(() => {
       if (this.inFlight.get(action) === call) this.inFlight.delete(action);
     });
     this.inFlight.set(action, call);
@@ -817,10 +837,11 @@ export class AppsStore {
     op: string,
     params: Record<string, unknown>,
     { reread = true, mutation = true }: { reread?: boolean; mutation?: boolean } = {},
+    precomputedAction?: string,
   ): Promise<void> {
     if (!this.client) return;
     const lifetime = this.lifetime;
-    const action = `${op}\u0000${JSON.stringify(params)}`;
+    const action = mutation ? (precomputedAction ?? `${op}\u0000${JSON.stringify(params)}`) : "";
     let key = mutation ? this.pendingKeys.get(action) : undefined;
     if (mutation && !key) {
       key = newKey();
@@ -832,7 +853,7 @@ export class AppsStore {
       if (lifetime !== this.lifetime) return;
       if (this.snapshot.error) this.set({ error: undefined });
     } catch (error) {
-      if (!(isPageError(error) && error.retryable) && (!key || this.pendingKeys.get(action) === key))
+      if (mutation && !(isPageError(error) && error.retryable) && (!key || this.pendingKeys.get(action) === key))
         this.pendingKeys.delete(action);
       if (lifetime !== this.lifetime) return;
       if (!(isPageError(error) && error.code === CANCELLED)) this.set(failure(error));
@@ -848,10 +869,14 @@ export class AppsStore {
   }
 }
 
+const HEX_BYTE: readonly string[] = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+
 /** A random key; `getRandomValues` works outside secure contexts, unlike `randomUUID`. */
 function newKey(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return `pg_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  let out = "pg_";
+  for (let i = 0; i < bytes.length; i += 1) out += HEX_BYTE[bytes[i]!]!;
+  return out;
 }
 
 /** The plain sentence of a failure; the owner's own text stays in the error, for logs. */

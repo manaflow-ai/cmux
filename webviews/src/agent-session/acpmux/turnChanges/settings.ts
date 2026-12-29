@@ -12,9 +12,11 @@ export const DEFAULT_EDITED_FILES: EditedFilesSettings = { show: "always", maxRo
 /// The host's range for maxRows (the schema's).
 export const MAX_ROWS_RANGE = { min: 1, max: 50 } as const;
 
+const EMPTY_OBJ: Record<string, unknown> = {};
+
 /// The host's value; anything it does not know keeps the default.
 export function readEditedFilesSettings(value: unknown): EditedFilesSettings {
-  const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const raw = (value && typeof value === "object" ? value : EMPTY_OBJ) as Record<string, unknown>;
   const show = raw.show === "collapsed" || raw.show === "never" ? raw.show : DEFAULT_EDITED_FILES.show;
   const scope = raw.scope === "session" ? "session" : DEFAULT_EDITED_FILES.scope;
   const rows = raw.maxRows;
@@ -27,22 +29,37 @@ export function readEditedFilesSettings(value: unknown): EditedFilesSettings {
 
 let current = DEFAULT_EDITED_FILES;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
+
+const subscribeEditedFiles = (listener: () => void) => {
+  listeners.add(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
+};
+
+const readEditedFiles = (): EditedFilesSettings => current;
 
 export function setEditedFilesSettings(value: unknown) {
   const next = readEditedFilesSettings(value);
   if (next.show === current.show && next.maxRows === current.maxRows && next.scope === current.scope) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 export function useEditedFilesSettings(): EditedFilesSettings {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => current,
-  );
+  return useSyncExternalStore(subscribeEditedFiles, readEditedFiles);
 }
 
 declare global {

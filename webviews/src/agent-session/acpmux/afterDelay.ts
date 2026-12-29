@@ -5,6 +5,7 @@
 // still responsive on the ui side"). Every resume note in the pane (the composer queue's "Waking the
 // machine…", the peer copy's banner, the paused card and its spinner) waits on this one threshold.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// How long a pause or resume stays invisible before the pane says anything about it.
 export const RESUME_NOTE_DELAY_MS = 1_500;
@@ -17,8 +18,46 @@ export function useAfterDelay(active: boolean, ms: number = RESUME_NOTE_DELAY_MS
   useEffect(() => {
     setElapsed(false);
     if (!active || ms <= 0) return;
-    const timer = setTimeout(() => setElapsed(true), ms);
-    return () => clearTimeout(timer);
+    const startedAt = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let stopVisibility: (() => void) | undefined;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clear();
+      stopVisibility?.();
+      stopVisibility = undefined;
+      setElapsed(true);
+    };
+    const arm = (delay: number) => {
+      if (done || timer !== undefined) return;
+      if (delay <= 0) {
+        finish();
+        return;
+      }
+      timer = setTimeout(finish, delay);
+    };
+    if (!isPageHidden()) arm(ms);
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(ms - (Date.now() - startedAt));
+      }, document);
+    }
+    return () => {
+      done = true;
+      clear();
+      stopVisibility?.();
+      stopVisibility = undefined;
+    };
   }, [active, ms]);
   return active && (ms <= 0 || elapsed);
 }
@@ -58,14 +97,52 @@ export function useLinkDownSaid(down: boolean, since?: number, ms: number = link
     }
     if (ms <= 0) return;
     const now = Date.now();
-    start.current = Math.min(start.current ?? now, since !== undefined && since <= now ? since : now);
-    const left = ms - (now - start.current);
+    const stretchStart = Math.min(start.current ?? now, since !== undefined && since <= now ? since : now);
+    start.current = stretchStart;
+    const left = ms - (now - stretchStart);
     if (left <= 0) {
       setSaid(true);
       return;
     }
-    const timer = setTimeout(() => setSaid(true), left);
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let stopVisibility: (() => void) | undefined;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clear();
+      stopVisibility?.();
+      stopVisibility = undefined;
+      setSaid(true);
+    };
+    const arm = (delay: number) => {
+      if (done || timer !== undefined) return;
+      if (delay <= 0) {
+        finish();
+        return;
+      }
+      timer = setTimeout(finish, delay);
+    };
+    if (!isPageHidden()) arm(left);
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(ms - (Date.now() - stretchStart));
+      }, document);
+    }
+    return () => {
+      done = true;
+      clear();
+      stopVisibility?.();
+      stopVisibility = undefined;
+    };
   }, [down, since, ms]);
   return down && (ms <= 0 || said);
 }
@@ -86,8 +163,8 @@ type Settled = {
 /// within `ms` never shows, one that stays shows `ms` after it came. Items there at the first render,
 /// or when `scope` changes (another chat shown), show at once, as does any `immediate` one (an entry
 /// that waits on the person, never a transient). `items` itself comes back when all show, so memos
-/// downstream keep their identity. Each waiting id keeps the time it came across renders; its timer
-/// is cleared when the list changes or the component goes: nothing runs at idle.
+/// downstream keep their identity. Each waiting id keeps the time it came across renders; one shared
+/// timer wakes for the earliest due item and hibernates while hidden.
 class SettledHolder {
   value: Settled;
 
@@ -99,11 +176,25 @@ class SettledHolder {
     this.value = next;
   }
 
-  add(scope: unknown, key: string): boolean {
-    if (this.value.scope !== scope || this.value.ids.has(key)) return false;
-    this.value = { scope, ids: new Set([...this.value.ids, key]) };
+  addMany(scope: unknown, keys: readonly string[]): boolean {
+    if (this.value.scope !== scope || keys.length === 0) return false;
+    let next: Set<string> | undefined;
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i]!;
+      if (this.value.ids.has(key)) continue;
+      next ??= new Set(this.value.ids);
+      next.add(key);
+    }
+    if (!next) return false;
+    this.value = { scope, ids: next };
     return true;
   }
+}
+
+function idSet<T>(items: readonly T[], id: (item: T) => string): Set<string> {
+  const out = new Set<string>();
+  for (let i = 0; i < items.length; i += 1) out.add(id(items[i]!));
+  return out;
 }
 
 function nextSettled(previous: Settled, scope: unknown, present: ReadonlySet<string>): Settled {
@@ -125,12 +216,12 @@ export function useSettledItems<T>(
   ms: number = TRANSIENT_SHOW_MS,
   immediate?: (item: T) => boolean,
 ): readonly T[] {
-  const [holder] = useState(() => new SettledHolder({ scope, ids: new Set(items.map(id)) }));
+  const [holder] = useState(() => new SettledHolder({ scope, ids: idSet(items, id) }));
   // Bumped only when a waiting transient item crosses `ms` in its timer callback.
   const [, setSettledVersion] = useState(0);
   // When each waiting id came, read and written in effects only.
   const cameAt = useRef(new Map<string, number>());
-  const present = useMemo(() => new Set(items.map(id)), [items, id]);
+  const present = useMemo(() => idSet(items, id), [items, id]);
   // Another chat: what it holds shows at once. An id gone from the list is forgotten, so one that
   // comes again waits again — computed synchronously on Pass 1 with zero render-phase setState retries.
   const settled = nextSettled(holder.value, scope, present);
@@ -141,27 +232,85 @@ export function useSettledItems<T>(
     const came = cameAt.current;
     for (const key of came.keys()) if (!present.has(key) || settled.ids.has(key)) came.delete(key);
     if (ms <= 0) return undefined;
-    const now = Date.now();
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    for (const item of items) {
+    const startNow = Date.now();
+    const pending: Array<{ key: string; dueAt: number }> = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
       const key = id(item);
       if (settled.ids.has(key) || immediate?.(item)) continue;
-      const at = came.get(key) ?? now;
-      came.set(key, at);
-      timers.push(
-        setTimeout(
-          () => {
-            if (holder.add(scope, key)) setSettledVersion((version) => version + 1);
-          },
-          Math.max(0, ms - (now - at)),
-        ),
-      );
+      let at = came.get(key);
+      if (at === undefined) {
+        at = startNow;
+        came.set(key, at);
+      }
+      // timeout: settle transient list entry after ms (coalesced into one visible timer)
+      pending.push({ key, dueAt: at + ms });
     }
-    return () => timers.forEach(clearTimeout);
+    if (pending.length === 0) return undefined;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const step = (now = Date.now()) => {
+      if (disposed || timer !== undefined || isPageHidden()) return;
+      const ready: string[] = [];
+      let nextDue = Infinity;
+      for (let i = 0; i < pending.length; i += 1) {
+        const entry = pending[i]!;
+        if (holder.value.ids.has(entry.key)) continue;
+        if (entry.dueAt <= now) ready.push(entry.key);
+        else if (entry.dueAt < nextDue) nextDue = entry.dueAt;
+      }
+      if (ready.length > 0 && holder.addMany(scope, ready)) {
+        setSettledVersion((version) => version + 1);
+      }
+      if (!Number.isFinite(nextDue)) {
+        disposed = true;
+        unsubscribe();
+        return;
+      }
+      const remaining = Math.max(0, nextDue - now);
+      // timeout: wake single coalesced timer for earliest pending transient entry (hibernates while hidden)
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (disposed) return;
+        step(Date.now());
+      }, remaining);
+    };
+    step(startNow);
+    if (!disposed) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        step();
+      });
+    }
+    return () => {
+      disposed = true;
+      unsubscribe();
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [holder, items, id, scope, ms, immediate, present, settled]);
   return useMemo(() => {
-    if (ms <= 0) return items;
-    const shown = items.filter((item) => settled.ids.has(id(item)) || immediate?.(item) === true);
-    return shown.length === items.length ? items : shown;
+    if (ms <= 0 || items.length === 0) return items;
+    let allShown = true;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (!settled.ids.has(id(item)) && immediate?.(item) !== true) {
+        allShown = false;
+        break;
+      }
+    }
+    if (allShown) return items;
+    const shown: T[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (settled.ids.has(id(item)) || immediate?.(item) === true) shown.push(item);
+    }
+    return shown;
   }, [items, id, ms, immediate, settled]);
 }

@@ -1,6 +1,7 @@
 // The native tab-row popup's hooks and anchor (NativeRowPopups.tsx draws the menu), in a plain module so the
 // component file exports only components and keeps Fast Refresh.
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import {
   closeNativeRowPopup,
   nativeRowPopupSnapshot,
@@ -57,11 +58,28 @@ export function useNativeRowPopupClose(request: NativeRowPopupRequest | null | u
         escaped.current = true;
     };
     const onBlur = () => closeNativeRowPopup("outside");
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("blur", onBlur);
-    return () => {
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      window.addEventListener("keydown", onKey, true);
+      window.addEventListener("blur", onBlur);
+    };
+    const detach = () => {
+      escaped.current = false;
+      if (!attached) return;
+      attached = false;
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", onBlur);
+    };
+    if (!isPageHidden(document)) attach();
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, document);
+    return () => {
+      unsubscribe();
+      detach();
     };
   }, [request]);
   return (picked = false) => closeNativeRowPopup(escaped.current ? "escape" : picked ? "pick" : "outside");

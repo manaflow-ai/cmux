@@ -12,12 +12,13 @@
 // runs under its row, and every other Switch and Go Back waits (Leo 2026-11-11: "reverting the app
 // to previous nightly is really slow/doesn't work very well sometimes?/needs less poor ui").
 import { Button } from "../../../ui/Button";
-import { memo, useEffect, useRef, useState, type ReactNode, useLayoutEffect } from "react";
+import { memo, useRef, useState, type ReactNode, useLayoutEffect } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useSettingsSelector, useStore } from "../context";
 import type { SettingsState } from "../store";
 import { channelsQuery } from "../sectionQueries";
+import { useRevealWhenVisible } from "./useRevealWhenVisible";
 import type {
   ChannelBuild,
   ChannelMachines,
@@ -419,9 +420,7 @@ export function ChannelsCard({ focus = null }: { focus?: string | null }) {
   // Scrolls to the card once it draws, and again for each new focus value naming it.
   const card = useRef<HTMLElement>(null);
   const drawn = state !== null;
-  useEffect(() => {
-    if (drawn && revealsCard(focus)) card.current?.scrollIntoView?.({ block: "start" });
-  }, [drawn, focus]);
+  useRevealWhenVisible(card, drawn && revealsCard(focus), "start", focus);
   // The card arrives with the host's lists: after a blank first paint it fades in (shared/loadFade.ts).
   const fade = useLoadFade(Boolean(state));
   // The control last clicked here, and whether its reply is out: the stages arrive as the read's

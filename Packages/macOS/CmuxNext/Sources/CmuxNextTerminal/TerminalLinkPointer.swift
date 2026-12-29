@@ -28,7 +28,10 @@ import GhosttyNextKit
     /// The wrapped link under the pointer, underlined.
     private(set) var wrapped: TerminalWrappedLink?
     private var wrappedCell: (column: Int, row: Int)?
+    private static let maxPooledUnderlines = 16
     private var underlines: [NSView] = []
+    private var underlinePool: [NSView] = []
+    internal private(set) var underlineViewAllocCount = 0
     private var cursorBeforeWrapped: NSCursor?
     /// The left button is down in this view (from its own press and release, not the
     /// hardware state, which reads up while the release is handled).
@@ -218,27 +221,67 @@ import GhosttyNextKit
         if !keepCell { wrappedCell = nil }
         guard wrapped != nil else { return }
         wrapped = nil
-        for underline in underlines { underline.removeFromSuperview() }
-        underlines.removeAll()
+        releaseUnderlines()
         if let view, let cursor = cursorBeforeWrapped, view.cursor == .pointingHand, view.session?.model.hoveredLink == nil {
             view.setCursor(cursor)
         }
         cursorBeforeWrapped = nil
     }
 
+    internal func releaseUnderlines() {
+        for underline in underlines {
+            underline.removeFromSuperview()
+            if underlinePool.count < Self.maxPooledUnderlines {
+                underlinePool.append(underline)
+            }
+        }
+        underlines.removeAll(keepingCapacity: true)
+    }
+
     private func showUnderlines(_ link: TerminalWrappedLink) {
-        for underline in underlines { underline.removeFromSuperview() }
-        underlines.removeAll()
-        guard let view, let frame = cellFrame() else { return }
+        guard let view, let frame = cellFrame() else {
+            releaseUnderlines()
+            return
+        }
         let thickness = max(1, (frame.cellHeight / 16).rounded())
         let color = GhosttyRuntime.shared.copyCursorColor.cgColor
-        for segment in link.segments {
+        let rects = link.segments.map { segment -> CGRect in
             let cells = frame.rect(column: segment.start, row: segment.row, widthCells: segment.end - segment.start + 1)
-            let line = NSView(frame: CGRect(x: cells.minX, y: cells.minY + thickness, width: cells.width, height: thickness))
-            line.wantsLayer = true
-            line.layer?.backgroundColor = color
-            view.addSubview(line)
-            underlines.append(line)
+            return CGRect(x: cells.minX, y: cells.minY + thickness, width: cells.width, height: thickness)
+        }
+        applyUnderlineRects(rects, color: color, in: view)
+    }
+
+    internal func applyUnderlineRects(_ rects: [CGRect], color: CGColor, in host: NSView) {
+        while underlines.count > rects.count {
+            let extra = underlines.removeLast()
+            extra.removeFromSuperview()
+            if underlinePool.count < Self.maxPooledUnderlines {
+                underlinePool.append(extra)
+            }
+        }
+        for (index, rect) in rects.enumerated() {
+            let line: NSView
+            if index < underlines.count {
+                line = underlines[index]
+                if line.frame != rect { line.frame = rect }
+                if line.superview !== host { host.addSubview(line) }
+            } else if let reused = underlinePool.popLast() {
+                line = reused
+                if line.frame != rect { line.frame = rect }
+                host.addSubview(line)
+                underlines.append(line)
+            } else {
+                line = NSView(frame: rect)
+                line.wantsLayer = true
+                underlineViewAllocCount += 1
+                host.addSubview(line)
+                underlines.append(line)
+            }
+            if !line.wantsLayer { line.wantsLayer = true }
+            if line.layer?.backgroundColor != color {
+                line.layer?.backgroundColor = color
+            }
         }
     }
 

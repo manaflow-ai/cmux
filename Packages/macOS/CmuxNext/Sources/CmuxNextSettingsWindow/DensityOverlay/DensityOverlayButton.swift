@@ -10,7 +10,7 @@ final class DensityOverlayButton: ClickableButton {
     /// The colors it draws in (the Settings window's theme).
     var tokens: ThemeTokens { didSet { if tokens != oldValue { refresh() } } }
 
-    init(title: String, tokens: ThemeTokens, target: AnyObject?, action: Selector) {
+    init(title: String, tokens: ThemeTokens = ThemeScope.app.tokens, target: AnyObject?, action: Selector) {
         self.tokens = tokens
         label = title
         super.init(frame: .zero)
@@ -34,10 +34,11 @@ final class DensityOverlayButton: ClickableButton {
         return paragraph
     }()
     private var cachedLabelSize: (font: NSFont, size: NSSize)?
-    private(set) var cachedTitleKey: (font: NSFont, textPrimary: ThemeRGB)?
-    private var cachedIntrinsicKey: (font: NSFont, hPad: CGFloat, vPad: CGFloat)?
+    private(set) var cachedTitleKey: (font: NSFont, color: NSColor)?
+    private var cachedLayoutMetrics: (font: NSFont, space4: CGFloat, space2: CGFloat)?
 
-    override var isHighlighted: Bool { didSet { applyFill() } }
+    override var title: String { didSet { cachedTitleKey = nil } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { applyFill() } } }
 
     override var intrinsicContentSize: NSSize {
         let font = Typography.body
@@ -56,17 +57,16 @@ final class DensityOverlayButton: ClickableButton {
         layer?.cornerRadius = Metrics.buttonCornerRadius
         applyFill()
         let font = Typography.body
-        let primary = tokens.textPrimary
-        if cachedTitleKey?.font != font || cachedTitleKey?.textPrimary != primary {
-            cachedTitleKey = (font, primary)
+        let color = tokens.textPrimary.nsColor
+        if cachedTitleKey?.font != font || cachedTitleKey?.color != color {
+            cachedTitleKey = (font, color)
             attributedTitle = NSAttributedString(string: label, attributes: [
-                .font: font, .foregroundColor: primary.nsColor, .paragraphStyle: Self.centeredStyle,
+                .font: font, .foregroundColor: color, .paragraphStyle: Self.centeredStyle,
             ])
         }
-        let hPad = Metrics.space4
-        let vPad = Metrics.space2
-        if cachedIntrinsicKey?.font != font || cachedIntrinsicKey?.hPad != hPad || cachedIntrinsicKey?.vPad != vPad {
-            cachedIntrinsicKey = (font, hPad, vPad)
+        let space4 = Metrics.space4, space2 = Metrics.space2
+        if cachedLayoutMetrics?.font != font || cachedLayoutMetrics?.space4 != space4 || cachedLayoutMetrics?.space2 != space2 {
+            cachedLayoutMetrics = (font, space4, space2)
             invalidateIntrinsicContentSize()
         }
     }

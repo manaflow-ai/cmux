@@ -3,6 +3,7 @@
 // Older hosts keep the legacy upload call; only a missing staging method selects that path.
 import { base64 } from "./attachments";
 import { translate } from "./i18n";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// Cancellation checks between chunks and notifications while the native finish is in flight.
 export type UploadCancelled = ((index: number) => boolean) & {
@@ -31,8 +32,16 @@ export function callWithin(call: Call, ms: number | null = null, signal?: AbortS
   return (method, params) =>
     new Promise((resolve, reject) => {
       let late = false;
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let unsubscribe = () => {};
       const stop = () => {
-        if (timer !== undefined) clearTimeout(timer);
+        settled = true;
+        unsubscribe();
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
         signal?.removeEventListener("abort", abort);
       };
       const abort = () => {
@@ -40,18 +49,45 @@ export function callWithin(call: Call, ms: number | null = null, signal?: AbortS
         stop();
         reject(CANCELLED);
       };
-      const timer =
-        ms === null
-          ? undefined
-          : setTimeout(() => {
-              late = true;
-              stop();
-              reject(new Error(UPLOAD_TIMED_OUT));
-            }, ms);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) {
         abort();
         return;
+      }
+      if (ms !== null) {
+        const start = Date.now();
+        const timeout = () => {
+          if (settled) return;
+          late = true;
+          stop();
+          reject(new Error(UPLOAD_TIMED_OUT));
+        };
+        const arm = (now = Date.now()) => {
+          if (settled || timer !== undefined || isPageHidden()) return;
+          const remaining = Math.max(0, ms - Math.max(0, now - start));
+          if (remaining === 0) {
+            timeout();
+            return;
+          }
+          // timeout: bound upload IPC call to caller-supplied ms deadline (hibernates while hidden)
+          timer = setTimeout(() => {
+            timer = undefined;
+            if (!settled && !isPageHidden()) timeout();
+          }, remaining);
+        };
+        arm(start);
+        if (!settled) {
+          unsubscribe = onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              if (timer !== undefined) {
+                clearTimeout(timer);
+                timer = undefined;
+              }
+              return;
+            }
+            arm();
+          });
+        }
       }
       Promise.resolve()
         .then(() => call(method, params))

@@ -32,7 +32,7 @@ pub const BATCH_BYTES: usize = 700_000;
 fn json_size(value: &Value, escape_slashes: bool) -> usize {
     let text = value.to_string();
     if escape_slashes {
-        text.len() + text.bytes().filter(|b| *b == b'/').count()
+        text.len().saturating_add(text.bytes().filter(|b| *b == b'/').count())
     } else {
         text.len()
     }
@@ -40,7 +40,7 @@ fn json_size(value: &Value, escape_slashes: bool) -> usize {
 
 /// `HostedChiefCopy.encodedSize`: one line's size in the memory body, its JSON string plus a comma.
 pub fn encoded_size(line: &str) -> usize {
-    json_size(&json!([line]), false) - 1
+    json_size(&json!([line]), false).saturating_sub(1)
 }
 
 /// `NSNumber.intValue` of a JSON field (a bool is 0 or 1, a fraction truncates); nil for other values.
@@ -50,7 +50,7 @@ fn int_value(value: &Value) -> Option<i64> {
         Value::Number(number) => number
             .as_i64()
             .or_else(|| number.as_u64().map(|n| n as i64))
-            .or_else(|| number.as_f64().map(|n| n as i64)),
+            .or_else(|| number.as_f64().map(crate::ops::f64_to_i64_saturating)),
         _ => None,
     }
 }
@@ -106,18 +106,20 @@ pub fn memory_batches(
         .map(|line| (true, line.clone(), encoded_size(line) as i64))
         .chain(tree.iter().map(|line| (false, line.clone(), encoded_size(line) as i64)))
         .collect();
-    let room = max_bytes - 256;
+    let room = max_bytes.saturating_sub(256);
     let mut out = Vec::new();
     let mut index = 0;
     while out.is_empty() || index < queue.len() {
         let mut batch = MemoryBatch { main: Vec::new(), tree: Vec::new(), done: false };
-        let mut bytes = 0;
+        let mut bytes: i64 = 0;
         while let Some((is_main, line, size)) = queue.get(index) {
-            if !(batch.main.is_empty() && batch.tree.is_empty()) && bytes + size > room {
+            if !(batch.main.is_empty() && batch.tree.is_empty())
+                && bytes.saturating_add(*size) > room
+            {
                 break;
             }
-            index += 1;
-            bytes += size;
+            index = index.saturating_add(1);
+            bytes = bytes.saturating_add(*size);
             if *is_main { batch.main.push(line.clone()) } else { batch.tree.push(line.clone()) }
         }
         batch.done = index >= queue.len();
@@ -131,16 +133,16 @@ pub fn memory_batches(
 pub fn batches(messages: &[Value]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut current = 0usize;
-    let mut bytes = 0;
+    let mut bytes: usize = 0;
     for message in messages {
         let size = json_size(message, true);
-        if current > 0 && (current >= BATCH_MESSAGES || bytes + size > BATCH_BYTES) {
+        if current > 0 && (current >= BATCH_MESSAGES || bytes.saturating_add(size) > BATCH_BYTES) {
             out.push(current);
             current = 0;
             bytes = 0;
         }
-        current += 1;
-        bytes += size;
+        current = current.saturating_add(1);
+        bytes = bytes.saturating_add(size);
     }
     out.push(current);
     out
@@ -402,7 +404,7 @@ pub fn import_messages(
         keys.insert(format!("{author}:{key}"));
         let mut next = Map::new();
         next.insert("id".into(), json!(message_id));
-        next.insert("seq".into(), json!(out.len() + 1));
+        next.insert("seq".into(), json!(out.len().saturating_add(1)));
         next.insert("client_msg_id".into(), json!(key));
         next.insert("author".into(), json!(author));
         next.insert("parts".into(), Value::Array(parts));

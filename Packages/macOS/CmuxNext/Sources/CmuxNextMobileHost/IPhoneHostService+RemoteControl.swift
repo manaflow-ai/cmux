@@ -1,5 +1,5 @@
-import CmuxNextAgentPane
 import CmuxNextCloud
+public import CmuxNextDaemon
 import CmuxNextPageContract
 import Foundation
 

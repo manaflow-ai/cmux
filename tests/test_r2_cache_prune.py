@@ -152,6 +152,35 @@ class Prune(unittest.TestCase):
         finally:
             prune.MAX_DELETES = limit
 
+    def test_bucket_deletes_overlap_concurrently(self):
+        both_deleting = Barrier(2, timeout=5)
+        deleted = []
+
+        class ParallelBucket(prune.Bucket):
+            def __init__(self):
+                super().__init__("https://r2.example", "bkt")
+                self._objects = [
+                    {"key": f"{NS}/objects/spm-a.tar.zst", "size": 10, "last_modified": stamp(40)},
+                    {"key": f"{NS}/objects/spm-b.tar.zst", "size": 10, "last_modified": stamp(41)},
+                ]
+
+            def list(self):
+                return list(self._objects), True
+
+            def read(self, key):
+                raise AssertionError(f"unexpected pointer read: {key}")
+
+            def delete(self, key):
+                both_deleting.wait()
+                deleted.append(key)
+
+        summary = prune.prune(ParallelBucket(), NOW, delete=True)
+        self.assertEqual(summary["deleted"], 2)
+        self.assertEqual(
+            sorted(deleted),
+            [f"{NS}/objects/spm-a.tar.zst", f"{NS}/objects/spm-b.tar.zst"],
+        )
+
 
 class Workflow(unittest.TestCase):
     def test_only_main_prunes_and_only_on_an_explicit_opt_in(self):

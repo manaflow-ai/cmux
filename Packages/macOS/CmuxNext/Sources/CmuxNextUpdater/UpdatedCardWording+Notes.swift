@@ -11,12 +11,19 @@ nonisolated extension UpdatedCardWording {
 
     /// The text for `language` (exact, then without region or script), else English, else any.
     static func localized(_ text: WhatsNewText, _ language: String) -> String {
-        let parts = language.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
-        for n in stride(from: parts.count, to: 0, by: -1) {
-            if let value = text.values[parts.prefix(n).joined(separator: "-")], !value.isEmpty { return value }
+        if let value = text.values[language], !value.isEmpty { return value }
+        let utf8 = language.utf8
+        var end = utf8.endIndex
+        while end > utf8.startIndex {
+            let prev = utf8.index(before: end)
+            if utf8[prev] == 0x2D {
+                let candidate = String(language[..<prev])
+                if let value = text.values[candidate], !value.isEmpty { return value }
+            }
+            end = prev
         }
         if let en = text.values["en"] { return en }
-        return text.values.keys.sorted().first.flatMap { text.values[$0] } ?? ""
+        return text.values.keys.min().flatMap { text.values[$0] } ?? ""
     }
 
     struct Item: Equatable, Sendable {
@@ -58,7 +65,7 @@ nonisolated extension UpdatedCardWording {
     /// The summary, or "" when it only repeats the title.
     static func distinctSummary(_ title: String, _ summary: String) -> String {
         func key(_ text: String) -> String {
-            P.endStops.replacingAll(in: P.outerQuotes.replacingAll(in: trim(text))).lowercased()
+            UpdatedCardWordingFastPath.stripEndStops(UpdatedCardWordingFastPath.stripOuterQuotes(trim(text))).lowercased()
         }
         return key(summary) == key(title) ? "" : summary
     }
@@ -69,21 +76,21 @@ nonisolated extension UpdatedCardWording {
     static func isFragment(_ text: String) -> Bool {
         let t = trim(text)
         if t.isEmpty { return false }
-        if P.fragmentBrand.test(t) { return false }
+        if UpdatedCardWordingFastPath.isLeadingBrand(t) { return false }
         if P.fragmentStart.test(t) || P.joiner.test(t) { return true }
         var depth = 0
-        for char in t {
-            if char == "(" { depth += 1 } else if char == ")" {
+        for b in t.utf8 {
+            if b == 0x28 { depth += 1 } else if b == 0x29 {
                 depth -= 1
                 if depth < 0 { return true }
             }
         }
         if depth != 0 { return true }
-        return P.whitespaceRun.split(t).count < 4 && !P.sentenceEnd.test(t)
+        return UpdatedCardWordingFastPath.whitespaceSplitCount(t) < 4 && !UpdatedCardWordingFastPath.isSentenceEnd(t)
     }
 
     static func joinFragment(_ title: String, _ piece: String) -> String {
-        let rest = P.trailingDots.replacingAll(in: trim(piece))
+        let rest = UpdatedCardWordingFastPath.stripTrailingDots(trim(piece))
         if rest.isEmpty { return title }
         return P.joinsWithSpace.test(rest) ? "\(title) \(uncapitalized(rest))" : "\(title), \(uncapitalized(rest))"
     }
@@ -94,27 +101,45 @@ nonisolated extension UpdatedCardWording {
         return .improved
     }
 
-    static func echoKey(_ text: String) -> String { P.leadingArticle.replacingFirst(in: stemOf(text)) }
+    static func echoKey(_ text: String) -> String { UpdatedCardWordingFastPath.stripLeadingArticle(stemOf(text)) }
 
     static func titleKey(_ title: String) -> String {
-        let text = P.curlySingle.replacingAll(in: title.precomposedStringWithCompatibilityMapping, with: "'")
-        return P.endStops.replacingAll(in: trim(P.whitespaceRun.replacingAll(in: text, with: " "))).lowercased()
+        UpdatedCardWordingFastPath.titleKey(title)
     }
 
-    static func stemOf(_ text: String) -> String { P.endStops.replacingAll(in: text).lowercased() }
+    static func stemOf(_ text: String) -> String { UpdatedCardWordingFastPath.stripEndStops(text).lowercased() }
 
     /// model.ts `capitalized`: the first letter up, no brand rule.
     static func upperFirst(_ text: String) -> String {
-        guard let first = text.first else { return text }
-        return String(first).uppercased() + text.dropFirst()
+        UpdatedCardWordingFastPath.upperFirst(text)
     }
 
     static func uncapitalized(_ text: String) -> String {
+        let utf8 = text.utf8
+        var end = utf8.startIndex
+        var isASCII = true
+        while end < utf8.endIndex {
+            let b = utf8[end]
+            if b >= 0x80 { isASCII = false; break }
+            if UpdatedCardWordingFastPath.isASCIIWhitespace(b) { break }
+            utf8.formIndex(after: &end)
+        }
+        if isASCII {
+            if end > utf8.startIndex {
+                var i = utf8.index(after: utf8.startIndex)
+                while i < end {
+                    let b = utf8[i]
+                    if b >= 0x41 && b <= 0x5A { return text }
+                    utf8.formIndex(after: &i)
+                }
+            }
+            return lowerFirst(text)
+        }
         let word = P.whitespaceOne.split(text).first ?? ""
         return P.upperLetter.test(String(word.dropFirst())) ? text : lowerFirst(text)
     }
 
-    static func bareSubject(_ text: String) -> String { trim(P.prSuffix.replacingAll(in: text)) }
+    static func bareSubject(_ text: String) -> String { UpdatedCardWordingFastPath.bareSubject(text) }
 
     /// The item as a person reads it (model.ts `readableItem` with no span changes to make a cut
     /// title whole from), or nil for internal work or filler.
@@ -125,7 +150,7 @@ nonisolated extension UpdatedCardWording {
         var rawSummary = itemSummaryIn.contains("\n") ? itemSummaryIn : withoutWorkCodes(itemSummaryIn)
         if P.genericLine.test(trim(rawSummary)) { rawSummary = "" }
         if rawTitle.isEmpty || P.genericLine.test(rawTitle), !rawSummary.isEmpty, !rawSummary.contains("\n") {
-            rawTitle = P.trailingDots.replacingAll(in: rawSummary)
+            rawTitle = UpdatedCardWordingFastPath.stripTrailingDots(rawSummary)
             rawSummary = ""
         }
         if rawTitle.isEmpty || P.genericLine.test(rawTitle) { return nil }
@@ -134,7 +159,7 @@ nonisolated extension UpdatedCardWording {
         var itemSummary = rawSummary
         let tail = trim(itemSummary)
         if !tail.isEmpty, !tail.contains("\n"), openParens(full) > 0, openParens("\(full) \(tail)") == 0 {
-            full = "\(full), \(P.trailingDots.replacingAll(in: uncapitalized(tail)))"
+            full = "\(full), \(UpdatedCardWordingFastPath.stripTrailingDots(uncapitalized(tail)))"
             itemSummary = ""
         } else if machine, !tail.isEmpty, !tail.contains("\n"), isFragment(tail), !echoKey(tail).hasPrefix(echoKey(full)) {
             full = joinFragment(full, withoutWorkCodes(P.refTail.replacingAll(in: tail)))
@@ -147,7 +172,7 @@ nonisolated extension UpdatedCardWording {
             full = lineWhole ? line : trim(String(full.dropLast()))
             if machine && readableChange(full).isInternal { return nil }
         } else if lineWhole && length(echoKey(line)) > length(echoKey(full)) {
-            full = P.trailingDots.replacingAll(in: line)
+            full = UpdatedCardWordingFastPath.stripTrailingDots(line)
         }
         var summary = echoes ? "" : itemSummary
         var title = full
@@ -166,7 +191,7 @@ nonisolated extension UpdatedCardWording {
     static func readableUpdateItems(_ items: [UpdateHighlights.Item]) -> [UpdateHighlights.Item] {
         var seen = Set<String>()
         return items.compactMap { item in
-            let machine = P.machineID.test(item.id)
+            let machine = UpdatedCardWordingFastPath.isMachineID(item.id)
             guard let readable = readableItem(title: item.title, summary: item.summary ?? "", category: item.category, machine: machine)
             else { return nil }
             let key = titleKey(readable.title)

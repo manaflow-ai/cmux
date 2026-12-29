@@ -83,9 +83,9 @@ fn tally_entries(
         if kind.is_dir() {
             stack.push(entry.path());
         } else {
-            *files += 1;
+            *files = files.saturating_add(1);
             if kind.is_file() {
-                *bytes += entry.metadata().map_or(0, |meta| meta.len());
+                *bytes = bytes.saturating_add(entry.metadata().map_or(0, |meta| meta.len()));
             }
         }
     }
@@ -129,7 +129,8 @@ fn join_relative(relative: &str, name: String) -> String {
     if relative.is_empty() {
         name
     } else {
-        let mut out = String::with_capacity(relative.len() + 1 + name.len());
+        let mut out =
+            String::with_capacity(relative.len().saturating_add(1).saturating_add(name.len()));
         out.push_str(relative);
         out.push('/');
         out.push_str(&name);
@@ -294,7 +295,10 @@ impl Layer {
         zstd::Decoder::new(bytes)?.take(MAX_DECODED_BYTES + 1).read_to_end(&mut raw)?;
         anyhow::ensure!(raw.len() as u64 <= MAX_DECODED_BYTES, "the listing is too large");
         let layer: Self = bincode::deserialize(&raw)?;
-        anyhow::ensure!(layer.upper.len() + layer.whiteouts.len() <= MAX_PATHS, "too many paths");
+        anyhow::ensure!(
+            layer.upper.len().saturating_add(layer.whiteouts.len()) <= MAX_PATHS,
+            "too many paths"
+        );
         for path in layer.upper.iter().map(|entry| &entry.path).chain(&layer.whiteouts) {
             anyhow::ensure!(plain(path), "bad path {path:?}");
         }
@@ -326,7 +330,7 @@ pub fn send_files(state: &Path, paths: &[String], out: &mut impl Write) -> anyho
         out.write_all(&len.to_le_bytes())?;
         let copied = std::io::copy(&mut (&mut file).take(len), out)?;
         anyhow::ensure!(copied == len, "{path} shrank while it was sent");
-        sent += len;
+        sent = sent.saturating_add(len);
     }
     out.flush()?;
     Ok(sent)

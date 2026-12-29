@@ -223,34 +223,40 @@ final class PaletteFooterView: NSView {
         if !pill.isHidden {
             let pillLeft = right - pillPadding
             let frame = pixelAligned(NSRect(x: pillLeft, y: midY - pillHeight / 2, width: pillRight - pillLeft, height: pillHeight))
-            glassPill.frame = frame
-            fillPill.frame = frame
+            place(glassPill, frame)
+            place(fillPill, frame)
+            let pillRadius = frame.height / 2
             // A capsule (radius-allow: Yab's foot pill, concentric with its capsule buttons).
-            glassPill.cornerRadius = frame.height / 2
-            fillPill.layer?.cornerRadius = frame.height / 2
-            fillPill.layer?.cornerCurve = .continuous
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            for layer in [rim, outerRim] {
-                layer.frame = fillPill.bounds
-                layer.cornerRadius = frame.height / 2
-                layer.cornerCurve = .continuous
+            if glassPill.cornerRadius != pillRadius { glassPill.cornerRadius = pillRadius } // concentric-allow: capsule pill concentric with capsule buttons
+            if fillPill.layer?.cornerRadius != pillRadius { fillPill.layer?.cornerRadius = pillRadius }
+            if fillPill.layer?.cornerCurve != .continuous { fillPill.layer?.cornerCurve = .continuous }
+            let pillBounds = fillPill.bounds
+            if rim.frame != pillBounds || rim.cornerRadius != pillRadius || outerRim.frame != pillBounds || outerRim.cornerRadius != pillRadius {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                for layer in [rim, outerRim] {
+                    if layer.frame != pillBounds { layer.frame = pillBounds }
+                    if layer.cornerRadius != pillRadius { layer.cornerRadius = pillRadius }
+                    if layer.cornerCurve != .continuous { layer.cornerCurve = .continuous }
+                }
+                CATransaction.commit()
             }
-            CATransaction.commit()
             leftEnd = pill.frame.minX - Metrics.space4
         }
         let labelX = pageIcon.isHidden ? padding - PaletteText.textInset(pageLabel) : pageIcon.frame.maxX + Metrics.space3
         let height = PaletteText.height(pageLabel)
-        pageLabel.frame = pixelAligned(NSRect(x: labelX, y: PaletteText.capCenteredY(pageLabel, height: height, midY: midY),
-                                              width: max(0, leftEnd - labelX), height: height))
+        place(pageLabel, pixelAligned(NSRect(x: labelX, y: PaletteText.capCenteredY(pageLabel, height: height, midY: midY),
+                                             width: max(0, leftEnd - labelX), height: height)))
         if !crumbs.isEmpty { layoutCrumbs(from: labelX, to: leftEnd) }
         if !hints.isEmpty {
             let hintsX = padding - PaletteText.textInset(hintsLabel)
             let hintsHeight = PaletteText.height(hintsLabel)
-            hintsLabel.frame = pixelAligned(NSRect(x: hintsX, y: PaletteText.capCenteredY(hintsLabel, height: hintsHeight, midY: midY),
-                                                   width: max(0, leftEnd - hintsX), height: hintsHeight))
+            place(hintsLabel, pixelAligned(NSRect(x: hintsX, y: PaletteText.capCenteredY(hintsLabel, height: hintsHeight, midY: midY),
+                                                  width: max(0, leftEnd - hintsX), height: hintsHeight)))
         }
     }
+
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
 
     /// "@ Tabs  # Workspaces  …" as the foot draws it (Lucas 2026-12-07: "more concise; colours and font sizes"):
     /// each prefix in the medium face and the secondary ink, as a key to type, its title in the regular face and the
@@ -260,15 +266,16 @@ final class PaletteFooterView: NSView {
         let titleFont = PaletteLayout.headerFont, prefixFont = PaletteLayout.emphasized(titleFont.pointSize)
         // Each gap rides on a real space, so the line still reads "@ Tabs # Workspaces" to VoiceOver and a copy.
         let space = (" " as NSString).size(withAttributes: [.font: titleFont]).width
-        func gap(_ width: CGFloat) -> NSAttributedString {
-            NSAttributedString(string: " ", attributes: [.font: titleFont, .kern: PaletteLayout.length(width) - space])
-        }
+        let gap4 = NSAttributedString(string: " ", attributes: [.font: titleFont, .kern: PaletteLayout.length(4) - space])
+        let gap14 = NSAttributedString(string: " ", attributes: [.font: titleFont, .kern: PaletteLayout.length(14) - space])
+        let prefixAttrs: [NSAttributedString.Key: Any] = [.font: prefixFont, .foregroundColor: Palette.textSecondary]
+        let titleAttrs: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: Palette.textTertiary]
         let text = NSMutableAttributedString()
         for (index, hint) in hints.enumerated() {
-            if index > 0 { text.append(gap(14)) }
-            text.append(NSAttributedString(string: hint.prefix, attributes: [.font: prefixFont, .foregroundColor: Palette.textSecondary]))
-            text.append(gap(4))
-            text.append(NSAttributedString(string: hint.title, attributes: [.font: titleFont, .foregroundColor: Palette.textTertiary]))
+            if index > 0 { text.append(gap14) }
+            text.append(NSAttributedString(string: hint.prefix, attributes: prefixAttrs))
+            text.append(gap4)
+            text.append(NSAttributedString(string: hint.title, attributes: titleAttrs))
         }
         return text
     }
@@ -295,13 +302,14 @@ final class PaletteFooterView: NSView {
         var first = 0
         while first < crumbs.count - 1, widths[first...].reduce(0, +) > right - x { first += 1 }
         var left = x
+        let crumbHeight = crumbs.first.map { PaletteText.height($0.label) } ?? 0
         for (index, crumb) in crumbs.enumerated() {
-            crumb.button.isHidden = index < first
-            guard index >= first else { continue }
-            let height = PaletteText.height(crumb.label)
-            let y = PaletteText.capCenteredY(crumb.label, height: height, midY: bounds.midY)
-            crumb.button.frame = pixelAligned(NSRect(x: left, y: y, width: widths[index], height: height))
-            crumb.label.frame = crumb.button.bounds
+            let hidden = index < first
+            if crumb.button.isHidden != hidden { crumb.button.isHidden = hidden }
+            guard !hidden else { continue }
+            let y = PaletteText.capCenteredY(crumb.label, height: crumbHeight, midY: bounds.midY)
+            place(crumb.button, pixelAligned(NSRect(x: left, y: y, width: widths[index], height: crumbHeight)))
+            place(crumb.label, crumb.button.bounds)
             left += widths[index]
         }
     }
@@ -321,12 +329,12 @@ final class PaletteFooterView: NSView {
         let wordsToKeys = keySize.width > 0 ? PaletteLayout.footWordsToKeys : 0
         let textWidth = max(0, labelSize.width - inset * 2)
         let width = leading + textWidth + wordsToKeys + keySize.width + trailing
-        button.frame = pixelAligned(NSRect(x: right - width, y: midY - height / 2, width: width, height: height))
+        place(button, pixelAligned(NSRect(x: right - width, y: midY - height / 2, width: width, height: height)))
         let bottom = button.frame.minY
         let labelY = PaletteText.capCenteredY(label, height: labelSize.height, midY: midY)
-        label.frame = button.pixelAligned(NSRect(x: leading - inset, y: labelY - bottom, width: labelSize.width, height: labelSize.height))
-        keys.frame = button.pixelAligned(NSRect(x: leading + textWidth + wordsToKeys, y: midY - keySize.height / 2 - bottom,
-                                                width: keySize.width, height: keySize.height))
+        place(label, button.pixelAligned(NSRect(x: leading - inset, y: labelY - bottom, width: labelSize.width, height: labelSize.height)))
+        place(keys, button.pixelAligned(NSRect(x: leading + textWidth + wordsToKeys, y: midY - keySize.height / 2 - bottom,
+                                               width: keySize.width, height: keySize.height)))
         // The legends center on the foot's middle, not on the snapped frame's (PaletteKeycapsView.legendMidY).
         keys.legendMidY = keys.convert(NSPoint(x: 0, y: midY), from: self).y
         return button.frame.minX

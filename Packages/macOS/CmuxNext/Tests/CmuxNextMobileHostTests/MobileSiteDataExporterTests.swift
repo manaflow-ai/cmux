@@ -145,4 +145,22 @@ struct MobileSiteDataExporterTests {
             isCurrent: { true }, readCookies: { [] })
         await #expect(throws: MobileSiteDataExportError.unavailable) { try await exporter.read(request) }
     }
+
+    @Test func domainMatchesSiteAndOfflineOwnerParity() {
+        func refMatch(_ rawDomain: String, site: String) -> Bool {
+            let domain = rawDomain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            return domain == site || domain.hasSuffix("." + site)
+        }
+        for site in ["example.com", "caf\u{00E9}.test", ""] {
+            for dom in ["", ".", "..", "example.com", ".EXAMPLE.COM.", "sub.example.com",
+                        "..sub.EXAMPLE.com..", "notexample.com", "sub.CAF\u{00C9}.test"] {
+                #expect(MobileSiteDataExporter.domainMatchesSite(dom, site: site) == refMatch(dom, site: site),
+                        "dom=\(dom) site=\(site)")
+            }
+        }
+        for key in ["", "\u{0}", "\u{0}team", "user\u{0}team", "user_only", "u\u{0}t\u{0}extra", "caf\u{00E9}\u{0}t"] {
+            let expected = key.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init).flatMap { $0.isEmpty ? nil : $0 }
+            #expect(IPhoneHostOffline.owner(of: key) == expected, "key=\(key)")
+        }
+    }
 }

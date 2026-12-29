@@ -5,7 +5,24 @@ import { intl } from "../../ui/intl";
 
 /** Rows the page can update with one click (outdated, no sudo needed, a channel the owner runs). */
 export function updatable(state: HarnessesState | null | undefined): HarnessRow[] {
-  return (state?.harnesses ?? []).filter((row) => offersUpdate(row) && !updateUnsettled(state, row.id));
+  const harnesses = state?.harnesses;
+  if (!harnesses || harnesses.length === 0) return [];
+  const jobs = state.jobs;
+  let unsettled: Set<string> | undefined;
+  if (jobs && jobs.length > 0) {
+    for (let i = 0; i < jobs.length; i += 1) {
+      const job = jobs[i]!;
+      if (job.state === "exited") continue;
+      if (!unsettled) unsettled = new Set();
+      for (let j = 0; j < job.profiles.length; j += 1) unsettled.add(job.profiles[j]!);
+    }
+  }
+  const out: HarnessRow[] = [];
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const row = harnesses[i]!;
+    if (offersUpdate(row) && !unsettled?.has(row.id)) out.push(row);
+  }
+  return out;
 }
 
 /** Whether a row shows Update: the owner refuses elevated plans and channels it cannot run. */
@@ -223,11 +240,13 @@ export function newestCheck(state: HarnessesState | null | undefined): number | 
   return newest;
 }
 
+const RELATIVE_TIME_OPTS: Intl.RelativeTimeFormatOptions = { numeric: "always", style: "short" };
+
 /** How long ago `then` was, in the page's locale ("5 min. ago"); null under a minute. */
 export function agoText(then: number, now: number, locale: string): string | null {
   const minutes = Math.floor((now - then) / 60_000);
   if (minutes < 1) return null;
-  const format = intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
+  const format = intl.RelativeTimeFormat(locale, RELATIVE_TIME_OPTS);
   if (minutes < 60) return format.format(-minutes, "minute");
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return format.format(-hours, "hour");

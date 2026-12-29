@@ -3006,7 +3006,7 @@ pub fn reset(snapshot: &Snapshot) {
             "raw-flock-baseline.tsv", "spawn-owner-baseline.tsv", "app-id-special-cases-baseline.tsv",
             "swift-type-scale-baseline.tsv", "focus-routes-baseline.tsv", "visible-only-baseline.tsv",
             "keychain-no-prompt-baseline.tsv", "classic-ids-baseline.tsv", "display-writes-baseline.tsv",
-            "native-scroll-edges-baseline.tsv"})
+            "native-scroll-edges-baseline.tsv", "dev-build-state-baseline.tsv"})
 
     def test_a_native_scroll_edges_row_the_push_lowers_is_taken(self):
         # check-native-scroll-edges.py's baseline (path, rule, hits, why): a push that removes a listed hand-drawn
@@ -3030,6 +3030,25 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertEqual((installed / name).read_text(), "# path\trule\thits\twhy\nA.swift\tfade-type\t1\ttab strip\n")
         self.assertEqual(sorted(taken), [f"{name}: A.swift fade-type 2 -> 1",
                                          f"{name}: B.swift scroll-gradient 1 -> 0 (row deleted)"])
+
+    def test_a_dev_build_state_row_the_push_lowers_or_renames_is_taken(self):
+        gate = sys.modules.get("prepush_gate")
+        if gate is None:
+            spec = importlib.util.spec_from_file_location("prepush_gate", SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules["prepush_gate"] = gate
+            spec.loader.exec_module(gate)
+        name = "dev-build-state-baseline.tsv"
+        self.write(f"scripts/cmux-next/{name}", "# path\tcount\treason\nA.swift\t1\tper build\n")
+        self.commit("pushed: A.swift lowered, B.swift deleted")
+        installed = self.root / "installed"
+        installed.mkdir()
+        (installed / name).write_text("# path\tcount\treason\nA.swift\t2\tper build\nB.swift\t1\tper build\n")
+
+        taken = gate.lower_ratchet_baselines(self.repo, "HEAD", installed)
+
+        self.assertEqual((installed / name).read_text(), "# path\tcount\treason\nA.swift\t1\tper build\n")
+        self.assertEqual(sorted(taken), [f"{name}: A.swift 2 -> 1", f"{name}: B.swift 1 -> 0 (row deleted)"])
 
     def test_classic_ids_entry_files_are_rows_of_the_baseline(self):
         # RFD 0212: a row lives in classic-ids-baseline.d/<path, / as %2F>.tsv. The installed copy's entry files fold

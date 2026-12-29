@@ -19,6 +19,10 @@ final class FileSidebarView: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private var current: URL?
     private var applying = false
     private var fontScale = Typography.userScale
+    private var indexByStandardizedURL: [URL: Int] = [:]
+    private var favoriteRange: ClosedRange<Int>?
+    private(set) var indexBuildCount = 0
+    private(set) var selectionWriteCount = 0
     /// The current drag's files and whether all are folders, read once per drag (`draggingSequenceNumber`):
     /// the table asks `validateDrop` on every pointer move, and its pasteboard never changes mid-drag.
     private var dragFiles: (sequence: Int, urls: [URL], allFolders: Bool)?
@@ -45,10 +49,30 @@ final class FileSidebarView: NSObject, NSTableViewDataSource, NSTableViewDelegat
         scroll.drawsBackground = false
     }
 
+    private func rebuildRowIndex() {
+        var map = [URL: Int](minimumCapacity: rows.count)
+        var firstFavorite: Int?
+        var lastFavorite: Int?
+        for (index, row) in rows.enumerated() {
+            if let url = row.url?.standardizedFileURL, map[url] == nil {
+                map[url] = index
+            }
+            if case .favorite = row {
+                if firstFavorite == nil { firstFavorite = index }
+                lastFavorite = index
+            }
+        }
+        indexByStandardizedURL = map
+        favoriteRange = if let firstFavorite, let lastFavorite { firstFavorite...lastFavorite } else { nil }
+        indexBuildCount += 1
+    }
+
     /// Shows these rows, highlighting the one at `folder`.
     func show(_ rows: [FileSidebarRow], current folder: URL) {
-        if rows != self.rows {
+        let rowsChanged = rows != self.rows
+        if rowsChanged {
             self.rows = rows
+            rebuildRowIndex()
             table.reloadData()
         }
         if fontScale != Typography.userScale {
@@ -58,14 +82,19 @@ final class FileSidebarView: NSObject, NSTableViewDataSource, NSTableViewDelegat
                 for case let cell as FileSidebarCell in view.subviews { cell.show(rows[index], eject: actions.eject) }
             }
         }
-        current = folder.standardizedFileURL
+        let nextCurrent = folder.standardizedFileURL
+        current = nextCurrent
+        let targetIndex = indexByStandardizedURL[nextCurrent]
+        let expectedSelection = targetIndex.map { IndexSet(integer: $0) } ?? IndexSet()
+        guard rowsChanged || table.selectedRowIndexes != expectedSelection else { return }
         applying = true
-        if let index = rows.firstIndex(where: { $0.url?.standardizedFileURL == current }) {
+        if let index = targetIndex {
             table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         } else {
             table.deselectAll(nil)
         }
         applying = false
+        selectionWriteCount += 1
     }
 
     @objc private func clicked() {
@@ -129,8 +158,7 @@ final class FileSidebarView: NSObject, NSTableViewDataSource, NSTableViewDelegat
             return info.draggingSourceOperationMask.contains(.move) ? .move : .copy
         }
         // Between rows: only inside Favorites, and only folders.
-        let favorites = rows.indices.filter { if case .favorite = rows[$0] { return true } else { return false } }
-        guard let first = favorites.first, let last = favorites.last, (first...(last + 1)).contains(row),
+        guard let range = favoriteRange, (range.lowerBound...(range.upperBound + 1)).contains(row),
               allFolders else { return [] }
         return .link
     }

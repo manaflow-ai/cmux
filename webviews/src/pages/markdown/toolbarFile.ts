@@ -15,7 +15,11 @@ export interface ToolbarFileState {
 }
 
 function fileName(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? path;
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return path;
+  const slash = path.lastIndexOf("/", end - 1);
+  return slash < 0 ? path.slice(0, end) : path.slice(slash + 1, end);
 }
 
 /** The toolbar's file label: `loading` while a file loads, null when the omnibar names the file. */

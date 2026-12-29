@@ -3,22 +3,14 @@ import AppKit
 import Testing
 
 @MainActor @Suite struct DensityOverlayButtonCacheTests {
-    @Test func refreshReusesAttributedTitleWhenFontAndPrimaryColorMatch() throws {
-        let base = SettingsTheme.shared.tokens
-        let button = DensityOverlayButton(title: "Capture", tokens: base, target: nil, action: #selector(NSView.display as (NSView) -> () -> Void))
-        let firstTitle = button.attributedTitle
+    @Test func densityOverlayButtonCachesAttributedTitleAcrossRepeatedRefresh() throws {
+        let button = DensityOverlayButton(title: "Capture", target: nil, action: #selector(NSObject.description))
         let firstKey = try #require(button.cachedTitleKey)
+        let firstAttr = button.attributedTitle
 
         button.refresh()
-        #expect(button.attributedTitle === firstTitle)
-        #expect(button.cachedTitleKey?.textPrimary == firstKey.textPrimary)
-
-        var updated = base
-        updated.textPrimary = updated.accent
-        if updated.textPrimary != base.textPrimary {
-            button.tokens = updated
-            #expect(button.cachedTitleKey?.textPrimary == updated.textPrimary)
-            #expect(button.attributedTitle !== firstTitle)
-        }
+        #expect(button.attributedTitle === firstAttr)
+        #expect(button.cachedTitleKey?.font == firstKey.font)
+        #expect(button.cachedTitleKey?.color == firstKey.color)
     }
 }

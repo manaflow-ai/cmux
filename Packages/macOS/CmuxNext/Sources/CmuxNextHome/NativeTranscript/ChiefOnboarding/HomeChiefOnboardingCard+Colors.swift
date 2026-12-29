@@ -38,18 +38,33 @@ extension HomeChiefOnboardingCard {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        for view in [bubble, askBubble, noteBubble] + history.flatMap({ [$0.message, $0.ask] }) {
-            view.applyColors(fill: colors.bubble, text: colors.bubbleText)
+        bubble.applyColors(fill: colors.bubble, text: colors.bubbleText)
+        askBubble.applyColors(fill: colors.bubble, text: colors.bubbleText)
+        noteBubble.applyColors(fill: colors.bubble, text: colors.bubbleText)
+        for entry in history {
+            entry.message.applyColors(fill: colors.bubble, text: colors.bubbleText)
+            entry.ask.applyColors(fill: colors.bubble, text: colors.bubbleText)
+            entry.answer.applyColors(gradient: colors.sent, stops: colors.sentStops, text: colors.sentText)
         }
-        for view in retries.map(\.reply) { view.applyColors(fill: colors.bubble, text: colors.bubbleText) }
-        for sent in history.map(\.answer) + retries.map(\.sent) {
-            sent.applyColors(gradient: colors.sent, stops: colors.sentStops, text: colors.sentText)
+        for entry in retries {
+            entry.reply.applyColors(fill: colors.bubble, text: colors.bubbleText)
+            entry.sent.applyColors(gradient: colors.sent, stops: colors.sentStops, text: colors.sentText)
         }
         setupView.applyInk(ink)
-        surface.layer?.backgroundColor = ink.card.cgColor
-        surface.layer?.borderColor = ink.separatorStrong.cgColor
-        surface.layer?.borderWidth = hairline
-        for view in separators { view.layer?.backgroundColor = ink.separator.cgColor }
+        let cardBG = ink.card.cgColor
+        let borderCG = ink.separatorStrong.cgColor
+        let lineWidth = hairline
+        if let surfaceLayer = surface.layer {
+            if surfaceLayer.backgroundColor != cardBG { surfaceLayer.backgroundColor = cardBG }
+            if surfaceLayer.borderColor != borderCG { surfaceLayer.borderColor = borderCG }
+            if surfaceLayer.borderWidth != lineWidth { surfaceLayer.borderWidth = lineWidth }
+        }
+        let sepCG = ink.separator.cgColor
+        for view in separators {
+            if let sepLayer = view.layer, sepLayer.backgroundColor != sepCG {
+                sepLayer.backgroundColor = sepCG
+            }
+        }
         primary.applyInk(.init(text: colors.onAccent, hoverText: colors.onAccent, fill: colors.accent,
                                hoverFill: colors.accent.blended(withFraction: 0.08, of: .white) ?? colors.accent,
                                pressedFill: colors.accent.blended(withFraction: 0.15, of: .black) ?? colors.accent))
@@ -65,13 +80,24 @@ extension HomeChiefOnboardingCard {
         modeSegments.applyInk(ink, hover: ink.hover)
         autoRouteSwitch.applyColors(on: ink.switchOn, off: ink.switchOff)
         avatar.applyInk(ink)
-        nameFieldBox.layer?.backgroundColor = ink.field.cgColor
-        nameFieldBox.layer?.borderColor = ink.fieldBorder.cgColor
-        nameFieldBox.layer?.borderWidth = hairline
+        let fieldBG = ink.field.cgColor
+        let fieldBorder = ink.fieldBorder.cgColor
+        if let fieldLayer = nameFieldBox.layer {
+            if fieldLayer.backgroundColor != fieldBG { fieldLayer.backgroundColor = fieldBG }
+            if fieldLayer.borderColor != fieldBorder { fieldLayer.borderColor = fieldBorder }
+            if fieldLayer.borderWidth != lineWidth { fieldLayer.borderWidth = lineWidth }
+        }
         nameField.textColor = ink.text
-        nameField.placeholderAttributedString = NSAttributedString(string: HomeChiefOnboardingStrings.name, attributes: [
-            .foregroundColor: ink.tertiary, .font: nameField.font ?? NSFont.systemFont(ofSize: TypeScale.Base.body),
-        ])
+        let placeholderText = HomeChiefOnboardingStrings.name
+        let placeholderFont = nameField.font ?? NSFont.systemFont(ofSize: TypeScale.Base.body)
+        if cachedPlaceholderKey?.text != placeholderText
+            || cachedPlaceholderKey?.font != placeholderFont
+            || cachedPlaceholderKey?.color != ink.tertiary {
+            cachedPlaceholderKey = (placeholderText, placeholderFont, ink.tertiary)
+            nameField.placeholderAttributedString = NSAttributedString(string: placeholderText, attributes: [
+                .foregroundColor: ink.tertiary, .font: placeholderFont,
+            ])
+        }
         (nameField.currentEditor() as? NSTextView)?.insertionPointColor = ink.text
         for row in features { row.applyColors(primary: ink.text, secondary: ink.secondary, tile: ink.insetStrong) }
         for tile in tiles { tile.applyInk(ink, accent: ink.blue) }

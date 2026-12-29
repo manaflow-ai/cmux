@@ -190,6 +190,49 @@ if [[ -z "${DEVELOPER_DIR:-}" ]]; then
 fi
 
 echo "check-release-compile: $(xcodebuild -version | tr '\n' ' ')(ARCHS=$archs, $configuration$bench_label)"
+# When invoked directly without explicit CMUX_NEXT_RELEASE_XCODE_SETTINGS (e.g. hourly release-compile
+# steps on CI Macs), auto-enable Xcode content-addressed compilation caching so throwaway scratch
+# DerivedData directories replay unchanged Swift/Clang compile jobs instead of cold-recompiling ~1,880
+# files (~14+ Mac-min). On hosts with a live fleet-cas daemon we attach the remote plugin; on hosts
+# without one (e.g. AWS Macs) we use a persistent local CAS under $CI_SHARED_CACHE_DIR when Xcode >= 27
+# supports path-portable *_OTHER_PREFIX_MAPPINGS (or when building in a kept DerivedData path).
+if [[ -z "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}" && "${#extra_settings[@]}" -eq 0 \
+    && "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 && "${CMUX_NEXT_RELEASE_AUTO_CAS:-1}" != 0 \
+    && -f "$repo_root/scripts/cmux-next/lib/compilation-cache.sh" ]]; then
+  # shellcheck source=lib/compilation-cache.sh
+  source "$repo_root/scripts/cmux-next/lib/compilation-cache.sh"
+  mkdir -p "$derived_data"
+  cas_real_dd="$(cd "$derived_data" && pwd -P)"
+  cas_real_repo="$(cd "$repo_root" && pwd -P)"
+  fleet_plugin_lines=()
+  while IFS= read -r setting; do
+    [[ -n "$setting" ]] && fleet_plugin_lines+=("$setting")
+  done < <(cmux_next_fleet_cas_plugin_settings)
+  if (( ${#fleet_plugin_lines[@]} > 0 )); then
+    while IFS= read -r setting; do
+      [[ -n "$setting" ]] && extra_settings+=("$setting")
+    done < <(cmux_next_cas_settings "$cas_real_dd" "$cas_real_repo")
+    extra_settings+=("${fleet_plugin_lines[@]}")
+    echo "check-release-compile: auto-enabled fleet-cas compilation cache"
+  elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+    cas_xcode_major=""
+    cas_dev_dir="${DEVELOPER_DIR:-}"
+    [[ -n "$cas_dev_dir" ]] || cas_dev_dir="$(xcode-select -p 2>/dev/null || true)"
+    if [[ -n "$cas_dev_dir" && -f "$cas_dev_dir/../version.plist" ]]; then
+      cas_xcode_major="$(sed -n "/<key>CFBundleShortVersionString<\/key>/{n;s/.*<string>\([0-9][0-9]*\).*/\1/p;}" "$cas_dev_dir/../version.plist" | head -n 1)"
+    fi
+    if (( kept_path )) || [[ -n "$cas_xcode_major" && "$cas_xcode_major" =~ ^[0-9]+$ && "$cas_xcode_major" -ge 27 ]]; then
+      local_cas_path="$CI_SHARED_CACHE_DIR/xcode-release-cas"
+      if mkdir -p "$local_cas_path" 2>/dev/null && [[ -w "$local_cas_path" ]]; then
+        while IFS= read -r setting; do
+          [[ -n "$setting" ]] && extra_settings+=("$setting")
+        done < <(cmux_next_cas_settings "$cas_real_dd" "$cas_real_repo")
+        extra_settings+=("COMPILATION_CACHE_CAS_PATH=$local_cas_path")
+        echo "check-release-compile: auto-enabled local compilation cache at $local_cas_path"
+      fi
+    fi
+  fi
+fi
 cd "$repo_root/Packages/macOS/CmuxNext"
 build() {
   build_attempt=$((build_attempt + 1))
@@ -204,6 +247,7 @@ build() {
     ${package_update_args[@]+"${package_update_args[@]}"} \
     ARCHS="$archs" ONLY_ACTIVE_ARCH=NO \
     COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
+    DEBUG_INFORMATION_FORMAT=dwarf DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO \
     OTHER_SWIFT_FLAGS="$swift_other_flags" \
     ${size_opt_settings[@]+"${size_opt_settings[@]}"} \
     ${extra_settings[@]+"${extra_settings[@]}"} \

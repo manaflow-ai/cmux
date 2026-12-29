@@ -67,10 +67,10 @@ export class HarnessProfiles {
       startModel,
       model,
       modes,
-      ...(modeless ? { modeless: true as const } : {}),
       configOptions,
       promptCapabilities,
     };
+    if (modeless) next.modeless = true;
     profiles.set(summary.harness, next);
     this.lastSerialized = undefined;
     this.save();

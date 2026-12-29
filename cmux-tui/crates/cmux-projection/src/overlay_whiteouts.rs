@@ -41,7 +41,8 @@ impl Overlay {
         if appended.is_err() {
             return false;
         }
-        let logged = self.whiteouts_logged.fetch_add(count, Ordering::Relaxed) + count;
+        let logged =
+            self.whiteouts_logged.fetch_add(count, Ordering::Relaxed).saturating_add(count);
         if whiteouts_due(logged, inner.whiteouts.len()) {
             // The log already says it all; a compaction that fails leaves it as it was.
             let _ = self.write_whiteouts(inner);

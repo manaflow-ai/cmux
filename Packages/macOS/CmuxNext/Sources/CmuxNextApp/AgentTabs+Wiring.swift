@@ -1,6 +1,6 @@
 import CmuxNextAccounts
 import CmuxNextActions
-import CmuxNextAgentLanes; import CmuxNextAgentPane; import CmuxNextApps; import CmuxNextPages
+import CmuxNextAgentLanes; import CmuxNextAgentList; import CmuxNextAgentPane; import CmuxNextApps; import CmuxNextPages
 import CmuxNextAppCore
 import CmuxNextCloud
 import CmuxNextCompat
@@ -111,7 +111,7 @@ extension AgentTabStore {
         return firstChats.removeValue(forKey: workspace.handle)
     }
 
-    private static func makePaneShared(_ services: AppServices) -> AgentPaneShared { let panels: @MainActor () -> (any PagePanelsProvider)? = { [weak apps = services.apps.client] in apps.map(AppsPanelsPageProvider.init(client:)) }; let customize = PageRoute(prefix: CustomizeChatPage.namespace, provider: CustomizeChatPage.shared); return AgentPaneShared(openPanel: services.openPanel, eventSources: services.personInput.sources, makePanelProvider: panels, customizeRoute: customize, actAsMe: services.personInput.actAsMe, flickerLog: AgentPageFlickerLog.forAppRun(), focusLoss: { [weak focusLog = services.focusLog] window, detail in focusLog?.pageInputBlurred(window: window, detail: detail) }, hostMarks: services.personInput.hostMarks, computerUseState: { [weak services] in services.map { let setup = $0.onboarding.computerUseSetup; return AgentPaneComputerUseState(phase: (setup.rechecking ? .starting : setup.phase).rawValue, granted: setup.permissions.accessibility && setup.permissions.screenRecording) } }, wireProjectPalette: AgentPaneShared.projectPaletteWiring { [weak services] in services?.palette }, viewerAnnotations: ViewerAnnotationRelay(chat: { [weak services] owner in services.flatMap { ChatQuoteDelivery.chat(for: owner, services: $0) } }, fallback: { [weak services] annotation in services.map { ChatQuoteDelivery(services: $0).deliver(annotation: annotation) } ?? false })) }
+    private static func makePaneShared(_ services: AppServices) -> AgentPaneShared { let panels: @MainActor () -> (any PagePanelsProvider)? = { [weak apps = services.apps.client] in apps.map(AppsPanelsPageProvider.init(client:)) }; let customize = PageRoute(prefix: CustomizeChatPage.namespace, provider: CustomizeChatPage.shared); let chatRows: @MainActor (String, @escaping @Sendable (String) -> Void) -> any ChatRowsHosting = { path, deliver in AcpmuxChatRowsHost(socketPath: path, deliver: deliver) }; return AgentPaneShared(openPanel: services.openPanel, eventSources: services.personInput.sources, makePanelProvider: panels, customizeRoute: customize, actAsMe: services.personInput.actAsMe, flickerLog: AgentPageFlickerLog.forAppRun(), focusLoss: { [weak focusLog = services.focusLog] window, detail in focusLog?.pageInputBlurred(window: window, detail: detail) }, hostMarks: services.personInput.hostMarks, computerUseState: { [weak services] in services.map { let setup = $0.onboarding.computerUseSetup; return AgentPaneComputerUseState(phase: (setup.rechecking ? .starting : setup.phase).rawValue, granted: setup.permissions.accessibility && setup.permissions.screenRecording) } }, wireProjectPalette: AgentPaneShared.projectPaletteWiring { [weak services] in services?.palette }, viewerAnnotations: ViewerAnnotationRelay(chat: { [weak services] owner in services.flatMap { ChatQuoteDelivery.chat(for: owner, services: $0) } }, fallback: { [weak services] annotation in services.map { ChatQuoteDelivery(services: $0).deliver(annotation: annotation) } ?? false }), makeChatRowsHost: chatRows) }
     /// The agent tabs' view store of `services`, wired to every machine's tree and daemon.
     static func wired(to services: AppServices) -> AgentTabStore {
         let shared: AgentPaneShared = makePaneShared(services)
@@ -246,10 +246,10 @@ extension AgentTabStore {
             guard let services else { return false }
             // A Cloud v2 chat's Browser takes its machine's localhost and its Terminal runs there.
             if CloudChatFocus.openOnCloud(kind, chat: chat, cwd: cwd, services: services) { return true }
-            guard let (_, pane) = services.locateTab(chat.key, onMachine: chat.machine), let source = services.paneController(for: pane) else { return false }
+            guard let (tab, pane) = services.locateTab(chat.key, onMachine: chat.machine), let source = services.paneController(for: pane) else { return false }
+            if kind == .terminal, source.daemon.isLocal, services.remoteTerminals.openPeerTerminalIfNeeded(for: tab, from: source, cwd: cwd) { return true }
             switch ChatColumnPlacement.resolve(from: source, services: services) { case .dockChat, .besideDock: return false; case .here, .tab: if kind == .terminal, services.linkOpener.terminalSplitsAtOnce(from: source) { return false } }
-            // As their splits did: a browser keeps its address bar focused through the move; with Ghostty's
-            // `split-inherit-working-directory = false` (the header passes no folder) a terminal starts in the home folder.
+            // As their splits did: a browser keeps address focus; a terminal with no folder starts in home.
             let start = cwd ?? NewTerminalStart.uninherited(.split, services: services, daemon: source.daemon, besides: nil)
             return services.linkOpener.open(from: source, besideChat: true, kind: kind, opening: .tool, focusing: kind == .browser ? .addressBar : .content, split: kind == .browser ? services.linkOpener.browserSplit(nil) : nil) { target, placed in
                 guard kind == .browser else { guard target.daemon.connection != nil else { return false }; target.newTerminalTab(cwd: start, daemonResolvesCwd: true, placementOwner: placed != nil, then: placed); return true }

@@ -16,18 +16,32 @@ export const liveLineTokensOf = (value: unknown): LiveLineTokens =>
 
 let current: LiveLineTokens = "off";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The host's `display` values (chatDisplay.ts `setChatDisplay`).
 export function configureLiveLineTokens(values: Record<string, unknown>): void {
   const next = liveLineTokensOf(values[LIVE_LINE_TOKENS_KEY]);
   if (next === current) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 

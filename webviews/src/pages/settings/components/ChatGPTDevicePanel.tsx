@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useStore } from "../context";
 import type { ChatGPTDeviceState, ModelDeviceProvider, ModelsState } from "../ops";
 import { t } from "../strings";
@@ -7,6 +8,62 @@ import { ConnectionError, ConnectionFooter, SignInWaiting } from "./ModelConnect
 import { chatgptErrorText, type Run } from "./modelConnections";
 
 const successDisplayMs = 1500;
+
+function scheduleVisibleTimeout(delayMs: number, onFire: () => void): () => void {
+  const start = Date.now();
+  // timeout: device panel countdown/auto-close deadline (hibernates while hidden)
+  const dueAt = start + delayMs;
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe = () => {};
+  const finish = () => {
+    if (done) return;
+    done = true;
+    timer = undefined;
+    unsubscribe();
+    onFire();
+  };
+  const arm = (at = Date.now()) => {
+    if (done || timer !== undefined || isPageHidden()) return;
+    const remaining = Math.max(0, dueAt - at);
+    if (remaining === 0) {
+      finish();
+      return;
+    }
+    // timeout: wait for device dialog countdown or auto-close window (hibernates while hidden)
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (done) return;
+      const current = Date.now();
+      if (current < dueAt) {
+        arm(current);
+        return;
+      }
+      finish();
+    }, remaining);
+  };
+  arm(start);
+  if (!done) {
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      arm();
+    });
+  }
+  return () => {
+    done = true;
+    unsubscribe();
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+}
 
 const providerNames: Record<ModelDeviceProvider, string> = {
   chatgpt: "ChatGPT",
@@ -136,16 +193,14 @@ export function ChatGPTDeviceForm({
   );
   useEffect(() => {
     if (!connected) return;
-    const timer = setTimeout(() => close(), successDisplayMs);
-    return () => clearTimeout(timer);
+    return scheduleVisibleTimeout(successDisplayMs, () => close());
   }, [connected]);
   const expiresAt = state?.phase === "waiting" && state.userCode ? state.expiresAt : undefined;
   const [now, setNow] = useState(Date.now);
   const seconds = expiresAt === undefined ? undefined : Math.max(0, Math.ceil((expiresAt * 1000 - now) / 1000));
   useEffect(() => {
     if (expiresAt === undefined || seconds === 0) return;
-    const timer = setTimeout(() => setNow(Date.now()), 1000);
-    return () => clearTimeout(timer);
+    return scheduleVisibleTimeout(1_000, () => setNow(Date.now()));
   }, [expiresAt, now, seconds]);
   const expired = seconds === 0 || (state?.phase === "failed" && state.error === "expired_token");
   // A renewal dialog opens a new attempt even when the host still holds the last plan error.

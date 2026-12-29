@@ -9,6 +9,8 @@
 // composer passes the pointer through beside its card (bottomStack.css), and the other parts' bands,
 // which take the pointer so nothing reaches the masked rows under them, send the wheel on here.
 
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 /// The event's vertical distance in pixels (a line is 16px, a page the scroller's height).
 export function wheelPixels(event: Pick<WheelEvent, "deltaY" | "deltaMode">, pageHeight: number): number {
   if (event.deltaMode === 1) return event.deltaY * 16;
@@ -65,8 +67,27 @@ export function installWheelPassThrough(
     if (!target || !passesThrough(target) || scroller.contains(target)) return;
     forwardWheel(scroller, event, scrollBy);
   };
-  main.addEventListener("wheel", onWheel, { passive: true });
-  return () => main.removeEventListener("wheel", onWheel);
+  const doc = main.ownerDocument;
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    main.addEventListener("wheel", onWheel, { passive: true });
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    main.removeEventListener("wheel", onWheel);
+  };
+  if (!isPageHidden(doc)) attach();
+  const unsubscribe = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return () => {
+    unsubscribe();
+    detach();
+  };
 }
 
 /// Whether a box from `target` up to `stop` (not included) can still scroll `deltaY` its way.
@@ -92,6 +113,25 @@ export function installDockWheelHold(dock: HTMLElement): () => void {
     if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
     if (!scrollsUnder(target, dock, event.deltaY)) event.preventDefault();
   };
-  dock.addEventListener("wheel", onWheel, { passive: false });
-  return () => dock.removeEventListener("wheel", onWheel);
+  const doc = dock.ownerDocument;
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    dock.addEventListener("wheel", onWheel, { passive: false });
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    dock.removeEventListener("wheel", onWheel);
+  };
+  if (!isPageHidden(doc)) attach();
+  const unsubscribe = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return () => {
+    unsubscribe();
+    detach();
+  };
 }

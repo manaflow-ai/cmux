@@ -2,6 +2,7 @@
 import { createContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { renderFrameCSS } from "./renderBase";
 import { RENDER_FRAME_MIN_HEIGHT } from "./renderCall";
+import { isPageHidden } from "../../../ui/visibleInterval";
 
 const EXPANDED_MAX_HEIGHT = 4000;
 const RENDER_FRAME_REPORTED_MIN_HEIGHT = 40;
@@ -62,6 +63,7 @@ function isOpaqueOrigin(origin: string): boolean {
 }
 
 function isFrameVisibleInViewport(element: HTMLIFrameElement): boolean {
+  if (isPageHidden(element.ownerDocument)) return false;
   if (typeof window === "undefined" || typeof element.getBoundingClientRect !== "function") return true;
   const rect = element.getBoundingClientRect();
   // jsdom returns an all-zero rect (0x0) for elements; allow only when layout isn't simulated.
@@ -125,17 +127,22 @@ export function useRenderFrame(
       if (message.type === "cmux-render-ready") {
         if (sent) return;
         sent = true;
-        target.postMessage(
-          {
-            type: "cmux-render",
-            html,
-            css: renderFrameCSS(),
-            actionsEnabled,
-            ...(actionToken ? { actionToken } : {}),
-            ...(measureHeight ? {} : { measureHeight: false }),
-          },
-          "*",
-        );
+        const payload: {
+          type: "cmux-render";
+          html: string;
+          css: string;
+          actionsEnabled: boolean;
+          actionToken?: string;
+          measureHeight?: false;
+        } = {
+          type: "cmux-render",
+          html,
+          css: renderFrameCSS(),
+          actionsEnabled,
+        };
+        if (actionToken) payload.actionToken = actionToken;
+        if (!measureHeight) payload.measureHeight = false;
+        target.postMessage(payload, "*");
       } else if (
         measureHeight &&
         message.type === "cmux-render-size" &&

@@ -1,5 +1,6 @@
 import AppKit
 import CmuxAgentBrands
+import CmuxNextActions
 import Foundation
 
 /// The page's text: every title at once, each terminal's and transcript's text as its read ends.
@@ -219,7 +220,7 @@ extension GlobalSearchChatSource {
         var subtitle = tab.place
         if case .transcript(let harness) = hit.origin { subtitle += " · " + agentName(harness) }
         let symbol: String = if case .transcript = hit.origin { "bubble.left.and.text.bubble.right" } else { tab.symbol }
-        return PaletteItem(
+        var item = PaletteItem(
             id: "globalSearch.tab.\(hit.tabID)",
             title: line.map { GlobalSearchCorpus.snippet($0, words: words) } ?? tab.title,
             subtitle: subtitle,
@@ -230,13 +231,15 @@ extension GlobalSearchChatSource {
                 tab.reveal(needle)
             }),
             secondary: line.map { [copyLineCommand($0, title: labels.copyLine, done: done)] } ?? [])
+        item.hoverTarget = ActionTargetRef(kind: .tab, id: hit.tabID)
+        return item
     }
 
     private static func openChatTabItem(_ hit: GlobalSearchChatHit, words: [String], in tab: OpenTab, labels: Labels,
                                         done: @escaping @MainActor () -> Void) -> PaletteItem {
         var subtitle = tab.place
         if let harness = hit.harness, !harness.isEmpty { subtitle += " · " + agentName(harness) }
-        return PaletteItem(
+        var item = PaletteItem(
             id: "globalSearch.tab.\(tab.tabID)",
             title: hit.line.map { GlobalSearchCorpus.snippet($0, words: words) } ?? tab.title,
             subtitle: subtitle,
@@ -248,6 +251,8 @@ extension GlobalSearchChatSource {
                 tab.revealChat(hit.revealTurn)
             }),
             secondary: hit.line.map { [copyLineCommand($0, title: labels.copyLine, done: done)] } ?? [])
+        item.hoverTarget = ActionTargetRef(kind: .tab, id: tab.tabID)
+        return item
     }
 
     private static func chatItem(_ hit: GlobalSearchChatHit, words: [String], labels: Labels,

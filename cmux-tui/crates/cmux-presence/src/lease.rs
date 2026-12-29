@@ -30,29 +30,103 @@ enum Change {
 
 impl Delta {
     pub fn between(old: &Presence, new: &Presence) -> Option<Self> {
-        if old.id != new.id || old.epoch >= new.epoch {
+        if old.epoch >= new.epoch || old.id != new.id {
             return None;
         }
-        let mut changes = Vec::new();
-        macro_rules! changed {
-            ($variant:ident, $($field:ident).+) => {
-                if old.$($field).+ != new.$($field).+ {
-                    changes.push(Change::$variant(new.$($field).+.clone()));
-                }
-            };
+        const KIND: u16 = 1 << 0;
+        const NAME: u16 = 1 << 1;
+        const COLOR: u16 = 1 << 2;
+        const AVATAR_REF: u16 = 1 << 3;
+        const STATUS: u16 = 1 << 4;
+        const SPACE: u16 = 1 << 5;
+        const WORKSPACE: u16 = 1 << 6;
+        const CHAT: u16 = 1 << 7;
+        const FILE: u16 = 1 << 8;
+        const DOING: u16 = 1 << 9;
+        const FOLLOWING: u16 = 1 << 10;
+        const LEASE_MS: u16 = 1 << 11;
+
+        let mut mask = 0u16;
+        if old.kind != new.kind {
+            mask |= KIND;
         }
-        changed!(Kind, kind);
-        changed!(Name, name);
-        changed!(Color, color);
-        changed!(AvatarRef, avatar_ref);
-        changed!(Status, status);
-        changed!(Space, location.space);
-        changed!(Workspace, location.workspace);
-        changed!(Chat, location.chat);
-        changed!(File, location.file);
-        changed!(Doing, doing);
-        changed!(Following, following);
-        changed!(LeaseMs, lease_ms);
+        if old.name != new.name {
+            mask |= NAME;
+        }
+        if old.color != new.color {
+            mask |= COLOR;
+        }
+        if old.avatar_ref != new.avatar_ref {
+            mask |= AVATAR_REF;
+        }
+        if old.status != new.status {
+            mask |= STATUS;
+        }
+        if old.location.space != new.location.space {
+            mask |= SPACE;
+        }
+        if old.location.workspace != new.location.workspace {
+            mask |= WORKSPACE;
+        }
+        if old.location.chat != new.location.chat {
+            mask |= CHAT;
+        }
+        if old.location.file != new.location.file {
+            mask |= FILE;
+        }
+        if old.doing != new.doing {
+            mask |= DOING;
+        }
+        if old.following != new.following {
+            mask |= FOLLOWING;
+        }
+        if old.lease_ms != new.lease_ms {
+            mask |= LEASE_MS;
+        }
+
+        let changes = if mask == 0 {
+            Vec::new()
+        } else {
+            let cap = usize::try_from(mask.count_ones()).unwrap_or(0);
+            let mut v = Vec::with_capacity(cap);
+            if mask & KIND != 0 {
+                v.push(Change::Kind(new.kind));
+            }
+            if mask & NAME != 0 {
+                v.push(Change::Name(new.name.clone()));
+            }
+            if mask & COLOR != 0 {
+                v.push(Change::Color(new.color.clone()));
+            }
+            if mask & AVATAR_REF != 0 {
+                v.push(Change::AvatarRef(new.avatar_ref.clone()));
+            }
+            if mask & STATUS != 0 {
+                v.push(Change::Status(new.status));
+            }
+            if mask & SPACE != 0 {
+                v.push(Change::Space(new.location.space.clone()));
+            }
+            if mask & WORKSPACE != 0 {
+                v.push(Change::Workspace(new.location.workspace.clone()));
+            }
+            if mask & CHAT != 0 {
+                v.push(Change::Chat(new.location.chat.clone()));
+            }
+            if mask & FILE != 0 {
+                v.push(Change::File(new.location.file.clone()));
+            }
+            if mask & DOING != 0 {
+                v.push(Change::Doing(new.doing));
+            }
+            if mask & FOLLOWING != 0 {
+                v.push(Change::Following(new.following.clone()));
+            }
+            if mask & LEASE_MS != 0 {
+                v.push(Change::LeaseMs(new.lease_ms));
+            }
+            v
+        };
         Some(Self { id: old.id.clone(), base: old.epoch, epoch: new.epoch, changes })
     }
 }

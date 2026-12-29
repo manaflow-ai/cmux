@@ -1,3 +1,4 @@
+@testable import CmuxNextBrowser
 @testable import CmuxNextBrowserCore
 import CryptoKit
 import Foundation

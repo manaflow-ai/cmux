@@ -27,7 +27,8 @@ export function restoreComposerDraft(
     handle.restore(text, attachments);
     return;
   }
-  heldBack.current = [...(heldBack.current ?? []), { text, attachments }];
+  const prev = heldBack.current;
+  heldBack.current = prev ? [...prev, { text, attachments }] : [{ text, attachments }];
 }
 
 /// Restore multiple pulled queue prompts at once in queue order without dropping duplicate texts.
@@ -42,18 +43,21 @@ export function restoreComposerPrompts(
     handle.restoreAll(items);
     return;
   }
-  const text = items
-    .map((item) => item.text)
-    .filter((entry) => entry.trim())
-    .join("\n\n");
-  const attachments = items.flatMap((item) => item.attachments);
+  let text = "";
+  const attachments: ComposerAttachment[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.text.trim()) text = text ? `${text}\n\n${item.text}` : item.text;
+    for (let j = 0; j < item.attachments.length; j += 1) attachments.push(item.attachments[j]!);
+  }
   if (handle) {
     handle.restore(text, attachments);
     return;
   }
   const entry: HeldBackPrompt = { text, attachments };
   batchedPrompts.set(entry, [...items]);
-  heldBack.current = [...(heldBack.current ?? []), entry];
+  const prev = heldBack.current;
+  heldBack.current = prev ? [...prev, entry] : [entry];
 }
 
 /// Queue removal can finish after another chat has taken the same composer.
@@ -108,7 +112,8 @@ export function quoteIntoComposer(
     handle.quoteReply(markdown);
     return;
   }
-  heldQuotes.current = [...(heldQuotes.current ?? []), markdown];
+  const prev = heldQuotes.current;
+  heldQuotes.current = prev ? [...prev, markdown] : [markdown];
 }
 
 /// A composer mounted: what waited for it goes in, once. Held-back prompts first (a restore puts
@@ -121,14 +126,19 @@ export function replayHeldForComposer(
   if (!handle) return;
   const waiting = heldBack.current;
   heldBack.current = undefined;
-  for (const back of waiting ?? []) {
-    const batch = batchedPrompts.get(back);
-    if (batch && handle.restoreAll) handle.restoreAll(batch);
-    else handle.restore(back.text, back.attachments);
+  if (waiting) {
+    for (let i = 0; i < waiting.length; i += 1) {
+      const back = waiting[i]!;
+      const batch = batchedPrompts.get(back);
+      if (batch && handle.restoreAll) handle.restoreAll(batch);
+      else handle.restore(back.text, back.attachments);
+    }
   }
   const quotes = heldQuotes.current;
   heldQuotes.current = undefined;
-  for (const quote of quotes ?? []) handle.quoteReply(quote);
+  if (quotes) {
+    for (let i = 0; i < quotes.length; i += 1) handle.quoteReply(quotes[i]!);
+  }
 }
 
 /// A composer that went while its editor was still being made hands back the quotes it had taken:
@@ -144,5 +154,6 @@ export function handBackQuotes(
     for (const quote of quotes) handle.quoteReply(quote);
     return;
   }
-  heldQuotes.current = [...quotes, ...(heldQuotes.current ?? [])];
+  const prev = heldQuotes.current;
+  heldQuotes.current = prev ? [...quotes, ...prev] : [...quotes];
 }

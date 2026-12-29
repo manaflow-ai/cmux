@@ -149,8 +149,17 @@ const isObject = (value: Json): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const field = (value: Json, key: string): Json => (isObject(value) ? value[key] : undefined);
 /// Follows a `/`-separated path of object keys; undefined when a key is missing.
-const at = (value: Json, path: string): Json =>
-  path.split("/").reduce<Json>((current, key) => field(current, key), value);
+function at(value: Json, path: string): Json {
+  let current = value;
+  let start = 0;
+  while (current !== undefined) {
+    const slash = path.indexOf("/", start);
+    if (slash < 0) return field(current, start === 0 ? path : path.slice(start));
+    current = field(current, path.slice(start, slash));
+    start = slash + 1;
+  }
+  return undefined;
+}
 const string = (value: Json): string | undefined => (typeof value === "string" ? value : undefined);
 /// A non-empty string after trimming whitespace.
 const text = (value: Json): string | undefined => {
@@ -162,7 +171,13 @@ const array = (value: Json): Json[] | undefined => (Array.isArray(value) ? value
 
 /// Copies `fields` without its undefined entries, so an absent optional is absent (Codable shape).
 function compact<T extends object>(fields: T): T {
-  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
+  const out: Record<string, unknown> = {};
+  const record = fields as Record<string, unknown>;
+  for (const key in record) {
+    const value = record[key];
+    if (value !== undefined) out[key] = value;
+  }
+  return out as T;
 }
 
 // MARK: Construction helpers
@@ -232,11 +247,16 @@ export type PermissionRecord = { permissionId: string; session: string; request:
 type PermissionOption = { id: string; name: string; kind?: string };
 
 function permissionOptions(request: Json): PermissionOption[] {
-  return (array(field(request, "options")) ?? []).flatMap((option) => {
+  const raw = array(field(request, "options"));
+  if (!raw || raw.length === 0) return [];
+  const out: PermissionOption[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const option = raw[i];
     const id = text(field(option, "optionId"));
-    if (!id) return [];
-    return [{ id, name: text(field(option, "name")) ?? id, kind: string(field(option, "kind")) }];
-  });
+    if (!id) continue;
+    out.push({ id, name: text(field(option, "name")) ?? id, kind: string(field(option, "kind")) });
+  }
+  return out;
 }
 
 /// Option ids must be unique within an item: a repeated label gets `#2`, `#3`.
@@ -254,21 +274,25 @@ function uniqueOptions(options: Option[]): Option[] {
 function claudeItem(value: Json, index: number): Item | undefined {
   const prompt = text(field(value, "question"));
   if (prompt === undefined) return undefined;
-  const options = uniqueOptions(
-    (array(field(value, "options")) ?? []).flatMap((option): Option[] => {
+  const rawOptions = array(field(value, "options"));
+  const parsedOptions: Option[] = [];
+  if (rawOptions) {
+    for (let i = 0; i < rawOptions.length; i += 1) {
+      const option = rawOptions[i];
       const label = text(field(option, "label"));
-      if (label === undefined) return [];
+      if (label === undefined) continue;
       const preview = text(field(option, "preview"));
-      return [
+      parsedOptions.push(
         compact({
           id: label,
           label,
           detail: text(field(option, "description")),
           preview: preview === undefined ? undefined : { text: preview, format: "monospace" as const },
         }),
-      ];
-    }),
-  );
+      );
+    }
+  }
+  const options = uniqueOptions(parsedOptions);
   return compact({
     id: `q${index}`,
     header: text(field(value, "header")),
@@ -284,12 +308,17 @@ function claudeItem(value: Json, index: number): Item | undefined {
 function codexItem(value: Json, index: number): Item | undefined {
   const prompt = text(field(value, "question"));
   if (prompt === undefined) return undefined;
-  const options = uniqueOptions(
-    (array(field(value, "options")) ?? []).flatMap((option): Option[] => {
+  const rawOptions = array(field(value, "options"));
+  const parsedOptions: Option[] = [];
+  if (rawOptions) {
+    for (let i = 0; i < rawOptions.length; i += 1) {
+      const option = rawOptions[i];
       const label = text(field(option, "label"));
-      return label === undefined ? [] : [compact({ id: label, label, detail: text(field(option, "description")) })];
-    }),
-  );
+      if (label === undefined) continue;
+      parsedOptions.push(compact({ id: label, label, detail: text(field(option, "description")) }));
+    }
+  }
+  const options = uniqueOptions(parsedOptions);
   const allowsOther = bool(field(value, "isOther")) ?? options.length === 0;
   return compact({
     id: text(field(value, "id")) ?? `q${index}`,
@@ -374,12 +403,19 @@ export function questionFromPermission(record: PermissionRecord): AgentQuestion 
   const toolCall = field(request, "toolCall");
   const input = field(toolCall, "rawInput");
   const options = permissionOptions(request);
+  let answerOption: string | undefined;
+  let rejectOption: string | undefined;
+  for (let i = 0; i < options.length; i += 1) {
+    const option = options[i]!;
+    if (answerOption === undefined && option.kind === "allow_once") answerOption = option.id;
+    else if (rejectOption === undefined && option.kind === "reject_once") rejectOption = option.id;
+  }
   const base = {
     session,
     permission: permissionId,
     toolCall: string(field(toolCall, "toolCallId")),
-    answerOption: options.find((option) => option.kind === "allow_once")?.id,
-    rejectOption: options.find((option) => option.kind === "reject_once")?.id,
+    answerOption,
+    rejectOption,
   };
   const question = (harness: Harness, agentName: string | undefined, items: Item[]): AgentQuestion => ({
     id: permissionId,
@@ -402,11 +438,19 @@ export function questionFromPermission(record: PermissionRecord): AgentQuestion 
   const isCodex =
     at(toolCall, "_meta/codex") !== undefined || questions.some((value) => text(field(value, "id")) !== undefined);
   if (claudeTool === "AskUserQuestion" || (questions.length > 0 && !isCodex)) {
-    const items = questions.flatMap((value, index) => claudeItem(value, index) ?? []);
+    const items: Item[] = [];
+    for (let index = 0; index < questions.length; index += 1) {
+      const item = claudeItem(questions[index], index);
+      if (item) items.push(item);
+    }
     return items.length > 0 ? question("claude", "Claude Code", items) : undefined;
   }
   if (isCodex) {
-    const items = questions.flatMap((value, index) => codexItem(value, index) ?? []);
+    const items: Item[] = [];
+    for (let index = 0; index < questions.length; index += 1) {
+      const item = codexItem(questions[index], index);
+      if (item) items.push(item);
+    }
     return items.length > 0 ? question("codex", "Codex", items) : undefined;
   }
   const interactive =

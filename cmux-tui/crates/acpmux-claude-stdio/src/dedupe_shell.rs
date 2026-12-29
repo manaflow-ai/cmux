@@ -356,59 +356,191 @@ fn regular(cwd: &Path, path: &str) -> Option<PathBuf> {
     std::fs::metadata(&p).ok().filter(|m| m.is_file()).map(|_| p)
 }
 
-/// One path's identity and change stamps (a symlink's target's): (path, device, inode, size,
-/// mtime ns, ctime ns), or a path that is not there.
+/// Comparable stat identity of a file or directory, stored on the stack without formatting.
 #[cfg(unix)]
-pub(super) fn stamp(path: &Path) -> String {
-    use std::os::unix::fs::MetadataExt;
-    match std::fs::metadata(path) {
-        Ok(m) => format!(
-            "{}:{}:{}:{}:{}.{}:{}.{}",
-            path.display(),
-            m.dev(),
-            m.ino(),
-            m.len(),
-            m.mtime(),
-            m.mtime_nsec(),
-            m.ctime(),
-            m.ctime_nsec()
-        ),
-        Err(_) => format!("{}:-", path.display()),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FileStamp {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+#[cfg(not(unix))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    #[cfg(unix)]
+    #[inline]
+    pub(super) fn from_meta(m: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            dev: m.dev(),
+            ino: m.ino(),
+            len: m.len(),
+            mtime: m.mtime(),
+            mtime_nsec: m.mtime_nsec(),
+            ctime: m.ctime(),
+            ctime_nsec: m.ctime_nsec(),
+        }
+    }
+
+    #[cfg(not(unix))]
+    #[inline]
+    pub(super) fn from_meta(m: &std::fs::Metadata) -> Self {
+        Self { len: m.len(), modified: m.modified().ok() }
+    }
+
+    #[inline]
+    pub(super) fn of(path: &Path) -> Option<Self> {
+        std::fs::metadata(path).ok().map(|m| Self::from_meta(&m))
     }
 }
 
-/// One path's size and modification time, or a path that is not there.
-#[cfg(not(unix))]
-pub(super) fn stamp(path: &Path) -> String {
-    match std::fs::metadata(path) {
-        Ok(m) => format!("{}:{}:{:?}", path.display(), m.len(), m.modified().ok()),
-        Err(_) => format!("{}:-", path.display()),
+#[inline]
+fn push_path(out: &mut String, path: &Path) {
+    if let Some(s) = path.to_str() {
+        out.push_str(s);
+    } else {
+        let _ = std::fmt::Write::write_fmt(out, format_args!("{}", path.display()));
     }
+}
+
+#[cfg(unix)]
+#[inline]
+fn push_u64(out: &mut String, mut n: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i = i.saturating_sub(1);
+        if let Some(slot) = buf.get_mut(i) {
+            *slot = b'0'.saturating_add((n % 10) as u8);
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if let Some(digits) = buf.get(i..).and_then(|s| std::str::from_utf8(s).ok()) {
+        out.push_str(digits);
+    }
+}
+
+#[cfg(unix)]
+#[inline]
+fn push_i64(out: &mut String, n: i64) {
+    if n < 0 {
+        out.push('-');
+    }
+    push_u64(out, n.unsigned_abs());
+}
+
+/// Appends one path's identity and change stamps from already-fetched metadata into `out`.
+#[cfg(unix)]
+pub(super) fn push_stamp_from_meta(out: &mut String, path: &Path, m: &std::fs::Metadata) {
+    let s = FileStamp::from_meta(m);
+    push_stamp_fields(out, path, s);
+}
+
+#[cfg(unix)]
+pub(super) fn push_stamp_fields(out: &mut String, path: &Path, s: FileStamp) {
+    push_path(out, path);
+    out.push(':');
+    push_u64(out, s.dev);
+    out.push(':');
+    push_u64(out, s.ino);
+    out.push(':');
+    push_u64(out, s.len);
+    out.push(':');
+    push_i64(out, s.mtime);
+    out.push('.');
+    push_i64(out, s.mtime_nsec);
+    out.push(':');
+    push_i64(out, s.ctime);
+    out.push('.');
+    push_i64(out, s.ctime_nsec);
+}
+
+#[cfg(not(unix))]
+pub(super) fn push_stamp_from_meta(out: &mut String, path: &Path, m: &std::fs::Metadata) {
+    let _ = std::fmt::Write::write_fmt(
+        out,
+        format_args!("{}:{}:{:?}", path.display(), m.len(), m.modified().ok()),
+    );
+}
+
+#[cfg(not(unix))]
+pub(super) fn push_stamp_fields(out: &mut String, path: &Path, s: FileStamp) {
+    let _ = std::fmt::Write::write_fmt(
+        out,
+        format_args!("{}:{}:{:?}", path.display(), s.len, s.modified),
+    );
+}
+
+/// Appends one path's stamp (or `path:-` when absent) directly into `out`.
+pub(super) fn push_stamp(out: &mut String, path: &Path) {
+    match std::fs::metadata(path) {
+        Ok(m) => push_stamp_from_meta(out, path, &m),
+        Err(_) => {
+            push_path(out, path);
+            out.push_str(":-");
+        }
+    }
+}
+
+/// One path's identity and change stamps (a symlink's target's): (path, device, inode, size,
+/// mtime ns, ctime ns), or a path that is not there.
+pub(super) fn stamp(path: &Path) -> String {
+    let mut out = String::with_capacity(path.as_os_str().len().saturating_add(64));
+    push_stamp(&mut out, path);
+    out
 }
 
 /// A fingerprint of everything `inputs` names: equal fingerprints mean the command's output is
 /// the same. `None` when it cannot be taken (a directory too big, a repository not found).
 pub(super) fn fingerprint(inputs: &Inputs) -> Option<String> {
-    let mut parts = Vec::new();
+    let mut out = String::with_capacity(inputs.files.len().saturating_mul(96).saturating_add(256));
+    let mut first = true;
+    let push_sep = |out: &mut String, first: &mut bool| {
+        if *first {
+            *first = false;
+        } else {
+            out.push('\n');
+        }
+    };
     for f in &inputs.files {
-        parts.push(stamp(f));
+        push_sep(&mut out, &mut first);
+        push_stamp(&mut out, f);
     }
     let mut budget = MAX_ENTRIES;
     for d in &inputs.dirs {
-        parts.push(stamp(d));
+        push_sep(&mut out, &mut first);
+        push_stamp(&mut out, d);
         let mut names: Vec<_> =
             std::fs::read_dir(d).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).collect();
         if names.len() > budget {
             return None;
         }
-        budget -= names.len();
+        budget = budget.saturating_sub(names.len());
         names.sort();
-        parts.extend(names.iter().map(|p| stamp(p)));
+        for p in &names {
+            push_sep(&mut out, &mut first);
+            push_stamp(&mut out, p);
+        }
     }
     if let Some(base) = &inputs.repo {
-        parts.push(repo_stamp(base, &mut budget)?);
+        let repo = repo_stamp(base, &mut budget)?;
+        push_sep(&mut out, &mut first);
+        out.push_str(&repo);
     }
-    Some(parts.join("\n"))
+    Some(out)
 }
 
 /// The repository at or above `base`: its HEAD, index, config, packed refs and every loose ref

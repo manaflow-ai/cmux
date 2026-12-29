@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { holdFlag } from "./heldFlag";
 import { KeyHint } from "../../ui/KeyHint";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useUnsettledHeight } from "./conversation/unsettledHeights";
 import { PASTE_FILE_CHARS } from "./pastedText";
 import { escapeDefinitions, insertReplyQuote } from "./quoteReply";
@@ -372,10 +373,21 @@ function sameMarkdownFieldAttributes(
   right: MarkdownFieldProps["attributes"],
 ): boolean {
   if (left === right) return true;
-  const leftKeys = Object.keys(left ?? {});
-  const rightKeys = Object.keys(right ?? {});
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => left?.[key] === right?.[key]);
+  let leftCount = 0;
+  if (left) {
+    for (const key in left) {
+      if (!Object.hasOwn(left, key)) continue;
+      leftCount += 1;
+      if (!right || !Object.hasOwn(right, key) || left[key] !== right[key]) return false;
+    }
+  }
+  let rightCount = 0;
+  if (right) {
+    for (const key in right) {
+      if (Object.hasOwn(right, key)) rightCount += 1;
+    }
+  }
+  return leftCount === rightCount;
 }
 
 function sameMarkdownFieldProps(previous: MarkdownFieldProps, next: MarkdownFieldProps): boolean {
@@ -1195,10 +1207,15 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     const dom = view.current?.dom;
     if (!dom) return;
     // Each write is a mutation WebKit lays out again, even of the same value; this runs every render.
-    for (const [name, attribute] of Object.entries(attrs.current ?? {}))
+    const current = attrs.current;
+    if (!current) return;
+    for (const name in current) {
+      if (!Object.hasOwn(current, name)) continue;
+      const attribute = current[name];
       if (attribute === undefined) {
         if (dom.hasAttribute(name)) dom.removeAttribute(name);
       } else if (dom.getAttribute(name) !== attribute) dom.setAttribute(name, attribute);
+    }
   };
   // Written only on change: each write is an attribute mutation, and this runs every edit. A draft of
   // blank lines (Shift+Enter in an empty prompt) is not empty: the placeholder stayed on the first
@@ -1375,12 +1392,59 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       let returnKeyDown = false;
       let wholeNow = false;
       // A paste that ends the draft shows the field's whole end, bottom inset too: WebKit's caret reveal stops short, leaving the last line under the bottom fade (markdownField.css). Every paste path ends here.
+      let pastedEndFrame = 0;
+      let stopPastedEndVisibility: (() => void) | undefined;
+      const cancelPastedEnd = () => {
+        if (pastedEndFrame) {
+          cancelAnimationFrame(pastedEndFrame);
+          pastedEndFrame = 0;
+        }
+        stopPastedEndVisibility?.();
+        stopPastedEndVisibility = undefined;
+      };
+      const schedulePastedEnd = () => {
+        cancelPastedEnd();
+        if (disposed) return;
+        const doc = root.ownerDocument;
+        const waitForVisible = () => {
+          stopPastedEndVisibility?.();
+          stopPastedEndVisibility = onPageVisibilityChange((hidden) => {
+            if (hidden) return;
+            stopPastedEndVisibility?.();
+            stopPastedEndVisibility = undefined;
+            const currentView = view.current;
+            if (currentView && Selection.atEnd(currentView.state.doc).to !== currentView.state.selection.to) return;
+            schedulePastedEnd();
+          }, doc);
+        };
+        if (isPageHidden(doc)) {
+          waitForVisible();
+          return;
+        }
+        stopPastedEndVisibility = onPageVisibilityChange((hidden) => {
+          if (!hidden) return;
+          if (pastedEndFrame) {
+            cancelAnimationFrame(pastedEndFrame);
+            pastedEndFrame = 0;
+          }
+          waitForVisible();
+        }, doc);
+        pastedEndFrame = requestAnimationFrame(() => {
+          pastedEndFrame = 0;
+          stopPastedEndVisibility?.();
+          stopPastedEndVisibility = undefined;
+          if (disposed) return;
+          if (isPageHidden(doc)) {
+            waitForVisible();
+            return;
+          }
+          const field = root.parentElement;
+          if (field) field.scrollTop = field.scrollHeight;
+        });
+      };
       const showPastedEnd = (state: EditorState) => {
         if (Selection.atEnd(state.doc).to !== state.selection.to) return;
-        requestAnimationFrame(() => {
-          const field = root.parentElement;
-          if (!disposed && field) field.scrollTop = field.scrollHeight;
-        });
+        schedulePastedEnd();
       };
       // A paste read as Markdown (`richPasteMarkdown`) goes in as the blocks typing it would make; an end paragraph joins the text around the caret. False if the editor is not made or the Markdown does not parse: the paste goes in as plain lines.
       const insertMarkdown = (editorView: EditorView, markdown: string) => {
@@ -1762,7 +1826,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 // A value applied from outside comes back unchanged: not a user edit.
                 if (markdown === known.current) return;
                 known.current = markdown;
-                pushEcho((echoes.current ??= createEchoRing()), markdown);
+                if (!echoes.current) echoes.current = createEchoRing();
+                pushEcho(echoes.current, markdown);
                 if (!touched.current) {
                   touched.current = true;
                   latest.current.onFirstInput?.();
@@ -1977,6 +2042,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         });
       return () => {
         disposed = true;
+        cancelPastedEnd();
         // A quote taken while the editor was being made goes back to the owner, not with the field.
         const unplaced = pendingQuotes.current.splice(0);
         if (unplaced.length) latest.current.onUnplacedQuotes?.(unplaced);

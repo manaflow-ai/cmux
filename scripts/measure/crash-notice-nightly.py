@@ -138,7 +138,7 @@ def fetch(work: Path) -> tuple[Path, dict]:
         app = (work / "cmux NIGHTLY.app").resolve()
         run(["ditto", str(apps[0]), str(app)], timeout=300)
     finally:
-        subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True, timeout=30)
+        launch.detach_mount(mount)
     (work / "nightly.dmg").unlink()
     with (app / "Contents/Info.plist").open("rb") as handle:
         meta = plistlib.load(handle)
@@ -162,6 +162,16 @@ class Launch:
     answered" (each scheduled run from 2026-12-02 07:01Z to 12-06, after #72068 moved control.sock alone).
     `sockets` defaults to `work`."""
 
+    SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+    @staticmethod
+    def launch_command(app: Path, values: dict[str, str]) -> list[str]:
+        """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
+        command = ["/usr/bin/open", "-W", "-g", "-n"]
+        for key, value in values.items():
+            command += ["--env", f"{key}={value}"]
+        return command + [str(app), "--args", *Launch.SELF_UPDATE_OFF_ARGS]
+
     @staticmethod
     def launch_values(socket: str, work: Path) -> dict[str, str]:
         """Private-instance launch env; CMUX_DISABLE_AUTO_UPDATE keeps Sparkle from updating/quitting mid-run."""
@@ -176,10 +186,7 @@ class Launch:
         env = {**env, "TMPDIR": f"{work / 't'}/"}
         self.values = self.launch_values(socket, work)
         self.env = {**env, **self.values, "CMUX_SOCKET_PATH": socket}
-        command = ["/usr/bin/open", "-W", "-g", "-n"]
-        for key, value in self.values.items():
-            command += ["--env", f"{key}={value}"]
-        self.launcher = subprocess.Popen(command + [str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.launcher = subprocess.Popen(self.launch_command(app, self.values), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.started = dt.datetime.now(dt.timezone.utc)
         self.pid = None
         began = time.monotonic()

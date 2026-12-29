@@ -85,12 +85,38 @@ nonisolated enum RemoteRdUI {
 /// The handle a hidden top bar leaves at the top center of a viewer: a short glass capsule with a chevron, which says
 /// the bar is there and brings it back on a hover or a click (`onReveal`). Screen Sharing and Open Desktop share it.
 public final class RemoteTopBarHandle: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct CapsuleKey: Equatable {
+        let fill: ColorKey
+        let edge: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let glyphSize: CGSize
+    }
+
     public static let size = CGSize(width: 44, height: 14)
     /// The bar comes back: a hover or a click on the handle.
     public var onReveal: () -> Void = {}
     /// The chevron's color (the viewer's secondary text color).
     public var tint: NSColor = .secondaryLabelColor {
-        didSet { glyph.contentTintColor = tint }
+        didSet { if tint != oldValue { glyph.contentTintColor = tint } }
     }
     private let glyph: NSImageView = {
         let view = NSImageView()
@@ -103,12 +129,17 @@ public final class RemoteTopBarHandle: NSView {
     /// The capsule's fill and edge (the viewer's raised fill and separator). Drawn on the handle's own layer: a glass
     /// backdrop here blanked the whole pane in window captures (the viewer gallery's faded states, 2026-11-29).
     public var fill: NSColor = NSColor.black.withAlphaComponent(0.55) {
-        didSet { paintCapsule() }
+        didSet { if fill != oldValue { paintCapsule() } }
     }
     public var edge: NSColor = .separatorColor {
-        didSet { paintCapsule() }
+        didSet { if edge != oldValue { paintCapsule() } }
     }
     private var tracking: NSTrackingArea?
+    private(set) var cachedGlyphSize: (scale: CGFloat, size: NSSize)?
+    private var appliedCapsuleKey: CapsuleKey?
+    private var appliedLayoutKey: LayoutKey?
+    var onPaintCapsule: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
 
     public init(accessibilityIdentifier: String = "remote.toolbarHandle") {
         super.init(frame: CGRect(origin: .zero, size: Self.size))
@@ -134,16 +165,43 @@ public final class RemoteTopBarHandle: NSView {
 
     public override func layout() {
         super.layout()
-        let size = glyph.intrinsicContentSize
-        glyph.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
-                             width: size.width, height: size.height).integral
+        let scale = window?.backingScaleFactor ?? 2
+        let size: NSSize
+        if let cached = cachedGlyphSize, cached.scale == scale {
+            size = cached.size
+        } else {
+            size = glyph.intrinsicContentSize
+            cachedGlyphSize = (scale, size)
+        }
+        let key = LayoutKey(bounds: bounds, glyphSize: size)
+        if appliedLayoutKey == key { return }
+        let frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
+                           width: size.width, height: size.height).integral
+        if glyph.frame != frame { glyph.frame = frame }
+        appliedLayoutKey = key
+        onLayoutPass?()
     }
 
     private func paintCapsule() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let key: CapsuleKey?
+            if let fillKey = ColorKey(fill), let edgeKey = ColorKey(edge) {
+                key = CapsuleKey(fill: fillKey, edge: edgeKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedCapsuleKey == key { return }
             layer?.backgroundColor = fill.cgColor
             layer?.borderColor = edge.cgColor
+            appliedCapsuleKey = key
+            onPaintCapsule?()
         }
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        paintCapsule()
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -151,12 +209,15 @@ public final class RemoteTopBarHandle: NSView {
         paintCapsule()
     }
 
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        paintCapsule()
+        needsLayout = true
+    }
+
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
     public override func mouseEntered(with event: NSEvent) { onReveal() }

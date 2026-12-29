@@ -2,6 +2,7 @@
 //! (`machine:<vm>` over `repo:<its repo>` over `*`). A repo-scoped item reaches only a machine whose repo is known.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use crate::Scope;
 
@@ -37,10 +38,14 @@ pub fn for_machine<'a>(
         if !covers {
             continue;
         }
-        match chosen.get(item.name.as_str()) {
-            Some(held) if held.scope.rank() >= item.scope.rank() => {}
-            _ => {
-                chosen.insert(item.name.as_str(), item);
+        match chosen.entry(item.name.as_str()) {
+            Entry::Occupied(mut slot) => {
+                if slot.get().scope.rank() < item.scope.rank() {
+                    slot.insert(item);
+                }
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(item);
             }
         }
     }

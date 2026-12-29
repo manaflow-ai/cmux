@@ -5,6 +5,31 @@ import CmuxNextDesign
 /// (never the system blue); the size of the system's switch.
 @MainActor
 final class MacScreenSwitch: NSControl, MacScreenInked {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct StateKey: Equatable {
+        let size: CGSize
+        let isOn: Bool
+        let isEnabled: Bool
+        let isDark: Bool
+        let focus: ColorKey
+        let primary: ColorKey
+        let separator: ColorKey
+    }
+
     var isOn = false {
         didSet {
             guard isOn != oldValue else { return }
@@ -17,6 +42,8 @@ final class MacScreenSwitch: NSControl, MacScreenInked {
     private let knob = CALayer()
     private var knobShadowCache = ShadowPathCache()
     private var colors = MacScreenColors()
+    private var appliedStateKey: StateKey?
+    var stateApplyCount = 0
     private static let size = NSSwitch().intrinsicContentSize
 
     init(id: String, label: String) {
@@ -43,12 +70,18 @@ final class MacScreenSwitch: NSControl, MacScreenInked {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var intrinsicContentSize: NSSize { Self.size }
-    override var isEnabled: Bool { didSet { refresh(animated: false) } }
+    override var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            refresh(animated: false)
+        }
+    }
     override var acceptsFirstResponder: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
     override var canBecomeKeyView: Bool { acceptsFirstResponder }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func apply(_ colors: MacScreenColors) {
+        guard self.colors != colors else { return }
         self.colors = colors
         refresh(animated: false)
     }
@@ -84,28 +117,50 @@ final class MacScreenSwitch: NSControl, MacScreenInked {
         onChange(isOn)
     }
 
-    private func refresh(animated: Bool) {
-        guard animated else { return Motion.feedback.transaction(nil) { applyState() } }
-        Motion.feedback.transaction(spring: .selection, in: window) { applyState() }
+    private func currentStateKey() -> StateKey {
+        let size = bounds.size == .zero ? Self.size : bounds.size
+        return StateKey(
+            size: size,
+            isOn: isOn,
+            isEnabled: isEnabled,
+            isDark: colors.isDark,
+            focus: ColorKey(colors.focus),
+            primary: ColorKey(colors.primary),
+            separator: ColorKey(colors.separator)
+        )
     }
 
-    private func applyState() {
-        let size = bounds.size == .zero ? Self.size : bounds.size
-        track.frame = CGRect(origin: .zero, size: size)
-        track.cornerRadius = size.height / 2 // radius-allow: the system switch's capsule track, not a button face
+    private func refresh(animated: Bool) {
+        let key = currentStateKey()
+        guard appliedStateKey != key else { return }
+        appliedStateKey = key
+        stateApplyCount += 1
+        guard animated else { return Motion.feedback.transaction(nil) { applyState(size: key.size) } }
+        Motion.feedback.transaction(spring: .selection, in: window) { applyState(size: key.size) }
+    }
+
+    private func applyState(size: CGSize) {
+        let trackFrame = CGRect(origin: .zero, size: size)
+        if track.frame != trackFrame { track.frame = trackFrame }
+        let trackRadius = size.height / 2
+        if track.cornerRadius != trackRadius { track.cornerRadius = trackRadius } // radius-allow: the system switch's capsule track, not a button face
         let inset: CGFloat = 2
         // The system switch's knob: a capsule 1.6 times as wide as it is tall (32 × 20 in a 54 × 24 track).
         let knobHeight = size.height - inset * 2
         let knobWidth = min(size.width - inset * 2, (knobHeight * 1.6).rounded())
-        knob.frame = CGRect(x: isOn ? size.width - inset - knobWidth : inset, y: inset, width: knobWidth, height: knobHeight)
-        knob.cornerRadius = knobHeight / 2 // radius-allow: the switch knob, a capsule
-        knobShadowCache.update(layer: knob, active: knobWidth > 0 && knobHeight > 0, rect: CGRect(origin: .zero, size: CGSize(width: knobWidth, height: knobHeight)), cornerRadius: knobHeight / 2)
+        let knobFrame = CGRect(x: isOn ? size.width - inset - knobWidth : inset, y: inset, width: knobWidth, height: knobHeight)
+        if knob.frame != knobFrame { knob.frame = knobFrame }
+        let knobRadius = knobHeight / 2
+        if knob.cornerRadius != knobRadius { knob.cornerRadius = knobRadius } // radius-allow: the switch knob, a capsule
+        knobShadowCache.update(layer: knob, active: knobWidth > 0 && knobHeight > 0, rect: CGRect(origin: .zero, size: CGSize(width: knobWidth, height: knobHeight)), cornerRadius: knobRadius)
         // Off, the system switch's track is the ink at 10% (light gray on light, a lift on dark) and its knob is
         // a light gray in dark mode; on, the track is the theme's focus color.
         track.backgroundColor = (isOn ? colors.focus : colors.primary.withAlphaComponent(0.1)).cgColor
-        track.borderWidth = isOn ? 0 : 0.5
+        let borderWidth: CGFloat = isOn ? 0 : 0.5
+        if track.borderWidth != borderWidth { track.borderWidth = borderWidth }
         track.borderColor = colors.separator.cgColor
         knob.backgroundColor = (colors.isDark && !isOn ? NSColor(white: 0.886, alpha: 1) : NSColor.white).cgColor
-        alphaValue = isEnabled ? 1 : 0.45
+        let targetAlpha: CGFloat = isEnabled ? 1 : 0.45
+        if alphaValue != targetAlpha { alphaValue = targetAlpha }
     }
 }

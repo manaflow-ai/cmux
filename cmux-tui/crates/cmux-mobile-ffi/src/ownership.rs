@@ -194,7 +194,11 @@ struct Mark {
 impl Mark {
     fn of(mirror: &StreamMirror) -> Self {
         let keys = |list: &[cmux_mobile_core::wire::mirror::Intent]| {
-            list.iter().map(|intent| intent.idempotency_key.clone()).collect()
+            if list.is_empty() {
+                Vec::new()
+            } else {
+                list.iter().map(|intent| intent.idempotency_key.clone()).collect()
+            }
         };
         Self {
             seq: mirror.seq(),
@@ -206,6 +210,29 @@ impl Mark {
             snapshot_failures: mirror.snapshot_failures(),
             snapshot_retry_at: mirror.snapshot_retry_at(),
         }
+    }
+
+    /// Zero-allocation comparison against `mirror`'s post-mutation state.
+    #[inline]
+    fn matches(&self, mirror: &StreamMirror) -> bool {
+        self.seq == mirror.seq()
+            && self.connected == mirror.is_connected()
+            && self.awaiting == mirror.is_awaiting_snapshot()
+            && self.desyncs == mirror.desyncs()
+            && self.snapshot_failures == mirror.snapshot_failures()
+            && self.snapshot_retry_at == mirror.snapshot_retry_at()
+            && self.pending.len() == mirror.pending().len()
+            && self.expired.len() == mirror.expired().len()
+            && self
+                .pending
+                .iter()
+                .zip(mirror.pending())
+                .all(|(k, intent)| k == &intent.idempotency_key)
+            && self
+                .expired
+                .iter()
+                .zip(mirror.expired())
+                .all(|(k, intent)| k == &intent.idempotency_key)
     }
 }
 
@@ -219,16 +246,39 @@ fn frames(out: Vec<ClientOut>) -> Vec<String> {
     out.iter().map(|frame| frame.to_value().to_string()).collect()
 }
 
+#[inline]
+const fn origin_str(origin: Origin) -> &'static str {
+    match origin {
+        Origin::User => "user",
+        Origin::Cli => "cli",
+        Origin::Mcp => "mcp",
+        Origin::Script => "script",
+        Origin::Remote => "remote",
+    }
+}
+
+#[inline]
+fn parse_origin(origin: &str) -> Result<Origin, OwnershipMirrorError> {
+    match origin {
+        "user" => Ok(Origin::User),
+        "cli" => Ok(Origin::Cli),
+        "mcp" => Ok(Origin::Mcp),
+        "script" => Ok(Origin::Script),
+        "remote" => Ok(Origin::Remote),
+        _ => serde_json::from_value(Value::String(origin.to_owned())).map_err(Into::into),
+    }
+}
+
 fn intents(list: &[cmux_mobile_core::wire::mirror::Intent]) -> Vec<OwnershipIntent> {
+    if list.is_empty() {
+        return Vec::new();
+    }
     list.iter()
         .map(|intent| OwnershipIntent {
             idempotency_key: intent.idempotency_key.clone(),
             op: intent.op.clone(),
             params_json: intent.params.to_string(),
-            origin: serde_json::to_value(intent.origin)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_owned))
-                .unwrap_or_default(),
+            origin: origin_str(intent.origin).to_owned(),
         })
         .collect()
 }
@@ -268,7 +318,13 @@ fn view_with(
 /// The rows the applied events wrote, in order; none when a snapshot
 /// replaced the rows (the view then carries every row).
 fn written(applied: &[Applied]) -> Option<Vec<OwnershipRowChange>> {
-    let mut changes = Vec::new();
+    let mut total = 0_usize;
+    for frame in applied {
+        let Applied::Event(event) = frame else { return None };
+        let Some(effects) = &event.effects else { return None };
+        total = total.saturating_add(effects.writes.len());
+    }
+    let mut changes = Vec::with_capacity(total);
     for frame in applied {
         let Applied::Event(event) = frame else { return None };
         let Some(effects) = &event.effects else { return None };
@@ -328,24 +384,31 @@ impl OwnershipMirror {
                 .then(|| (inner.mirror.state().clone(), inner.mirror.rows().clone()));
             let (value, moved) = call(&mut inner.mirror);
             let mirror = &inner.mirror;
-            let generation = inner.generation + 1;
-            let view = match moved {
-                Moved::Events(changes) => Some(view_with(mirror, generation, changes)),
-                Moved::Replaced if !listening => Some(view_with(mirror, generation, Vec::new())),
-                Moved::Replaced => {
-                    let same = before.as_ref().is_some_and(|(state, rows)| {
-                        Mark::of(mirror) == mark && mirror.state() == state && mirror.rows() == rows
-                    });
-                    (!same).then(|| view_of(mirror, generation))
-                }
-                Moved::Marked => {
-                    (Mark::of(mirror) != mark).then(|| view_with(mirror, generation, Vec::new()))
-                }
-            };
+            let generation = inner.generation.saturating_add(1);
             let mut drain = false;
-            if let Some(view) = view {
-                inner.generation = generation;
-                if inner.listener.is_some() {
+            if !listening {
+                let changed = match moved {
+                    Moved::Events(_) | Moved::Replaced => true,
+                    Moved::Marked => !mark.matches(mirror),
+                };
+                if changed {
+                    inner.generation = generation;
+                }
+            } else {
+                let view = match moved {
+                    Moved::Events(changes) => Some(view_with(mirror, generation, changes)),
+                    Moved::Replaced => {
+                        let same = before.as_ref().is_some_and(|(state, rows)| {
+                            mark.matches(mirror) && mirror.state() == state && mirror.rows() == rows
+                        });
+                        (!same).then(|| view_of(mirror, generation))
+                    }
+                    Moved::Marked => {
+                        (!mark.matches(mirror)).then(|| view_with(mirror, generation, Vec::new()))
+                    }
+                };
+                if let Some(view) = view {
+                    inner.generation = generation;
                     inner.outbox.push_back(view);
                     drain = !std::mem::replace(&mut inner.telling, true);
                 }
@@ -475,7 +538,7 @@ impl OwnershipMirror {
         now_ms: i64,
     ) -> Result<OwnershipIssued, OwnershipMirrorError> {
         let params: Value = serde_json::from_str(&params_json)?;
-        let origin: Origin = serde_json::from_value(Value::String(origin))?;
+        let origin = parse_origin(&origin)?;
         let (key, out) = self
             .mutate(false, |mirror| (mirror.issue(&op, params, origin, now_ms), Moved::Marked))
             .map_err(|_| OwnershipMirrorError::OwnerUnreachable)?;
@@ -528,5 +591,23 @@ impl OwnershipMirror {
         let initial: Value = serde_json::from_str(&initial_json)?;
         self.mutate(true, |mirror| (mirror.reset(initial), Moved::Replaced));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn origin_str_and_parse_origin_match_serde_for_all_variants() {
+        for origin in [Origin::User, Origin::Cli, Origin::Mcp, Origin::Script, Origin::Remote] {
+            let wire = origin_str(origin);
+            assert_eq!(serde_json::to_value(origin).unwrap(), Value::String(wire.to_owned()));
+            assert_eq!(parse_origin(wire).unwrap(), origin);
+        }
+        assert!(matches!(
+            parse_origin("unknown-origin"),
+            Err(OwnershipMirrorError::Invalid { .. })
+        ));
     }
 }

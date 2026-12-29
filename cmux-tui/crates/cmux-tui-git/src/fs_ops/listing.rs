@@ -6,6 +6,7 @@
 //! keeps at most 8. Expiry is checked when a listing is used, so nothing
 //! runs on a timer.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -58,21 +59,36 @@ impl Listings {
         now: Instant,
     ) -> Result<Page, FsError> {
         self.expire(now);
-        let mine: Vec<(String, Instant)> = self
-            .listings
-            .iter()
-            .filter(|(_, listing)| listing.owner == owner)
-            .map(|(id, listing)| (id.clone(), listing.last_used))
-            .collect();
-        if mine.len() >= LISTINGS_PER_OWNER {
-            self.drop_oldest(mine);
+        let mut owner_count = 0usize;
+        let mut oldest_for_owner: Option<(&str, Instant)> = None;
+        for (id, listing) in &self.listings {
+            if listing.owner == owner {
+                owner_count = owner_count.saturating_add(1);
+                if oldest_for_owner.is_none_or(|(_, used)| listing.last_used < used) {
+                    oldest_for_owner = Some((id.as_str(), listing.last_used));
+                }
+            }
+        }
+        if owner_count >= LISTINGS_PER_OWNER
+            && let Some((oldest, _)) = oldest_for_owner
+        {
+            let key = oldest.to_owned();
+            self.listings.remove(&key);
         }
         while !self.listings.is_empty()
             && (self.listings.len() >= MAX_LISTINGS
                 || self.total_entries().saturating_add(entries.len()) > MAX_TOTAL_ENTRIES)
         {
-            let all = self.listings.iter().map(|(id, l)| (id.clone(), l.last_used)).collect();
-            self.drop_oldest(all);
+            let oldest = self
+                .listings
+                .iter()
+                .min_by_key(|(_, listing)| listing.last_used)
+                .map(|(id, _)| id.clone());
+            if let Some(key) = oldest {
+                self.listings.remove(&key);
+            } else {
+                break;
+            }
         }
         let id = format!("{LISTING_PREFIX}{}", sys::random_hex(12));
         self.listings.insert(
@@ -84,12 +100,6 @@ impl Listings {
 
     fn total_entries(&self) -> usize {
         self.listings.values().map(|listing| listing.entries.len()).sum()
-    }
-
-    fn drop_oldest(&mut self, candidates: Vec<(String, Instant)>) {
-        if let Some((oldest, _)) = candidates.into_iter().min_by_key(|(_, used)| *used) {
-            self.listings.remove(&oldest);
-        }
     }
 
     /// A later batch. A listing of another owner is reported as expired so
@@ -120,7 +130,7 @@ impl Listings {
         let limit = limit.clamp(1, MAX_BATCH);
         let end = offset.saturating_add(limit).min(stored.entries.len());
         Ok(Page {
-            entries: stored.entries[offset..end].to_vec(),
+            entries: stored.entries.get(offset..end).unwrap_or_default().to_vec(),
             listing: listing.to_owned(),
             cursor: (end < stored.entries.len()).then(|| format!("c{end}")),
             total: stored.entries.len() as u64,
@@ -174,24 +184,78 @@ pub struct Filter {
     pub kinds: Option<Vec<EntryKind>>,
 }
 
-impl Filter {
-    #[must_use]
-    pub fn admits(&self, entry: &Entry) -> bool {
-        if entry.hidden && !self.hidden {
-            return false;
-        }
-        if let Some(kinds) = &self.kinds
-            && !kinds.contains(&entry.kind)
-        {
-            return false;
-        }
-        match &self.query {
-            Some(query) if !query.is_empty() => {
-                entry.name.to_lowercase().contains(&query.to_lowercase())
+/// Pre-lowercased filter for scanning a directory without per-entry query allocations.
+pub(crate) struct CompiledFilter<'a> {
+    hidden: bool,
+    kinds: Option<&'a [EntryKind]>,
+    query_lower: Option<Cow<'a, str>>,
+    query_ascii: bool,
+}
+
+impl<'a> CompiledFilter<'a> {
+    pub(crate) fn new(filter: &'a Filter) -> Self {
+        let query_lower = filter.query.as_deref().filter(|q| !q.is_empty()).map(|q| {
+            if q.is_ascii() {
+                if q.bytes().any(|b| b.is_ascii_uppercase()) {
+                    Cow::Owned(q.to_ascii_lowercase())
+                } else {
+                    Cow::Borrowed(q)
+                }
+            } else {
+                Cow::Owned(q.to_lowercase())
             }
-            _ => true,
-        }
+        });
+        let query_ascii = query_lower.as_deref().is_some_and(str::is_ascii);
+        Self { hidden: filter.hidden, kinds: filter.kinds.as_deref(), query_lower, query_ascii }
     }
+
+    #[inline]
+    pub(crate) fn admits_name(&self, name: &str) -> bool {
+        if !self.hidden && name.starts_with('.') {
+            return false;
+        }
+        let Some(needle) = self.query_lower.as_deref() else {
+            return true;
+        };
+        if self.query_ascii && name.is_ascii() {
+            return contains_ascii_ci(name.as_bytes(), needle.as_bytes());
+        }
+        name.to_lowercase().contains(needle)
+    }
+
+    #[inline]
+    pub(crate) fn admits_kind(&self, kind: EntryKind) -> bool {
+        self.kinds.is_none_or(|kinds| kinds.contains(&kind))
+    }
+}
+
+/// Zero-allocation case-insensitive substring match for ASCII `haystack` against
+/// an already-lowercased ASCII `needle`.
+#[inline]
+fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    let Some((&first, rest)) = needle_lower.split_first() else {
+        return true;
+    };
+    if needle_lower.len() > haystack.len() {
+        return false;
+    }
+    let first_upper = first.to_ascii_uppercase();
+    let last_start = haystack.len().saturating_sub(needle_lower.len());
+    let mut pos = 0usize;
+    while pos <= last_start {
+        let slice = haystack.get(pos..=last_start).unwrap_or_default();
+        let Some(rel) = slice.iter().position(|&b| b == first || b == first_upper) else {
+            return false;
+        };
+        let hit = pos.saturating_add(rel);
+        let tail_start = hit.saturating_add(1);
+        let tail_end = hit.saturating_add(needle_lower.len());
+        if haystack.get(tail_start..tail_end).is_some_and(|tail| tail.eq_ignore_ascii_case(rest)) {
+            return true;
+        }
+        pos = tail_start;
+    }
+    false
 }
 
 /// Sorts `entries` in place.
@@ -233,16 +297,67 @@ fn kind_rank(kind: EntryKind) -> u8 {
 /// by lowercase; the raw names break ties so the order is total.
 #[must_use]
 pub fn natural(left: &str, right: &str) -> Ordering {
-    let mut left_chars = left.chars().peekable();
-    let mut right_chars = right.chars().peekable();
+    if left.is_ascii() && right.is_ascii() {
+        return natural_ascii(left.as_bytes(), right.as_bytes()).then_with(|| left.cmp(right));
+    }
+    natural_unicode(left, right)
+}
+
+#[inline]
+fn natural_ascii(left: &[u8], right: &[u8]) -> Ordering {
+    let (mut li, mut ri) = (0usize, 0usize);
     loop {
-        match (left_chars.peek().copied(), right_chars.peek().copied()) {
+        match (left.get(li).copied(), right.get(ri).copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(lb), Some(rb)) if lb.is_ascii_digit() && rb.is_ascii_digit() => {
+                let l_start = li;
+                while left.get(li).is_some_and(u8::is_ascii_digit) {
+                    li = li.saturating_add(1);
+                }
+                let r_start = ri;
+                while right.get(ri).is_some_and(u8::is_ascii_digit) {
+                    ri = ri.saturating_add(1);
+                }
+                let mut l_nz = l_start;
+                while l_nz < li && left.get(l_nz) == Some(&b'0') {
+                    l_nz = l_nz.saturating_add(1);
+                }
+                let mut r_nz = r_start;
+                while r_nz < ri && right.get(r_nz) == Some(&b'0') {
+                    r_nz = r_nz.saturating_add(1);
+                }
+                let l_slice = left.get(l_nz..li).unwrap_or_default();
+                let r_slice = right.get(r_nz..ri).unwrap_or_default();
+                let order = l_slice.len().cmp(&r_slice.len()).then_with(|| l_slice.cmp(r_slice));
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(lb), Some(rb)) => {
+                let order = lb.to_ascii_lowercase().cmp(&rb.to_ascii_lowercase());
+                if order != Ordering::Equal {
+                    return order;
+                }
+                li = li.saturating_add(1);
+                ri = ri.saturating_add(1);
+            }
+        }
+    }
+}
+
+fn natural_unicode(left: &str, right: &str) -> Ordering {
+    let mut left_rest = left;
+    let mut right_rest = right;
+    loop {
+        match (left_rest.chars().next(), right_rest.chars().next()) {
             (None, None) => return left.cmp(right),
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(l), Some(r)) if l.is_ascii_digit() && r.is_ascii_digit() => {
-                let left_run = take_digits(&mut left_chars);
-                let right_run = take_digits(&mut right_chars);
+                let left_run = take_digits_slice(&mut left_rest);
+                let right_run = take_digits_slice(&mut right_rest);
                 let left_value = left_run.trim_start_matches('0');
                 let right_value = right_run.trim_start_matches('0');
                 let order = left_value
@@ -258,18 +373,16 @@ pub fn natural(left: &str, right: &str) -> Ordering {
                 if order != Ordering::Equal {
                     return order;
                 }
-                left_chars.next();
-                right_chars.next();
+                left_rest = left_rest.get(l.len_utf8()..).unwrap_or_default();
+                right_rest = right_rest.get(r.len_utf8()..).unwrap_or_default();
             }
         }
     }
 }
 
-fn take_digits(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
-    let mut run = String::new();
-    while let Some(character) = chars.peek().copied().filter(char::is_ascii_digit) {
-        run.push(character);
-        chars.next();
-    }
+fn take_digits_slice<'a>(text: &mut &'a str) -> &'a str {
+    let len = text.as_bytes().iter().take_while(|b| b.is_ascii_digit()).count();
+    let run = text.get(..len).unwrap_or_default();
+    *text = text.get(len..).unwrap_or_default();
     run
 }

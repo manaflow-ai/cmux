@@ -189,3 +189,62 @@ fn a_long_row_lays_out_its_tail() {
     assert!(lines[0].text.ends_with("bbbbbbbbbb"));
     assert!(lines[0].text.len() <= TAIL_BYTES);
 }
+
+#[test]
+fn zero_dom_message_matches_value_event_on_escapes_key_order_and_invalid_json() {
+    let cases = [
+        // Reversed key order: params before method, msg before kind, escapes + unicode.
+        r#"{"params":{"msg":{"text":"Hello \"world\"\nline2 \u00e9"},"kind":"user_message"},"method":"_acpmux/event","jsonrpc":"2.0"}"#,
+        // Agent message chunk with escaped characters and ignored nested blobs.
+        r#"{"method":"_acpmux/event","params":{"kind":"agent_message_chunk","msg":{"params":{"update":{"_ignored":{"a":[1,2,3]},"content":{"text":"I\u2019ll check \"src/lib.rs\"\u2026"},"messageId":"m1"}}}}}"#,
+        // Tool call + duplicate status key (last wins) + no-op update.
+        r#"{"method":"_acpmux/event","params":{"kind":"tool_call","msg":{"params":{"update":{"toolCallId":"t9","title":"cargo test","status":"running","_meta":{"claude":{"tool":"Bash"}}}}}}}"#,
+        r#"{"method":"_acpmux/event","params":{"kind":"tool_call_update","msg":{"params":{"update":{"toolCallId":"t9","title":"cargo test","_meta":{"claude":{"tool":"Bash"}}}}}}}"#,
+        r#"{"method":"_acpmux/event","params":{"kind":"tool_call_update","msg":{"params":{"update":{"toolCallId":"t9","title":"cargo test","status":"running","status":"completed","_meta":{"claude":{"tool":"Bash"}}}}}}}"#,
+        // Malformed JSON must not mutate transcript.
+        r#"{"method":"_acpmux/event","params":{"kind":"user_message","msg":{"text":"corrupt"}} trailing"#,
+    ];
+
+    let mut via_message = Transcript::new();
+    let mut via_value = Transcript::new();
+    for raw in cases {
+        let m_changed = via_message.message(raw);
+        let v_changed = serde_json::from_str::<Value>(raw).ok().is_some_and(|v| {
+            if v.get("method").and_then(|m| m.as_str()) == Some("_acpmux/event") {
+                v.get("params").is_some_and(|ev| via_value.event(ev))
+            } else {
+                false
+            }
+        });
+        assert_eq!(m_changed, v_changed, "changed mismatch on {raw}");
+    }
+    let v = view(1000.0, 400.0);
+    let adv = Advance::fixed(7.0);
+    assert_eq!(via_message.layout(&v, &adv), via_value.layout(&v, &adv));
+}
+
+#[test]
+fn pure_rust_unicode_narration_edge_cases() {
+    let yes = [
+        "I’ll check the logs…",
+        "I’m reading the café config…",
+        "Let me inspect the résumé file.",
+        "Both café builds are still running…",
+        "Checking the logs… I’ll verify it next.",
+        "I’ll run the test suite and verify the output…",
+    ];
+    let no = [
+        "I’ll check the logs, and it found 3 errors.",
+        "Checking the café — it failed on macOS.",
+        "The cache is stale — it crashed.",
+        "I’ll check the résumé because it broke.",
+        "Let me check the logs. I’ll verify it. Both are still running.",
+        "Café builds completed.",
+    ];
+    for s in yes {
+        assert!(is_work_narration(s), "expected quiet narration for: {s}");
+    }
+    for s in no {
+        assert!(!is_work_narration(s), "expected normal reply for: {s}");
+    }
+}

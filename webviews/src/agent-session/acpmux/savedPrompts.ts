@@ -47,12 +47,13 @@ export function promptsFrom(value: unknown): SavedPrompt[] {
     if (!entry || typeof entry !== "object") continue;
     const { name, text, source, updatedAt } = entry as Record<string, unknown>;
     if (typeof name !== "string" || !name.trim() || typeof text !== "string" || !text.trim()) continue;
-    rows.push({
+    const row: SavedPrompt = {
       name: name.trim(),
       text,
       source: source === "settings" ? "settings" : "saved",
-      ...(typeof updatedAt === "number" ? { updatedAt } : {}),
-    });
+    };
+    if (typeof updatedAt === "number") row.updatedAt = updatedAt;
+    rows.push(row);
   }
   return rows;
 }
@@ -178,7 +179,7 @@ export function useSavedPrompts(menuOpen: boolean): readonly SavedPrompt[] {
 }
 /// Tests and galleries: the list as if acpmux had answered it.
 export function seedSavedPrompts(next: readonly SavedPrompt[]): void {
-  prompts = [...next];
+  prompts = next.slice();
   emit();
 }
 
@@ -206,7 +207,7 @@ export function savedPromptCommands(list: readonly SavedPrompt[]): SlashCommand[
 
 const LEADING_SLASH_CMD_RE = /^\/\S+\s*/;
 const PROMPT_MARKDOWN_RE = /[`*_#>[\]]/g;
-const WS_SPLIT_RE = /\s+/;
+const WORD_RE = /\S+/g;
 const WORD_TAIL_RE = /\S*/y;
 const TRAILING_SLASH_RE = /\/+$/;
 
@@ -218,12 +219,16 @@ const firstLine = (text: string) => {
 
 /// A name to offer when saving `text`: its first words, at most five, cut to the name's limit.
 export function suggestedName(text: string): string {
-  const words = firstLine(text.replace(LEADING_SLASH_CMD_RE, ""))
-    .replace(PROMPT_MARKDOWN_RE, "")
-    .split(WS_SPLIT_RE)
-    .filter(Boolean)
-    .slice(0, 5)
-    .join(" ");
+  const cleaned = firstLine(text.replace(LEADING_SLASH_CMD_RE, "")).replace(PROMPT_MARKDOWN_RE, "");
+  WORD_RE.lastIndex = 0;
+  let words = "";
+  let count = 0;
+  let match: RegExpExecArray | null;
+  while (count < 5 && (match = WORD_RE.exec(cleaned)) !== null) {
+    words = count === 0 ? match[0] : `${words} ${match[0]}`;
+    count += 1;
+  }
+  WORD_RE.lastIndex = 0;
   return words.slice(0, PROMPT_NAME_MAX).trim();
 }
 
@@ -245,6 +250,10 @@ export const wordEnd = (value: string, at: number): number => {
 };
 
 export function fillPrompt(text: string, context: PromptContext): { text: string; open?: [number, number] } {
+  if (!text.includes("{{")) return { text };
+  VARIABLE.lastIndex = 0;
+  let match = VARIABLE.exec(text);
+  if (!match) return { text };
   const now = context.now ?? new Date();
   const trimmedCwd = context.cwd?.replace(TRAILING_SLASH_RE, "");
   const lastSlash = trimmedCwd ? trimmedCwd.lastIndexOf("/") : -1;
@@ -259,7 +268,7 @@ export function fillPrompt(text: string, context: PromptContext): { text: string
   let open: [number, number] | undefined;
   let out = "";
   let last = 0;
-  for (const match of text.matchAll(VARIABLE)) {
+  while (match !== null) {
     out += text.slice(last, match.index);
     last = match.index + match[0].length;
     const name = match[1]!.toLowerCase();
@@ -270,7 +279,9 @@ export function fillPrompt(text: string, context: PromptContext): { text: string
       if (!open) open = [out.length, out.length + match[0].length];
       out += match[0];
     }
+    match = VARIABLE.exec(text);
   }
+  VARIABLE.lastIndex = 0;
   out += text.slice(last);
   return open ? { text: out, open } : { text: out };
 }

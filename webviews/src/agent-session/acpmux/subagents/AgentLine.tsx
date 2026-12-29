@@ -170,7 +170,7 @@ export function AgentLine({
   const shimmer = waveProps(wave);
   // Running with its time shown: the time and Stop say it runs (Leo, 2026-11-03).
   const timed = trayColumns && quiet && status === "running" && time !== undefined;
-  const brand = mark ? knownMark(mark, mark.split(/[-_/]/)[0]) : undefined;
+  const brand = mark ? knownMark(mark, firstMarkSegment(mark)) : undefined;
   const glyph = <TonedIcon name={icon} size={iconSize} tone={tone} row />;
   const button = (
     <button
@@ -188,9 +188,7 @@ export function AgentLine({
       aria-expanded={expanded}
       // A quiet line names its state here too: an aria-label overrides the line's own text, its
       // screen-reader state word included.
-      aria-label={
-        label ? [label, trayColumns && quiet ? state : undefined, progress].filter(Boolean).join(" · ") : undefined
-      }
+      aria-label={label ? joinAriaParts(label, trayColumns && quiet ? state : undefined, progress) : undefined}
       /* tooltip-allow: the line shows the name; the task appears nowhere else */
       title={card ? undefined : title}
       disabled={!onOpen}
@@ -347,4 +345,19 @@ export function AgentLine({
       )}
     </div>
   );
+}
+
+function firstMarkSegment(mark: string): string {
+  for (let i = 0; i < mark.length; i += 1) {
+    const code = mark.charCodeAt(i);
+    if (code === 45 || code === 95 || code === 47) return mark.slice(0, i);
+  }
+  return mark;
+}
+
+function joinAriaParts(first: string, second: string | undefined, third: string | undefined): string {
+  let out = first;
+  if (second) out += ` · ${second}`;
+  if (third) out += ` · ${third}`;
+  return out;
 }

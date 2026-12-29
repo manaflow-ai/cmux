@@ -114,7 +114,13 @@ function postToApp(repo: AddedRepo): void {
 export function rememberAddedRepo(repo: { fullName: string; private: boolean }, at = Date.now()): void {
   const key = repo.fullName.toLowerCase();
   const added = { fullName: repo.fullName, private: repo.private, at };
-  write([added, ...readAddedRepos().filter((other) => other.fullName.toLowerCase() !== key)].slice(0, MAX_REPOS));
+  const existing = readAddedRepos();
+  const next: AddedRepo[] = [added];
+  for (let i = 0; i < existing.length && next.length < MAX_REPOS; i += 1) {
+    const other = existing[i]!;
+    if (other.fullName.toLowerCase() !== key) next.push(other);
+  }
+  write(next);
   postToApp(added);
 }
 

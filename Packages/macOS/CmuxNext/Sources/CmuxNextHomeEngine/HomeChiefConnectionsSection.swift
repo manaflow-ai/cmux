@@ -92,6 +92,10 @@ public final class HomeChiefConnectionsSection: NSStackView {
 
     var onResize: () -> Void = {}
     private(set) var shown: [HomeChiefConnection] = []
+    private var appliedSnapshot: Snapshot?
+    private var appliedView: ChiefConnectionsView?
+    private(set) var rulesReadCount = 0
+    private(set) var rowWriteCount = 0
     private var isOpen = false
     private var watch: Task<Void, Never>?
     private var rowViews: [HomeChiefConnection.Provider: (row: NSView, status: ThemedLabel, link: HomeChiefQuietActionButton)] = [:]
@@ -183,8 +187,17 @@ public final class HomeChiefConnectionsSection: NSStackView {
     }
 
     func show(_ snapshot: Snapshot) {
+        if let appliedSnapshot, appliedSnapshot == snapshot, let cached = appliedView,
+           group.isHidden == cached.groupHidden,
+           failure.isHidden == !cached.failureShown,
+           (source == nil || isHidden == cached.hidden) {
+            return
+        }
         shown = snapshot.rows
+        rulesReadCount += 1
         guard let view = ChiefConnectionsView.read(snapshot.rows, failed: snapshot.failed) else { return }
+        appliedSnapshot = snapshot
+        appliedView = view
         var resized = false
         for row in view.rows {
             guard let provider = HomeChiefConnection.Provider(rawValue: row.provider), let views = rowViews[provider] else { continue }
@@ -192,23 +205,31 @@ public final class HomeChiefConnectionsSection: NSStackView {
             if views.row.isHidden == row.offered {
                 views.row.isHidden = !row.offered
                 resized = true
+                rowWriteCount += 1
             }
-            views.status.stringValue = row.status
-            views.status.isHidden = row.status.isEmpty
-            views.status.toolTip = row.status
+            if views.status.stringValue != row.status { views.status.stringValue = row.status; rowWriteCount += 1 }
+            let statusHidden = row.status.isEmpty
+            if views.status.isHidden != statusHidden { views.status.isHidden = statusHidden; rowWriteCount += 1 }
+            if views.status.toolTip != row.status { views.status.toolTip = row.status }
             if let title = row.actionTitle {
-                views.link.actionTitle = title
-                views.link.isDestructive = row.action == .disconnect
-                views.link.isHidden = false
-            } else {
+                if views.link.actionTitle != title { views.link.actionTitle = title; rowWriteCount += 1 }
+                let destructive = row.action == .disconnect
+                if views.link.isDestructive != destructive { views.link.isDestructive = destructive; rowWriteCount += 1 }
+                if views.link.isHidden { views.link.isHidden = false; rowWriteCount += 1 }
+            } else if !views.link.isHidden {
                 views.link.isHidden = true
+                rowWriteCount += 1
             }
         }
-        if failure.isHidden == view.failureShown { resized = true }
-        failure.isHidden = !view.failureShown
-        failure.superview?.isHidden = !view.failureShown
+        let failureHidden = !view.failureShown
+        if failure.isHidden != failureHidden {
+            failure.isHidden = failureHidden
+            resized = true
+            rowWriteCount += 1
+        }
+        if failure.superview?.isHidden != failureHidden { failure.superview?.isHidden = failureHidden }
         // Nothing to connect and nothing failed: no Connections section at all.
-        group.isHidden = view.groupHidden
+        if group.isHidden != view.groupHidden { group.isHidden = view.groupHidden; rowWriteCount += 1 }
         if isHidden != view.hidden, source != nil {
             isHidden = view.hidden
             resized = true

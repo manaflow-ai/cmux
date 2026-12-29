@@ -161,7 +161,7 @@ fn two_builds_of_one_helper_id_never_take_turns_replacing_one_copy() {
     for round in 0..5 {
         for (index, (source, app)) in builds.iter().enumerate() {
             let folder = build_helper_folder(&home, id, Some(app));
-            let staged = stage_with(source, &folder, &parts, &counting, |_| Ok(())).unwrap();
+            let staged = stage_with(source, &folder, &parts, counting, |_| Ok(())).unwrap();
             let inode = std::fs::metadata(&staged.app).unwrap().ino();
             if round == 0 {
                 first.push((staged.app.clone(), inode));
@@ -426,4 +426,74 @@ fn gatekeeper_prewarm_runs_only_for_fresh_verified_copies_before_swap() {
     );
     assert!(rejected.is_err());
     assert!(events.borrow().is_empty());
+}
+
+#[test]
+fn digest_of_matches_sha256_across_empty_and_multi_chunk_parts() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("MultiChunk Helper.app");
+    std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+    std::fs::create_dir_all(app.join("Contents/_CodeSignature")).unwrap();
+
+    let exe: Vec<u8> = (0..(150 * 1024usize)).map(|i| (i.wrapping_mul(31) & 0xff) as u8).collect();
+    let seal: Vec<u8> = vec![0x5Au8; 64 * 1024]; // exact buffer boundary
+    let plist: Vec<u8> = Vec::new(); // empty file
+
+    std::fs::write(app.join("Contents/MacOS/helper"), &exe).unwrap();
+    std::fs::write(app.join("Contents/_CodeSignature/CodeResources"), &seal).unwrap();
+    std::fs::write(app.join("Contents/Info.plist"), &plist).unwrap();
+
+    let parts = digest_parts("helper");
+    let got = digest_of(&app, &parts).unwrap();
+
+    let mut hasher = Sha256::new();
+    hasher.update(&exe);
+    hasher.update(&seal);
+    hasher.update(&plist);
+    let expected = format!("{:x}", hasher.finalize());
+    assert_eq!(got, expected);
+    // Repeated call reuses TLS buffer cleanly without state bleed.
+    assert_eq!(digest_of(&app, &parts).unwrap(), expected);
+}
+
+#[test]
+fn build_helper_folder_and_helpers_in_parity_edge_cases() {
+    let home = Path::new("/Users/example");
+    let hid = "com.cmuxterm.app.nightly.screen-sharing";
+    let base = helper_folder(home, hid);
+
+    let legacy_cases = [
+        ("0123456789abcdef", false),
+        ("0123456789abcde", true), // 15 hex chars: valid bundle id, not legacy slot
+        ("0123456789abcdef0", true), // 17 hex chars: valid bundle id, not legacy slot
+        ("0123456789ABCDEF", true), // uppercase hex: not legacy slot
+        ("com.cmuxterm.app.nightly", false), // matches <id>.screen-sharing
+        ("com.cmuxterm.app.nightly.extra", true),
+        ("a..b", false),
+        (".a", false),
+        ("a.", false),
+        ("bad/id", false),
+        ("bad id", false),
+    ];
+    for (app_id, expects_subdir) in legacy_cases {
+        let expected = if expects_subdir { base.join(app_id) } else { base.clone() };
+        assert_eq!(build_helper_folder(home, hid, Some(app_id)), expected, "app_id={app_id:?}");
+    }
+
+    // helpers_in ignores non-matching plugins and orders current suffix before legacy suffix.
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("cmux.app");
+    let lib = app.join("Contents/Library");
+    std::fs::create_dir_all(lib.join("Unrelated.appex/Contents/MacOS")).unwrap();
+    std::fs::write(lib.join("Unrelated.appex/Contents/MacOS/helper"), b"x").unwrap();
+    std::fs::create_dir_all(lib.join("cmux Screen Sharing.app/Contents/MacOS")).unwrap();
+    std::fs::write(lib.join("cmux Screen Sharing.app/Contents/MacOS/helper"), b"old").unwrap();
+    std::fs::create_dir_all(lib.join("cmux Helper.app/Contents/MacOS")).unwrap();
+    std::fs::write(lib.join("cmux Helper.app/Contents/MacOS/helper"), b"new").unwrap();
+    std::fs::write(lib.join("plain-file.txt"), b"ignored").unwrap();
+
+    let found = helpers_in(&app, "helper");
+    assert_eq!(found, vec![lib.join("cmux Helper.app"), lib.join("cmux Screen Sharing.app")]);
 }

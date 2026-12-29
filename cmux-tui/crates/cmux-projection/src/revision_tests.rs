@@ -151,3 +151,26 @@ fn split_streaming_matches_in_memory_split() {
         assert_eq!(emitted.get(&piece.sha256), Some(&piece.bytes));
     }
 }
+
+#[test]
+fn compress_piece_matches_zstd_encode_all_byte_for_byte() {
+    let mut encoder = zstd::stream::raw::Encoder::new(3).unwrap();
+    let small = b"small piece payload".repeat(32);
+    // Larger than one 128 KiB zstd compression block, with mixed compressible & pseudo-random bytes.
+    let mut multi_block = Vec::with_capacity(300 * 1024);
+    let mut state = 0x1234_5678_9abc_def0u64;
+    for i in 0..(300 * 1024) {
+        if (i / 1024) % 2 == 0 {
+            multi_block.push(b'a' + (i % 26) as u8);
+        } else {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            multi_block.push((state >> 56) as u8);
+        }
+    }
+    let empty: Vec<u8> = Vec::new();
+    for sample in [empty.as_slice(), small.as_slice(), multi_block.as_slice(), small.as_slice()] {
+        let got = compress_piece(&mut encoder, sample).unwrap();
+        let want = zstd::encode_all(sample, 3).unwrap();
+        assert_eq!(got, want, "reused streaming encoder must match zstd::encode_all byte-for-byte");
+    }
+}

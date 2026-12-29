@@ -130,5 +130,107 @@ class LaunchEnvTest(unittest.TestCase):
         self.assertEqual(values["CMUX_NEXT_NO_ACTIVATE"], "1")
 
 
+class SparkleSuppressionTest(unittest.TestCase):
+    """Private NIGHTLY launches must disable Sparkle via both CMUX_DISABLE_AUTO_UPDATE and NSUserDefaults args."""
+
+    @staticmethod
+    def _load(name: str, rel: str):
+        spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _assert_suppressed(self, values: dict[str, str], cmd: list[str]) -> None:
+        self.assertEqual(values.get("CMUX_DISABLE_AUTO_UPDATE"), "1")
+        self.assertIn("CMUX_DISABLE_AUTO_UPDATE=1", cmd)
+        self.assertIn("--args", cmd)
+        args = cmd[cmd.index("--args") + 1:]
+        for key in ("-SUEnableAutomaticChecks", "-SUAutomaticallyUpdate"):
+            self.assertIn(key, args)
+            idx = args.index(key)
+            self.assertEqual(args[idx + 1], "NO")
+
+    def test_mac_screen_replay_nightly_suppresses_sparkle(self) -> None:
+        work = Path("/tmp/w")
+        values = replay.launch_values("/tmp/w/control.sock", work / "state", work / "cmux-next.json")
+        cmd = replay.launch_command(work / "cmux NIGHTLY.app", values)
+        self._assert_suppressed(values, cmd)
+
+    def test_accounts_nightly_launch_suppresses_sparkle(self) -> None:
+        mod = self._load("accounts_nightly_launch", "scripts/measure/accounts-nightly-launch.py")
+        work = Path("/tmp/w")
+        values = mod.launch_values("/tmp/w/control.sock", work / "state", work / "cmux-next.json")
+        cmd = mod.launch_command(work / "cmux NIGHTLY.app", values)
+        self._assert_suppressed(values, cmd)
+        args = cmd[cmd.index("--args") + 1:]
+        self.assertEqual(args[:2], ["--cloud-backend", "prod"])
+
+    def test_crash_notice_nightly_suppresses_sparkle(self) -> None:
+        mod = self._load("crash_notice_nightly", "scripts/measure/crash-notice-nightly.py")
+        work = Path("/tmp/w")
+        values = mod.Launch.launch_values("/tmp/w/control.sock", work)
+        cmd = mod.Launch.launch_command(work / "cmux NIGHTLY.app", values)
+        self._assert_suppressed(values, cmd)
+
+
+class DetachMountTest(unittest.TestCase):
+    """DMG detach must retry transient macOS Resource busy errors and fall back to -force."""
+
+    def test_detach_retries_busy_then_succeeds(self) -> None:
+        calls: list[list[str]] = []
+        sleeps: list[float] = []
+        rcs = [16, 16, 0]
+
+        def fake_run(cmd, capture_output=True, timeout=30):
+            calls.append(list(cmd))
+            return type("P", (), {"returncode": rcs[len(calls) - 1]})()
+
+        ok = replay.detach_mount(Path("/tmp/m"), attempts=5, base_delay=0.5, runner=fake_run, sleeper=sleeps.append)
+        self.assertTrue(ok)
+        self.assertEqual(calls, [
+            ["hdiutil", "detach", "/tmp/m"],
+            ["hdiutil", "detach", "/tmp/m"],
+            ["hdiutil", "detach", "/tmp/m"],
+        ])
+        self.assertEqual(sleeps, [0.5, 1.0])
+
+    def test_detach_uses_force_on_final_attempt(self) -> None:
+        calls: list[list[str]] = []
+        sleeps: list[float] = []
+        rcs = [16, 16, 0]
+
+        def fake_run(cmd, capture_output=True, timeout=30):
+            calls.append(list(cmd))
+            return type("P", (), {"returncode": rcs[len(calls) - 1]})()
+
+        ok = replay.detach_mount(Path("/tmp/m"), attempts=3, base_delay=0.25, runner=fake_run, sleeper=sleeps.append)
+        self.assertTrue(ok)
+        self.assertEqual(calls[-1], ["hdiutil", "detach", "-force", "/tmp/m"])
+        self.assertEqual(sleeps, [0.25, 0.5])
+
+    def test_detach_returns_false_when_all_attempts_fail(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, capture_output=True, timeout=30):
+            calls.append(list(cmd))
+            return type("P", (), {"returncode": 16})()
+
+        ok = replay.detach_mount(Path("/tmp/m"), attempts=3, base_delay=0.1, runner=fake_run, sleeper=lambda _: None)
+        self.assertFalse(ok)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[-1], ["hdiutil", "detach", "-force", "/tmp/m"])
+
+    def test_accounts_nightly_launch_exposes_detach_mount(self) -> None:
+        mod = SparkleSuppressionTest._load("accounts_nightly_launch_detach", "scripts/measure/accounts-nightly-launch.py")
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, capture_output=True, timeout=30):
+            calls.append(list(cmd))
+            return type("P", (), {"returncode": 0})()
+
+        self.assertTrue(mod.detach_mount(Path("/tmp/m"), runner=fake_run, sleeper=lambda _: None))
+        self.assertEqual(calls, [["hdiutil", "detach", "/tmp/m"]])
+
+
 if __name__ == "__main__":
     unittest.main()
