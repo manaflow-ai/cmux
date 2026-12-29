@@ -2,13 +2,11 @@
 //! pin / uninstall flow against a recorded service manager and an
 //! in-memory channel.
 
-mod common;
-
+use crate::common::*;
 use cmux_server::cli::{Context, dispatch, parse};
 use cmux_server::exec::RecordingExec;
 use cmux_server::host;
 use cmux_server::process::{Output, RecordingRunner};
-use common::*;
 
 fn words(s: &str) -> Vec<String> {
     s.split_whitespace().map(str::to_owned).collect()
@@ -144,7 +142,7 @@ fn the_reexec_really_execs_the_server_binary() {
     }
     let tmp = tempfile::tempdir().unwrap();
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["the_reexec_really_execs_the_server_binary", "--exact", "--nocapture"])
+        .args(["cli::the_reexec_really_execs_the_server_binary", "--exact", "--nocapture"])
         .env(EXEC_CHILD, tmp.path())
         .env("CMUX_SERVER_REEXEC", "stale")
         .status()
