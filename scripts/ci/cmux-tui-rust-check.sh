@@ -250,6 +250,12 @@ if [[ "$mode" == api-compat* || "$mode" == fmt ]]; then
   echo "ghostty-next: not needed by $mode"
 elif [[ -z "$ghostty_next_status" && -f "$root/ghostty-next/build.zig" ]]; then
   echo "ghostty-next: no gitlink in this tree (a synced copy); using the files present"
+elif [[ -f "$root/scripts/ci/init-submodule.sh" && -f "$root/.gitmodules" ]]; then
+  if ! INIT_SUBMODULE_CACHE_URL="${INIT_SUBMODULE_CACHE_URL:-https://ci-cache-next.cmux.com}" \
+      bash "$root/scripts/ci/init-submodule.sh" ghostty-next; then
+    echo "error: init-submodule.sh ghostty-next failed; no cargo command ran" >&2
+    exit 3
+  fi
 elif ! git -C "$root" submodule update --init --depth 1 ghostty-next; then
   echo "error: git submodule update --init ghostty-next failed; no cargo command ran" >&2
   exit 3
@@ -1078,15 +1084,34 @@ channel_daemon_test_setup() {
 }
 channel_daemon_tests() {
   local status=0 crates_state="" plan=""
+  local -a cr_env=()
   channel_daemon_tests_ran=0
   channel_daemon_tests_reused=0
   channel_daemon_members_ran=()
   channel_daemon_members || return $?
   # Reuse per-crate cmux_next_ passes already stored in StepResults (matching ci/steps.toml's
-  # cmux-next-daemon-tests). Any planning error or CI_STEP_RESULTS=off falls back fail-closed to all crates.
-  if [[ -f ../scripts/ci/crate_results.py && "${CI_STEP_RESULTS:-}" != off ]]; then
+  # cmux-next-daemon-tests). On managed/configured fleet workers outside GitHub Actions,
+  # StepResults.from_env() requires CI_STEP_RESULTS=on to talk to the controller store; enable it
+  # scoped to crate_results.py when CI_STEP_RESULTS is unset and a fleet worker/controller is present.
+  # Any planning error or explicit CI_STEP_RESULTS=off/0/false falls back fail-closed to all crates.
+  local cr_switch="${CI_STEP_RESULTS:-}"
+  case "$cr_switch" in
+    off|OFF|0|false|FALSE) cr_switch=off ;;
+    "")
+      if [[ "${CMUX_FLEET_WORKER_TRUSTED:-0}" == 1 || -n "${CI_STEP_RESULTS_URL:-}" || -n "${CMUX_CI_CONTROLLER:-}" ]]; then
+        local cr_sha="${CI_STEP_RESULTS_SHA:-$(git -C "${root:-..}" rev-parse HEAD 2>/dev/null || true)}"
+        cr_env=(
+          "CI_STEP_RESULTS=on"
+          "CI_STEP_RESULTS_REPO=${CI_STEP_RESULTS_REPO:-manaflow-ai/cmux}"
+          "CI_STEP_RESULTS_SHA=$cr_sha"
+          "CI_STEP_RESULTS_RUN_URL=${CI_STEP_RESULTS_RUN_URL:-channel:${CMUX_CI_STEP_KEY:-}}"
+        )
+      fi
+      ;;
+  esac
+  if [[ -f ../scripts/ci/crate_results.py && "$cr_switch" != off ]]; then
     crates_state="$(mktemp "${TMPDIR:-/tmp}/channel-crates.XXXXXX")"
-    plan="$(python3 ../scripts/ci/crate_results.py plan "$crates_state" -- "${channel_members[@]}" || true)"
+    plan="$(env ${cr_env[@]+"${cr_env[@]}"} python3 ../scripts/ci/crate_results.py plan "$crates_state" -- "${channel_members[@]}" || true)"
     if [[ "$plan" == REUSED_ALL ]]; then
       echo "cmux_next_ test members: every one reused; nothing to run" | tee "$channel_out/daemon-tests.txt"
       channel_daemon_tests_reused=1
@@ -1124,9 +1149,9 @@ channel_daemon_tests() {
   rm -rf "$tests_tmp"
   if [[ -n "$crates_state" && -f "$crates_state" ]]; then
     if grep -q -- '--status' ../scripts/ci/crate_results.py 2>/dev/null; then
-      python3 ../scripts/ci/crate_results.py post "$crates_state" --status "$status" --log "$channel_out/daemon-tests.txt" || true
+      env ${cr_env[@]+"${cr_env[@]}"} python3 ../scripts/ci/crate_results.py post "$crates_state" --status "$status" --log "$channel_out/daemon-tests.txt" || true
     elif [[ "$status" -eq 0 ]]; then
-      python3 ../scripts/ci/crate_results.py post "$crates_state" || true
+      env ${cr_env[@]+"${cr_env[@]}"} python3 ../scripts/ci/crate_results.py post "$crates_state" || true
     fi
     rm -f "$crates_state"
   fi
@@ -1206,8 +1231,8 @@ print(f"channel prune ({mode_kind}): kept {len(names) - gone} files of {len(keep
 PY
 }
 channel_prune_targets() {
-  local list features cargo_build=(cargo build)
   local -a prune_members=()
+  local do_debug=0 do_musl=0
   channel_daemon_test_setup
   if [[ "${channel_daemon_tests_ran:-1}" -eq 1 && -d "$channel_test_deps_dir" ]]; then
     if ((${#channel_daemon_members_ran[@]})); then
@@ -1216,7 +1241,13 @@ channel_prune_targets() {
       prune_members=("${channel_members[@]}")
     fi
   fi
-  if ((${#prune_members[@]})); then
+  ((${#prune_members[@]})) && do_debug=1
+  if [[ "${channel_build_rc:-1}" -eq 0 && -d "$channel_musl_target/$channel_triple/release/deps" ]]; then
+    do_musl=1
+  fi
+
+  _prune_debug() {
+    local list
     list="$(mktemp "${TMPDIR:-/tmp}/channel-debug-artifacts.XXXXXX")"
     if (
       export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
@@ -1232,8 +1263,10 @@ channel_prune_targets() {
       channel_prune_deps_dir "$channel_test_deps_dir" "$list" prefix-only
     fi
     rm -f "$list"
-  fi
-  if [[ "${channel_build_rc:-1}" -eq 0 && -d "$channel_musl_target/$channel_triple/release/deps" ]]; then
+  }
+
+  _prune_musl() {
+    local list features cargo_build=(cargo build)
     if cargo zigbuild --version >/dev/null 2>&1; then cargo_build=(cargo zigbuild); fi
     features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$channel_triple" 2>/dev/null || true)"
     list="$(mktemp "${TMPDIR:-/tmp}/channel-musl-artifacts.XXXXXX")"
@@ -1249,6 +1282,25 @@ channel_prune_targets() {
       channel_prune_deps_dir "$channel_musl_target/release/deps" "$list" exact
     fi
     rm -f "$list"
+  }
+
+  if (( do_debug && do_musl )); then
+    # Debug and musl targets use separate CARGO_TARGET_DIR locks: prune both concurrently.
+    local debug_log musl_log p_debug p_musl
+    debug_log="$(mktemp "${TMPDIR:-/tmp}/channel-prune-debug.XXXXXX")"
+    musl_log="$(mktemp "${TMPDIR:-/tmp}/channel-prune-musl.XXXXXX")"
+    _prune_debug >"$debug_log" 2>&1 &
+    p_debug=$!
+    _prune_musl >"$musl_log" 2>&1 &
+    p_musl=$!
+    wait "$p_debug" || true
+    wait "$p_musl" || true
+    cat "$debug_log" "$musl_log" 2>/dev/null || true
+    rm -f "$debug_log" "$musl_log"
+  elif (( do_debug )); then
+    _prune_debug
+  elif (( do_musl )); then
+    _prune_musl
   fi
 }
 channel_candidate() {

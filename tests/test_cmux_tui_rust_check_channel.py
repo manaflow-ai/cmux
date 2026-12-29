@@ -251,16 +251,156 @@ print("test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
             self.assertIn("0", posted)
             self.assertIn("--log", posted)
 
-            # Case 3: CI_STEP_RESULTS=off bypasses crate_results.py and runs all members.
-            cargo_calls.unlink()
-            post_log.unlink()
-            env3 = dict(base_env, FAKE_PLAN="REUSED_ALL", CI_STEP_RESULTS="off")
-            res3 = subprocess.run(["bash", "-c", runner], env=env3, capture_output=True, text=True, check=False)
-            self.assertEqual(res3.returncode, 0, res3.stdout + res3.stderr)
-            self.assertIn("ran=1 reused=0", res3.stdout)
-            calls3 = cargo_calls.read_text(encoding="utf-8").splitlines()
-            self.assertIn("-p acpmux -p cmux-config --lib", calls3[0])
-            self.assertFalse(post_log.exists())
+            # Case 3: CI_STEP_RESULTS=off/0/false bypasses crate_results.py and runs all members.
+            for off_val in ("off", "0", "false"):
+                if cargo_calls.exists():
+                    cargo_calls.unlink()
+                if post_log.exists():
+                    post_log.unlink()
+                env3 = dict(base_env, FAKE_PLAN="REUSED_ALL", CI_STEP_RESULTS=off_val, CMUX_FLEET_WORKER_TRUSTED="1")
+                res3 = subprocess.run(["bash", "-c", runner], env=env3, capture_output=True, text=True, check=False)
+                self.assertEqual(res3.returncode, 0, res3.stdout + res3.stderr)
+                self.assertIn("ran=1 reused=0", res3.stdout)
+                calls3 = cargo_calls.read_text(encoding="utf-8").splitlines()
+                self.assertIn("-p acpmux -p cmux-config --lib", calls3[0])
+                self.assertFalse(post_log.exists())
+
+    def test_channel_daemon_tests_enables_step_results_on_fleet_worker_scoped_to_crate_results(self) -> None:
+        src = SCRIPT.read_text(encoding="utf-8")
+        start = src.index("channel_daemon_test_setup() {")
+        end = src.index("\nchannel_build_acpmux() {", start)
+        fn_src = src[start:end]
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "cmux-tui").mkdir(parents=True)
+            (root / "bin").mkdir(parents=True)
+            out_dir = root / "out"
+            out_dir.mkdir()
+            (root / "cmux-tui/Cargo.toml").write_text("[profile.fast-test]\ninherits = \"dev\"\n", encoding="utf-8")
+
+            cargo_env_log = root / "cargo-env.json"
+            fake_cargo = root / "bin/cargo"
+            fake_cargo.write_text(
+                f"#!/usr/bin/env python3\nimport json, os, pathlib\n"
+                f"pathlib.Path({str(cargo_env_log)!r}).write_text(json.dumps({{'CI_STEP_RESULTS': os.environ.get('CI_STEP_RESULTS')}}))\n"
+                "print('test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out')\n",
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+
+            cr_env_log = root / "cr-env.jsonl"
+            fake_cr = root / "scripts/ci/crate_results.py"
+            fake_cr.write_text(
+                "import json, os, pathlib, sys\n"
+                "# supports --status\n"
+                "mode = sys.argv[1]\n"
+                "state = pathlib.Path(sys.argv[2])\n"
+                f"with open({str(cr_env_log)!r}, 'a', encoding='utf-8') as fh:\n"
+                "    fh.write(json.dumps({'mode': mode, 'CI_STEP_RESULTS': os.environ.get('CI_STEP_RESULTS'), "
+                "'CI_STEP_RESULTS_REPO': os.environ.get('CI_STEP_RESULTS_REPO'), "
+                "'CI_STEP_RESULTS_RUN_URL': os.environ.get('CI_STEP_RESULTS_RUN_URL')}) + '\\n')\n"
+                "if mode == 'plan':\n"
+                "    state.write_text('{}')\n"
+                "    print('-p cmux-config --lib')\n",
+                encoding="utf-8",
+            )
+
+            env = {k: v for k, v in os.environ.items() if not k.startswith("CI_STEP_RESULTS")}
+            env["PATH"] = f"{root / 'bin'}:{env.get('PATH', '')}"
+            env["CARGO_TARGET_DIR"] = str(root / "target")
+            env["CMUX_FLEET_WORKER_TRUSTED"] = "1"
+            env["CMUX_CI_STEP_KEY"] = "step-abc"
+            runner = (
+                f'set -euo pipefail\ncd "{root / "cmux-tui"}"\n'
+                f'root="{root}"\nchannel_out="{out_dir}"\n'
+                "channel_daemon_members() { channel_members=(-p cmux-config --lib); }\n"
+                + fn_src
+                + "\nchannel_daemon_tests\n"
+            )
+            res = subprocess.run(["bash", "-c", runner], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            records = [json.loads(ln) for ln in cr_env_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([r["mode"] for r in records], ["plan", "post"])
+            for rec in records:
+                self.assertEqual(rec["CI_STEP_RESULTS"], "on")
+                self.assertEqual(rec["CI_STEP_RESULTS_REPO"], "manaflow-ai/cmux")
+                self.assertEqual(rec["CI_STEP_RESULTS_RUN_URL"], "channel:step-abc")
+            # Must stay scoped to crate_results.py and not leak into cargo test.
+            self.assertIsNone(json.loads(cargo_env_log.read_text(encoding="utf-8"))["CI_STEP_RESULTS"])
+
+    def test_channel_prune_targets_runs_debug_and_musl_concurrently(self) -> None:
+        src = SCRIPT.read_text(encoding="utf-8")
+        s1 = src.index("channel_daemon_test_setup() {")
+        e1 = src.index("\nchannel_daemon_tests() {", s1)
+        s2 = src.index("channel_prune_deps_dir() {")
+        e2 = src.index("\nchannel_candidate() {", s2)
+        fn_src = src[s1:e1] + "\n" + src[s2:e2]
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "cmux-tui").mkdir(parents=True)
+            (root / "bin").mkdir(parents=True)
+            target = root / "target"
+            musl = root / "musl"
+            (target / "fast-test/deps").mkdir(parents=True)
+            (musl / "x86_64-unknown-linux-musl/release/deps").mkdir(parents=True)
+            (musl / "release/deps").mkdir(parents=True)
+            (root / "cmux-tui/Cargo.toml").write_text("[profile.fast-test]\ninherits = \"dev\"\n", encoding="utf-8")
+            (root / "scripts/ci/acpmux-build-features.sh").write_text("#!/bin/sh\necho ''\n", encoding="utf-8")
+            (root / "scripts/ci/acpmux-build-features.sh").chmod(0o755)
+
+            # Use a rendezvous barrier: debug and musl cargo calls must overlap in time or deadlock/timeout.
+            barrier_dir = root / "barrier"
+            barrier_dir.mkdir()
+            fake_cargo = root / "bin/cargo"
+            fake_cargo.write_text(
+                f"""#!/usr/bin/env python3
+import pathlib, sys, time
+if sys.argv[1:3] == ["zigbuild", "--version"]:
+    sys.exit(1)
+b = pathlib.Path({str(barrier_dir)!r})
+kind = "debug" if sys.argv[1] == "test" else "musl"
+(b / kind).write_text("here")
+other = "musl" if kind == "debug" else "debug"
+deadline = time.monotonic() + 3.0
+while not (b / other).exists() and time.monotonic() < deadline:
+    time.sleep(0.02)
+if not (b / other).exists():
+    sys.stderr.write(f"prune did not overlap: {{kind}} never saw {{other}}\\n")
+    sys.exit(42)
+""",
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+            fake_git = root / "bin/git"
+            fake_git.write_text("#!/bin/sh\necho 0123456789abcdef0123456789abcdef01234567\n", encoding="utf-8")
+            fake_git.chmod(0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = f"{root / 'bin'}:{env.get('PATH', '')}"
+            env["CARGO_TARGET_DIR"] = str(target)
+            runner = (
+                f'set -euo pipefail\ncd "{root / "cmux-tui"}"\n'
+                f'root="{root}"\nchannel_triple=x86_64-unknown-linux-musl\n'
+                f'channel_musl_target="{musl}"\nchannel_build_rc=0\n'
+                'channel_daemon_tests_ran=1\nchannel_daemon_members_ran=(-p acpmux --lib)\n'
+                + fn_src
+                + "\nchannel_prune_targets\n"
+            )
+            res = subprocess.run(["bash", "-c", runner], env=env, capture_output=True, text=True, timeout=10, check=False)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue((barrier_dir / "debug").exists() and (barrier_dir / "musl").exists())
+            self.assertIn("channel prune (prefix-only)", res.stdout)
+            self.assertIn("channel prune (exact)", res.stdout)
+            self.assertLess(res.stdout.index("channel prune (prefix-only)"), res.stdout.index("channel prune (exact)"))
+
+    def test_uses_init_submodule_script_when_present(self) -> None:
+        src = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('elif [[ -f "$root/scripts/ci/init-submodule.sh" && -f "$root/.gitmodules" ]]; then', src)
+        self.assertIn('INIT_SUBMODULE_CACHE_URL="${INIT_SUBMODULE_CACHE_URL:-https://ci-cache-next.cmux.com}"', src)
 
 
 if __name__ == "__main__":
