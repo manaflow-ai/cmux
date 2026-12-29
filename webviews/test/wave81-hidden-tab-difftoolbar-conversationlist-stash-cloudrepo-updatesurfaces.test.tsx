@@ -265,6 +265,7 @@ describe("Wave 81: pre-paint popover anchoring and hidden-tab layout guards", ()
             onCompose={() => {}}
             onNewChief={() => {}}
             actions={{
+              canPin: true,
               onPin: () => {},
               onMarkUnread: () => {},
               onMarkRead: () => {},
@@ -441,9 +442,8 @@ describe("Wave 81: pre-paint popover anchoring and hidden-tab layout guards", ()
             data={data}
             strings={STRINGS}
             actions={{
-              openReleaseNotes: () => {},
+              openChangelog: () => {},
               dismiss: () => {},
-              share: () => {},
             }}
             previewMode="above"
             previewOpen
