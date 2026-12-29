@@ -756,8 +756,8 @@ describe("Wave 4O hot-path allocation & algorithmic cuts", () => {
     expect(modelMark("   ")).toBeUndefined();
     expect(senderAbout("codex", { model: "gpt-5", effort: "high" }, {})).toContain("·");
     expect(senderAbout(undefined, undefined, {})).toBeUndefined();
-    expect(senderLabel("Lane-VM-01/merge-timeout", "lane-vm-01")).toBe("merge-timeout");
-    expect(senderLabel("other/chat", "lane-vm-01")).toBe("other/chat");
+    expect(senderLabel("Host-Box-01/merge-timeout", "host-box-01")).toBe("merge-timeout");
+    expect(senderLabel("other/chat", "host-box-01")).toBe("other/chat");
   });
 
   test("nativeSessionInfoModel orderSections preserves order and filters hidden via Set", async () => {
