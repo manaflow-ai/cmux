@@ -1650,7 +1650,7 @@ jobs:
           CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
           PREFETCH_GH_TOKEN: ${{ github.token }}
           CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.commit }}
-          CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
+          CMUX_TUI_CLIENT_CACHE: &shr-v6-ctui ${{ runner.temp }}/cmux-tui-client
         run: bash scripts/ci/nightly-steps/app-fetch-tree-companions.sh
       - &x19
         name: Stand in for the acpmux companion while the tree publishes
@@ -1675,7 +1675,7 @@ jobs:
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}  # request-tree-publish.sh's dispatch (actions: write)
           CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
-          CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
+          CMUX_TUI_CLIENT_CACHE: *shr-v6-ctui
           TRACK: *same-decide-track-4
         run: bash scripts/ci/nightly-steps/app-prefetch-pending-cmux-tui.sh start
       - &x21
@@ -2057,7 +2057,7 @@ jobs:
           CMUX_TUI_TREE_READ_SPARES: *tree-read-spares
           CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.commit }}
           CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
-          CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
+          CMUX_TUI_CLIENT_CACHE: *shr-v6-ctui
           TREE_PENDING: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_pending }}
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           TREE_FALLBACK: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_fallback }}
@@ -3150,7 +3150,7 @@ jobs:
       CHANNEL_FEED_BASE: &shr-v6-5 ${{ needs.decide.outputs.feed_base }}
       CHANNEL_ENTITLEMENTS: *same-nightly-product-entitlements-61
       CHANNEL_ICON_NAME: *channel-icon-name
-      NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+      NIGHTLY_COMPONENT_GATES: &shr-v6-ncg ${{ vars.NIGHTLY_COMPONENT_GATES }}
       CHANNEL_APP_PATH: build-universal/Build/Products/Release/${{ needs.decide.outputs.app_name }}.app
     steps:
       - *hold-the-whole-mac
@@ -3633,7 +3633,7 @@ jobs:
       CHANNEL_RELEASE_TAG: *release-tag
       CHANNEL_APP_PATH: signed/${{ needs.decide.outputs.app_name }}.app
       CHANNEL_ENTITLEMENTS: *same-nightly-product-entitlements-61
-      NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+      NIGHTLY_COMPONENT_GATES: *shr-v6-ncg
     steps:
       - *github-token-for-git
       - *nightly-source-mirror
@@ -5041,7 +5041,7 @@ jobs:
           REQUIRED: *same-required-52
           SOURCE: ${{ steps.source.outputs.source }}
           BUILD_SHA: *source-sha
-          NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+          NIGHTLY_COMPONENT_GATES: *shr-v6-ncg
           WEBVIEW_RUN_ID: ${{ github.run_id }}
           RECOVERED_RUN_ID: ${{ steps.source.outputs.run_id }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-final-gate.sh
@@ -5104,13 +5104,13 @@ jobs:
         name: Keep the live feed's newest Nightly item beside the new build
         if: &shared-if-5 needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
         env:
-          DEV_RING: &shr-v6-8 ${{ steps.ring.outputs.mode || 'off' }}
+          DEV_RING: ${{ steps.ring.outputs.mode || 'off' }}
         run: bash -e .publish-tooling/scripts/ci/nightly-steps/publish-next-feed-keep-live-nightly-item.sh
       - &x90
         name: Tag the new build's items from the live Dev ring switch
         if: *shared-if-5
         env:
-          DEV_RING: *shr-v6-8
+          DEV_RING: ${{ steps.ring.outputs.mode || 'off' }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-next-feed-retag.sh
       - &x91
         name: Publish the nightly-next download to R2
@@ -5234,7 +5234,7 @@ jobs:
         if: always() && steps.recheck.outputs.already_published != 'true' && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         env:
-          DEV_RING: *shr-v6-8
+          DEV_RING: ${{ steps.ring.outputs.mode || 'off' }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-next-feed-readback.sh
       - &release-the-nightly-next-publi
         name: Release the nightly-next publish lease
@@ -5890,7 +5890,7 @@ jobs:
           CMUX_RELEASE_RATE_LIMIT_SECONDS: "1800"
           GH_APP_TOKEN: ${{ steps.gh-app-token.outputs.token }} # the uploader: App first, GH_TOKEN as fallback
           TRACK: ${{ needs.published-build.outputs.track }}
-          DEV_RING: *shr-v6-8
+          DEV_RING: ${{ steps.ring.outputs.mode || 'off' }}
           RESOLVE_BUILD_SHA: ${{ needs.published-build.outputs.resolve_build_sha }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/republish-deltas-and-appcasts.sh
       - name: Upload revised appcasts to R2
@@ -6291,7 +6291,7 @@ jobs:
       NIGHTLY_FEEDS: appcast-arm64.xml
       NIGHTLY_TRACK: *same-decide-track-4
       PUBLISH_TOOLING: *pub-tooling
-      NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+      NIGHTLY_COMPONENT_GATES: *shr-v6-ncg
     steps:
       - *hold-the-whole-mac
       - *clear-stale-git-locks-self-hos-2
@@ -6923,7 +6923,7 @@ jobs:
           SOURCE: own
           BUILD_SHA: *source-sha
           WEBVIEW_CHECK: ${{ needs.nightly-next-one-presign.outputs.webview_check }}
-          NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+          NIGHTLY_COMPONENT_GATES: *shr-v6-ncg
           WEBVIEW_CHECK_SHA: ${{ needs.nightly-next-one-presign.outputs.webview_check == 'success' && steps.source.outputs.build_sha || '' }}
           RECOVERED_RUN_ID: ""
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-final-gate.sh
