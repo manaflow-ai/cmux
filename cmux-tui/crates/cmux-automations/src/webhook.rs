@@ -103,11 +103,12 @@ impl WebhookFilter {
 
     /// `--header NAME=VALUE`.
     pub fn parse_header(text: &str) -> Result<WebhookFilter, String> {
-        let (name, value) = split_pair(text, "--header", "NAME=VALUE")?;
+        let (mut name, value) = split_pair(text, "--header", "NAME=VALUE")?;
         if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
             return Err(format!("--header {text:?}: {name:?} is not a header name"));
         }
-        Ok(WebhookFilter::Header { name: name.to_ascii_lowercase(), value })
+        name.make_ascii_lowercase();
+        Ok(WebhookFilter::Header { name, value })
     }
 
     /// The words a person wrote: `--match action=opened`.
@@ -131,6 +132,21 @@ impl WebhookFilter {
                             trimmed == if *b { "true" } else { "false" }
                         }
                         Value::Null => value.trim_matches([' ', '\t', '\r', '\n']) == "null",
+                        Value::Number(num) => {
+                            let trimmed = value.trim_matches([' ', '\t', '\r', '\n']);
+                            if let Some(i) = num.as_i64()
+                                && let Ok(parsed) = trimmed.parse::<i64>()
+                            {
+                                parsed == i
+                            } else if let Some(u) = num.as_u64()
+                                && let Ok(parsed) = trimmed.parse::<u64>()
+                            {
+                                parsed == u
+                            } else {
+                                serde_json::from_str::<Value>(trimmed)
+                                    .is_ok_and(|v| matches!(v, Value::Number(n) if n == *num))
+                            }
+                        }
                         other => serde_json::from_str::<Value>(value).is_ok_and(|v| v == *other),
                     }
             }
@@ -174,7 +190,15 @@ pub struct Headers(Vec<(String, String)>);
 
 impl Headers {
     pub fn new(pairs: impl IntoIterator<Item = (String, String)>) -> Headers {
-        Headers(pairs.into_iter().map(|(k, v)| (k.to_ascii_lowercase(), v)).collect())
+        Headers(
+            pairs
+                .into_iter()
+                .map(|(mut k, v)| {
+                    k.make_ascii_lowercase();
+                    (k, v)
+                })
+                .collect(),
+        )
     }
 
     /// The first value of `name` (lowercase).
@@ -222,7 +246,13 @@ pub fn delivery_id(headers: &Headers, body: &[u8]) -> String {
         .filter_map(|h| headers.get(h))
         .map(str::trim)
         .find(|v| !v.is_empty())
-        .map(|v| v.chars().take(MAX_DELIVERY_ID).collect())
+        .map(|v| {
+            if v.is_ascii() {
+                v.get(..v.len().min(MAX_DELIVERY_ID)).unwrap_or(v).to_owned()
+            } else {
+                v.chars().take(MAX_DELIVERY_ID).collect()
+            }
+        })
         .unwrap_or_else(|| {
             let digest = Sha256::digest(body);
             let mut out = String::with_capacity(7 + digest.len() * 2);

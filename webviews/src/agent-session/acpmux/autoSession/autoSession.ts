@@ -9,11 +9,33 @@
 
 /// Where an Auto chat stands, as the Cloud sees it.
 export type AutoState = "local" | "cloud" | "resuming" | "parked" | "coming_back";
-const STATES: readonly string[] = ["local", "cloud", "resuming", "parked", "coming_back"];
+
+function parseAutoState(value: unknown): AutoState {
+  switch (value) {
+    case "local":
+    case "cloud":
+    case "resuming":
+    case "parked":
+    case "coming_back":
+      return value;
+    default:
+      return "local";
+  }
+}
 
 /// Why Auto cannot keep the chat going in the Cloud.
 export type AutoBlocked = "no_machine" | "too_large" | "offline";
-const BLOCKED: readonly string[] = ["no_machine", "too_large", "offline"];
+
+function parseAutoBlocked(value: unknown): AutoBlocked | undefined {
+  switch (value) {
+    case "no_machine":
+    case "too_large":
+    case "offline":
+      return value;
+    default:
+      return undefined;
+  }
+}
 
 /// A chat's `autoSession`, as acpmux sends it on the chat's row.
 export type AutoSession = {
@@ -37,14 +59,6 @@ function leftoverFiles(value: unknown): number | undefined {
   return typeof files === "number" && Number.isFinite(files) && files >= 0 ? Math.floor(files) : 0;
 }
 
-const same = (a: AutoSession, b: AutoSession) =>
-  a.auto === b.auto &&
-  a.state === b.state &&
-  a.here === b.here &&
-  a.keepInCloud === b.keepInCloud &&
-  a.blocked === b.blocked &&
-  a.leftover?.files === b.leftover?.files;
-
 /// A row's `autoSession`, or undefined when the row has none (an acpmux without Auto) or it is not
 /// one. An unknown `state` reads as `local` and an unknown `blocked` as none, so a newer acpmux's
 /// word draws nothing rather than something wrong. `previous` comes back when nothing changed, so
@@ -52,19 +66,30 @@ const same = (a: AutoSession, b: AutoSession) =>
 export function autoSessionOf(value: unknown, previous?: AutoSession): AutoSession | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const row = value as Record<string, unknown>;
-  if (typeof row.auto !== "boolean") return undefined;
-  const state = (STATES.includes(row.state as string) ? row.state : "local") as AutoState;
-  const files = leftoverFiles(row.leftover);
-  const next: AutoSession = {
-    auto: row.auto,
-    state,
-    // A row that does not say is this Mac's while the Cloud does not run it.
-    here: typeof row.here === "boolean" ? row.here : state === "local",
-    keepInCloud: row.keepInCloud === true,
-    ...(BLOCKED.includes(row.blocked as string) ? { blocked: row.blocked as AutoBlocked } : {}),
-    ...(files !== undefined ? { leftover: { files } } : {}),
-  };
-  return previous && same(previous, next) ? previous : next;
+  const auto = row.auto;
+  if (typeof auto !== "boolean") return undefined;
+  const state = parseAutoState(row.state);
+  // A row that does not say is this Mac's while the Cloud does not run it.
+  const here = typeof row.here === "boolean" ? row.here : state === "local";
+  const keepInCloud = row.keepInCloud === true;
+  const blocked = row.blocked !== undefined ? parseAutoBlocked(row.blocked) : undefined;
+  const rawLeftover = row.leftover;
+  const files = rawLeftover !== undefined && rawLeftover !== null ? leftoverFiles(rawLeftover) : undefined;
+  if (
+    previous !== undefined &&
+    previous.auto === auto &&
+    previous.state === state &&
+    previous.here === here &&
+    previous.keepInCloud === keepInCloud &&
+    previous.blocked === blocked &&
+    (files === undefined ? previous.leftover === undefined : previous.leftover?.files === files)
+  ) {
+    return previous;
+  }
+  const next: AutoSession = { auto, state, here, keepInCloud };
+  if (blocked !== undefined) next.blocked = blocked;
+  if (files !== undefined) next.leftover = { files };
+  return next;
 }
 
 /// Whether the Cloud runs the chat (or is starting to): what "Keep in Cloud" applies to.

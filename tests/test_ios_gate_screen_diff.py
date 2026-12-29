@@ -13,6 +13,7 @@ import json
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 import zlib
@@ -326,6 +327,66 @@ class StillsArtifactTests(unittest.TestCase):
         self.assertIsNotNone(result["iphone"].directory)
         self.assertIsNone(result["ipad"].directory)
         self.assertIn("(431 MB)", result["ipad"].problem)
+
+    def test_family_listings_run_concurrently_before_smallest_first_download(self) -> None:
+        import io
+        import urllib.parse
+        import zipfile
+        barrier = threading.Barrier(2, timeout=5.0)
+        downloaded: list[str] = []
+        by_name = {
+            "ios-gate-stills-appstore-ipad": [self.artifact("pad", "ios-gate-stills-appstore-ipad", size=411 << 20)],
+            "ios-gate-stills-appstore-iphone": [self.artifact("phone", "ios-gate-stills-appstore-iphone", size=55 << 20)],
+        }
+
+        def api(url, token, deadline):
+            barrier.wait()
+            name = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["name"][0]
+            return json.dumps({"artifacts": by_name.get(name, [])}).encode()
+
+        def download(url, token, deadline, path):
+            aid = url.split("/artifacts/")[1].split("/")[0]
+            downloaded.append(aid)
+            family = path.stem
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr(f"screens/{family}/a.png", b"x")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(buffer.getvalue())
+            return path
+
+        self.mod._api, self.mod._download = api, download
+        result = self.mod.fetch_baselines("o/r", "appstore", ["ipad", "iphone"], Path(self.tmp.name), "t", "0")
+        self.assertEqual(downloaded, ["phone", "pad"])
+        self.assertIsNotNone(result["iphone"].directory)
+        self.assertIsNotNone(result["ipad"].directory)
+
+    def test_compare_family_diffs_multiple_screens_concurrently_in_sorted_order(self) -> None:
+        root = Path(self.tmp.name)
+        write_family(root / "base", "iphone", {
+            "screen-a": screen(color=(10, 20, 30, 255)),
+            "screen-b": screen(color=(10, 20, 30, 255)),
+            "screen-c": screen(color=(10, 20, 30, 255)),
+        })
+        write_family(root / "head", "iphone", {
+            "screen-a": screen(color=(10, 20, 30, 255), patch=(0, 0, 10, 10, (255, 0, 0, 255))),
+            "screen-b": screen(color=(10, 20, 30, 255)),
+            "screen-c": screen(color=(10, 20, 30, 255), patch=(2, 2, 10, 10, (0, 255, 0, 255))),
+        })
+        barrier = threading.Barrier(3, timeout=5.0)
+        real_diff = self.mod.diff_images
+
+        def synced_diff(b, h, tolerance=self.mod.CHANNEL_TOLERANCE):
+            barrier.wait()
+            return real_diff(b, h, tolerance)
+
+        with mock.patch.object(self.mod, "diff_images", synced_diff):
+            rows, unchanged, largest = self.mod.compare_family(
+                "iphone", root / "head" / "screens" / "iphone", root / "base" / "screens" / "iphone", []
+            )
+        self.assertEqual([r.name for r in rows], ["screen-a", "screen-c"])
+        self.assertEqual(unchanged, 1)
+        self.assertEqual(largest, 0.0)
 
 
 class ScaleChangeTests(unittest.TestCase):

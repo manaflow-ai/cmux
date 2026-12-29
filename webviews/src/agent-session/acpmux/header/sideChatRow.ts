@@ -64,9 +64,17 @@ export function opensBesideRows(
   t: Translate = translate,
 ): Exclude<ChatMenuItem, "separator">[] {
   if (chat.quick) return [];
-  return [
-    ...(chat.sideChat ? [chat.sideChat] : []),
-    { key: "newTerminal", label: t("chatMenu.newTerminal"), icon: "terminal", onSelect: open.terminal },
-    { key: "newBrowser", label: t("chatMenu.newBrowser"), icon: "browser", onSelect: open.browser },
-  ];
+  const terminalRow: Exclude<ChatMenuItem, "separator"> = {
+    key: "newTerminal",
+    label: t("chatMenu.newTerminal"),
+    icon: "terminal",
+    onSelect: open.terminal,
+  };
+  const browserRow: Exclude<ChatMenuItem, "separator"> = {
+    key: "newBrowser",
+    label: t("chatMenu.newBrowser"),
+    icon: "browser",
+    onSelect: open.browser,
+  };
+  return chat.sideChat ? [chat.sideChat, terminalRow, browserRow] : [terminalRow, browserRow];
 }
