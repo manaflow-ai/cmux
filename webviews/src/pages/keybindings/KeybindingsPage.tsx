@@ -5,6 +5,7 @@
 // searching or filtering they auto-flatten into one Settings card. Virtualization stays active in
 // both modes so 1,000+ bindings mount only the viewport plus overscan and kept rows.
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   memo,
   useCallback,
@@ -193,23 +194,61 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
   const body = useCallback((node: HTMLDivElement | null) => {
     listBody.current = node;
     if (!node) return;
-    let lastMargin = SCROLL_PAD + node.offsetTop;
-    setScrollMargin(lastMargin);
+    const doc = node.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    let lastMargin = -1;
+    const applyMargin = (next: number) => {
+      if (!active) return;
+      lastMargin = next;
+      setScrollMargin((previous) => (previous === next ? previous : next));
+    };
+    if (!pending) applyMargin(SCROLL_PAD + node.offsetTop);
     const head = node.previousElementSibling;
-    if (!head) return;
+    if (!head) {
+      if (!pending) {
+        return () => {
+          active = false;
+          listBody.current = null;
+        };
+      }
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden && pending) {
+          pending = false;
+          applyMargin(SCROLL_PAD + node.offsetTop);
+        }
+      }, doc);
+      return () => {
+        active = false;
+        stopVisibility();
+        listBody.current = null;
+      };
+    }
     let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        if (head.clientHeight <= 0 && head.clientWidth <= 0 && node.clientWidth <= 0) return;
+        const next = SCROLL_PAD + node.offsetTop;
+        if (next !== lastMargin) applyMargin(next);
+      }
+    }, doc);
     const stopResize = observeElementResize(head, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (head.clientHeight <= 0 && head.clientWidth <= 0 && node.clientWidth <= 0) return;
       const next = SCROLL_PAD + node.offsetTop;
       if (next === lastMargin) return;
-      const commit = () => {
-        lastMargin = next;
-        setScrollMargin(next);
-      };
+      const commit = () => applyMargin(next);
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
     return () => {
+      active = false;
+      stopVisibility();
       stopResize();
       listBody.current = null;
     };
