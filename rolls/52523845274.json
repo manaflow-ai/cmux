@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52523845274",
+  "recorded_at": "2026-12-29T12:59:16Z",
+  "reason": "cmux-tui f0b679bb703c changes the image's cmux-tui (pinned 51dcbd4f6a6c)",
+  "dry_run": false,
+  "cmux_tui": "f0b679bb703c5d4b3042a6cc6c9a8a840992217c",
+  "fixes": [
+    {
+      "sha": "f0b679bb703c5d4b3042a6cc6c9a8a840992217c",
+      "mergedAt": "2026-12-29T12:18:32Z",
+      "subject": "perf(rust): optimize hot paths in cmux-imessage, cmux-signed-bundle, and cmux-tailnet-front (Wave 48A) (#91109)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T12:59:16Z",
+    "snapshot_id": "sh-f53aefd8e63a4b67a6f08977b89f8bce",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52523845274): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1ce3013748574e29e4c58e1094de2091ef90e51b",
+    "image": "cloud-native-auto-f0b679bb-52523845274-1",
+    "revision": "ci-52523845274-1",
+    "at": "2026-12-29T12:59:16Z"
+  },
+  "rolled_back": false
+}
