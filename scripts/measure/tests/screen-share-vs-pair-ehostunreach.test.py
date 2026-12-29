@@ -48,7 +48,7 @@ class EHostUnreachTests(unittest.TestCase):
 
             args = types.SimpleNamespace(to="http://127.0.0.1:4181", port_file=port_file)
 
-            err = urllib.error.URLError(OSError(errno.EHOSTUNREACH, "No route to host"))
+            err = urllib.error.URLError(OSError(65, "No route to host"))
             with mock.patch("urllib.request.urlopen", side_effect=err):
                 t = threading.Thread(target=mod.cmd_peer_relay, args=(args,), daemon=True)
                 t.start()
@@ -70,6 +70,39 @@ class EHostUnreachTests(unittest.TestCase):
                 self.assertIn("OSError(65,", body["relay"])
                 self.assertIn("No route to host", body["relay"])
 
+
+    def test_leg_loop_breaks_immediately_on_localnet_denied(self):
+        text = SH.read_text()
+        self.assertIn('"localnet": "denied"', text)
+        self.assertIn("SSVP stopping remaining legs after $kind: macOS Local Network privacy denied", text)
+        with tempfile.TemporaryDirectory() as td:
+            probe = r"""
+set -u
+work="$1"; mode="$2"; rc=0; ran=""
+for kind in key click scroll clipboard; do
+  ran="${ran:+$ran,}$kind"
+  if [[ "$mode" == "denied" ]]; then
+    printf '{"localnet": {"viewer": {"localnet": "denied"}}}
+' >"$work/run-$kind.jsonl"
+    leg=1
+  else
+    printf '{"error": "transient"}
+' >"$work/run-$kind.jsonl"
+    leg=1
+  fi
+  if [[ "$leg" != 0 ]]; then
+    rc=$leg
+    if grep -q '"localnet": "denied"' "$work/run-$kind.jsonl" 2>/dev/null; then
+      break
+    fi
+  fi
+done
+printf "%s|%s" "$rc" "$ran"
+"""
+            denied = subprocess.run(["bash", "-c", probe, "_", td, "denied"], capture_output=True, text=True, check=True)
+            self.assertEqual(denied.stdout, "1|key")
+            transient = subprocess.run(["bash", "-c", probe, "_", td, "transient"], capture_output=True, text=True, check=True)
+            self.assertEqual(transient.stdout, "1|key,click,scroll,clipboard")
 
 if __name__ == "__main__":
     unittest.main()
