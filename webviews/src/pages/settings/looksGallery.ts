@@ -67,8 +67,10 @@ export function asPreview(value: unknown): LookPreview | null {
 
 /** What Install sends after the person confirms: the card's repo pinned to the commit the card
  * showed (`REPO@COMMIT`), so what installs is what they read, even if the repo moved since. */
+const PINNED_REF_SUFFIX_RE = /@[^/@]*$/;
+
 export function pinnedReference(card: LookConsentCard): string {
-  const reference = card.source.reference.replace(/@[^/@]*$/, "");
+  const reference = card.source.reference.replace(PINNED_REF_SUFFIX_RE, "");
   return `${reference}@${card.source.commit}`;
 }
 
@@ -78,9 +80,9 @@ export function moveOrder(ids: readonly string[], id: string, by: -1 | 1): strin
   const from = ids.indexOf(id);
   const to = from + by;
   if (from < 0 || to < 0 || to >= ids.length) return null;
-  const next = [...ids];
-  next.splice(from, 1);
-  next.splice(to, 0, id);
+  const next = ids.slice();
+  next[from] = next[to]!;
+  next[to] = id;
   return next;
 }
 

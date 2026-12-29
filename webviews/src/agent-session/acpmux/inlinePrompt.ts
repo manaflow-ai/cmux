@@ -120,6 +120,12 @@ export function inlinePrompt(input: string, attachments: ComposerAttachment[]) {
 /// budget gone as its original's link, promptBudget.ts `originalLink`) has neither a type nor a
 /// size, and its 0 is no size, so the sent bubble never names it "0 byte" (Leo, 2026-11-22: "WHAT
 /// is this situation man with these attachments!?"). stripFileDisplay keeps the same rule.
+type FilePromptPart = Exclude<PromptContentPart, { kind: "text" } | { kind: "image" }>;
+const ATTACHMENT_KINDS = new Set(["file", "document", "audio", "pasted", "resource_link"]);
+const FRAMES_NOTE_VIDEO_RE = /^Frames from the video (.+) \(\d[\d:]*, \d+×\d+\)/;
+const FRAME_AT_SUFFIX_RE = / frame at [\d:.]+$/;
+const NEW_SCENE_SUFFIX = " (new scene)";
+
 function knownSize(a: Pick<ComposerAttachment, "mimeType" | "size">): { size?: number } {
   return a.mimeType || a.size > 0 ? { size: a.size } : {};
 }
@@ -152,7 +158,7 @@ export function normalizePromptContentPart(value: unknown): PromptContentPart | 
       ...placed,
       ...sourceField(raw.source),
     };
-  if (!["file", "document", "audio", "pasted", "resource_link"].includes(String(kind))) return undefined;
+  if (!ATTACHMENT_KINDS.has(String(kind))) return undefined;
   return {
     kind: kind === "resource_link" ? "file" : kind,
     name: typeof raw.name === "string" ? raw.name : String(kind),
@@ -181,25 +187,43 @@ function sourceField(value: unknown) {
   return source ? { source } : {};
 }
 export function recordedPromptParts(msg: any, known?: readonly PromptContentPart[]): PromptContentPart[] | undefined {
-  if (!Array.isArray(msg?.inlineParts)) return undefined;
-  const parts: PromptContentPart[] = msg.inlineParts.flatMap((part: unknown) => {
-    const normalized = normalizePromptContentPart(part);
-    return normalized ? [normalized] : [];
-  });
+  const rawInline = msg?.inlineParts;
+  if (!Array.isArray(rawInline)) return undefined;
+  const parts: PromptContentPart[] = [];
+  const echoedImages: Extract<PromptContentPart, { kind: "image" }>[] = [];
+  for (let i = 0; i < rawInline.length; i += 1) {
+    const normalized = normalizePromptContentPart(rawInline[i]);
+    if (!normalized) continue;
+    parts.push(normalized);
+    if (isImagePart(normalized)) echoedImages.push(normalized);
+  }
   // Each echoed image's own part in the pane's row, by its identity (imageEntries.ts
   // matchSentImages): never by position, since the echo adds a video's note and frames.
-  const knownImages = (known ?? []).filter(isImagePart);
-  const echoedImages = parts.filter(isImagePart);
+  const knownImages: Extract<PromptContentPart, { kind: "image" }>[] = [];
+  let knownFileByUri: Map<string | undefined, FilePromptPart> | undefined;
+  if (known) {
+    for (let i = 0; i < known.length; i += 1) {
+      const candidate = known[i]!;
+      if (isImagePart(candidate)) {
+        knownImages.push(candidate);
+      } else if (candidate.kind === "file") {
+        if (!knownFileByUri) knownFileByUri = new Map<string | undefined, FilePromptPart>();
+        if (!knownFileByUri.has(candidate.uri)) knownFileByUri.set(candidate.uri, candidate);
+      }
+    }
+  }
   const imageMatches = knownImages.length ? matchSentImages(echoedImages, knownImages) : [];
   let imageAt = 0;
-  return parts.map((part, index) => {
+  const out: PromptContentPart[] = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    let part = parts[index]!;
     const old = known?.[index];
     // This pane placed the prompt it sent; an acpmux from before the marker records none.
     if (part.kind !== "text" && old?.kind === part.kind && old.placed && !part.placed) part = { ...part, placed: true };
     if (part.kind === "file") {
-      const file = known?.find((candidate) => candidate.kind === "file" && candidate.uri === part.uri);
-      const video = file?.kind === "file" ? parseVideoInfo(file.video) : undefined;
-      return {
+      const file = knownFileByUri?.get(part.uri);
+      const video = file ? parseVideoInfo(file.video) : undefined;
+      out.push({
         ...part,
         ...(video ? { video } : {}),
         ...(old?.kind === "file" &&
@@ -208,9 +232,13 @@ export function recordedPromptParts(msg: any, known?: readonly PromptContentPart
         part.companionOf === undefined
           ? { companionOf: old.companionOf }
           : {}),
-      };
+      });
+      continue;
     }
-    if (part.kind !== "image") return part;
+    if (part.kind !== "image") {
+      out.push(part);
+      continue;
+    }
     // The pane's own bytes and their size, so the echo draws the image at the shape it landed with;
     // only for the part that is surely this image, else it is read by its id.
     const match = imageMatches[imageAt++];
@@ -218,13 +246,17 @@ export function recordedPromptParts(msg: any, known?: readonly PromptContentPart
     const size = match && !(part.width && part.height) ? knownImageSize(match.src) : undefined;
     const shaped = match ? { ...part, src: match.src, ...(size && { width: size.width, height: size.height }) } : part;
     const ids = own?.kind === "image" ? own : old?.kind === "image" ? old : undefined;
-    if (!ids) return shaped;
-    return {
+    if (!ids) {
+      out.push(shaped);
+      continue;
+    }
+    out.push({
       ...shaped,
       attachmentId: ids.attachmentId,
       ...(part.blockIndex === undefined && ids.blockIndex !== undefined ? { blockIndex: ids.blockIndex } : {}),
-    };
-  });
+    });
+  }
+  return out;
 }
 /// `input` as text a person reads and edits: its words and the text of its pasted and text chips,
 /// each other attachment's token taken out and kept by where it was (`marks`).
@@ -285,19 +317,30 @@ export function canResendAttachments(row: Pick<AcpmuxRow, "retryAttachments" | "
   if (row.retryAttachments?.length) return true;
   const parts = row.inlineParts;
   if (!parts?.length) return true;
-  return parts.every(
-    (part) =>
-      part.kind === "text" ||
-      part.kind === "image" ||
-      (part.kind === "pasted" && Boolean(part.text)) ||
-      (part.kind === "file" &&
-        Boolean(
-          part.uri ||
-          part.text ||
-          (part.companionOf !== undefined &&
-            parts.some((image) => image.kind === "image" && image.blockIndex === part.companionOf)),
-        )),
-  );
+  let imageBlocks: Set<number> | undefined;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (part.kind === "text" || part.kind === "image") continue;
+    if (part.kind === "pasted") {
+      if (!part.text) return false;
+      continue;
+    }
+    if (part.kind === "file") {
+      if (part.uri || part.text) continue;
+      if (part.companionOf === undefined) return false;
+      if (!imageBlocks) {
+        imageBlocks = new Set<number>();
+        for (let j = 0; j < parts.length; j += 1) {
+          const candidate = parts[j]!;
+          if (candidate.kind === "image" && candidate.blockIndex !== undefined) imageBlocks.add(candidate.blockIndex);
+        }
+      }
+      if (!imageBlocks.has(part.companionOf)) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
 }
 /// A prompt with attachments that Retry can all send again (``canResendAttachments``): what an
 /// attachment-only prompt resends, so it keeps Retry under the prompt (UserBubble) and on its turn's
@@ -330,23 +373,40 @@ export async function restoreInline(
     if (!chip) return undefined;
     return saved.get(chip) ?? saved.set(chip, { frames: [] }).get(chip)!;
   };
+  const inlineParts = row.inlineParts ?? [];
+  const imageBlocks = new Set<number>();
+  const inlineImageIds = new Set<string>();
+  const companionByBlock = new Map<number, FilePromptPart>();
+  for (let i = 0; i < inlineParts.length; i += 1) {
+    const part = inlineParts[i]!;
+    if (part.kind === "image") {
+      inlineImageIds.add(part.id);
+      if (part.blockIndex !== undefined) imageBlocks.add(part.blockIndex);
+    } else if (part.kind === "file" && part.companionOf !== undefined && !companionByBlock.has(part.companionOf)) {
+      companionByBlock.set(part.companionOf, part);
+    }
+  }
   let scene = false;
-  for (const [index, part] of (row.inlineParts ?? []).entries()) {
+  for (let index = 0; index < inlineParts.length; index += 1) {
+    const part = inlineParts[index]!;
     // Only a note, label or frame that follows its video's chip is the chip's; one with no such chip
     // (a frame restored before as an image of its own) stays what it was.
-    const owner =
-      part.kind === "text" && isFrame(part.text)
-        ? of(
-            isFramesNote(part.text)
-              ? (part.text.match(/^Frames from the video (.+) \(\d[\d:]*, \d+×\d+\)/)?.[1] ?? "")
-              : part.text.replace(/ \(new scene\)$/, "").replace(/ frame at [\d:.]+$/, ""),
-          )
-        : part.kind === "image" && isVideoFrameName(part.name)
-          ? of(part.name!.replace(/ frame at [\d:.]+$/, ""))
-          : undefined;
+    let owner: { note?: string; frames: { name: string; data: string; scene: boolean }[] } | undefined;
+    if (part.kind === "text" && isFrame(part.text)) {
+      if (isFramesNote(part.text)) {
+        owner = of(FRAMES_NOTE_VIDEO_RE.exec(part.text)?.[1] ?? "");
+      } else {
+        const withoutScene = part.text.endsWith(NEW_SCENE_SUFFIX)
+          ? part.text.slice(0, -NEW_SCENE_SUFFIX.length)
+          : part.text;
+        owner = of(withoutScene.replace(FRAME_AT_SUFFIX_RE, ""));
+      }
+    } else if (part.kind === "image" && isVideoFrameName(part.name)) {
+      owner = of(part.name!.replace(FRAME_AT_SUFFIX_RE, ""));
+    }
     if (owner && part.kind === "text") {
       if (isFramesNote(part.text)) owner.note = part.text;
-      scene = part.text.endsWith(" (new scene)");
+      scene = part.text.endsWith(NEW_SCENE_SUFFIX);
       continue;
     }
     if (owner && part.kind === "image") {
@@ -366,30 +426,20 @@ export async function restoreInline(
       input += part.text;
       continue;
     }
-    if (
-      part.kind === "file" &&
-      part.companionOf !== undefined &&
-      row.inlineParts?.some((image) => image.kind === "image" && image.blockIndex === part.companionOf)
-    )
-      continue;
+    if (part.kind === "file" && part.companionOf !== undefined && imageBlocks.has(part.companionOf)) continue;
     const id = `sent-${row.id}-${index}`;
     let attachment: ComposerAttachment;
     if (part.kind === "image") {
       const data = await read(part.id);
       if (!data) throw new Error(translate("attachment.unavailable", { name: part.name ?? part.id }));
-      const companion =
-        part.blockIndex === undefined
-          ? undefined
-          : row.inlineParts?.find((file) => file.kind === "file" && file.companionOf === part.blockIndex);
+      const companion = part.blockIndex === undefined ? undefined : companionByBlock.get(part.blockIndex);
       attachment = {
         id,
         kind: "image",
         name: part.name ?? "image",
         ...data,
         size: Math.floor((data.data.length * 3) / 4),
-        ...(companion?.kind === "file" && companion.uri
-          ? { originalPath: localPath(companion.uri), originalName: companion.name }
-          : {}),
+        ...(companion?.uri ? { originalPath: localPath(companion.uri), originalName: companion.name } : {}),
         ...(part.source ? { source: part.source } : {}),
       };
     } else if (part.kind === "file" && part.uri) {
@@ -420,7 +470,7 @@ export async function restoreInline(
   // An image recorded only in the legacy `images` shape beside inline-recorded parts (UserBubble
   // draws it as a loose image) goes back too, read back by id: Retry never drops it.
   for (const image of row.images ?? []) {
-    if (row.inlineParts?.some((part) => part.kind === "image" && part.id === image.id)) continue;
+    if (inlineImageIds.has(image.id)) continue;
     const data = await read(image.id);
     if (!data) throw new Error(translate("attachment.unavailable", { name: image.name ?? image.id }));
     attachments.push({

@@ -31,6 +31,11 @@ import { InlineFailureCause, ToolFailureCause } from "./ToolFailureCause";
 import { failureWord, useInStep } from "./toolFailureCauseModel";
 import { DisclosureChevron } from "./DisclosureChevron";
 
+function stripTrailingNewline(value: string | undefined): string | undefined {
+  if (!value) return value;
+  return value.charCodeAt(value.length - 1) === 10 ? value.slice(0, -1) : value;
+}
+
 // direct.ts replaces only the changed item. Keep every expanded sibling out of that stream's
 // render/output work; the row's own disclosure, Find and language subscriptions still update it.
 export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActivity }) {
@@ -51,7 +56,7 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
     },
   );
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
-  const menuPart = menuPartRef({ command: tool.command, output: tool.output?.replace(/\n$/, "") });
+  const menuPart = menuPartRef({ command: tool.command, output: stripTrailingNewline(tool.output) });
   const detailsId = useId();
   // Running in the foreground; a call that went on in the background shows BackgroundMark instead.
   const foreground = isRunning(tool);
@@ -61,7 +66,7 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
   // Why it failed, in a word at the row's edge and one line under it (toolFailure.ts).
   const failure = useMemo(() => (failed ? toolFailure(tool) : undefined), [failed, tool]);
   // Claude Code says its exit code only in the output ("Exit code 1"): the Shell block says it once.
-  const output = (failure?.output ?? tool.output)?.replace(/\n$/, "");
+  const output = stripTrailingNewline(failure?.output ?? tool.output);
   // How long it took, said in its opened Shell card once it ended (RunningTime.tsx says it while it runs).
   const took = running ? undefined : toolDuration(t, tool);
   // Codex marks no command as passed or failed (Lawrence and Lucas, 2026-11-11 standup): the row
@@ -75,7 +80,7 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
   // Find counts the line without its leading cd (chatFind.ts), so a line shortened past that is
   // skipped; opened, the Shell block draws it.
   const look = commandLook();
-  const short = commandLine(tool.command ?? "", look, !isRunning(tool));
+  const short = commandLine(tool.command ?? "", look, !foreground);
   const whole = short === commandFolder(tool.command ?? "").rest.trim();
   // What the command did, when the table or its description names it (commandActions.ts); the
   // opened Shell block shows the whole line.
@@ -86,7 +91,18 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
   const cwd = useContext(SessionCwdContext);
   // A live command is its own shimmered line, so it needs no "Running" word (Leo, 2026-11-23:
   // "running" doesn't need text). Finished commands keep the reader's localized "Ran" lead.
-  const [before = "", after = ""] = running ? [] : t("tools.ranCommand", { command: "\u0000" }).split("\u0000");
+  let before = "";
+  let after = "";
+  if (!running) {
+    const formatted = t("tools.ranCommand", { command: "\u0000" });
+    const splitAt = formatted.indexOf("\u0000");
+    if (splitAt < 0) {
+      before = formatted;
+    } else {
+      before = formatted.slice(0, splitAt);
+      after = formatted.slice(splitAt + 1);
+    }
+  }
   const line = (
     <code className="cv-command__line" data-find-skip={open || !whole || undefined}>
       {short}

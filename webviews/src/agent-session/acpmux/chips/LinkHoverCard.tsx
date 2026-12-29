@@ -41,9 +41,16 @@ import { githubItemRef } from "./pullRequestCardModel";
 import { prefetchPullRequest } from "./pullRequestStore";
 /// `href` with its secrets masked, unless it says no more than `host` or the head's `title` (the
 /// head names it already; Leo 2026-11-22, a card that printed its title twice).
+const URL_SCHEME_RE = /^[a-z][\w+.-]*:\/\//i;
+
 function addressBeyond(href: string, host: string, title: string): string | undefined {
   const address = redactUrlText(href);
-  if (address.replace(/^[a-z][\w+.-]*:\/\//i, "").replace(/\/$/, "") === host) return undefined;
+  const withoutScheme = address.replace(URL_SCHEME_RE, "");
+  const normalized =
+    withoutScheme.length > 0 && withoutScheme.charCodeAt(withoutScheme.length - 1) === 47
+      ? withoutScheme.slice(0, -1)
+      : withoutScheme;
+  if (normalized === host) return undefined;
   return repeatsTitle(title, address) ? undefined : address;
 }
 
