@@ -50,9 +50,10 @@ pub fn capture_plan(shell: Option<&str>, base: &Env, user_shell: Option<&str>) -
 /// Parses `<noise>\n<marker>\n` followed by NUL-separated `KEY=value`; none
 /// without the marker or with no entry. An entry that is not UTF-8 or has no
 /// `=` is skipped.
+const MARKER_LINE: &[u8] = b"\n__CMUX_NEXT_LOGIN_ENV__\n";
+
 pub fn parse(output: &[u8]) -> Option<Env> {
-    let marker = format!("\n{MARKER}\n");
-    let start = find(output, marker.as_bytes())?.checked_add(marker.len())?;
+    let start = find(output, MARKER_LINE)?.checked_add(MARKER_LINE.len())?;
     let (_, entries) = output.split_at_checked(start)?;
     let mut env = Env::new();
     for entry in entries.split(|b| *b == 0).filter(|e| !e.is_empty()) {
@@ -72,7 +73,18 @@ pub fn accept(status: i32, output: &[u8]) -> Option<Env> {
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
+    let first = *needle.first()?;
+    let limit = haystack.len().checked_sub(needle.len())?;
+    let mut pos = 0usize;
+    while pos <= limit {
+        let rel = crate::lines::find_byte(haystack.get(pos..=limit)?, first)?;
+        let idx = pos.saturating_add(rel);
+        if haystack.get(idx..idx.saturating_add(needle.len())) == Some(needle) {
+            return Some(idx);
+        }
+        pos = idx.saturating_add(1);
+    }
+    None
 }
 
 #[derive(Serialize, Deserialize)]
