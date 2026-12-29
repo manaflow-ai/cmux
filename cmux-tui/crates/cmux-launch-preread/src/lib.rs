@@ -17,7 +17,7 @@
 //! tested on any OS; `main.rs` is the few system calls.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 /// The default byte cap: the measured cold read is about 79 MB, so 160 MiB covers it twice over
@@ -127,17 +127,17 @@ fn number(text: &str, flag: &str) -> Result<u64, String> {
 /// The app bundle that holds `exe`: the innermost ancestor named `*.app` that `exe` sits under the
 /// `Contents` folder of (the reader is `<app>/Contents/Resources/bin/cmux-launch-preread`).
 pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
-    let contents = OsStr::new("Contents");
-    let mut child = exe;
-    for dir in exe.ancestors().skip(1) {
-        if child.file_name() == Some(contents)
-            && let Some(name) = dir.file_name().and_then(OsStr::to_str)
-            && name.len() > ".app".len()
-            && name.ends_with(".app")
-        {
-            return Some(dir.to_path_buf());
+    let mut comps = exe.components();
+    while let Some(comp) = comps.next_back() {
+        if comp == Component::Normal(OsStr::new("Contents")) {
+            let dir = comps.as_path();
+            if let Some(name) = dir.file_name().and_then(OsStr::to_str)
+                && name.len() > ".app".len()
+                && name.ends_with(".app")
+            {
+                return Some(dir.to_path_buf());
+            }
         }
-        child = dir;
     }
     None
 }
@@ -357,8 +357,8 @@ fn push_u64(out: &mut String, mut value: u64) {
     let mut buf = [0_u8; 20];
     let mut pos = buf.len();
     while value >= 100 {
-        let pair = (value.checked_rem(100).unwrap_or(0) as usize).saturating_mul(2);
-        value = value.checked_div(100).unwrap_or(0);
+        let pair = usize::try_from(value.wrapping_rem(100)).unwrap_or(0).saturating_mul(2);
+        value = value.wrapping_div(100);
         pos = pos.saturating_sub(2);
         if let (Some(dst), Some(src)) =
             (buf.get_mut(pos..pos.saturating_add(2)), DEC_PAIRS.get(pair..pair.saturating_add(2)))
@@ -367,7 +367,7 @@ fn push_u64(out: &mut String, mut value: u64) {
         }
     }
     if value >= 10 {
-        let pair = (value as usize).saturating_mul(2);
+        let pair = usize::try_from(value).unwrap_or(0).saturating_mul(2);
         pos = pos.saturating_sub(2);
         if let (Some(dst), Some(src)) =
             (buf.get_mut(pos..pos.saturating_add(2)), DEC_PAIRS.get(pair..pair.saturating_add(2)))
@@ -377,7 +377,7 @@ fn push_u64(out: &mut String, mut value: u64) {
     } else {
         pos = pos.saturating_sub(1);
         if let Some(slot) = buf.get_mut(pos) {
-            *slot = b'0'.saturating_add(value as u8);
+            *slot = b'0'.saturating_add(u8::try_from(value).unwrap_or(0));
         }
     }
     if let Some(digits) = buf.get(pos..).and_then(|s| std::str::from_utf8(s).ok()) {
@@ -385,39 +385,69 @@ fn push_u64(out: &mut String, mut value: u64) {
     }
 }
 
+#[inline]
+fn word_needs_json_escape(word: u64) -> bool {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    let has_ctrl = word.wrapping_sub(0x2020_2020_2020_2020) & !word & HIGH;
+    let xq = word ^ 0x2222_2222_2222_2222;
+    let has_quote = xq.wrapping_sub(ONES) & !xq & HIGH;
+    let xb = word ^ 0x5C5C_5C5C_5C5C_5C5C;
+    let has_backslash = xb.wrapping_sub(ONES) & !xb & HIGH;
+    (has_ctrl | has_quote | has_backslash) != 0
+}
+
 fn push_string(out: &mut String, s: &str) {
     out.push('"');
     let bytes = s.as_bytes();
-    let mut start = 0usize;
-    for (idx, &b) in bytes.iter().enumerate() {
-        let esc = match b {
-            b'"' => Some("\\\""),
-            b'\\' => Some("\\\\"),
-            b'\n' => Some("\\n"),
-            b'\r' => Some("\\r"),
-            b'\t' => Some("\\t"),
-            0..=0x1f => None,
-            _ => continue,
-        };
-        if idx > start
-            && let Some(chunk) = s.get(start..idx)
-        {
-            out.push_str(chunk);
+    let len = bytes.len();
+    let mut chunk_start: usize = 0;
+    let mut i: usize = 0;
+    while i < len {
+        while i.saturating_add(8) <= len {
+            let Some(window) = bytes.get(i..i.saturating_add(8)) else {
+                break;
+            };
+            let Ok(arr) = <[u8; 8]>::try_from(window) else {
+                break;
+            };
+            if word_needs_json_escape(u64::from_ne_bytes(arr)) {
+                break;
+            }
+            i = i.saturating_add(8);
         }
-        if let Some(escaped) = esc {
-            out.push_str(escaped);
-        } else {
-            let hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
-            let lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
-            let seq = [b'\\', b'u', b'0', b'0', hi, lo];
-            if let Ok(text) = std::str::from_utf8(&seq) {
-                out.push_str(text);
+        let Some(&b) = bytes.get(i) else {
+            break;
+        };
+        if b >= 0x20 && b != b'"' && b != b'\\' {
+            i = i.saturating_add(1);
+            continue;
+        }
+        if chunk_start < i
+            && let Some(clean) = s.get(chunk_start..i)
+        {
+            out.push_str(clean);
+        }
+        match b {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            _ => {
+                let hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+                let lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+                let seq = [b'\\', b'u', b'0', b'0', hi, lo];
+                if let Ok(text) = std::str::from_utf8(&seq) {
+                    out.push_str(text);
+                }
             }
         }
-        start = idx.saturating_add(1);
+        i = i.saturating_add(1);
+        chunk_start = i;
     }
-    if start < bytes.len()
-        && let Some(tail) = s.get(start..)
+    if chunk_start < len
+        && let Some(tail) = s.get(chunk_start..)
     {
         out.push_str(tail);
     }
@@ -624,6 +654,55 @@ mod tests {
         assert_eq!(
             bundle_of(Path::new("/Applications/cmux.app/Contents")).as_deref(),
             Some(Path::new("/Applications/cmux.app"))
+        );
+    }
+
+    #[test]
+    fn report_to_json_escapes_all_control_chars_and_formats_u64_bounds() {
+        let mut ctrl = String::from("0123456789abcdef");
+        for b in 0u8..0x20 {
+            ctrl.push(char::from(b));
+        }
+        ctrl.push_str("\"\\—ünïcode-tail-0123456789");
+        let r = Report {
+            bundle: Some(ctrl),
+            caps: Caps { max_bytes: u64::MAX, max_wall: Duration::from_millis(99) },
+            files: vec![
+                FileReport { file: "a".into(), bytes: 0, wall_ms: 9, status: FileStatus::Read },
+                FileReport { file: "b".into(), bytes: 10, wall_ms: 100, status: FileStatus::Error },
+            ],
+            total_bytes: 1_000_000_000,
+            wall_ms: 0,
+            stop: Stop::Done,
+            error: None,
+        };
+        let json = r.to_json();
+        assert!(json.contains("\\u0000"));
+        assert!(json.contains("\\u0007"));
+        assert!(json.contains("\\u001f"));
+        assert!(json.contains("\\n"));
+        assert!(json.contains("\\r"));
+        assert!(json.contains("\\t"));
+        assert!(json.contains("\\\"\\\\—ünïcode-tail-0123456789"));
+        assert!(json.contains(&format!("\"max_bytes\":{}", u64::MAX)));
+        assert!(json.contains("\"max_ms\":99"));
+        assert!(json.contains("\"bytes\":0,\"wall_ms\":9"));
+        assert!(json.contains("\"bytes\":10,\"wall_ms\":100"));
+    }
+
+    #[test]
+    fn bundle_of_handles_contents_edge_paths() {
+        assert_eq!(
+            bundle_of(Path::new("/Applications/cmux NEXT.app/Contents")).as_deref(),
+            Some(Path::new("/Applications/cmux NEXT.app"))
+        );
+        assert_eq!(
+            bundle_of(Path::new("/Applications/cmux NEXT.app/Contents/")).as_deref(),
+            Some(Path::new("/Applications/cmux NEXT.app"))
+        );
+        assert_eq!(
+            bundle_of(Path::new("/Applications/cmux NEXT.app/./Contents/MacOS/cmux")).as_deref(),
+            Some(Path::new("/Applications/cmux NEXT.app"))
         );
     }
 }
