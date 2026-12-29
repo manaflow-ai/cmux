@@ -577,7 +577,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     const node = sectionRootRef.current?.querySelector<HTMLElement>(`[data-project-setup-part="${targetSection}"]`);
     if (node) {
       node.scrollIntoView?.({
-        behavior: motionMode(node.ownerDocument, node) === "full" ? "smooth" : "auto",
+        behavior: "instant",
         block: "start",
       });
       setTargetSection(null);

@@ -401,11 +401,14 @@ describe("Wave 23 zero-shift TaskGoalStrip, EnvQuickSection, EnvironmentsSetup, 
     const { UiProvider } = await import("../src/ui/UiProvider");
     const { EnvironmentsSetup } = await import("../src/pages/settings/components/EnvironmentsSetup");
 
-    const scrolledParts: string[] = [];
+    const scrolledCalls: Array<{ part: string; behavior?: ScrollBehavior; block?: ScrollLogicalPosition }> = [];
     const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
-    HTMLElement.prototype.scrollIntoView = function () {
+    HTMLElement.prototype.scrollIntoView = function (arg?: boolean | ScrollIntoViewOptions) {
       const part = this.getAttribute("data-project-setup-part");
-      if (part) scrolledParts.push(part);
+      if (part) {
+        const opts = typeof arg === "object" && arg !== null ? arg : undefined;
+        scrolledCalls.push({ part, behavior: opts?.behavior, block: opts?.block });
+      }
     };
 
     const mock = createMockClient();
@@ -448,14 +451,16 @@ describe("Wave 23 zero-shift TaskGoalStrip, EnvQuickSection, EnvironmentsSetup, 
 
     // Deep-linking to the network section inside flushSync runs useLayoutEffect synchronously before paint
     // (a passive useEffect would NOT have run when flushSync returns).
-    scrolledParts.length = 0;
+    scrolledCalls.length = 0;
     let scrolledBeforePassiveEffect = false;
     (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = false;
     try {
       flushSync(() => {
         root!.render(renderWithFocus("env_0000000000000000000000e2-network"));
       });
-      scrolledBeforePassiveEffect = scrolledParts.includes("network");
+      scrolledBeforePassiveEffect = scrolledCalls.some(
+        (call) => call.part === "network" && call.behavior === "instant" && call.block === "start",
+      );
     } finally {
       (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
     }
