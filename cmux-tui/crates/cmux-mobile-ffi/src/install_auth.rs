@@ -17,7 +17,7 @@
 use std::fmt;
 
 use cmux_cloud_config::install_auth::{self, Event, Profile, State};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// Why `install_auth_json` gave no answer. A refusal the machine makes (a bad challenge, a
 /// refused mint) is an answer (`{"effect": "fail", ...}`), not this.
@@ -47,11 +47,11 @@ fn invalid(error: impl fmt::Display) -> InstallAuthJsonError {
     InstallAuthJsonError::Invalid { detail: error.to_string() }
 }
 
-fn field<T: serde::de::DeserializeOwned>(
-    request: &Value,
+fn take_field<T: serde::de::DeserializeOwned>(
+    obj: &mut serde_json::Map<String, Value>,
     name: &str,
 ) -> Result<T, InstallAuthJsonError> {
-    serde_json::from_value(request.get(name).cloned().unwrap_or(Value::Null))
+    serde_json::from_value(obj.remove(name).unwrap_or(Value::Null))
         .map_err(|error| invalid(format!("{name}: {error}")))
 }
 
@@ -61,34 +61,43 @@ pub fn install_auth_json(
     operation: String,
     request: String,
 ) -> Result<String, InstallAuthJsonError> {
-    let request: Value = serde_json::from_str(&request).map_err(invalid)?;
-    if !request.is_object() {
+    let Value::Object(mut obj) = serde_json::from_str::<Value>(&request).map_err(invalid)? else {
         return Err(invalid("the request is not a JSON object"));
-    }
-    let answer = match operation.as_str() {
+    };
+    match operation.as_str() {
         "step" => {
-            let state: Option<State> = field(&request, "state")?;
-            let event: Event = field(&request, "event")?;
-            let now_ms: f64 = field(&request, "now_ms")?;
+            let state: Option<State> = take_field(&mut obj, "state")?;
+            let event: Event = take_field(&mut obj, "event")?;
+            let now_ms: f64 = take_field(&mut obj, "now_ms")?;
             let (state, effect) = install_auth::step(state, event, now_ms);
-            json!({ "state": state, "effect": effect })
+            let mut out = Vec::with_capacity(256);
+            out.extend_from_slice(br#"{"state":"#);
+            serde_json::to_writer(&mut out, &state).map_err(invalid)?;
+            out.extend_from_slice(br#","effect":"#);
+            serde_json::to_writer(&mut out, &effect).map_err(invalid)?;
+            out.push(b'}');
+            String::from_utf8(out).map_err(invalid)
         }
         "headers" => {
-            let client_version: Option<String> = field(&request, "client_version")?;
-            json!({ "headers": install_auth::headers(client_version.as_deref()) })
+            let client_version: Option<String> = take_field(&mut obj, "client_version")?;
+            let headers = install_auth::headers(client_version.as_deref());
+            let mut out = Vec::with_capacity(128);
+            out.extend_from_slice(br#"{"headers":"#);
+            serde_json::to_writer(&mut out, &headers).map_err(invalid)?;
+            out.push(b'}');
+            String::from_utf8(out).map_err(invalid)
         }
         "profile" => {
-            let kind: String = field(&request, "kind")?;
+            let kind: String = take_field(&mut obj, "kind")?;
             let profile = match kind.as_str() {
                 "ios" => Profile::ios(),
                 "mac" => Profile::mac(),
                 _ => return Err(invalid(format!("kind: no install profile {kind:?}"))),
             };
-            json!(profile)
+            serde_json::to_string(&profile).map_err(invalid)
         }
-        _ => return Err(InstallAuthJsonError::UnknownOperation { operation }),
-    };
-    Ok(answer.to_string())
+        _ => Err(InstallAuthJsonError::UnknownOperation { operation }),
+    }
 }
 
 #[cfg(test)]

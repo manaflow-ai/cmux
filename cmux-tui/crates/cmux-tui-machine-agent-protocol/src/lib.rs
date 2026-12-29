@@ -4,6 +4,7 @@
 //! channel. Every envelope and message body is strict so a newer field cannot
 //! silently weaken authentication, generation migration, or flow control.
 
+use std::cell::RefCell;
 use std::fmt;
 
 use base64::Engine as _;
@@ -106,12 +107,28 @@ impl<'de> Deserialize<'de> for Protocol {
     where
         D: Deserializer<'de>,
     {
-        let value = String::deserialize(deserializer)?;
-        if value == PROTOCOL_NAME {
-            Ok(Self)
-        } else {
-            Err(D::Error::custom("unsupported machine-agent protocol"))
+        struct ProtocolVisitor;
+
+        impl serde::de::Visitor<'_> for ProtocolVisitor {
+            type Value = Protocol;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("machine-agent protocol name string")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                if value == PROTOCOL_NAME {
+                    Ok(Protocol)
+                } else {
+                    Err(E::custom("unsupported machine-agent protocol"))
+                }
+            }
         }
+
+        deserializer.deserialize_str(ProtocolVisitor)
     }
 }
 
@@ -525,16 +542,81 @@ impl Drop for DataPayload {
     }
 }
 
+const MAX_ENCODED_DATA_BYTES: usize = MAX_DATA_BYTES.div_ceil(3).saturating_mul(4);
+/// Small stack buffer (512 B) covering interactive frames up to 384 raw bytes.
+const SMALL_STACK_B64_MAX_RAW: usize = 384;
+const SMALL_STACK_B64_BUF_LEN: usize = 512;
+/// Medium stack buffer (4 KiB) covering frames up to 3 KiB before spilling to TLS scratch.
+const STACK_B64_MAX_RAW: usize = 3 * 1024;
+const STACK_B64_BUF_LEN: usize = 4 * 1024;
+
+struct ZeroizeBytesOnDrop<'a>(&'a mut [u8]);
+
+impl Drop for ZeroizeBytesOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+thread_local! {
+    static B64_ENCODE_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+fn serialize_b64_slice<S: Serializer>(
+    raw: &[u8],
+    buf: &mut [u8],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let written = STANDARD_NO_PAD.encode_slice(raw, buf).map_err(|_| {
+        serde::ser::Error::custom("machine-agent data payload encode buffer overflow")
+    })?;
+    let slice = buf.get_mut(..written).ok_or_else(|| {
+        serde::ser::Error::custom("machine-agent data payload encode slice bounds")
+    })?;
+    let guard = ZeroizeBytesOnDrop(slice);
+    let encoded = std::str::from_utf8(guard.0)
+        .map_err(|_| serde::ser::Error::custom("base64 output was not valid utf-8"))?;
+    serializer.serialize_str(encoded)
+}
+
 impl Serialize for DataPayload {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        let mut encoded = STANDARD_NO_PAD.encode(&self.0);
-        let result = serializer.serialize_str(&encoded);
-        encoded.zeroize();
-        result
+        if self.0.len() <= SMALL_STACK_B64_MAX_RAW {
+            let mut stack = [0u8; SMALL_STACK_B64_BUF_LEN];
+            return serialize_b64_slice(&self.0, &mut stack, serializer);
+        }
+        if self.0.len() <= STACK_B64_MAX_RAW {
+            let mut stack = [0u8; STACK_B64_BUF_LEN];
+            return serialize_b64_slice(&self.0, &mut stack, serializer);
+        }
+        let needed = base64::encoded_len(self.0.len(), false).unwrap_or(MAX_ENCODED_DATA_BYTES);
+        B64_ENCODE_SCRATCH.with(|cell| {
+            if let Ok(mut scratch) = cell.try_borrow_mut() {
+                if scratch.len() < needed {
+                    scratch.resize(needed, 0);
+                }
+                serialize_b64_slice(&self.0, &mut scratch, serializer)
+            } else {
+                let mut fallback = vec![0u8; needed];
+                serialize_b64_slice(&self.0, &mut fallback, serializer)
+            }
+        })
     }
+}
+
+fn decode_data_payload<E: serde::de::Error>(encoded: &str) -> Result<DataPayload, E> {
+    if encoded.len() > MAX_ENCODED_DATA_BYTES {
+        return Err(E::custom("machine-agent data payload is too large"));
+    }
+    let mut decoded = Vec::with_capacity(encoded.len().saturating_mul(3) >> 2);
+    if STANDARD_NO_PAD.decode_vec(encoded.as_bytes(), &mut decoded).is_err() {
+        decoded.zeroize();
+        return Err(E::custom("invalid machine-agent data payload"));
+    }
+    DataPayload::new(decoded).map_err(E::custom)
 }
 
 impl<'de> Deserialize<'de> for DataPayload {
@@ -542,19 +624,33 @@ impl<'de> Deserialize<'de> for DataPayload {
     where
         D: Deserializer<'de>,
     {
-        let mut encoded = String::deserialize(deserializer)?;
-        if encoded.len() > MAX_DATA_BYTES.div_ceil(3) * 4 {
-            encoded.zeroize();
-            return Err(D::Error::custom("machine-agent data payload is too large"));
+        struct DataPayloadVisitor;
+
+        impl serde::de::Visitor<'_> for DataPayloadVisitor {
+            type Value = DataPayload;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("base64-encoded machine-agent data payload")
+            }
+
+            fn visit_str<E>(self, encoded: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                decode_data_payload(encoded)
+            }
+
+            fn visit_string<E>(self, mut encoded: String) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                let result = decode_data_payload(&encoded);
+                encoded.zeroize();
+                result
+            }
         }
-        let mut decoded = Vec::with_capacity(encoded.len().saturating_mul(3) / 4);
-        let result = STANDARD_NO_PAD.decode_vec(encoded.as_bytes(), &mut decoded);
-        encoded.zeroize();
-        if result.is_err() {
-            decoded.zeroize();
-            return Err(D::Error::custom("invalid machine-agent data payload"));
-        }
-        Self::new(decoded).map_err(D::Error::custom)
+
+        deserializer.deserialize_str(DataPayloadVisitor)
     }
 }
 
@@ -569,19 +665,40 @@ impl fmt::Display for InvalidValue {
 
 impl std::error::Error for InvalidValue {}
 
-fn valid_identifier(value: &str, maximum: usize) -> bool {
-    !value.is_empty()
-        && value.len() <= maximum
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
+#[inline]
+const fn is_identifier_byte(b: u8) -> bool {
+    ((b | 0x20).wrapping_sub(b'a') < 26)
+        | (b.wrapping_sub(b'0') < 10)
+        | (b == b'-')
+        | (b == b'_')
+        | (b == b'.')
+        | (b == b':')
 }
 
+#[inline]
+fn valid_identifier(value: &str, maximum: usize) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= maximum
+        && bytes.iter().fold(true, |ok, &b| ok & is_identifier_byte(b))
+}
+
+#[inline]
 fn valid_text(value: &str, minimum: usize, maximum: usize) -> bool {
-    value.len() >= minimum
-        && value.len() <= maximum
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
+    let bytes = value.as_bytes();
+    if bytes.len() < minimum || bytes.len() > maximum {
+        return false;
+    }
+    if let (Some(&first), Some(&last)) = (bytes.first(), bytes.last())
+        && first > b' '
+        && first < 0x7f
+        && last > b' '
+        && last < 0x7f
+        && bytes.iter().fold(true, |ok, &b| ok & (b.wrapping_sub(b' ') < 0x5f))
+    {
+        return true;
+    }
+    value.trim() == value && !value.chars().any(char::is_control)
 }
 
 #[cfg(test)]

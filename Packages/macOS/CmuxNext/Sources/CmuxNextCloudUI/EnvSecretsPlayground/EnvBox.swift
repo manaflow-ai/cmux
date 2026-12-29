@@ -51,21 +51,29 @@ final class EnvBox: NSView {
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let radius: CGFloat = switch corner {
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let rawRadius: CGFloat = switch corner {
         case let .radius(value): value
         case .capsule: bounds.height / 2
         }
         if let fill {
-            fill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            let r = max(0, min(rawRadius, min(bounds.width, bounds.height) / 2))
+            ctx.setFillColor(fill.cgColor)
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: r, cornerHeight: r, transform: nil))
+            ctx.fillPath()
         }
         if let border {
-            border.setStroke()
             let half = borderWidth / 2
-            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: half, dy: half), xRadius: max(radius - half, 0), yRadius: max(radius - half, 0))
-            path.lineWidth = borderWidth
-            if let dash { path.setLineDash(dash, count: dash.count, phase: 0) }
-            path.stroke()
+            let strokeRect = bounds.insetBy(dx: half, dy: half)
+            guard strokeRect.width > 0, strokeRect.height > 0 else { return }
+            let r = max(0, min(max(rawRadius - half, 0), min(strokeRect.width, strokeRect.height) / 2))
+            ctx.saveGState()
+            ctx.setStrokeColor(border.cgColor)
+            ctx.setLineWidth(borderWidth)
+            if let dash, !dash.isEmpty { ctx.setLineDash(phase: 0, lengths: dash) }
+            ctx.addPath(CGPath(roundedRect: strokeRect, cornerWidth: r, cornerHeight: r, transform: nil))
+            ctx.strokePath()
+            ctx.restoreGState()
         }
     }
 }

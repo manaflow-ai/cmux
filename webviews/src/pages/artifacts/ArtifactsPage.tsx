@@ -77,9 +77,11 @@ export function ArtifactsPage({ store, strings }: { store: ArtifactsStore; strin
 /** Every folder of `paths`, so the tree opens fully at first. */
 function foldersOf(paths: readonly string[]): Set<string> {
   const folders = new Set<string>();
-  for (const path of paths) {
-    const parts = path.split("/");
-    for (let end = 1; end < parts.length; end++) folders.add(parts.slice(0, end).join("/"));
+  for (let i = 0; i < paths.length; i += 1) {
+    const path = paths[i]!;
+    for (let slash = path.indexOf("/"); slash >= 0; slash = path.indexOf("/", slash + 1)) {
+      folders.add(path.slice(0, slash));
+    }
   }
   return folders;
 }

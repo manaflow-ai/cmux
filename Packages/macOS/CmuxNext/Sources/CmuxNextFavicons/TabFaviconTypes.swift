@@ -1,5 +1,4 @@
 public import AppKit; public import CmuxNextWakeups
-public import CmuxNextBrowserCore
 public import Foundation
 
 /// Favicon loader seam for ``TabFaviconStore`` so `CmuxNextFavicons` depends on `CmuxNextBrowserCore`, not `CmuxNextBrowser`.

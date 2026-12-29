@@ -10,6 +10,7 @@ import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
 import { formatBytes, plainKeys, type SectionProps } from "./sectionParts";
 import { joinPath } from "./files";
@@ -303,11 +304,15 @@ function FileRows({
     // in list order, and into the list at its first or last entry.
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      const kept = [0, entries.length - 1];
-      if (focusedIndex >= 0) kept.push(focusedIndex - 1, focusedIndex, focusedIndex + 1);
-      for (const index of kept)
-        if (index >= 0 && index < entries.length && !indexes.includes(index)) indexes.push(index);
-      return indexes.sort((a, b) => a - b);
+      const max = entries.length - 1;
+      insertSortedUnique(indexes, 0, max);
+      insertSortedUnique(indexes, max, max);
+      if (focusedIndex >= 0) {
+        insertSortedUnique(indexes, focusedIndex - 1, max);
+        insertSortedUnique(indexes, focusedIndex, max);
+        insertSortedUnique(indexes, focusedIndex + 1, max);
+      }
+      return indexes;
     },
   });
   // A row's place (`data-index`, which TanStack measures it by, and `aria-posinset`/`aria-setsize`,

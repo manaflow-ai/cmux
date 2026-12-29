@@ -24,8 +24,15 @@ public final class SidebarRailView: NSView {
     private(set) weak var model: SidebarModel?
     private var observation: Task<Void, Never>?
     private var trackingArea: NSTrackingArea?
+    struct TickPathsKey: Equatable {
+        let layout: SidebarRailLayout
+        let width: CGFloat
+        let hugsTrailingEdge: Bool
+    }
+
     /// The ticks drawn now, in this view's (flipped) coordinates.
     private(set) var railLayout = SidebarRailLayout(groups: [], top: 0, available: 0)
+    private(set) var cachedTickPaths: (key: TickPathsKey, entries: [(rect: CGRect, path: NSBezierPath)])?
     private var marks: [[SidebarRailMark]] = []
 
     override public var isFlipped: Bool { true }
@@ -118,22 +125,40 @@ public final class SidebarRailView: NSView {
         needsDisplay = true
     }
 
-    override public func draw(_ dirtyRect: NSRect) {
-        performWithTheme {
-            for tick in railLayout.ticks {
-                var rect = tick.rect
-                if hugsTrailingEdge { rect.origin.x = bounds.width - rect.maxX }
-                guard rect.intersects(dirtyRect) else { continue }
-                Self.color(tick.mark).setFill()
-                NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
-            }
+    private func currentTickPaths() -> [(rect: CGRect, path: NSBezierPath)] {
+        let key = TickPathsKey(layout: railLayout, width: bounds.width, hugsTrailingEdge: hugsTrailingEdge)
+        if let cached = cachedTickPaths, cached.key == key { return cached.entries }
+        let entries = railLayout.ticks.map { tick -> (rect: CGRect, path: NSBezierPath) in
+            var rect = tick.rect
+            if hugsTrailingEdge { rect.origin.x = bounds.width - rect.maxX }
+            return (rect, NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2))
         }
+        cachedTickPaths = (key, entries)
+        return entries
     }
 
-    private static func color(_ mark: SidebarRailMark) -> NSColor {
-        if mark.state == .unread { return Palette.notificationBlue }
-        if mark.isSelected { return Palette.textPrimary }
-        return mark.state == .working ? Palette.textSecondary : Palette.textTertiary.withAlphaComponent(0.6)
+    override public func draw(_ dirtyRect: NSRect) {
+        let entries = currentTickPaths()
+        guard !entries.isEmpty else { return }
+        performWithTheme {
+            let unread = Palette.notificationBlue
+            let selected = Palette.textPrimary
+            let working = Palette.textSecondary
+            let idle = Palette.textTertiary.withAlphaComponent(0.6)
+            for (index, tick) in railLayout.ticks.enumerated() {
+                let entry = entries[index]
+                guard entry.rect.intersects(dirtyRect) else { continue }
+                let fill: NSColor = if tick.mark.state == .unread {
+                    unread
+                } else if tick.mark.isSelected {
+                    selected
+                } else {
+                    tick.mark.state == .working ? working : idle
+                }
+                fill.setFill()
+                entry.path.fill()
+            }
+        }
     }
 
     override public func viewDidChangeEffectiveAppearance() {

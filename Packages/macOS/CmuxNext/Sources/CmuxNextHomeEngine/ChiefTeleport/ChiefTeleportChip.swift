@@ -158,19 +158,20 @@ public final class ChiefTeleportChip: NSView {
     private func applyShape() {
         let field = style == .field
         layer?.cornerRadius = field ? Metrics.controlCornerRadius : Self.height / 2
-        label.font = field ? Typography.body : Typography.caption
+        let font = field ? Typography.body : Typography.caption
+        if label.font != font { label.font = font }
         let chevronImage = field ? cachedSymbol("chevron.up.chevron.down", scale: .medium) : cachedSymbol("chevron.down", scale: .small)
         if chevron.image !== chevronImage { chevron.image = chevronImage }
     }
 
     override public var intrinsicContentSize: NSSize {
         var width = padding * 2
-        var parts: [CGFloat] = []
-        if chip.showsDot { parts.append(Self.dotSize) }
-        if chip.showsGlyph { parts.append(glyph.image?.size.width ?? 0) }
-        if chip.showsText { parts.append(ceil(label.naturalSize.width)) }
-        if chip.showsChevron { parts.append(chevron.image?.size.width ?? 0) }
-        width += parts.reduce(0, +) + Self.gap * CGFloat(max(parts.count - 1, 0))
+        var partCount = 0
+        if chip.showsDot { width += Self.dotSize; partCount += 1 }
+        if chip.showsGlyph { width += glyph.image?.size.width ?? 0; partCount += 1 }
+        if chip.showsText { width += ceil(label.naturalSize.width); partCount += 1 }
+        if chip.showsChevron { width += chevron.image?.size.width ?? 0; partCount += 1 }
+        width += Self.gap * CGFloat(max(partCount - 1, 0))
         if chip.showsText, chip.showsChevron { width += Self.afterLabel - Self.gap }
         return NSSize(width: ceil(width), height: chipHeight)
     }

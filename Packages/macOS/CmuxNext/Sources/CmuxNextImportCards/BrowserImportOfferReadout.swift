@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// `browser.import_offer` (every build, read-only): where the Chrome import card stands, so a NIGHTLY can be

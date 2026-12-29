@@ -86,9 +86,10 @@ fn owner_pipe() -> Option<(OwnerEnd, Ended)> {
         // SAFETY: fcntl(2) on a fd pipe(2) just opened.
         unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
     }
+    let [read_fd, write_fd] = fds;
     // SAFETY: fresh fds from pipe(2), each owned once.
     let (read, write) = unsafe {
-        (std::os::fd::OwnedFd::from_raw_fd(fds[0]), std::os::fd::OwnedFd::from_raw_fd(fds[1]))
+        (std::os::fd::OwnedFd::from_raw_fd(read_fd), std::os::fd::OwnedFd::from_raw_fd(write_fd))
     };
     Some((OwnerEnd(write), Ended(read)))
 }
@@ -217,12 +218,12 @@ impl Seen {
     fn report(&mut self, at: Instant, now: Option<Usable>) {
         if let Some(until) = self.quiet_until {
             self.hold = if at.saturating_duration_since(until) < MAX_HOLD {
-                (self.hold * 2).min(MAX_HOLD)
+                self.hold.saturating_mul(2).min(MAX_HOLD)
             } else {
                 HOLD
             };
         }
-        self.quiet_until = Some(at + self.hold);
+        self.quiet_until = Some(at.checked_add(self.hold).unwrap_or(at));
         self.last = now;
         self.held = false;
     }
@@ -248,16 +249,22 @@ fn run_until(
     mut woke_idle: impl FnMut(),
 ) {
     let mut seen = Seen::new(usable());
-    let mut first: Option<Instant> = None;
+    let mut first_due: Option<Instant> = None;
     let mut buf = vec![0u8; 16 * 1024];
     loop {
-        let due = [first.map(|at| at + SETTLE), seen.deadline()].into_iter().flatten().min();
+        let due = match (first_due, seen.deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         let wait = due
             .map(|due| due.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)));
+        let mut now_cached: Option<Instant> = None;
         match imp::read(&socket, &ended, &mut buf, wait.or(IDLE_WAIT)) {
             Read::Message(n) => {
-                if first.is_none() && imp::is_change(buf.get(..n).unwrap_or_default()) {
-                    first = Some(Instant::now());
+                if first_due.is_none() && imp::is_change(buf.get(..n).unwrap_or_default()) {
+                    let now = Instant::now();
+                    first_due = Some(now.checked_add(SETTLE).unwrap_or(now));
+                    now_cached = Some(now);
                 }
             }
             Read::Quiet => {
@@ -267,9 +274,12 @@ fn run_until(
             }
             Read::Ended | Read::Failed => return,
         }
-        let now = Instant::now();
-        if first.is_some_and(|at| now >= at + SETTLE) {
-            first = None;
+        if first_due.is_none() && seen.deadline().is_none() {
+            continue;
+        }
+        let now = now_cached.unwrap_or_else(Instant::now);
+        if first_due.is_some_and(|settle_at| now >= settle_at) {
+            first_due = None;
             if seen.settled(now, usable()) {
                 changed();
             }
@@ -299,6 +309,7 @@ pub fn usable() -> Option<Usable> {
         at = entry.ifa_next;
         let flags = entry.ifa_flags;
         if entry.ifa_addr.is_null()
+            || entry.ifa_name.is_null()
             || flags & wanted != wanted
             || flags & libc::IFF_LOOPBACK as libc::c_uint != 0
         {
@@ -325,9 +336,13 @@ pub fn usable() -> Option<Usable> {
         } else {
             continue;
         };
-        // SAFETY: ifa_name is a NUL-terminated name getifaddrs filled.
+        // SAFETY: ifa_name is non-null and NUL-terminated as filled by getifaddrs.
         let name = unsafe { std::ffi::CStr::from_ptr(entry.ifa_name) };
-        out.insert((name.to_string_lossy().into_owned(), ip));
+        let owned_name = match name.to_str() {
+            Ok(s) => s.to_owned(),
+            Err(_) => name.to_string_lossy().into_owned(),
+        };
+        out.insert((owned_name, ip));
     }
     // SAFETY: the list getifaddrs returned, freed once.
     unsafe { libc::freeifaddrs(list) };
@@ -433,18 +448,22 @@ mod imp {
         let socket = unsafe { OwnedFd::from_raw_fd(fd) };
         // SAFETY: a zeroed sockaddr_nl is valid; the fields set are plain integers.
         let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
-        addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+        addr.nl_family = libc::sa_family_t::try_from(libc::AF_NETLINK).ok()?;
         addr.nl_groups =
             (libc::RTMGRP_LINK | libc::RTMGRP_IPV4_IFADDR | libc::RTMGRP_IPV6_IFADDR) as u32;
+        let addr_len = libc::socklen_t::try_from(size_of::<libc::sockaddr_nl>()).ok()?;
         // SAFETY: `addr` is a sockaddr_nl of the size given.
         let bound = unsafe {
-            libc::bind(
-                socket.as_raw_fd(),
-                (&addr as *const libc::sockaddr_nl).cast(),
-                size_of::<libc::sockaddr_nl>() as libc::socklen_t,
-            )
+            libc::bind(socket.as_raw_fd(), (&addr as *const libc::sockaddr_nl).cast(), addr_len)
         };
         (bound == 0).then(|| Socket(vec![socket]))
+    }
+
+    /// Converts an optional wait duration to a `poll(2)` millisecond timeout (`-1` = infinite).
+    #[inline]
+    pub(super) fn poll_timeout_ms(wait: Option<Duration>) -> i32 {
+        const MAX_MS: u128 = 2_147_483_647;
+        wait.map_or(-1, |w| i32::try_from(w.as_millis().clamp(1, MAX_MS)).unwrap_or(i32::MAX))
     }
 
     /// One message, none within `wait` (None: no timeout), or the owner's end.
@@ -454,14 +473,41 @@ mod imp {
         buf: &mut [u8],
         wait: Option<Duration>,
     ) -> Read {
-        // The owner's pipe first, then each kernel socket.
-        let mut polls: Vec<libc::pollfd> = std::iter::once(ended.0.as_raw_fd())
-            .chain(socket.0.iter().map(AsRawFd::as_raw_fd))
-            .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
-            .collect();
-        let ms = wait.map_or(-1, |wait| wait.as_millis().clamp(1, i32::MAX as u128) as i32);
-        // SAFETY: `polls.len()` valid pollfds.
-        let ready = unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as libc::nfds_t, ms) };
+        // The owner's pipe first, then each kernel socket. Inline on the stack for the standard
+        // 1..=3 kernel sockets (1 on Linux, 3 on macOS) so every poll/recv avoids heap allocation.
+        const STACK_POLLS: usize = 4;
+        let mut stack_polls =
+            [libc::pollfd { fd: -1, events: libc::POLLIN, revents: 0 }; STACK_POLLS];
+        let mut heap_polls = Vec::new();
+        let total = 1_usize.saturating_add(socket.0.len());
+        let polls: &mut [libc::pollfd] = if total <= STACK_POLLS {
+            if let Some(first) = stack_polls.first_mut() {
+                first.fd = ended.0.as_raw_fd();
+            }
+            for (slot, fd) in stack_polls.iter_mut().skip(1).zip(socket.0.iter()) {
+                slot.fd = fd.as_raw_fd();
+            }
+            stack_polls.get_mut(..total).unwrap_or_default()
+        } else {
+            heap_polls.reserve_exact(total);
+            heap_polls.push(libc::pollfd {
+                fd: ended.0.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
+            heap_polls.extend(socket.0.iter().map(|fd| libc::pollfd {
+                fd: fd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            }));
+            &mut heap_polls
+        };
+        let Ok(nfds) = libc::nfds_t::try_from(polls.len()) else {
+            return Read::Failed;
+        };
+        let ms = poll_timeout_ms(wait);
+        // SAFETY: `nfds` matches `polls.len()` valid pollfds.
+        let ready = unsafe { libc::poll(polls.as_mut_ptr(), nfds, ms) };
         if ready == 0 {
             return Read::Quiet;
         }
@@ -489,7 +535,7 @@ mod imp {
         // SAFETY: `buf` is valid for `buf.len()` bytes.
         let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
         if n > 0 {
-            return Read::Message(n as usize);
+            return Read::Message(usize::try_from(n).unwrap_or(0));
         }
         if n == 0 {
             return Read::Failed;
@@ -507,6 +553,7 @@ mod imp {
     /// interface's state. Linux: a netlink message's type (route additions are left out). macOS:
     /// a kernel network event's subclass and code ([`is_change_event`]). An overflow (no message)
     /// counts.
+    #[inline]
     pub fn is_change(message: &[u8]) -> bool {
         if message.is_empty() {
             return true;
@@ -515,21 +562,24 @@ mod imp {
         {
             // `struct kern_event_msg`: u32 total_size, vendor_code, kev_class, kev_subclass, id,
             // event_code.
-            let word = |at: usize| {
-                message
-                    .get(at..at + 4)
-                    .and_then(|b| <[u8; 4]>::try_from(b).ok())
-                    .map_or(0, u32::from_ne_bytes)
+            let Some(header) = message.get(..24).and_then(|b| <&[u8; 24]>::try_from(b).ok()) else {
+                return false;
             };
-            super::is_change_event(word(12), word(20))
+            let [_, _, _, _, _, _, _, _, _, _, _, _, s0, s1, s2, s3, _, _, _, _, c0, c1, c2, c3] =
+                *header;
+            super::is_change_event(
+                u32::from_ne_bytes([s0, s1, s2, s3]),
+                u32::from_ne_bytes([c0, c1, c2, c3]),
+            )
         }
         #[cfg(not(target_os = "macos"))]
         {
             // `nlmsghdr`'s `nlmsg_type`: a u16 at byte 4, after a u32 length.
-            let kind = message
-                .get(4..6)
-                .and_then(|b| <[u8; 2]>::try_from(b).ok())
-                .map_or(0, u16::from_ne_bytes);
+            let Some(kind) =
+                message.get(4..6).and_then(|b| <[u8; 2]>::try_from(b).ok()).map(u16::from_ne_bytes)
+            else {
+                return false;
+            };
             super::is_change_type(kind)
         }
     }
@@ -569,6 +619,7 @@ const KEV_INET6_SUBCLASS: u32 = 6;
 /// IPv6 address added, changed or removed, or an interface's flags, link or presence. Link
 /// quality, AWDL peers, ARP results and the rest are no change of network.
 #[cfg(target_os = "macos")]
+#[inline]
 fn is_change_event(subclass: u32, code: u32) -> bool {
     match subclass {
         // NEW_ADDR, CHANGED_ADDR, ADDR_DELETED, SIFNETMASK.
@@ -582,8 +633,9 @@ fn is_change_event(subclass: u32, code: u32) -> bool {
 }
 
 #[cfg(target_os = "linux")]
+#[inline]
 fn is_change_type(kind: u16) -> bool {
-    [libc::RTM_NEWADDR, libc::RTM_DELADDR, libc::RTM_NEWLINK, libc::RTM_DELLINK].contains(&kind)
+    matches!(kind, libc::RTM_NEWADDR | libc::RTM_DELADDR | libc::RTM_NEWLINK | libc::RTM_DELLINK)
 }
 
 // Every test here drives the Linux netlink watch.

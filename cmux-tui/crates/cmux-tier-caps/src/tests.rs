@@ -265,3 +265,212 @@ fn usage_view_shows_active_against_cap() {
     assert_eq!(v["diskMb"], 48 * G);
     assert_eq!(v["queued"], 1);
 }
+
+#[test]
+fn plan_id_whitespace_case_and_lengths_match_reference() {
+    let cases = [
+        "",
+        " ",
+        "go",
+        "GO",
+        "  Go\t",
+        "g0",
+        "pro",
+        "Pro",
+        "PRO ",
+        "max",
+        "Max",
+        "mAx",
+        "team",
+        "TEAM",
+        "founders",
+        "Founders",
+        "FOUNDERS",
+        "founder",
+        "founders!",
+        "free",
+        "plus",
+        "go\u{00a0}",
+        "p\u{00f6}o",
+    ];
+    for id in cases {
+        let expected = match id.trim().to_ascii_lowercase().as_str() {
+            "go" => Tier::Plus,
+            "pro" | "team" | "founders" => Tier::Pro,
+            "max" => Tier::Max,
+            _ => Tier::Free,
+        };
+        assert_eq!(Tier::of_plan_id(id), expected, "id={id:?}");
+    }
+}
+
+#[test]
+fn gb_display_matches_f64_reference_including_fractional_and_large_values() {
+    let samples = [
+        0u64,
+        1,
+        512,
+        1023,
+        1024,
+        1536,
+        2048,
+        3584,
+        128 * GIB,
+        512 * GIB,
+        1024 * GIB,
+        2048 * GIB,
+        u64::MAX,
+    ];
+    for mb in samples {
+        let g = mb as f64 / GIB as f64;
+        let expected = if g.fract() == 0.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB") };
+        assert_eq!(Gb(mb).to_string(), expected, "mb={mb}");
+    }
+}
+
+#[test]
+fn enabled_in_handles_nested_flat_and_non_object_shapes() {
+    assert!(!enabled_in(&json!(null)));
+    assert!(!enabled_in(&json!([])));
+    assert!(!enabled_in(&json!({"autocloud": [true]})));
+    assert!(enabled_in(&json!({"autocloud": [true], "autocloud.tierCaps": true})));
+    assert!(!enabled_in(&json!({"autocloud": {"tierCaps": false}, "autocloud.tierCaps": true})));
+}
+
+#[test]
+fn reclaim_preserves_stable_tie_break_and_returns_none_when_short() {
+    // Same burst=false, same user RAM, same seq=5: original slice order must be preserved.
+    let mut m1 = agent("u1", "first", 8, State::Running);
+    let mut m2 = agent("u1", "second", 8, State::Running);
+    let mut m3 = agent("u2", "other", 16, State::Running);
+    m1.seq = 5;
+    m2.seq = 5;
+    m3.seq = 1;
+    let ms = vec![m1, m2, m3];
+    // u1 and u2 both hold 16 GB agent RAM; u1's seq=5 beats u2's seq=1, and "first" beats "second".
+    assert_eq!(reclaim(8 * G, &ms), Some(vec!["first".into()]));
+    // Asking for more than total active agent RAM (32 GB) returns None without sorting.
+    assert_eq!(reclaim(40 * G, &ms), None);
+}
+
+#[test]
+fn drain_differential_parity_against_naive_reference() {
+    fn ref_drain(
+        items: &mut VecDeque<Request>,
+        machines: &mut Vec<Machine>,
+        pool: Pool,
+    ) -> Vec<(Request, Decision)> {
+        let mut next_seq = machines.iter().map(|m| m.seq.saturating_add(1)).max().unwrap_or(0);
+        let mut out = Vec::new();
+        let mut apply = |req: &Request, d: &Decision, ms: &mut Vec<Machine>| {
+            if !d.admitted() {
+                return;
+            }
+            if let Decision::Reclaim { pause } = d {
+                for m in ms.iter_mut().filter(|m| pause.contains(&m.id)) {
+                    m.state = State::PausedToDisk;
+                    m.burst = false;
+                }
+            }
+            ms.push(Machine {
+                id: req.id.clone(),
+                user: req.user.clone(),
+                kind: req.kind,
+                state: State::Provisioning,
+                ram_mb: req.ram_mb,
+                disk_mb: req.disk_mb,
+                burst: matches!(d, Decision::Burst { .. }),
+                seq: next_seq,
+            });
+            next_seq = next_seq.saturating_add(1);
+        };
+        let mut i = 0;
+        while let Some(head) = items.get(i) {
+            if head.kind == Kind::Interactive {
+                let d = decide(head, machines, pool);
+                if d.admitted() || matches!(d, Decision::Refuse { .. }) {
+                    if let Some(req) = items.remove(i) {
+                        apply(&req, &d, machines);
+                        out.push((req, d));
+                    }
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        loop {
+            let mut progressed = false;
+            let mut seen: Vec<String> = Vec::new();
+            let mut i = 0;
+            while let Some(head) = items.get(i) {
+                if seen.contains(&head.user) {
+                    i += 1;
+                    continue;
+                }
+                seen.push(head.user.clone());
+                let d = decide(head, machines, pool);
+                if d.admitted() || matches!(d, Decision::Refuse { .. }) {
+                    if let Some(req) = items.remove(i) {
+                        apply(&req, &d, machines);
+                        out.push((req, d));
+                    }
+                    progressed = true;
+                } else {
+                    i += 1;
+                }
+            }
+            if !progressed {
+                return out;
+            }
+        }
+    }
+
+    // Exercise mixed tiers, interactive reclaim, un-admittable interactive, refusals, bursts,
+    // and interleaved multi-user arrival order across several pool sizes.
+    for pool_gb in [64u64, 160, 512, 2048] {
+        let pool = Pool::new(pool_gb * G);
+        let mut ms_opt = Vec::new();
+        for u in 0..5 {
+            for j in 0..4 {
+                let mut m = agent(
+                    &format!("u{u}"),
+                    &format!("init-{u}-{j}"),
+                    8,
+                    if j == 3 { State::PausedToDisk } else { State::Running },
+                );
+                m.burst = j == 1;
+                m.seq = (u * 4 + j) as u64;
+                ms_opt.push(m);
+            }
+        }
+        let mut ms_ref = ms_opt.clone();
+
+        let requests = vec![
+            req("u0", "r0", Tier::Free, Kind::Agent, 4),
+            req("u1", "r1", Tier::Plus, Kind::Agent, 256),
+            req("u2", "r2", Tier::Plus, Kind::Agent, 16),
+            req("u1", "r3", Tier::Plus, Kind::Agent, 16),
+            req("u2", "r4", Tier::Plus, Kind::Agent, 16),
+            req("u3", "r5", Tier::Pro, Kind::Interactive, 32),
+            req("u4", "r6", Tier::Max, Kind::Interactive, 128),
+            req("u1", "r7", Tier::Plus, Kind::Agent, 8),
+            req("u3", "r8", Tier::Pro, Kind::Agent, 32),
+            req("u2", "r9", Tier::Plus, Kind::Agent, 8),
+            req("u0", "r10", Tier::Pro, Kind::Agent, 16),
+            req("u1", "r11", Tier::Plus, Kind::Agent, 8),
+        ];
+
+        let mut q_opt = Queue::default();
+        let mut q_ref = VecDeque::new();
+        for r in requests {
+            q_opt.push(r.clone());
+            q_ref.push_back(r);
+        }
+
+        let out_opt = q_opt.drain(&mut ms_opt, pool);
+        let out_ref = ref_drain(&mut q_ref, &mut ms_ref, pool);
+        assert_eq!(out_opt, out_ref, "pool_gb={pool_gb}");
+        assert_eq!(ms_opt, ms_ref, "pool_gb={pool_gb}");
+        assert_eq!(q_opt.items, q_ref, "pool_gb={pool_gb}");
+    }
+}
