@@ -12,6 +12,52 @@ import CmuxNextDesign
 /// itself animate with `animation`.
 /// `Line` is a stroke along its width: `strokeWidth` thick (1 by default) in `stroke` (the separator ink).
 final class AppSceneShapeNSView: AppSceneNodeNSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let rect: CGRect
+        let type: AppSceneNodeType
+        let side: CGFloat?
+        let isStroked: Bool
+        let lineWidth: CGFloat
+        let cornerRadius: CGFloat
+        let hasFillGradient: Bool
+        let hasGradient: Bool
+        let gradientAngle: CGFloat?
+        let hasGlow: Bool
+        let hasTrim: Bool
+        let shapeYDown: Bool
+        let gradientYDown: Bool
+    }
+
+    private struct PaintKey: Equatable {
+        let type: AppSceneNodeType
+        let stroke: ColorKey?
+        let fill: ColorKey?
+        let lineFill: ColorKey?
+        let trimFrom: CGFloat?
+        let trimTo: CGFloat?
+        let isStroked: Bool
+        let gradientColors: [ColorKey]?
+        let fillGradientProp: AppJSON?
+        let fillGradientColors: [ColorKey]?
+        let fillGradientSize: CGSize
+        let fillGradientYDown: Bool
+    }
+
     /// Carries the glow: its shadow follows whatever it draws (the shape, or the masked gradient).
     private let host = CALayer()
     private let shape = CAShapeLayer()
@@ -32,6 +78,10 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
     private let fillGradientMask = CAShapeLayer()
     private(set) var cachedOutline: (key: OutlineKey, outline: CGPath, shadow: CGPath?)?
     private var cachedLinePath: (size: CGSize, path: CGPath)?
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedPaintKey: PaintKey?
+    var layoutApplyCount = 0
+    var paintApplyCount = 0
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -61,6 +111,28 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
     override func contentHeight(width: CGFloat) -> CGFloat { node.type == .line ? lineWidth : side ?? 0 }
 
     override func layoutContent(in rect: CGRect) {
+        let rawLineWidth = CGFloat(node.number("strokeWidth") ?? 1)
+        let cornerRadius = CGFloat(node.number("cornerRadius") ?? 4)
+        let gradientSpec = node.gradient
+        let key = LayoutKey(
+            rect: rect,
+            type: node.type,
+            side: side,
+            isStroked: isStroked,
+            lineWidth: rawLineWidth,
+            cornerRadius: cornerRadius,
+            hasFillGradient: fillGradient != nil,
+            hasGradient: gradient != nil,
+            gradientAngle: gradientSpec?.angle,
+            hasGlow: node.glow != nil,
+            hasTrim: node.trim != nil,
+            shapeYDown: shape.contentsAreFlipped(),
+            gradientYDown: gradient?.contentsAreFlipped() ?? false
+        )
+        if changeMotion == nil, appliedLayoutKey == key { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
         if node.type == .line {
             if host.frame != rect { host.frame = rect }
             if host.shadowPath != nil { host.shadowPath = nil }
@@ -81,45 +153,47 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
         let local = CGRect(origin: .zero, size: box.size)
         animateFrame(host, box)
         animateFrame(shape, local)
-        let lineWidth = CGFloat(node.number("strokeWidth") ?? 1)
-        let inset = isStroked ? lineWidth / 2 : 0
+        let inset = isStroked ? rawLineWidth / 2 : 0
         let path = local.insetBy(dx: inset, dy: inset)
         let radius: CGFloat = switch node.type {
         case .circle, .capsule: min(path.width, path.height) / 2
-        case .roundedRectangle: CGFloat(node.number("cornerRadius") ?? 4)
+        case .roundedRectangle: cornerRadius
         default: 0
         }
         let needsShadow = node.glow != nil && node.trim == nil
-        let key = OutlineKey(isCircle: node.type == .circle, path: path, radius: radius,
-                             yDown: shape.contentsAreFlipped(), lineWidth: lineWidth,
-                             isStroked: isStroked, needsShadow: needsShadow)
+        let outlineKey = OutlineKey(isCircle: node.type == .circle, path: path, radius: radius,
+                                    yDown: shape.contentsAreFlipped(), lineWidth: rawLineWidth,
+                                    isStroked: isStroked, needsShadow: needsShadow)
         let outline: CGPath
         let shadow: CGPath?
-        if let cached = cachedOutline, cached.key == key {
+        if let cached = cachedOutline, cached.key == outlineKey {
             (outline, shadow) = (cached.outline, cached.shadow)
         } else {
-            outline = key.isCircle
-                ? Self.circle(center: CGPoint(x: path.midX, y: path.midY), radius: max(radius, 0), yDown: key.yDown)
+            outline = outlineKey.isCircle
+                ? Self.circle(center: CGPoint(x: path.midX, y: path.midY), radius: max(radius, 0), yDown: outlineKey.yDown)
                 : CGPath(roundedRect: path, cornerWidth: min(radius, path.width / 2), cornerHeight: min(radius, path.height / 2), transform: nil)
             // An untrimmed glow casts from the outline itself, with no offscreen pass.
             shadow = needsShadow
-                ? (isStroked ? outline.copy(strokingWithWidth: lineWidth, lineCap: .butt, lineJoin: .miter, miterLimit: 10) : outline) : nil
-            cachedOutline = (key, outline, shadow)
+                ? (isStroked ? outline.copy(strokingWithWidth: rawLineWidth, lineCap: .butt, lineJoin: .miter, miterLimit: 10) : outline) : nil
+            cachedOutline = (outlineKey, outline, shadow)
         }
         if shape.path !== outline { animateValue(shape, \.path, "path", outline) }
-        if shape.lineWidth != lineWidth { shape.lineWidth = lineWidth }
+        if shape.lineWidth != rawLineWidth { shape.lineWidth = rawLineWidth }
         if let fillGradient {
             // The gradient's points depend on the box's shape, so repaint after a resize.
-            if fillGradient.frame.size != box.size { needsDisplay = true }
+            if fillGradient.frame.size != box.size {
+                appliedPaintKey = nil
+                needsDisplay = true
+            }
             if fillGradient.frame != local { fillGradient.frame = local }
             if fillGradientMask.frame != fillGradient.bounds { fillGradientMask.frame = fillGradient.bounds }
             if fillGradientMask.path !== outline { fillGradientMask.path = outline }
         }
-        if let gradient, let gradientMask, let spec = node.gradient {
+        if let gradient, let gradientMask, let spec = gradientSpec {
             animateFrame(gradient, local)
             if gradientMask.frame != gradient.bounds { gradientMask.frame = gradient.bounds }
             if gradientMask.path !== outline { animateValue(gradientMask, \.path, "path", outline) }
-            if gradientMask.lineWidth != lineWidth { gradientMask.lineWidth = lineWidth }
+            if gradientMask.lineWidth != rawLineWidth { gradientMask.lineWidth = rawLineWidth }
             let (start, end) = spec.endpoints(yDown: gradient.contentsAreFlipped())
             if gradient.startPoint != start { gradient.startPoint = start }
             if gradient.endPoint != end { gradient.endPoint = end }
@@ -137,19 +211,58 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
         return path
     }
 
-    override func paint() {
+    override func paint() { // theme-scoped
         let stroke = node.props["stroke"]?.sceneColor
         if node.type == .line {
+            let lineColor = stroke ?? node.props["fill"]?.sceneColor ?? Palette.separator
+            let key = PaintKey(
+                type: .line,
+                stroke: nil,
+                fill: nil,
+                lineFill: ColorKey(lineColor),
+                trimFrom: nil,
+                trimTo: nil,
+                isStroked: false,
+                gradientColors: nil,
+                fillGradientProp: nil,
+                fillGradientColors: nil,
+                fillGradientSize: .zero,
+                fillGradientYDown: false
+            )
+            if changeMotion == nil, appliedPaintKey == key { return }
+            appliedPaintKey = key
+            paintApplyCount += 1
             gradient?.isHidden = true
             fillGradient?.isHidden = true
-            shape.fillColor = (stroke ?? node.props["fill"]?.sceneColor ?? Palette.separator).cgColor
+            shape.fillColor = lineColor.cgColor
             shape.strokeColor = nil
             return
         }
         let fill = node.props["fill"]?.sceneColor ?? (stroke == nil ? Palette.textSecondary : .clear)
         let trim = node.trim
-        paintGradient()
-        paintFillGradient()
+        let gradientSpec = node.gradient
+        let gradientResolved = gradientSpec?.colors.compactMap(\.sceneColor)
+        let fillGradientSpec = gradientSpec == nil ? AppSceneGradient(node.props["fill"]) : nil
+        let key = PaintKey(
+            type: node.type,
+            stroke: stroke.map(ColorKey.init),
+            fill: ColorKey(fill),
+            lineFill: nil,
+            trimFrom: trim?.from,
+            trimTo: trim?.to,
+            isStroked: isStroked,
+            gradientColors: gradientResolved?.map(ColorKey.init),
+            fillGradientProp: gradientSpec == nil ? node.props["fill"] : nil,
+            fillGradientColors: fillGradientSpec?.colors.map(ColorKey.init),
+            fillGradientSize: fillGradient?.bounds.size ?? shape.frame.size,
+            fillGradientYDown: fillGradient?.contentsAreFlipped() ?? shape.contentsAreFlipped()
+        )
+        if changeMotion == nil, appliedPaintKey == key { return }
+        appliedPaintKey = key
+        paintApplyCount += 1
+
+        paintGradient(spec: gradientSpec, colors: gradientResolved)
+        paintFillGradient(spec: fillGradientSpec)
         let painted = gradient == nil
         let fillPainted = painted && fillGradient?.isHidden != false
         animateColor(shape, \.fillColor, "fillColor", fillPainted ? fill.cgColor : (painted ? NSColor.clear.cgColor : nil))
@@ -164,10 +277,13 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
     }
 
     /// The `gradient` fill (or stroke, for a stroked shape), through a mask of the outline.
-    private func paintGradient() {
-        guard let spec = node.gradient else {
-            gradient?.removeFromSuperlayer()
-            (gradient, gradientMask) = (nil, nil)
+    private func paintGradient(spec: SceneGradient?, colors: [NSColor]?) {
+        guard let spec, let colors else {
+            if gradient != nil {
+                gradient?.removeFromSuperlayer()
+                (gradient, gradientMask) = (nil, nil)
+                appliedLayoutKey = nil
+            }
             return
         }
         let fill = gradient ?? Self.makeGradientLayer()
@@ -181,19 +297,22 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
             mask.lineWidth = shape.lineWidth
             fill.frame = shape.frame
             fill.mask = mask
+            let (start, end) = spec.endpoints(yDown: fill.contentsAreFlipped())
+            fill.startPoint = start
+            fill.endPoint = end
             host.addSublayer(fill)
             (gradient, gradientMask) = (fill, mask)
-            needsLayout = true
+            appliedLayoutKey = nil
         }
         // The mask's alpha is the outline: an opaque fill, or an opaque stroke on a clear fill.
         mask.fillColor = isStroked ? nil : NSColor.black.cgColor
         mask.strokeColor = isStroked ? NSColor.black.cgColor : nil
-        animateColors(fill, spec.colors.compactMap { $0.sceneColor?.cgColor })
+        animateColors(fill, colors.map(\.cgColor))
     }
 
     /// A gradient `fill` (``AppSceneGradient``), shown through a mask of the outline; hidden under a `gradient`.
-    private func paintFillGradient() {
-        guard gradient == nil, let spec = AppSceneGradient(node.props["fill"]) else {
+    private func paintFillGradient(spec: AppSceneGradient?) {
+        guard gradient == nil, let spec else {
             fillGradient?.isHidden = true
             return
         }
@@ -207,6 +326,7 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
             made.frame = shape.frame
             host.insertSublayer(made, below: shape)
             fillGradient = made
+            appliedLayoutKey = nil
             return made
         }()
         drawn.isHidden = false

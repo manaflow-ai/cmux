@@ -24,7 +24,7 @@ use cmux_process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
-use crate::systemd::{argv, bwrap_argv};
+use crate::systemd::{argv, bwrap_argv_len, push_bwrap_argv};
 
 /// Unit names: the holder is `<PREFIX><token>_hold.service` in `<PREFIX><token>.slice`.
 pub const UNIT_PREFIX: &str = "cmux_pod_";
@@ -51,24 +51,59 @@ impl Slot {
         &self.0
     }
 
-    fn token(&self) -> String {
-        self.0.replace('-', "_")
+    fn push_token(&self, out: &mut String) {
+        for b in self.0.bytes() {
+            out.push(if b == b'-' { '_' } else { char::from(b) });
+        }
+    }
+
+    fn prefixed_slice(&self, prefix: &str) -> String {
+        let mut out = String::with_capacity(prefix.len() + UNIT_PREFIX.len() + self.0.len() + 6);
+        out.push_str(prefix);
+        out.push_str(UNIT_PREFIX);
+        self.push_token(&mut out);
+        out.push_str(".slice");
+        out
+    }
+
+    fn prefixed_holder(&self, prefix: &str) -> String {
+        let mut out = String::with_capacity(prefix.len() + UNIT_PREFIX.len() + self.0.len() + 13);
+        out.push_str(prefix);
+        out.push_str(UNIT_PREFIX);
+        self.push_token(&mut out);
+        out.push_str("_hold.service");
+        out
     }
 
     /// `cmux_pod_<token>.slice`.
     pub fn slice(&self) -> String {
-        format!("{UNIT_PREFIX}{}.slice", self.token())
+        self.prefixed_slice("")
     }
 
     /// `cmux_pod_<token>_hold.service`.
     pub fn holder(&self) -> String {
-        format!("{UNIT_PREFIX}{}_hold.service", self.token())
+        self.prefixed_holder("")
     }
 
     /// The slot a unit name belongs to, when it is one of ours.
     pub fn from_unit(unit: &str) -> Option<Self> {
         let token = unit.strip_prefix(UNIT_PREFIX)?.strip_suffix(".slice")?;
-        Self::parse(&token.replace('_', "-")).ok()
+        let bytes = token.as_bytes();
+        let first = *bytes.first()?;
+        if bytes.len() > 56
+            || first == b'-'
+            || first == b'_'
+            || !bytes
+                .iter()
+                .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        {
+            return None;
+        }
+        let mut name = String::with_capacity(bytes.len());
+        for &b in bytes {
+            name.push(if b == b'_' { '-' } else { char::from(b) });
+        }
+        Some(Self(name))
     }
 }
 
@@ -111,8 +146,8 @@ pub struct Output {
 }
 
 impl Output {
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.stdout).into_owned()
+    fn text(&self) -> std::borrow::Cow<'_, str> {
+        String::from_utf8_lossy(&self.stdout)
     }
 }
 
@@ -238,16 +273,18 @@ impl<X: HostRunner> PodSlots<X> {
     /// environment by name: their values never sit in the argv.
     pub fn boot_argv_with(&self, slot: &Slot, names: &[&str]) -> Vec<String> {
         let root = self.root(slot);
-        let mut out = argv(&[
-            "systemd-run",
-            "--user",
-            "--quiet",
-            "--collect",
-            "--expand-environment=no",
-            &format!("--unit={}", slot.holder()),
-            &format!("--slice={}", slot.slice()),
-            &format!("--setenv=HOME={root}"),
-        ]);
+        let mut out = Vec::with_capacity(
+            9 + self.env.len()
+                + self.pass_env.len()
+                + names.len()
+                + bwrap_argv_len(&self.binds, &self.init.0, &self.init.1),
+        );
+        for s in ["systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no"] {
+            out.push(s.to_owned());
+        }
+        out.push(slot.prefixed_holder("--unit="));
+        out.push(slot.prefixed_slice("--slice="));
+        out.push(format!("--setenv=HOME={root}"));
         for (key, value) in &self.env {
             out.push(format!("--setenv={key}={value}"));
         }
@@ -258,14 +295,15 @@ impl<X: HostRunner> PodSlots<X> {
             out.push(format!("--setenv={name}"));
         }
         out.push("--".to_owned());
-        out.extend(bwrap_argv(
+        push_bwrap_argv(
+            &mut out,
             &self.pods_dir,
             &root,
             &root,
             &self.binds,
             &self.init.0,
             &self.init.1,
-        ));
+        );
         out
     }
 
@@ -315,13 +353,12 @@ impl<X: HostRunner> PodSlots<X> {
         let text = out.text();
         let mut blocks = text.split("\n\n");
         let (holder, slice) = (blocks.next().unwrap_or(""), blocks.next().unwrap_or(""));
-        let prop = |block: &str, name: &str| {
+        fn prop<'a>(block: &'a str, name: &str) -> &'a str {
             block
                 .lines()
                 .find_map(|l| l.strip_prefix(name).and_then(|v| v.strip_prefix('=')))
                 .unwrap_or("")
-                .to_owned()
-        };
+        }
         let exists = self.runner.run(&argv(&["test", "-d", &self.root(slot)]), &[])?.code == 0;
         if !exists {
             return Ok(None);

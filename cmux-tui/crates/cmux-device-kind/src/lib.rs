@@ -74,28 +74,29 @@ impl DeviceKind {
         }
     }
 
-    /// Exact wire-name lookup.
-    #[inline]
-    fn parse_exact(name: &str) -> Option<DeviceKind> {
-        match name {
-            "macbook" => Some(DeviceKind::MacBook),
-            "mac-mini" => Some(DeviceKind::MacMini),
-            "imac" => Some(DeviceKind::IMac),
-            "mac-studio" => Some(DeviceKind::MacStudio),
-            "mac-pro" => Some(DeviceKind::MacPro),
-            "linux-desktop" => Some(DeviceKind::LinuxDesktop),
-            "linux-server" => Some(DeviceKind::LinuxServer),
-            "cloud" => Some(DeviceKind::Cloud),
-            "iphone" => Some(DeviceKind::IPhone),
-            "ipad" => Some(DeviceKind::IPad),
-            "generic" => Some(DeviceKind::Generic),
+    pub(crate) const fn parse_exact(name: &str) -> Option<DeviceKind> {
+        match name.as_bytes() {
+            b"macbook" => Some(DeviceKind::MacBook),
+            b"mac-mini" => Some(DeviceKind::MacMini),
+            b"imac" => Some(DeviceKind::IMac),
+            b"mac-studio" => Some(DeviceKind::MacStudio),
+            b"mac-pro" => Some(DeviceKind::MacPro),
+            b"linux-desktop" => Some(DeviceKind::LinuxDesktop),
+            b"linux-server" => Some(DeviceKind::LinuxServer),
+            b"cloud" => Some(DeviceKind::Cloud),
+            b"iphone" => Some(DeviceKind::IPhone),
+            b"ipad" => Some(DeviceKind::IPad),
+            b"generic" => Some(DeviceKind::Generic),
             _ => None,
         }
     }
 
     /// The kind a wire name names; an unknown name (a newer peer's kind) is [`DeviceKind::Generic`].
-    pub fn parse(name: &str) -> DeviceKind {
-        Self::parse_exact(name).unwrap_or(DeviceKind::Generic)
+    pub const fn parse(name: &str) -> DeviceKind {
+        match Self::parse_exact(name) {
+            Some(kind) => kind,
+            None => DeviceKind::Generic,
+        }
     }
 
     /// The SF Symbol this kind draws: the one mapping from kind to glyph. Native views draw the
@@ -134,44 +135,45 @@ impl DeviceKind {
     pub fn from_mac_model(model: &str) -> DeviceKind {
         let model = model.trim();
         let bytes = model.as_bytes();
-        if let [b'M', b'a', b'c', b'1', major @ b'3'..=b'6', b',', rest @ ..] = bytes {
-            let minor = match rest {
-                [d @ b'0'..=b'9'] => Some(d.saturating_sub(b'0')),
-                [d1 @ b'1'..=b'9', d2 @ b'0'..=b'9'] => Some(
-                    d1.saturating_sub(b'0')
-                        .saturating_mul(10)
-                        .saturating_add(d2.saturating_sub(b'0')),
-                ),
+        // Fast O(1) dispatch for Apple silicon `Mac13..16,M` models (lengths 7 or 8).
+        if let Some(rest) = bytes.strip_prefix(b"Mac1") {
+            let kind = match rest {
+                [b'3', b',', b'1' | b'2'] => Some(DeviceKind::MacStudio),
+                [b'4', b',', b'2' | b'5' | b'6' | b'7' | b'9'] => Some(DeviceKind::MacBook),
+                [b'4', b',', b'3'] => Some(DeviceKind::MacMini),
+                [b'4', b',', b'8'] => Some(DeviceKind::MacPro),
+                [b'4', b',', b'1', b'0' | b'5'] => Some(DeviceKind::MacBook),
+                [b'4', b',', b'1', b'2'] => Some(DeviceKind::MacMini),
+                [b'4', b',', b'1', b'3' | b'4'] => Some(DeviceKind::MacStudio),
+                [b'5', b',', b'4' | b'5'] => Some(DeviceKind::IMac),
+                [b'5', b',', b'3' | b'6' | b'7' | b'8' | b'9'] => Some(DeviceKind::MacBook),
+                [b'5', b',', b'1', b'0' | b'1' | b'2' | b'3'] => Some(DeviceKind::MacBook),
+                [b'5', b',', b'1', b'4'] => Some(DeviceKind::MacStudio),
+                [b'6', b',', b'2' | b'3'] => Some(DeviceKind::IMac),
+                [b'6', b',', b'1' | b'5' | b'6' | b'7' | b'8'] => Some(DeviceKind::MacBook),
+                [b'6', b',', b'9'] => Some(DeviceKind::MacStudio),
+                [b'6', b',', b'1', b'0' | b'1'] => Some(DeviceKind::MacMini),
+                [b'6', b',', b'1', b'2' | b'3'] => Some(DeviceKind::MacBook),
                 _ => None,
             };
-            return match (major, minor) {
-                (b'3', Some(1 | 2))
-                | (b'4', Some(13 | 14))
-                | (b'5', Some(14))
-                | (b'6', Some(9)) => DeviceKind::MacStudio,
-                (b'4', Some(3 | 12)) | (b'6', Some(10 | 11)) => DeviceKind::MacMini,
-                (b'4', Some(8)) => DeviceKind::MacPro,
-                (b'5', Some(4 | 5)) | (b'6', Some(2 | 3)) => DeviceKind::IMac,
-                (b'4', Some(2 | 5 | 6 | 7 | 9 | 10 | 15))
-                | (b'5', Some(3 | 6..=13))
-                | (b'6', Some(1 | 5..=8 | 12 | 13)) => DeviceKind::MacBook,
-                _ => DeviceKind::Generic,
-            };
+            if let Some(kind) = kind {
+                return kind;
+            }
         }
-        // The older names say their line before the digits.
+        // The older names say their line before the ASCII digits and comma.
         let mut end = bytes.len();
-        while let Some(&b) = bytes.get(end.saturating_sub(1))
-            && end > 0
-            && (b.is_ascii_digit() || b == b',')
-        {
-            end = end.saturating_sub(1);
+        while let Some(&b) = end.checked_sub(1).and_then(|i| bytes.get(i)) {
+            if b.is_ascii_digit() || b == b',' {
+                end = end.saturating_sub(1);
+            } else {
+                break;
+            }
         }
-        let line = model.get(..end).unwrap_or(model);
-        match line {
-            "MacBook" | "MacBookAir" | "MacBookPro" => DeviceKind::MacBook,
-            "Macmini" => DeviceKind::MacMini,
-            "iMac" | "iMacPro" => DeviceKind::IMac,
-            "MacPro" => DeviceKind::MacPro,
+        match bytes.get(..end).unwrap_or(&[]) {
+            b"MacBook" | b"MacBookAir" | b"MacBookPro" => DeviceKind::MacBook,
+            b"Macmini" => DeviceKind::MacMini,
+            b"iMac" | b"iMacPro" => DeviceKind::IMac,
+            b"MacPro" => DeviceKind::MacPro,
             _ => DeviceKind::Generic,
         }
     }
@@ -254,30 +256,28 @@ impl LinuxFacts {
         // SMBIOS chassis types of a machine a person sits at: desktop, low profile, pizza box,
         // mini tower, tower, portable, laptop, notebook, hand held, all in one, sub notebook,
         // space-saving, lunch box, tablet, convertible, detachable, mini PC, stick PC.
-        const PERSONAL_MASK: u64 = (1 << 3)
-            | (1 << 4)
-            | (1 << 5)
-            | (1 << 6)
-            | (1 << 7)
-            | (1 << 8)
-            | (1 << 9)
-            | (1 << 10)
-            | (1 << 11)
-            | (1 << 13)
-            | (1 << 14)
-            | (1 << 15)
-            | (1 << 16)
-            | (1 << 30)
-            | (1 << 31)
-            | (1 << 32)
-            | (1 << 35)
-            | (1 << 36);
+        const PERSONAL_MASK: u64 = (1_u64 << 3)
+            | (1_u64 << 4)
+            | (1_u64 << 5)
+            | (1_u64 << 6)
+            | (1_u64 << 7)
+            | (1_u64 << 8)
+            | (1_u64 << 9)
+            | (1_u64 << 10)
+            | (1_u64 << 11)
+            | (1_u64 << 13)
+            | (1_u64 << 14)
+            | (1_u64 << 15)
+            | (1_u64 << 16)
+            | (1_u64 << 30)
+            | (1_u64 << 31)
+            | (1_u64 << 32)
+            | (1_u64 << 35)
+            | (1_u64 << 36);
         match self.chassis_type {
             Some(t)
                 if !self.virtual_machine
-                    && 1u64
-                        .checked_shl(u32::from(t))
-                        .is_some_and(|bit| (PERSONAL_MASK & bit) != 0) =>
+                    && PERSONAL_MASK.checked_shr(u32::from(t)).is_some_and(|m| (m & 1) != 0) =>
             {
                 DeviceKind::LinuxDesktop
             }
@@ -364,62 +364,46 @@ fn contains_ascii_icase(haystack: &[u8], needle: &[u8]) -> bool {
     })
 }
 
-fn read_small(path: &std::path::Path, buf: &mut [u8]) -> usize {
+fn read_small_trimmed_u8(path: &std::path::Path) -> Option<u8> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = [0_u8; 32];
+    let n = file.read(&mut buf).ok()?;
+    let text = std::str::from_utf8(buf.get(..n)?).ok()?;
+    text.trim().parse().ok()
+}
+
+fn has_non_empty_trimmed_file(path: &std::path::Path) -> bool {
     use std::io::Read as _;
     let Ok(mut file) = std::fs::File::open(path) else {
-        return 0;
+        return false;
     };
-    let mut total = 0usize;
-    while let Some(dst) = buf.get_mut(total..) {
-        if dst.is_empty() {
-            break;
+    let mut buf = [0_u8; 64];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => {
+                if let Some(chunk) = buf.get(..n)
+                    && chunk.iter().any(|b| !b.is_ascii_whitespace())
+                {
+                    return true;
+                }
+            }
         }
-        match file.read(dst) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => total = total.saturating_add(n),
-        }
     }
-    total
-}
-
-fn read_chassis_type(path: &std::path::Path) -> Option<u8> {
-    let mut buf = [0u8; 32];
-    let n = read_small(path, &mut buf);
-    let slice = buf.get(..n)?;
-    std::str::from_utf8(slice).ok()?.trim().parse().ok()
-}
-
-fn file_has_non_whitespace(path: &std::path::Path) -> bool {
-    let mut buf = [0u8; 64];
-    let n = read_small(path, &mut buf);
-    buf.get(..n).is_some_and(|slice| slice.iter().any(|b| !b.is_ascii_whitespace()))
-}
-
-fn dmi_is_vm(root: &std::path::Path) -> bool {
-    let mut buf = [0u8; 256];
-    let mut len = read_small(&root.join("sys/class/dmi/id/sys_vendor"), &mut buf);
-    if let Some(slot) = buf.get_mut(len) {
-        *slot = b' ';
-        len = len.saturating_add(1);
-    }
-    if let Some(rest) = buf.get_mut(len..) {
-        len = len.saturating_add(read_small(&root.join("sys/class/dmi/id/product_name"), rest));
-    }
-    let bytes = buf.get(..len).unwrap_or(&[]);
-    VM_WORDS.iter().any(|w| contains_ascii_icase(bytes, w.as_bytes()))
 }
 
 fn line_has_hypervisor_token(line: &[u8]) -> bool {
     line.split(|b| b.is_ascii_whitespace()).any(|tok| tok == b"hypervisor")
 }
 
-fn cpu_flags_has_hypervisor(path: &std::path::Path) -> bool {
+fn cpu_flags_has_hypervisor(root: &std::path::Path) -> bool {
     use std::io::Read as _;
-    let Ok(mut file) = std::fs::File::open(path) else {
+    let Ok(mut file) = std::fs::File::open(root.join("proc/cpuinfo")) else {
         return false;
     };
-    let mut buf = [0u8; 4096];
-    let mut used = 0usize;
+    let mut buf = [0_u8; 4096];
+    let mut used = 0_usize;
     loop {
         let Some(dst) = buf.get_mut(used..) else {
             return false;
@@ -439,7 +423,7 @@ fn cpu_flags_has_hypervisor(path: &std::path::Path) -> bool {
         };
         let end = used.saturating_add(n);
         let filled = buf.get(..end).unwrap_or(&[]);
-        let mut start = 0usize;
+        let mut start = 0_usize;
         for (idx, &b) in filled.iter().enumerate() {
             if b == b'\n' {
                 let line = filled.get(start..idx).unwrap_or(&[]);
@@ -450,7 +434,6 @@ fn cpu_flags_has_hypervisor(path: &std::path::Path) -> bool {
             }
         }
         if start == 0 && end == buf.len() {
-            // Line exceeds 4 KiB stack buffer; fall back to streaming BufReader.
             if filled.starts_with(b"flags") {
                 if line_has_hypervisor_token(filled) {
                     return true;
@@ -477,6 +460,69 @@ fn cpu_flags_has_hypervisor(path: &std::path::Path) -> bool {
     }
 }
 
+fn dmi_has_vm_word(root: &std::path::Path) -> bool {
+    use std::io::Read as _;
+    let mut buf = [0_u8; 512];
+    let mut len = 0_usize;
+    let mut overflow: Option<Vec<u8>> = None;
+    for (idx, rel) in
+        ["sys/class/dmi/id/sys_vendor", "sys/class/dmi/id/product_name"].into_iter().enumerate()
+    {
+        if idx > 0 {
+            if let Some(vec) = overflow.as_mut() {
+                vec.push(b' ');
+            } else if let Some(slot) = buf.get_mut(len) {
+                *slot = b' ';
+                len = len.saturating_add(1);
+            } else {
+                let mut vec = buf.to_vec();
+                vec.push(b' ');
+                overflow = Some(vec);
+            }
+        }
+        let Ok(mut file) = std::fs::File::open(root.join(rel)) else {
+            continue;
+        };
+        if let Some(vec) = overflow.as_mut() {
+            let _ = file.read_to_end(vec);
+            continue;
+        }
+        while let Some(tail) = buf.get_mut(len..) {
+            if tail.is_empty() {
+                let mut vec = buf.to_vec();
+                let _ = file.read_to_end(&mut vec);
+                overflow = Some(vec);
+                break;
+            }
+            match file.read(tail) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => len = len.saturating_add(n),
+            }
+        }
+    }
+    let haystack: &[u8] = match overflow.as_deref() {
+        Some(vec) => vec,
+        None => buf.get(..len).unwrap_or(&[]),
+    };
+    VM_WORDS.iter().any(|w| contains_ascii_icase(haystack, w.as_bytes()))
+}
+
+fn has_wayland_socket(root: &std::path::Path) -> bool {
+    std::fs::read_dir(root.join("run/user")).is_ok_and(|users| {
+        users.filter_map(Result::ok).any(|user| {
+            std::fs::read_dir(user.path()).is_ok_and(|mut entries| {
+                entries.any(|e| {
+                    e.is_ok_and(|e| {
+                        let name = e.file_name();
+                        let bytes = name.as_encoded_bytes();
+                        bytes.starts_with(b"wayland-") && !bytes.ends_with(b".lock")
+                    })
+                })
+            })
+        })
+    })
+}
+
 pub fn linux_facts_for(
     root: &std::path::Path,
     config_home: Option<&std::path::Path>,
@@ -492,29 +538,14 @@ pub fn linux_facts_for(
             entries.any(|e| e.is_ok_and(|e| e.file_name().as_encoded_bytes().starts_with(prefix)))
         })
     };
-    let has_wayland = || {
-        std::fs::read_dir(root.join("run/user")).is_ok_and(|users| {
-            users.filter_map(Result::ok).any(|user| {
-                std::fs::read_dir(user.path()).is_ok_and(|mut entries| {
-                    entries.any(|e| {
-                        e.is_ok_and(|e| {
-                            let name = e.file_name();
-                            let bytes = name.as_encoded_bytes();
-                            bytes.starts_with(b"wayland-") && !bytes.ends_with(b".lock")
-                        })
-                    })
-                })
-            })
-        })
-    };
     LinuxFacts {
         desktop_installed: listed("usr/share/xsessions") || listed("usr/share/wayland-sessions"),
-        display_running: has_entry("tmp/.X11-unix", b"X") || has_wayland(),
-        chassis_type: read_chassis_type(&root.join("sys/class/dmi/id/chassis_type")),
+        display_running: has_entry("tmp/.X11-unix", b"X") || has_wayland_socket(root),
+        chassis_type: read_small_trimmed_u8(&root.join("sys/class/dmi/id/chassis_type")),
         virtual_machine: root.join(".dockerenv").exists()
-            || file_has_non_whitespace(&root.join("sys/hypervisor/type"))
-            || dmi_is_vm(root)
-            || cpu_flags_has_hypervisor(&root.join("proc/cpuinfo")),
+            || cpu_flags_has_hypervisor(root)
+            || dmi_has_vm_word(root)
+            || has_non_empty_trimmed_file(&root.join("sys/hypervisor/type")),
         screen_host: config_home.is_some_and(screen_host_installed),
     }
 }

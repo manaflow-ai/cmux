@@ -71,17 +71,17 @@ pub fn offer(kind: DeviceKind, os: Option<&str>, connected: bool) -> Screen {
         DeviceKind::LinuxServer => none(NoScreen::NoDesktop),
         DeviceKind::IPhone | DeviceKind::IPad => none(NoScreen::Phone),
         DeviceKind::Generic => match os {
-            Some(os)
-                if os.eq_ignore_ascii_case("macos")
-                    || os.eq_ignore_ascii_case("darwin")
-                    || os.eq_ignore_ascii_case("windows") =>
+            Some(name)
+                if name.eq_ignore_ascii_case("macos")
+                    || name.eq_ignore_ascii_case("darwin")
+                    || name.eq_ignore_ascii_case("windows") =>
             {
                 hub()
             }
-            Some(os)
-                if os.eq_ignore_ascii_case("ios")
-                    || os.eq_ignore_ascii_case("ipados")
-                    || os.eq_ignore_ascii_case("android") =>
+            Some(name)
+                if name.eq_ignore_ascii_case("ios")
+                    || name.eq_ignore_ascii_case("ipados")
+                    || name.eq_ignore_ascii_case("android") =>
             {
                 none(NoScreen::Phone)
             }

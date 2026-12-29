@@ -247,3 +247,37 @@ fn linux_facts_handles_large_cpuinfo_and_split_dmi_words() {
     ]);
     assert!(linux_facts(&dmi_dir.0).virtual_machine);
 }
+
+#[test]
+fn fast_paths_match_tables_and_handle_long_dmi_and_case_variants() {
+    for &(model, expected) in APPLE_SILICON_MODELS {
+        assert_eq!(DeviceKind::from_mac_model(model), expected, "{model}");
+    }
+    for kind in DeviceKind::ALL {
+        assert_eq!(DeviceKind::parse(kind.as_str()), kind);
+        assert_eq!(DeviceKind::parse_exact(kind.as_str()), Some(kind));
+    }
+    assert_eq!(DeviceKind::parse("unknown"), DeviceKind::Generic);
+    assert_eq!(DeviceKind::parse_exact("unknown"), None);
+    assert_eq!(DeviceKind::from_os("iOS"), DeviceKind::IPhone);
+    assert_eq!(DeviceKind::from_os("iPadOS"), DeviceKind::IPad);
+    assert_eq!(DeviceKind::from_os("macOS"), DeviceKind::Generic);
+
+    // Exhaustively verify SMBIOS personal chassis bitmask against every u8 value.
+    const PERSONAL: [u8; 18] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 30, 31, 32, 35, 36];
+    for t in 0..=u8::MAX {
+        let facts = LinuxFacts { chassis_type: Some(t), ..LinuxFacts::default() };
+        let expected =
+            if PERSONAL.contains(&t) { DeviceKind::LinuxDesktop } else { DeviceKind::LinuxServer };
+        assert_eq!(facts.kind(), expected, "chassis_type={t}");
+    }
+
+    // Verify DMI overflow past 512-byte stack buffer still detects VM words.
+    let dir = tempdir::Dir::new();
+    let dmi_dir = dir.0.join("sys/class/dmi/id");
+    std::fs::create_dir_all(&dmi_dir).unwrap();
+    let long_vendor = format!("{} ", "A".repeat(600));
+    std::fs::write(dmi_dir.join("sys_vendor"), long_vendor).unwrap();
+    std::fs::write(dmi_dir.join("product_name"), "Standard PC (QEMU)").unwrap();
+    assert!(linux_facts(&dir.0).virtual_machine);
+}
