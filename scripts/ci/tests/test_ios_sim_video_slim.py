@@ -22,14 +22,23 @@ def _write_exec(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def _extract_video_and_pack_blocks(script_text: str) -> tuple[str, str]:
+def _extract_helpers_and_blocks(script_text: str) -> tuple[str, str, str, str]:
+    h_start = script_text.index("pack_evidence_zip() {")
+    h_end = script_text.index("\ncleanup() {", h_start)
     v_start = script_text.index('  if [[ -n "$recorder" ]]; then')
     v_end = script_text.index('  if [[ $ui_profile -eq 1 ]]; then', v_start)
     p_start = script_text.index(
         '  if [[ $kit_only_run -eq 0 ]]; then\n    if [[ "${app_log_captured:-0}" -eq 0 ]]; then'
     )
     p_end = script_text.index('\nfi\nif [[ -z "${CMUX_IOS_CLOUD_PROOF_FILE:-}"', p_start)
-    return script_text[v_start:v_end], script_text[p_start:p_end]
+    c_start = script_text.index('  if [[ -n "${out:-}" && -d "${out:-}" && -n "${work:-}" ]]; then')
+    c_end = script_text.index('\n  # A full disk is the host', c_start)
+    return (
+        script_text[h_start:h_end],
+        script_text[v_start:v_end],
+        script_text[p_start:p_end],
+        script_text[c_start:c_end],
+    )
 
 
 class IosSimVideoSlimTests(unittest.TestCase):
@@ -40,9 +49,11 @@ class IosSimVideoSlimTests(unittest.TestCase):
         ffmpeg_mode: str = "ok",
         shifts_mode: str = "ok",
         extra_env: dict[str, str] | None = None,
+        simulate_cleanup_exit: int | None = None,
+        extra_out_files: dict[str, bytes] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], list[dict], Path]:
         script_text = SCRIPT.read_text(encoding="utf-8")
-        video_block, pack_block = _extract_video_and_pack_blocks(script_text)
+        helper_block, video_block, pack_block, cleanup_pack_block = _extract_helpers_and_blocks(script_text)
 
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
@@ -58,6 +69,10 @@ class IosSimVideoSlimTests(unittest.TestCase):
         (out / "ui-video.mp4").write_bytes(b"fake-60fps-video" * 128)
         (out / "screens").mkdir()
         (out / "screens/launch.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        for rel, data in (extra_out_files or {}).items():
+            target = out / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
         calls_file = root / "calls.jsonl"
 
         _write_exec(
@@ -73,6 +88,9 @@ if mode == "sleep":
     time.sleep(30)
 if mode == "fail":
     sys.stderr.write("Error submitting a packet to the muxer: Not yet implemented in FFmpeg\\n")
+    sys.exit(1)
+if mode == "vt_fail" and "h264_videotoolbox" in sys.argv[1:]:
+    sys.stderr.write("Error while opening encoder h264_videotoolbox\\n")
     sys.exit(1)
 out_path.write_bytes(b"small-mp4-data")
 """,
@@ -93,9 +111,10 @@ with zipfile.ZipFile(dst, "w") as z:
         )
 
         (shifts_dir / "recording-shifts-report.py").write_text(
-            f"""import json, os, sys, time
+            f"""import json, os, pathlib, sys, time
+video = pathlib.Path(sys.argv[1])
 with open({str(calls_file)!r}, "a", encoding="utf-8") as f:
-    f.write(json.dumps({{"tool": "shifts", "args": sys.argv[1:]}}) + "\\n")
+    f.write(json.dumps({{"tool": "shifts", "args": sys.argv[1:], "exists": video.is_file()}}) + "\\n")
 mode = os.environ.get("FAKE_SHIFTS_MODE", "ok")
 if mode == "sleep":
     time.sleep(30)
@@ -104,19 +123,33 @@ print("| `" + sys.argv[1] + "` | 10 | 0 | 0 | 0 | 0 | 0 | - | 0.1s |")
             encoding="utf-8",
         )
 
+        cleanup_tail = ""
+        if simulate_cleanup_exit is not None:
+            cleanup_tail = (
+                f"\nresult={simulate_cleanup_exit}\n"
+                "cleanup_pack() {\n"
+                + cleanup_pack_block
+                + "\n}\n"
+                "cleanup_pack\n"
+            )
+
         harness = (
             "set -euo pipefail\n"
             f'cd "{root}"\n'
             f'work="{work}"; out="{out}"; summary="$out/SUMMARY.md"; : >"$summary"\n'
             f'app="{app}"; configuration="Debug"; mode="test"\n'
             f'ui_slim={ui_slim}; kit_only_run=0; app_log_captured=1; app_zip_pid=""; ui_products_job=""\n'
+            'ui_video_dropped_kb=""\n'
             'note() { printf "%s\\n" "$*" >>"$summary"; }\n'
+            + helper_block
+            + "\n"
             'true &\n'
             'recorder=$!\n'
             "set +e\n"
             + video_block
             + "\nset -e\n"
             + pack_block
+            + cleanup_tail
             + "\n"
         )
         harness_path = root / "harness.sh"
@@ -144,21 +177,34 @@ print("| `" + sys.argv[1] + "` | 10 | 0 | 0 | 0 | 0 | 0 | - | 0.1s |")
         )
         return proc, calls, out
 
-    def test_slim_skips_shifts_and_app_zip_and_downsamples_to_15fps(self) -> None:
-        proc, calls, out = self._run_harness(ui_slim=1)
+    def test_slim_uses_videotoolbox_fast_flags_and_drops_raw_video(self) -> None:
+        proc, calls, out = self._run_harness(
+            ui_slim=1,
+            extra_env={"CMUX_IOS_SIM_VIDEO_ENCODER": "h264_videotoolbox"},
+        )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
         ffmpeg_calls = [c["args"] for c in calls if c["tool"] == "ffmpeg"]
         self.assertEqual(len(ffmpeg_calls), 1)
-        self.assertIn("fps=15,scale=540:-2", ffmpeg_calls[0])
-        self.assertIn("veryfast", ffmpeg_calls[0])
+        args = ffmpeg_calls[0]
+        self.assertIn("-skip_loop_filter", args)
+        self.assertIn("-skip_frame", args)
+        self.assertIn("noref", args)
+        self.assertEqual(args[args.index("-filter_threads") + 1], "4")
+        self.assertIn("fps=15,scale=540:-2:flags=fast_bilinear", args)
+        self.assertEqual(args[args.index("-c:v") + 1], "h264_videotoolbox")
+        self.assertEqual(args[args.index("-q:v") + 1], "35")
+        self.assertEqual(args[args.index("-g") + 1], "150")
 
         self.assertEqual([c for c in calls if c["tool"] == "shifts"], [])
         self.assertEqual([c for c in calls if c["tool"] == "ditto"], [])
 
         summary = (out / "SUMMARY.md").read_text(encoding="utf-8")
         self.assertIn("UI test video, small copy: ui-video-small.mp4", summary)
+        self.assertIn("h264_videotoolbox", summary)
+        self.assertIn("UI test video, raw copy: dropped ui-video.mp4", summary)
         self.assertIn("UI test video, layout shifts: skipped (slim;", summary)
+        self.assertFalse((out / "ui-video.mp4").exists())
 
         with zipfile.ZipFile(out / "evidence.zip") as zf:
             names = set(zf.namelist())
@@ -167,11 +213,56 @@ print("| `" + sys.argv[1] + "` | 10 | 0 | 0 | 0 | 0 | 0 | - | 0.1s |")
         self.assertIn("screens/launch.png", names)
         self.assertNotIn("ui-video.mp4", names)
         self.assertNotIn("CmuxMobileApp-Debug-simulator.app.zip", names)
+        self.assertIn("ui-video.mp4", (out / "slim.txt").read_text(encoding="utf-8"))
+
+    def test_videotoolbox_failure_falls_back_cleanly_to_libx264(self) -> None:
+        proc, calls, out = self._run_harness(
+            ui_slim=1,
+            ffmpeg_mode="vt_fail",
+            extra_env={"CMUX_IOS_SIM_VIDEO_ENCODER": "h264_videotoolbox"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+        ffmpeg_calls = [c["args"] for c in calls if c["tool"] == "ffmpeg"]
+        self.assertEqual(len(ffmpeg_calls), 2)
+        self.assertEqual(ffmpeg_calls[0][ffmpeg_calls[0].index("-c:v") + 1], "h264_videotoolbox")
+        self.assertEqual(ffmpeg_calls[1][ffmpeg_calls[1].index("-c:v") + 1], "libx264")
+        self.assertIn("veryfast", ffmpeg_calls[1])
+        self.assertIn("fps=15,scale=540:-2:flags=fast_bilinear", ffmpeg_calls[1])
+
+        summary = (out / "SUMMARY.md").read_text(encoding="utf-8")
+        self.assertIn("UI test video, small copy: ui-video-small.mp4", summary)
+        self.assertIn("libx264", summary)
+        self.assertFalse((out / "ui-video.mp4").exists())
+        with zipfile.ZipFile(out / "evidence.zip") as zf:
+            names = set(zf.namelist())
+        self.assertIn("ui-video-small.mp4", names)
+        self.assertNotIn("ui-video.mp4", names)
+
+    def test_high_fps_disables_skip_frame_noref(self) -> None:
+        proc, calls, _ = self._run_harness(
+            ui_slim=1,
+            extra_env={
+                "CMUX_IOS_SIM_VIDEO_ENCODER": "libx264",
+                "CMUX_IOS_SIM_VIDEO_SMALL_FPS": "30",
+            },
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ffmpeg_calls = [c["args"] for c in calls if c["tool"] == "ffmpeg"]
+        self.assertEqual(len(ffmpeg_calls), 1)
+        self.assertIn("-skip_loop_filter", ffmpeg_calls[0])
+        self.assertNotIn("-skip_frame", ffmpeg_calls[0])
+        self.assertIn("fps=30,scale=540:-2:flags=fast_bilinear", ffmpeg_calls[0])
 
     def test_slim_omits_raw_video_even_when_ffmpeg_fails(self) -> None:
-        proc, calls, out = self._run_harness(ui_slim=1, ffmpeg_mode="fail")
+        proc, calls, out = self._run_harness(
+            ui_slim=1,
+            ffmpeg_mode="fail",
+            extra_env={"CMUX_IOS_SIM_VIDEO_ENCODER": "libx264"},
+        )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertFalse((out / "ui-video-small.mp4").exists())
+        self.assertTrue((out / "ui-video.mp4").is_file())
         self.assertEqual([c for c in calls if c["tool"] == "shifts"], [])
         self.assertEqual([c for c in calls if c["tool"] == "ditto"], [])
         self.assertIn(
@@ -185,33 +276,101 @@ print("| `" + sys.argv[1] + "` | 10 | 0 | 0 | 0 | 0 | 0 | - | 0.1s |")
         self.assertIn("slim.txt", names)
         self.assertIn("ui-video.mp4", (out / "slim.txt").read_text(encoding="utf-8"))
 
-    def test_non_slim_and_slim_opt_in_run_shifts_and_non_slim_keeps_app_zip(self) -> None:
-        proc, calls, out = self._run_harness(ui_slim=0)
+    def test_cleanup_failure_exit_preserves_slim_exclusions(self) -> None:
+        # Regression test: previously cleanup() re-zipped evidence.zip on non-zero exits
+        # without slim exclusions, packing the 1.3 GB raw ui-video.mp4 and *.app.zip on
+        # every failing UI test shard.
+        proc, _, out = self._run_harness(
+            ui_slim=1,
+            ffmpeg_mode="fail",
+            extra_env={"CMUX_IOS_SIM_VIDEO_ENCODER": "libx264"},
+            simulate_cleanup_exit=1,
+            extra_out_files={
+                "CmuxMobileApp-Debug-simulator.app.zip": b"app-zip-bytes",
+                "extra.mov": b"mov-bytes",
+            },
+        )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(len([c for c in calls if c["tool"] == "shifts"]), 1)
-        self.assertEqual(len([c for c in calls if c["tool"] == "ditto"]), 1)
+        summary = (out / "SUMMARY.md").read_text(encoding="utf-8")
+        self.assertIn("- exit status: 1", summary)
         with zipfile.ZipFile(out / "evidence.zip") as zf:
             names = set(zf.namelist())
-        self.assertIn("ui-video.mp4", names)
+        self.assertIn("SUMMARY.md", names)
+        self.assertIn("slim.txt", names)
+        self.assertNotIn("ui-video.mp4", names)
+        self.assertNotIn("CmuxMobileApp-Debug-simulator.app.zip", names)
+        self.assertNotIn("extra.mov", names)
+
+    def test_non_slim_drops_raw_video_after_shifts_and_supports_opt_in_and_fallback(self) -> None:
+        # Default non-slim: shifts reads ui-video.mp4 first, then redundant raw video is dropped.
+        proc, calls, out = self._run_harness(
+            ui_slim=0,
+            extra_env={"CMUX_IOS_SIM_VIDEO_ENCODER": "libx264"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        shifts_calls = [c for c in calls if c["tool"] == "shifts"]
+        self.assertEqual(len(shifts_calls), 1)
+        self.assertTrue(shifts_calls[0]["exists"])
+        self.assertEqual(len([c for c in calls if c["tool"] == "ditto"]), 1)
+        self.assertFalse((out / "ui-video.mp4").exists())
+        with zipfile.ZipFile(out / "evidence.zip") as zf:
+            names = set(zf.namelist())
+        self.assertNotIn("ui-video.mp4", names)
         self.assertIn("ui-video-small.mp4", names)
         self.assertIn("ui-video-shifts.md", names)
         self.assertIn("CmuxMobileApp-Debug-simulator.app.zip", names)
 
-        proc2, calls2, out2 = self._run_harness(ui_slim=1, extra_env={"CMUX_IOS_SIM_SHIFTS": "1"})
+        # Opt-in CMUX_IOS_SIM_KEEP_RAW_VIDEO=1 keeps raw ui-video.mp4 in non-slim evidence.zip.
+        proc_keep, _, out_keep = self._run_harness(
+            ui_slim=0,
+            extra_env={
+                "CMUX_IOS_SIM_VIDEO_ENCODER": "libx264",
+                "CMUX_IOS_SIM_KEEP_RAW_VIDEO": "1",
+            },
+        )
+        self.assertEqual(proc_keep.returncode, 0, proc_keep.stdout + proc_keep.stderr)
+        with zipfile.ZipFile(out_keep / "evidence.zip") as zf:
+            names_keep = set(zf.namelist())
+        self.assertIn("ui-video.mp4", names_keep)
+        self.assertIn("ui-video-small.mp4", names_keep)
+
+        # Fallback: when transcode fails in non-slim mode, raw ui-video.mp4 stays in evidence.zip.
+        proc_fb, _, out_fb = self._run_harness(
+            ui_slim=0,
+            ffmpeg_mode="fail",
+            extra_env={"CMUX_IOS_SIM_VIDEO_ENCODER": "libx264"},
+        )
+        self.assertEqual(proc_fb.returncode, 0, proc_fb.stdout + proc_fb.stderr)
+        with zipfile.ZipFile(out_fb / "evidence.zip") as zf:
+            names_fb = set(zf.namelist())
+        self.assertIn("ui-video.mp4", names_fb)
+        self.assertNotIn("ui-video-small.mp4", names_fb)
+
+        # Slim opt-in shifts runs on ui-video.mp4 before dropping it.
+        proc2, calls2, out2 = self._run_harness(
+            ui_slim=1,
+            extra_env={
+                "CMUX_IOS_SIM_SHIFTS": "1",
+                "CMUX_IOS_SIM_VIDEO_ENCODER": "libx264",
+            },
+        )
         self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
-        self.assertEqual(len([c for c in calls2 if c["tool"] == "shifts"]), 1)
+        shifts_calls2 = [c for c in calls2 if c["tool"] == "shifts"]
+        self.assertEqual(len(shifts_calls2), 1)
+        self.assertTrue(shifts_calls2[0]["exists"])
         self.assertIn(
             "UI test video, layout shifts (ui-video-shifts.md):",
             (out2 / "SUMMARY.md").read_text(encoding="utf-8"),
         )
 
-    def test_ffmpeg_and_shifts_timeouts_are_bounded(self) -> None:
+    def test_ffmpeg_and_shifts_timeouts_are_bounded_and_do_not_retry_vt_timeout(self) -> None:
         t0 = time.monotonic()
-        proc, _, out = self._run_harness(
+        proc, calls, out = self._run_harness(
             ui_slim=0,
             ffmpeg_mode="sleep",
             shifts_mode="sleep",
             extra_env={
+                "CMUX_IOS_SIM_VIDEO_ENCODER": "h264_videotoolbox",
                 "CMUX_IOS_SIM_FFMPEG_TIMEOUT_S": "1",
                 "CMUX_IOS_SIM_SHIFTS_TIMEOUT_S": "1",
             },
@@ -219,7 +378,12 @@ print("| `" + sys.argv[1] + "` | 10 | 0 | 0 | 0 | 0 | 0 | - | 0.1s |")
         elapsed = time.monotonic() - t0
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertLess(elapsed, 12.0, f"expected bounded timeouts, took {elapsed:.1f}s")
+        # Timeout on h264_videotoolbox must not retry with libx264.
+        self.assertEqual(len([c for c in calls if c["tool"] == "ffmpeg"]), 1)
         self.assertFalse((out / "ui-video-small.mp4").exists())
+        self.assertTrue((out / "ui-video.mp4").is_file())
+        with zipfile.ZipFile(out / "evidence.zip") as zf:
+            self.assertIn("ui-video.mp4", set(zf.namelist()))
         summary = (out / "SUMMARY.md").read_text(encoding="utf-8")
         self.assertIn("UI test video, small copy: ffmpeg timed out after 1 s, none", summary)
         self.assertIn("UI test video, layout shifts: timed out after 1 s", summary)

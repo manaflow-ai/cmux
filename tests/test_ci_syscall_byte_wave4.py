@@ -209,6 +209,11 @@ class KeepAliveMigrationTests(unittest.TestCase):
 
 
 class SyscallAndScandirWave4Tests(unittest.TestCase):
+    def setUp(self):
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def test_owned_spm_scratch_scandir_tree_bytes_job_worker_pid_and_mirror(self):
         # job_worker_pid: real call succeeds cleanly and monkeypatched run_bounded fallback still works
         got = owned_spm_scratch.job_worker_pid(os.getpid())
@@ -237,7 +242,7 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
             ws = root / "ws"
             ws.mkdir()
             def git(*args):
-                return subprocess.run(["git", "-C", str(ws), *args], check=True, text=True, capture_output=True)
+                return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(ws), *args], check=True, text=True, capture_output=True)
             git("init", "-q")
             git("config", "user.email", "t@example.com")
             git("config", "user.name", "T")
@@ -264,7 +269,7 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             def git(*args):
-                return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True, capture_output=True)
+                return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args], check=True, text=True, capture_output=True)
             git("init", "-q")
             git("config", "user.email", "t@example.com")
             git("config", "user.name", "T")
@@ -302,7 +307,7 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
             repo = root / "repo"
             repo.mkdir()
             def git(*args):
-                return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True, capture_output=True)
+                return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args], check=True, text=True, capture_output=True)
             git("init", "-q")
             git("config", "user.email", "t@example.com")
             git("config", "user.name", "T")

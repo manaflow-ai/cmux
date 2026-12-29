@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -457,11 +458,16 @@ class MigratedKeepAliveScriptTests(unittest.TestCase):
 
 
 class SyscallBatchAndScandirTests(unittest.TestCase):
+    def setUp(self):
+        env_p = unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def test_ws_check_lints_batched_added_lines_matches_per_file_git_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             def git(*args):
-                return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True, capture_output=True)
+                return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args], check=True, text=True, capture_output=True)
 
             git("init", "-q")
             git("config", "user.email", "test@example.com")
@@ -539,7 +545,7 @@ class SyscallBatchAndScandirTests(unittest.TestCase):
             repo = root / "repo"
             repo.mkdir()
             def git(*args):
-                return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True, capture_output=True)
+                return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args], check=True, text=True, capture_output=True)
 
             git("init", "-q")
             git("config", "user.email", "t@example.com")

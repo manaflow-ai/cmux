@@ -47,6 +47,9 @@ def has_cargo() -> bool:
 
 class IosFfiCacheNoColdFetchTest(unittest.TestCase):
     def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="ios-ffi-no-cold-fetch."))
         self.addCleanup(shutil.rmtree, self.tmp, True)
 

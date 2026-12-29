@@ -10,9 +10,11 @@ files on the base, as guards_reached.sh (cmux-infra#6665) and new_red_only.sh do
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
+import unittest.mock
 import unittest
 from pathlib import Path
 
@@ -22,12 +24,16 @@ import fast_gate_static_checks as mod  # noqa: E402
 
 
 def git(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                          check=True, capture_output=True, text=True).stdout
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True, env=env).stdout
 
 
 class BaseExportCarriesTheOverlay(unittest.TestCase):
     def setUp(self):
+        env_p = unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name) / "repo"

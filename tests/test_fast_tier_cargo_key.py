@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import unittest.mock
 import unittest
 import multiprocessing
 import sys
@@ -22,6 +23,7 @@ SCRIPT = ROOT / "scripts/ci/cmux-next-steps/fast-tier-cargo-key-the-cargo-build-
 class CargoKeyTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name)
         for path in (
             "cmux-tui/Cargo.lock",
@@ -45,11 +47,14 @@ class CargoKeyTest(unittest.TestCase):
         target = self.repo / SCRIPT.relative_to(ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(SCRIPT, target)
-        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
-        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.repo, check=True)
-        subprocess.run(["git", "config", "user.name", "test"], cwd=self.repo, check=True)
-        subprocess.run(["git", "add", "."], cwd=self.repo, check=True)
-        subprocess.run(["git", "commit", "-qm", "fixture"], cwd=self.repo, check=True)
+        env_p = unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=self.repo, check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "config", "user.email", "test@example.com"], cwd=self.repo, check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "config", "user.name", "test"], cwd=self.repo, check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=self.repo, check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture"], cwd=self.repo, check=True)
         self.bin = self.repo / "bin"
         self.bin.mkdir()
         self._tool("rustc", "printf 'rustc 1.94.0 (fixture)\\nhost: x86_64-unknown-linux-gnu\\n'")

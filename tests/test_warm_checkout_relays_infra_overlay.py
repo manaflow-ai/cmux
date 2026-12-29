@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import unittest.mock
 import unittest
 from pathlib import Path
 
@@ -20,11 +21,15 @@ SHA = "a" * 40
 
 
 def git(cwd: Path, *args: str) -> None:
-    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd, check=True, capture_output=True)
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd, check=True, capture_output=True, env=env)
 
 
 class Relay(unittest.TestCase):
     def setUp(self) -> None:
+        env_p = unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
         self._t = tempfile.TemporaryDirectory()
         self.addCleanup(self._t.cleanup)
         t = Path(self._t.name)
@@ -109,7 +114,7 @@ class Relay(unittest.TestCase):
         run_ref = subprocess.run(["git", "rev-parse", "HEAD"], cwd=src_repo, text=True, capture_output=True,
                                  check=True).stdout.strip()
         mirror_root.mkdir()
-        subprocess.run(["git", "clone", "--bare", "-q", str(src_repo), str(mirror_root / "cmux.git")], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "clone", "--bare", "-q", str(src_repo), str(mirror_root / "cmux.git")], check=True)
         gh_env = self.tmp / "github.env"
         gh_env.write_text("")
 

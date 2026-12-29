@@ -6,6 +6,8 @@ landing tier routes no table job, so kit reds landed unseen (StressCodex, ChatJu
 DevSwitches all landed that way). The router's kit gate writes `kit=true` for a landing head whose change routes
 ci/steps.toml ios-kit; pr-router.yml passes it to pr-pipeline.yml (cmux tests/test_ci_pr_kit_route.py guards that half).
 """
+from __future__ import annotations
+
 import os
 import sys
 import tempfile
@@ -44,10 +46,12 @@ OFF_KIT = {"linux": ["guards"]}
 
 class KitGateTests(unittest.TestCase):
     def setUp(self) -> None:
-        patcher = patch.dict(os.environ, {router.KIT_GATE_VAR: "1"}) if hasattr(router, "KIT_GATE_VAR") else None
-        if patcher:
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        env_overrides = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        if hasattr(router, "KIT_GATE_VAR"):
+            env_overrides[router.KIT_GATE_VAR] = "1"
+        patcher = patch.dict(os.environ, env_overrides)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def gate(self, ev: dict, files: list[str] | None, decided: tuple[str, str], routes: dict) -> bool:
         gate = getattr(router, "kit_gate", None)
@@ -105,8 +109,10 @@ def _git(repo: Path, *args: str) -> None:
         "GIT_AUTHOR_EMAIL": "test@example.com",
         "GIT_COMMITTER_NAME": "test",
         "GIT_COMMITTER_EMAIL": "test@example.com",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
     }
-    subprocess.run(["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-C", str(repo), *args],
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-C", str(repo), *args],
                    env=env, check=True, capture_output=True)
 
 
@@ -178,7 +184,7 @@ def _ios_kit_table(files: list[str]) -> router.RoutingTable:
 
 class KitGateScopingReplayTests(unittest.TestCase):
     def setUp(self) -> None:
-        patcher = patch.dict(os.environ, {router.KIT_GATE_VAR: "1"})
+        patcher = patch.dict(os.environ, {router.KIT_GATE_VAR: "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
         patcher.start()
         self.addCleanup(patcher.stop)
 

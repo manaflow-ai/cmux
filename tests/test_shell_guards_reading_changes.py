@@ -674,6 +674,75 @@ class PrismActionCacheTests(unittest.TestCase):
         self.assertIn("FAILED tests/test_fail.sh (exit 3)", out2)
         self.assertIn("shell_guards_reading_changes: 1/2 guard(s) cached (prismd)", out2)
 
+    def test_ci_stable_overlay_preserves_untouched_hits_and_hashes_overlaid_guard(self) -> None:
+        counter_dir = tempfile.TemporaryDirectory(dir="/tmp", prefix="sg-ov-")
+        self.addCleanup(counter_dir.cleanup)
+        counter_file = Path(counter_dir.name) / "runs.log"
+
+        wf = (
+            "jobs:\n  g:\n    steps:\n"
+            "      - run: bash tests/test_alpha.sh\n"
+            "      - run: bash tests/test_beta.sh\n"
+        )
+        root = self._make_committed_repo({
+            ".github/workflows/ci-guards.yml": wf,
+            "scripts/alpha.txt": "a1\n",
+            "scripts/beta.txt": "b1\n",
+            "tests/test_alpha.sh": f'echo alpha >> "{counter_file}"\ncat scripts/alpha.txt\n',
+            "tests/test_beta.sh": f'echo beta-v1 >> "{counter_file}"\ncat scripts/beta.txt\n',
+        })
+        srv = self._start_prismd()
+        env = {
+            "PRISM_DAEMON_SOCKET": str(srv.sock_path),
+            "CMUX_PRISMD_DISABLE": "",
+            "CMUX_PRISM_DAEMON": "",
+            "CMUX_SHELL_GUARDS_NO_PRISM_CACHE": "",
+            "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+        }
+        names = ["tests/test_alpha.sh", "tests/test_beta.sh"]
+        closures = step.reads(root)
+
+        # 1. Cold run populates both guards.
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(step.run_guards(names, closures, jobs=2), [])
+        self.assertEqual(sorted(counter_file.read_text().splitlines()), ["alpha", "beta-v1"])
+
+        # 2. Unrelated ci-stable overlay under scripts/ci/ and tests/ keeps BOTH guards cached!
+        (root / "scripts/ci").mkdir(parents=True, exist_ok=True)
+        (root / "scripts/ci/overlaid_helper.py").write_text("# ci-stable\n", encoding="utf-8")
+        (root / "tests/test_other_overlay.sh").write_text("echo ok\n", encoding="utf-8")
+        counter_file.write_text("")
+        buf_ov1 = io.StringIO()
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(buf_ov1):
+            self.assertEqual(step.run_guards(names, closures, jobs=2), [])
+        self.assertEqual(counter_file.read_text().splitlines(), [])
+        self.assertIn("shell_guards_reading_changes: 2/2 guard(s) cached (prismd)", buf_ov1.getvalue())
+
+        # 3. Overlaying tests/test_beta.sh invalidates ONLY beta (alpha stays cached!) and caches overlaid beta!
+        (root / "tests/test_beta.sh").write_text(f'echo beta-v2 >> "{counter_file}"\ncat scripts/beta.txt\n', encoding="utf-8")
+        counter_file.write_text("")
+        buf_ov2 = io.StringIO()
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(buf_ov2):
+            self.assertEqual(step.run_guards(names, closures, jobs=2), [])
+        self.assertEqual(counter_file.read_text().splitlines(), ["beta-v2"])
+        self.assertIn("shell_guards_reading_changes: 1/2 guard(s) cached (prismd)", buf_ov2.getvalue())
+
+        # 4. Second run with same overlaid tests/test_beta.sh hits BOTH guards in prismd!
+        counter_file.write_text("")
+        buf_ov3 = io.StringIO()
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(buf_ov3):
+            self.assertEqual(step.run_guards(names, closures, jobs=2), [])
+        self.assertEqual(counter_file.read_text().splitlines(), [])
+        self.assertIn("shell_guards_reading_changes: 2/2 guard(s) cached (prismd)", buf_ov3.getvalue())
+
 
 def _available_cpus():
     try:

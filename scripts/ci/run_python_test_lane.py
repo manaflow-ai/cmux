@@ -322,6 +322,7 @@ _PRISM_IO_TIMEOUT_S = 2.0
 _PRISM_MAX_OUTPUT_BYTES = 56000
 _PRISM_MAX_BODY_BYTES = 60000
 _PRISM_HAS_BATCH_SIZE = 256
+_PRISM_OVERLAY_ROOTS = ("scripts/ci", "tests")
 _PRISM_DIFF_OR_HISTORY_RE = re.compile(
     r"\bgit\s+(-C\s+\S+\s+)?(diff|log|rev-list|show|blame|merge-base|submodule)\b"
     r"""|["']git["'],\s*(["']-C["'],\s*[^,]+,\s*)?["'](diff|log|rev-list|show|blame|merge-base|submodule)["']"""
@@ -509,9 +510,81 @@ def _prism_git(repo: Path, *args: str) -> str | None:
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
+def _prism_is_overlay_rel(rel: str) -> bool:
+    for root in _PRISM_OVERLAY_ROOTS:
+        prefix = root.rstrip("/") + "/"
+        if rel == root or rel.startswith(prefix):
+            return True
+    return False
+
+
+def _prism_overlay_state(repo: Path) -> tuple[dict[str, tuple[str, str]], str] | None:
+    """Return `(overlay_map, overlay_digest)` when dirty/untracked paths exist ONLY under ci-stable overlay roots.
+
+    ci-stable overlays (RFD 0284) write `scripts/ci/` and `tests/` onto the checkout without committing them.
+    Every modified/untracked/deleted overlay path is hashed from disk and merged into `stage_map` (Tier A) and
+    `overlay_digest` (Tier B). Any dirty/untracked path outside `scripts/ci/` and `tests/`, or any overlay symlink,
+    returns None (fail closed).
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=all"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    overlay_rels: set[str] = set()
+    tokens = proc.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec:
+            continue
+        if len(rec) < 4 or rec[2:3] != b" ":
+            return None
+        code = rec[:2].decode("ascii", "replace")
+        rel = os.fsdecode(rec[3:])
+        if not _prism_is_overlay_rel(rel):
+            return None
+        overlay_rels.add(rel)
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx >= len(tokens) or not tokens[idx]:
+                return None
+            orig = os.fsdecode(tokens[idx])
+            idx += 1
+            if not _prism_is_overlay_rel(orig):
+                return None
+            overlay_rels.add(orig)
+
+    overlay_map: dict[str, tuple[str, str]] = {}
+    for rel in sorted(overlay_rels):
+        p = repo / rel
+        if p.is_symlink():
+            return None
+        if not p.exists():
+            overlay_map[rel] = ("deleted", "")
+            continue
+        if not p.is_file():
+            return None
+        try:
+            dig = hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            return None
+        overlay_map[rel] = ("overlay-file", dig)
+
+    digest = hashlib.sha256(
+        json.dumps(sorted(overlay_map.items()), separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return overlay_map, digest
+
+
 def _prism_repo_is_clean(repo: Path) -> bool:
-    status = _prism_git(repo, "status", "--porcelain", "--untracked-files=normal")
-    return status == ""
+    return _prism_overlay_state(repo) is not None
 
 
 def _prism_stage_map(repo: Path) -> dict[str, tuple[str, str]] | None:
@@ -544,24 +617,38 @@ def _prism_stage_map(repo: Path) -> dict[str, tuple[str, str]] | None:
 def _prism_build_test_cache_keys(
     repo: Path,
     entries: list[dict[str, object]],
+    *,
+    overlay_map: dict[str, tuple[str, str]] | None = None,
+    overlay_digest: str = "",
 ) -> dict[str, str]:
     """Compute per-test content-addressed prismd AC keys for clean-tree Python lane tests.
 
     - Fail-closed (omits key) for any test whose source (or reached test helper) reads git history,
       git diffs, CI_PATHS_FILE, BASE_SHA, guard_delta, or GITHUB_EVENT_PATH.
     - Tier A (cross-commit scoped): uses guard_step_inputs.py's audit-verified closed input graph
-      (files, data, folders, globs, modules) against a single `git ls-files --stage -z` snapshot so
-      unrelated edits/commits never invalidate unchanged tests in the same shard!
-    - Tier B (whole-tree non-diff-sensitive): keys on `HEAD^{tree}` + `HEAD^1^{tree}` when a pure
-      test walks the repo root or has dynamic non-diff reads.
+      (files, data, folders, globs, modules) against a single `git ls-files --stage -z` snapshot
+      merged with any ci-stable overlay files under `scripts/ci/` and `tests/`, so unrelated
+      edits/commits never invalidate unchanged tests in the same shard!
+    - Tier B (whole-tree non-diff-sensitive): keys on `HEAD^{tree}` + `HEAD^1^{tree}` + `overlay_digest`
+      when a pure test walks the repo root or has dynamic non-diff reads.
     """
     head_tree = _prism_git(repo, "rev-parse", "--verify", "HEAD^{tree}")
     if not head_tree:
         return {}
     parent_tree = _prism_git(repo, "rev-parse", "--verify", "HEAD^1^{tree}") or "none"
+    if overlay_map is None:
+        state = _prism_overlay_state(repo)
+        if state is None:
+            return {}
+        overlay_map, overlay_digest = state
     stage_map = _prism_stage_map(repo)
     if stage_map is None:
         return {}
+    for rel, entry_val in overlay_map.items():
+        if entry_val[0] == "deleted":
+            stage_map.pop(rel, None)
+        else:
+            stage_map[rel] = entry_val
     try:
         runner_sha = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
     except OSError:
@@ -647,6 +734,7 @@ def _prism_build_test_cache_keys(
                 "tier": "repo-tree",
                 "head_tree": head_tree,
                 "parent_tree": parent_tree,
+                "overlay_digest": overlay_digest,
             }
         keys[path] = hashlib.sha256(
             json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -727,14 +815,19 @@ def main(argv: list[str]) -> int:
     planned = [(str(entry["path"]), environment_for(entry), entry.get("serial") is True) for entry in tests]
     prism_sock = ""
     prism_head_sha = ""
+    prism_overlay_digest = ""
     prism_keys: dict[str, str] = {}
     prism_cached_results: dict[str, Result] = {}
     if not args.no_prism_cache and planned:
         prism_sock = _prism_resolve_socket()
-        if prism_sock and _prism_repo_is_clean(ROOT):
+        overlay_state = _prism_overlay_state(ROOT) if prism_sock else None
+        if prism_sock and overlay_state is not None:
             prism_head_sha = _prism_git(ROOT, "rev-parse", "--verify", "HEAD") or ""
             if prism_head_sha:
-                prism_keys = _prism_build_test_cache_keys(ROOT, tests)
+                overlay_map, prism_overlay_digest = overlay_state
+                prism_keys = _prism_build_test_cache_keys(
+                    ROOT, tests, overlay_map=overlay_map, overlay_digest=prism_overlay_digest
+                )
                 if prism_keys:
                     present = _prism_ac_has_batch(prism_sock, list(dict.fromkeys(prism_keys.values())))
                     for path, _, _ in planned:
@@ -845,7 +938,13 @@ def main(argv: list[str]) -> int:
             and r.path in prism_keys
             and len(r.output.encode("utf-8", errors="replace")) <= _PRISM_MAX_OUTPUT_BYTES
         ]
-        if to_put and _prism_repo_is_clean(ROOT) and _prism_git(ROOT, "rev-parse", "--verify", "HEAD") == prism_head_sha:
+        post_state = _prism_overlay_state(ROOT) if to_put else None
+        if (
+            to_put
+            and post_state is not None
+            and post_state[1] == prism_overlay_digest
+            and _prism_git(ROOT, "rev-parse", "--verify", "HEAD") == prism_head_sha
+        ):
             for ck, out_text in to_put:
                 _prism_ac_put(
                     prism_sock,

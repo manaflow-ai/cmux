@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import unittest.mock
 import unittest
 from pathlib import Path
 
@@ -18,11 +19,17 @@ import test_execution_registry as registry  # noqa: E402
 
 
 def git(cwd: Path, *args: str, env: dict[str, str] | None = None) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, check=True, text=True, capture_output=True,
-                          env=env).stdout
+    git_env = {**(os.environ if env is None else env), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, check=True, text=True, capture_output=True,
+                          env=git_env).stdout
 
 
 class PrefetchAtTest(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def test_a_blobless_clone_gets_every_fragment_blob_in_one_fetch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             origin = Path(tmp) / "origin"

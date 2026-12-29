@@ -9,9 +9,11 @@ any added path selects it, on the route step's merge commit too.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
+import unittest.mock
 import unittest
 from pathlib import Path
 
@@ -25,8 +27,9 @@ def names(changed, added=()):
 
 
 def git(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                          check=True, capture_output=True, text=True).stdout
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True, env=env).stdout
 
 
 class RelevanceMapGuardRoutes(unittest.TestCase):
@@ -46,6 +49,9 @@ class RelevanceMapGuardRoutes(unittest.TestCase):
 
     def test_the_route_on_a_merge_commit_reads_the_adds_from_git(self):
         # The fast gates' route step passes --changed only; on its merge commit the adds come from git.
+        env_p = unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             git(repo, "init", "-q", "-b", "main")

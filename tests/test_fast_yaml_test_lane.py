@@ -357,6 +357,31 @@ class PrismActionCacheTest(unittest.TestCase):
                 self.assertEqual(rc_ok, 0, out_ok)
                 self.assertEqual(len(alpha_log.read_text().splitlines()), 6)
                 self.assertIn("run_python_test_lane: 1/3 tests cached (prismd)", out_ok)
+
+                # 7. ci-stable overlay under scripts/ci/ and tests/:
+                #    - Unrelated overlay file preserves warm hit for alpha & beta!
+                #    - Overlaying tests/test_beta.py invalidates ONLY beta (alpha stays cached!) and caches the overlaid beta!
+                (repo / "scripts" / "ci").mkdir(parents=True, exist_ok=True)
+                (repo / "scripts" / "ci" / "unrelated_overlay.py").write_text("# ci-stable\n", encoding="utf-8")
+                (repo / "tests" / "test_unrelated_overlay.py").write_text("# ci-stable\n", encoding="utf-8")
+                rc_ov1, out_ov1 = invoke()
+                self.assertEqual(rc_ov1, 0, out_ov1)
+                self.assertEqual(len(alpha_log.read_text().splitlines()), 6)
+                self.assertIn("run_python_test_lane: 2/3 tests cached (prismd)", out_ov1)
+
+                # Overlay tests/test_beta.py itself -> beta misses & runs overlaid bytes, alpha STILL hits!
+                orig_beta = (repo / "tests" / "test_beta.py").read_text(encoding="utf-8")
+                (repo / "tests" / "test_beta.py").write_text(orig_beta + "\n# overlaid\n", encoding="utf-8")
+                rc_ov2, out_ov2 = invoke()
+                self.assertEqual(rc_ov2, 0, out_ov2)
+                self.assertEqual(len(alpha_log.read_text().splitlines()), 6)
+                self.assertIn("run_python_test_lane: 1/3 tests cached (prismd)", out_ov2)
+
+                # Second run with the same overlaid tests/test_beta.py hits BOTH alpha & overlaid beta!
+                rc_ov3, out_ov3 = invoke()
+                self.assertEqual(rc_ov3, 0, out_ov3)
+                self.assertEqual(len(alpha_log.read_text().splitlines()), 6)
+                self.assertIn("run_python_test_lane: 2/3 tests cached (prismd)", out_ov3)
             finally:
                 srv.close()
 
