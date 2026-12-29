@@ -792,42 +792,75 @@ function mountAnimationSelector(doc: Document, deferLarge = false): SheetIndex {
       let raf = 0;
       let idle = 0;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let stopVisibility: (() => void) | undefined;
       let cancelled = false;
       const win = View as Window & {
         requestIdleCallback?: (cb: () => void, options?: { timeout?: number }) => number;
         cancelIdleCallback?: (id: number) => void;
       };
+      const clearScheduled = () => {
+        if (raf) {
+          View.cancelAnimationFrame?.(raf);
+          raf = 0;
+        }
+        if (idle) {
+          win.cancelIdleCallback?.(idle);
+          idle = 0;
+        }
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      };
+      const cancel = () => {
+        cancelled = true;
+        clearScheduled();
+        stopVisibility?.();
+        stopVisibility = undefined;
+        pendingIndexBuilds.delete(doc);
+      };
       const run = () => {
         idle = 0;
         timer = undefined;
+        if (cancelled || !doc.defaultView) {
+          cancel();
+          return;
+        }
+        if (isPageHidden(doc)) return;
+        stopVisibility?.();
+        stopVisibility = undefined;
         pendingIndexBuilds.delete(doc);
-        if (!cancelled && doc.defaultView) mountAnimationSelector(doc, false);
+        mountAnimationSelector(doc, false);
       };
       const scheduleAfterPaint = () => {
+        if (cancelled || isPageHidden(doc)) return;
         if (typeof win.requestIdleCallback === "function") {
           idle = win.requestIdleCallback(run, { timeout: 1500 });
         } else {
           timer = setTimeout(run, 0);
         }
       };
-      const cancel = () => {
-        cancelled = true;
-        if (raf) View.cancelAnimationFrame?.(raf);
-        if (idle) win.cancelIdleCallback?.(idle);
-        if (timer !== undefined) clearTimeout(timer);
-        pendingIndexBuilds.delete(doc);
+      const scheduleBuild = () => {
+        if (cancelled || isPageHidden(doc) || raf || idle || timer !== undefined) return;
+        if (typeof View.requestAnimationFrame === "function") {
+          raf = View.requestAnimationFrame(() => {
+            raf = 0;
+            scheduleAfterPaint();
+          });
+        } else {
+          scheduleAfterPaint();
+        }
       };
       pendingIndexBuilds.set(doc, cancel);
-      if (isPageHidden(doc)) {
-        pendingIndexBuilds.delete(doc);
-      } else if (typeof View.requestAnimationFrame === "function") {
-        raf = View.requestAnimationFrame(() => {
-          raf = 0;
-          if (!cancelled && !isPageHidden(doc)) scheduleAfterPaint();
-          else pendingIndexBuilds.delete(doc);
-        });
-      } else {
-        scheduleAfterPaint();
+      if (typeof doc.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (cancelled) return;
+          if (hidden) clearScheduled();
+          else scheduleBuild();
+        }, doc);
+      }
+      if (!isPageHidden(doc)) {
+        scheduleBuild();
       }
     }
     return untrustedIndex(key, epoch, docSheetCount, adoptedCount, lastSheet);
