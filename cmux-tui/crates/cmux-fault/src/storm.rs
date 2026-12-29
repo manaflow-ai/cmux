@@ -47,18 +47,43 @@ impl Report {
 
     /// One line a bench reads: `DURESS storm <name> ticks=.. flips=.. wall_ms=.. worst_step_ms=..`.
     pub fn duress_line(&self, name: &str) -> String {
-        let kinds =
-            self.flips.iter().map(|(kind, n)| format!("{kind}={n}")).collect::<Vec<_>>().join(" ");
-        format!(
-            "DURESS storm {} ticks={} flips={} {kinds} wall_ms={} worst_step_ms={}",
-            name.replace(' ', "-"),
-            self.ticks,
-            self.total_flips(),
-            self.wall.as_millis(),
-            self.worst_step.as_millis(),
-        )
+        let cap =
+            72usize.saturating_add(name.len()).saturating_add(self.flips.len().saturating_mul(16));
+        let mut out = String::with_capacity(cap);
+        out.push_str("DURESS storm ");
+        for (i, part) in name.split(' ').enumerate() {
+            if i > 0 {
+                out.push('-');
+            }
+            out.push_str(part);
+        }
+        out.push_str(" ticks=");
+        push_u64(&mut out, self.ticks);
+        out.push_str(" flips=");
+        push_u64(&mut out, self.total_flips());
+        out.push(' ');
+        for (i, (kind, n)) in self.flips.iter().enumerate() {
+            if i > 0 {
+                out.push(' ');
+            }
+            out.push_str(kind);
+            out.push('=');
+            push_u64(&mut out, *n);
+        }
+        out.push_str(" wall_ms=");
+        push_u128(&mut out, self.wall.as_millis());
+        out.push_str(" worst_step_ms=");
+        push_u128(&mut out, self.worst_step.as_millis());
+        out
     }
 }
+
+const KIND_NET: usize = 0;
+const KIND_DISK: usize = 1;
+const KIND_CPU: usize = 2;
+const KIND_RAM: usize = 3;
+const KIND_CLOCK: usize = 4;
+const KIND_NAMES: [&str; 5] = ["net", "disk", "cpu", "ram", "clock"];
 
 pub struct Storm<'a> {
     rng: Rng,
@@ -69,7 +94,7 @@ pub struct Storm<'a> {
     cpu: Option<&'a CpuLoad>,
     ram: Option<&'a mut RamLoad>,
     clock: Option<&'a WallClock>,
-    flips: BTreeMap<&'static str, u64>,
+    flips: [u64; 5],
     fingerprint: u64,
 }
 
@@ -85,7 +110,7 @@ impl<'a> Storm<'a> {
             cpu: None,
             ram: None,
             clock: None,
-            flips: BTreeMap::new(),
+            flips: [0; 5],
             fingerprint: 0xCBF2_9CE4_8422_2325,
         }
     }
@@ -131,7 +156,7 @@ impl<'a> Storm<'a> {
         every: Duration,
         mut step: impl AsyncFnMut(u64) -> Result<(), String>,
     ) -> Result<Report, String> {
-        self.trace.note(format!("storm {name}: {ticks} ticks every {} ms", every.as_millis()));
+        self.trace.note(format_args!("storm {name}: {ticks} ticks every {} ms", every.as_millis()));
         let started = Instant::now();
         let mut worst_step = Duration::ZERO;
         let mut broke = None;
@@ -147,9 +172,15 @@ impl<'a> Storm<'a> {
             tokio::time::sleep(every).await;
         }
         self.heal();
+        let mut flips = BTreeMap::new();
+        for (&kind, &count) in KIND_NAMES.iter().zip(self.flips.iter()) {
+            if count > 0 {
+                flips.insert(kind, count);
+            }
+        }
         let report = Report {
             ticks,
-            flips: std::mem::take(&mut self.flips),
+            flips,
             wall: started.elapsed(),
             worst_step,
             fingerprint: self.fingerprint,
@@ -165,33 +196,77 @@ impl<'a> Storm<'a> {
         self.rng.chance(self.flip_percent)
     }
 
-    fn chose(&mut self, kind: &'static str, choice: &str) {
-        let count = self.flips.entry(kind).or_default();
-        *count = count.saturating_add(1);
+    #[inline]
+    fn fnv_bytes(&mut self, bytes: &[u8]) {
         // FNV-1a over the kind and the choice, in order.
-        for byte in kind.bytes().chain([b'=']).chain(choice.bytes()).chain([b';']) {
-            self.fingerprint = (self.fingerprint ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3);
+        let mut h = self.fingerprint;
+        for &byte in bytes {
+            h = (h ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3);
         }
+        self.fingerprint = h;
+    }
+
+    #[inline]
+    fn chose_bytes(&mut self, kind_idx: usize, choice: &[u8]) {
+        if let Some(slot) = self.flips.get_mut(kind_idx) {
+            *slot = slot.saturating_add(1);
+        }
+        if let Some(&kind) = KIND_NAMES.get(kind_idx) {
+            self.fnv_bytes(kind.as_bytes());
+        }
+        self.fnv_bytes(b"=");
+        self.fnv_bytes(choice);
+        self.fnv_bytes(b";");
+    }
+
+    #[inline]
+    fn chose_parts(&mut self, kind_idx: usize, prefix: &[u8], num: u64, suffix: &[u8]) {
+        let mut buf = [0u8; 20];
+        let digits = format_u64_stack(&mut buf, num);
+        if let Some(slot) = self.flips.get_mut(kind_idx) {
+            *slot = slot.saturating_add(1);
+        }
+        if let Some(&kind) = KIND_NAMES.get(kind_idx) {
+            self.fnv_bytes(kind.as_bytes());
+        }
+        self.fnv_bytes(b"=");
+        self.fnv_bytes(prefix);
+        self.fnv_bytes(digits);
+        self.fnv_bytes(suffix);
+        self.fnv_bytes(b";");
     }
 
     fn tick(&mut self) {
         if let Some(proxy) = self.proxy
             && self.moves()
         {
-            let choice = match self.rng.range(0, 6) {
-                0 | 1 => Partition::Pass,
-                2 => Partition::Delay(Duration::from_millis(self.rng.range(1, 50))),
-                3 => Partition::Blackhole,
-                4 => Partition::HalfOpen,
-                5 => Partition::Drop,
+            match self.rng.range(0, 6) {
+                0 | 1 => {
+                    proxy.set(Partition::Pass);
+                    self.chose_bytes(KIND_NET, b"Pass");
+                }
+                2 => {
+                    let ms = self.rng.range(1, 50);
+                    proxy.set(Partition::Delay(Duration::from_millis(ms)));
+                    self.chose_parts(KIND_NET, b"Delay(", ms, b"ms)");
+                }
+                3 => {
+                    proxy.set(Partition::Blackhole);
+                    self.chose_bytes(KIND_NET, b"Blackhole");
+                }
+                4 => {
+                    proxy.set(Partition::HalfOpen);
+                    self.chose_bytes(KIND_NET, b"HalfOpen");
+                }
+                5 => {
+                    proxy.set(Partition::Drop);
+                    self.chose_bytes(KIND_NET, b"Drop");
+                }
                 _ => {
                     proxy.cut();
-                    self.chose("net", "cut");
-                    return self.tick_rest();
+                    self.chose_bytes(KIND_NET, b"cut");
                 }
-            };
-            proxy.set(choice);
-            self.chose("net", &format!("{choice:?}"));
+            }
         }
         self.tick_rest();
     }
@@ -200,55 +275,53 @@ impl<'a> Storm<'a> {
         if let Some(disk) = self.disk
             && self.moves()
         {
-            let choice = match self.rng.range(0, 3) {
+            match self.rng.range(0, 3) {
                 0 => {
                     disk.free();
-                    "healthy".to_owned()
+                    self.chose_bytes(KIND_DISK, b"healthy");
                 }
                 1 => {
                     let _ = disk.fill(Full::NoSpace);
-                    "enospc".to_owned()
+                    self.chose_bytes(KIND_DISK, b"enospc");
                 }
                 2 => {
                     let _ = disk.fill(Full::Quota);
-                    "edquot".to_owned()
+                    self.chose_bytes(KIND_DISK, b"edquot");
                 }
                 _ => {
                     let ms = self.rng.range(1, 200);
                     let _ = disk.slow_fsync(Duration::from_millis(ms));
-                    format!("slow-fsync {ms}")
+                    self.chose_parts(KIND_DISK, b"slow-fsync ", ms, b"");
                 }
-            };
-            self.chose("disk", &choice);
+            }
         }
         if let Some(cpu) = self.cpu
             && self.moves()
         {
             let duty = *self.rng.pick(&[0_u32, 25, 50, 100]);
             cpu.set_duty(duty);
-            self.chose("cpu", &duty.to_string());
+            self.chose_bytes(KIND_CPU, duty_bytes(duty));
         }
         if self.ram.is_some() && self.moves() {
             let percent = *self.rng.pick(&[0_u32, 25, 50, 100]);
             if let Some(ram) = self.ram.as_deref_mut() {
                 ram.set_percent(percent);
             }
-            self.chose("ram", &percent.to_string());
+            self.chose_bytes(KIND_RAM, duty_bytes(percent));
         }
         if let Some(clock) = self.clock
             && self.moves()
         {
             // Mostly forward (a sleep, a resumed VM: up to a day), sometimes back (an NTP step).
-            let choice = if self.rng.chance(90) {
+            if self.rng.chance(90) {
                 let by = self.rng.range(1, 86_400);
                 clock.jump_forward(Duration::from_secs(by));
-                format!("+{by}")
+                self.chose_parts(KIND_CLOCK, b"+", by, b"");
             } else {
                 let by = self.rng.range(1, 120);
                 clock.jump_back(Duration::from_secs(by));
-                format!("-{by}")
-            };
-            self.chose("clock", &choice);
+                self.chose_parts(KIND_CLOCK, b"-", by, b"");
+            }
         }
     }
 
@@ -266,6 +339,57 @@ impl<'a> Storm<'a> {
         if let Some(ram) = self.ram.as_deref_mut() {
             ram.set(0);
         }
+    }
+}
+
+fn duty_bytes(v: u32) -> &'static [u8] {
+    match v {
+        0 => b"0",
+        25 => b"25",
+        50 => b"50",
+        _ => b"100",
+    }
+}
+
+fn format_u64_stack(buf: &mut [u8; 20], mut n: u64) -> &[u8] {
+    let mut pos = buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.saturating_add(u8::try_from(n.wrapping_rem(10)).unwrap_or(0));
+        }
+        n = n.wrapping_div(10);
+        if n == 0 {
+            break;
+        }
+    }
+    buf.get(pos..).unwrap_or(b"0")
+}
+
+fn push_u64(out: &mut String, n: u64) {
+    let mut buf = [0u8; 20];
+    if let Ok(text) = std::str::from_utf8(format_u64_stack(&mut buf, n)) {
+        out.push_str(text);
+    }
+}
+
+fn push_u128(out: &mut String, mut n: u128) {
+    let mut buf = [0u8; 39];
+    let mut pos = buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.saturating_add(u8::try_from(n.wrapping_rem(10)).unwrap_or(0));
+        }
+        n = n.wrapping_div(10);
+        if n == 0 {
+            break;
+        }
+    }
+    if let Some(slice) = buf.get(pos..)
+        && let Ok(text) = std::str::from_utf8(slice)
+    {
+        out.push_str(text);
     }
 }
 

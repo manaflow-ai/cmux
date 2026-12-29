@@ -213,3 +213,37 @@ mod tempdir {
         }
     }
 }
+
+#[test]
+fn every_apple_silicon_table_entry_matches_from_mac_model() {
+    for &(id, expected) in APPLE_SILICON_MODELS {
+        assert_eq!(DeviceKind::from_mac_model(id), expected, "{id}");
+    }
+    for unknown in ["Mac13,3", "Mac14,0", "Mac14,1", "Mac16,4", "Mac17,1", "Mac14,01"] {
+        assert_eq!(DeviceKind::from_mac_model(unknown), DeviceKind::Generic, "{unknown}");
+    }
+}
+
+#[test]
+fn parse_rejects_near_miss_hash_collisions() {
+    for bogus in ["mac-stxxio", "ixxc", "macxxxx", "mac-pxo", "linux-desktqp", "cloxd", ""] {
+        assert_eq!(DeviceKind::parse(bogus), DeviceKind::Generic, "{bogus:?}");
+    }
+}
+
+#[test]
+fn linux_facts_handles_large_cpuinfo_and_split_dmi_words() {
+    let mut padding = String::new();
+    for i in 0..120 {
+        padding.push_str(&format!("processor\t: {i}\nmodel name\t: Some Long CPU Name Here\n"));
+    }
+    padding.push_str("flags\t\t: fpu sse hypervisor avx\n");
+    let dir = fixture(&[("proc/cpuinfo", &padding)]);
+    assert!(linux_facts(&dir.0).virtual_machine);
+
+    let dmi_dir = fixture(&[
+        ("sys/class/dmi/id/sys_vendor", "Virtual"),
+        ("sys/class/dmi/id/product_name", "Machine"),
+    ]);
+    assert!(linux_facts(&dmi_dir.0).virtual_machine);
+}

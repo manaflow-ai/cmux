@@ -70,9 +70,21 @@ pub fn offer(kind: DeviceKind, os: Option<&str>, connected: bool) -> Screen {
         DeviceKind::Cloud => Screen::View { route: ScreenRoute::Cloud },
         DeviceKind::LinuxServer => none(NoScreen::NoDesktop),
         DeviceKind::IPhone | DeviceKind::IPad => none(NoScreen::Phone),
-        DeviceKind::Generic => match os.map(str::to_ascii_lowercase).as_deref() {
-            Some("macos" | "darwin" | "windows") => hub(),
-            Some("ios" | "ipados" | "android") => none(NoScreen::Phone),
+        DeviceKind::Generic => match os {
+            Some(os)
+                if os.eq_ignore_ascii_case("macos")
+                    || os.eq_ignore_ascii_case("darwin")
+                    || os.eq_ignore_ascii_case("windows") =>
+            {
+                hub()
+            }
+            Some(os)
+                if os.eq_ignore_ascii_case("ios")
+                    || os.eq_ignore_ascii_case("ipados")
+                    || os.eq_ignore_ascii_case("android") =>
+            {
+                none(NoScreen::Phone)
+            }
             _ => none(NoScreen::Unknown),
         },
     }
