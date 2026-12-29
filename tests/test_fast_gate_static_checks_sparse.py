@@ -9,8 +9,11 @@ HEAD, and a guard's own "cannot judge" is a warning, never the pull request's re
 """
 from __future__ import annotations
 
+import atexit
 import contextlib
 import io
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,26 +41,84 @@ sys.exit(1 if bad else 0)
 
 
 def git(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                          check=True, capture_output=True, text=True).stdout
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null",
+                           "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+                           "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True, env=env).stdout
+
+
+_GIT_ENV_ON = False
+_GIT_ENV_PATCH = None
+_SPARSE_TPL = None
+_SPARSE_TPL_PID = None
+
+
+def _cleanup_sparse_tpl():
+    global _SPARSE_TPL
+    if _SPARSE_TPL is not None and os.getpid() == _SPARSE_TPL_PID:
+        shutil.rmtree(_SPARSE_TPL[0], ignore_errors=True)
+        _SPARSE_TPL = None
+
+
+atexit.register(_cleanup_sparse_tpl)
+
+
+def _ensure_sparse_tpl():
+    global _SPARSE_TPL, _SPARSE_TPL_PID
+    if _SPARSE_TPL is not None and _SPARSE_TPL[0].exists():
+        return _SPARSE_TPL
+    tpl = Path(tempfile.mkdtemp(prefix="sparse-static-tpl-"))
+    _SPARSE_TPL_PID = os.getpid()
+    repo = tpl / "repo"
+    for d in ("app", "heavy", "tools"):
+        (repo / d).mkdir(parents=True)
+    git(repo, "init", "-q")
+    (repo / "tools" / "guard.py").write_text(GUARD)
+    (repo / "app" / "a.swift").write_text("fine\n")
+    (repo / "heavy" / "big.txt").write_text("left out of the sparse checkout\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "parent")
+    (repo / "app" / "a.swift").write_text("fine 2\n")
+    git(repo, "commit", "-q", "-am", "base")
+    base = git(repo, "rev-parse", "HEAD").strip()
+    _SPARSE_TPL = (tpl, base)
+    return _SPARSE_TPL
+
+
+def setUpModule():
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if not _GIT_ENV_ON:
+        _GIT_ENV_PATCH = unittest.mock.patch.dict(
+            os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        )
+        _GIT_ENV_PATCH.start()
+        _GIT_ENV_ON = True
+    _ensure_sparse_tpl()
+
+
+def tearDownModule():
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    _cleanup_sparse_tpl()
+    if _GIT_ENV_ON:
+        if _GIT_ENV_PATCH is not None:
+            _GIT_ENV_PATCH.stop()
+            _GIT_ENV_PATCH = None
+        _GIT_ENV_ON = False
 
 
 class SparseCheckoutIsNoRed(unittest.TestCase):
     def setUp(self):
+        env_patch = unittest.mock.patch.dict(
+            os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        )
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        tpl, self.base = _ensure_sparse_tpl()
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name) / "repo"
-        for d in ("app", "heavy", "tools"):
-            (self.repo / d).mkdir(parents=True)
-        git(self.repo, "init", "-q")
-        (self.repo / "tools" / "guard.py").write_text(GUARD)
-        (self.repo / "app" / "a.swift").write_text("fine\n")
-        (self.repo / "heavy" / "big.txt").write_text("left out of the sparse checkout\n")
-        git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-q", "-m", "parent")
-        (self.repo / "app" / "a.swift").write_text("fine 2\n")
-        git(self.repo, "commit", "-q", "-am", "base")
-        self.base = git(self.repo, "rev-parse", "HEAD").strip()
+        shutil.copytree(tpl / "repo", self.repo)
         guards = [("Probe guard", ["python3", "-I", "tools/guard.py", "{root}"], ("app/",))]
         patcher = unittest.mock.patch.object(mod, "GUARDS", guards)
         patcher.start()
@@ -226,15 +287,19 @@ def _maybe_run_parallel() -> None:
     all_failures = []
     all_errors = []
     total_skipped = total_xfail = total_xpass = 0
-    ctx = _mp.get_context("fork")
-    with _cf.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
-        for ran, fails, errs, sk, xf, xp in pool.map(_run_one_parallel_case, work):
-            total_run += ran
-            all_failures.extend(fails)
-            all_errors.extend(errs)
-            total_skipped += sk
-            total_xfail += xf
-            total_xpass += xp
+    setUpModule()
+    try:
+        ctx = _mp.get_context("fork")
+        with _cf.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+            for ran, fails, errs, sk, xf, xp in pool.map(_run_one_parallel_case, work):
+                total_run += ran
+                all_failures.extend(fails)
+                all_errors.extend(errs)
+                total_skipped += sk
+                total_xfail += xf
+                total_xpass += xp
+    finally:
+        tearDownModule()
     elapsed = _time.monotonic() - started
     out = _sys.stderr
     for desc, err in sorted(all_errors, key=lambda kv: kv[0]):

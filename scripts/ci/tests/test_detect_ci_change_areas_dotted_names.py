@@ -7,11 +7,13 @@ could not place a Swift file, and answered every area for scripts/ci/owned_build
 sim.py (cmux tests/test_ci_change_areas.py, test_repository_helpers_route_by_where_they_run, 2026-12-12).
 """
 import ast  # the walk's parser, now in ci_source_refs.py; patched on the stdlib module
+import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -19,6 +21,28 @@ if str(ROOT) not in sys.path:
 import detect_ci_change_areas as module  # noqa: E402
 
 CI_YML = "name: CI\non: pull_request\njobs:\n  noop:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"
+
+_GIT_ENV_ON = False
+_GIT_ENV_PATCH = None
+
+
+def setUpModule():
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+
+
+def tearDownModule():
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if not _GIT_ENV_ON:
+        return
+    if _GIT_ENV_PATCH is not None:
+        _GIT_ENV_PATCH.stop()
+        _GIT_ENV_PATCH = None
+    _GIT_ENV_ON = False
 HELPER = "scripts/nightly-sim/sim.py"
 SWIFT = "Packages/Shared/Core/Tests/CoreTests/AppLogTests.swift"
 
@@ -31,7 +55,7 @@ class DottedNames(unittest.TestCase):
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text, encoding="utf-8")
             for args in (["init", "-q"], ["add", "-A"]):
-                subprocess.run(["git", "-C", tmp, *args], check=True, env=module._git_env())
+                subprocess.run(["git", "-C", tmp, "-c", "core.hooksPath=/dev/null", *args], check=True, env=module._git_env())
             why: list[str] = []
             with module._helper_walk_scope():
                 areas = module.ci_helper_areas(HELPER, root, None, why=why)
@@ -277,7 +301,7 @@ class DottedNames(unittest.TestCase):
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text, encoding="utf-8")
             for args in (["init", "-q"], ["add", "-A"]):
-                subprocess.run(["git", "-C", tmp, *args], check=True, env=module._git_env())
+                subprocess.run(["git", "-C", tmp, "-c", "core.hooksPath=/dev/null", *args], check=True, env=module._git_env())
             old = module.os.environ.get(module.HELPER_WALK_BUDGET_ENV)
             module.os.environ[module.HELPER_WALK_BUDGET_ENV] = "0.000001"
             try:

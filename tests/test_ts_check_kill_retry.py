@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,30 @@ KILLED = ("error: Linting could not start\nError running tsgolint: \"exit status
           "  signal: 'SIGKILL',\nerror: script \"typecheck\" exited with code 1\n")
 
 
+
+_GIT_ENV_ON = False
+_GIT_ENV_PATCH = None
+
+
+def setUpModule():
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+
+
+def tearDownModule():
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if not _GIT_ENV_ON:
+        return
+    if _GIT_ENV_PATCH is not None:
+        _GIT_ENV_PATCH.stop()
+        _GIT_ENV_PATCH = None
+    _GIT_ENV_ON = False
+
+
 class TsCheckKillRetry(unittest.TestCase):
     def test_a_kill_is_told_from_a_type_error(self):
         self.assertTrue(gates.ts_killed(1, KILLED))
@@ -38,7 +63,8 @@ class TsCheckKillRetry(unittest.TestCase):
         self.assertIn("killed", gates.ts_judge("webviews", (1, KILLED), (0, ""))[1])
 
     def _repo(self, tmp: str) -> str:
-        git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True, text=True)
+        git = lambda *a: subprocess.run(["git", "-C", tmp, "-c", "core.hooksPath=/dev/null", *a],
+                                        check=True, capture_output=True, text=True)
         git("init", "-q")
         git("config", "user.email", "t@t")
         git("config", "user.name", "t")
