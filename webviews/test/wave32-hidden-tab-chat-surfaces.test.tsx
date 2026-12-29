@@ -255,7 +255,7 @@ describe("Wave 32 hidden-tab resize flushSync guards", () => {
     dom!.window.getComputedStyle = ((el: Element, pseudo?: string | null) => {
       computedStyleReads += 1;
       return origGetCS(el, pseudo);
-    }) as typeof dom.window.getComputedStyle;
+    }) as typeof origGetCS;
     scope.getComputedStyle = dom!.window.getComputedStyle;
     dom!.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       rectReads += 1;
