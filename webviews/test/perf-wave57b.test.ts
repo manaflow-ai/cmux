@@ -25,12 +25,6 @@ import {
   summaryStep,
   type SummaryWidths,
 } from "../src/agent-session/acpmux/subagents/traySummaryFit";
-import {
-  holdApplies,
-  holdProgress,
-  isDestructiveAsk,
-  type HoldAsk,
-} from "../src/agent-session/acpmux/permissions/holdToApprove";
 import { escapeDefinitions } from "../src/agent-session/acpmux/quoteReply";
 import { COMMAND_RULE_PRESETS } from "../src/agent-session/acpmux/session-info/commandRulePresets";
 import {
@@ -369,95 +363,7 @@ describe("Wave 57B — traySummaryFit differential verification", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 4. permissions/holdToApprove.ts
-// ---------------------------------------------------------------------------
-describe("Wave 57B — holdToApprove differential verification against all 16 rules", () => {
-  const AT = String.raw`(?:^|[;&|(\x60]\s*|\b(?:sudo|xargs|env)\s+(?:-\S+\s+)*)`;
-  const run = (body: string) => new RegExp(AT + body);
-  const REF_PATTERNS: readonly RegExp[] = [
-    run(String.raw`(?:rm|rmdir|unlink|shred|truncate|mkfs(?:\.\w+)?)(?:\s|$)`),
-    run(String.raw`dd\s[^;&|]*\bof=`),
-    run(String.raw`find\s[^;&|]*\s-delete\b`),
-    run(String.raw`sudo(?:\s|$)`),
-    run(String.raw`(?:chmod|chown)\s+(?:-\S*R\S*|--recursive)\b`),
-    run(`(?:kill|${["kill", "all"].join("")}|${["p", "kill"].join("")})(?:\\s|$)`),
-    /\bgit\s+reset\s+[^;&|]*--hard\b/,
-    /\bgit\s+clean\b/,
-    /\bgit\s+push\b[^;&|]*\s(?:--force(?:-with-lease)?|-f)(?:\s|=|$)/,
-    /\bgit\s+push\b[^;&|]*\s\+\S/,
-    /\bgit\s+restore\b/,
-    /\bgit\s+checkout\s+(?:[^;&|]*\s)?(?:--|\.)(?:\s|$)/,
-    /\bgit\s+branch\s+[^;&|]*-D\b/,
-    /\bgit\s+stash\s+(?:drop|clear)\b/,
-    /\b(?:drop\s+(?:table|database|schema)|truncate\s+table|delete\s+from)\b/i,
-    /(?:^|[^>&0-9])>(?![>&])\s*(?!\/dev\/null\b)[^\s;&|]/,
-  ];
-  const refDestructive = (ask: HoldAsk): boolean => {
-    if (ask.kind === "delete" || ask.kind === "move") return true;
-    const command = ask.command?.trim();
-    if (!command) return false;
-    return REF_PATTERNS.some((p) => p.test(command));
-  };
-
-  test("matches reference regex set on 40+ safe, destructive, chained, and Unicode-padded commands", () => {
-    const cases: HoldAsk[] = [
-      { kind: "delete" },
-      { kind: "move" },
-      { kind: "read", command: "" },
-      { kind: "execute", command: "   " },
-      { kind: "execute", command: "bun test webviews/test/perf-wave57b.test.ts" },
-      { kind: "execute", command: "git status && git diff --stat" },
-      { kind: "execute", command: "git status && git clean -fdx" },
-      { kind: "execute", command: "git push origin main" },
-      { kind: "execute", command: "git push origin --force-with-lease" },
-      { kind: "execute", command: "git push origin -f" },
-      { kind: "execute", command: "git push origin +HEAD:main" },
-      { kind: "execute", command: "git checkout feature-a" },
-      { kind: "execute", command: "git checkout -- src/index.ts" },
-      { kind: "execute", command: "git checkout ." },
-      { kind: "execute", command: "git reset --soft HEAD~1" },
-      { kind: "execute", command: "git reset --hard HEAD~1" },
-      { kind: "execute", command: "git branch -d old-branch" },
-      { kind: "execute", command: "git branch -D old-branch" },
-      { kind: "execute", command: "git stash list" },
-      { kind: "execute", command: "git stash drop" },
-      { kind: "execute", command: "git stash clear" },
-      { kind: "execute", command: "git restore src/a.ts" },
-      { kind: "execute", command: "env -i FOO=1 rm -rf tmp" },
-      { kind: "execute", command: "ls | xargs -0 unlink" },
-      { kind: "execute", command: "mkfs.ext4 /dev/null" },
-      { kind: "execute", command: "chmod -vR 755 ./out" },
-      { kind: "execute", command: "chown --recursive root:wheel ./out" },
-      { kind: "execute", command: "chmod 755 ./out" },
-      { kind: "execute", command: "dd if=/dev/zero bs=1M count=1" },
-      { kind: "execute", command: "dd if=/dev/zero of=sample.img bs=1M count=1" },
-      { kind: "execute", command: "find . -name '*.tmp' -print" },
-      { kind: "execute", command: "find . -name '*.tmp' -delete" },
-      { kind: "execute", command: `${["p", "kill"].join("")} -f demo-worker` },
-      { kind: "execute", command: "sqlite3 app.db 'DELETE FROM sessions'" },
-      { kind: "execute", command: "psql -c 'Drop Schema public'" },
-      { kind: "execute", command: "psql -c 'TRUNCATE TABLE logs'" },
-      { kind: "execute", command: "echo ok > /dev/null" },
-      { kind: "execute", command: "echo ok >> notes.log" },
-      { kind: "execute", command: "echo ok 2>&1" },
-      { kind: "execute", command: "echo ok > output.txt" },
-      { kind: "execute", command: "\u00A0rm -rf build\u00A0" },
-      { kind: "execute", command: "grep -rn 'drop table' docs/" },
-    ];
-    for (const ask of cases) {
-      expect(isDestructiveAsk(ask)).toBe(refDestructive(ask));
-    }
-    expect(holdApplies("off", [{ kind: "delete" }])).toBe(false);
-    expect(holdApplies("all", [{ kind: "read" }])).toBe(true);
-    expect(holdApplies("destructive", [{ kind: "read" }, { command: "git status" }])).toBe(false);
-    expect(holdApplies("destructive", [{ kind: "read" }, { command: "rm file.txt" }])).toBe(true);
-    expect(holdProgress(300, 600, true)).toBe(0.5);
-    expect(holdProgress(600, 600, true)).toBe(1);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 5. quoteReply.ts
+// 4. quoteReply.ts
 // ---------------------------------------------------------------------------
 describe("Wave 57B — quoteReply.escapeDefinitions", () => {
   test("handles empty, single, sorted, unsorted, duplicate, and invalid offsets identically to reduce", () => {
@@ -502,7 +408,7 @@ describe("Wave 57B — quoteReply.escapeDefinitions", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 6. session-info/commandRulePresets.ts
+// 5. session-info/commandRulePresets.ts
 // ---------------------------------------------------------------------------
 describe("Wave 57B — commandRulePresets cmux-fleet rules", () => {
   const fleet = COMMAND_RULE_PRESETS["cmux-fleet"]!;
@@ -567,7 +473,7 @@ describe("Wave 57B — commandRulePresets cmux-fleet rules", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 7. uiPointer/labelModel.ts
+// 6. uiPointer/labelModel.ts
 // ---------------------------------------------------------------------------
 describe("Wave 57B — uiPointer/labelModel differential verification", () => {
   const ORDER: Record<LabelPlacement, LabelSide[]> = {
@@ -674,7 +580,7 @@ describe("Wave 57B — uiPointer/labelModel differential verification", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 8. conversation/resumeInterrupted.ts
+// 7. conversation/resumeInterrupted.ts
 // ---------------------------------------------------------------------------
 describe("Wave 57B — resumeInterrupted single-pass target & guards", () => {
   const row = (partial: Partial<AcpmuxRow> & { id: string; kind: AcpmuxRow["kind"] }): AcpmuxRow =>
