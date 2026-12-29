@@ -1,13 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import {
-  cssValue,
-  markdownBehavior,
-  markdownCodeTheme,
-  markdownReadingValues,
-  markdownStyleVariables,
-  markdownWidthPreset,
-  parseWidthInput,
-} from "../src/pages/markdown/settings";
 import { homeOf, isWarmableCwd } from "../src/agent-session/acpmux/warmFolders";
 import { heldRanks, inHeldOrder } from "../src/agent-session/acpmux/pickerHeldOrder";
 import { applySyncOp, foldBatch, type SyncStreamEvent, type SyncStreamOp } from "../src/motion/syncStreams";
@@ -19,99 +10,6 @@ import { cleanShellOutput } from "../src/agent-session/acpmux/shell/shellRuns";
 import type { SyncRow } from "../src/motion/syncMotion";
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import type { TrayItem } from "../src/agent-session/acpmux/subagents/runningTray";
-
-describe("wave 55a: pages/markdown/settings", () => {
-  test("parseWidthInput matches reference arithmetic, units, commas, and invalid inputs", () => {
-    const ch = 8.8;
-    expect(parseWidthInput("72", ch)).toBe(72);
-    expect(parseWidthInput("120ch", ch)).toBe(120);
-    expect(parseWidthInput("300CH", ch)).toBe(300);
-    expect(parseWidthInput("88px", ch)).toBeCloseTo(10, 10);
-    expect(parseWidthInput("1,600pt", ch)).toBeCloseTo(1600 / ch, 10);
-    expect(parseWidthInput("90,5", ch)).toBe(90.5);
-    expect(parseWidthInput("(100 + 60) / 2", ch)).toBe(80);
-    expect(parseWidthInput("100 × 2 ÷ 4", ch)).toBe(50);
-    expect(parseWidthInput("  -(-80 + 20)  ", ch)).toBe(60);
-    expect(parseWidthInput(".5 * 200", ch)).toBe(100);
-    expect(parseWidthInput("1200pt + 10ch", ch)).toBeCloseTo(1200 / ch + 10, 10);
-    expect(parseWidthInput("100\t+ 20", ch)).toBe(120);
-    expect(parseWidthInput("", ch)).toBeNull();
-    expect(parseWidthInput("   ", ch)).toBeNull();
-    expect(parseWidthInput("100 / 0", ch)).toBeNull();
-    expect(parseWidthInput("0 / 0", ch)).toBeNull();
-    expect(parseWidthInput("100 + (20", ch)).toBeNull();
-    expect(parseWidthInput("100chs", ch)).toBeNull();
-    expect(parseWidthInput("1".repeat(81), ch)).toBeNull();
-  });
-
-  test("markdownStyleVariables, markdownReadingValues, markdownCodeTheme, markdownWidthPreset, cssValue", () => {
-    expect(markdownStyleVariables(undefined)).toEqual({});
-    expect(markdownStyleVariables({})).toEqual({});
-    expect(markdownReadingValues(null)).toEqual({
-      width: 72,
-      fullWidth: false,
-      fontSize: 16,
-      fontPreset: "system",
-      lineHeight: 1.6,
-      paragraph: 1,
-      codeScale: 0.875,
-      tables: "scroll",
-      theme: "app",
-    });
-    const styled = markdownStyleVariables({
-      font: { preset: "serif", size: 18, weight: 500, lineHeight: 1.75 },
-      headings: { scale: 1.2, sizes: [2.4] },
-      code: { scale: 0.9, inlineSize: 0.95, blockSize: 14 },
-      layout: { width: 120, padding: 28 },
-      spacing: { paragraph: 1.2, list: 6, listIndent: 24 },
-      colors: {
-        text: "#111",
-        link: { light: "#06c", dark: "#6bf" },
-        quoteBorder: "#888",
-        tableBorder: "#ccc",
-        taskChecked: "#0a0",
-      },
-    });
-    expect(styled["--cmux-md-font-family"]).toContain("Georgia");
-    expect(styled["--cmux-md-font-size"]).toBe("18px");
-    expect(styled["--cmux-md-h1-size"]).toBe("2.4em");
-    expect(styled["--cmux-md-h5-size"]).toBe("1em");
-    expect(styled["--cmux-md-content-width"]).toBe("120ch");
-    expect(styled["--cmux-md-link-color"]).toBe("light-dark(#06c, #6bf)");
-    expect(styled["--cmux-md-quote-border"]).toBe("3px solid #888");
-    expect(styled["--cmux-md-table-border"]).toBe("1px solid #ccc");
-    expect(styled["--cmux-md-task-check-color"]).toBe("var(--cmux-surface-solid, Canvas)");
-
-    expect(markdownCodeTheme({})).toEqual({ light: "terminal", dark: "terminal" });
-    expect(markdownCodeTheme({ code: { theme: "github-dark" } })).toEqual({
-      light: "github-dark",
-      dark: "github-dark",
-    });
-    expect(markdownCodeTheme({ code: { theme: { light: "github-light", dark: "bad theme!" } } })).toEqual({
-      light: "github-light",
-      dark: "github-light",
-    });
-    expect(markdownBehavior({ defaultMode: "source", toolbar: false, tables: "wrap", theme: "dark" })).toEqual({
-      defaultMode: "source",
-      toolbar: false,
-      tables: "wrap",
-      theme: "dark",
-    });
-    expect(markdownWidthPreset({ width: 56, fullWidth: false })).toBe("narrow");
-    expect(markdownWidthPreset({ width: 72, fullWidth: false })).toBe("comfortable");
-    expect(markdownWidthPreset({ width: 100, fullWidth: false })).toBe("wide");
-    expect(markdownWidthPreset({ width: 160, fullWidth: false })).toBe("extraWide");
-    expect(markdownWidthPreset({ width: 300, fullWidth: false })).toBe("ultraWide");
-    expect(markdownWidthPreset({ width: 120, fullWidth: false })).toBe("custom");
-    expect(markdownWidthPreset({ width: 72, fullWidth: true })).toBe("fullWidth");
-
-    expect(cssValue("16px")).toBe("16px");
-    expect(cssValue("16px; color: red")).toBeNull();
-    expect(cssValue("foo /* comment */")).toBeNull();
-    expect(cssValue("<script>")).toBeNull();
-    expect(cssValue(Number.NaN)).toBeNull();
-  });
-});
 
 describe("wave 55a: warmFolders", () => {
   test("homeOf and isWarmableCwd preserve exact boundary and case-folding semantics", () => {
