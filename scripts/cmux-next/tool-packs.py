@@ -37,6 +37,7 @@ removes and the packed size.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -47,6 +48,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
+import time
 
 PIN_NAME = "tool-packs.json"
 DEFAULT_TOOLS = ["cmux-mobile-host", "cmux-cloud-v2-bridge"]
@@ -89,10 +92,52 @@ def tar_bytes(name: str, data: bytes) -> bytes:
     return buffer.getvalue()
 
 
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+_ZSTD_BACKEND_LOCK = threading.Lock()
+_ZSTD_BACKEND_INFO: tuple[str | None, str] | None = None
+
+
+def _resolve_zstd_backend() -> tuple[str | None, str]:
+    global _ZSTD_BACKEND_INFO
+    cached = _ZSTD_BACKEND_INFO
+    if cached is not None:
+        return cached
+    with _ZSTD_BACKEND_LOCK:
+        if _ZSTD_BACKEND_INFO is not None:
+            return _ZSTD_BACKEND_INFO
+        cli = shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
+                                            if os.access(p, os.X_OK)), None)
+        if cli:
+            ver = subprocess.run([cli, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, check=False)
+            ver_line = (ver.stdout or "").strip().splitlines()[0] if ver.returncode == 0 and (ver.stdout or "").strip() else cli
+            info = (cli, f"cli:{ver_line}")
+        else:
+            info = (None, f"py:{sys.version_info[0]}.{sys.version_info[1]}.{sys.version_info[2]}")
+        _ZSTD_BACKEND_INFO = info
+        return info
+
+
+def zstd_cache_dir() -> Path | None:
+    """Content-addressed zstd -19 cache dir (disabled when CMUX_TOOL_PACKS_CACHE=0/off/false/none)."""
+    raw = os.environ.get("CMUX_TOOL_PACKS_CACHE")
+    if raw is not None:
+        val = raw.strip()
+        if not val or val.lower() in ("0", "off", "false", "none"):
+            return None
+        return Path(val)
+    shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
+    if shared:
+        return Path(shared) / "tool-packs-zstd"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "cmux-tool-packs-zstd"
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    return (Path(xdg) if xdg else Path.home() / ".cache") / "cmux-tool-packs-zstd"
+
+
 def zstd_compress(data: bytes) -> bytes:
     """zstd -19 (no --long: the decoder keeps its default window), as language-packs.py does."""
-    cli = shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
-                                        if os.access(p, os.X_OK)), None)
+    cli, _ = _resolve_zstd_backend()
     if cli:
         done = subprocess.run([cli, f"-{ZSTD_LEVEL}", "-q", "-c", "--no-progress"], input=data,
                               stdout=subprocess.PIPE, check=False)
@@ -104,6 +149,43 @@ def zstd_compress(data: bytes) -> bytes:
     except ImportError:
         die("no zstd: install the zstd CLI (brew install zstd, apt-get install zstd) or run Python 3.14+")
     return zstd.compress(data, level=ZSTD_LEVEL)
+
+
+def zstd_compress_cached(data: bytes, cache_dir: Path | None = None) -> tuple[bytes, bool]:
+    """Content-addressed zstd -19 keyed by exact tar bytes SHA-256 + length + zstd backend version + level."""
+    if cache_dir is None:
+        return zstd_compress(data), False
+    _, backend_id = _resolve_zstd_backend()
+    tar_sha = hashlib.sha256(data).hexdigest()
+    key = hashlib.sha256(f"v1\0{backend_id}\0{ZSTD_LEVEL}\0{tar_sha}\0{len(data)}".encode("utf-8")).hexdigest()
+    entry = cache_dir / key[:2] / f"{key}.tar.zst"
+    try:
+        cached = entry.read_bytes()
+        if len(cached) >= len(ZSTD_MAGIC) and cached.startswith(ZSTD_MAGIC):
+            return cached, True
+    except OSError:
+        pass
+    compressed = zstd_compress(data)
+    tmp = entry.parent / f".{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(compressed)
+        os.replace(tmp, entry)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return compressed, False
+
+
+def _pack_one_tool(name: str, path: Path, cache_dir: Path | None) -> tuple[bytes, bytes, str, str, float, bool]:
+    started = time.monotonic()
+    data = path.read_bytes()
+    file_sha = hashlib.sha256(data).hexdigest()
+    pack, hit = zstd_compress_cached(tar_bytes(name, data), cache_dir)
+    pack_sha = hashlib.sha256(pack).hexdigest()
+    return data, pack, file_sha, pack_sha, time.monotonic() - started, hit
 
 
 def mb(size: int) -> str:
@@ -118,10 +200,11 @@ def check_base_url(url: str) -> str:
 
 def measure(args) -> None:
     app = Path(args.app)
+    cache_dir = zstd_cache_dir()
     total = packed_total = 0
     for name in args.tool:
         data = tool_path(app, name).read_bytes()
-        packed = len(zstd_compress(tar_bytes(name, data)))
+        packed = len(zstd_compress_cached(tar_bytes(name, data), cache_dir)[0])
         print(f"{name}: {len(data)} bytes installed ({mb(len(data))}), pack {packed} bytes ({mb(packed)})")
         total += len(data)
         packed_total += packed
@@ -141,21 +224,31 @@ def split(args) -> None:
         die(f"{multicall} is not a regular file: a split tool is a link to it")
     if out.exists() and any(out.iterdir()):
         die(f"{out} is not empty")
+    work_items = [(name, tool_path(app, name)) for name in args.tool]
     out.mkdir(parents=True, exist_ok=True)
+    cache_dir = zstd_cache_dir()
+    if work_items:
+        _resolve_zstd_backend()
+    if len(work_items) > 1:
+        with ThreadPoolExecutor(max_workers=min(len(work_items), max(1, os.cpu_count() or 2))) as pool:
+            futures = [(name, path, pool.submit(_pack_one_tool, name, path, cache_dir))
+                       for name, path in work_items]
+            packed_results = [(name, path, fut.result()) for name, path, fut in futures]
+    else:
+        packed_results = [(name, path, _pack_one_tool(name, path, cache_dir))
+                          for name, path in work_items]
     tools = {}
     removed = 0
-    for name in args.tool:
-        path = tool_path(app, name)
-        data = path.read_bytes()
-        pack = zstd_compress(tar_bytes(name, data))
+    for name, path, (data, pack, file_sha, sha, elapsed, hit) in packed_results:
         (out / f"{name}.tar.zst").write_bytes(pack)
-        sha = hashlib.sha256(pack).hexdigest()
-        tools[name] = {"file_sha256": hashlib.sha256(data).hexdigest(), "file_size": len(data),
+        tools[name] = {"file_sha256": file_sha, "file_size": len(data),
                        "sha256": sha, "size": len(pack), "url": f"{base_url}/{sha}/{name}.tar.zst"}
         path.unlink()
         os.symlink(MULTICALL, path)
         removed += len(data)
-        print(f"==> {name}: {len(data)} bytes moved, pack {len(pack)} bytes ({sha[:12]}); bin/{name} -> {MULTICALL}")
+        note = " (cached)" if hit else ""
+        print(f"==> {name}: {len(data)} bytes moved, pack {len(pack)} bytes ({sha[:12]}); "
+              f"zstd {elapsed:.3f}s{note}; bin/{name} -> {MULTICALL}")
     pin = json.dumps({"version": 1, "tools": tools}, indent=2, sort_keys=True) + "\n"
     (out / PIN_NAME).write_text(pin)
     app_pin.write_text(pin)
