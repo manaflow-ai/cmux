@@ -1,3 +1,4 @@
+public import CmuxNextBrowserCore
 public import CmuxNextCompat
 public import Foundation
 

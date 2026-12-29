@@ -1,3 +1,4 @@
+import CmuxNextBrowserCore
 public import Foundation
 
 /// Pages an agent-driven tab never loads, shows or scripts: Chromium's own

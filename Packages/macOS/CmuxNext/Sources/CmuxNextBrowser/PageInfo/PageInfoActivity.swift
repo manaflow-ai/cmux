@@ -1,3 +1,4 @@
+public import CmuxNextBrowserCore
 public import Foundation
 public import Observation
 

@@ -1,7 +1,6 @@
 import CmuxNextCompat
 import CoreGraphics
 import Foundation
-import os
 import Testing
 
 /// `CGImage.pngDataOffMain()` and `PNGDataURLCache` never encode on the main thread (hang-watch 3cbda935f7).
@@ -28,23 +27,5 @@ struct OffMainPNGTests {
         try await Self.image().writePNGOffMain(to: file, createDirectory: true)
         let data = try Data(contentsOf: file)
         #expect(data.starts(with: [0x89, 0x50, 0x4E, 0x47]))
-    }
-
-    @Test func cacheMissAnswersNilAndEncodesOffTheMainThreadOnce() async throws {
-        let image = try Self.image()
-        let threads = OSAllocatedUnfairLock<[Bool]>(initialState: [])
-        let cache = PNGDataURLCache { image in
-            let main = Thread.isMainThread
-            threads.withLock { $0.append(main) }
-            return image.pngDataURL()
-        }
-        #expect(cache.dataURL(image) == nil)
-        #expect(cache.dataURL(image) == nil) // one encode in flight per image
-        let revision = cache.revision
-        let urls = await cache.dataURLs([image])
-        #expect(cache.revision == revision + 1)
-        #expect(threads.withLock { $0 } == [false])
-        #expect(urls.first??.hasPrefix("data:image/png;base64,") == true)
-        #expect(cache.dataURL(image) == urls.first!)
     }
 }

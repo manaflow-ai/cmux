@@ -1,11 +1,12 @@
 import Foundation
+public import CmuxNextDaemon
 
 /// Settings > Agents > Worktree Setup's session host operations
 /// (design/worktree-setup.md): the project list, a project's worktree setup
 /// (`git.worktree.setup`: the recipe the repository and the saved one make),
 /// and saving the project's own recipe (`project.update` field `worktree`,
 /// `null` clears it). The session host owns the recipe; this only carries it.
-public struct WorktreeSetupClient: Sendable {
+public nonisolated struct WorktreeSetupClient: Sendable {
     /// The operations it sends; any other is refused before it is sent.
     public static let operations: Set<String> = ["project.list", "git.worktree.setup", "project.update"]
 

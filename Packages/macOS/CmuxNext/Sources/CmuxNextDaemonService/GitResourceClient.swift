@@ -1,4 +1,5 @@
 import Foundation
+public import CmuxNextDaemon
 
 /// The session host's git operations (`git.diff`, `git.status`, and the
 /// mutations `git.commit` and `git.push`; cmux-tui
@@ -6,7 +7,7 @@ import Foundation
 /// `path`. Results stay JSON: the agent pane's page reads their
 /// snake_case fields itself. Its own type, not a `DaemonConnection`
 /// extension (that type's line budget is frozen).
-public struct GitResourceClient: Sendable {
+public nonisolated struct GitResourceClient: Sendable {
     public let connection: DaemonConnection
 
     /// A git read walks the working tree, so it may take longer than a

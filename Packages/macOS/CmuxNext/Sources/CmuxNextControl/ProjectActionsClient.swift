@@ -1,4 +1,5 @@
 import Foundation
+public import CmuxNextDaemon
 
 /// A project's own actions (`project.actions.list`): the session host finds
 /// the project's actions file from a folder, checks it and merges it with the
