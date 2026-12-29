@@ -264,6 +264,13 @@ package nonisolated struct ChiefHomeRules: Sendable {
         try HomeRules.call("chief_home." + name, input)
     }
 
+    /// Runs `name`, a `blocking` op (its class in the Rust op table, answered by `ops.classes`; RFD 0226
+    /// piece 2), off the caller's actor: such a rule stats files or connects to a socket, so no synchronous
+    /// caller names it (HomeRulesOpNamesTests checks both sides).
+    @concurrent package func callBlocking<In: Encodable & Sendable, Out: Decodable & Sendable>(_ name: String, _ input: In) async throws -> Out {
+        try call(name, input)
+    }
+
     /// Runs `name` on `request`, a JSON object the app built (`JSONSerialization`), and answers its JSON object.
     package func call(_ name: String, object request: [String: Any]) throws -> [String: Any] {
         guard JSONSerialization.isValidJSONObject(request) else {

@@ -24,7 +24,7 @@ fn home_rules_blocking_ops_are_the_listed_ones() {
     // unless it is listed here. A rule that starts to wait says so in its table, its Swift caller runs off the
     // main actor, and it joins this list with that caller named.
     // - chief_home.app_links_unclaimed: stats the control link and connects to its socket;
-    //   `HomeService.claimUnclaimedAppLinks` calls it from `Task.detached`.
+    //   `ChiefAppLinks.unclaimed` (async, `@concurrent`) calls it through `ChiefHomeRules().callBlocking`.
     let blocking: Vec<String> = ops::op_classes()
         .into_iter()
         .filter(|(_, c)| *c == ops::Cost::Blocking)
