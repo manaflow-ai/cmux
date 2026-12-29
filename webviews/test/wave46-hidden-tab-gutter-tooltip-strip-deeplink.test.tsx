@@ -162,6 +162,78 @@ describe("Wave 46: hidden-tab guards in titleTooltips, gutterSelect, stripReorde
     expect(env.doc.querySelector("[data-cmux-tooltip]")?.getAttribute("data-open")).toBeFalsy();
   });
 
+  test("installTooltips guards data-tooltip-instant and closes open tips immediately when hidden", () => {
+    const env = setupDom(true);
+    const uninstall = installTooltips(env.doc, { delay: 0 });
+    cleanups.push(uninstall);
+
+    let instantRectReads = 0;
+    const instantEl = env.doc.createElement("button");
+    instantEl.setAttribute("data-tooltip", "Instant model hint");
+    instantEl.setAttribute("data-tooltip-instant", "");
+    instantEl.getBoundingClientRect = () => {
+      instantRectReads += 1;
+      return {
+        left: 10,
+        top: 10,
+        right: 90,
+        bottom: 30,
+        width: 80,
+        height: 20,
+        x: 10,
+        y: 10,
+        toJSON: () => ({}),
+      } as DOMRect;
+    };
+    const neighborEl = env.doc.createElement("button");
+    neighborEl.setAttribute("data-tooltip", "Neighbor hint");
+    neighborEl.setAttribute("data-tooltip-instant", "");
+    neighborEl.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        top: 10,
+        right: 180,
+        bottom: 30,
+        width: 80,
+        height: 20,
+        x: 100,
+        y: 10,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    env.doc.body.append(instantEl, neighborEl);
+
+    // Instant tooltip while hidden skips scheduling and reads zero rects.
+    instantEl.dispatchEvent(new env.win.MouseEvent("pointerover", { bubbles: true, clientX: 20, clientY: 20 }));
+    env.flushRafs();
+    expect(env.getRafCount()).toBe(0);
+    expect(instantRectReads).toBe(0);
+
+    // Visible hover opens the instant tooltip; hovering a neighbor queues a show frame, and hiding before
+    // that frame closes the open tip immediately without calling getComputedStyle(tip) for fade timing.
+    env.setHidden(false);
+    instantEl.dispatchEvent(new env.win.MouseEvent("pointerout", { bubbles: true }));
+    instantEl.dispatchEvent(new env.win.MouseEvent("pointerover", { bubbles: true, clientX: 24, clientY: 20 }));
+    env.flushRafs();
+    const tip = env.doc.querySelector<HTMLElement>(".ui-title-tooltip");
+    expect(tip).not.toBeNull();
+    expect(tip!.hidden).toBe(false);
+
+    let tipStyleReads = 0;
+    const origGetComputedStyle = env.win.getComputedStyle.bind(env.win);
+    env.win.getComputedStyle = ((el: Element, pseudo?: string | null) => {
+      if (el === tip) tipStyleReads += 1;
+      return origGetComputedStyle(el, pseudo);
+    }) as typeof env.win.getComputedStyle;
+
+    neighborEl.dispatchEvent(new env.win.MouseEvent("pointerover", { bubbles: true, clientX: 120, clientY: 20 }));
+    env.setHidden(true);
+    env.flushRafs();
+
+    expect(tip!.hidden).toBe(true);
+    expect(tip!.hasAttribute("data-ending-style")).toBe(false);
+    expect(tipStyleReads).toBe(0);
+  });
+
   test("installGutterSelect stops edge-scroll rAF loop immediately if the page hides mid-drag", () => {
     const env = setupDom(false);
     const scroller = env.doc.createElement("div");
