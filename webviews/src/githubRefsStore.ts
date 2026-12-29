@@ -73,7 +73,9 @@ let scannedWith = -1;
 
 function instance(): Exports {
   if (wasm) return wasm;
-  const bytes = Uint8Array.from(atob(GITHUB_REFS_WASM), (c) => c.charCodeAt(0));
+  const binary = atob(GITHUB_REFS_WASM);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
   // 70 KB: compiled at once, so the first reply draws its links (WebKit compiles any size on the page).
   wasm = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports as unknown as Exports;
   const saved = storage()?.getItem(SAVED);

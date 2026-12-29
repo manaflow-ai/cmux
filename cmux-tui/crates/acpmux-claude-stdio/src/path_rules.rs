@@ -138,6 +138,10 @@ pub(super) fn find_root(file: &Path) -> Option<(PathBuf, String)> {
         let d = dir?;
         if d.join(RULES_DIR).is_dir() {
             let rel = file.strip_prefix(d).ok()?;
+            #[cfg(unix)]
+            if let Some(s) = rel.to_str() {
+                return Some((d.to_path_buf(), s.to_owned()));
+            }
             let rel: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
             return Some((d.to_path_buf(), rel.join("/")));
         }
@@ -149,22 +153,29 @@ pub(super) fn find_root(file: &Path) -> Option<(PathBuf, String)> {
     None
 }
 
-/// The path rules of the repo at `root`, in file-name order.
-pub(super) fn load(root: &Path) -> Vec<Rule> {
+const MAX_CACHED_RULE_FILES: usize = 512;
+
+fn rule_paths(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root.join(RULES_DIR)) else { return Vec::new() };
-    let mut files: Vec<PathBuf> = entries
+    let mut paths: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "md"))
         .collect();
-    files.sort();
-    files.truncate(MAX_RULES);
-    files
-        .iter()
+    paths.sort();
+    paths.truncate(MAX_RULES);
+    paths
+}
+
+/// The path rules of the repo at `root`, in file-name order.
+#[cfg(test)]
+pub(super) fn load(root: &Path) -> Vec<Rule> {
+    rule_paths(root)
+        .into_iter()
         .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= MAX_RULE_BYTES))
         .filter_map(|p| {
             let id = p.file_stem()?.to_str()?;
-            parse(id, &std::fs::read_to_string(p).ok()?)
+            parse(id, &std::fs::read_to_string(&p).ok()?)
         })
         .collect()
 }
@@ -185,8 +196,11 @@ impl Counters {
 
 #[derive(Default)]
 struct State {
-    /// (context: "" for the main thread, else the subagent's id; repo root; rule id).
-    said: HashSet<(String, PathBuf, String)>,
+    /// context ("" for the main thread, else the subagent's id) -> repo root -> said rule ids.
+    said: HashMap<String, HashMap<PathBuf, HashSet<String>>>,
+    /// Stat-validated compiled rule per `.agents/rules/*.md` path so repeated tool calls skip
+    /// file reads, frontmatter parsing, and glob compilation when unchanged.
+    file_cache: HashMap<PathBuf, (super::dedupe_shell::FileStamp, Option<Rule>)>,
     counters: Counters,
 }
 
@@ -207,14 +221,40 @@ impl PathRules {
             file = Path::new(input["cwd"].as_str()?).join(file);
         }
         let (root, rel) = find_root(&file)?;
-        let rules = load(&root);
-        let context = input["agent_id"].as_str().unwrap_or("").to_owned();
+        let paths = rule_paths(&root);
+        if paths.is_empty() {
+            return None;
+        }
+        let context = input["agent_id"].as_str().unwrap_or("");
         let mut state = self.state.lock().ok()?;
+        let State { said, file_cache, counters } = &mut *state;
         let mut parts = Vec::new();
         let mut used: usize = 0;
-        for rule in rules.iter().filter(|r| covers(r, &rel)) {
-            let key = (context.clone(), root.clone(), rule.id.clone());
-            if state.said.contains(&key) {
+        let mut newly_said = Vec::new();
+        for path in paths {
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+            if said
+                .get(context)
+                .and_then(|by_root| by_root.get(&root))
+                .is_some_and(|set| set.contains(id))
+            {
+                continue;
+            }
+            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            if !meta.is_file() || meta.len() > MAX_RULE_BYTES {
+                continue;
+            }
+            let stamp = super::dedupe_shell::FileStamp::from_meta(&meta);
+            let cache_hit = file_cache.get(&path).is_some_and(|(cached, _)| *cached == stamp);
+            if !cache_hit {
+                let parsed = std::fs::read_to_string(&path).ok().and_then(|text| parse(id, &text));
+                if file_cache.len() >= MAX_CACHED_RULE_FILES && !file_cache.contains_key(&path) {
+                    file_cache.clear();
+                }
+                file_cache.insert(path.clone(), (stamp, parsed));
+            }
+            let Some((_, Some(rule))) = file_cache.get(&path) else { continue };
+            if !covers(rule, &rel) {
                 continue;
             }
             let part = format!(
@@ -222,16 +262,22 @@ impl PathRules {
                 rule.id, rule.body
             );
             if used.saturating_add(part.len()) > MAX_SAY && !parts.is_empty() {
-                state.counters.deferred = state.counters.deferred.saturating_add(1);
+                counters.deferred = counters.deferred.saturating_add(1);
                 continue;
             }
             used = used.saturating_add(part.len());
             tracing::info!(rule = %rule.id, root = %root.display(), "pathRules: said");
-            state.said.insert(key);
-            state.counters.fired = state.counters.fired.saturating_add(1);
-            let said = u64::try_from(part.chars().count()).unwrap_or(u64::MAX);
-            state.counters.said_chars = state.counters.said_chars.saturating_add(said);
+            newly_said.push(rule.id.clone());
+            counters.fired = counters.fired.saturating_add(1);
+            let said_count = u64::try_from(part.chars().count()).unwrap_or(u64::MAX);
+            counters.said_chars = counters.said_chars.saturating_add(said_count);
             parts.push(part);
+        }
+        if !newly_said.is_empty() {
+            let entry = said.entry(context.to_owned()).or_default().entry(root).or_default();
+            for id in newly_said {
+                entry.insert(id);
+            }
         }
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }

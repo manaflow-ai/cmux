@@ -17,11 +17,11 @@ extension ThemeTokens {
     /// on which secondary text keeps 4.5:1, or keeps what it has on the bare surface when that is less.
     nonisolated func groupFill(on surface: ThemeRGB) -> ThemeRGB {
         let ground = surface.withAlpha(1)
-        let secondary = textSecondary.composited(over: ground)
-        let floor = min(ThemeTokens.minimumTextContrast, secondary.contrast(with: ground))
+        let secondaryLum = textSecondary.composited(over: ground).relativeLuminance
+        let floor = min(ThemeTokens.minimumTextContrast, contrastRatio(secondaryLum, ground.relativeLuminance))
         // Whole half-percent steps, so repeated subtraction does not drift under a step (0.04999…).
         var steps = Int((groupFillTarget * 200).rounded())
-        while steps > 0, secondary.contrast(with: textPrimary.withAlpha(Double(steps) / 200).composited(over: ground)) < floor {
+        while steps > 0, contrastRatio(secondaryLum, textPrimary.withAlpha(Double(steps) / 200).composited(over: ground).relativeLuminance) < floor {
             steps -= 1
         }
         return textPrimary.withAlpha(Double(steps) / 200)

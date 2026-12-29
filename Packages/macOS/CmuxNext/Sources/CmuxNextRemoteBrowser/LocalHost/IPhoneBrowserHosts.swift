@@ -1,5 +1,4 @@
-import CmuxNextCompat
-public import CmuxNextMobile
+public import CmuxNextCompat
 public import Foundation
 
 /// The phone's streamed browser tabs run on this app's own remote browser

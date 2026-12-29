@@ -3,6 +3,7 @@
 // slot back once, when it comes within half a viewport of the visible part. A document without
 // IntersectionObserver draws every waiting slot at once.
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** The page's scroller: Settings' `main.content`; else the document's viewport. */
@@ -33,11 +34,31 @@ export function useNearViewport<T extends Element>(waiting: boolean, near: () =>
   useEffect(() => {
     const element = node.current;
     if (!waiting || !element) return;
-    if (!hasIntersectionObserver(element)) {
+    const doc = element.ownerDocument;
+    let pending = false;
+    const fire = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       near();
-      return;
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        near();
+      }
+    }, doc);
+    if (!hasIntersectionObserver(element)) {
+      fire();
+      return stopVisibility;
     }
-    return watch(element, near);
+    const stopWatch = watch(element, fire);
+    return () => {
+      stopVisibility();
+      stopWatch();
+    };
   }, [waiting, near]);
   return node;
 }

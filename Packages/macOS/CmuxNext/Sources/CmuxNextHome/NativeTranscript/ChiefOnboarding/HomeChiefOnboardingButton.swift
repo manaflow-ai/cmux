@@ -48,6 +48,8 @@ final class HomeChiefOnboardingButton: NSView {
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var isPressed = false { didSet { if isPressed != oldValue { paint() } } }
     private var tracking: NSTrackingArea?
+    private(set) var cachedTitleWidth: (text: String, font: NSFont?, width: CGFloat)?
+    private(set) var cachedShadowKey: (size: CGSize, radius: CGFloat)?
 
     init(style: Style, title: String) {
         self.style = style
@@ -94,7 +96,18 @@ final class HomeChiefOnboardingButton: NSView {
     var height: CGFloat { Self.height(style) * scale }
 
     /// The button's width: its title with room either side.
-    var fittingWidth: CGFloat { ceil(label.attributedStringValue.size().width) + 2 * padding * scale }
+    var fittingWidth: CGFloat {
+        let text = label.stringValue
+        let font = label.font
+        let width: CGFloat
+        if let cached = cachedTitleWidth, cached.text == text, cached.font == font {
+            width = cached.width
+        } else {
+            width = ceil(label.attributedStringValue.size().width)
+            cachedTitleWidth = (text, font, width)
+        }
+        return width + 2 * padding * scale
+    }
 
     /// One device pixel.
     private var hairline: CGFloat { 1 / max(1, window?.backingScaleFactor ?? 2) }
@@ -149,6 +162,7 @@ final class HomeChiefOnboardingButton: NSView {
         }
         layer?.shadowOpacity = 0
         layer?.shadowPath = nil
+        cachedShadowKey = nil
         label.textColor = isHovered && live ? ink.hoverText : ink.text
         let fill = isPressed && live ? ink.pressedFill : isHovered && live ? ink.hoverFill : ink.fill
         layer?.backgroundColor = fill.cgColor
@@ -166,9 +180,14 @@ final class HomeChiefOnboardingButton: NSView {
     private func updateShadowPath() {
         guard style == .segment, isOn, let layer, bounds.width > 0, bounds.height > 0 else {
             layer?.shadowPath = nil
+            cachedShadowKey = nil
             return
         }
         let radius = min(layer.cornerRadius, min(bounds.width, bounds.height) / 2)
+        if cachedShadowKey?.size == bounds.size, cachedShadowKey?.radius == radius, layer.shadowPath != nil {
+            return
+        }
+        cachedShadowKey = (bounds.size, radius)
         layer.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 

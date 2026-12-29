@@ -56,25 +56,47 @@ export function subagentBackLabel(t: Translate, parent: string): string {
 
 /// A Claude Code worktree (`<repo>/.claude/worktrees/<name>`), from any path inside it.
 const CLAUDE_WORKTREE = /^(\/.*?\/\.claude\/worktrees\/[^/]+)(?:\/|$)/;
+const CLAUDE_WORKTREE_MARKER = "/.claude/worktrees/";
+
+function claudeWorktreeOf(path: string): string | undefined {
+  if (path.charCodeAt(0) !== 47) return undefined;
+  const marker = path.indexOf(CLAUDE_WORKTREE_MARKER, 1);
+  if (marker < 0) return undefined;
+  for (let i = 1; i < marker; i++) {
+    const c = path.charCodeAt(i);
+    if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) {
+      return CLAUDE_WORKTREE.exec(path)?.[1];
+    }
+  }
+  const nameStart = marker + CLAUDE_WORKTREE_MARKER.length;
+  if (nameStart >= path.length) return undefined;
+  const slash = path.indexOf("/", nameStart);
+  if (slash === nameStart) return undefined;
+  return slash < 0 ? path : path.slice(0, slash);
+}
 
 /// The worktree a subagent's tool calls work in, when they name files inside a Claude Code worktree:
 /// a subagent asked for one shows it before its result names it.
 export function worktreeOfRows(rows: readonly AcpmuxRow[]): string | undefined {
-  for (let r = 0; r < rows.length; r += 1) {
-    const row = rows[r]!;
-    if (row.kind !== "activity" || !row.items) continue;
-    for (let i = 0; i < row.items.length; i += 1) {
-      const tool = row.items[i]!.tool;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.kind !== "activity") continue;
+    const items = row.items;
+    if (!items) continue;
+    for (let j = 0; j < items.length; j++) {
+      const tool = items[j]!.tool;
       if (!tool) continue;
-      if (tool.diffs) {
-        for (let d = 0; d < tool.diffs.length; d += 1) {
-          const found = CLAUDE_WORKTREE.exec(tool.diffs[d]!.path)?.[1];
+      const diffs = tool.diffs;
+      if (diffs) {
+        for (let k = 0; k < diffs.length; k++) {
+          const found = claudeWorktreeOf(diffs[k]!.path);
           if (found) return found;
         }
       }
-      if (tool.locations) {
-        for (let l = 0; l < tool.locations.length; l += 1) {
-          const found = CLAUDE_WORKTREE.exec(tool.locations[l]!.path)?.[1];
+      const locations = tool.locations;
+      if (locations) {
+        for (let k = 0; k < locations.length; k++) {
+          const found = claudeWorktreeOf(locations[k]!.path);
           if (found) return found;
         }
       }
@@ -127,8 +149,16 @@ export function subagentSummary(
 /// The tool calls in `rows`: a subagent view's, whose processes the registry reads (App.tsx `registryWindow`).
 export function callIds(rows: readonly AcpmuxRow[]): Set<string> {
   const ids = new Set<string>();
-  for (const row of rows)
-    if (row.kind === "activity") for (const item of row.items ?? []) if (item.tool) ids.add(item.tool.id);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.kind !== "activity") continue;
+    const items = row.items;
+    if (!items) continue;
+    for (let j = 0; j < items.length; j++) {
+      const tool = items[j]!.tool;
+      if (tool) ids.add(tool.id);
+    }
+  }
   return ids;
 }
 
@@ -137,21 +167,83 @@ export function subagentProcesses(
   processes: readonly SessionInfoProcess[],
   rows: readonly AcpmuxRow[],
 ): readonly SessionInfoProcess[] {
-  if (processes.length === 0) return processes;
+  const procLen = processes.length;
+  if (procLen === 0) return processes;
+  let wantedCount = 0;
+  let singleId: string | undefined;
+  for (let i = 0; i < procLen; i++) {
+    const callId = processes[i]!.toolCallId;
+    if (callId !== undefined) {
+      if (wantedCount === 0) singleId = callId;
+      wantedCount += 1;
+    }
+  }
+  if (wantedCount === 0) return [];
+  if (wantedCount === 1) {
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      if (row.kind !== "activity") continue;
+      const items = row.items;
+      if (!items) continue;
+      for (let j = 0; j < items.length; j++) {
+        if (items[j]!.tool?.id === singleId) {
+          for (let p = 0; p < procLen; p++) {
+            if (processes[p]!.toolCallId === singleId) return [processes[p]!];
+          }
+        }
+      }
+    }
+    return [];
+  }
+  if (wantedCount <= 16) {
+    const needed = new Set<string>();
+    for (let i = 0; i < procLen; i++) {
+      const callId = processes[i]!.toolCallId;
+      if (callId !== undefined) needed.add(callId);
+    }
+    const matched = new Set<string>();
+    for (let i = 0; i < rows.length && needed.size > 0; i++) {
+      const row = rows[i]!;
+      if (row.kind !== "activity") continue;
+      const items = row.items;
+      if (!items) continue;
+      for (let j = 0; j < items.length && needed.size > 0; j++) {
+        const tool = items[j]!.tool;
+        if (tool && needed.delete(tool.id)) matched.add(tool.id);
+      }
+    }
+    if (matched.size === 0) return [];
+    const out: SessionInfoProcess[] = [];
+    for (let i = 0; i < procLen; i++) {
+      const process = processes[i]!;
+      if (process.toolCallId !== undefined && matched.has(process.toolCallId)) out.push(process);
+    }
+    return out;
+  }
   const ids = callIds(rows);
-  return processes.filter((process) => process.toolCallId !== undefined && ids.has(process.toolCallId));
+  const out: SessionInfoProcess[] = [];
+  for (let i = 0; i < procLen; i++) {
+    const process = processes[i]!;
+    if (process.toolCallId !== undefined && ids.has(process.toolCallId)) out.push(process);
+  }
+  return out;
 }
 
 /// The subagents `id` spawned, at any depth, from every subagent the chat has.
 export function descendants(all: Iterable<Subagent>, id: string): Subagent[] {
-  const list: Subagent[] = [];
+  const list = Array.isArray(all) ? (all as readonly Subagent[]) : [...all];
+  const len = list.length;
+  if (len === 0) return [];
   const parentOf = new Map<string, string | null | undefined>();
-  for (const agent of all) {
-    list.push(agent);
+  for (let i = 0; i < len; i++) {
+    const agent = list[i]!;
     parentOf.set(agent.id, agent.parent);
   }
+  // 1 = visiting (cycle guard), 2 = under id, 3 = not under id.
+  const memo = new Map<string, number>();
+  const trail: string[] = [];
   const out: Subagent[] = [];
-  for (let i = 0; i < list.length; i += 1) {
+  for (let i = 0; i < len; i++) {
     const agent = list[i]!;
     let parent = agent.parent;
     if (parent === null || parent === undefined) continue;
@@ -159,17 +251,24 @@ export function descendants(all: Iterable<Subagent>, id: string): Subagent[] {
       out.push(agent);
       continue;
     }
-    const seen = new Set<string>([parent]);
-    while (true) {
-      parent = parentOf.get(parent) ?? null;
-      if (parent === null || parent === undefined) break;
+    let result = 3;
+    trail.length = 0;
+    while (parent !== null && parent !== undefined) {
       if (parent === id) {
-        out.push(agent);
+        result = 2;
         break;
       }
-      if (seen.has(parent)) break;
-      seen.add(parent);
+      const state = memo.get(parent);
+      if (state !== undefined) {
+        result = state === 2 ? 2 : 3;
+        break;
+      }
+      memo.set(parent, 1);
+      trail.push(parent);
+      parent = parentOf.get(parent) ?? null;
     }
+    for (let t = 0; t < trail.length; t++) memo.set(trail[t]!, result);
+    if (result === 2) out.push(agent);
   }
   return out;
 }
@@ -181,32 +280,50 @@ export function withChatEnds(
   tasks: readonly SummaryBackgroundTask[],
   chatRows: readonly AcpmuxRow[],
 ): readonly SummaryBackgroundTask[] {
-  let hasRunning = false;
-  for (let i = 0; i < tasks.length; i += 1) {
+  const taskLen = tasks.length;
+  let runningCount = 0;
+  let singleRunningIndex = -1;
+  for (let i = 0; i < taskLen; i++) {
     if (tasks[i]!.state === "running") {
-      hasRunning = true;
-      break;
+      runningCount += 1;
+      singleRunningIndex = i;
     }
   }
-  if (!hasRunning) return tasks;
+  if (runningCount === 0) return tasks;
+  if (runningCount === 1) {
+    const runningTask = tasks[singleRunningIndex]!;
+    const targetId = runningTask.id;
+    let foundState: SummaryBackgroundTask["state"] | undefined;
+    for (let i = chatRows.length - 1; i >= 0; i--) {
+      const bg = chatRows[i]!.backgroundTask;
+      if (bg && bg.toolCallId === targetId) {
+        foundState = bg.state;
+        break;
+      }
+    }
+    if (!foundState) return tasks;
+    const out = tasks.slice();
+    out[singleRunningIndex] = { ...runningTask, state: foundState };
+    return out;
+  }
+  const runningIds = new Set<string>();
+  for (let i = 0; i < taskLen; i++) {
+    const task = tasks[i]!;
+    if (task.state === "running") runningIds.add(task.id);
+  }
   const ends = new Map<string, SummaryBackgroundTask["state"]>();
-  for (let i = 0; i < chatRows.length; i += 1) {
+  for (let i = 0; i < chatRows.length; i++) {
     const bg = chatRows[i]!.backgroundTask;
-    if (bg) ends.set(bg.toolCallId, bg.state);
+    if (bg && runningIds.has(bg.toolCallId)) ends.set(bg.toolCallId, bg.state);
   }
   if (ends.size === 0) return tasks;
-  let next: SummaryBackgroundTask[] | undefined;
-  for (let i = 0; i < tasks.length; i += 1) {
+  const out: SummaryBackgroundTask[] = [];
+  for (let i = 0; i < taskLen; i++) {
     const task = tasks[i]!;
     const state = task.state === "running" ? ends.get(task.id) : undefined;
-    if (state) {
-      next ??= tasks.slice(0, i);
-      next.push({ ...task, state });
-    } else if (next) {
-      next.push(task);
-    }
+    out.push(state ? { ...task, state } : task);
   }
-  return next ?? tasks;
+  return out;
 }
 
 /// The folder whose changes a subagent's edited files open in (the Changes viewer beside the chat,

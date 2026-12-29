@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 
 pub const APP_ID_MAX: usize = 41;
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
 /// A validated app id: `[a-z][a-z0-9_]{0,40}`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AppId(String);
@@ -31,9 +33,8 @@ pub fn valid_manifest_id(id: &str) -> bool {
     let Some((publisher, name)) = id.split_once('/') else { return false };
     let part = |s: &str, max: usize| {
         let b = s.as_bytes();
-        !b.is_empty()
+        b.first().is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
             && b.len() <= max
-            && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
             && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
     };
     part(publisher, 39) && part(name, 64)
@@ -70,22 +71,38 @@ impl AppId {
         if !valid_manifest_id(id) {
             return Err(AppIdError::ManifestGrammar);
         }
-        let mut mapped: String = id
-            .to_ascii_lowercase()
-            .chars()
-            .map(|c| if matches!(c, '/' | '-' | '.') { '_' } else { c })
-            .collect();
-        if mapped.starts_with(|c: char| c.is_ascii_digit()) {
-            mapped.insert_str(0, "a_");
+        let bytes = id.as_bytes();
+        let needs_prefix = bytes.first().is_some_and(u8::is_ascii_digit);
+        let mapped_len = bytes.len() + usize::from(needs_prefix) * 2;
+        let truncated = mapped_len > 40;
+        let cap = if truncated { 40 } else { mapped_len };
+        let mut mapped = String::with_capacity(cap);
+        if needs_prefix {
+            mapped.push_str("a_");
         }
-        if mapped.len() > 40 {
-            let digest = Sha256::digest(id.as_bytes());
-            let hex: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
-            mapped.truncate(31);
+        let limit = if truncated { 31 } else { mapped_len };
+        for &b in bytes {
+            if mapped.len() >= limit {
+                break;
+            }
+            let out_byte = match b {
+                b'/' | b'-' | b'.' => b'_',
+                other => other.to_ascii_lowercase(),
+            };
+            mapped.push(char::from(out_byte));
+        }
+        if truncated {
+            let digest = Sha256::digest(bytes);
             mapped.push('_');
-            mapped.push_str(&hex);
+            for &b in digest.iter().take(4) {
+                mapped
+                    .push(char::from(HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0')));
+                mapped.push(char::from(
+                    HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0'),
+                ));
+            }
         }
-        AppId::parse(&mapped)
+        Ok(AppId(mapped))
     }
 
     pub fn as_str(&self) -> &str {
@@ -94,12 +111,18 @@ impl AppId {
 
     /// Postgres role and (in database mode) database name: `app_<id>`.
     pub fn role(&self) -> String {
-        format!("app_{}", self.0)
+        let mut out = String::with_capacity(4 + self.0.len());
+        out.push_str("app_");
+        out.push_str(&self.0);
+        out
     }
 
     /// OS user in Linux system mode: `app-<id>` (server.md 7.2, 8.3).
     pub fn os_user(&self) -> String {
-        format!("app-{}", self.0)
+        let mut out = String::with_capacity(4 + self.0.len());
+        out.push_str("app-");
+        out.push_str(&self.0);
+        out
     }
 }
 
@@ -109,23 +132,55 @@ impl fmt::Display for AppId {
     }
 }
 
+fn quote_delimited(text: &str, quote: u8) -> Option<String> {
+    let mut extra = 0usize;
+    for b in text.bytes() {
+        if b == 0 {
+            return None;
+        }
+        if b == quote {
+            extra += 1;
+        }
+    }
+    let quote_char = char::from(quote);
+    let mut out = String::with_capacity(text.len() + 2 + extra);
+    out.push(quote_char);
+    if extra == 0 {
+        out.push_str(text);
+    } else {
+        let mut start = 0;
+        for (idx, b) in text.bytes().enumerate() {
+            if b == quote {
+                if let Some(chunk) = text.get(start..idx) {
+                    out.push_str(chunk);
+                }
+                out.push(quote_char);
+                out.push(quote_char);
+                start = idx + 1;
+            }
+        }
+        if let Some(tail) = text.get(start..) {
+            out.push_str(tail);
+        }
+    }
+    out.push(quote_char);
+    Some(out)
+}
+
 /// Quotes an SQL identifier: `"` + name with `"` doubled + `"`. Refuses NUL,
 /// which Postgres cannot store.
 pub fn quote_ident(name: &str) -> Option<String> {
-    if name.is_empty() || name.contains('\0') {
+    if name.is_empty() {
         return None;
     }
-    Some(format!("\"{}\"", name.replace('"', "\"\"")))
+    quote_delimited(name, b'"')
 }
 
 /// Quotes an SQL string literal: `'` + value with `'` doubled + `'`. The
 /// result is only valid with `standard_conforming_strings = on` (the default
 /// since 9.1, and this crate's `postgresql.conf` keeps it). Refuses NUL.
 pub fn quote_literal(value: &str) -> Option<String> {
-    if value.contains('\0') {
-        return None;
-    }
-    Some(format!("'{}'", value.replace('\'', "''")))
+    quote_delimited(value, b'\'')
 }
 
 /// An OS user name accepted in pg_ident, unit files and fix argv:

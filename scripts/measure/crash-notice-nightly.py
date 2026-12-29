@@ -162,19 +162,31 @@ class Launch:
     answered" (each scheduled run from 2026-12-02 07:01Z to 12-06, after #72068 moved control.sock alone).
     `sockets` defaults to `work`."""
 
+    SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+    @staticmethod
+    def launch_command(app: Path, values: dict[str, str]) -> list[str]:
+        """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
+        command = ["/usr/bin/open", "-W", "-g", "-n"]
+        for key, value in values.items():
+            command += ["--env", f"{key}={value}"]
+        return command + [str(app), "--args", *Launch.SELF_UPDATE_OFF_ARGS]
+
+    @staticmethod
+    def launch_values(socket: str, work: Path) -> dict[str, str]:
+        """Private-instance launch env; CMUX_DISABLE_AUTO_UPDATE keeps Sparkle from updating/quitting mid-run."""
+        return {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(work / "state"),
+                "CMUX_NEXT_CONFIG_FILE": str(work / "cmux-next.json"), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
+                "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DISABLE_AUTO_UPDATE": "1"}
+
     def __init__(self, app: Path, work: Path, env: dict, phase: str = "launch", sockets: Path | None = None):
         self.app, self.cli = app, str(app / "Contents/Resources/bin/cmux")
         socket = str((sockets or work) / "control.sock")
         (work / "t").mkdir(exist_ok=True)
         env = {**env, "TMPDIR": f"{work / 't'}/"}
-        self.values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(work / "state"),
-                       "CMUX_NEXT_CONFIG_FILE": str(work / "cmux-next.json"), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                       "CMUX_NEXT_NO_ACTIVATE": "1"}
+        self.values = self.launch_values(socket, work)
         self.env = {**env, **self.values, "CMUX_SOCKET_PATH": socket}
-        command = ["/usr/bin/open", "-W", "-g", "-n"]
-        for key, value in self.values.items():
-            command += ["--env", f"{key}={value}"]
-        self.launcher = subprocess.Popen(command + [str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.launcher = subprocess.Popen(self.launch_command(app, self.values), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.started = dt.datetime.now(dt.timezone.utc)
         self.pid = None
         began = time.monotonic()

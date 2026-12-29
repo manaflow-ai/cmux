@@ -48,32 +48,39 @@ impl RelayPool {
                 (None, None) => false,
                 _ => true,
             };
-            *current = ticket.clone();
+            *current = ticket;
             changed
         });
+    }
+
+    fn ensure_locked<'a>(
+        self: &Arc<Self>,
+        connections: &'a mut HashMap<String, Connection>,
+        url: &str,
+    ) -> Option<&'a Connection> {
+        if connections.get(url).is_none_or(|connection| connection.task.is_finished()) {
+            let (outbound, receiver) = mpsc::channel(OUTBOUND_QUEUE);
+            let task = tokio::spawn(run(
+                url.to_owned(),
+                self.ticket.subscribe(),
+                receiver,
+                self.inbound.clone(),
+            ));
+            connections.insert(url.to_owned(), Connection { outbound, task });
+        }
+        connections.get(url)
     }
 
     /// Make sure a connection to `url` exists (the home relay is always open).
     pub fn ensure(self: &Arc<Self>, url: &str) {
         let Ok(mut connections) = self.connections.lock() else { return };
-        if connections.get(url).is_some_and(|connection| !connection.task.is_finished()) {
-            return;
-        }
-        let (outbound, receiver) = mpsc::channel(OUTBOUND_QUEUE);
-        let task = tokio::spawn(run(
-            url.to_owned(),
-            self.ticket.subscribe(),
-            receiver,
-            self.inbound.clone(),
-        ));
-        connections.insert(url.to_owned(), Connection { outbound, task });
+        let _ = self.ensure_locked(&mut connections, url);
     }
 
     /// Send `datagram` to `peer` through `url`. Dropped if the queue is full.
     pub fn send(self: &Arc<Self>, url: &str, peer: &[u8; 32], datagram: &[u8]) {
-        self.ensure(url);
-        let Ok(connections) = self.connections.lock() else { return };
-        if let Some(connection) = connections.get(url) {
+        let Ok(mut connections) = self.connections.lock() else { return };
+        if let Some(connection) = self.ensure_locked(&mut connections, url) {
             let _ = connection.outbound.try_send(relay_frame::encode(peer, datagram));
         }
     }
@@ -96,13 +103,55 @@ impl Drop for RelayPool {
 
 /// Whether two tickets name the same tailnet and key (expiry may differ).
 fn same_key(old: &str, new: &str) -> bool {
-    let key_of = |text: &str| {
-        let payload = text.split_once('.')?.0;
-        let bytes = crate::b64::decode_url(payload)?;
-        let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-        Some((value.get("t")?.as_str()?.to_owned(), value.get("k")?.as_str()?.to_owned()))
+    #[derive(serde::Deserialize)]
+    struct TicketKeyRef<'a> {
+        #[serde(borrow)]
+        t: crate::BorrowedStr<'a>,
+        #[serde(borrow)]
+        k: crate::BorrowedStr<'a>,
+    }
+
+    let Some(old_payload) = old.split_once('.').map(|(payload, _)| payload) else {
+        return false;
     };
-    matches!((key_of(old), key_of(new)), (Some(a), Some(b)) if a == b)
+    let Some(new_payload) = new.split_once('.').map(|(payload, _)| payload) else {
+        return false;
+    };
+    // Stack decode for normal tickets (<= 1024 base64 chars -> <= 768 bytes);
+    // fall back to heap decode for oversized inputs.
+    if old_payload.len() <= 1024 && new_payload.len() <= 1024 {
+        let mut old_buf = [0u8; 780];
+        let mut new_buf = [0u8; 780];
+        let Some(old_len) = crate::b64::decode_url_slice(old_payload, &mut old_buf) else {
+            return false;
+        };
+        let Some(new_len) = crate::b64::decode_url_slice(new_payload, &mut new_buf) else {
+            return false;
+        };
+        let Ok(a) =
+            serde_json::from_slice::<TicketKeyRef<'_>>(old_buf.get(..old_len).unwrap_or(&[]))
+        else {
+            return false;
+        };
+        let Ok(b) =
+            serde_json::from_slice::<TicketKeyRef<'_>>(new_buf.get(..new_len).unwrap_or(&[]))
+        else {
+            return false;
+        };
+        return a.t.as_str() == b.t.as_str() && a.k.as_str() == b.k.as_str();
+    }
+    let (Some(old_bytes), Some(new_bytes)) =
+        (crate::b64::decode_url(old_payload), crate::b64::decode_url(new_payload))
+    else {
+        return false;
+    };
+    let Ok(a) = serde_json::from_slice::<TicketKeyRef<'_>>(&old_bytes) else {
+        return false;
+    };
+    let Ok(b) = serde_json::from_slice::<TicketKeyRef<'_>>(&new_bytes) else {
+        return false;
+    };
+    a.t.as_str() == b.t.as_str() && a.k.as_str() == b.k.as_str()
 }
 
 async fn run(
@@ -130,7 +179,7 @@ async fn run(
                 }
                 // Bounded, cancellable retry delay (the task is aborted on reset).
                 tokio::time::sleep(backoff).await;
-                backoff = (backoff * 2).min(Duration::from_secs(5));
+                backoff = backoff.saturating_mul(2).min(Duration::from_secs(5));
             }
         }
     }
@@ -207,3 +256,30 @@ async fn session(
 #[cfg(test)]
 #[path = "relay_pool_seeded_tests.rs"]
 mod seeded_tests;
+
+#[cfg(test)]
+mod same_key_tests {
+    use super::*;
+    use crate::keys::SigningKey;
+    use crate::ticket;
+
+    #[test]
+    fn same_key_matches_identity_and_ignores_expiry() {
+        let auth = SigningKey::from_seed([0x55u8; 32]);
+        let k1 = [1u8; 32];
+        let k2 = [2u8; 32];
+        let t1 = ticket::issue(&auth, "acme\"1", &k1, 1000);
+        let t2 = ticket::issue(&auth, "acme\"1", &k1, 9000);
+        let t_other_key = ticket::issue(&auth, "acme\"1", &k2, 9000);
+        let t_other_net = ticket::issue(&auth, "other", &k1, 9000);
+        assert!(same_key(&t1, &t2));
+        assert!(!same_key(&t1, &t_other_key));
+        assert!(!same_key(&t1, &t_other_net));
+        assert!(!same_key("not-a-ticket", &t1));
+
+        let huge = "x".repeat(900);
+        let big1 = ticket::issue(&auth, &huge, &k1, 1000);
+        let big2 = ticket::issue(&auth, &huge, &k1, 2000);
+        assert!(same_key(&big1, &big2));
+    }
+}
