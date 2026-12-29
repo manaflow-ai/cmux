@@ -640,30 +640,39 @@ async fn info_and_queue_reads_do_not_rehydrate_cold_archived_chat() {
 
     // Both default `_acpmux/info` (as `acpmux-mesh-read`, CLI, and app send) and
     // `waitLogs: false` must answer with `coldArchive`, `logsLoading: false`, and keep it cold.
-    let replies = exchange(
+    let info_replies = exchange(
         &hub,
         Origin::Peer,
         &[
             (method::MUX_INFO, json!({"sessionId": id})),
             (method::MUX_INFO, json!({"sessionId": id, "waitLogs": false})),
+        ],
+    )
+    .await;
+    for idx in [1, 2] {
+        let info = info_replies[idx].as_ref().expect("info must succeed on cold chat");
+        assert_eq!(info["sessionId"], json!(id));
+        assert_eq!(info["logsLoading"], json!(false));
+        assert!(info["coldArchive"].is_object(), "coldArchive preview preserved: {info}");
+    }
+    // Wait briefly for any mistakenly-spawned background time-breakdown task to run.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(hub.store.is_cold(id), "_acpmux/info must never rehydrate a cold-archived chat");
+
+    let queue_replies = exchange(
+        &hub,
+        Origin::Peer,
+        &[
             (method::MUX_QUEUE_GET, json!({"sessionId": id, "promptId": "missing"})),
             (method::MUX_QUEUE_TEXT, json!({"sessionId": id, "promptId": "missing"})),
         ],
     )
     .await;
-    for idx in [1, 2] {
-        let info = replies[idx].as_ref().expect("info must succeed on cold chat");
-        assert_eq!(info["sessionId"], json!(id));
-        assert_eq!(info["logsLoading"], json!(false));
-        assert!(info["coldArchive"].is_object(), "coldArchive preview preserved: {info}");
-    }
-    assert!(replies[3].is_err(), "queue_get on cold chat reports missing prompt");
-    assert!(replies[4].is_err(), "queue_text on cold chat reports missing prompt");
-    // Wait briefly for any mistakenly-spawned background time-breakdown task to run.
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(queue_replies[1].is_err(), "queue_get on cold chat reports missing prompt");
+    assert!(queue_replies[2].is_err(), "queue_text on cold chat reports missing prompt");
     assert!(
         hub.store.is_cold(id),
-        "_acpmux/info and queue reads must never rehydrate a cold-archived chat"
+        "_acpmux/queue_get and _acpmux/queue_text must never rehydrate a cold-archived chat"
     );
     hub.shutdown_all().await;
 }
