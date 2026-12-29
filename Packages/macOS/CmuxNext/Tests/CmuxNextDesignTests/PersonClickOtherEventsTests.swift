@@ -106,12 +106,17 @@ import Testing
         }
     }
 
-    /// A mouse-up that never came: the pointer moves with the button up, and the click is over.
-    @Test func aMoveWithTheButtonUpEndsTheClick() throws {
+    /// A mouse-up that never came: the pointer moves, or enters or leaves a button (all the prompts' buttons ask for),
+    /// with the button up, and the click is over. With the button still held the same event leaves the click whole.
+    @Test(arguments: [NSEvent.EventType.mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate])
+    func thePointersEventWithTheButtonUpEndsTheClick(_ type: NSEvent.EventType) throws {
         let prompt = Prompt()
         try prompt.half(.leftMouseDown)
+        prompt.send(Self.typed(type))
+        #expect(try prompt.half(.leftMouseUp), "the button still held")
+        try prompt.half(.leftMouseDown)
         prompt.held = false
-        prompt.send(Self.typed(.mouseMoved))
+        prompt.send(Self.typed(type))
         #expect(try !prompt.half(.leftMouseUp))
         #expect(prompt.click.lastMiss == "the button came up during it, with no mouse-up sent")
         // A new click works.
