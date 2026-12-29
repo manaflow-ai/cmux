@@ -29,26 +29,36 @@ export function isImageMedia(file: Pick<File, "name" | "type">): boolean {
   return isImageFile(file) || file.type.startsWith("image/") || EXTRA_IMAGE_NAME.test(file.name);
 }
 
+const MIME_BY_EXT = new Map<string, string>(
+  Object.entries({
+    mov: "video/quicktime",
+    mp4: "video/mp4",
+    m4v: "video/mp4",
+    webm: "video/webm",
+    mkv: "video/x-matroska",
+    avi: "video/x-msvideo",
+    ogv: "video/ogg",
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    heic: "image/heic",
+    heif: "image/heif",
+    svg: "image/svg+xml",
+    tiff: "image/tiff",
+    tif: "image/tiff",
+    bmp: "image/bmp",
+    avif: "image/avif",
+  }),
+);
+
 function fallbackMimeType(file: Pick<File, "name" | "type">): string {
   if (file.type) return file.type;
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith(".mov")) return "video/quicktime";
-  if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) return "video/mp4";
-  if (lower.endsWith(".webm")) return "video/webm";
-  if (lower.endsWith(".mkv")) return "video/x-matroska";
-  if (lower.endsWith(".avi")) return "video/x-msvideo";
-  if (lower.endsWith(".ogv")) return "video/ogg";
-  if (lower.endsWith(".png")) return "image/png";
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (lower.endsWith(".gif")) return "image/gif";
-  if (lower.endsWith(".webp")) return "image/webp";
-  if (lower.endsWith(".heic")) return "image/heic";
-  if (lower.endsWith(".heif")) return "image/heif";
-  if (lower.endsWith(".svg")) return "image/svg+xml";
-  if (lower.endsWith(".tiff") || lower.endsWith(".tif")) return "image/tiff";
-  if (lower.endsWith(".bmp")) return "image/bmp";
-  if (lower.endsWith(".avif")) return "image/avif";
-  return "application/octet-stream";
+  const dot = file.name.lastIndexOf(".");
+  if (dot < 0 || dot === file.name.length - 1) return "application/octet-stream";
+  const ext = file.name.slice(dot + 1).toLowerCase();
+  return MIME_BY_EXT.get(ext) ?? "application/octet-stream";
 }
 
 export type AnnotationAttachmentOptions = {

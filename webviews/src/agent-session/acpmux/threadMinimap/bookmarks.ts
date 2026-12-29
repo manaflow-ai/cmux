@@ -50,7 +50,16 @@ function settle(sessionId: string, list: number[]): void {
   // The same marks as shown (a chat's first read finding none, most often): the set stays, so no
   // rail or pin renders again for it, a chat switch's frame included.
   const was = marks.get(sessionId) ?? NONE;
-  if (was.size === next.size && [...next].every((seq) => was.has(seq))) return;
+  if (was.size === next.size) {
+    let same = true;
+    for (const seq of next) {
+      if (!was.has(seq)) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return;
+  }
   marks = new Map(marks).set(sessionId, next);
   emit();
 }
@@ -84,9 +93,14 @@ function load(sessionId: string): void {
       if (via !== transport) return;
       const held = seqs(reply) ?? [];
       settle(sessionId, held);
-      for (const { key, seq } of localMarks(sessionId))
-        if (seq === undefined || held.includes(seq)) forgetLocalMark(key);
+      const migrated = localMarks(sessionId);
+      if (migrated.length === 0) return;
+      const heldSet = held.length > 0 ? new Set(held) : undefined;
+      for (let i = 0; i < migrated.length; i += 1) {
+        const { key, seq } = migrated[i]!;
+        if (seq === undefined || heldSet?.has(seq)) forgetLocalMark(key);
         else toggleWith(via, sessionId, seq, true, () => forgetLocalMark(key));
+      }
     },
     () => {
       // Unreachable or an older acpmux: no marks (the ones kept from the connection before go too),
@@ -138,9 +152,12 @@ function toggleWith(via: BookmarkTransport, sessionId: string, seq: number, on: 
   );
 }
 
+const PROMPT_SEQ_RE = /^user-(\d+)$/;
+const MARK_SEQ_RE = /^(?:user-(\d+)(?::inbox:.+)?|summary-(\d+))$/;
+
 /// The seq of a prompt row (`user-<seq>`), or undefined for a row acpmux has not logged yet.
 export function promptSeq(rowId: string): number | undefined {
-  const match = /^user-(\d+)$/.exec(rowId);
+  const match = PROMPT_SEQ_RE.exec(rowId);
   const seq = match ? Number(match[1]) : NaN;
   return Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
 }
@@ -152,7 +169,7 @@ export function promptSeq(rowId: string): number | undefined {
 /// so its rail tick and row carry a bookmark like every other prompt (Leo, 2026-11-03: "it's also
 /// sometimes a bit weird how there's no bookmarks available").
 export function markSeq(rowId: string): number | undefined {
-  const match = /^(?:user-(\d+)(?::inbox:.+)?|summary-(\d+))$/.exec(rowId);
+  const match = MARK_SEQ_RE.exec(rowId);
   const seq = match ? Number(match[1] ?? match[2]) : NaN;
   return Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
 }
@@ -191,9 +208,17 @@ const currentVersion = () => version;
 /// The marks this pane kept for `sessionId` in localStorage: each key and its seq (none if unreadable).
 function localMarks(sessionId: string): { key: string; seq: number | undefined }[] {
   const prefix = `${sessionId}#user-`;
-  return readLocalMarks()
-    .filter((key) => key.startsWith(prefix))
-    .map((key) => ({ key, seq: promptSeq(key.slice(sessionId.length + 1).split("#")[0] ?? "") }));
+  const all = readLocalMarks();
+  const out: { key: string; seq: number | undefined }[] = [];
+  const start = sessionId.length + 1;
+  for (let i = 0; i < all.length; i += 1) {
+    const key = all[i]!;
+    if (!key.startsWith(prefix)) continue;
+    const hash = key.indexOf("#", start);
+    const rowId = hash >= 0 ? key.slice(start, hash) : key.slice(start);
+    out.push({ key, seq: promptSeq(rowId) });
+  }
+  return out;
 }
 
 const EMPTY_LOCAL_MARKS: readonly string[] = [];

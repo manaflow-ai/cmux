@@ -21,7 +21,7 @@
 //! in a work tree that was made so and when the link comes after git's
 //! listing.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use cmux_git::diff::ScopeError;
@@ -154,14 +154,22 @@ fn entry(
         // `--no-renames`, so git prints no `2` record: that form is read
         // only so that a record of it would not be read as another kind.
         Some(b'1' | b'2') => {
-            let fields: Vec<&[u8]> = record
-                .splitn(if kind == Some(b'2') { 10 } else { 9 }, |byte| *byte == b' ')
-                .collect();
-            let field = |index: usize| fields.get(index).copied().unwrap_or_default();
+            let limit = if kind == Some(b'2') { 10 } else { 9 };
+            let mut fields: [&[u8]; 10] = [b""; 10];
+            let mut count = 0usize;
+            for part in record.splitn(limit, |byte| *byte == b' ') {
+                if let Some(slot) = fields.get_mut(count) {
+                    *slot = part;
+                    count = count.saturating_add(1);
+                }
+            }
+            let field = |index: usize| {
+                if index < count { fields.get(index).copied().unwrap_or_default() } else { b"" }
+            };
             let (staged, unstaged) =
                 (field(1).first() != Some(&b'.'), field(1).get(1) != Some(&b'.'));
             let (head, index, tree) = ((field(3), field(6)), (field(4), field(7)), field(5));
-            let path = fields.last().copied().unwrap_or_default();
+            let path = if count > 0 { field(count.saturating_sub(1)) } else { b"" };
             let (from, to) = match scope {
                 Scope::Uncommitted | Scope::Branch => (head, None),
                 Scope::Unstaged if unstaged => (index, None),
@@ -238,8 +246,8 @@ impl WorkTree<'_> {
         let relative = path_from_bytes(path);
         // A path with a link, a file or nothing in a folder's place is not
         // in the work tree.
-        let Ok(entry) = self.tree.entry(&relative) else { return Ok(b"none".to_vec()) };
-        let path = self.repository.root.join(&relative);
+        let Ok(entry) = self.tree.entry(relative.as_ref()) else { return Ok(b"none".to_vec()) };
+        let path = self.repository.root.join(relative.as_ref());
         if !submodule {
             return Ok(self.files.token(&path, &entry));
         }
@@ -374,23 +382,34 @@ impl Digest {
     }
 
     fn hex(self) -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut digits = Sha256::new();
         digits.update(self.process);
         digits.update(self.parts.finalize());
-        digits.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+        let hash = digits.finalize();
+        let mut out = vec![0u8; 64];
+        for (&byte, pair) in hash.iter().zip(out.chunks_exact_mut(2)) {
+            if let [hi, lo] = pair {
+                *hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+                *lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+            }
+        }
+        String::from_utf8(out).unwrap_or_default()
     }
 }
 
 /// A path git printed, byte for byte where the platform allows.
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+fn path_from_bytes(bytes: &[u8]) -> std::borrow::Cow<'_, Path> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+        std::borrow::Cow::Borrowed(Path::new(std::ffi::OsStr::from_bytes(bytes)))
     }
     #[cfg(not(unix))]
     {
-        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+        std::borrow::Cow::Owned(std::path::PathBuf::from(
+            String::from_utf8_lossy(bytes).into_owned(),
+        ))
     }
 }
 

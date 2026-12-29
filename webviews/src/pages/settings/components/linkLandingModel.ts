@@ -96,8 +96,16 @@ export function useLinkLanding(
     const hold = (element: HTMLElement) => {
       if (!(root instanceof Element)) return;
       const block: ScrollLogicalPosition = scroll || !element.hasAttribute("data-row-key") ? "start" : "center";
+      let sawVisibleSize = root.clientWidth > 0 || root.clientHeight > 0;
       const stopResize = observeElementResize(root, () => {
-        if (element.isConnected) element.scrollIntoView?.({ block });
+        if (!element.isConnected) return;
+        const rect = root.getBoundingClientRect();
+        const hasSize = rect.width > 0 || rect.height > 0 || root.clientWidth > 0 || root.clientHeight > 0;
+        if (hasSize) sawVisibleSize = true;
+        else if (sawVisibleSize) return;
+        return () => {
+          if (element.isConnected) element.scrollIntoView?.({ block });
+        };
       });
       const release = () => stopHold();
       const until = setTimeout(release, LINK_HOLD_MS);
