@@ -1,0 +1,112 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "session-info-source",
+  "title": "Session Info source open across a return",
+  "why": "A pending local source loses its action while remote. Back on Mac, the same file opens once and an old refusal cannot replace it.",
+  "backend": "warm-web-daemon",
+  "capture": {
+    "fps": 60,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 10
+  },
+  "budgets": {
+    "p95_frame_ms": 16.67,
+    "p99_frame_ms": 20.0,
+    "max_dropped_frames": 2,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/agent-session/acpmux/session-info/SourcesSection.tsx",
+      "webviews/src/agent-session/acpmux/session-info/native/useNativeSourceFiles.ts"
+    ]
+  },
+  "fixture": {
+    "id": "session-info-source",
+    "seed": 1701,
+    "gallery_entry": "agent-pane.session-info-continuity",
+    "description": "One local chat with an SSH target and a relative file. The fixture host holds its first reply.",
+    "host_world": {
+      "workspaces": 1,
+      "sessions": 1,
+      "theme": "dark",
+      "viewport": {
+        "width": 760,
+        "height": 520
+      }
+    }
+  },
+  "web_shots": [
+    {
+      "name": "web-return",
+      "label": "Web panel · Local file after return and stale refusal",
+      "gallery": "agent-pane.session-info-continuity/web",
+      "theme": "dark",
+      "viewport": {
+        "width": 760,
+        "height": 520
+      },
+      "actions": [
+        { "type": "click", "selector": "button.acpmux-session-info-source__link" },
+        { "type": "click", "selector": "button.acpmux-session-info-source__link" },
+        { "type": "click", "selector": "[data-location]" },
+        { "type": "waitForSelector", "selector": "[data-section=\"sources\"]:not(:has(button.acpmux-session-info-source__link))" },
+        { "type": "click", "selector": "[data-location]" },
+        { "type": "click", "selector": "button.acpmux-session-info-source__link" },
+        { "type": "click", "selector": "[data-refuse]" }
+      ],
+      "hit_test_selectors": [
+        "[data-opens=\"2\"]",
+        "button.acpmux-session-info-source__link"
+      ],
+      "telemetry": true,
+      "telemetry_frames": 8
+    },
+    {
+      "name": "native-model-return",
+      "label": "Native model · Local file after return and stale refusal",
+      "gallery": "agent-pane.session-info-continuity/native-model",
+      "theme": "dark",
+      "viewport": {
+        "width": 760,
+        "height": 520
+      },
+      "actions": [
+        { "type": "click", "selector": "[data-file]:enabled" },
+        { "type": "click", "selector": "[data-file]:enabled" },
+        { "type": "click", "selector": "[data-location]" },
+        { "type": "waitForSelector", "selector": "[data-file]:disabled" },
+        { "type": "click", "selector": "[data-location]" },
+        { "type": "click", "selector": "[data-file]:enabled" },
+        { "type": "click", "selector": "[data-refuse]" }
+      ],
+      "hit_test_selectors": [
+        "[data-opens=\"2\"]",
+        "[data-file]:enabled:not([data-tone=\"failed\"])"
+      ],
+      "telemetry": true,
+      "telemetry_frames": 8
+    }
+  ],
+  "steps": [
+    {
+      "name": "Web panel · Local file after return and stale refusal",
+      "shot": "web-return",
+      "keyframe": true
+    },
+    {
+      "name": "Native model · Local file after return and stale refusal",
+      "shot": "native-model-return",
+      "keyframe": true
+    }
+  ],
+  "assertions": [
+    "zero_element_overlap",
+    "zero_clipped_text",
+    "zero_horizontal_overflow",
+    "wcag_contrast_pass"
+  ],
+  "cleanup": []
+}
