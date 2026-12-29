@@ -2630,30 +2630,48 @@ def refresh_packages(tree: Path, before: str, head: str) -> None:
 LS_REMOTE_SECONDS = 20
 
 
+def pr_commit_on_origin(head: str, pr: object) -> bool:
+    """Whether GitHub confirms PR is a same-repository pull request (not a fork) containing HEAD as its head
+    or one of its commits. Survives a PR squash-merging (branch deleted) or receiving a follow-up push during
+    flow-before without ever trusting a fork commit."""
+    if not head or not isinstance(pr, int) or pr <= 0 or not shutil.which("gh"):
+        return False
+    try:
+        done = subprocess.run(
+            ["gh", "pr", "view", str(pr), "--repo", "manaflow-ai/cmux", "--json",
+             "isCrossRepository,headRefOid,commits"],
+            capture_output=True, text=True, timeout=LS_REMOTE_SECONDS,
+        )
+        view = json.loads(done.stdout) if done.returncode == 0 and done.stdout else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+    if view.get("isCrossRepository") is not False:
+        return False
+    if view.get("headRefOid") == head:
+        return True
+    commits = view.get("commits")
+    if isinstance(commits, list):
+        return any(isinstance(c, dict) and c.get("oid") == head for c in commits)
+    return False
+
+
 def origin_heads(repo: Path, head: str, pr: int | None = None) -> list[str]:
     """The commits origin's branches point at. Checks local `refs/remotes/origin/*` first (instant, fork-safe
-    because only origin refs and same-repo verified branches live there, and survives a PR merging or pushing
-    while a look's before stage runs). Only queries `git ls-remote --heads origin` when HEAD is not already in
-    local origin refs. On timeout, falls back to GitHub PR metadata. A nonzero `git ls-remote` exit raises Usage."""
+    because only origin refs and same-repo verified branches live there). Otherwise queries
+    `git ls-remote --heads origin` (nonzero exit raises Usage), and when HEAD is still absent (e.g. its PR
+    merged and deleted its branch, received a follow-up push during flow-before, or ls-remote timed out),
+    checks GitHub PR metadata via pr_commit_on_origin."""
     local_tips = git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin", check=False).split()
     if head and head in local_tips:
         return local_tips
+    remote_tips: list[str] = []
     try:
         remote_tips = git(repo, "ls-remote", "--heads", "origin", timeout=LS_REMOTE_SECONDS).split()
-        return remote_tips + [t for t in local_tips if t not in remote_tips]
     except subprocess.TimeoutExpired:
         pass
-    tips = list(local_tips)
-    if head not in tips and pr and shutil.which("gh"):
-        try:
-            done = subprocess.run(["gh", "pr", "view", str(pr), "--repo", "manaflow-ai/cmux", "--json",
-                                   "isCrossRepository,headRefOid"], capture_output=True, text=True,
-                                  timeout=LS_REMOTE_SECONDS)
-            view = json.loads(done.stdout) if done.returncode == 0 else {}
-            if view.get("isCrossRepository") is False and view.get("headRefOid") == head:
-                tips.append(head)
-        except (subprocess.TimeoutExpired, ValueError):
-            pass
+    tips = remote_tips + [t for t in local_tips if t not in remote_tips]
+    if head and head not in tips and pr_commit_on_origin(head, pr):
+        tips.append(head)
     return tips
 
 
@@ -3277,16 +3295,36 @@ def start_dev_server_behind(tree: Path, side: Side, env: dict) -> int | None:
     return started.pid
 
 
-def squash_landed(repo: Path, pr: object) -> bool:
+def squash_landed(repo: Path, pr: object, *, refresh: bool = False) -> bool:
     """Whether pull request PR is on feat-cmux-next as a squash merge: a first-parent commit whose subject ends
     "(#PR)", which only cmux's writers can put there. A squash-merged head is an ancestor of nothing and its
     branch is deleted, yet refs/pull/PR/head (what the look fetched) keeps it: it is landed code, not a fork's
-    (cmux#62289, 2026-11-27: "19e26fb953a4 is on no branch of origin", the look kept only the default scene)."""
+    (cmux#62289, 2026-11-27: "19e26fb953a4 is on no branch of origin", the look kept only the default scene).
+    When REFRESH is true and the local base tip predates a merge that happened during flow-before, fetch the
+    base branch tip once and re-check recent first-parent commits on FETCH_HEAD."""
     if not isinstance(pr, int) or pr <= 0:
         return False
+    suffix = f"(#{pr})"
+    tip = base_tip(repo)
     listed = subprocess.run(["git", "-C", str(repo), "log", "--first-parent", "--format=%s", "-F",
-                             f"--grep=(#{pr})", base_tip(repo)], capture_output=True, text=True)
-    return listed.returncode == 0 and any(line.rstrip().endswith(f"(#{pr})") for line in listed.stdout.splitlines())
+                             f"--grep={suffix}", tip], capture_output=True, text=True)
+    if listed.returncode == 0 and any(line.rstrip().endswith(suffix) for line in listed.stdout.splitlines()):
+        return True
+    if refresh and tip.startswith("origin/"):
+        branch = tip[len("origin/"):]
+        try:
+            fetched = subprocess.run(["git", "-C", str(repo), "fetch", "--no-tags", "origin", branch],
+                                     capture_output=True, text=True, timeout=LS_REMOTE_SECONDS)
+            if fetched.returncode == 0:
+                fresh = subprocess.run(["git", "-C", str(repo), "log", "--first-parent", "-n", "200",
+                                        "--format=%s", "-F", f"--grep={suffix}", "FETCH_HEAD"],
+                                       capture_output=True, text=True)
+                return fresh.returncode == 0 and any(
+                    line.rstrip().endswith(suffix) for line in fresh.stdout.splitlines()
+                )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return False
 
 
 def kept_web(tree_dir: Path, planned: dict, kept: dict | None) -> tuple[str | None, dict | None]:
@@ -3396,20 +3434,21 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         widen_sparse(tree)
     if tree is None:
         # A dev server runs the head's own code here: only a head on a branch of origin or already merged.
-        origin_query_failed = False
-        try:
-            tips = origin_heads(repo, head, planned.get("pr"))
-        except Usage:
-            origin_query_failed = True
-            tips = []
-        merged = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", head, base_tip(repo)],
-                                capture_output=True).returncode == 0
-        if head not in tips and not merged:
-            merged = squash_landed(repo, planned.get("pr"))
-        if head not in tips and not merged:
-            if origin_query_failed:
-                raise LookError(f"could not list origin branches to verify {head[:12]} for local dev server execution")
-            raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
+        if planned.get("origin_verified") is not True:
+            origin_query_failed = False
+            try:
+                tips = origin_heads(repo, head, planned.get("pr"))
+            except Usage:
+                origin_query_failed = True
+                tips = []
+            merged = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", head, base_tip(repo)],
+                                    capture_output=True).returncode == 0
+            if head not in tips and not merged:
+                merged = squash_landed(repo, planned.get("pr"), refresh=not origin_query_failed)
+            if head not in tips and not merged:
+                if origin_query_failed:
+                    raise LookError(f"could not list origin branches to verify {head[:12]} for local dev server execution")
+                raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
         tree = web_checkout(repo, head, scratch, cache_dir() / "web-trees" / side.name, side.state())
         side.remember(worktree=str(tree), repo=str(repo))
     # A run's reused copy: the dev server the last run started for this checkout is still up (Side.stop kept it),
@@ -5029,6 +5068,12 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 built_app = build_swift_app(repo, planned, args.source, scratch)
         if (built_app is None or swapped) and "web" in planned["layers"] and src_tree is None:
             look_web_prefetch = LookWebPrefetch(planned, app_abi=hot().app_abi(built_app or the_app))
+            if not getattr(args, "as_shipped", False):
+                try:
+                    if planned["head"] in origin_heads(repo, planned["head"], planned.get("pr")):
+                        planned["origin_verified"] = True
+                except (Usage, LookError, OSError, subprocess.SubprocessError):
+                    pass
 
         nightly_sha_raw = str((receipt.get("app") or {}).get("commit") or "")
         # Info.plist CMUXCommit is typically a 7-char short SHA (e.g. "2f4b198"), while baseline_cache requires
