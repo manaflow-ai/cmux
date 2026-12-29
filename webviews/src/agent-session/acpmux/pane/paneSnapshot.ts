@@ -2532,14 +2532,19 @@ export function paneSnapshotEffect({
                 : lastOfferedModel(String(harness), catalogRef.current, folder);
             const picked = asked && asked !== start?.model ? asked : undefined;
             // A typed combo's effort and Fast (ComposerPickers `combo`), held for the new session.
-            const held =
-              options && typeof options === "object"
-                ? Object.fromEntries(
-                    Object.entries(options as Record<string, unknown>).filter(
-                      (entry): entry is [string, string] => typeof entry[1] === "string",
-                    ),
-                  )
-                : {};
+            const held: Record<string, string> = {};
+            let hasHeld = false;
+            if (options && typeof options === "object") {
+              const rawOptions = options as Record<string, unknown>;
+              for (const key in rawOptions) {
+                if (!Object.hasOwn(rawOptions, key)) continue;
+                const val = rawOptions[key];
+                if (typeof val === "string") {
+                  held[key] = val;
+                  hasHeld = true;
+                }
+              }
+            }
             // The mode last picked for this harness in this bucket (newChatMode.ts), validated against
             // its own modes (harnessAccess.ts): restored only when switching from another harness.
             const targetHarness = String(harness);
@@ -2553,7 +2558,7 @@ export function paneSnapshotEffect({
             return harnessSwitch.switchTo(targetHarness, chosen, {
               deferred: deferred === true,
               ...(picked ? { model: picked } : {}),
-              ...(Object.keys(held).length > 0 ? { options: held } : {}),
+              ...(hasHeld ? { options: held } : {}),
               ...(rememberedMode ? { rememberedMode } : {}),
             });
           }
@@ -3642,12 +3647,25 @@ export function paneSnapshotEffect({
 function redrawCause(before: AcpmuxSnapshot, after: AcpmuxSnapshot): string {
   const a = before as unknown as Record<string, unknown>;
   const b = after as unknown as Record<string, unknown>;
-  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((key) => !Object.is(a[key], b[key]));
-  const parts = keys
-    .filter((key) => key !== "rows")
-    .sort()
-    .map((key) => (key === "connection" ? `connection(${String(a[key])}>${String(b[key])})` : key));
-  if (keys.includes("rows")) {
+  const changedKeys: string[] = [];
+  let rowsChanged = false;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key) || Object.is(a[key], b[key])) continue;
+    if (key === "rows") rowsChanged = true;
+    else changedKeys.push(key);
+  }
+  for (const key in b) {
+    if (!Object.hasOwn(b, key) || Object.hasOwn(a, key) || Object.is(a[key], b[key])) continue;
+    if (key === "rows") rowsChanged = true;
+    else changedKeys.push(key);
+  }
+  changedKeys.sort();
+  const parts: string[] = [];
+  for (let i = 0; i < changedKeys.length; i += 1) {
+    const key = changedKeys[i]!;
+    parts.push(key === "connection" ? `connection(${String(a[key])}>${String(b[key])})` : key);
+  }
+  if (rowsChanged) {
     const kinds = new Set<string>();
     let changed = 0;
     const n = Math.max(before.rows.length, after.rows.length);

@@ -4,6 +4,7 @@
 // they were reading would move down by a line under them (Leo, 2026-11-08: "if i have a tool call
 // expanded, the auto folding situation shouldn't collapse it when a new tool call comes in and the
 // folds reformat").
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { ANCHORED_COLLAPSE_EVENT } from "./foldAnchor";
 import { scrollListBy } from "./motionOwner";
 
@@ -47,7 +48,7 @@ function scrollerOf(node: HTMLElement): HTMLElement | undefined {
 /// reader is not looking at, never the text they are reading (holding it would scroll that text).
 /// Reads only the row's own lines.
 export function openedLineAt(box: HTMLElement | null): OpenedLine | undefined {
-  if (!box) return undefined;
+  if (!box || isPageHidden(box.ownerDocument)) return undefined;
   const lines = box.querySelectorAll<HTMLElement>(OPENED);
   if (!lines.length) return undefined;
   const scroller = scrollerOf(box);
@@ -69,7 +70,8 @@ export function openedLineAt(box: HTMLElement | null): OpenedLine | undefined {
 /// After the regroup: the same line found again and held where it was. The transcript (which answers
 /// the event) holds it through its placement passes; anywhere else the nearest scroller moves by it.
 export function keepOpenedLine(box: HTMLElement | null, line: OpenedLine): void {
-  const node = box?.querySelector<HTMLElement>(line.selector);
+  if (!box || isPageHidden(box.ownerDocument)) return;
+  const node = box.querySelector<HTMLElement>(line.selector);
   if (!node) return;
   const moved = node.getBoundingClientRect().top - line.top;
   if (Math.abs(moved) < 0.5) return;

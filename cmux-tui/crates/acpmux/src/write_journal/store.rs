@@ -28,11 +28,18 @@ pub trait JournalStore: Send + Sync {
     fn clear_through(&self, machine: &str, seq: u64) -> io::Result<()>;
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 enum Line {
     Cleared { through: u64 },
     Entry(Entry),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum LineRef<'a> {
+    Cleared { through: u64 },
+    Entry(&'a Entry),
 }
 
 /// One JSON-lines file per machine in a folder (`$ACPMUX_HOME/write-journal/` by convention),
@@ -58,8 +65,10 @@ impl FileJournalStore {
 
     /// The file for `machine`: its name hex-encoded, so any machine id is one safe file name.
     pub fn path_for(&self, machine: &str) -> PathBuf {
-        let name: String = machine.bytes().map(|b| format!("{b:02x}")).collect();
-        self.dir.join(format!("{name}.jsonl"))
+        let mut name = String::with_capacity(machine.len().saturating_mul(2) + 6);
+        crate::sha256::push_hex_lower(&mut name, machine.as_bytes());
+        name.push_str(".jsonl");
+        self.dir.join(name)
     }
 
     /// Creates the folder and makes its link in its parent durable, once per store.
@@ -112,10 +121,10 @@ fn read_lines(path: &Path) -> io::Result<JournalState> {
     Ok(state)
 }
 
-fn line_of(line: &Line) -> io::Result<String> {
-    let mut s = serde_json::to_string(line).map_err(invalid)?;
-    s.push('\n');
-    Ok(s)
+fn write_line(buf: &mut Vec<u8>, line: &LineRef<'_>) -> io::Result<()> {
+    serde_json::to_writer(&mut *buf, line).map_err(invalid)?;
+    buf.push(b'\n');
+    Ok(())
 }
 
 impl JournalStore for FileJournalStore {
@@ -131,8 +140,10 @@ impl JournalStore for FileJournalStore {
         drop_torn_tail(&path)?;
         let mut file = crate::home_fs::OpenOptions::new().create(true).append(true).open(&path)?;
         let before = file.metadata()?.len();
+        let mut line = Vec::with_capacity(256);
+        write_line(&mut line, &LineRef::Entry(entry))?;
         let written = file
-            .write_all(line_of(&Line::Entry(entry.clone()))?.as_bytes())
+            .write_all(&line)
             .and_then(|()| file.sync_data())
             // Always the folder too: the file may be new, or the replacement an earlier
             // `clear_through` renamed into place may not have reached the disk yet.
@@ -153,13 +164,15 @@ impl JournalStore for FileJournalStore {
         let path = self.path_for(machine);
         let state = read_lines(&path)?;
         let through = state.cleared_through.max(seq);
-        let mut text = line_of(&Line::Cleared { through })?;
-        for e in state.entries.into_iter().filter(|e| e.seq > through) {
-            text.push_str(&line_of(&Line::Entry(e))?);
+        let mut bytes =
+            Vec::with_capacity(state.entries.len().saturating_mul(192).saturating_add(48));
+        write_line(&mut bytes, &LineRef::Cleared { through })?;
+        for e in state.entries.iter().filter(|e| e.seq > through) {
+            write_line(&mut bytes, &LineRef::Entry(e))?;
         }
         // One copy name per file and process (`home_fs::write_durable`), synced, renamed, and
         // the folder synced: the rename itself is durable once the folder is.
-        crate::home_fs::write_durable(&path, text.as_bytes())
+        crate::home_fs::write_durable(&path, &bytes)
     }
 }
 
@@ -223,16 +236,30 @@ impl JournalStore for MemoryJournalStore {
     }
 
     fn append(&self, machine: &str, entry: &Entry) -> io::Result<()> {
-        self.guard().entry(machine.to_owned()).or_default().entries.push(entry.clone());
+        let mut all = self.guard();
+        if let Some(state) = all.get_mut(machine) {
+            state.entries.push(entry.clone());
+        } else {
+            all.insert(
+                machine.to_owned(),
+                JournalState { cleared_through: 0, entries: vec![entry.clone()] },
+            );
+        }
         Ok(())
     }
 
     fn clear_through(&self, machine: &str, seq: u64) -> io::Result<()> {
         let mut all = self.guard();
-        let state = all.entry(machine.to_owned()).or_default();
-        state.cleared_through = state.cleared_through.max(seq);
-        let through = state.cleared_through;
-        state.entries.retain(|e| e.seq > through);
+        if let Some(state) = all.get_mut(machine) {
+            state.cleared_through = state.cleared_through.max(seq);
+            let through = state.cleared_through;
+            state.entries.retain(|e| e.seq > through);
+        } else {
+            all.insert(
+                machine.to_owned(),
+                JournalState { cleared_through: seq, entries: Vec::new() },
+            );
+        }
         Ok(())
     }
 }

@@ -429,13 +429,60 @@ fn patch_page(
 /// page zero with the same bytes but a different listing (say `complete`
 /// changed) is a different revision and can never lend its listing to an
 /// earlier reader's continuation, or the reverse.
+struct Sha256BufWriter {
+    hasher: sha2::Sha256,
+    buf: [u8; 512],
+    len: usize,
+}
+
+impl Sha256BufWriter {
+    fn new(hasher: sha2::Sha256) -> Self {
+        Self { hasher, buf: [0u8; 512], len: 0 }
+    }
+
+    fn finish(mut self) -> [u8; 32] {
+        use sha2::Digest as _;
+        if let Some(filled) = self.buf.get(..self.len) {
+            self.hasher.update(filled);
+        }
+        self.hasher.finalize().into()
+    }
+}
+
+impl std::io::Write for Sha256BufWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        use sha2::Digest as _;
+        if self.len + bytes.len() > self.buf.len() {
+            if let Some(filled) = self.buf.get(..self.len) {
+                self.hasher.update(filled);
+            }
+            self.len = 0;
+            if bytes.len() >= self.buf.len() {
+                self.hasher.update(bytes);
+                return Ok(bytes.len());
+            }
+        }
+        if let Some(dst) = self.buf.get_mut(self.len..self.len + bytes.len()) {
+            dst.copy_from_slice(bytes);
+            self.len += bytes.len();
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn page_revision(window: &GitWindow, metadata: &Value) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     hash.update(window.sha256.as_bytes());
     hash.update([0]);
-    hash.update(metadata.to_string().as_bytes());
-    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut writer = Sha256BufWriter::new(hash);
+    let _ = serde_json::to_writer(&mut writer, metadata);
+    let digest = writer.finish();
+    crate::hex_lower(&digest)
 }
 
 fn page_value(
@@ -759,6 +806,50 @@ mod count_newlines_tests {
                 let expected = word.iter().filter(|&&x| x == b'\n').count() as u64;
                 assert_eq!(count_newlines(&word), expected, "pair ({a:#x}, {b:#x})");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod sha256_buf_writer_tests {
+    use super::*;
+
+    #[test]
+    fn sha256_buf_writer_matches_reference_across_buffer_boundaries_and_unicode() {
+        use sha2::{Digest, Sha256};
+
+        let reference = |prefix: &str, metadata: &Value| -> String {
+            let mut hash = Sha256::new();
+            hash.update(prefix.as_bytes());
+            hash.update([0]);
+            hash.update(metadata.to_string().as_bytes());
+            format!("{:x}", hash.finalize())
+        };
+        let streaming = |prefix: &str, metadata: &Value| -> String {
+            let mut hash = Sha256::new();
+            hash.update(prefix.as_bytes());
+            hash.update([0]);
+            let mut writer = Sha256BufWriter::new(hash);
+            serde_json::to_writer(&mut writer, metadata).unwrap();
+            crate::hex_lower(&writer.finish())
+        };
+
+        let prefix = "0123456789abcdef".repeat(4);
+        for v in [serde_json::json!({}), serde_json::json!({"complete": true, "files": 3})] {
+            assert_eq!(streaming(&prefix, &v), reference(&prefix, &v));
+        }
+        // Sweep across the 512-byte Sha256BufWriter flush boundary + multi-flush + Unicode
+        for pad in [490usize, 498, 500, 501, 502, 512, 600, 1400] {
+            let meta = serde_json::json!({
+                "complete": true,
+                "note": "x".repeat(pad),
+                "unicode": "über 🚀 日本語",
+            });
+            assert_eq!(
+                streaming(&prefix, &meta),
+                reference(&prefix, &meta),
+                "mismatch at pad={pad}"
+            );
         }
     }
 }

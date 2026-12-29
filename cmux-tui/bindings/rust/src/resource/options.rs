@@ -983,12 +983,16 @@ pub struct RendererGrantOptions {
     pub ttl_ms: Option<u32>,
 }
 
-fn encode_hex(bytes: [u8; 16]) -> String {
+pub(crate) fn push_hex(output: &mut String, bytes: &[u8]) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(32);
-    for byte in bytes {
-        output.push(char::from(HEX[(byte >> 4) as usize]));
-        output.push(char::from(HEX[(byte & 0x0f) as usize]));
+    for &byte in bytes {
+        output.push(char::from(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+        output.push(char::from(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
     }
+}
+
+fn encode_hex(bytes: [u8; 16]) -> String {
+    let mut output = String::with_capacity(32);
+    push_hex(&mut output, &bytes);
     output
 }

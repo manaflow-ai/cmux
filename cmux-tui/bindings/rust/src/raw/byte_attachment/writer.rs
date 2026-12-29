@@ -6,7 +6,7 @@ use crate::client::{CmuxError, Result};
 use crate::generated::Id;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use serde_json::{Map, Value, json};
+use serde::Serialize;
 use std::io::{ErrorKind, Write};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -16,6 +16,8 @@ use std::sync::atomic::Ordering;
 const SEND_CHUNK_BYTES: usize = 1024 * 1024;
 /// The daemon's inbound line limit (`transports.md`).
 const INBOUND_FRAME_LIMIT: usize = 16 * 1024 * 1024;
+/// Cap on retained reusable write buffer capacity after large pastes.
+const REUSABLE_WRITE_BUF_CAP: usize = 64 * 1024;
 
 /// Sends input and view-geometry commands on the attachment connection.
 /// `Clone + Send + Sync`; dropping the last clone detaches the view.
@@ -33,6 +35,33 @@ impl Drop for Handle {
     fn drop(&mut self) {
         let _ = detach(&self.shared);
     }
+}
+
+#[derive(Serialize)]
+struct ResizeFrame<'a> {
+    id: u64,
+    cmd: &'static str,
+    surface: Id,
+    lease: &'a str,
+    cols: u16,
+    rows: u16,
+}
+
+#[derive(Serialize)]
+struct SizingFrame {
+    id: u64,
+    cmd: &'static str,
+    surface: Id,
+    enabled: bool,
+    exclusive: bool,
+}
+
+#[derive(Serialize)]
+struct LeaseFrame<'a> {
+    id: u64,
+    cmd: &'static str,
+    surface: Id,
+    lease: &'a str,
 }
 
 impl ByteAttachmentWriter {
@@ -60,9 +89,7 @@ impl ByteAttachmentWriter {
     pub fn send_bytes(&self, bytes: &[u8]) -> Result<()> {
         let mut outbound = self.outbound()?;
         for chunk in bytes.chunks(SEND_CHUNK_BYTES) {
-            self.write(&mut outbound, "send", |fields| {
-                fields.insert("bytes".into(), json!(STANDARD.encode(chunk)));
-            })?;
+            write_send_chunk(self.shared(), &mut outbound, chunk)?;
         }
         Ok(())
     }
@@ -87,9 +114,13 @@ impl ByteAttachmentWriter {
         if let Some(size) = report.map(CellSize::clamped).or(outbound.last_reported) {
             self.report(&mut outbound, size)?;
         }
-        self.write(&mut outbound, "set-client-sizing", |fields| {
-            fields.insert("enabled".into(), json!(true));
-            fields.insert("exclusive".into(), json!(true));
+        let shared = self.shared();
+        write_serialized(shared, &mut outbound, "set-client-sizing", |id| SizingFrame {
+            id,
+            cmd: "set-client-sizing",
+            surface: shared.surface,
+            enabled: true,
+            exclusive: true,
         })
     }
 
@@ -98,9 +129,12 @@ impl ByteAttachmentWriter {
     pub fn release_geometry(&self) -> Result<()> {
         let mut outbound = self.outbound()?;
         outbound.last_reported = None;
-        let lease = self.lease().to_string();
-        self.write(&mut outbound, "release-attached-view-size", |fields| {
-            fields.insert("lease".into(), json!(lease));
+        let shared = self.shared();
+        write_serialized(shared, &mut outbound, "release-attached-view-size", |id| LeaseFrame {
+            id,
+            cmd: "release-attached-view-size",
+            surface: shared.surface,
+            lease: &shared.lease,
         })
     }
 
@@ -123,49 +157,88 @@ impl ByteAttachmentWriter {
     }
 
     fn report(&self, outbound: &mut Outbound, size: CellSize) -> Result<()> {
-        let lease = self.lease().to_string();
-        self.write(outbound, "resize-attached-view", |fields| {
-            fields.insert("lease".into(), json!(lease));
-            fields.insert("cols".into(), json!(size.cols));
-            fields.insert("rows".into(), json!(size.rows));
+        let shared = self.shared();
+        write_serialized(shared, outbound, "resize-attached-view", |id| ResizeFrame {
+            id,
+            cmd: "resize-attached-view",
+            surface: shared.surface,
+            lease: &shared.lease,
+            cols: size.cols,
+            rows: size.rows,
         })?;
         outbound.last_reported = Some(size);
         Ok(())
     }
-
-    fn write(
-        &self,
-        outbound: &mut Outbound,
-        command: &'static str,
-        fill: impl FnOnce(&mut Map<String, Value>),
-    ) -> Result<()> {
-        write_frame(self.shared(), outbound, command, fill)
-    }
 }
 
-/// Writes one request frame. A failed write poisons the connection, because
-/// the daemon may have received a partial line.
-fn write_frame(
+fn next_frame_id(outbound: &mut Outbound) -> u64 {
+    let id = outbound.next_id;
+    outbound.next_id = outbound.next_id.wrapping_add(1).max(super::FIRST_WRITER_ID);
+    id
+}
+
+/// Encodes `send {id, cmd, surface, bytes}` directly into `outbound.write_buf`
+/// without allocating an intermediate base64 `String` or `serde_json::Map`.
+fn write_send_chunk(shared: &Shared, outbound: &mut Outbound, chunk: &[u8]) -> Result<()> {
+    let id = next_frame_id(outbound);
+    let b64_len = base64::encoded_len(chunk.len(), true).unwrap_or(usize::MAX);
+    outbound.write_buf.clear();
+    outbound.write_buf.reserve(b64_len.saturating_add(64));
+    let _ = write!(
+        outbound.write_buf,
+        "{{\"id\":{id},\"cmd\":\"send\",\"surface\":{},\"bytes\":\"",
+        shared.surface
+    );
+    let b64_start = outbound.write_buf.len();
+    outbound.write_buf.resize(b64_start.saturating_add(b64_len), 0);
+    if let Some(dest) = outbound.write_buf.get_mut(b64_start..) {
+        let written = STANDARD
+            .encode_slice(chunk, dest)
+            .map_err(|error| CmuxError::Decode(error.to_string()))?;
+        outbound.write_buf.truncate(b64_start.saturating_add(written));
+    }
+    outbound.write_buf.extend_from_slice(b"\"}\n");
+    flush_frame(shared, outbound, id, "send")
+}
+
+/// Serializes a typed control frame directly into `outbound.write_buf`.
+fn write_serialized<T: Serialize>(
     shared: &Shared,
     outbound: &mut Outbound,
     command: &'static str,
-    fill: impl FnOnce(&mut Map<String, Value>),
+    build: impl FnOnce(u64) -> T,
 ) -> Result<()> {
-    let id = outbound.next_id;
-    outbound.next_id = outbound.next_id.wrapping_add(1).max(super::FIRST_WRITER_ID);
-    let mut fields = Map::new();
-    fields.insert("id".into(), json!(id));
-    fields.insert("cmd".into(), json!(command));
-    fields.insert("surface".into(), json!(shared.surface));
-    fill(&mut fields);
-    let mut encoded = serde_json::to_vec(&Value::Object(fields))
+    let id = next_frame_id(outbound);
+    let frame = build(id);
+    outbound.write_buf.clear();
+    serde_json::to_writer(&mut outbound.write_buf, &frame)
         .map_err(|error| CmuxError::Decode(error.to_string()))?;
-    if encoded.len() >= INBOUND_FRAME_LIMIT {
-        return Err(CmuxError::FrameTooLarge { size: encoded.len(), limit: INBOUND_FRAME_LIMIT });
+    outbound.write_buf.push(b'\n');
+    flush_frame(shared, outbound, id, command)
+}
+
+/// Writes the prepared newline-terminated frame in `outbound.write_buf`. A
+/// failed write poisons the connection, because the daemon may have received a
+/// partial line.
+fn flush_frame(
+    shared: &Shared,
+    outbound: &mut Outbound,
+    id: u64,
+    command: &'static str,
+) -> Result<()> {
+    let payload_len = outbound.write_buf.len().saturating_sub(1);
+    if payload_len >= INBOUND_FRAME_LIMIT {
+        if outbound.write_buf.capacity() > REUSABLE_WRITE_BUF_CAP {
+            outbound.write_buf = Vec::new();
+        }
+        return Err(CmuxError::FrameTooLarge { size: payload_len, limit: INBOUND_FRAME_LIMIT });
     }
-    encoded.push(b'\n');
     shared.track(id, command);
-    if let Err(error) = outbound.socket.write_all(&encoded) {
+    let write_result = outbound.socket.write_all(&outbound.write_buf);
+    if outbound.write_buf.capacity() > REUSABLE_WRITE_BUF_CAP {
+        outbound.write_buf = Vec::new();
+    }
+    if let Err(error) = write_result {
         shared.take_pending(id);
         let message = format!("{command} write failed: {error}");
         shared.set_poison(message.clone());
@@ -183,14 +256,16 @@ fn detach(shared: &Shared) -> Result<()> {
     }
     let ended = shared.ended.load(Ordering::Acquire)
         || shared.control.closed.load(Ordering::Acquire)
-        || shared.poison().is_some();
+        || lock(&shared.poisoned).is_some();
     let result = if ended {
         Ok(())
     } else {
         let mut outbound = lock(&shared.outbound);
-        let lease = shared.lease.clone();
-        write_frame(shared, &mut outbound, "detach-attached-view", |fields| {
-            fields.insert("lease".into(), json!(lease));
+        write_serialized(shared, &mut outbound, "detach-attached-view", |id| LeaseFrame {
+            id,
+            cmd: "detach-attached-view",
+            surface: shared.surface,
+            lease: &shared.lease,
         })
     };
     shared.shutdown();
