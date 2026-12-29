@@ -7,6 +7,7 @@ import {
   observeElementResize,
   type SharedResizeObserverHandle,
 } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   memo,
   useCallback,
@@ -434,17 +435,44 @@ function CatalogList({
     },
     [scrollElement],
   );
+  const pendingPlaceRef = useRef(false);
+  const pendingCardsRef = useRef(false);
   const placeLayout = useCallback(() => {
+    const element = space.current;
+    if (element && isPageHidden(element.ownerDocument)) {
+      pendingPlaceRef.current = true;
+      return;
+    }
+    pendingPlaceRef.current = false;
     preparePlace(false, false)?.();
   }, [preparePlace]);
   useLayoutEffect(placeLayout, [placeLayout, apps.length === 0, layout, card]);
   useLayoutEffect(() => {
     const listing = space.current?.closest(".apps-discover-list");
     if (!listing) return;
+    const doc = listing.ownerDocument;
+    let active = true;
     let observing = false;
-    const stop = observeElementResize(listing, () => preparePlace(true, observing));
+    if (isPageHidden(doc)) pendingPlaceRef.current = true;
+    const stopResize = observeElementResize(listing, () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pendingPlaceRef.current = true;
+        return;
+      }
+      pendingPlaceRef.current = false;
+      const commit = preparePlace(true, observing);
+      return commit
+        ? () => {
+            if (active) commit();
+          }
+        : undefined;
+    });
     observing = true;
-    return stop;
+    return () => {
+      active = false;
+      stopResize();
+    };
   }, [preparePlace]);
   const columns = grid ? gridColumns(box.width) : 1;
   const previous = useRef<CatalogRows | undefined>(undefined);
@@ -495,7 +523,13 @@ function CatalogList({
     own.observer ??= createSharedResizeBatchObserver((entries) => {
       const { columns, rowOf, kind, virtualizer, notifies } = current.current;
       const element = space.current;
-      if (!element || gridColumns(element.offsetWidth) !== columns) return;
+      if (!element) return;
+      if (isPageHidden(element.ownerDocument)) {
+        pendingCardsRef.current = true;
+        return;
+      }
+      pendingCardsRef.current = false;
+      if (gridColumns(element.offsetWidth) !== columns) return;
       const resizeRows = () => {
         for (const entry of entries) {
           const row = rowOf.get((entry.target as HTMLElement).dataset.app ?? "");
@@ -532,6 +566,55 @@ function CatalogList({
       own.observed.delete(node);
     };
   }, []);
+  useLayoutEffect(() => {
+    const listing = space.current?.closest(".apps-discover-list");
+    if (!listing) return;
+    const doc = listing.ownerDocument;
+    let active = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      if (pendingPlaceRef.current) {
+        pendingPlaceRef.current = false;
+        const commit = preparePlace(true, true);
+        if (active && commit) commit();
+      }
+      if (pendingCardsRef.current) {
+        pendingCardsRef.current = false;
+        const { columns, rowOf, kind, virtualizer, notifies } = current.current;
+        const element = space.current;
+        if (!element || gridColumns(element.offsetWidth) !== columns) return;
+        const resizeRows = () => {
+          for (const node of cards.current.observed) {
+            const row = rowOf.get(node.dataset.app ?? "");
+            const size = Math.round(node.offsetHeight);
+            if (row === undefined || !(size > 0)) continue;
+            if (!sizes.current.has(kind)) sizes.current.set(kind, size);
+            virtualizer.resizeItem(row, size);
+          }
+        };
+        if (!notifies) {
+          resizeRows();
+          return;
+        }
+        const instance = virtualizer as unknown as PrivateNotify;
+        const notify = instance.notify;
+        let sync: boolean | undefined;
+        instance.notify = (now) => {
+          sync = sync === true || now;
+        };
+        try {
+          resizeRows();
+        } finally {
+          instance.notify = notify;
+        }
+        if (sync !== undefined) notify(sync);
+      }
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+    };
+  }, [preparePlace]);
   useEffect(() => () => cards.current.observer?.disconnect(), []);
   // Across the draw between `hold` and `restore`.
   const held = useRef<{ id: string; offset: number } | undefined>(undefined);

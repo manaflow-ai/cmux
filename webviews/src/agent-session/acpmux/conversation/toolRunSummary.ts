@@ -42,8 +42,13 @@ function callCategory(tool: NonNullable<AcpmuxActivity["tool"]>): ToolRunCategor
 /// too much thinking when a turn is fully collapsed"). Otherwise every run lists its calls
 /// (TurnRows.tsx `shouldFoldToolRun`).
 export function isFoldedRun(items: readonly AcpmuxActivity[]): boolean {
-  const calls = items.filter((item) => item.tool).length;
-  return calls >= 2 || (calls === 1 && items.length > 1);
+  let calls = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    if (!items[i]!.tool) continue;
+    calls += 1;
+    if (calls >= 2) return true;
+  }
+  return calls === 1 && items.length > 1;
 }
 
 /// The categories a run's calls fall in, in the order the run first did each, as the Codex app
@@ -163,13 +168,20 @@ export function toolRunSummary(t: Translate, items: readonly AcpmuxActivity[]): 
   const rest = tools.length - pickedCalls;
   if (rest > 0) phrases.push(t("toolRun.otherActions", { n: rest }));
   const finished = finishedBackgroundPhrase(t, items);
-  const parts = finished ? [finished, ...phrases] : phrases;
+  if (finished) phrases.unshift(finished);
   // Catalog joiners, not Intl.ListFormat: its unit lists join zh-Hans with nothing and add
   // conjunctions some languages do not use here.
-  const text =
-    parts.length < 3
-      ? parts.join(t("toolRun.and"))
-      : `${parts.slice(0, -1).join(t("toolRun.separator"))}${t("toolRun.serialAnd")}${parts.at(-1)}`;
+  let text = "";
+  if (phrases.length === 1) {
+    text = phrases[0]!;
+  } else if (phrases.length === 2) {
+    text = `${phrases[0]!}${t("toolRun.and")}${phrases[1]!}`;
+  } else if (phrases.length >= 3) {
+    const sep = t("toolRun.separator");
+    text = phrases[0]!;
+    for (let i = 1; i < phrases.length - 1; i += 1) text += `${sep}${phrases[i]!}`;
+    text += `${t("toolRun.serialAnd")}${phrases[phrases.length - 1]!}`;
+  }
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
@@ -257,13 +269,30 @@ function readFiles(tools: readonly AcpmuxActivity[]): number {
 function editedFiles(tools: readonly AcpmuxActivity[]): number {
   const paths = new Set<string>();
   let unnamed = 0;
-  for (const { tool } of tools) {
-    if (toolRunCategory(toolKind(tool!)) !== "edited") continue;
-    const named = tool!.diffs?.length
-      ? [...tool!.diffs, ...(tool!.locations ?? [])].map(pathKey)
-      : editedPaths(tool!).map((path) => toolCanonical(tool!, path) ?? path);
-    if (named.length === 0) unnamed += 1;
-    for (const path of named) paths.add(path);
+  for (let i = 0; i < tools.length; i += 1) {
+    const tool = tools[i]!.tool!;
+    if (toolRunCategory(toolKind(tool)) !== "edited") continue;
+    let count = 0;
+    if (tool.diffs && tool.diffs.length > 0) {
+      for (let d = 0; d < tool.diffs.length; d += 1) {
+        paths.add(pathKey(tool.diffs[d]!));
+        count += 1;
+      }
+      if (tool.locations) {
+        for (let l = 0; l < tool.locations.length; l += 1) {
+          paths.add(pathKey(tool.locations[l]!));
+          count += 1;
+        }
+      }
+    } else {
+      const edited = editedPaths(tool);
+      for (let e = 0; e < edited.length; e += 1) {
+        const path = edited[e]!;
+        paths.add(toolCanonical(tool, path) ?? path);
+        count += 1;
+      }
+    }
+    if (count === 0) unnamed += 1;
   }
   return paths.size + unnamed;
 }
