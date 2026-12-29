@@ -223,7 +223,9 @@ export function claimedReply(prompt: string): string | undefined {
 export type AnswerState = { sending?: string; sent?: string; failed?: boolean; typed?: string };
 const answerStates = new Map<string, AnswerState>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 const keyedListeners = new Map<string, Set<() => void>>();
+const keyedSnapshots = new Map<string, (() => void)[]>();
 const IDLE: AnswerState = {};
 
 export const answerState = (key: string): AnswerState => answerStates.get(key) ?? IDLE;
@@ -251,8 +253,24 @@ export function setAnswerState(key: string, state: AnswerState): void {
     answered = next;
   }
   const keyed = keyedListeners.get(key);
-  if (keyed) for (const listener of keyed) listener();
-  for (const listener of listeners) listener();
+  if (keyed && keyed.size > 0) {
+    let ksnap = keyedSnapshots.get(key);
+    if (!ksnap) {
+      ksnap = [];
+      for (const listener of keyed) ksnap.push(listener);
+      keyedSnapshots.set(key, ksnap);
+    }
+    for (let i = 0; i < ksnap.length; i += 1) ksnap[i]!();
+  }
+  if (listeners.size > 0) {
+    if (listenersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const listener of listeners) snap.push(listener);
+      listenersSnapshot = snap;
+    }
+    const snap = listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
+  }
 }
 
 /// `dismissed` with the cards answered from this page: what the pinned asks and the hat leave out.
@@ -268,13 +286,20 @@ export function withAnswered(dismissed: ReadonlySet<string>, given: ReadonlySet<
 export function subscribeAnswers(listener: () => void, key?: string): () => void {
   if (key === undefined) {
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    listenersSnapshot = null;
+    return () => {
+      if (listeners.delete(listener)) listenersSnapshot = null;
+    };
   }
-  const keyed = keyedListeners.get(key) ?? new Set<() => void>();
-  keyedListeners.set(key, keyed);
+  let keyed = keyedListeners.get(key);
+  if (!keyed) {
+    keyed = new Set<() => void>();
+    keyedListeners.set(key, keyed);
+  }
   keyed.add(listener);
+  keyedSnapshots.delete(key);
   return () => {
-    keyed.delete(listener);
+    if (keyed.delete(listener)) keyedSnapshots.delete(key);
     if (keyed.size === 0 && keyedListeners.get(key) === keyed) keyedListeners.delete(key);
   };
 }

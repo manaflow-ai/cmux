@@ -39,7 +39,7 @@ impl App {
             .unwrap_or("approve-all")
             .to_owned();
         let id = self.next_draft_id;
-        self.next_draft_id += 1;
+        self.next_draft_id = self.next_draft_id.saturating_add(1);
         self.drafts.insert(
             0,
             Draft {
@@ -99,7 +99,7 @@ impl App {
         let i = self.selected;
         self.drafts.remove(i);
         if self.row_count() > 0 {
-            self.select(i.min(self.row_count() - 1));
+            self.select(i.min(self.row_count().saturating_sub(1)));
         } else {
             self.selected = 0;
         }
@@ -940,7 +940,7 @@ impl App {
                         .iter()
                         .position(|s| session_route_id(s).as_deref() == Some(id))
                     {
-                        self.select(i + ndrafts);
+                        self.select(i.saturating_add(ndrafts));
                         self.focus = Focus::Input;
                     }
                     return;

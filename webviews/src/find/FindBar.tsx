@@ -20,6 +20,12 @@ const ICONS = {
   close: "close",
 } as const satisfies Record<FindPillIconRole, string>;
 
+const FIND_BAR_IDS = { root: "diff-find-bar", field: "diff-find-input", count: "diff-find-count" } as const;
+
+function renderFindIcon(role: FindPillIconRole) {
+  return <Icon name={ICONS[role]} />;
+}
+
 /**
  * The diff viewer's find-in-page bar: the shared find pill (ui/FindPill.tsx). Rendered inside the `#viewer` scroll
  * container as a sticky overlay; mounting it installs the highlight painter
@@ -27,6 +33,7 @@ const ICONS = {
  */
 export function FindBar({ controller, label, query, requestToken }: FindBarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const { matches, activeIndex, setQuery, goToNext, goToPrevious, closeFind, findBarRef } = controller;
 
   // Focus and select the query on every open/refocus request. Selecting lets
   // a recovered previous query be typed over immediately.
@@ -38,8 +45,8 @@ export function FindBar({ controller, label, query, requestToken }: FindBarProps
   }, [requestToken]);
 
   const hasQuery = query !== "";
-  const total = controller.matches.length;
-  const current = total === 0 ? 0 : controller.activeIndex + 1;
+  const total = matches.length;
+  const current = total === 0 ? 0 : activeIndex + 1;
   const status = !hasQuery
     ? ""
     : total === 0
@@ -47,26 +54,26 @@ export function FindBar({ controller, label, query, requestToken }: FindBarProps
       : label("findCount").replace("{current}", String(current)).replace("{total}", String(total));
 
   return (
-    <div id="diff-find-anchor" ref={controller.findBarRef}>
+    <div id="diff-find-anchor" ref={(element) => findBarRef(element)}>
       <FindPill
         query={query}
-        onQueryChange={controller.setQuery}
+        onQueryChange={setQuery}
         status={status}
         noMatches={hasQuery && total === 0}
         canStep={total > 0}
-        onNext={controller.goToNext}
-        onPrevious={controller.goToPrevious}
-        onClose={controller.closeFind}
+        onNext={goToNext}
+        onPrevious={goToPrevious}
+        onClose={closeFind}
         inputRef={inputRef}
         commandGSteps={false}
-        ids={{ root: "diff-find-bar", field: "diff-find-input", count: "diff-find-count" }}
+        ids={FIND_BAR_IDS}
         labels={{
           placeholder: label("findInDiff"),
           previous: label("findPreviousMatch"),
           next: label("findNextMatch"),
           close: label("findClose"),
         }}
-        icon={(role) => <Icon name={ICONS[role]} />}
+        icon={renderFindIcon}
       />
     </div>
   );

@@ -113,19 +113,44 @@ fn limit(fields: &serde_json::Map<String, Value>) -> usize {
         .clamp(1, MAX_LIMIT)
 }
 
+#[inline]
+fn cmp_name_ignore_case(left: &str, right: &str) -> std::cmp::Ordering {
+    if left.is_ascii() && right.is_ascii() {
+        for (&a, &b) in left.as_bytes().iter().zip(right.as_bytes()) {
+            let ord = a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase());
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+        }
+        left.len().cmp(&right.len())
+    } else {
+        left.to_lowercase().cmp(&right.to_lowercase())
+    }
+}
+
 /// The first `limit` of `children` (name, is a directory) as reply entries:
 /// directories first, then names case-insensitively.
-fn entries(mut children: Vec<(&str, bool)>, limit: usize) -> Vec<Value> {
-    children.sort_by(|left, right| {
+pub(crate) fn entries(mut children: Vec<(&str, bool)>, limit: usize) -> Vec<Value> {
+    let cmp = |left: &(&str, bool), right: &(&str, bool)| {
         right
             .1
             .cmp(&left.1)
-            .then_with(|| left.0.to_lowercase().cmp(&right.0.to_lowercase()))
+            .then_with(|| cmp_name_ignore_case(left.0, right.0))
             .then_with(|| left.0.cmp(right.0))
-    });
-    children
+    };
+    if limit == 0 {
+        return Vec::new();
+    }
+    let slice = if limit < children.len() {
+        let (head, _, _) = children.select_nth_unstable_by(limit, cmp);
+        head.sort_unstable_by(cmp);
+        head
+    } else {
+        children.sort_unstable_by(cmp);
+        children.as_mut_slice()
+    };
+    slice
         .iter()
-        .take(limit)
         .map(|(name, directory)| {
             json!({"name": name, "kind": if *directory { "directory" } else { "file" }})
         })

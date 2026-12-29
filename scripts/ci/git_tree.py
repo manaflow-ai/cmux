@@ -73,9 +73,13 @@ class GitTree:
         self.root = Path(root)
         self.ref = ref
         self._entries = entries
+        self._from_git = False
         self._read_blob = read_blob
         self._missing: set[str] | None = None
         self._batch: subprocess.Popen | None = None
+        self._symlink_roots: frozenset[str] | None = None
+        self._by_top: dict[str, list[tuple[str, str]]] | None = None
+        self._resolve_cache: dict[str, tuple[str, str, str] | None] = {}
 
     def __enter__(self) -> "GitTree":
         return self
@@ -114,20 +118,95 @@ class GitTree:
         if self._entries is None:
             out = self._git("ls-tree", "-r", "-t", "-z", "--full-tree", self.ref)
             entries: dict[str, tuple[str, str]] = {}
+            symlink_roots: set[str] = set()
             for record in out.split(b"\0"):
                 if not record:
                     continue
                 meta, _, name = record.partition(b"\t")
                 mode, _kind, oid = meta.decode().split(" ")
-                entries[name.decode("utf-8", "surrogateescape")] = (mode, oid)
+                path = name.decode("utf-8", "surrogateescape")
+                entries[path] = (mode, oid)
+                if mode == SYMLINK:
+                    symlink_roots.add(path.split("/", 1)[0])
             self._entries = entries
+            self._from_git = True
+            self._symlink_roots = frozenset(symlink_roots)
         return self._entries
+
+    def _ensure_symlink_roots(self) -> tuple[dict[str, tuple[str, str]], frozenset[str]]:
+        entries = self.entries()
+        if self._symlink_roots is None:
+            self._symlink_roots = frozenset(
+                p.split("/", 1)[0] for p, (m, _) in entries.items() if m == SYMLINK
+            )
+        return entries, self._symlink_roots
+
+    def _has_promisor(self) -> bool:
+        """True if this clone (or any alternate object store) may be a partial/promisor clone.
+        Fails closed (returns True) on any error or unrecognized state."""
+        if os.environ.get("GIT_OBJECT_DIRECTORY") or os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+            return True
+        try:
+            cfg = run_bounded(
+                ["git", "-C", str(self.root), "config", "--get-regexp",
+                 r"^(remote\..*\.promisor|extensions\.partialclone)$"],
+                capture_output=True, env=_env(), stdin=subprocess.DEVNULL, timeout=GIT_SECONDS,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return True
+        # exit 0 = matching config found; exit 1 = no match; anything else = error -> fail closed.
+        if cfg.returncode != 1:
+            return True
+        try:
+            gd = run_bounded(
+                ["git", "-C", str(self.root), "rev-parse", "--git-common-dir"],
+                capture_output=True, env=_env(), stdin=subprocess.DEVNULL, timeout=GIT_SECONDS,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return True
+        if gd.returncode != 0:
+            return True
+        raw_common = gd.stdout.decode("utf-8", "surrogateescape").strip()
+        if not raw_common:
+            return True
+        common_dir = Path(raw_common)
+        if not common_dir.is_absolute():
+            common_dir = (self.root / common_dir).resolve()
+        obj_dirs = [common_dir / "objects"]
+        alt_file = common_dir / "objects" / "info" / "alternates"
+        if alt_file.is_file():
+            try:
+                for line in alt_file.read_text(encoding="utf-8", errors="surrogateescape").splitlines():
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    alt = Path(line)
+                    if not alt.is_absolute():
+                        alt = (common_dir / "objects" / alt).resolve()
+                    obj_dirs.append(alt)
+            except OSError:
+                return True
+        for obj_dir in obj_dirs:
+            pack_dir = obj_dir / "pack"
+            if not pack_dir.is_dir():
+                continue
+            try:
+                with os.scandir(pack_dir) as it:
+                    for entry in it:
+                        if entry.name.endswith(".promisor"):
+                            return True
+            except OSError:
+                return True
+        return False
 
     def missing(self) -> set[str]:
         """The object ids of the tree's blobs (files and symlinks) this clone does not hold, asked of rev-list once
         (MISSING_ARGS) so that nothing is fetched and no promisor pack is scanned, on any git. Raises Unreadable when
         git cannot say."""
         if self._missing is None:
+            if not self._has_promisor():
+                self._missing = set()
+                return self._missing
             oids = sorted({oid for mode, oid in self.entries().values() if mode in REGULAR or mode == SYMLINK})
             if not oids:
                 self._missing = set()
@@ -180,27 +259,46 @@ class GitTree:
     def resolve(self, path: str) -> tuple[str, str, str] | None:
         """(path, mode, object id) of PATH with every symlink on the way followed inside the tree; None when the
         tree has no such path. Raises Unreadable for a symlink out of the tree or a loop."""
-        entries = self.entries()
+        entries, symlink_roots = self._ensure_symlink_roots()
         wanted = self._inside(path)
+        if wanted in self._resolve_cache:
+            return self._resolve_cache[wanted]
+        if wanted in ("", "."):
+            res: tuple[str, str, str] | None = ("", DIRECTORY, "")
+            self._resolve_cache[wanted] = res
+            return res
+        top = wanted.split("/", 1)[0]
+        if top not in symlink_roots:
+            direct = entries.get(wanted)
+            if direct is None:
+                self._resolve_cache[wanted] = None
+                return None
+            if self._from_git:
+                res = (wanted, direct[0], direct[1])
+                self._resolve_cache[wanted] = res
+                return res
+        cur = wanted
         for _ in range(SYMLINK_HOPS):
-            parts = [] if wanted in ("", ".") else wanted.split("/")
+            parts = [] if cur in ("", ".") else cur.split("/")
             for at in range(1, len(parts) + 1):
                 prefix = "/".join(parts[:at])
                 found = entries.get(prefix)
                 if found is None:
+                    self._resolve_cache[wanted] = None
                     return None
                 mode, oid = found
                 if mode == SYMLINK:
                     rest = parts[at:]
-                    wanted = posixpath.normpath(posixpath.join(self._link(prefix, oid), *rest)) if rest \
+                    cur = posixpath.normpath(posixpath.join(self._link(prefix, oid), *rest)) if rest \
                         else self._link(prefix, oid)
                     break
                 if at < len(parts) and mode != DIRECTORY:
+                    self._resolve_cache[wanted] = None
                     return None  # a file or submodule with a path under it
             else:
-                if not parts:
-                    return "", DIRECTORY, ""
-                return wanted, *entries[wanted]
+                res = ("", DIRECTORY, "") if not parts else (cur, *entries[cur])
+                self._resolve_cache[wanted] = res
+                return res
         raise Unreadable(f"{self.ref}: {path} is a symlink loop (over {SYMLINK_HOPS} hops)")
 
     def _inside(self, path: str) -> str:
@@ -227,11 +325,31 @@ class GitTree:
     def files(self, under: str = "", suffix: str = "") -> list[str]:
         """Sorted paths of the regular files and file symlinks under UNDER (the whole tree when empty) whose names end
         in SUFFIX: what `(root / under).rglob("*" + suffix)` lists in a full checkout."""
+        if self._by_top is None:
+            by_top: dict[str, list[tuple[str, str]]] = {}
+            for p, (m, _) in self.entries().items():
+                if m in REGULAR or m == SYMLINK:
+                    by_top.setdefault(p.split("/", 1)[0], []).append((p, m))
+            for bucket in by_top.values():
+                bucket.sort()
+            self._by_top = by_top
         inside = self._inside(under) if under else "."
-        prefix = "" if inside == "." else inside + "/"
-        return sorted(path for path, (mode, _) in self.entries().items()
-                      if path.startswith(prefix) and path.endswith(suffix)
-                      and (mode in REGULAR or (mode == SYMLINK and self.is_file(path))))
+        if inside == ".":
+            return sorted(
+                path
+                for bucket in self._by_top.values()
+                for path, mode in bucket
+                if path.endswith(suffix)
+                and (mode in REGULAR or (mode == SYMLINK and self.is_file(path)))
+            )
+        prefix = inside + "/"
+        bucket = self._by_top.get(inside.split("/", 1)[0], ())
+        return [
+            path
+            for path, mode in bucket
+            if path.startswith(prefix) and path.endswith(suffix)
+            and (mode in REGULAR or (mode == SYMLINK and self.is_file(path)))
+        ]
 
     def _blob(self, path: str, oid: str) -> bytes:
         if self._read_blob is not None:

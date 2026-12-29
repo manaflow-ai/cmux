@@ -650,11 +650,12 @@ fn require_participant(
 fn new_upload_id() -> anyhow::Result<String> {
     let mut random = [0_u8; 16];
     getrandom::fill(&mut random).map_err(|_| anyhow::anyhow!("upload id randomness"))?;
-    Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(crate::sqlite_open::hex_lower(&random))
 }
 
 fn hex_digest(hasher: Sha256) -> String {
-    hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    let digest: [u8; 32] = hasher.finalize().into();
+    crate::sqlite_open::hex_sha256(digest)
 }
 
 #[path = "conversation_attachments_ops.rs"]

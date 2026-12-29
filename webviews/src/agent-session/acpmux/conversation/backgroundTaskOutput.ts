@@ -93,14 +93,15 @@ function processFor(
       processId !== undefined ? raw.id === processId : toolCallId !== undefined && raw.toolCallId === toolCallId;
     if (!matches) continue;
     if (typeof raw.id !== "string" || !raw.id) continue;
-    return {
+    const found: { id: string; exitCode?: number; codex: boolean; running: boolean } = {
       id: raw.id,
-      ...(Number.isInteger(raw.exitCode) ? { exitCode: raw.exitCode as number } : {}),
       // A task acpmux's daemon runs keeps its output in acpmux's own spool, whatever the chat's
       // harness (acpmux hub/bg_registry.rs): only a Codex harness's own process has none.
       codex: raw.harness === "codex" && raw.daemonTask !== true,
       running: raw.state === "running",
     };
+    if (Number.isInteger(raw.exitCode)) found.exitCode = raw.exitCode as number;
+    return found;
   }
   return undefined;
 }
@@ -135,14 +136,20 @@ export async function readBackgroundTaskOutput(
 ): Promise<BackgroundTaskOutput> {
   const process = processFor(await reader.source.listProcesses(reader.sessionId), toolCallId, processId);
   if (!process) return {};
-  const exit = {
-    ...(process.exitCode !== undefined ? { exitCode: process.exitCode } : {}),
-    ...(process.running ? { running: true } : {}),
-  };
+  const result: BackgroundTaskOutput = {};
+  if (process.exitCode !== undefined) result.exitCode = process.exitCode;
+  if (process.running) result.running = true;
   // acpmux keeps no output for a Codex process yet; it refuses the read.
-  if (process.codex) return { ...exit, unavailable: true };
+  if (process.codex) {
+    result.unavailable = true;
+    return result;
+  }
   const tail = tailText(await reader.source.tailProcess(process.id, BACKGROUND_TAIL_BYTES));
-  return tail && tail.output ? { ...exit, output: tail.output, cut: tail.cut } : exit;
+  if (tail && tail.output) {
+    result.output = tail.output;
+    result.cut = tail.cut;
+  }
+  return result;
 }
 
 /// Reads of finished tasks, per registry source and chat: a note's output is final once its task

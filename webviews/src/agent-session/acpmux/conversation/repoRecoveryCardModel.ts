@@ -58,7 +58,9 @@ export function repoRecoveryFor(tool: NonNullable<AcpmuxActivity["tool"]>): Repo
   const args = rawArgs && typeof rawArgs === "object" ? (rawArgs as Record<string, unknown>) : undefined;
   const safeArgs =
     typeof args?.repo === "string"
-      ? { repo: args.repo, ...(typeof args.ref === "string" ? { ref: args.ref } : {}) }
+      ? typeof args.ref === "string"
+        ? { repo: args.repo, ref: args.ref }
+        : { repo: args.repo }
       : undefined;
   return {
     code,
@@ -187,12 +189,9 @@ export function repoRecoveryView(
         actions: [],
       };
     case "waiting":
-      return {
-        tone: "quiet",
-        message: text("cloudRepository.waitingGithub"),
-        actions: reopen,
-        ...(phase.until === undefined ? {} : { until: phase.until }),
-      };
+      return phase.until === undefined
+        ? { tone: "quiet", message: text("cloudRepository.waitingGithub"), actions: reopen }
+        : { tone: "quiet", message: text("cloudRepository.waitingGithub"), actions: reopen, until: phase.until };
     case "notConnected":
       return { tone: "quiet", message: text("cloudRepository.waitingGithub"), actions: reopen };
     case "retrying":
@@ -221,30 +220,28 @@ export function repoRecoveryView(
       message: text("cloudRepository.connectNeeded", { target }),
       actions: [{ id: recovery.installUrl ? "connect" : "getLink", label: text("cloudRepository.connect") }],
     };
-  if (recovery.code === "repo.no_access")
+  if (recovery.code === "repo.no_access") {
+    const actions: RepoRecoveryAction[] = [];
+    if (recovery.installUrl)
+      actions.push({
+        id: "connect",
+        label: text("cloudRepository.installOn", {
+          target: recovery.org ?? text("cloudRepository.github"),
+        }),
+      });
+    actions.push({ id: "requestAccess", label: text("cloudRepository.requestAccess") });
+    // Access granted on GitHub (installed there, or the owner said yes): the same Add repository again, here.
+    // retry-prompt-ok: the person grants access on GitHub first; only they know when it is done.
+    if (canVerify) actions.push({ id: "retry", label: text("cloudRepository.tryAgain") });
     return {
       tone: "plain",
       // One line: whose grant leaves what out (Leo's gap 1: the person, not only the agent).
       message: recovery.org
         ? text("cloudRepository.grantNotCovered", { org: recovery.org })
         : text("cloudRepository.noAccess", { target: text("cloudRepository.thisRepository") }),
-      actions: [
-        ...(recovery.installUrl
-          ? [
-              {
-                id: "connect" as const,
-                label: text("cloudRepository.installOn", {
-                  target: recovery.org ?? text("cloudRepository.github"),
-                }),
-              },
-            ]
-          : []),
-        { id: "requestAccess", label: text("cloudRepository.requestAccess") },
-        // Access granted on GitHub (installed there, or the owner said yes): the same Add repository again, here.
-        // retry-prompt-ok: the person grants access on GitHub first; only they know when it is done.
-        ...(canVerify ? [{ id: "retry" as const, label: text("cloudRepository.tryAgain") }] : []),
-      ],
+      actions,
     };
+  }
   if (recovery.code === "repo.ambiguous" && recovery.choices?.length)
     return {
       tone: "plain",

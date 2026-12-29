@@ -10,9 +10,21 @@ public final class GroupCustomSwatchView: NSView {
     /// The group's custom color; nil draws the eyedropper.
     public var custom: GroupTint? { didSet { if oldValue != custom { updateColors() } } }
     public var onPress: (() -> Void)?
+    struct PaintState: Equatable {
+        let fillColor: CGColor?
+        let fillBorderColor: CGColor
+        let fillBorderWidth: CGFloat
+        let glyphHidden: Bool
+        let glyphTintColor: CGColor
+        let ringBorderColor: CGColor
+        let isChosen: Bool
+    }
+
     private let fill = CALayer()
     private let ring = CALayer()
     private let glyph = NSImageView()
+    private(set) var lastLayoutBounds: NSRect?
+    private(set) var appliedPaintState: PaintState?
     private var isHovered = false { didSet { if oldValue != isHovered { updateColors() } } }
 
     /// `label` names the dot for VoiceOver and its tooltip, from the editor's own catalog.
@@ -47,12 +59,17 @@ public final class GroupCustomSwatchView: NSView {
         super.layout()
         let side = min(bounds.width, bounds.height)
         let outer = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
-        ring.frame = outer
-        ring.cornerRadius = side / 2
-        let inner = outer.insetBy(dx: Metrics.space1 + 1, dy: Metrics.space1 + 1)
-        fill.frame = inner
-        fill.cornerRadius = inner.width / 2
-        glyph.frame = inner
+        if lastLayoutBounds != bounds || ring.frame != outer {
+            lastLayoutBounds = bounds
+            if ring.frame != outer { ring.frame = outer }
+            let ringRadius = side / 2
+            if ring.cornerRadius != ringRadius { ring.cornerRadius = ringRadius }
+            let inner = outer.insetBy(dx: Metrics.space1 + 1, dy: Metrics.space1 + 1)
+            if fill.frame != inner { fill.frame = inner }
+            let fillRadius = inner.width / 2
+            if fill.cornerRadius != fillRadius { fill.cornerRadius = fillRadius }
+            if glyph.frame != inner { glyph.frame = inner }
+        }
         updateColors()
     }
 
@@ -62,15 +79,45 @@ public final class GroupCustomSwatchView: NSView {
     }
 
     private func updateColors() {
-        performWithTheme {
-            fill.backgroundColor = custom?.headerFill.cgColor
-            fill.borderColor = Palette.textTertiary.cgColor
-            fill.borderWidth = custom == nil ? Metrics.dividerThickness : 0
-            glyph.isHidden = custom != nil
-            glyph.contentTintColor = Palette.textSecondary
-            ring.borderColor = (isChosen ? Palette.textPrimary : (isHovered ? Palette.separator : NSColor.clear)).cgColor
+        let hideGlyph = custom != nil
+        let borderWidth = custom == nil ? Metrics.dividerThickness : 0
+        let chosen = isChosen
+        let updated = performWithTheme { () -> Bool in
+            let fillBg = custom?.headerFill.cgColor
+            let fillBorder = Palette.textTertiary.cgColor
+            let glyphTint = Palette.textSecondary
+            let glyphTintCG = glyphTint.cgColor
+            let ringBorder = (chosen ? Palette.textPrimary : (isHovered ? Palette.separator : NSColor.clear)).cgColor
+            let nextState = PaintState(
+                fillColor: fillBg,
+                fillBorderColor: fillBorder,
+                fillBorderWidth: borderWidth,
+                glyphHidden: hideGlyph,
+                glyphTintColor: glyphTintCG,
+                ringBorderColor: ringBorder,
+                isChosen: chosen
+            )
+            if appliedPaintState == nextState,
+               fill.backgroundColor == fillBg,
+               fill.borderColor == fillBorder,
+               fill.borderWidth == borderWidth,
+               glyph.isHidden == hideGlyph,
+               ring.borderColor == ringBorder {
+                return false
+            }
+            if fill.backgroundColor != fillBg { fill.backgroundColor = fillBg }
+            if fill.borderColor != fillBorder { fill.borderColor = fillBorder }
+            if fill.borderWidth != borderWidth { fill.borderWidth = borderWidth }
+            if glyph.isHidden != hideGlyph { glyph.isHidden = hideGlyph }
+            if appliedPaintState?.glyphTintColor != glyphTintCG || glyph.contentTintColor == nil {
+                glyph.contentTintColor = glyphTint
+            }
+            if ring.borderColor != ringBorder { ring.borderColor = ringBorder }
+            let chosenChanged = appliedPaintState?.isChosen != chosen
+            appliedPaintState = nextState
+            return chosenChanged
         }
-        setAccessibilityValue(isChosen ? 1 : 0)
+        if updated { setAccessibilityValue(chosen ? 1 : 0) }
     }
 
     override public func mouseEntered(with event: NSEvent) { isHovered = true }

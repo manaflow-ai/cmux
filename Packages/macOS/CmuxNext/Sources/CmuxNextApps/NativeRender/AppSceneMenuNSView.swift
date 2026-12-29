@@ -17,10 +17,19 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
         let scale: CGFloat
     }
 
+    struct FillPaintState: Equatable {
+        let color: CGColor?
+        let hovered: Bool
+    }
+
     /// The pull-down's target: menu items hold their target weakly.
     private var owner: AppSceneContextMenu?
     private var cachedMenuProp: AppJSON?
     private(set) var cachedTitleSize: (key: TitleMetricsKey, size: NSSize)?
+    private(set) var appliedAccessibilityLabel: String?
+    private var hasAppliedAccessibilityLabel = false
+    private(set) var appliedInkColor: CGColor?
+    private(set) var appliedFillPaintState: FillPaintState?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -56,9 +65,14 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        let nextTitle = node.string("title") ?? ""
+        let rawTitle = node.string("title")
+        let nextTitle = rawTitle ?? ""
         if title.stringValue != nextTitle { title.stringValue = nextTitle }
-        setAccessibilityLabel(node.string("title"))
+        if !hasAppliedAccessibilityLabel || appliedAccessibilityLabel != rawTitle {
+            setAccessibilityLabel(rawTitle)
+            appliedAccessibilityLabel = rawTitle
+            hasAppliedAccessibilityLabel = true
+        }
         let nextMenuProp = node.props["menu"]
         if owner == nil || cachedMenuProp != nextMenuProp {
             cachedMenuProp = nextMenuProp
@@ -120,9 +134,25 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
     }
 
     override func paint() {
-        title.textColor = Palette.textPrimary
-        chevron.contentTintColor = Palette.textPrimary
-        ChromeHover.paint(fill, ChromeHover.fillColor(ChromeHover.State(hovering: isHovered && !node.flag("disabled"), pressed: false)),
-                          animated: window != nil, pressed: false)
+        performWithTheme {
+            let ink = Palette.textPrimary
+            let inkCG = ink.cgColor
+            if appliedInkColor != inkCG || title.textColor == nil || chevron.contentTintColor == nil {
+                title.textColor = ink
+                chevron.contentTintColor = ink
+                appliedInkColor = inkCG
+            }
+            let hovered = isHovered && !node.flag("disabled")
+            let targetFill = ChromeHover.fillColor(ChromeHover.State(hovering: hovered, pressed: false))
+            let targetFillCG = targetFill?.cgColor
+            let fillState = FillPaintState(color: targetFillCG, hovered: hovered)
+            let liveFillMatches = targetFillCG == nil
+                ? (fill.backgroundColor == nil || (fill.backgroundColor?.alpha ?? 0) == 0)
+                : fill.backgroundColor == targetFillCG
+            if appliedFillPaintState != fillState || !liveFillMatches {
+                ChromeHover.paint(fill, targetFill, animated: window != nil, pressed: false)
+                appliedFillPaintState = fillState
+            }
+        }
     }
 }

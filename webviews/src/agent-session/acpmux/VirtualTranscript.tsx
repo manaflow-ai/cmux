@@ -6,7 +6,7 @@ import {
 import type { PromptHeads } from "./promptHeads";
 import { PendingEntrances } from "./conversation/pendingEntrances";
 import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
-import { isPageHidden } from "../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { TRANSCRIPT_COMPOSER_GAP, gridScale } from "./transcriptGrid";
 import React, {
   startTransition,
@@ -2080,7 +2080,11 @@ function TranscriptView({
     // include it here so frames 2..N (and its final removal frame) never pile 180 ms glides on top of its shrink.
     const trayGhost = () => dock.querySelector(`.${TRAY_GHOST}`);
     let trayGhostPresent = trayGhost() !== null;
-    let ownClockDrawn = [tray(over()), trayGhost()?.getBoundingClientRect().height ?? 0, queue()];
+    const dockDoc = dock.ownerDocument;
+    let pendingDockMeasure = false;
+    let ownClockDrawn = isPageHidden(dockDoc)
+      ? [0, 0, 0]
+      : [tray(over()), trayGhost()?.getBoundingClientRect().height ?? 0, queue()];
     const ownClockMoved = () => {
       const ghost = trayGhost();
       const ghostNow = ghost !== null;
@@ -2304,18 +2308,35 @@ function TranscriptView({
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
-    const stopDockResize = observeElementResize(dock, resized);
+    const stopDockResize = observeElementResize(dock, () => {
+      if (isPageHidden(dockDoc)) {
+        pendingDockMeasure = true;
+        return;
+      }
+      resized();
+    });
+    const stopDockVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pendingDockMeasure) return;
+      pendingDockMeasure = false;
+      ownClockDrawn = [tray(over()), trayGhost()?.getBoundingClientRect().height ?? 0, queue()];
+      take();
+    }, dockDoc);
     noteQueue();
-    const space = over();
-    const fullHeight = height();
-    setDockSpace(space);
-    setDockHoles(holes(space));
-    setDockHeight(fullHeight);
-    setDockCard(card(space));
-    setDockTray(tray(space));
-    dockNoticeRef.current = notice(space);
-    setDockNotice(dockNoticeRef.current);
+    if (isPageHidden(dockDoc)) {
+      pendingDockMeasure = true;
+    } else {
+      const space = over();
+      const fullHeight = height();
+      setDockSpace(space);
+      setDockHoles(holes(space));
+      setDockHeight(fullHeight);
+      setDockCard(card(space));
+      setDockTray(tray(space));
+      dockNoticeRef.current = notice(space);
+      setDockNotice(dockNoticeRef.current);
+    }
     return () => {
+      stopDockVisibility();
       stopDockResize();
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
@@ -6248,6 +6269,11 @@ function TranscriptView({
   const revealWindows = useRef(0);
   const findRequest = useRef<(() => boolean) | undefined>(undefined);
   const findFrame = useRef<number | undefined>(undefined);
+  const findVisibility = useRef<(() => void) | undefined>(undefined);
+  const stopFindVisibility = () => {
+    findVisibility.current?.();
+    findVisibility.current = undefined;
+  };
   /// A row put a third down the view from code stays there through a fling's momentum (holdMomentum),
   /// read by id from the latest layout so a page landing above moves it too.
   const holdRowThird = (node: HTMLDivElement, rowId: string) => {
@@ -6266,6 +6292,7 @@ function TranscriptView({
   const findTargetMoves = useCommittedEvent(() => {
     revealing.current = targetKey;
     revealWindow.current = 0;
+    stopFindVisibility();
     const node = ref.current;
     if (!node || !findTarget || !targetKey || !findRequest.current?.()) return;
     const top = layout.geometry.topAt(findIndex);
@@ -6343,16 +6370,46 @@ function TranscriptView({
     // rows above measure, so it is kept in view briefly once drawn.
     if (!revealWindow.current) {
       const opened = (revealWindow.current = ++revealWindows.current);
-      const start = performance.now();
+      const doc = node.ownerDocument;
+      let elapsed = 0;
+      let resumedAt = isPageHidden(doc) ? undefined : performance.now();
       let frames = 0;
       const nextFrame = () => (frames += 1);
       let still = 0;
       let placed: number | undefined;
+      const scheduleTick = () => {
+        if (revealWindow.current !== opened) return;
+        if (isPageHidden(doc)) {
+          if (resumedAt !== undefined) {
+            elapsed += performance.now() - resumedAt;
+            resumedAt = undefined;
+          }
+          if (!findVisibility.current) {
+            findVisibility.current = onPageVisibilityChange((hidden) => {
+              if (hidden) return;
+              stopFindVisibility();
+              if (revealWindow.current !== opened) return;
+              resumedAt = performance.now();
+              findFrame.current = requestAnimationFrame(tick);
+            }, doc);
+          }
+          return;
+        }
+        if (resumedAt === undefined) resumedAt = performance.now();
+        findFrame.current = requestAnimationFrame(tick);
+      };
       const tick = () => {
+        findFrame.current = undefined;
         if (revealWindow.current !== opened) return;
         // The reader's own scroll, click or key ends the hold: the match is theirs to leave.
         if (!findRequest.current?.()) {
+          stopFindVisibility();
           revealing.current = undefined;
+          return;
+        }
+        // Pause the reveal hold while hidden (including drawn-parked tabs) and resume on visible return.
+        if (isPageHidden(doc)) {
+          scheduleTick();
           return;
         }
         // The match's place in the transcript content: it moves while what's above measures, and a move
@@ -6367,14 +6424,19 @@ function TranscriptView({
         const at = findMatchOffset(node);
         still = at !== undefined && placed !== undefined && Math.abs(at - placed) < 0.5 ? still + 1 : 0;
         placed = at;
-        const elapsed = performance.now() - start;
-        const settled = frames >= FIND_REVEAL_FRAMES && elapsed >= FIND_REVEAL_MS && still >= FIND_REVEAL_STILL_FRAMES;
-        if (settled || nextFrame() >= FIND_REVEAL_MAX_FRAMES) revealing.current = undefined;
-        else findFrame.current = requestAnimationFrame(tick);
+        const totalElapsed = elapsed + (resumedAt === undefined ? 0 : performance.now() - resumedAt);
+        const settled =
+          frames >= FIND_REVEAL_FRAMES && totalElapsed >= FIND_REVEAL_MS && still >= FIND_REVEAL_STILL_FRAMES;
+        if (settled || nextFrame() >= FIND_REVEAL_MAX_FRAMES) {
+          stopFindVisibility();
+          revealing.current = undefined;
+        } else {
+          scheduleTick();
+        }
       };
-      findFrame.current = requestAnimationFrame(tick);
+      scheduleTick();
     }
-    if (current.getBoundingClientRect().height === 0) return;
+    if (isPageHidden(node.ownerDocument) || current.getBoundingClientRect().height === 0) return;
     // Inner scrollers first (a command's output scrolls on its own), then the transcript.
     scrollRangeInBoxes(node, current);
     const before = node.scrollTop;
@@ -7208,6 +7270,7 @@ function TranscriptView({
       }
       if (findFrame.current !== undefined) cancelAnimationFrame(findFrame.current);
       findFrame.current = undefined;
+      stopFindVisibility();
       if (reader(event)) followIntent(false);
       // Up and away from a fold at the very bottom: it lands now, at its own height.
       if (held && !bottomStackFold.current && !followingRef.current) landForReader(held.row);
@@ -7599,6 +7662,7 @@ function TranscriptView({
       removeMomentumHold();
       if (findFrame.current !== undefined) cancelAnimationFrame(findFrame.current);
       findFrame.current = undefined;
+      stopFindVisibility();
       ownerDocument.removeEventListener("pointerup", readerReleased, {
         capture: true,
       });

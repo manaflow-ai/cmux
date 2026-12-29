@@ -449,25 +449,27 @@ pub(super) fn within_one_edit_of_word<T: Copy + Eq>(token: &[T], word: &[T]) -> 
     let mut i = 0;
     let min_len = tlen.min(wlen);
     while i < min_len && token.get(i) == word.get(i) {
-        i += 1;
+        i = i.saturating_add(1);
     }
     if i == tlen {
         return true;
     }
-    if wlen + 1 == tlen {
-        return token.get(i + 1..) == word.get(i..);
+    let i1 = i.saturating_add(1);
+    let i2 = i.saturating_add(2);
+    if wlen.saturating_add(1) == tlen {
+        return token.get(i1..) == word.get(i..);
     }
-    if token.get(i + 1..) == word.get(i + 1..tlen) {
+    if token.get(i1..) == word.get(i1..tlen) {
         return true;
     }
-    if i + 1 < tlen
-        && token.get(i) == word.get(i + 1)
-        && token.get(i + 1) == word.get(i)
-        && token.get(i + 2..) == word.get(i + 2..tlen)
+    if i1 < tlen
+        && token.get(i) == word.get(i1)
+        && token.get(i1) == word.get(i)
+        && token.get(i2..) == word.get(i2..tlen)
     {
         return true;
     }
-    wlen > tlen && token.get(i..) == word.get(i + 1..tlen + 1)
+    wlen > tlen && token.get(i..) == word.get(i1..tlen.saturating_add(1))
 }
 
 #[inline]
@@ -477,7 +479,7 @@ pub(super) fn near_a_word_start<T: Copy + Eq>(token: &[T], word: &[T]) -> bool {
         return true;
     }
     let wlen = word.len();
-    if wlen + 1 < tlen {
+    if wlen.saturating_add(1) < tlen {
         return false;
     }
     if let (Some(&t0), Some(&t1), Some(&w0), Some(&w1)) =
@@ -489,31 +491,33 @@ pub(super) fn near_a_word_start<T: Copy + Eq>(token: &[T], word: &[T]) -> bool {
     {
         return false;
     }
-    let mut i = 0;
+    let mut i = 0usize;
     let min_len = tlen.min(wlen);
     while i < min_len && token.get(i) == word.get(i) {
-        i += 1;
+        i = i.saturating_add(1);
     }
     if i == tlen {
         return true;
     }
-    if token.get(i + 1..) == word.get(i..tlen - 1) {
+    let i1 = i.saturating_add(1);
+    let i2 = i.saturating_add(2);
+    if token.get(i1..) == word.get(i..tlen.saturating_sub(1)) {
         return true;
     }
     if wlen < tlen {
         return false;
     }
-    if token.get(i + 1..) == word.get(i + 1..tlen) {
+    if token.get(i1..) == word.get(i1..tlen) {
         return true;
     }
-    if i + 1 < tlen
-        && token.get(i) == word.get(i + 1)
-        && token.get(i + 1) == word.get(i)
-        && token.get(i + 2..) == word.get(i + 2..tlen)
+    if i1 < tlen
+        && token.get(i) == word.get(i1)
+        && token.get(i1) == word.get(i)
+        && token.get(i2..) == word.get(i2..tlen)
     {
         return true;
     }
-    wlen > tlen && token.get(i..) == word.get(i + 1..tlen + 1)
+    wlen > tlen && token.get(i..) == word.get(i1..tlen.saturating_add(1))
 }
 
 #[inline]
@@ -567,8 +571,8 @@ pub(super) fn push_matched_positions<T: Copy + Eq>(
         for (offset, &ch) in window.iter().enumerate() {
             let Some(&want) = token.get(matched) else { break };
             if ch == want {
-                positions.push(found.start + offset);
-                matched += 1;
+                positions.push(found.start.saturating_add(offset));
+                matched = matched.saturating_add(1);
             }
         }
     }

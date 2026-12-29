@@ -18,19 +18,33 @@ export type CloudPlanTeam = { id: string; name: string };
 /// the host named no team), so the card keeps the plan's own words.
 export type CloudPlanTeamRefusal = { team: string; switchTo?: CloudPlanTeam };
 
-const PERSONAL_TEAM_ID = /^team_[0-9a-f]{20}$/;
-
 /// Whether `id` is the platform's personal team id (the form only the person's own team has here).
 export function isPersonalTeamId(id: string): boolean {
-  return PERSONAL_TEAM_ID.test(id);
+  if (
+    id.length !== 25 ||
+    id.charCodeAt(0) !== 116 ||
+    id.charCodeAt(1) !== 101 ||
+    id.charCodeAt(2) !== 97 ||
+    id.charCodeAt(3) !== 109 ||
+    id.charCodeAt(4) !== 95
+  ) {
+    return false;
+  }
+  for (let i = 5; i < 25; i += 1) {
+    const code = id.charCodeAt(i);
+    if (!((code >= 48 && code <= 57) || (code >= 97 && code <= 102))) return false;
+  }
+  return true;
 }
 
-function teamsOf(value: unknown): CloudPlanTeam[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) => {
-    const { id, name } = (entry ?? {}) as { id?: unknown; name?: unknown };
-    return typeof id === "string" && id && typeof name === "string" && name.trim() ? [{ id, name: name.trim() }] : [];
-  });
+function trimNonEmpty(value: string): string | undefined {
+  const len = value.length;
+  if (len === 0) return undefined;
+  const first = value.charCodeAt(0);
+  const last = value.charCodeAt(len - 1);
+  if (first > 32 && first < 127 && last > 32 && last < 127) return value;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 /// The card's team and switch for a `cloud_plan_required` answer's `details`, or undefined when the
@@ -39,9 +53,33 @@ export function cloudPlanTeamRefusal(details: unknown): CloudPlanTeamRefusal | u
   if (!details || typeof details !== "object") return undefined;
   type Details = { team?: unknown; teams?: unknown; canSwitch?: unknown };
   const { team: activeId, teams: listed, canSwitch } = details as Details;
-  const teams = teamsOf(listed);
-  const active = teams.find((team) => team.id === activeId);
-  if (!active || isPersonalTeamId(active.id)) return undefined;
-  const own = canSwitch === false ? undefined : teams.find((team) => isPersonalTeamId(team.id));
-  return own ? { team: active.name, switchTo: own } : { team: active.name };
+  if (typeof activeId !== "string" || activeId.length === 0 || isPersonalTeamId(activeId) || !Array.isArray(listed)) {
+    return undefined;
+  }
+  const wantSwitch = canSwitch !== false;
+  let activeName: string | undefined;
+  let own: CloudPlanTeam | undefined;
+  for (let i = 0, len = listed.length; i < len; i += 1) {
+    const entry = listed[i];
+    if (!entry || typeof entry !== "object") continue;
+    const { id, name } = entry as { id?: unknown; name?: unknown };
+    if (typeof id !== "string" || id.length === 0 || typeof name !== "string") continue;
+    if (activeName === undefined && id === activeId) {
+      const trimmed = trimNonEmpty(name);
+      if (trimmed !== undefined) {
+        activeName = trimmed;
+        if (!wantSwitch || own !== undefined) break;
+      }
+      continue;
+    }
+    if (wantSwitch && own === undefined && isPersonalTeamId(id)) {
+      const trimmed = trimNonEmpty(name);
+      if (trimmed !== undefined) {
+        own = { id, name: trimmed };
+        if (activeName !== undefined) break;
+      }
+    }
+  }
+  if (activeName === undefined) return undefined;
+  return own ? { team: activeName, switchTo: own } : { team: activeName };
 }

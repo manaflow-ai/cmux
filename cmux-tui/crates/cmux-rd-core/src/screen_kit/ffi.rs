@@ -10,7 +10,9 @@ use super::cursor::{CursorCache, CursorGeometry, CursorPlacement};
 use super::framing::CameraFraming;
 use super::hint::HintPose;
 use super::reconnect::{self, SessionPhase};
-use super::trackpad::{ClickSnap, PointerAcceleration, TrackpadAction, TrackpadGesture};
+use super::trackpad::{
+    ClickSnap, PointerAcceleration, TrackpadAction, TrackpadActions, TrackpadGesture,
+};
 use super::viewport::{self, Insets, ScrollQuantizer};
 use super::{Point, Rect, Size};
 
@@ -143,7 +145,7 @@ fn trackpad_call(
     trackpad: *mut CmuxScreenTrackpad,
     out: *mut CmuxScreenTrackpadAction,
     out_count: *mut usize,
-    f: impl FnOnce(&mut TrackpadGesture) -> Vec<TrackpadAction>,
+    f: impl FnOnce(&mut TrackpadGesture) -> TrackpadActions,
 ) -> i32 {
     if out.is_null() || out_count.is_null() {
         return CMUX_SCREEN_ERR_NULL;
@@ -152,9 +154,10 @@ fn trackpad_call(
     unsafe {
         with(trackpad, |gesture| {
             let actions = f(gesture);
-            debug_assert!(actions.len() <= CMUX_SCREEN_TRACKPAD_MAX_ACTIONS);
-            let count = actions.len().min(CMUX_SCREEN_TRACKPAD_MAX_ACTIONS);
-            for (index, action) in actions.into_iter().take(count).enumerate() {
+            let slice = actions.as_slice();
+            debug_assert!(slice.len() <= CMUX_SCREEN_TRACKPAD_MAX_ACTIONS);
+            let count = slice.len().min(CMUX_SCREEN_TRACKPAD_MAX_ACTIONS);
+            for (index, &action) in slice.iter().take(count).enumerate() {
                 *out.add(index) = action.into();
             }
             *out_count = count;
@@ -176,7 +179,7 @@ pub unsafe extern "C" fn cmux_screen_trackpad_touch_down(
     out: *mut CmuxScreenTrackpadAction,
     out_count: *mut usize,
 ) -> i32 {
-    trackpad_call(trackpad, out, out_count, |g| g.touch_down(time))
+    trackpad_call(trackpad, out, out_count, |g| g.touch_down_inline(time))
 }
 
 /// The finger moved by `dx`, `dy` points at `time`.
@@ -192,7 +195,7 @@ pub unsafe extern "C" fn cmux_screen_trackpad_touch_moved(
     out: *mut CmuxScreenTrackpadAction,
     out_count: *mut usize,
 ) -> i32 {
-    trackpad_call(trackpad, out, out_count, |g| g.touch_moved(dx, dy, time))
+    trackpad_call(trackpad, out, out_count, |g| g.touch_moved_inline(dx, dy, time))
 }
 
 /// The finger lifted at `time`.
@@ -206,7 +209,7 @@ pub unsafe extern "C" fn cmux_screen_trackpad_touch_up(
     out: *mut CmuxScreenTrackpadAction,
     out_count: *mut usize,
 ) -> i32 {
-    trackpad_call(trackpad, out, out_count, |g| g.touch_up(time))
+    trackpad_call(trackpad, out, out_count, |g| g.touch_up_inline(time))
 }
 
 /// The touch ended without a gesture: a held button releases.
@@ -219,7 +222,7 @@ pub unsafe extern "C" fn cmux_screen_trackpad_cancel(
     out: *mut CmuxScreenTrackpadAction,
     out_count: *mut usize,
 ) -> i32 {
-    trackpad_call(trackpad, out, out_count, TrackpadGesture::cancel)
+    trackpad_call(trackpad, out, out_count, TrackpadGesture::cancel_inline)
 }
 
 /// Time passed to `time`: a long press, or a tap's window ending.
@@ -233,7 +236,7 @@ pub unsafe extern "C" fn cmux_screen_trackpad_advance(
     out: *mut CmuxScreenTrackpadAction,
     out_count: *mut usize,
 ) -> i32 {
-    trackpad_call(trackpad, out, out_count, |g| g.advance(time))
+    trackpad_call(trackpad, out, out_count, |g| g.advance_inline(time))
 }
 
 /// Whether the button is down (`out_held`) and when to call advance next
