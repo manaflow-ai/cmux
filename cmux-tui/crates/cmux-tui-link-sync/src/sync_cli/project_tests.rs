@@ -1118,23 +1118,39 @@ fn disk_merge_iter_and_merge_batch_match_in_memory_sort() {
     let mut expected: Vec<sort::StagedRecord> = runs_data.iter().flatten().cloned().collect();
     expected.sort_unstable_by(sort::StagedRecord::cmp_order);
 
-    let key_tuple = |r: &sort::StagedRecord| {
-        (
-            r.nul_key.clone(),
-            r.priority,
-            r.rec_kind,
-            r.origin_kind,
-            r.has_id,
-            r.mode,
-            r.size,
-            r.mtime_ns,
-            r.dev,
-            r.ino,
-            r.aux_a,
-            r.aux_b,
-            r.text_a.clone(),
-            r.text_b.clone(),
-        )
+    #[derive(Debug, PartialEq, Eq)]
+    struct RecordSnap {
+        nul_key: Vec<u8>,
+        priority: u8,
+        rec_kind: u8,
+        origin_kind: u8,
+        has_id: bool,
+        mode: u32,
+        size: u64,
+        mtime_ns: i64,
+        dev: u64,
+        ino: u64,
+        aux_a: u64,
+        aux_b: u64,
+        text_a: Vec<u8>,
+        text_b: Vec<u8>,
+    }
+
+    let key_tuple = |r: &sort::StagedRecord| RecordSnap {
+        nul_key: r.nul_key.clone(),
+        priority: r.priority,
+        rec_kind: r.rec_kind,
+        origin_kind: r.origin_kind,
+        has_id: r.has_id,
+        mode: r.mode,
+        size: r.size,
+        mtime_ns: r.mtime_ns,
+        dev: r.dev,
+        ino: r.ino,
+        aux_a: r.aux_a,
+        aux_b: r.aux_b,
+        text_a: r.text_a.clone(),
+        text_b: r.text_b.clone(),
     };
     let expected_tuples: Vec<_> = expected.iter().map(key_tuple).collect();
 
