@@ -5,6 +5,7 @@ import { JSDOM } from "jsdom";
 import { playRoomGiven, useListTailRoom } from "../src/agent-session/acpmux/list/useListTailRoom";
 import { MotionTrack } from "../src/apps/scene/useSceneMotion";
 import { createFilesPanelMotion } from "../src/files-panel-motion";
+import { MOTION_MS } from "../src/motion/scale.generated";
 import { useSyncListMotion } from "../src/motion/useSyncListMotion";
 import { teardownDom } from "./support/domTeardown";
 
@@ -343,7 +344,7 @@ describe("Wave 55: hidden-tab WAAPI & layout-read guards in useSyncListMotion, f
     }) as typeof dom.window.getComputedStyle;
 
     const track = new MotionTrack();
-    const timing = { duration: 180, easing: "ease-out" };
+    const timing = { duration: MOTION_MS.standard, easing: "ease-out" };
 
     // 1. Hidden updates perform zero getComputedStyle calls and launch zero animations.
     setHidden(true);
