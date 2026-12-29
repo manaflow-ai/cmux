@@ -33,6 +33,8 @@ if [[ -n "$member" && ! -f "$member/Cargo.toml" ]]; then
   exit 2
 fi
 exec python3 -I - "$root" "$member" <<'PY'
+from __future__ import annotations
+
 import os
 import re
 import subprocess
@@ -66,6 +68,8 @@ LIB_SEC_RE = re.compile(r"^\[lib\]", re.M)
 BIN_SEC_RE = re.compile(r"^\[\[bin\]\]", re.M)
 DECL_TEST_NAME_RE = re.compile(r'^name *= *"([^"]*)"')
 DECL_TEST_PATH_RE = re.compile(r'^path *= *"([^"]*)"')
+LIB_PATH_RE = re.compile(r"^path *=")
+PATH_ATTR_RE = re.compile(r'#\[path *= *"([^"]+)"\]')
 
 
 def read_manifest(rel_dir: str) -> str | None:
@@ -160,7 +164,7 @@ def sibling_lib_owners(rel_dir: str) -> list[str]:
                     inside = True
                 elif line.startswith("["):
                     inside = False
-                elif inside and re.match(r"^path *=", line) and needle in line:
+                elif inside and LIB_PATH_RE.match(line) and needle in line:
                     matched = True
                     break
             if matched:
@@ -171,33 +175,75 @@ def sibling_lib_owners(rel_dir: str) -> list[str]:
     return owners
 
 
-tests_rs_cache: dict[str, list[tuple[str, str]]] = {}
+test_top_exists_cache: dict[tuple[str, str], bool] = {}
+path_target_index_cache: dict[str, dict[str, str]] = {}
+
+
+def has_test_top(rel_dir: str, top: str) -> bool:
+    key = (rel_dir, top)
+    cached = test_top_exists_cache.get(key)
+    if cached is not None:
+        return cached
+    tests_dir = root / rel_dir / "tests"
+    exists = (tests_dir / f"{top}.rs").is_file() or (tests_dir / top / "main.rs").is_file()
+    test_top_exists_cache[key] = exists
+    return exists
+
+
+def _path_target_index(rel_dir: str) -> dict[str, str]:
+    cached = path_target_index_cache.get(rel_dir)
+    if cached is not None:
+        return cached
+    index: dict[str, str] = {}
+    tests_dir = root / rel_dir / "tests"
+    if tests_dir.is_dir():
+        stack: list[tuple[Path, str]] = [(tests_dir, "")]
+        while stack:
+            cur_dir, rel_prefix = stack.pop()
+            subdirs: list[tuple[Path, str]] = []
+            rs_files: list[tuple[str, Path]] = []
+            try:
+                with os.scandir(cur_dir) as it:
+                    for entry in it:
+                        name = entry.name
+                        if entry.is_dir(follow_symlinks=False):
+                            sub_rel = f"{rel_prefix}{name}/"
+                            subdirs.append((Path(entry.path), sub_rel))
+                        elif name.endswith(".rs"):
+                            rs_files.append((name, Path(entry.path)))
+            except OSError:
+                continue
+            rs_files.sort(key=lambda item: item[0])
+            for name, full in rs_files:
+                try:
+                    body = full.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                if "#[path" not in body:
+                    continue
+                rel_under_tests = f"{rel_prefix}{name}"
+                top = rel_under_tests.split("/", 1)[0].removesuffix(".rs")
+                if not has_test_top(rel_dir, top):
+                    continue
+                for m in PATH_ATTR_RE.finditer(body):
+                    raw_path = m.group(1)
+                    index.setdefault(raw_path, top)
+                    slash = raw_path.find("/")
+                    while slash != -1:
+                        tail = raw_path[slash + 1 :]
+                        if tail:
+                            index.setdefault(tail, top)
+                        slash = raw_path.find("/", slash + 1)
+            subdirs.sort(key=lambda item: item[1])
+            for sub in reversed(subdirs):
+                stack.append(sub)
+    path_target_index_cache[rel_dir] = index
+    return index
 
 
 def path_target(rel_dir: str, rel: str) -> str:
     sub = rel.removeprefix("tests/")
-    pat = re.compile(r'#\[path *= *"([^"]*/)?' + re.escape(sub) + r'"\]')
-    cached = tests_rs_cache.get(rel_dir)
-    if cached is None:
-        tests_dir = root / rel_dir / "tests"
-        items: list[tuple[str, str]] = []
-        if tests_dir.is_dir():
-            for dp, _dns, fns in os.walk(tests_dir):
-                for fn in sorted(fns):
-                    if fn.endswith(".rs"):
-                        full = Path(dp) / fn
-                        try:
-                            items.append((full.relative_to(tests_dir).as_posix(), full.read_text(encoding="utf-8", errors="replace")))
-                        except OSError:
-                            pass
-        cached = items
-        tests_rs_cache[rel_dir] = cached
-    for rel_under_tests, body in cached:
-        if "#[path" in body and pat.search(body):
-            top = rel_under_tests.split("/", 1)[0].removesuffix(".rs")
-            if (root / rel_dir / "tests" / f"{top}.rs").is_file() or (root / rel_dir / "tests" / top / "main.rs").is_file():
-                return top
-    return ""
+    return _path_target_index(rel_dir).get(sub, "")
 
 
 packages: set[str] = set()
@@ -265,7 +311,7 @@ for file in matched_files:
         add_src_targets(pkg_dir, pkg_txt)
     elif rel.startswith("tests/"):
         top = rel.removeprefix("tests/").split("/", 1)[0].removesuffix(".rs")
-        if (root / pkg_dir / "tests" / f"{top}.rs").is_file() or (root / pkg_dir / "tests" / top / "main.rs").is_file():
+        if has_test_top(pkg_dir, top):
             tests.add(top)
         else:
             tname = path_target(pkg_dir, rel)

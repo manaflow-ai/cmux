@@ -207,6 +207,101 @@ print("test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
             self.assertEqual(mod.shards_for(src, "cmux_next_", texts, _path_index=idx), {"server", "hub", "cli"})
             self.assertEqual(mod.shards_for(src, "no_such_test", texts, _path_index=idx), set())
 
+    def test_daemon_test_packages_path_index_resolves_nested_and_suffix_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            pkg = repo / "cmux-tui" / "crates" / "demo"
+            (pkg / "tests" / "helpers").mkdir(parents=True)
+            (pkg / "tests" / "sub").mkdir(parents=True)
+            (pkg / "Cargo.toml").write_text('[package]\nname = "demo"\n', encoding="utf-8")
+            # Integration test entry referencing nested files via exact and prefixed #[path = "..."]
+            (pkg / "tests" / "harness.rs").write_text(
+                '#[path = "helpers/case_a.rs"]\nmod a;\n#[path = "../tests/sub/case_b.rs"]\nmod b;\n',
+                encoding="utf-8",
+            )
+            (pkg / "tests" / "helpers" / "case_a.rs").write_text(
+                "#[test]\nfn cmux_next_case_a() {}\n", encoding="utf-8"
+            )
+            (pkg / "tests" / "sub" / "case_b.rs").write_text(
+                "#[test]\nfn cmux_next_case_b() {}\n", encoding="utf-8"
+            )
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            res = subprocess.run(
+                ["bash", str(CI / "cmux-next-daemon-test-packages.sh"), "crates/demo"],
+                cwd=str(repo),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(res.stdout.strip(), "-p demo --test harness")
+
+    def test_member_tests_dedups_gate_scan_and_skips_installed_rustup(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cap = root / "member-cap.json"
+            repo, bin_dir = self._make_fake_repo(root / "repo", cap)
+            pkg_log = root / "pkg-calls.log"
+            rustup_log = root / "rustup-calls.log"
+
+            # Record every invocation of cmux-next-daemon-test-packages.sh.
+            pkg_stub = repo / "scripts" / "ci" / "cmux-next-daemon-test-packages.sh"
+            pkg_stub.write_text(
+                f"#!/usr/bin/env bash\necho \"arg:$*\" >> {str(pkg_log)!r}\n"
+                "if [[ -n \"${1:-}\" ]]; then echo '-p acpmux --test it'; else echo '-p acpmux -p cmux-tui --test it'; fi\n",
+                encoding="utf-8",
+            )
+            pkg_stub.chmod(0o755)
+
+            # Fake installed toolchain binaries so `rustup which` succeeds.
+            fake_tool = bin_dir / "fake-tool"
+            fake_tool.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            fake_tool.chmod(0o755)
+            fake_rustup = bin_dir / "rustup"
+            fake_rustup.write_text(
+                f"#!/usr/bin/env bash\necho \"$*\" >> {str(rustup_log)!r}\n"
+                f"if [[ \"$1\" == which ]]; then echo {str(fake_tool)!r}; exit 0; fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_rustup.chmod(0o755)
+
+            base_env = {k: v for k, v in os.environ.items() if k not in (
+                "RUST_TEST_THREADS", "CMUX_MEMBER_TEST_THREADS", "CARGO_BUILD_JOBS",
+                "GIT_CEILING_DIRECTORIES", "PRISM_DAEMON_SOCKET",
+            )}
+            base_env["PATH"] = f"{bin_dir}{os.pathsep}{base_env.get('PATH', '')}"
+            base_env["PRISM_DAEMON_SOCKET"] = ""
+            base_env["CARGO_GROUPS_NO_GIANT_LOCK"] = "1"
+
+            res = subprocess.run(
+                [
+                    "bash",
+                    str(repo / "scripts" / "ci" / "cmux-next-member-tests.sh"),
+                    "crates/acpmux",
+                    "it",
+                    "idle::cmux_next_",
+                ],
+                cwd=str(repo),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            # Only ONE member scan + ONE whole-workspace gate scan (previously 2 workspace scans).
+            calls = pkg_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(calls, ["arg:crates/acpmux", "arg:"])
+            # Rustup install skipped when all 3 toolchain binaries already exist.
+            rcalls = rustup_log.read_text(encoding="utf-8").splitlines()
+            self.assertFalse(any(line.startswith("toolchain install") for line in rcalls), rcalls)
+            got = json.loads(cap.read_text(encoding="utf-8"))
+            self.assertEqual(
+                got["argv"],
+                ["test", "-p", "acpmux", "-p", "cmux-tui", "--test", "it", "--locked", "idle::cmux_next_"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

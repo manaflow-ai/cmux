@@ -909,6 +909,69 @@ class ReuseProducts(TestProductHandoff):
                 self.assertFalse(self.restore_reuse())
                 self.assertFalse(self.consumer.exists())
 
+    def test_unpack_streams_without_writing_intermediate_tarball(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            staging = Path(tmp)
+            reuse.unpack(self.api.archive, staging, self.api.artifact["digest"])
+            self.assertFalse((staging / "app-host-products.tar.gz").exists())
+            self.assertTrue((staging / "Build/Products" / reuse.RECEIPT).is_file())
+        with tempfile.TemporaryDirectory() as tmp:
+            staging = Path(tmp)
+            # Tightening MAX_ARCHIVE_BYTES below the zip entry's size still rejects it.
+            with mock.patch.object(reuse, "MAX_ARCHIVE_BYTES", 1):
+                with self.assertRaises(ValueError):
+                    reuse.unpack(self.api.archive, staging, self.api.artifact["digest"])
+
+    def test_contract_probes_run_in_parallel(self):
+        barrier = threading.Barrier(3)
+
+        def fake_identity():
+            barrier.wait(timeout=5.0)
+            return {"source": "s"}
+
+        def fake_read(*args):
+            if args == ("xcodebuild", "-version"):
+                barrier.wait(timeout=5.0)
+                return "Xcode 27.2"
+            if args == ("xcrun", "--sdk", "macosx", "--show-sdk-build-version"):
+                barrier.wait(timeout=5.0)
+                return "27B52"
+            if args == ("sw_vers", "-productVersion"):
+                return "27.2"
+            if args == ("/bin/rustc", "--version"):
+                return "rustc 1.95.0"
+            raise AssertionError(args)
+
+        with mock.patch.dict(os.environ, {"CMUX_SKIP_ZIG_BUILD": "1"}, clear=True), \
+                mock.patch.object(reuse, "read", side_effect=fake_read), \
+                mock.patch.object(reuse.shutil, "which", side_effect=lambda cmd: "/bin/rustc" if cmd == "rustc" else None), \
+                mock.patch.object(reuse.product_inputs, "local_identity", side_effect=fake_identity):
+            got = reuse.contract(reuse.CANONICAL_DERIVED_DATA)
+        self.assertEqual(got["xcode"], "Xcode 27.2")
+        self.assertEqual(got["sdk"], "27B52")
+        self.assertEqual(got["macos"], "27")
+        self.assertEqual(got["tools"]["rustc"], "rustc 1.95.0")
+        self.assertEqual(got["tools"]["cargo"], "absent")
+
+    def test_candidates_github_transport_queries_attempts_in_parallel(self):
+        barrier = threading.Barrier(reuse.LOOKUP_ATTEMPTS)
+        n1 = reuse.artifact_name(self.contract, 1)
+        n2 = reuse.artifact_name(self.contract, 2)
+
+        class ParallelGitHub(reuse.GitHub):
+            def get(self, path):
+                barrier.wait(timeout=5.0)
+                if f"name={n1}&" in path:
+                    return {"artifacts": [{"id": 1, "name": n1, "created_at": "2026-12-29T10:00:00Z"}]}
+                if f"name={n2}&" in path:
+                    return {"artifacts": [{"id": 2, "name": n2, "created_at": "2026-12-29T11:00:00Z"}]}
+                raise OSError("transient attempt-3 error")
+
+        reasons = []
+        found = reuse.candidates(ParallelGitHub("manaflow-ai/cmux"), self.contract, reasons)
+        self.assertEqual([(att, item["id"]) for att, item in found], [(2, 2), (1, 1)])
+        self.assertEqual(reasons, ["artifact_listing_unavailable"])
+
     def test_unrelated_producer_inputs_rejected_before_download(self):
         # A merge group producer compiled its head, so its head decides.
         for run in (self.api.run, self.api.consumer_run):
