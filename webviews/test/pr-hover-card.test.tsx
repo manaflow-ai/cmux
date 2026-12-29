@@ -72,6 +72,30 @@ const answer = {
   },
 };
 
+const TIMED_REFERENCES = [
+  {
+    url: URL,
+    label: "manaflow-ai/leo-workspace#634",
+    number: 634,
+    title: "cached header 634",
+    state: "merged",
+  },
+  {
+    url: "https://github.com/manaflow-ai/cmux/pull/22777",
+    label: "manaflow-ai/cmux#22777",
+    number: 22777,
+    title: "cached header 22777",
+    state: "open",
+  },
+  {
+    url: "https://github.com/manaflow-ai/cmux/pull/86278",
+    label: "manaflow-ai/cmux#86278",
+    number: 86278,
+    title: "cached header 86278",
+    state: "draft",
+  },
+] as const;
+
 async function rig() {
   const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
   const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
@@ -133,6 +157,66 @@ test("a pull request chip in a reply opens the same card", async () => {
   expect(card!.textContent).not.toContain("https://");
   await act(async () => root.unmount());
   host.done();
+});
+
+test("a rendered pull request chip primes cached header data before hover", async () => {
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { UiProvider } = await import("../src/ui/UiProvider");
+  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
+  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { pullRequestAnswer, resetPullRequestStore } =
+    await import("../src/agent-session/acpmux/chips/pullRequestStore");
+  const { resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+  const element = dom.window.document.getElementById("root")!;
+  const timings: string[] = [];
+  for (const reference of TIMED_REFERENCES) {
+    const cached = {
+      ...answer,
+      pullRequest: {
+        ...answer.pullRequest,
+        url: reference.url,
+        number: reference.number,
+        title: reference.title,
+        state: reference.state,
+      },
+      fetchedAt: 1,
+      reading: false,
+    };
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    resetPullRequestStore();
+    resetLinkStore();
+    setChipHost(async (method, params) => {
+      calls.push({ method, params });
+      return method === "pr.inspect" && params.cached && params.url === reference.url ? cached : undefined;
+    });
+    const root = createRoot(element);
+    const started = performance.now();
+    await act(async () =>
+      root.render(
+        <UiProvider container={element}>
+          <UrlChip href={reference.url}>{reference.label}</UrlChip>
+        </UiProvider>,
+      ),
+    );
+    await act(async () => new Promise((resolve) => setImmediate(resolve)));
+    const headerAt = performance.now();
+    const elapsed = Math.round(headerAt - started);
+    timings.push(`${reference.label} ${elapsed}ms`);
+    expect(calls.some((call) => call.method === "pr.inspect" && call.params.cached === true)).toBe(true);
+    expect(pullRequestAnswer(reference.url)?.pullRequest?.title).toBe(reference.title);
+    expect(headerAt - started).toBeLessThan(300);
+
+    await act(async () => element.querySelector<HTMLElement>("a.cv-chip")!.focus());
+    await act(async () => new Promise((resolve) => setImmediate(resolve)));
+    const card = element.querySelector<HTMLElement>(".cv-link-preview.acpmux-pr-card")!;
+    expect(card.querySelector(".cv-link-preview__site")?.textContent).toBe(reference.title);
+    expect(card.querySelector(`.acpmux-pr-card__glyph[data-state="${reference.state}"]`)).not.toBeNull();
+    expect(card.querySelectorAll("[data-placeholder]")).toHaveLength(0);
+    await act(async () => root.unmount());
+    setChipHost(undefined);
+  }
+  console.error(`pr-hover-card timings: ${timings.join(", ")}`);
 });
 
 test("an inline link opens the same card: favicon, page title, host, the address with its secrets masked", async () => {

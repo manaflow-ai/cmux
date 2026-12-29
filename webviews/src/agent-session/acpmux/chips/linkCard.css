@@ -26,11 +26,13 @@
 /* Every link's hover card is the shared liquid glass (.ui-glass) with the tooltip's shadow. */
 .cv-link-preview.ui-card{border:var(--cmux-hairline) solid transparent;--glass-elevation:var(--tooltip-shadow,var(--elevation-2))}
 .acpmux-pr-card__body{display:grid;gap:calc(var(--ds-space-2) + var(--grid-half-step));font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing);font-variant-numeric:tabular-nums}
+.acpmux-pr-card__body:is([data-card-state=header-known],[data-card-state=ready]){gap:var(--ds-space-1)}
 .acpmux-pr-card__titleRow{display:flex;align-items:flex-start;gap:var(--ds-space-2);min-width:0}
 .acpmux-pr-card__titleRow>.acpmux-pr-card__glyph{margin-top:4px}
 .acpmux-pr-card__title{display:-webkit-box;flex:1;min-width:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;color:var(--agent-text);font-size:var(--text-control);line-height:var(--text-control--line-height);font-weight:600;overflow-wrap:anywhere;letter-spacing:var(--text-control--letter-spacing)}
 /* Row 2: author left-aligned on the PR icon's rail, review & labels right. */
 .acpmux-pr-card__byline{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--ds-space-1) var(--ds-space-2);margin-top:calc(var(--grid-half-step) * -1);min-width:0}
+.acpmux-pr-card__body:is([data-card-state=header-known],[data-card-state=ready]) .acpmux-pr-card__provenance{gap:var(--ds-space-1)}
 /* Provenance: blue owner/repo#N paired directly above the branch line. */
 .acpmux-pr-card__provenance{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:var(--ds-space-2);min-width:0}
 .acpmux-pr-card__provenance .acpmux-pr-card__slot{grid-template-columns:minmax(0,1fr);justify-items:start;width:100%;max-width:100%}

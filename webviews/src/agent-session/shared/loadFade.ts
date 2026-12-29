@@ -8,7 +8,7 @@
 // host's fade-in token (`--agent-motion-in`, the motion scale's micro step): Reduce Motion and motion
 // off draw the final state at once. No timer, observer or frame loop: a window that closes on the
 // clock and a class whose animation ends on its own.
-import { useState } from "react";
+import { useRef } from "react";
 import { entranceAllowed } from "./pageReveal";
 
 /** The class that fades a block in once (pages/shared/desktop.css `cmux-load-fade`). */
@@ -83,12 +83,16 @@ export class LoadFadeWindow {
 /// For one block that loads (a list's body, a card's text): whether its content, shown now, came
 /// after a blank first paint and so fades in once. Content ready at the block's first render never
 /// fades; neither does any later change once the content has shown.
-export function useLoadFade(ready: boolean): boolean {
-  const [phase, setPhase] = useState<"blank" | "shown" | "fade">(ready ? "shown" : "blank");
-  if (phase === "blank" && ready) {
+export function useLoadFade(ready: boolean, suppress = false): boolean {
+  const phase = useRef<"blank" | "shown" | "fade">(ready || suppress ? "shown" : "blank");
+  if (suppress) {
+    phase.current = "shown";
+    return false;
+  }
+  if (phase.current === "blank" && ready) {
     const next = entranceAllowed() ? "fade" : "shown";
-    setPhase(next);
+    phase.current = next;
     return next === "fade";
   }
-  return phase === "fade";
+  return phase.current === "fade";
 }
