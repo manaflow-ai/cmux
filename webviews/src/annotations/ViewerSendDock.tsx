@@ -10,6 +10,7 @@ import { Button } from "../ui/Button";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup } from "../ui/Menu";
 import { MenuCheckGlyph } from "../ui/MenuCheckGlyph";
 import { Surface } from "../ui/surface/Surface";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { currentTarget, type SendTarget, type SendTargets } from "./sendTargets";
 import "./viewerSendDock.css";
 
@@ -55,12 +56,22 @@ function Glyph({ paths, size = 16 }: { paths: string[]; size?: number }) {
     </svg>
   );
 }
+const CARET_PATHS = ["M8 14L12 10L16 14"];
+const GRIP_CIRCLES = (
+  <>
+    <circle cx={9} cy={6} r="1.6" fill="currentColor" />
+    <circle cx={15} cy={6} r="1.6" fill="currentColor" />
+    <circle cx={9} cy={12} r="1.6" fill="currentColor" />
+    <circle cx={15} cy={12} r="1.6" fill="currentColor" />
+    <circle cx={9} cy={18} r="1.6" fill="currentColor" />
+    <circle cx={15} cy={18} r="1.6" fill="currentColor" />
+  </>
+);
+
 function GripGlyph() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-      {[6, 12, 18].flatMap((y) =>
-        [9, 15].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" fill="currentColor" />),
-      )}
+      {GRIP_CIRCLES}
     </svg>
   );
 }
@@ -99,8 +110,40 @@ export function ViewerSendDock({
   }, [failedTick]);
   useEffect(() => {
     if (!failed) return;
-    const timer = window.setTimeout(() => setFailed(false), 3000);
-    return () => window.clearTimeout(timer);
+    const deadline = Date.now() + 3000;
+    let timer: number | undefined;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = () => {
+      if (isPageHidden()) {
+        clearTimer();
+        return;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        clearTimer();
+        setFailed(false);
+        return;
+      }
+      clearTimer();
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        setFailed(false);
+      }, remaining);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm();
+    return () => {
+      clearTimer();
+      stopVisibility();
+    };
   }, [failed]);
   const dock = useRef<HTMLDivElement>(null);
   const shown = count > 0;
@@ -225,11 +268,14 @@ export function ViewerSendDock({
       }
       if (!frame) frame = requestAnimationFrame(commit);
     };
+    let stopDragVisibility: (() => void) | undefined;
     const cleanup = () => {
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
       }
+      stopDragVisibility?.();
+      stopDragVisibility = undefined;
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("pointerup", up);
       grip.removeEventListener("pointercancel", cancel);
@@ -252,6 +298,9 @@ export function ViewerSendDock({
       dirty = false;
       cleanup();
     };
+    stopDragVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancel();
+    }, grip.ownerDocument);
     stopDrag.current = cleanup;
     grip.addEventListener("pointermove", move, { passive: true });
     grip.addEventListener("pointerup", up);
@@ -301,7 +350,7 @@ export function ViewerSendDock({
         </Button>
         <Menu open={menu} onOpenChange={setMenu}>
           <MenuButton className="cv-send-dock__caret" label={labels.sendTo} title={labels.sendTo} aria-haspopup="menu">
-            <Glyph paths={["M8 14L12 10L16 14"]} />
+            <Glyph paths={CARET_PATHS} />
           </MenuButton>
           <MenuPopup side="top" align="end" className="cv-send-dock__menu">
             <MenuGroup label={labels.sendTo}>

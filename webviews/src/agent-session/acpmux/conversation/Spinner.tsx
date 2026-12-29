@@ -1,6 +1,7 @@
 // The one working mark every spinner draws. Its own module, importing no icon pack, so a page that needs only the
 // spinner (the diff viewer) stays small.
 import { useEffect, useRef, type CSSProperties } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import "./spinner.css";
 
 type SpinnerProps = {
@@ -19,11 +20,14 @@ type SpinnerProps = {
 export type SpinnerLook = "track" | "arc" | "dots";
 
 const OFFSCREEN_ATTR = "data-spinner-offscreen";
-const spinnerObservers = new WeakMap<Document, { observer: IntersectionObserver; targets: Set<Element> }>();
+const spinnerObservers = new WeakMap<
+  Document,
+  { observer: IntersectionObserver; targets: Set<Element>; stopVisibility: () => void }
+>();
 
 /** Pauses infinite spinner compositor animations when a spinner is scrolled outside the viewport (or inside a
- * hidden container) using one shared IntersectionObserver per document. A 48px rootMargin restarts the spin
- * before the row enters view, and `installSpinnerClock` realigns it to the shared Unix phase on animationstart. */
+ * hidden container / parked tab) using one shared IntersectionObserver per document. A 48px rootMargin restarts
+ * the spin before the row enters view, and `installSpinnerClock` realigns it to the shared Unix phase on animationstart. */
 function observeSpinnerVisibility(element: Element): () => void {
   const doc = element.ownerDocument;
   const Observer = doc.defaultView?.IntersectionObserver;
@@ -33,23 +37,35 @@ function observeSpinnerVisibility(element: Element): () => void {
     const targets = new Set<Element>();
     const observer = new Observer(
       (entries) => {
-        for (const entry of entries) {
+        if (isPageHidden(doc)) return;
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i]!;
           if (entry.isIntersecting) entry.target.removeAttribute(OFFSCREEN_ATTR);
           else entry.target.setAttribute(OFFSCREEN_ATTR, "");
         }
       },
       { rootMargin: "48px", threshold: 0 },
     );
-    shared = { observer, targets };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        observer.disconnect();
+        for (const target of targets) target.setAttribute(OFFSCREEN_ATTR, "");
+      } else {
+        for (const target of targets) observer.observe(target);
+      }
+    }, doc);
+    shared = { observer, targets, stopVisibility };
     spinnerObservers.set(doc, shared);
   }
   shared.targets.add(element);
-  shared.observer.observe(element);
+  if (isPageHidden(doc)) element.setAttribute(OFFSCREEN_ATTR, "");
+  else shared.observer.observe(element);
   return () => {
     element.removeAttribute(OFFSCREEN_ATTR);
     shared.targets.delete(element);
     shared.observer.unobserve(element);
     if (shared.targets.size === 0) {
+      shared.stopVisibility();
       shared.observer.disconnect();
       if (spinnerObservers.get(doc) === shared) spinnerObservers.delete(doc);
     }

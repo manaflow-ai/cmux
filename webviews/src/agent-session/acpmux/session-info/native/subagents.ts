@@ -88,8 +88,17 @@ export function subagentsSection(
   t: Translate,
 ): NativeInfoSection | undefined {
   const { limits, sessions, waiting } = input;
-  const workflowIds = new Set((input.workflows ?? []).map((workflow) => workflow.id));
-  const agents = workflowIds.size > 0 ? input.agents.filter((agent) => !workflowIds.has(agent.id)) : input.agents;
+  let agents = input.agents;
+  if (input.workflows?.length) {
+    const workflowIds = new Set<string>();
+    for (let i = 0; i < input.workflows.length; i += 1) workflowIds.add(input.workflows[i]!.id);
+    const filtered: Subagent[] = [];
+    for (let i = 0; i < input.agents.length; i += 1) {
+      const agent = input.agents[i]!;
+      if (!workflowIds.has(agent.id)) filtered.push(agent);
+    }
+    agents = filtered;
+  }
   const limitSet = limits?.maxRunningSource !== undefined && limits.maxRunningSource !== "default";
   if (agents.length + sessions.length === 0 && !limitSet) return undefined;
   const rows: NativeInfoRow[] = [];
@@ -167,7 +176,7 @@ export function subagentsSection(
     if (live(subagentStatus(agent, waiting, now))) liveAgents.push(agent);
     else ended.push(agentLine(agent, 0));
   }
-  liveAgents.sort(waitsFirst);
+  if (liveAgents.length > 1) liveAgents.sort(waitsFirst);
   const nestedAgents = nestAgents(liveAgents);
   const children = orderedSessions(sessions);
   const waitingChildren: SubagentLine[] = [];
@@ -179,17 +188,14 @@ export function subagentsSection(
     else if (status === "running") runningChildren.push(sessionLine(child));
     else ended.push(sessionLine(child));
   }
-  const running: SubagentLine[] = new Array<SubagentLine>(
-    waitingChildren.length + nestedAgents.length + runningChildren.length,
-  );
-  let cursor = 0;
-  for (let i = 0; i < waitingChildren.length; i += 1) running[cursor++] = waitingChildren[i]!;
+  const running: SubagentLine[] = [];
+  for (let i = 0; i < waitingChildren.length; i += 1) running.push(waitingChildren[i]!);
   for (let i = 0; i < nestedAgents.length; i += 1) {
     const entry = nestedAgents[i]!;
-    running[cursor++] = agentLine(entry.agent, entry.depth);
+    running.push(agentLine(entry.agent, entry.depth));
   }
-  for (let i = 0; i < runningChildren.length; i += 1) running[cursor++] = runningChildren[i]!;
-  ended.sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
+  for (let i = 0; i < runningChildren.length; i += 1) running.push(runningChildren[i]!);
+  if (ended.length > 1) ended.sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
   const endedCounts = (lines: readonly SubagentLine[]): string => {
     let done = 0;
     let failed = 0;
@@ -230,35 +236,35 @@ export function subagentsSection(
     waveIndex: number | undefined,
     button: NativeInfoButton | undefined,
     run: ResumeRun | undefined,
-  ): NativeInfoRow => ({
-    id: item.key,
-    symbol: item.agent ? "bubble.left" : "bubble.left.and.bubble.right",
-    title: item.name,
-    // A refused Resume says why where the row's detail goes.
-    ...(run?.key ? { detail: t(run.key) } : item.detail && item.detail !== item.name ? { detail: item.detail } : {}),
-    ...(item.progress ? { progress: item.progress } : {}),
-    trailing: [item.time, item.state].filter(Boolean).join(" · "),
-    tone: TONE[item.status],
-    identityTone: agentTone(item.identity),
-    ...(item.working ? { working: true } : {}),
-    ...(waveIndex !== undefined ? { wave: nativeInfoWave(waveIndex) } : {}),
-    ...(item.depth > 0 ? { indent: Math.min(item.depth, 3) } : {}),
-    ...(item.open ? { action: actions.add(`subagents.open:${item.key}`, item.open) } : {}),
-    ...([item.kind, item.task].filter(Boolean).length > 0
-      ? { help: [item.kind, item.task].filter(Boolean).join("\n") }
-      : {}),
-    ...(item.harness ? { harness: item.harness } : {}),
-    ...(button ? { buttons: [button] } : {}),
-  });
+  ): NativeInfoRow => {
+    const trailing = item.time && item.state ? `${item.time} · ${item.state}` : item.time || item.state || "";
+    const help = item.kind && item.task ? `${item.kind}\n${item.task}` : item.kind || item.task;
+    return {
+      id: item.key,
+      symbol: item.agent ? "bubble.left" : "bubble.left.and.bubble.right",
+      title: item.name,
+      // A refused Resume says why where the row's detail goes.
+      ...(run?.key ? { detail: t(run.key) } : item.detail && item.detail !== item.name ? { detail: item.detail } : {}),
+      ...(item.progress ? { progress: item.progress } : {}),
+      trailing,
+      tone: TONE[item.status],
+      identityTone: agentTone(item.identity),
+      ...(item.working ? { working: true } : {}),
+      ...(waveIndex !== undefined ? { wave: nativeInfoWave(waveIndex) } : {}),
+      ...(item.depth > 0 ? { indent: Math.min(item.depth, 3) } : {}),
+      ...(item.open ? { action: actions.add(`subagents.open:${item.key}`, item.open) } : {}),
+      ...(help ? { help } : {}),
+      ...(item.harness ? { harness: item.harness } : {}),
+      ...(button ? { buttons: [button] } : {}),
+    };
+  };
   const showAll = input.showAll ?? false;
-  const shown = showAll ? running : running.slice(0, SUBAGENTS_SHOWN);
+  const shownCount = showAll ? running.length : Math.min(running.length, SUBAGENTS_SHOWN);
   let waveIndex = 0;
-  rows.push(
-    ...shown.map((item) => {
-      const index = working(item.status) ? waveIndex++ : undefined;
-      return line(item, index);
-    }),
-  );
+  for (let i = 0; i < shownCount; i += 1) {
+    const item = running[i]!;
+    rows.push(line(item, working(item.status) ? waveIndex++ : undefined));
+  }
   if (running.length > SUBAGENTS_SHOWN) {
     const onShowAll = input.onShowAll;
     rows.push({
@@ -280,7 +286,9 @@ export function subagentsSection(
       title: endedCounts(ended),
       ...(onEndedOpen ? { action: actions.add("subagents.ended", () => onEndedOpen(!endedOpen)) } : {}),
     });
-    if (endedOpen) rows.push(...ended.map(line));
+    if (endedOpen) {
+      for (let i = 0; i < ended.length; i += 1) rows.push(line(ended[i]!));
+    }
   }
   const meta = subagentCounts(t, agents, waiting, sessions, now);
   return {

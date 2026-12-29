@@ -1,5 +1,6 @@
 // The annotation chip's and a reply's "Annotation N" hover card (AnnotationChip.tsx, AnnotationRef.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
+import { onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 const CLOSE_DELAY_MS = 100;
 
@@ -57,9 +58,13 @@ export function useKeptHover(anchor: HTMLElement | null) {
       if (kept.current) event.stopPropagation();
       close();
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden && !kept.current) close();
+    }, doc);
     doc.addEventListener("pointerdown", outside, true);
     doc.addEventListener("keydown", escape, true);
     return () => {
+      stopVisibility();
       doc.removeEventListener("pointerdown", outside, true);
       doc.removeEventListener("keydown", escape, true);
     };
