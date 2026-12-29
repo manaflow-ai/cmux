@@ -13,33 +13,30 @@ const AT = String.raw`(?:^|[;&|(\x60]\s*|\b(?:sudo|xargs|env)\s+(?:-\S+\s+)*)`;
 const run = (body: string) => new RegExp(AT + body);
 /// Words of a shell command that delete, overwrite or rewrite what cannot be had back. A heuristic for
 /// an experiment's scope, not a guard: a miss means an ask allows at once, as it does today.
-const DESTRUCTIVE_COMMANDS: readonly RegExp[] = [
-  run(String.raw`(?:rm|rmdir|unlink|shred|truncate|mkfs(?:\.\w+)?)(?:\s|$)`),
-  run(String.raw`dd\s[^;&|]*\bof=`),
-  run(String.raw`find\s[^;&|]*\s-delete\b`),
-  run(String.raw`sudo(?:\s|$)`),
-  run(String.raw`(?:chmod|chown)\s+(?:-\S*R\S*|--recursive)\b`),
-  run(String.raw`(?:kill|killall|pkill)(?:\s|$)`),
-  /\bgit\s+reset\s+[^;&|]*--hard\b/,
-  /\bgit\s+clean\b/,
-  /\bgit\s+push\b[^;&|]*\s(?:--force(?:-with-lease)?|-f)(?:\s|=|$)/,
-  /\bgit\s+push\b[^;&|]*\s\+\S/,
-  /\bgit\s+restore\b/,
-  /\bgit\s+checkout\s+(?:[^;&|]*\s)?(?:--|\.)(?:\s|$)/,
-  /\bgit\s+branch\s+[^;&|]*-D\b/,
-  /\bgit\s+stash\s+(?:drop|clear)\b/,
-  /\b(?:drop\s+(?:table|database|schema)|truncate\s+table|delete\s+from)\b/i,
-  // An output redirect that replaces a file (`> out.txt`), not an append, a descriptor dup or /dev/null.
-  /(?:^|[^>&0-9])>(?![>&])\s*(?!\/dev\/null\b)[^\s;&|]/,
-];
+const UNIX_DESTRUCTIVE = run(
+  String.raw`(?:(?:rm|rmdir|unlink|shred|truncate|mkfs(?:\.\w+)?|sudo|kill|killall|pkill)(?:\s|$)|dd\s[^;&|]*\bof=|find\s[^;&|]*\s-delete\b|(?:chmod|chown)\s+(?:-\S*R\S*|--recursive)\b)`,
+);
+const GIT_DESTRUCTIVE =
+  /\bgit\s+(?:reset\s+[^;&|]*--hard\b|clean\b|push\b[^;&|]*\s(?:(?:--force(?:-with-lease)?|-f)(?:\s|=|$)|\+\S)|restore\b|checkout\s+(?:[^;&|]*\s)?(?:--|\.)(?:\s|$)|branch\s+[^;&|]*-D\b|stash\s+(?:drop|clear)\b)/;
+const SQL_DESTRUCTIVE = /\b(?:drop\s+(?:table|database|schema)|truncate\s+table|delete\s+from)\b/i;
+// An output redirect that replaces a file (`> out.txt`), not an append, a descriptor dup or /dev/null.
+const REDIRECT_DESTRUCTIVE = /(?:^|[^>&0-9])>(?![>&])\s*(?!\/dev\/null\b)[^\s;&|]/;
 
 /// Whether an ask can lose work: a delete or move of files, or a shell command DESTRUCTIVE_COMMANDS
 /// matches.
 export function isDestructiveAsk(ask: HoldAsk): boolean {
   if (ask.kind === "delete" || ask.kind === "move") return true;
-  const command = ask.command?.trim();
+  const raw = ask.command;
+  if (!raw) return false;
+  const len = raw.length;
+  const first = raw.charCodeAt(0);
+  const last = raw.charCodeAt(len - 1);
+  const command = first > 32 && first < 127 && last > 32 && last < 127 ? raw : raw.trim();
   if (!command) return false;
-  return DESTRUCTIVE_COMMANDS.some((pattern) => pattern.test(command));
+  if (command.indexOf(">") !== -1 && REDIRECT_DESTRUCTIVE.test(command)) return true;
+  if (command.indexOf("git") !== -1 && GIT_DESTRUCTIVE.test(command)) return true;
+  if (UNIX_DESTRUCTIVE.test(command)) return true;
+  return SQL_DESTRUCTIVE.test(command);
 }
 
 /// Whether an allow of these asks needs the hold under `scope`: none when off, every ask under
@@ -47,7 +44,10 @@ export function isDestructiveAsk(ask: HoldAsk): boolean {
 export function holdApplies(scope: HoldScope, asks: readonly HoldAsk[]): boolean {
   if (scope === "off") return false;
   if (scope === "all") return true;
-  return asks.some(isDestructiveAsk);
+  for (let i = 0; i < asks.length; i += 1) {
+    if (isDestructiveAsk(asks[i]!)) return true;
+  }
+  return false;
 }
 
 /// The hold's settings as the experiments give them now (the host override, the debug key, else
