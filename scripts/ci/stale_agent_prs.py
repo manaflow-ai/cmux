@@ -50,6 +50,7 @@ stale-closer session after its 2026-10-18 hand sweep of about 400 PRs.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import datetime as dt
 import json
 import os
@@ -355,6 +356,36 @@ def base_file(base: str, path: str) -> str | None:
     return subprocess.run(["git", "show", f"origin/{base}:{path}"], check=True, capture_output=True, text=True, errors="replace").stdout
 
 
+def base_files(base: str, paths: list[str]) -> dict[str, str | None]:
+    """Read many base copies in one git cat-file --batch call; None for missing paths."""
+    unique = list(dict.fromkeys(paths))
+    if not unique:
+        return {}
+    raw_input = "".join(f"origin/{base}:{path}\n" for path in unique).encode("utf-8")
+    proc = subprocess.run(["git", "cat-file", "--batch"], input=raw_input, check=True, capture_output=True)
+    data = proc.stdout
+    pos = 0
+    out: dict[str, str | None] = {}
+    for path in unique:
+        nl = data.find(b"\n", pos)
+        if nl < 0:
+            raise subprocess.CalledProcessError(1, ["git", "cat-file", "--batch"], stderr="truncated batch header")
+        header = data[pos:nl].decode("utf-8", errors="replace")
+        pos = nl + 1
+        if header.endswith(" missing"):
+            out[path] = None
+            continue
+        parts = header.split()
+        if len(parts) < 3 or not parts[2].isdigit():
+            out[path] = None
+            continue
+        size = int(parts[2])
+        body = data[pos:pos + size]
+        pos += size + 1  # trailing LF after object payload
+        out[path] = body.decode("utf-8", errors="replace")
+    return out
+
+
 def base_sha(base: str) -> str:
     return subprocess.run(["git", "rev-parse", f"origin/{base}"], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -386,28 +417,42 @@ def main() -> int:
     max_close = int(os.environ.get("MAX_CLOSE", "25"))
     now = dt.datetime.now(dt.timezone.utc)
 
-    open_prs = search(OPEN_QUERY, f"repo:{repo} is:pr is:open author:{author}")
     since = (now - dt.timedelta(days=60)).date().isoformat()
-    merged = search(MERGED_QUERY, f"repo:{repo} is:pr is:merged merged:>={since} in:body supersedes OR replaces OR re-cut")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2 + len(BASES)) as pool:
+        open_fut = pool.submit(search, OPEN_QUERY, f"repo:{repo} is:pr is:open author:{author}")
+        merged_fut = pool.submit(
+            search, MERGED_QUERY, f"repo:{repo} is:pr is:merged merged:>={since} in:body supersedes OR replaces OR re-cut"
+        )
+        head_futs = {base: pool.submit(base_sha, base) for base in BASES}
+        open_prs = open_fut.result()
+        merged = merged_fut.result()
+        heads = {base: fut.result() for base, fut in head_futs.items()}
     successor_of = successors(merged, repo)
-    heads = {base: base_sha(base) for base in BASES}
     live = remote_branches({pr["baseRefName"] for pr in open_prs} - set(BASES))
     scratch = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), f"stale-agent-prs-index-{os.getpid()}")
 
-    verdicts = []
-    for pr in sorted(open_prs, key=lambda p: p["number"]):
+    ordered_prs = sorted(open_prs, key=lambda p: p["number"])
+
+    def _evaluate(pr: dict) -> tuple[dict, Verdict]:
         result, applied = None, False
         if not skip_reason(pr, now) and not list_only_reason(pr, live) and (now - last_activity(pr)).days >= landed_idle_days:
             try:
                 files = pr_files(repo, pr["number"])
-                result = score(files, {f["filename"]: base_file(pr["baseRefName"], f["filename"]) for f in files})
-                applied = reverse_applies(files, pr["baseRefName"], scratch)
+                base_map = base_files(pr["baseRefName"], [f["filename"] for f in files])
+                result = score(files, base_map)
+                applied = reverse_applies(files, pr["baseRefName"], f"{scratch}-{pr['number']}")
             except subprocess.CalledProcessError as error:
                 print(f"#{pr['number']}: cannot read files, not scored: {(error.stderr or '').strip()[:200]}", file=sys.stderr)
                 result, applied = None, False
-        verdicts.append((pr, classify(pr, now=now, score=result, successor=successor_of.get(pr["number"]),
-                                      stale_days=stale_days, landed_idle_days=landed_idle_days, live_branches=live,
-                                      applied=applied)))
+        return (pr, classify(pr, now=now, score=result, successor=successor_of.get(pr["number"]),
+                             stale_days=stale_days, landed_idle_days=landed_idle_days, live_branches=live,
+                             applied=applied))
+
+    if len(ordered_prs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ordered_prs))) as pool:
+            verdicts = list(pool.map(_evaluate, ordered_prs))
+    else:
+        verdicts = [_evaluate(pr) for pr in ordered_prs]
 
     closed = 0
     lines = [

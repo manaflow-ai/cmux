@@ -134,6 +134,7 @@ Usage:
       --committed-at T --out P [--min-sequence N]
 """
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -202,12 +203,17 @@ def fail(message):
     sys.exit(1)
 
 
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+
+
 def sha256_file(path):
-    digest = hashlib.sha256()
     with open(path, "rb") as f:
+        if _HAS_FILE_DIGEST:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        digest = hashlib.sha256()
         for chunk in iter(lambda: f.read(1 << 20), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+        return digest.hexdigest()
 
 
 def expected_sha256(args):
@@ -217,13 +223,18 @@ def expected_sha256(args):
         if manifest.get("commit") != args.commit:
             fail(f"{args.manifest} is the manifest of {manifest.get('commit')!r}, not {args.commit}")
         return manifest.get("binaries") or {}
-    binaries = {}
+    present = []
     for target in args.targets:
         for name in args.names:
-            path = os.path.join(args.binaries_dir, f"{name}-{target}")
+            published = f"{name}-{target}"
+            path = os.path.join(args.binaries_dir, published)
             if os.path.isfile(path):
-                binaries[f"{name}-{target}"] = sha256_file(path)
-    return binaries
+                present.append((published, path))
+    if len(present) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(present))) as pool:
+            digests = list(pool.map(lambda item: sha256_file(item[1]), present))
+        return {published: digest for (published, _), digest in zip(present, digests)}
+    return {published: sha256_file(path) for published, path in present}
 
 
 def stamp(seconds):
@@ -283,7 +294,7 @@ def mac_live(args):
     binaries = expected_sha256(args)
     commits, daemon = live_from(args)
     os.makedirs(args.download_dir, exist_ok=True)
-    files = {}
+    planned = []
     for name in MAC_LIVE_NAMES:
         published = f"{name}-{MAC_LIVE_TARGET}"
         sha = binaries.get(published)
@@ -292,13 +303,34 @@ def mac_live(args):
         if not re.fullmatch(r"[0-9a-f]{64}", str(sha or "")):
             fail(f"no sha256 for {published} ({args.manifest})")
         url = f"{FILES}/{args.commit}/{'machine/' if args.machine_path else ''}{published}"
+        planned.append((name, published, sha, url))
+
+    def _download_verify(item):
+        name, published, sha, url = item
         path = os.path.join(args.download_dir, published)
-        subprocess.run(["curl", "-fsS", "--retry", "3", "--max-time", "600", "-o", path, f"{url}?channel=1"],
-                       check=True)
-        if sha256_file(path) != sha:
-            fail(f"{url} does not have the expected sha256 {sha}")
-        files[name] = {"url": url, "sha256": sha, "size": os.path.getsize(path)}
-        os.remove(path)
+        try:
+            subprocess.run(["curl", "-fsS", "--retry", "3", "--max-time", "600", "-o", path, f"{url}?channel=1"],
+                           check=True)
+            if sha256_file(path) != sha:
+                fail(f"{url} does not have the expected sha256 {sha}")
+            return name, {"url": url, "sha256": sha, "size": os.path.getsize(path)}
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
+    helper_value = None
+    total_jobs = len(planned) + (1 if args.screen_sharing_helper else 0)
+    if total_jobs > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, total_jobs)) as pool:
+            helper_fut = pool.submit(screen_sharing_helper, args) if args.screen_sharing_helper else None
+            results = list(pool.map(_download_verify, planned))
+            if helper_fut is not None:
+                helper_value = helper_fut.result()
+    else:
+        results = [_download_verify(item) for item in planned]
+        if args.screen_sharing_helper:
+            helper_value = screen_sharing_helper(args)
+    files = {name: info for name, info in results}
     now = int(time.time())
     value = {"schema": SCHEMA, "purpose": MAC_LIVE_PURPOSE, "channel": MAC_LIVE_CHANNEL, "commit": args.commit,
              "committed_at": int(args.committed_at), "published_at": now, "expires_at": now + LIFETIME,
@@ -308,8 +340,8 @@ def mac_live(args):
     # sha256 named here; the ad-hoc bytes above would leave its Cloud unverified (cmuxterm-hq#11364).
     if args.tree_key:
         value["tree_key"] = args.tree_key
-    if args.screen_sharing_helper:
-        value[MAC_LIVE_HELPER_KEY] = screen_sharing_helper(args)
+    if helper_value is not None:
+        value[MAC_LIVE_HELPER_KEY] = helper_value
     return value
 
 
@@ -405,8 +437,7 @@ def payload(args):
     args.names = LINUX_RELEASE_NAMES if release else NAMES
     binaries = expected_sha256(args)
     os.makedirs(args.download_dir, exist_ok=True)
-    targets = {}
-    lines = []
+    planned = []
     for target in args.targets:
         for name in args.names:
             published = f"{name}-{target}"
@@ -419,14 +450,31 @@ def payload(args):
                 url = f"{FILES}/tree/{args.tree_key}/{published}"
             else:
                 url = f"{FILES}/{args.commit}/{'machine/' if args.machine_path else ''}{published}"
-            path = os.path.join(args.download_dir, published)
+            planned.append((target, name, published, sha, url))
+
+    def _download_one(item):
+        target, name, published, sha, url = item
+        path = os.path.join(args.download_dir, published)
+        try:
             subprocess.run(["curl", "-fsS", "--retry", "3", "--max-time", "600", "-o", path, f"{url}?channel=1"],
                            check=True)
             if sha256_file(path) != sha:
                 fail(f"{url} does not have the expected sha256 {sha}")
-            targets.setdefault(target, {})[name] = {"url": url, "sha256": sha, "size": os.path.getsize(path)}
-            os.remove(path)  # one binary on disk at a time
-            lines.append(f"{published}:{sha}")
+            return target, name, published, sha, {"url": url, "sha256": sha, "size": os.path.getsize(path)}
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
+    if len(planned) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(planned))) as pool:
+            downloaded = list(pool.map(_download_one, planned))
+    else:
+        downloaded = [_download_one(item) for item in planned]
+    targets = {}
+    lines = []
+    for target, name, published, sha, entry in downloaded:
+        targets.setdefault(target, {})[name] = entry
+        lines.append(f"{published}:{sha}")
     now = int(time.time())
     committed_at = int(args.committed_at)
     if release:
@@ -749,7 +797,7 @@ def try_upload(args):
     if not endpoint:
         fail("try-upload needs R2_ENDPOINT and the R2 credentials")
     upload = os.path.join(os.path.dirname(os.path.abspath(__file__)), "upload-r2-object.py")
-    binaries = {}
+    planned = []
     for name in MAC_LIVE_NAMES:
         published = f"{name}-{MAC_LIVE_TARGET}"
         path = os.path.join(args.binaries_dir, published)
@@ -757,6 +805,10 @@ def try_upload(args):
             if name == "cmux-tui":
                 fail(f"{args.binaries_dir} has no {published}")
             continue
+        planned.append((published, path))
+
+    def _upload_one(item):
+        published, path = item
         key = f"cmux-tui/{args.commit}/machine/{published}"
         r2 = [sys.executable, upload, "--endpoint-url", endpoint, "--bucket", "cmux-binaries", "--key", key]
         done = subprocess.run(r2 + ["--file", path, "--write-once", "--conflict-exit-code", "75",
@@ -770,7 +822,14 @@ def try_upload(args):
             print(f"kept the bytes {key} already serves")
         elif done.returncode != 0:
             fail(f"uploading {key} failed (exit {done.returncode})")
-        binaries[published] = sha256_file(path)
+        return published, sha256_file(path)
+
+    if len(planned) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(planned))) as pool:
+            uploaded = list(pool.map(_upload_one, planned))
+    else:
+        uploaded = [_upload_one(item) for item in planned]
+    binaries = {published: digest for published, digest in uploaded}
     with open(args.out, "w") as out:
         json.dump({"commit": args.commit, "binaries": binaries}, out, indent=2, sort_keys=True)
 

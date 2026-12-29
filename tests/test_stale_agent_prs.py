@@ -213,6 +213,16 @@ class SuccessorTests(unittest.TestCase):
         ]
         self.assertEqual(module.successors(merged, "manaflow-ai/cmux"), {101: 200, 102: 200, 103: 201})
 
+    def test_base_files_reads_present_and_missing_in_one_batch(self):
+        from unittest import mock
+
+        payload = b"1111 blob 6\nhello\n\norigin/main:absent.py missing\n2222 blob 4\nbye\n\n"
+        proc = subprocess.CompletedProcess(["git", "cat-file", "--batch"], 0, stdout=payload, stderr=b"")
+        with mock.patch.object(module.subprocess, "run", return_value=proc) as run_mock:
+            got = module.base_files("main", ["a.py", "absent.py", "b.py", "a.py"])
+        self.assertEqual(run_mock.call_count, 1)
+        self.assertEqual(got, {"a.py": "hello\n", "absent.py": None, "b.py": "bye\n"})
+
 
 if __name__ == "__main__":
     unittest.main()

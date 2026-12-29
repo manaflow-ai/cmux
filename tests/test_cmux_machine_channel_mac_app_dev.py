@@ -51,6 +51,53 @@ class MacAppDev(unittest.TestCase):
         self.assertIn('once="cmux-tui/$commit/mac-app-dev.json"', text)
         self.assertIn('if [[ "$configuration" == debug ]]; then', text)
 
+    def test_payload_downloads_and_verifies_binaries_concurrently(self):
+        import hashlib
+        import importlib.util
+        import threading
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("cmux_machine_channel_mod", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bins = root / "bins"
+            bins.mkdir()
+            bodies = {}
+            for target in mod.TARGETS:
+                for name in mod.NAMES:
+                    pub = f"{name}-{target}"
+                    data = f"bin:{pub}".encode()
+                    (bins / pub).write_bytes(data)
+                    bodies[pub] = data
+            barrier = threading.Barrier(len(bodies), timeout=5.0)
+
+            def fake_run(cmd, **kwargs):
+                out_path = Path(cmd[cmd.index("-o") + 1])
+                barrier.wait()
+                out_path.write_bytes(bodies[out_path.name])
+                return subprocess.CompletedProcess(cmd, 0)
+
+            out_file = root / "payload.json"
+            args = mock.MagicMock(
+                commit=COMMIT, purpose="cloud-machine", zip=None, url=None, run_id=None,
+                manifest=None, binaries_dir=str(bins), committed_at=1700000000,
+                download_dir=str(root / "dl"), out=str(out_file), live_from=None,
+                screen_sharing_helper=None, machine_path=False, channel=None,
+                cargo_version=None, min_sequence=None, tree_key=None,
+                rollout_pct=None, internal_pct=None, target=None,
+            )
+            with mock.patch.object(mod.subprocess, "run", side_effect=fake_run):
+                mod.payload(args)
+            got = json.loads(out_file.read_text(encoding="utf-8"))
+            for target in mod.TARGETS:
+                for name in mod.NAMES:
+                    pub = f"{name}-{target}"
+                    self.assertEqual(got["targets"][target][name]["sha256"], hashlib.sha256(bodies[pub]).hexdigest())
+            self.assertEqual(list((root / "dl").iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()
