@@ -6,6 +6,7 @@
 // document's body. It reads the DOM only on a selection's end, and, while there are annotations,
 // when the page scrolls or a watched element changes size.
 import { observeElementResize } from "../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import {
   useEffect,
   useLayoutEffect,
@@ -18,7 +19,7 @@ import {
   type ReactPortal,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
 import { Surface } from "../ui/surface/Surface";
@@ -221,7 +222,11 @@ export const ANCHOR_ATTR = "data-cv-annotation-anchor";
  *  that is static, uncontained and untransformed is made its absolute children's containing block
  *  (`ANCHOR_ATTR`): position: relative with no offsets moves nothing itself. There is no fixed fallback
  *  placed again on scroll. */
-function anchorable(doc: Document, scroller: Element | null | undefined): Element | undefined {
+function anchorable(
+  doc: Document,
+  scroller: Element | null | undefined,
+  pendingAnchors?: Set<Element>,
+): Element | undefined {
   const box = scroller ?? doc.body;
   if (!box) return undefined;
   const style = doc.defaultView?.getComputedStyle?.(box);
@@ -230,18 +235,20 @@ function anchorable(doc: Document, scroller: Element | null | undefined): Elemen
   // A static, uncontained block scroller is not mutated: its layer is a zero-size float (`data-flow`),
   // so no descendant of the page's changes its containing block.
   if (isInFlow(style)) return box;
-  box.setAttribute(ANCHOR_ATTR, "");
+  if (pendingAnchors) pendingAnchors.add(box);
+  else box.setAttribute(ANCHOR_ATTR, "");
   return box;
 }
 
-function placeMarkers<A extends OverlayAnnotation>(
+function readPlacedMarkers<A extends OverlayAnnotation>(
   doc: Document,
   annotations: readonly A[],
   surface: AnnotationSurface<A, OverlayCandidate>,
-): Placed[] & { fixed?: boolean } {
+): { placed: Placed[] & { fixed?: boolean }; anchorsToMark: Set<Element> } {
   const view = doc.defaultView;
   const width = view?.innerWidth ?? 0;
   const out: Placed[] & { fixed?: boolean } = [];
+  const anchorsToMark = new Set<Element>();
   const scrollers = new Map<Element, { box: DOMRect; origin: { x: number; y: number } }>();
   const rows = surface.watched(doc).rows;
   for (let index = 0; index < annotations.length; index += 1) {
@@ -251,7 +258,7 @@ function placeMarkers<A extends OverlayAnnotation>(
     const rects = visibleRects(range);
     if (!rects.length) continue;
     const clip = surface.clip(doc, range.startContainer);
-    const scroller = anchorable(doc, surface.scroller?.(doc, range.startContainer));
+    const scroller = anchorable(doc, surface.scroller?.(doc, range.startContainer), anchorsToMark);
     // An anchored marker is kept out of view too: the scroller brings it in with its words, unmeasured.
     if (!scroller) continue;
     let inBand = false;
@@ -289,7 +296,17 @@ function placeMarkers<A extends OverlayAnnotation>(
     });
   }
   spreadMarkers(out, width);
-  return out;
+  return { placed: out, anchorsToMark };
+}
+
+function placeMarkers<A extends OverlayAnnotation>(
+  doc: Document,
+  annotations: readonly A[],
+  surface: AnnotationSurface<A, OverlayCandidate>,
+): Placed[] & { fixed?: boolean } {
+  const { placed, anchorsToMark } = readPlacedMarkers(doc, annotations, surface);
+  for (const box of anchorsToMark) box.setAttribute(ANCHOR_ATTR, "");
+  return placed;
 }
 
 /** A scroller's marker layer: absolute at its content's top left, so its markers scroll with the words.
@@ -384,25 +401,86 @@ function useScrollerSet(placed: readonly Placed[], toolbar?: Element, editor?: E
   return next;
 }
 
-/** Calls `measure` (once a frame at most) when the page resizes or mounts or resizes watched rows. Never
- *  on scroll: what it places rides its scroller (`anchorable`). */
-function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watched, measure: () => void) {
-  const latest = useRef({ measure, watched });
+/** Updates marker placement when the page resizes or mounts or resizes watched rows. ResizeObserver
+ *  notifications run two-phase (pure DOM reads in Phase 1, synchronous commit in Phase 2 before paint)
+ *  and defer hidden-tab work until the page becomes visible again. Never on scroll: what it places
+ *  rides its scroller (`anchorable`). */
+function useSurfaceChanges(
+  doc: Document,
+  active: boolean,
+  watched: () => Watched,
+  prepare: (fromObserver: boolean) => (() => void) | undefined,
+) {
+  const latest = useRef({ prepare, watched });
   useLayoutEffect(() => {
-    latest.current = { measure, watched };
+    latest.current = { prepare, watched };
   });
   useEffect(() => {
     if (!active) return;
     const view = doc.defaultView as (Window & typeof globalThis) | null;
     if (!view) return;
+    let live = true;
     let frame = 0;
+    let pending = isPageHidden(doc);
+    let observing = false;
+    const cancelFrame = () => {
+      if (frame) {
+        view.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+    const runNow = () => {
+      if (!live) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      latest.current.prepare(false)?.();
+    };
     const schedule = () => {
+      if (!live) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (frame) return;
       frame = view.requestAnimationFrame(() => {
         frame = 0;
-        latest.current.measure();
+        runNow();
       });
     };
+    const onResize = (): (() => void) | undefined => {
+      if (!live) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        cancelFrame();
+        return;
+      }
+      pending = false;
+      cancelFrame();
+      const commit = latest.current.prepare(true);
+      if (!commit) return;
+      const apply = () => {
+        if (!live) return;
+        commit();
+      };
+      return observing ? () => flushSync(apply) : apply;
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          pending = true;
+          cancelFrame();
+        }
+        return;
+      }
+      if (pending) {
+        pending = false;
+        runNow();
+      }
+    }, doc);
     view.addEventListener("resize", schedule, { passive: true });
     // The watched elements, from when the surface has its root (a page can mount it later).
     const watch = (root: Element, rows: string | undefined, mountPoint: Element | null | undefined) => {
@@ -416,7 +494,7 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
       };
       const observeElement = (element: Element) => {
         if (seen.has(element)) return;
-        seen.set(element, observeElementResize(element, schedule));
+        seen.set(element, observeElementResize(element, onResize));
       };
       const watchRows = (records?: MutationRecord[]) => {
         if (!view.ResizeObserver) return;
@@ -458,12 +536,18 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
             }
           }
         }
-        observeElement(root);
-        if (rows) {
-          const currentRows = root.querySelectorAll(rows);
-          for (let i = 0; i < currentRows.length; i += 1) observeElement(currentRows[i]!);
+        const wasObserving = observing;
+        observing = false;
+        try {
+          observeElement(root);
+          if (rows) {
+            const currentRows = root.querySelectorAll(rows);
+            for (let i = 0; i < currentRows.length; i += 1) observeElement(currentRows[i]!);
+          }
+        } finally {
+          observing = wasObserving;
         }
-        schedule();
+        if (records?.length) schedule();
       };
       watchRows();
       const mounts = view.MutationObserver ? new view.MutationObserver(watchRows) : undefined;
@@ -476,22 +560,24 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
     };
     let unwatch: (() => void) | undefined;
     let waiting: MutationObserver | undefined;
-    const start = () => {
+    const start = (fromMutation: boolean) => {
       const { root, rows, mounts } = latest.current.watched();
       if (!root) return false;
       waiting?.disconnect();
       waiting = undefined;
       unwatch = watch(root, rows, mounts);
-      schedule();
+      if (fromMutation) schedule();
       return true;
     };
-    if (!start() && view.MutationObserver && doc.body) {
-      waiting = new view.MutationObserver(() => void start());
+    if (!start(false) && view.MutationObserver && doc.body) {
+      waiting = new view.MutationObserver(() => void start(true));
       waiting.observe(doc.body, { childList: true, subtree: true });
     }
-    schedule();
+    observing = true;
     return () => {
-      if (frame) view.cancelAnimationFrame(frame);
+      live = false;
+      cancelFrame();
+      stopVisibility();
       view.removeEventListener("resize", schedule);
       waiting?.disconnect();
       unwatch?.();
@@ -531,11 +617,17 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     if (!view) return;
     let down = false;
     let frame = 0;
+    let pending = false;
     const isToolbarTarget = (target: EventTarget | null) =>
       Boolean(annotationElementOf(target as Node | null)?.closest(".cv-annotation-toolbar"));
     const update = () => {
       frame = 0;
       if (down) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const candidate = latest.current.read(doc);
       if (!candidate) return setShown(undefined);
       const selection = doc.getSelection();
@@ -560,6 +652,11 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       });
     };
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (!frame) frame = view.requestAnimationFrame(update);
     };
     const pointerDown = (event: PointerEvent) => {
@@ -590,8 +687,23 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     doc.addEventListener("keyup", schedule);
     doc.addEventListener("dblclick", schedule);
     doc.addEventListener("selectionchange", schedule);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          pending = true;
+          view.cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        return;
+      }
+      if (pending) {
+        pending = false;
+        update();
+      }
+    }, doc);
     view.addEventListener("resize", schedule, { passive: true });
     return () => {
+      stopVisibility();
       if (frame) view.cancelAnimationFrame(frame);
       doc.removeEventListener("pointerdown", pointerDown, true);
       doc.removeEventListener("pointerup", endPointer, true);
@@ -683,7 +795,21 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   const [hovered, setHovered] = useState<string>();
   const [lastPlace, setLastPlace] = useState<Placed>();
   const annotations = draft.annotations;
-  const place = () => placeMarkers(doc, annotations, surface as AnnotationSurface<A, OverlayCandidate>);
+  const preparePlace = (fromObserver: boolean): (() => void) | undefined => {
+    const typedSurface = surface as AnnotationSurface<A, OverlayCandidate>;
+    const { placed: next, anchorsToMark } = readPlacedMarkers(doc, annotations, typedSurface);
+    if (fromObserver && next.length === 0) {
+      const root = typedSurface.watched(doc).root;
+      if (root) {
+        const rect = root.getBoundingClientRect();
+        if (rect.width <= 0 && rect.height <= 0) return undefined;
+      }
+    }
+    return () => {
+      for (const box of anchorsToMark) box.setAttribute(ANCHOR_ATTR, "");
+      setPlaced(next);
+    };
+  };
   const editing = draft.editing;
   // The open editor rides its words' scroller as their marker does (Leo, 2026-12-12: "please fix the
   // annotation text box so that it ALSO has the fix for following the scroll like the annotation
@@ -710,12 +836,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   );
   const editorLayer = editorScroller ? layers.get(editorScroller) : undefined;
   // Markers, toolbar and editor ride their scroller: no script runs per scrolled frame.
-  useSurfaceChanges(
-    doc,
-    annotations.length > 0,
-    () => surface.watched(doc),
-    () => setPlaced(place()),
-  );
+  useSurfaceChanges(doc, annotations.length > 0, () => surface.watched(doc), preparePlace);
   useLayoutEffect(() => {
     setPlaced(
       annotations.length ? placeMarkers(doc, annotations, surface as AnnotationSurface<A, OverlayCandidate>) : [],
