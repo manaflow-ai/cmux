@@ -34,5 +34,15 @@ import Testing
 
         row.layout()
         #expect(layoutPasses == 2)
+
+        // Optimistic togglePin() followed by authoritative apply() reverting pin must resync pinButton.
+        row.togglePin()
+        #expect(pinWrites == 2)
+        #expect(row.pinButton.isSelected == false)
+
+        row.apply(pinnedInfo, icon: icon, access: .thisSite, canPin: true, hasSidePanel: true)
+        #expect(stateApplies == 2)
+        #expect(pinWrites == 3)
+        #expect(row.pinButton.isSelected == true)
     }
 }

@@ -100,7 +100,7 @@ final class ExtensionsMenuItemView: NSView {
     func apply(_ info: BrowserExtensionInfo, icon: NSImage?, access: ExtensionSiteAccess, canPin: Bool, hasSidePanel: Bool) {
         let nextState = AppliedState(info: info, iconID: icon.map(ObjectIdentifier.init),
                                      access: access, canPin: canPin, hasSidePanel: hasSidePanel)
-        guard appliedState != nextState else { return }
+        guard appliedState != nextState || isPinned != info.isPinned else { return }
         let previous = appliedState
         appliedState = nextState
         self.info = info
