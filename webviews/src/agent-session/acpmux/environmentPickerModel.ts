@@ -21,39 +21,46 @@ const AUTOCLOUD_CAPS: readonly (readonly [string, StringKey])[] = [
   ["gpu-nvidia", "composer.autoCloudCap.gpuNvidia"],
 ];
 export function autoCloudCapLabels(environment: Environment): string[] {
-  const caps = environment.autoCloud?.caps ?? [];
-  return AUTOCLOUD_CAPS.filter(([cap]) => caps.includes(cap)).map(([, key]) => t(key));
+  const caps = environment.autoCloud?.caps;
+  if (!caps || caps.length === 0) return [];
+  const capSet = caps.length > 4 ? new Set(caps) : undefined;
+  const out: string[] = [];
+  for (let i = 0; i < AUTOCLOUD_CAPS.length; i += 1) {
+    const [cap, key] = AUTOCLOUD_CAPS[i]!;
+    if (capSet ? capSet.has(cap) : caps.includes(cap)) out.push(t(key));
+  }
+  return out;
 }
 /// A machine a chat cannot start on yet, in words: its link state as acpmux says it.
-const STATE_LABELS: Record<string, StringKey> = {
-  connecting: "rail.connectorPending",
-  degraded: "rail.connectorPending",
-  reconnecting: "header.reconnecting",
+const STATE_LABELS = new Map<string, StringKey>([
+  ["connecting", "rail.connectorPending"],
+  ["degraded", "rail.connectorPending"],
+  ["reconnecting", "header.reconnecting"],
   // A Cloud machine the account says sleeps (cloudMachines.ts withCloudSleep): a calm state, never
   // a link to fix.
-  paused: "composer.envPaused",
-  resuming: "composer.envResuming",
-};
+  ["paused", "composer.envPaused"],
+  ["resuming", "composer.envResuming"],
+]);
 export function environmentStateLabel(environment: Environment): string {
   if (isCloudMachineRow(environment)) return cloudMachineLabel(environment.cloudMachine);
-  return t(STATE_LABELS[environment.state ?? ""] ?? "composer.envNotConnected");
+  return t(STATE_LABELS.get(environment.state ?? "") ?? "composer.envNotConnected");
 }
 /// An account Cloud machine acpmux does not list (cloudMachines.ts): its stage, and what a pick does.
-const CLOUD_STAGE_LABELS: Record<string, StringKey> = {
-  ready: "composer.envOpenMachine",
-  paused: "composer.envPausedResume",
-  requesting: "composer.envStarting",
-  resuming: "composer.envResuming",
-  creating: "composer.envStarting",
-  booting: "composer.envStarting",
-  connecting: "composer.envStarting",
+const CLOUD_STAGE_LABELS = new Map<string, StringKey>([
+  ["ready", "composer.envOpenMachine"],
+  ["paused", "composer.envPausedResume"],
+  ["requesting", "composer.envStarting"],
+  ["resuming", "composer.envResuming"],
+  ["creating", "composer.envStarting"],
+  ["booting", "composer.envStarting"],
+  ["connecting", "composer.envStarting"],
   // A machine that failed to start says so, never "Not connected", which reads as a link to fix.
-  failed: "switch.failedShort",
-};
+  ["failed", "switch.failedShort"],
+]);
 /// A stage this list does not know yet is still a pick that opens the machine (cloudMachines.ts
 /// cloudMachineAction), so it says Open, never "Not connected" for a link nobody can fix.
 function cloudMachineLabel(machine: CloudMachine): string {
-  return t(CLOUD_STAGE_LABELS[machine.stage] ?? "composer.envOpenMachine");
+  return t(CLOUD_STAGE_LABELS.get(machine.stage) ?? "composer.envOpenMachine");
 }
 
 /// The machines (and saved environments) a list holds before it gets a search field.
@@ -107,12 +114,27 @@ export function groupUnavailableRows({
   toggle: string;
   expanded: boolean;
 }): { rows: string[]; count: number } {
-  const down = rows.filter((value) => value !== kept && unavailable(value));
-  if (searching || group === "inline" || down.length === 0) return { rows: [...rows, ...actions], count: 0 };
-  const gone = new Set(down);
-  const up = rows.filter((value) => !gone.has(value));
-  const tail = [toggle, ...(expanded ? down : [])];
-  if (group === "hidden") return { rows: [...up, ...actions], count: down.length };
-  if (group === "after-add") return { rows: [...up, ...actions, ...tail], count: down.length };
-  return { rows: [...up, ...tail, ...actions], count: down.length };
+  if (searching || group === "inline") return { rows: [...rows, ...actions], count: 0 };
+  const up: string[] = [];
+  const down: string[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const value = rows[i]!;
+    if (value !== kept && unavailable(value)) down.push(value);
+    else up.push(value);
+  }
+  if (down.length === 0) return { rows: [...rows, ...actions], count: 0 };
+  if (group === "hidden") {
+    for (let i = 0; i < actions.length; i += 1) up.push(actions[i]!);
+    return { rows: up, count: down.length };
+  }
+  if (group === "after-add") {
+    for (let i = 0; i < actions.length; i += 1) up.push(actions[i]!);
+    up.push(toggle);
+    if (expanded) for (let i = 0; i < down.length; i += 1) up.push(down[i]!);
+    return { rows: up, count: down.length };
+  }
+  up.push(toggle);
+  if (expanded) for (let i = 0; i < down.length; i += 1) up.push(down[i]!);
+  for (let i = 0; i < actions.length; i += 1) up.push(actions[i]!);
+  return { rows: up, count: down.length };
 }
