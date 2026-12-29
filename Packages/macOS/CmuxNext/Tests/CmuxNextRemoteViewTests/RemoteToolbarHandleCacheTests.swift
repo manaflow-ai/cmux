@@ -2,11 +2,11 @@ import AppKit
 @testable import CmuxNextRemoteView
 import Testing
 
-@MainActor @Suite("RemoteToolbarHandle glyph size cache")
-struct RemoteToolbarHandleCacheTests {
+@MainActor @Suite("RemoteTopBarHandle glyph size cache")
+struct RemoteTopBarHandleCacheTests {
     @Test("reuses cached glyph intrinsic size across repeated layouts")
     func cachesGlyphSizeAcrossLayouts() throws {
-        let handle = RemoteToolbarHandle()
+        let handle = RemoteTopBarHandle()
         handle.layoutSubtreeIfNeeded()
         let first = try #require(handle.cachedGlyphSize)
         #expect(first.size.width > 0 && first.size.height > 0)
