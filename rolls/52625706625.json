@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52625706625",
+  "recorded_at": "2026-12-29T23:00:17Z",
+  "reason": "cmux-tui b2d32fbed7b4 changes the image's cmux-tui (pinned fab761c2f996)",
+  "dry_run": false,
+  "cmux_tui": "b2d32fbed7b426cddca38f5658ca0807355084fc",
+  "fixes": [
+    {
+      "sha": "d205016be5e3bf04c1b3b5437e514bee79188f31",
+      "mergedAt": "2026-12-29T18:58:07Z",
+      "subject": "perf(rust): zero-alloc VT AVCC/NV12 & JWS claims decode + burn cmux-encode & cmux-link panic ratchet (#91363)"
+    },
+    {
+      "sha": "9fea86e3b8837d945142f47c50334b7332cdedc2",
+      "mergedAt": "2026-12-29T18:55:59Z",
+      "subject": "perf(cmux-motion,cmux-rd-core): zero-alloc 120Hz trackpad/cursor FFI, fused SAT blur, and both crates to deny=yes (#91344)"
+    },
+    {
+      "sha": "a1a7c962061c482baa9f1827975cad5b94071ac1",
+      "mergedAt": "2026-12-29T18:55:14Z",
+      "subject": "perf(cmux-tui-stores): zero-alloc UUID/hex encoding, O(tail) spill prompt, and streaming request fingerprint (#91353)"
+    },
+    {
+      "sha": "73eeaa184371fcd0517bac9cc9600a2d8dcfd886",
+      "mergedAt": "2026-12-29T18:49:56Z",
+      "subject": "perf(cmux-vnc): zero-alloc inline input/refresh queue, linearized capacity_notifier, ASCII-first wire/rules paths, and 25->0 panic-ratchet (PR #1z) (#91342)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T23:00:17Z",
+    "snapshot_id": "sh-058a2ab9951446c8a0a897b6376e2435",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52625706625): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8d25b593a549e5e4eb7f2478d4852dc59e4ae903",
+    "image": "cloud-native-auto-b2d32fbe-52625706625-1",
+    "revision": "ci-52625706625-1",
+    "at": "2026-12-29T23:00:17Z"
+  },
+  "rolled_back": false
+}
