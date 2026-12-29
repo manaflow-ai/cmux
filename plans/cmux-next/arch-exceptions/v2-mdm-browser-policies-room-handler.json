@@ -6,5 +6,6 @@
   "author": "Codex",
   "owner": "cmux-next browser policy maintainers",
   "receipt": "Review (test_strategy): SHIP at 5fc727218c9732ff7c0cdea67cbdaff704c19d00",
-  "expiry": "2027-03-18"
+  "expiry": "2027-03-18",
+  "applied_sha": "925f4a16f70b2ecefb2b4ff01a7913f753a5e8c8"
 }

@@ -6,5 +6,6 @@
   "author": "claude (remote-layer-panes lane)",
   "owner": "remote-layer-panes lane (move with the page provider protocol when it leaves the App)",
   "receipt": "Review (independent-reviewer-remote-layer-panes, claude subagent): SHIP at 8e9decb8e7c89a656f7a0ca9b21dfd311e105b38",
-  "expiry": "2027-01-17"
+  "expiry": "2027-01-17",
+  "applied_sha": "925f4a16f70b2ecefb2b4ff01a7913f753a5e8c8"
 }

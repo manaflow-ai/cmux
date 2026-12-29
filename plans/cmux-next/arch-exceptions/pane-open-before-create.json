@@ -6,5 +6,6 @@
   "author": "lane/pane-open-8b03-codex",
   "owner": "lane/pane-open-8b03-codex (move with MainPaneLayout during the App decomposition)",
   "receipt": "Review (design_reference_review2, independent): SHIP at f0cdd76138ee561eadd8139218648d3dff19f1a3",
-  "expiry": "2027-01-11"
+  "expiry": "2027-01-11",
+  "applied_sha": "925f4a16f70b2ecefb2b4ff01a7913f753a5e8c8"
 }

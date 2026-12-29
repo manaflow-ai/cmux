@@ -6,5 +6,6 @@
   "author": "claude session for austin (classic-upgrade-skip-onboarding)",
   "owner": "austin (moves migrateClassicAtLaunch's gating out with the Onboarding row of the destination map)",
   "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 9c15b320f5eaf6fb9ebbc86285b4bed513aafb9a",
-  "expiry": "2027-03-16"
+  "expiry": "2027-03-16",
+  "applied_sha": "925f4a16f70b2ecefb2b4ff01a7913f753a5e8c8"
 }

@@ -2,8 +2,8 @@
   "_doc": "Architecture counts the pre-push ratchet holds (scripts/cmux-next/guardrails.py runs scripts/cmux-next/arch-ratchet.py; the method is scripts/cmux-next/arch_counts.py, whose docstring defines every row). A push may not raise a ratcheted row's total, in the code or in this file's totals, nor swap a counted global, broadcast or layer edge for another; when one drops, rerun `scripts/cmux-next/arch-ratchet.py --update` (the only writer). The one escape is a dated exception: add {\"date\": \"YYYY-MM-DD\", \"row\": \"<row>\", \"allow\": <n>, \"why\": \"...\", \"author\": \"<who wrote it>\", \"owner\": \"<who removes it>\", \"receipt\": \"Review (<reviewer, not the author>): SHIP at <40-hex sha>\", \"expiry\": \"YYYY-MM-DD\"} as a new file plans/cmux-next/arch-exceptions/<id>.json (one entry per file, <id> a short unique slug such as the PR number, so two pushes that add one never conflict; never append to the exceptions list below, whose old entries are read with the files as one list; an entry with no independent receipt, owner or expiry allows nothing); the push that adds it may raise that row by n, and the next --update folds it into the totals and marks it with applied_sha (an applied entry is never edited or removed). --update refuses a rise that no pending exception covers, except a rise that commits already on origin/feat-cmux-next made past the hook (a GitHub merge, --no-verify): it records that one with a generated applied entry whose raised_by names those commits. A generated entry allows no rise in any push's code, and the push that brings it is re-checked: its commits must be on origin/feat-cmux-next, after the old measured_sha and in the new one, named by no other entry, and its allow at most their rise. Every blocking_allow_escapes site also needs an escape_reviews entry (path, text, owner, author, receipt, expiry, state): a push that adds a site with no reviewed entry is refused, and --audit lists unreviewed and expired ones. Never CI.",
   "method": "arch_counts",
   "method_version": 6,
-  "measured_sha": "cb3ab87aa9033ad6c0096c857a4365f1a4b91052",
-  "measured_date": "2026-12-08",
+  "measured_sha": "925f4a16f70b2ecefb2b4ff01a7913f753a5e8c8",
+  "measured_date": "2026-12-28",
   "rows": {
     "layer_hard": {
       "title": "hard layer edges (core/service/domain -> ui/app)",
@@ -55,18 +55,18 @@
     }
   },
   "totals": {
-    "layer_hard": 31,
-    "layer_soft": 11,
-    "layer_upward": 3,
+    "layer_hard": 11,
+    "layer_soft": 1,
+    "layer_upward": 1,
     "layer_unplaced": 2,
-    "stateful_singletons": 208,
-    "global_mutable_statics": 486,
-    "assume_isolated_outside_adapters": 125,
-    "assume_isolated_total": 219,
-    "app_broadcast_names": 13,
-    "observer_sites": 348,
-    "blocking_allow_escapes": 1,
-    "app_lines": 140252
+    "stateful_singletons": 209,
+    "global_mutable_statics": 487,
+    "assume_isolated_outside_adapters": 131,
+    "assume_isolated_total": 255,
+    "app_broadcast_names": 12,
+    "observer_sites": 361,
+    "blocking_allow_escapes": 4,
+    "app_lines": 140047
   },
   "packages": {
     "CmuxAgentCursorKit": {
@@ -102,21 +102,11 @@
       "assume_isolated_outside_adapters": 2,
       "assume_isolated_total": 2
     },
-    "CmuxNextAgentCursor": {
-      "layer_hard": 1
-    },
-    "CmuxNextAgentCursorVisibility": {
-      "layer_upward": 1
-    },
-    "CmuxNextAgentIntegrations": {
-      "layer_hard": 1,
-      "layer_soft": 1
-    },
     "CmuxNextAgentLanes": {
       "stateful_singletons": 6,
       "global_mutable_statics": 3,
       "assume_isolated_outside_adapters": 2,
-      "assume_isolated_total": 2
+      "assume_isolated_total": 3
     },
     "CmuxNextAgentPane": {
       "stateful_singletons": 25,
@@ -129,17 +119,13 @@
     "CmuxNextAgentPanePlacement": {
       "global_mutable_statics": 1
     },
-    "CmuxNextAgentUpdates": {
-      "layer_hard": 1,
-      "layer_soft": 1
-    },
     "CmuxNextApp": {
       "stateful_singletons": 24,
       "global_mutable_statics": 64,
       "assume_isolated_outside_adapters": 14,
       "assume_isolated_total": 21,
-      "observer_sites": 90,
-      "app_lines": 140252
+      "observer_sites": 82,
+      "app_lines": 140047
     },
     "CmuxNextAppCore": {
       "global_mutable_statics": 1
@@ -154,50 +140,39 @@
       "stateful_singletons": 1
     },
     "CmuxNextBridge": {
-      "layer_hard": 5,
+      "layer_hard": 4,
       "stateful_singletons": 4,
       "global_mutable_statics": 1
     },
     "CmuxNextBrowser": {
-      "stateful_singletons": 11,
+      "stateful_singletons": 9,
       "global_mutable_statics": 22,
-      "assume_isolated_outside_adapters": 17,
-      "assume_isolated_total": 27,
+      "assume_isolated_outside_adapters": 18,
+      "assume_isolated_total": 31,
       "app_broadcast_names": 1,
-      "observer_sites": 16
+      "observer_sites": 19
     },
     "CmuxNextBrowserAutomation": {
-      "layer_hard": 1,
       "global_mutable_statics": 1,
       "assume_isolated_outside_adapters": 1,
       "assume_isolated_total": 1,
       "observer_sites": 2
     },
     "CmuxNextBrowserCore": {
-      "stateful_singletons": 2,
-      "app_broadcast_names": 1
+      "stateful_singletons": 4
     },
     "CmuxNextBrowserHistory": {
-      "layer_hard": 1,
+      "global_mutable_statics": 1,
       "observer_sites": 1
-    },
-    "CmuxNextBrowserHost": {
-      "layer_hard": 1
-    },
-    "CmuxNextChromiumWarmup": {
-      "layer_hard": 1
-    },
-    "CmuxNextCloud": {
-      "stateful_singletons": 1
     },
     "CmuxNextCodeRouter": {
       "global_mutable_statics": 1
     },
     "CmuxNextCompat": {
-      "stateful_singletons": 5,
+      "stateful_singletons": 6,
       "global_mutable_statics": 5,
       "assume_isolated_total": 10,
-      "observer_sites": 3
+      "observer_sites": 11
     },
     "CmuxNextControl": {
       "layer_soft": 1,
@@ -216,8 +191,7 @@
       "global_mutable_statics": 5
     },
     "CmuxNextDaemonService": {
-      "layer_hard": 3,
-      "layer_soft": 1,
+      "layer_hard": 2,
       "stateful_singletons": 1,
       "global_mutable_statics": 3,
       "observer_sites": 2
@@ -225,10 +199,10 @@
     "CmuxNextDesign": {
       "stateful_singletons": 31,
       "global_mutable_statics": 83,
-      "assume_isolated_outside_adapters": 24,
-      "assume_isolated_total": 40,
-      "app_broadcast_names": 4,
-      "observer_sites": 96
+      "assume_isolated_outside_adapters": 25,
+      "assume_isolated_total": 44,
+      "app_broadcast_names": 3,
+      "observer_sites": 98
     },
     "CmuxNextDesignTokens": {
       "stateful_singletons": 2,
@@ -242,8 +216,6 @@
       "observer_sites": 2
     },
     "CmuxNextDiff": {
-      "layer_hard": 2,
-      "layer_soft": 1,
       "global_mutable_statics": 2
     },
     "CmuxNextFileGrid": {
@@ -283,14 +255,13 @@
       "observer_sites": 1
     },
     "CmuxNextKeepAwake": {
-      "layer_soft": 2,
       "stateful_singletons": 1
     },
     "CmuxNextLayout": {
       "global_mutable_statics": 3,
-      "assume_isolated_outside_adapters": 3,
-      "assume_isolated_total": 3,
-      "observer_sites": 2
+      "assume_isolated_outside_adapters": 7,
+      "assume_isolated_total": 7,
+      "observer_sites": 9
     },
     "CmuxNextMacScreen": {
       "assume_isolated_outside_adapters": 4,
@@ -298,8 +269,7 @@
       "observer_sites": 8
     },
     "CmuxNextMobileHost": {
-      "layer_hard": 4,
-      "layer_soft": 1,
+      "layer_hard": 2,
       "observer_sites": 4
     },
     "CmuxNextNotifications": {
@@ -307,16 +277,19 @@
       "assume_isolated_total": 1
     },
     "CmuxNextNowPlaying": {
-      "layer_hard": 3,
       "global_mutable_statics": 3,
       "observer_sites": 4
     },
     "CmuxNextOnboarding": {
-      "assume_isolated_total": 1
+      "assume_isolated_total": 1,
+      "blocking_allow_escapes": 3
+    },
+    "CmuxNextPageContract": {
+      "global_mutable_statics": 1
     },
     "CmuxNextPages": {
-      "stateful_singletons": 8,
-      "global_mutable_statics": 7,
+      "stateful_singletons": 7,
+      "global_mutable_statics": 6,
       "assume_isolated_outside_adapters": 3,
       "assume_isolated_total": 4,
       "observer_sites": 6
@@ -332,9 +305,6 @@
       "assume_isolated_total": 8,
       "observer_sites": 1
     },
-    "CmuxNextPhoneAccess": {
-      "layer_soft": 1
-    },
     "CmuxNextPopups": {
       "observer_sites": 2
     },
@@ -347,9 +317,8 @@
     "CmuxNextRemoteBrowser": {
       "observer_sites": 8
     },
-    "CmuxNextRemoteLocalhostService": {
-      "layer_hard": 1,
-      "layer_soft": 1
+    "CmuxNextRemoteLayerPane": {
+      "assume_isolated_total": 5
     },
     "CmuxNextRemoteView": {
       "assume_isolated_total": 1,
@@ -371,8 +340,9 @@
     },
     "CmuxNextSettings": {
       "layer_hard": 1,
+      "stateful_singletons": 1,
       "global_mutable_statics": 1,
-      "observer_sites": 5
+      "observer_sites": 6
     },
     "CmuxNextSettingsWindow": {
       "stateful_singletons": 1
@@ -389,14 +359,11 @@
       "stateful_singletons": 11,
       "assume_isolated_total": 1
     },
-    "CmuxNextStash": {
-      "layer_hard": 1
-    },
     "CmuxNextTabs": {
       "stateful_singletons": 4,
       "global_mutable_statics": 2,
       "assume_isolated_outside_adapters": 4,
-      "assume_isolated_total": 10,
+      "assume_isolated_total": 12,
       "observer_sites": 2
     },
     "CmuxNextTerminal": {
@@ -416,23 +383,29 @@
       "blocking_allow_escapes": 1
     },
     "CmuxNextWakeups": {
-      "stateful_singletons": 6,
+      "stateful_singletons": 7,
       "global_mutable_statics": 1,
       "assume_isolated_total": 7,
+      "app_broadcast_names": 1,
       "observer_sites": 2
     },
     "CmuxNextWebUpdates": {
-      "layer_hard": 3,
-      "layer_soft": 1,
+      "layer_hard": 1,
       "stateful_singletons": 1,
       "observer_sites": 2
     },
     "CmuxNextWorkspaceNaming": {
-      "layer_upward": 2
+      "layer_upward": 1
     },
     "CmuxNextWorkspaceRepair": {
       "assume_isolated_outside_adapters": 1,
       "assume_isolated_total": 1
+    },
+    "CmuxRemoteLayerKit": {
+      "assume_isolated_total": 12
+    },
+    "CmuxRemoteLayerWire": {
+      "assume_isolated_total": 3
     },
     "CmuxScreenKitUI": {
       "stateful_singletons": 1
@@ -459,6 +432,9 @@
       "app_broadcast_names": 1,
       "observer_sites": 6
     },
+    "RemoteLayerSample": {
+      "assume_isolated_total": 1
+    },
     "StackAuth": {
       "stateful_singletons": 2,
       "global_mutable_statics": 2
@@ -470,54 +446,22 @@
   },
   "layer_edges": {
     "hard": [
-      "CmuxNextAgentCursor (domain) -> CmuxNextDesign (ui)",
-      "CmuxNextAgentIntegrations (service) -> CmuxNextPages (ui)",
-      "CmuxNextAgentUpdates (service) -> CmuxNextPages (ui)",
       "CmuxNextBridge (domain) -> CmuxAgentBrands (ui)",
-      "CmuxNextBridge (domain) -> CmuxNextIcons (ui)",
       "CmuxNextBridge (domain) -> CmuxNextLayout (ui)",
       "CmuxNextBridge (domain) -> CmuxNextSidebar (ui)",
       "CmuxNextBridge (domain) -> CmuxNextTabs (ui)",
-      "CmuxNextBrowserAutomation (service) -> CmuxNextBrowser (ui)",
-      "CmuxNextBrowserHistory (service) -> CmuxNextBrowser (ui)",
-      "CmuxNextBrowserHost (service) -> CmuxNextBrowser (ui)",
-      "CmuxNextChromiumWarmup (service) -> CmuxNextBrowser (ui)",
       "CmuxNextDaemonService (service) -> CmuxNextAgentPane (ui)",
-      "CmuxNextDaemonService (service) -> CmuxNextApps (ui)",
       "CmuxNextDaemonService (service) -> CmuxNextLayout (ui)",
-      "CmuxNextDiff (service) -> CmuxNextAgentPane (ui)",
-      "CmuxNextDiff (service) -> CmuxNextPages (ui)",
       "CmuxNextHostedChief (service) -> CmuxNextHomeEngine (ui)",
       "CmuxNextMobileHost (service) -> CmuxNextAgentPane (ui)",
       "CmuxNextMobileHost (service) -> CmuxNextDesign (ui)",
-      "CmuxNextMobileHost (service) -> CmuxNextPages (ui)",
-      "CmuxNextMobileHost (service) -> CmuxNextRemoteBrowser (ui)",
-      "CmuxNextNowPlaying (domain) -> CmuxNextAgentPane (ui)",
-      "CmuxNextNowPlaying (domain) -> CmuxNextBrowser (ui)",
-      "CmuxNextNowPlaying (domain) -> CmuxNextSidebar (ui)",
-      "CmuxNextRemoteLocalhostService (service) -> CmuxNextBrowser (ui)",
       "CmuxNextSettings (domain) -> CmuxNextDesign (ui)",
-      "CmuxNextStash (service) -> CmuxNextHistory (ui)",
-      "CmuxNextWebUpdates (service) -> CmuxNextAgentPane (ui)",
-      "CmuxNextWebUpdates (service) -> CmuxNextPages (ui)",
       "CmuxNextWebUpdates (service) -> CmuxNextUpdater (ui)"
     ],
     "soft": [
-      "CmuxNextAgentIntegrations (service) -> CmuxNextSettings (domain)",
-      "CmuxNextAgentUpdates (service) -> CmuxNextSettings (domain)",
-      "CmuxNextControl (service) -> CmuxNextSettings (domain)",
-      "CmuxNextDaemonService (service) -> CmuxNextBridge (domain)",
-      "CmuxNextDiff (service) -> CmuxNextSettings (domain)",
-      "CmuxNextKeepAwake (service) -> CmuxNextBridge (domain)",
-      "CmuxNextKeepAwake (service) -> CmuxNextSettings (domain)",
-      "CmuxNextMobileHost (service) -> CmuxNextSettings (domain)",
-      "CmuxNextPhoneAccess (service) -> CmuxNextSettings (domain)",
-      "CmuxNextRemoteLocalhostService (service) -> CmuxNextSettings (domain)",
-      "CmuxNextWebUpdates (service) -> CmuxNextSettings (domain)"
+      "CmuxNextControl (service) -> CmuxNextSettings (domain)"
     ],
     "upward": [
-      "CmuxNextAgentCursorVisibility (core) -> CmuxNextAgentCursor (domain)",
-      "CmuxNextWorkspaceNaming (core) -> CmuxNextBridge (domain)",
       "CmuxNextWorkspaceNaming (core) -> CmuxNextDaemon (service)"
     ],
     "unplaced": [
@@ -1644,6 +1588,32 @@
         "69cef5fb3650b91e330c3082b1a379a9bf804981"
       ],
       "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+    },
+    {
+      "date": "2026-12-28",
+      "row": "assume_isolated_outside_adapters",
+      "allow": 6,
+      "why": "generated by --update: the rise landed on origin/feat-cmux-next past the hook",
+      "raised_by": [
+        "3d05f8ab6f657d804dea843d1f226dbce79ca2a0",
+        "9317aa8f0eae1e9f21e32ce4677301bb04e65c11",
+        "4e188a1a66181a0bc3e5dcd42f7096f76dd0bfa7",
+        "5096e275cbc695dd4186ed004acb2f7b7b82d3d4"
+      ],
+      "applied_sha": "925f4a16f70b2ecefb2b4ff01a7913f753a5e8c8"
+    },
+    {
+      "date": "2026-12-28",
+      "row": "observer_sites",
+      "allow": 13,
+      "why": "generated by --update: the rise landed on origin/feat-cmux-next past the hook",
+      "raised_by": [
+        "3d05f8ab6f657d804dea843d1f226dbce79ca2a0",
+        "9317aa8f0eae1e9f21e32ce4677301bb04e65c11",
+        "4e188a1a66181a0bc3e5dcd42f7096f76dd0bfa7",
+        "5096e275cbc695dd4186ed004acb2f7b7b82d3d4"
+      ],
+      "applied_sha": "925f4a16f70b2ecefb2b4ff01a7913f753a5e8c8"
     }
   ],
   "escape_reviews": [
@@ -1690,6 +1660,7 @@
   ],
   "observer_wrappers": [
     "AgentSubagentPanes",
+    "AppIconMode",
     "HomeProjection",
     "HomeVideo",
     "IPhoneHostOffline",
@@ -1702,6 +1673,7 @@
     "VideoPlayback",
     "begin",
     "beginSheet",
+    "followDockIcon",
     "observePower",
     "start",
     "toggle",
@@ -1709,7 +1681,7 @@
     "watchUser"
   ],
   "reanchor": {
-    "measured_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb",
-    "at": "b4397fa97837f84d32e5c6d9a025751ab751db2d"
+    "measured_sha": "cb3ab87aa9033ad6c0096c857a4365f1a4b91052",
+    "at": "d7cfdb69d99924e328d77058bd1f66882a0b0e2f"
   }
 }

@@ -6,5 +6,6 @@
   "author": "codex lane",
   "owner": "cmux maintainers",
   "receipt": "Review (codex independent reviewer): SHIP at b858598edf4b084ef1aac6cd80b6accd917dd81e",
-  "expiry": "2027-01-13"
+  "expiry": "2027-01-13",
+  "applied_sha": "925f4a16f70b2ecefb2b4ff01a7913f753a5e8c8"
 }

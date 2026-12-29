@@ -6,5 +6,6 @@
   "author": "azooz2003-bit",
   "owner": "azooz2003-bit (move the card routing when SidebarCardFeed leaves CmuxNextApp)",
   "receipt": "Review (independent read-only subagent reviewer): SHIP at b0bea8f13042a8e103533647e448be8fec31977a",
-  "expiry": "2027-03-18"
+  "expiry": "2027-03-18",
+  "applied_sha": "925f4a16f70b2ecefb2b4ff01a7913f753a5e8c8"
 }
