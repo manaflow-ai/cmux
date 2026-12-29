@@ -128,13 +128,15 @@ final class HomeHeaderButton: ClickableButton {
         return result
     }
 
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
+
     /// The pixel rect (origin top-left) of `image`'s visible pixels, nil when it draws nothing.
     static func inkBounds(_ image: CGImage) -> CGRect? {
         let width = image.width, height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height)
         let drawn: Bool = pixels.withUnsafeMutableBytes { buffer in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                          bytesPerRow: width, space: deviceGraySpace,
                                           bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
             // The glyph's ink over white: a drawn pixel is a dark one.
             context.setFillColor(gray: 1, alpha: 1)
