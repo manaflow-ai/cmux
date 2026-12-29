@@ -31,7 +31,13 @@ export const HIGHLIGHTED_LANGUAGES: Record<string, string[]> = {
   dockerfile: [],
 };
 
-const highlighted = new Set(Object.entries(HIGHLIGHTED_LANGUAGES).flatMap(([id, aliases]) => [id, ...aliases]));
+const highlighted = new Set<string>();
+for (const id in HIGHLIGHTED_LANGUAGES) {
+  if (!Object.hasOwn(HIGHLIGHTED_LANGUAGES, id)) continue;
+  highlighted.add(id);
+  const aliases = HIGHLIGHTED_LANGUAGES[id]!;
+  for (let i = 0; i < aliases.length; i += 1) highlighted.add(aliases[i]!);
+}
 
 export const isHighlighted = (lang: string) => highlighted.has(lang);
 
@@ -55,9 +61,13 @@ const BY_EXTENSION: Record<string, string> = {
 /// conversation/HighlightedLines.tsx). Read here rather than through Pierre's own table, so it needs
 /// nothing of @pierre/diffs.
 export function fileLanguage(path: string): string {
-  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
-  if (BY_NAME[name]) return BY_NAME[name];
-  const extension = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
-  const lang = BY_EXTENSION[extension] ?? extension;
-  return lang && isHighlighted(lang) ? lang : "text";
+  const slash = path.lastIndexOf("/");
+  const name = (slash === -1 ? path : path.slice(slash + 1)).toLowerCase();
+  if (Object.hasOwn(BY_NAME, name)) return BY_NAME[name]!;
+  const dot = name.lastIndexOf(".");
+  if (dot === -1) return "text";
+  const extension = name.slice(dot + 1);
+  if (!extension) return "text";
+  const lang = Object.hasOwn(BY_EXTENSION, extension) ? BY_EXTENSION[extension]! : extension;
+  return highlighted.has(lang) ? lang : "text";
 }
