@@ -696,12 +696,12 @@ fn muted_workspaces_value(value: &Value, diagnostics: &mut Vec<Diagnostic>) -> B
         return BTreeSet::new();
     };
     // A bad item is dropped with a diagnostic; the valid ids still apply.
-    let mut set = BTreeSet::new();
+    let mut ids = BTreeSet::new();
     let mut had_bad = false;
     for item in items {
         if let Some(id) = item.as_str().filter(|id| !id.is_empty()) {
-            if !set.contains(id) {
-                set.insert(id.to_owned());
+            if !ids.contains(id) {
+                ids.insert(id.to_owned());
             }
         } else {
             had_bad = true;
@@ -713,7 +713,7 @@ fn muted_workspaces_value(value: &Value, diagnostics: &mut Vec<Diagnostic>) -> B
             "expected workspace ids (non-empty strings)",
         ));
     }
-    set
+    ids
 }
 
 /// `notifications.sounds`.
