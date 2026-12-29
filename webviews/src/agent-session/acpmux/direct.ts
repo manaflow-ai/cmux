@@ -10685,7 +10685,9 @@ export class AcpmuxDirectClient {
         const id = thread.promptIds[j]!;
         const from = this.sentFromPrompts.get(id);
         if (from) {
-          const map = extra ?? (extra = { ...thread.sentFrom });
+          const map =
+            extra ??
+            (extra = Object.assign(Object.create(null), thread.sentFrom) as NonNullable<typeof thread.sentFrom>);
           map[id] = from;
         }
       }
@@ -18490,10 +18492,17 @@ export class AcpmuxDirectClient {
   private applyPeerStates(): void {
     const authoritative = this.peerEvents.authoritative;
     if (authoritative) this.defaultMachine = this.peerEvents.defaultMachine;
-    const nextStates: typeof this.peerStates = authoritative ? {} : { ...this.peerStates };
-    const nextLinks: typeof this.peerLinks = authoritative ? {} : { ...this.peerLinks };
-    const nextConnected: typeof this.peerConnected = authoritative ? {} : { ...this.peerConnected };
-    const nextStatus: typeof this.peerStatus = authoritative ? {} : { ...this.peerStatus };
+    // Prototype-free dictionaries so peer names like `__proto__` create own properties rather than invoking Object.prototype.__proto__.
+    const nextStates = Object.create(null) as typeof this.peerStates;
+    const nextLinks = Object.create(null) as typeof this.peerLinks;
+    const nextConnected = Object.create(null) as typeof this.peerConnected;
+    const nextStatus = Object.create(null) as typeof this.peerStatus;
+    if (!authoritative) {
+      Object.assign(nextStates, this.peerStates);
+      Object.assign(nextLinks, this.peerLinks);
+      Object.assign(nextConnected, this.peerConnected);
+      Object.assign(nextStatus, this.peerStatus);
+    }
     if (authoritative) {
       // A peer the status read lists but an authoritative snapshot omits is not connected; with no
       // entry the picker would read it as ready.
