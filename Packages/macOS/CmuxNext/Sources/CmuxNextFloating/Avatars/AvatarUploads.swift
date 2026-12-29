@@ -1,7 +1,6 @@
 public import AppKit
 public import Foundation
 import CmuxNextCompat
-import CmuxNextHomeModel
 import CmuxNextWakeups
 import ImageIO
 import Observation
@@ -152,7 +151,7 @@ public final class AvatarUploads {
     /// Rust `chief_settings.uploadKey`; without the rules, the bare prefix (never a key, so nothing is stored).
     private nonisolated static func key(_ kind: String, _ id: String) -> String {
         struct Request: Encodable { let kind: String; let id: String }
-        return (try? HomeRules.call("chief_settings.uploadKey", Request(kind: kind, id: id))) ?? kind + "-"
+        return (try? AvatarUploadRules.call("chief_settings.uploadKey", Request(kind: kind, id: id))) ?? kind + "-"
     }
 
     /// Whether `key` is one ``key(agent:)`` makes: one folder name of letters,
@@ -160,7 +159,7 @@ public final class AvatarUploads {
     /// Rust `chief_settings.uploadIsKey`; without the rules, no key.
     public nonisolated static func isKey(_ key: String) -> Bool {
         struct Request: Encodable { let key: String }
-        return (try? HomeRules.call("chief_settings.uploadIsKey", Request(key: key))) ?? false
+        return (try? AvatarUploadRules.call("chief_settings.uploadIsKey", Request(key: key))) ?? false
     }
 
     /// The first frame of the upload whose still is `still`, already decoded; nil for any other file.
@@ -228,7 +227,7 @@ public final class AvatarUploads {
     private nonisolated static func publishes(generation: Int, removedAt: Int) -> Bool {
         struct Request: Encodable { let generation: Int; let removedAt: Int }
         let request = Request(generation: generation, removedAt: removedAt)
-        return ((try? HomeRules.call("chief_settings.uploadPublish", request)) ?? PublishPlan(publish: true)).publish
+        return ((try? AvatarUploadRules.call("chief_settings.uploadPublish", request)) ?? PublishPlan(publish: true)).publish
     }
 
     // MARK: Files
@@ -305,7 +304,7 @@ public final class AvatarUploads {
         let sides = early ? image.map(gifSides) ?? (0, []) : (0, [])
         let request = Request(bytes: bytes, readable: readable, width: width, height: height, animated: animated,
                               canvasSide: sides.0, frameSides: sides.1)
-        return (try? HomeRules.call("chief_settings.uploadLimits", request)) ?? LimitsPlan(refusal: .unreadable, stillPixels: 0)
+        return (try? AvatarUploadRules.call("chief_settings.uploadLimits", request)) ?? LimitsPlan(refusal: .unreadable, stillPixels: 0)
     }
 
     /// The first frame of the still `data` holds (the PNG ``prepare(_:)`` made), decoded now (off the main actor).
@@ -333,7 +332,7 @@ public final class AvatarUploads {
     /// Rust `chief_settings.uploadStamp`; without the rules, the plain digits (still unique by its suffix).
     private nonisolated static func stamp(milliseconds: Int, suffix: String) -> String {
         struct Request: Encodable { let milliseconds: Int; let suffix: String }
-        return (try? HomeRules.call("chief_settings.uploadStamp", Request(milliseconds: milliseconds, suffix: suffix)))
+        return (try? AvatarUploadRules.call("chief_settings.uploadStamp", Request(milliseconds: milliseconds, suffix: suffix)))
             ?? "\(milliseconds)-" + suffix.prefix(8).lowercased()
     }
 
@@ -371,7 +370,7 @@ public final class AvatarUploads {
     /// Rust `chief_settings.uploadNewest`: the newest still among `names` and the GIF beside it; nil without the rules.
     private nonisolated static func newest(_ names: [String]) -> Newest? {
         struct Request: Encodable { let names: [String] }
-        return (try? HomeRules.call("chief_settings.uploadNewest", Request(names: names))) ?? nil
+        return (try? AvatarUploadRules.call("chief_settings.uploadNewest", Request(names: names))) ?? nil
     }
 
     /// Every upload `folder` holds, with its first frame decoded.

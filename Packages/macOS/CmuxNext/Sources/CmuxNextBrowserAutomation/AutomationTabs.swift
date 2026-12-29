@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextBrowserCore; public import CmuxNextWakeups
 public import Foundation
 public import WebKit

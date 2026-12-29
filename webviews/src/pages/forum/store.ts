@@ -58,7 +58,7 @@ export class ForumStore {
   /** Reads the initial snapshot once; idempotent while in flight or mounted. */
   start(): Promise<void> {
     if (!this.client) return Promise.resolve();
-    this.starting ??= this.reload();
+    if (!this.starting) this.starting = this.reload();
     return this.starting;
   }
 
@@ -124,11 +124,15 @@ export class ForumStore {
 
   private merge(thread: ForumThread, comments: ForumComment[]): void {
     const snapshot = this.state.snapshot;
-    const others = snapshot.threads.filter((t) => t.number !== thread.number);
+    const threads: ForumThread[] = [thread];
+    for (let i = 0; i < snapshot.threads.length; i += 1) {
+      const existing = snapshot.threads[i]!;
+      if (existing.number !== thread.number) threads.push(existing);
+    }
     this.set({
       snapshot: {
         ...snapshot,
-        threads: [thread, ...others],
+        threads,
         comments: { ...snapshot.comments, [thread.number]: comments },
       },
     });

@@ -32,6 +32,13 @@ export type OutputsInput = {
   onExpandedChange?: (expanded: boolean) => void;
 };
 
+function repoShortName(repo: string): string | undefined {
+  const slash = repo.indexOf("/");
+  if (slash < 0) return undefined;
+  const nextSlash = repo.indexOf("/", slash + 1);
+  return nextSlash >= 0 ? repo.slice(slash + 1, nextSlash) : repo.slice(slash + 1);
+}
+
 export function outputsSection(
   input: OutputsInput,
   actions: NativeInfoActions,
@@ -48,85 +55,109 @@ export function outputsSection(
     onOpenDocument,
     onOpenUrl,
   } = input;
-  const openUrl = nativeExternalUrl(onOpenUrl);
+  const docCount = onOpenDocument ? documents.length : 0;
   // As SessionInfo shows it: any file, link, gallery item, or document it can open.
-  if (produced.length + files.length + links.length + artifacts + (onOpenDocument ? documents.length : 0) === 0)
-    return undefined;
+  if (produced.length + files.length + links.length + artifacts + docCount === 0) return undefined;
+  const hasGallery = artifacts > 0 && onOpenArtifacts !== undefined;
+  const totalRows = produced.length + docCount + (hasGallery ? 1 : 0) + files.length + links.length;
+  const expanded = input.expanded === true;
+  const folds = totalRows > OUTPUTS_SHOWN;
+  const limit = folds && !expanded ? OUTPUTS_SHOWN : totalRows;
   const rows: NativeInfoRow[] = [];
-  for (const link of produced) {
-    const other = input.repository?.toLowerCase() !== link.repo.toLowerCase();
-    rows.push({
-      id: `produced:${link.key}`,
-      symbol: "link",
-      title: producedLabel(link, (n) => t("sessionInfo.outputs.pullRequest", { n })),
-      ...(other ? { detail: link.repo.split("/")[1] } : {}),
-      help: link.url,
-      action: actions.add(`outputs.openProduced:${link.key}`, () => openOnGitHub(link.url)),
-    });
+  if (produced.length > 0 && rows.length < limit) {
+    const repoLower = input.repository?.toLowerCase();
+    const prLabel = (n: number) => t("sessionInfo.outputs.pullRequest", { n });
+    const count = Math.min(produced.length, limit - rows.length);
+    for (let i = 0; i < count; i += 1) {
+      const link = produced[i]!;
+      const other = repoLower !== link.repo.toLowerCase();
+      const row: NativeInfoRow = {
+        id: `produced:${link.key}`,
+        symbol: "link",
+        title: producedLabel(link, prLabel),
+        help: link.url,
+        action: actions.add(`outputs.openProduced:${link.key}`, () => openOnGitHub(link.url)),
+      };
+      if (other) {
+        const detail = repoShortName(link.repo);
+        if (detail !== undefined) row.detail = detail;
+      }
+      rows.push(row);
+    }
   }
-  if (onOpenDocument)
-    for (const document of documents)
+  if (onOpenDocument && docCount > 0 && rows.length < limit) {
+    const artifactTrailing = t("sessionInfo.outputs.artifact");
+    let untitled: string | undefined;
+    const count = Math.min(docCount, limit - rows.length);
+    for (let i = 0; i < count; i += 1) {
+      const document = documents[i]!;
       rows.push({
         id: `document:${document.key}`,
         symbol: document.artifact.kind === "markdown" ? "doc.text" : "chevron.left.forwardslash.chevron.right",
-        title: document.title ?? t("render.untitled"),
-        trailing: t("sessionInfo.outputs.artifact"),
+        title: document.title ?? (untitled ??= t("render.untitled")),
+        trailing: artifactTrailing,
         action: actions.add(`outputs.openDocument:${document.key}`, () => onOpenDocument(document.artifact)),
       });
-  if (artifacts > 0 && onOpenArtifacts)
+    }
+  }
+  if (hasGallery && rows.length < limit) {
     rows.push({
       id: "gallery",
       symbol: "square.grid.2x2",
       title: t("summary.gallery"),
       trailing: String(artifacts),
-      action: actions.add("outputs.openGallery", onOpenArtifacts),
-    });
-  for (const file of files) {
-    const cut = file.displayPath.lastIndexOf("/");
-    const folder = cut > 0 ? file.displayPath.slice(0, cut) : undefined;
-    rows.push({
-      id: `file:${file.path}`,
-      symbol: file.created ? "doc.badge.plus" : "doc.text",
-      title: cut >= 0 ? file.displayPath.slice(cut + 1) : file.displayPath,
-      ...(folder ? { detail: folder } : {}),
-      ...(file.binary ? {} : { trailing: `+${file.additions} -${file.deletions}` }),
-      help: file.path,
-      ...(onOpenFile
-        ? {
-            action: actions.add(`outputs.openFile:${file.path}`, () => onOpenFile(file.path)),
-          }
-        : {}),
+      action: actions.add("outputs.openGallery", onOpenArtifacts!),
     });
   }
-  for (const link of links)
-    rows.push({
-      id: `link:${link.url}`,
-      symbol: "link",
-      title: link.label,
-      trailing: t("sessionInfo.outputs.link"),
-      help: link.url,
-      ...(safeExternalUrl(link.url)
-        ? { action: actions.add(`outputs.openLink:${link.url}`, () => openUrl(link.url)) }
-        : {}),
-    });
-  const expanded = input.expanded === true;
-  const folds = rows.length > OUTPUTS_SHOWN;
-  const shown = folds && !expanded ? rows.slice(0, OUTPUTS_SHOWN) : rows;
-  return {
+  if (files.length > 0 && rows.length < limit) {
+    const count = Math.min(files.length, limit - rows.length);
+    for (let i = 0; i < count; i += 1) {
+      const file = files[i]!;
+      const displayPath = file.displayPath;
+      const cut = displayPath.lastIndexOf("/");
+      const row: NativeInfoRow = {
+        id: `file:${file.path}`,
+        symbol: file.created ? "doc.badge.plus" : "doc.text",
+        title: cut >= 0 ? displayPath.slice(cut + 1) : displayPath,
+        help: file.path,
+      };
+      if (cut > 0) row.detail = displayPath.slice(0, cut);
+      if (!file.binary) row.trailing = `+${file.additions} -${file.deletions}`;
+      if (onOpenFile) row.action = actions.add(`outputs.openFile:${file.path}`, () => onOpenFile(file.path));
+      rows.push(row);
+    }
+  }
+  if (links.length > 0 && rows.length < limit) {
+    const openUrl = nativeExternalUrl(onOpenUrl);
+    const linkTrailing = t("sessionInfo.outputs.link");
+    const count = Math.min(links.length, limit - rows.length);
+    for (let i = 0; i < count; i += 1) {
+      const link = links[i]!;
+      const row: NativeInfoRow = {
+        id: `link:${link.url}`,
+        symbol: "link",
+        title: link.label,
+        trailing: linkTrailing,
+        help: link.url,
+      };
+      if (safeExternalUrl(link.url)) row.action = actions.add(`outputs.openLink:${link.url}`, () => openUrl(link.url));
+      rows.push(row);
+    }
+  }
+  const section: NativeInfoSection = {
     id: "outputs",
     group: "made",
     title: t("rail.outputs"),
     open: input.open,
     foldable: true,
     reorderable: true,
-    rows: shown,
-    ...(folds && input.onExpandedChange
-      ? {
-          more: {
-            label: expanded ? t("summary.showFewer") : t("summary.viewAll", { n: rows.length }),
-            action: actions.add("outputs.more", () => input.onExpandedChange!(!expanded)),
-          },
-        }
-      : {}),
+    rows,
   };
+  if (folds && input.onExpandedChange) {
+    section.more = {
+      label: expanded ? t("summary.showFewer") : t("summary.viewAll", { n: totalRows }),
+      action: actions.add("outputs.more", () => input.onExpandedChange!(!expanded)),
+    };
+  }
+  return section;
 }

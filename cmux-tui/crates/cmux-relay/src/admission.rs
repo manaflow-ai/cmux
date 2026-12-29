@@ -155,9 +155,10 @@ impl AdmissionStream {
     }
 
     fn record_activity(&mut self) {
-        let idle_deadline = Instant::now() + self.keepalive_timeout;
-        self.idle_deadline = Some(idle_deadline);
-        self.deadline.as_mut().reset(idle_deadline);
+        if let Some(idle_deadline) = Instant::now().checked_add(self.keepalive_timeout) {
+            self.idle_deadline = Some(idle_deadline);
+            self.deadline.as_mut().reset(idle_deadline);
+        }
     }
 
     fn poll_deadline(&mut self, context: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -193,7 +194,7 @@ impl AsyncRead for AdmissionStream {
         let previous_length = buffer.filled().len();
         match Pin::new(&mut self.inner).poll_read(context, buffer) {
             Poll::Ready(Ok(())) => {
-                let bytes = &buffer.filled()[previous_length..];
+                let bytes = buffer.filled().get(previous_length..).unwrap_or_default();
                 Poll::Ready(self.observe_read(bytes))
             }
             Poll::Ready(Err(error)) => Poll::Ready(Err(error)),

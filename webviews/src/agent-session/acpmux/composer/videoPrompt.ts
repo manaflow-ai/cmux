@@ -92,7 +92,11 @@ export function videoFromFrames(
     const frame = frames[i]!;
     const at = FRAME_AT_RE.exec(frame.name);
     const atMs = at ? timeMs(at[1]!) : undefined;
-    if (atMs !== undefined) kept.push({ atMs, data: frame.data, ...(frame.scene ? { scene: true as const } : {}) });
+    if (atMs !== undefined) {
+      const entry: VideoFrame = { atMs, data: frame.data };
+      if (frame.scene) entry.scene = true;
+      kept.push(entry);
+    }
   }
   if (kept.length === 0) return undefined;
   return {
@@ -116,8 +120,8 @@ export function frameTextOf(names: Iterable<string | undefined>): FrameText {
   let notes: string[] | undefined;
   for (const name of names) {
     if (!isVideoFrameName(name)) continue;
-    labels ??= new Set();
-    notes ??= [];
+    if (labels === undefined) labels = new Set();
+    if (notes === undefined) notes = [];
     labels.add(name!).add(`${name} (new scene)`);
     const video = name!.replace(VIDEO_NAME_STRIP_RE, "");
     // l10n-allow: matches framesNote's text for the agent, not UI.
@@ -221,8 +225,20 @@ export function videoFrameBlocks(attachment: ComposerAttachment): PromptBlock[] 
 /// `chips` without their videos' frames: for an agent that takes no images, and for a prompt too
 /// large for one acpmux message once its previews went as links (promptBudget.ts).
 export function withoutFrames(chips: ComposerAttachment[]): ComposerAttachment[] {
-  if (!chips.some((chip) => chip.video?.frames.length)) return chips;
-  return chips.map((chip) => (chip.video?.frames.length ? { ...chip, video: { ...chip.video, frames: [] } } : chip));
+  let hasFrames = false;
+  for (let i = 0; i < chips.length; i += 1) {
+    if (chips[i]!.video?.frames.length) {
+      hasFrames = true;
+      break;
+    }
+  }
+  if (!hasFrames) return chips;
+  const out: ComposerAttachment[] = [];
+  for (let i = 0; i < chips.length; i += 1) {
+    const chip = chips[i]!;
+    out.push(chip.video?.frames.length ? { ...chip, video: { ...chip.video, frames: [] } } : chip);
+  }
+  return out;
 }
 
 /// A sent prompt's row without its videos' frames, frames notes and frame labels, which went to the
@@ -260,12 +276,11 @@ export function withoutVideoFrames<
   const text = row.text === undefined ? undefined : withoutFramesNotes(row.text, isFrame, !row.pasted?.length);
   if (images?.length === row.images?.length && parts?.length === row.inlineParts?.length && text === row.text)
     return row;
-  return {
-    ...row,
-    ...(row.images ? { images } : {}),
-    ...(row.inlineParts ? { inlineParts: parts } : {}),
-    ...(text !== undefined ? { text } : {}),
-  };
+  const next: Row = { ...row };
+  if (row.images) next.images = images;
+  if (row.inlineParts) next.inlineParts = parts;
+  if (text !== undefined) next.text = text;
+  return next;
 }
 
 /// `text` without the frames notes and frame labels (`isFrame`, from `frameTextOf`) on its last lines,
@@ -278,7 +293,7 @@ export function withoutFramesNotes(text: string, isFrame: FrameText, anywhere = 
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i]!;
       if (isFrame(line)) {
-        kept ??= lines.slice(0, i);
+        if (kept === undefined) kept = lines.slice(0, i);
       } else if (kept) {
         kept.push(line);
       }

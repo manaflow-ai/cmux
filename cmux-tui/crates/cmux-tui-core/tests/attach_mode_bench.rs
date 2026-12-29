@@ -54,7 +54,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-mod support;
+use crate::support;
 use base64::Engine;
 use cmux_tui_core::platform::transport;
 use cmux_tui_core::{Mux, Surface, SurfaceOptions};

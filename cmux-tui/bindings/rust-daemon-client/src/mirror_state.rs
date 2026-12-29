@@ -47,23 +47,25 @@ pub(crate) fn decode(kind: &str, raw: &Document) -> Result<Option<StateChange>, 
         "state_delete" => false,
         _ => return Ok(None),
     };
-    let raw: Value = raw.deserialize().map_err(|e| invalid(kind, e.to_string()))?;
-    let resource = raw
-        .get("resource")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid(kind, "no resource"))?
-        .to_string();
-    let id = raw
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| invalid(&resource, "no id"))?
-        .to_string();
-    let value = || raw.get("value").cloned().ok_or_else(|| invalid(&resource, "no value"));
+    let mut raw: Value = raw.deserialize().map_err(|e| invalid(kind, e.to_string()))?;
+    let Some(obj) = raw.as_object_mut() else {
+        return Err(invalid(kind, "no resource"));
+    };
+    let resource = match obj.remove("resource") {
+        Some(Value::String(s)) => s,
+        _ => return Err(invalid(kind, "no resource")),
+    };
+    let id = match obj.remove("id") {
+        Some(Value::String(s)) if !s.is_empty() => s,
+        _ => return Err(invalid(&resource, "no id")),
+    };
+    let take_value = |obj: &mut serde_json::Map<String, Value>| {
+        obj.remove("value").ok_or_else(|| invalid(&resource, "no value"))
+    };
     Ok(Some(match (resource.as_str(), upsert) {
         (WORKSPACE_GROUP, true) => {
-            let group: WorkspaceGroupSnapshot =
-                serde_json::from_value(value()?).map_err(|e| invalid(&resource, e.to_string()))?;
+            let group: WorkspaceGroupSnapshot = serde_json::from_value(take_value(obj)?)
+                .map_err(|e| invalid(&resource, e.to_string()))?;
             if group.id != id {
                 return Err(invalid(&resource, format!("value id {} is not {id}", group.id)));
             }
@@ -71,8 +73,8 @@ pub(crate) fn decode(kind: &str, raw: &Document) -> Result<Option<StateChange>, 
         }
         (WORKSPACE_GROUP, false) => StateChange::GroupDelete(id),
         (WORKSPACE_PLACEMENT, true) => {
-            let placement: WorkspacePlacementSnapshot =
-                serde_json::from_value(value()?).map_err(|e| invalid(&resource, e.to_string()))?;
+            let placement: WorkspacePlacementSnapshot = serde_json::from_value(take_value(obj)?)
+                .map_err(|e| invalid(&resource, e.to_string()))?;
             let expected = placement.workspace.placement_id();
             if expected != id {
                 return Err(invalid(&resource, format!("value names {expected}, change {id}")));
@@ -81,8 +83,8 @@ pub(crate) fn decode(kind: &str, raw: &Document) -> Result<Option<StateChange>, 
         }
         (WORKSPACE_PLACEMENT, false) => StateChange::PlacementDelete(id),
         (TAB_GROUP, true) => {
-            let group: TabGroupSnapshot =
-                serde_json::from_value(value()?).map_err(|e| invalid(&resource, e.to_string()))?;
+            let group: TabGroupSnapshot = serde_json::from_value(take_value(obj)?)
+                .map_err(|e| invalid(&resource, e.to_string()))?;
             if group.id != id {
                 return Err(invalid(&resource, format!("value id {} is not {id}", group.id)));
             }
@@ -104,17 +106,19 @@ pub(crate) struct ExtraState {
 /// The kept state resources of a snapshot's `extra.state`. A missing or
 /// malformed array (an older daemon) leaves that map empty; a malformed item
 /// is skipped and logged.
-pub(crate) fn from_extra(extra: &BTreeMap<String, Value>) -> ExtraState {
-    let state = extra.get("state");
-    let items = |key: &str| {
-        state
-            .and_then(|state| state.get(key))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
+pub(crate) fn take_from_extra(extra: &mut BTreeMap<String, Value>) -> ExtraState {
+    let Some(mut state) = extra.remove("state") else {
+        return ExtraState::default();
+    };
+    let Some(obj) = state.as_object_mut() else {
+        return ExtraState::default();
+    };
+    let mut take_items = |key: &str| match obj.remove(key) {
+        Some(Value::Array(items)) => items,
+        _ => Vec::new(),
     };
     let mut out = ExtraState::default();
-    for item in items("workspace_groups") {
+    for item in take_items("workspace_groups") {
         match serde_json::from_value::<WorkspaceGroupSnapshot>(item) {
             Ok(group) => {
                 out.workspace_groups.insert(group.id.clone(), group);
@@ -122,7 +126,7 @@ pub(crate) fn from_extra(extra: &BTreeMap<String, Value>) -> ExtraState {
             Err(error) => log::warn!("snapshot workspace group skipped: {error}"),
         }
     }
-    for item in items("workspace_placements") {
+    for item in take_items("workspace_placements") {
         match serde_json::from_value::<WorkspacePlacementSnapshot>(item) {
             Ok(placement) => {
                 out.workspace_placements.insert(placement.workspace.placement_id(), placement);
@@ -130,7 +134,7 @@ pub(crate) fn from_extra(extra: &BTreeMap<String, Value>) -> ExtraState {
             Err(error) => log::warn!("snapshot workspace placement skipped: {error}"),
         }
     }
-    for item in items("tab_groups") {
+    for item in take_items("tab_groups") {
         match serde_json::from_value::<TabGroupSnapshot>(item) {
             Ok(group) => {
                 out.tab_groups.insert(group.id.clone(), group);

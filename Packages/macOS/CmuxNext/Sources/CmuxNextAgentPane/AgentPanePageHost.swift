@@ -12,6 +12,7 @@ enum AgentPanePageHost {
         PageID.registerBundledRoot(root, for: PageDescriptor.agent.id)
         // A chat's rows over the pane's v2 handle (AgentPaneChatRows): the longer prefix wins.
         let chatRows = AgentPaneChatRows(model: chatModel)
+        resources?.chatRows = chatRows
         var routes = [PageRoute(prefix: AgentPageOps.namespace, provider: provider),
                       PageRoute(prefix: AgentPaneChatRows.prefix, provider: chatRows)]
         // App panels add their mounts' visible slices (`cmux.page.visibleSlice`).

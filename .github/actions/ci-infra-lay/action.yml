@@ -82,12 +82,20 @@ runs:
         [ -n "${LAY_TOKEN:-}" ] && auth=(-c "http.https://github.com/.extraheader=" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$LAY_TOKEN" | base64 | tr -d '\n')")
         if [[ "$LAY_PIN" =~ ^[0-9a-f]{40}$ ]]; then sha=$LAY_PIN
         else echo "ci-infra lay: resolving ci-infra/stable (budget ${budget} s)"
-          # Twice while the budget lasts: one try gave up at 20 s with 55 s left (run 49703949636), and the next
-          # lay in the same job answered in 13 s.
+          # Twice while the budget lasts, with a fast GitHub REST API fallback when a token is present so a
+          # transient git ls-remote stall does not burn 40 s and fall back to a stale checkout.
+          api_url="${CMUX_CI_INFRA_LAY_API_URL:-https://api.github.com/repos/manaflow-ai/cmux/commits/ci-infra/stable}"
           for try in 1 2; do
-            sha=$(tmo "$(cap 20)" git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true)
+            sha=$(tmo "$(cap 12)" git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true)
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && break
-            [ "$(cap 20)" -ge 10 ] || break
+            if [ -n "${LAY_TOKEN:-}" ] && command -v curl >/dev/null 2>&1 && [ "$(cap 5)" -ge 2 ]; then
+              sha=$(curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 3 --max-time "$(cap 5)"                 -H "Accept: application/vnd.github.sha"                 -H "Authorization: Bearer $LAY_TOKEN"                 "$api_url" 2>/dev/null | tr -d '[:space:]' || true)
+              if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::notice::ci-infra lay: ls-remote try $try gave no sha; resolved ci-infra/stable ${sha:0:12} via GitHub API"
+                break
+              fi
+            fi
+            [ "$(cap 12)" -ge 6 ] || break
             echo "ci-infra lay: ls-remote try $try gave no sha; trying again"
           done; fi
         # ls-remote can go 20 s without an answer from a fleet Mac (cmux run 49137621415, aarch64 leg): the job then ran

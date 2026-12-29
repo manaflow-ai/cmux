@@ -10,6 +10,7 @@
 //   page bridge; a paste, or a drop with no path, still uploads through the bridge.
 import type { KnownPaths, LinkItem } from "../attachments";
 import type { UploadCancelled, UploadProgressReport, UploadResult } from "../cloudUploads";
+import { trailingTimer } from "../../../ui/trailingTimer";
 import { translate } from "../i18n";
 
 /// The window event the host dispatches with a native drop's files (AgentPaneView+ContextMenu.swift).
@@ -37,8 +38,24 @@ const waiting = new Set<() => void>();
 
 const fresh = () => {
   const now = performance.now();
-  held = held.filter((drop) => now - drop.at <= LIFETIME_MS && drop.items.some((item) => !item.taken));
-  ignored = ignored.filter((drop) => now - drop.at <= LIFETIME_MS);
+  let write = 0;
+  for (let i = 0; i < held.length; i += 1) {
+    const drop = held[i]!;
+    if (now - drop.at > LIFETIME_MS) continue;
+    for (let j = 0; j < drop.items.length; j += 1) {
+      if (!drop.items[j]!.taken) {
+        held[write++] = drop;
+        break;
+      }
+    }
+  }
+  held.length = write;
+  write = 0;
+  for (let i = 0; i < ignored.length; i += 1) {
+    const entry = ignored[i]!;
+    if (now - entry.at <= LIFETIME_MS) ignored[write++] = entry;
+  }
+  ignored.length = write;
 };
 
 /// Takes the host's push (the window event's detail).
@@ -167,11 +184,12 @@ function nextPush(ms: number): Promise<void> {
   return new Promise((resolve) => {
     const wake = () => {
       waiting.delete(wake);
-      clearTimeout(timer);
+      timer.stop();
       resolve();
     };
-    const timer = setTimeout(wake, ms);
+    const timer = trailingTimer(wake);
     waiting.add(wake);
+    timer.push(ms);
   });
 }
 
@@ -207,7 +225,7 @@ export function pushedDropPaths(
       if (done) return;
       done = true;
       waiting.delete(wake);
-      clearTimeout(timer);
+      timer.stop();
       resolve(items);
     };
     const wake = () => {
@@ -216,10 +234,11 @@ export function pushedDropPaths(
       else if (heldRemote(files)) finish(undefined);
     };
     waiting.add(wake);
-    const timer = setTimeout(() => {
+    const timer = trailingTimer(() => {
       waited = true;
       if (asked) finish(undefined);
-    }, PUSH_WAIT_MS);
+    });
+    timer.push(PUSH_WAIT_MS);
     void ask().then(
       (items) => {
         if (done) return;

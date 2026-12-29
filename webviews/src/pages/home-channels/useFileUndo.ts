@@ -2,7 +2,8 @@
 // (https://github.com/manaflow-ai/cmux/issues/38148). The Channels composer and Home's Chief composer
 // keep their files differently; each says how a file comes out of its
 // tray and goes back, and this runs the history (attachmentUndo.ts) between them and the editor's own.
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { PromptEditorHandle } from "../../agent-session/acpmux/composer/PromptEditor";
 import { AttachmentUndo, undoChord, type AttachmentEdit } from "./attachmentUndo";
 
@@ -42,7 +43,6 @@ export function useFileUndo<T>(
   /// An undo or redo the editor runs on its text: its change is no new edit.
   const replaying = useRef(false);
   const trayNow = useRef(tray);
-  trayNow.current = tray;
 
   /// Cmd-Z or Shift-Cmd-Z on a file edit: an add undone or a remove redone takes the files out, the
   /// others put them back. Returns whether a file edit was the newest.
@@ -80,17 +80,39 @@ export function useFileUndo<T>(
     });
   };
   const replayRef = useRef(replay);
-  replayRef.current = replay;
+  useLayoutEffect(() => {
+    trayNow.current = tray;
+    replayRef.current = replay;
+  });
   useEffect(() => {
     const node = root.current;
     if (!node) return;
+    const doc = node.ownerDocument;
     const input = (event: Event) => {
       const type = (event as InputEvent).inputType;
       if (type === "historyUndo" || type === "historyRedo")
         replayRef.current(type === "historyUndo" ? "undo" : "redo", event);
     };
-    node.addEventListener("beforeinput", input, true);
-    return () => node.removeEventListener("beforeinput", input, true);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      node.addEventListener("beforeinput", input, true);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      node.removeEventListener("beforeinput", input, true);
+    };
+    if (!isPageHidden(doc)) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, doc);
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, [root]);
 
   return {

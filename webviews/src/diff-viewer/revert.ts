@@ -85,28 +85,24 @@ export function diffRevertSource(
   const stages =
     opsSet !== undefined && opsSet.has(DIFF_HUNK_STAGE_OPS.stage) && opsSet.has(DIFF_HUNK_STAGE_OPS.unstage);
   if (!reverts && !stages) return undefined;
-  return {
-    ...(reverts
-      ? {
-          revert: {
-            discard: (paths: string[], scope: RevertScope, sources?: string[]) =>
-              call(DIFF_REVERT_OPS.discard, { paths, scope, ...(sources && sources.length > 0 ? { sources } : {}) }),
-            discardHunk: async (paths: string[], hunk: string[], scope: RevertScope) => {
-              const value = await call(DIFF_REVERT_OPS.discardHunk, { paths, hunk, scope });
-              const undo = (value as { undo?: unknown } | null)?.undo;
-              return typeof undo === "string" ? undo : undefined;
-            },
-            undo: (token: string) => call(DIFF_REVERT_OPS.undoDiscard, { undo: token }),
-          },
-        }
-      : {}),
-    ...(stages
-      ? {
-          stageHunk: (paths: string[], hunk: string[], unstage: boolean) =>
-            call(unstage ? DIFF_HUNK_STAGE_OPS.unstage : DIFF_HUNK_STAGE_OPS.stage, { paths, hunk }),
-        }
-      : {}),
-  };
+  const result: DiffRevertSource = {};
+  if (reverts) {
+    result.revert = {
+      discard: (paths: string[], scope: RevertScope, sources?: string[]) =>
+        call(DIFF_REVERT_OPS.discard, sources && sources.length > 0 ? { paths, scope, sources } : { paths, scope }),
+      discardHunk: async (paths: string[], hunk: string[], scope: RevertScope) => {
+        const value = await call(DIFF_REVERT_OPS.discardHunk, { paths, hunk, scope });
+        const undo = (value as { undo?: unknown } | null)?.undo;
+        return typeof undo === "string" ? undo : undefined;
+      },
+      undo: (token: string) => call(DIFF_REVERT_OPS.undoDiscard, { undo: token }),
+    };
+  }
+  if (stages) {
+    result.stageHunk = (paths: string[], hunk: string[], unstage: boolean) =>
+      call(unstage ? DIFF_HUNK_STAGE_OPS.unstage : DIFF_HUNK_STAGE_OPS.stage, { paths, hunk });
+  }
+  return result;
 }
 
 /** The file's paths as the host names them: its path, then a rename's previous path. */
@@ -158,10 +154,10 @@ export function hunkFirstChange(
       continue;
     }
     if (content.additions + content.deletions === 0) continue;
-    return {
-      ...(content.deletions > 0 ? { deletions: hunk.deletionStart + deletions } : {}),
-      ...(content.additions > 0 ? { additions: hunk.additionStart + additions } : {}),
-    };
+    const change: { additions?: number; deletions?: number } = {};
+    if (content.deletions > 0) change.deletions = hunk.deletionStart + deletions;
+    if (content.additions > 0) change.additions = hunk.additionStart + additions;
+    return change;
   }
   return undefined;
 }

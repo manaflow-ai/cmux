@@ -106,4 +106,56 @@ chmod +x "$tmp/bin/curl"
   [[ "$(wc -l < "$CURL_LOG")" -eq 4 ]] || fail "expected 4 total curl calls"
 )
 
+
+# 4. measure_download_nightly_dmg falls back to CMUX_MEASURE_FLEET_CACHE_DIR when CI_SHARED_CACHE_DIR is unset.
+(
+  export PATH="$tmp/bin:$PATH"
+  unset CI_SHARED_CACHE_DIR
+  export CMUX_MEASURE_FLEET_CACHE_DIR="$tmp/fleet-cache"
+  mkdir -p "$CMUX_MEASURE_FLEET_CACHE_DIR"
+  export CURL_LOG="$tmp/curl-fleet.log"
+  : > "$CURL_LOG"
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  source "$measure_dir/nightly-dmg-cache.sh"
+  u="https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-2001.dmg"
+  measure_download_nightly_dmg "$u" "$tmp/dl/f1.dmg" test/1 "FLEET" >/dev/null
+  hit="$(measure_download_nightly_dmg "$u" "$tmp/dl/f2.dmg" test/1 "FLEET")"
+  [[ "$hit" == *"FLEET dmg cache hit"* ]] || fail "expected fleet cache fallback hit, got: $hit"
+  [[ "$(wc -l < "$CURL_LOG")" -eq 1 ]] || fail "fleet cache fallback called curl twice"
+)
+
+# 5. measure_detach_dmg retries transient busy exits and falls back to -force on the final attempt.
+cat > "$tmp/bin/hdiutil" <<'HDIUTIL'
+#!/usr/bin/env bash
+printf '%s
+' "$*" >> "$HDIUTIL_LOG"
+count="$(wc -l < "$HDIUTIL_LOG" | tr -d ' ')"
+if [[ "$*" == *"-force"* ]]; then
+  exit "${HDIUTIL_FORCE_RC:-0}"
+fi
+if [[ "$count" -lt "${HDIUTIL_SUCCEED_ON:-99}" ]]; then
+  exit 16
+fi
+exit 0
+HDIUTIL
+chmod +x "$tmp/bin/hdiutil"
+
+(
+  export PATH="$tmp/bin:$PATH"
+  export CMUX_MEASURE_DETACH_DELAYS="0 0"
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  source "$measure_dir/nightly-dmg-cache.sh"
+
+  export HDIUTIL_LOG="$tmp/hdiutil-retry.log" HDIUTIL_SUCCEED_ON=2 HDIUTIL_FORCE_RC=0
+  : > "$HDIUTIL_LOG"
+  measure_detach_dmg "$tmp/mnt" || fail "expected retry success"
+  [[ "$(wc -l < "$HDIUTIL_LOG")" -eq 2 ]] || fail "expected 2 hdiutil attempts on transient busy"
+
+  export HDIUTIL_LOG="$tmp/hdiutil-force.log" HDIUTIL_SUCCEED_ON=99 HDIUTIL_FORCE_RC=0
+  : > "$HDIUTIL_LOG"
+  measure_detach_dmg "$tmp/mnt" || fail "expected -force fallback success"
+  [[ "$(wc -l < "$HDIUTIL_LOG")" -eq 3 ]] || fail "expected 3 attempts (2 normal + 1 -force)"
+  tail -n 1 "$HDIUTIL_LOG" | grep -q -- "-force" || fail "final attempt missing -force"
+)
+
 echo "measure-build-and-dmg-cache: ok"

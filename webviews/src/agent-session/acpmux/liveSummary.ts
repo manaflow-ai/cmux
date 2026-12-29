@@ -9,7 +9,7 @@
 // draw usage read the summary through `useLiveSummary` and render alone. Any other change goes
 // through the pane, whose summary is then the truth again (an entry names the summary it moved on
 // from, so a newer drawn summary simply no longer matches it).
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { AcpmuxSnapshot } from "./model";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
@@ -21,18 +21,25 @@ let listenersSnapshot: (() => void)[] | null = null;
 function publish(next: typeof entry): void {
   if (entry === next) return;
   entry = next;
-  if (listeners.size === 0) return;
-  if (listenersSnapshot === null) {
-    const snap: (() => void)[] = [];
-    for (const listener of listeners) snap.push(listener);
-    listenersSnapshot = snap;
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
   }
-  const snap = listenersSnapshot;
-  for (let i = 0; i < snap.length; i += 1) snap[i]!();
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 }
 
 export const liveSummary = {
-  subscribe(listener: () => void): () => void {
+  subscribe: (listener: () => void): (() => void) => {
     listeners.add(listener);
     listenersSnapshot = null;
     return () => {
@@ -61,17 +68,16 @@ export function usageOnly(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean 
   if (drawn.rows !== next.rows || !drawn.summary || !next.summary || drawn.summary === next.summary) return false;
   const before = drawn as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
-  let afterCount = 0;
+  let count = 0;
   for (const key in after) {
     if (!Object.hasOwn(after, key)) continue;
-    afterCount += 1;
+    count += 1;
     if (key !== "summary" && (!Object.hasOwn(before, key) || !Object.is(before[key], after[key]))) return false;
   }
-  let beforeCount = 0;
   for (const key in before) {
-    if (Object.hasOwn(before, key)) beforeCount += 1;
+    if (Object.hasOwn(before, key)) count -= 1;
   }
-  if (afterCount !== beforeCount) return false;
+  if (count !== 0) return false;
   return sameButUsage(drawn.summary, next.summary);
 }
 
@@ -81,13 +87,11 @@ function sameButUsage(previous: Summary, next: Summary): boolean {
   const now = next as unknown as Record<string, unknown>;
   let count = 0;
   for (const key in now) {
-    if (!Object.hasOwn(now, key) || USAGE_KEYS.has(key)) continue;
+    if (USAGE_KEYS.has(key)) continue;
     count += 1;
-    if (!Object.hasOwn(was, key) || !Object.is(was[key], now[key])) return false;
+    if (!Object.is(was[key], now[key])) return false;
   }
-  for (const key in was) {
-    if (Object.hasOwn(was, key) && !USAGE_KEYS.has(key)) count -= 1;
-  }
+  for (const key in was) if (!USAGE_KEYS.has(key)) count -= 1;
   return count === 0;
 }
 
@@ -112,9 +116,7 @@ export function useLiveSummaryValue<V extends string | number | boolean | undefi
   summary: Summary | undefined,
   select: (summary: Summary | undefined) => V,
 ): V {
-  return useSyncExternalStore(
-    liveSummary.subscribe,
-    () => select(liveOf(entry, summary)),
-    () => select(summary),
-  );
+  const getSnapshot = useCallback(() => select(liveOf(entry, summary)), [summary, select]);
+  const getServerSnapshot = useCallback(() => select(summary), [summary, select]);
+  return useSyncExternalStore(liveSummary.subscribe, getSnapshot, getServerSnapshot);
 }
