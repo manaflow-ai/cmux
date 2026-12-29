@@ -346,8 +346,8 @@ impl InFlight {
         let Some(claim) = ticket.claim.as_ref() else {
             return true;
         };
-        // Owed before the entry leaves the map, so a check that reads the map and then the count
-        // ([`Self::quiet`]) never sees neither: a fence pushed then would leave the answer behind.
+        // Counted owed before its entry leaves the map: a capture that finds the map without it
+        // finds it owed (`Self::running_unless_owed`), never neither while its answer is unqueued.
         ticket.owed.mark();
         let sends = self.claim(claim);
         if !sends {
@@ -356,10 +356,11 @@ impl InFlight {
         sends
     }
 
-    /// Whether no request is in flight and every answer [`Self::finish`] took is queued: the map
-    /// is read before the count, and [`Self::finish`] counts an answer before it takes it off.
+    /// Whether no request is in flight and every answer [`Self::finish`] took is queued, read in
+    /// the order [`Self::running_unless_owed`] reads them.
+    #[cfg(test)]
     pub(crate) fn quiet(&self) -> bool {
-        self.is_idle() && self.owed() == 0
+        self.running_unless_owed().is_some_and(|running| running.is_empty())
     }
 
     /// How many answers [`Self::finish`] took off the map are not queued yet: each counts until
@@ -368,7 +369,16 @@ impl InFlight {
         self.owed.load(Ordering::SeqCst)
     }
 
+    /// The ids still running, or None while an answer taken off the map is not queued yet. The
+    /// map is read before the count: [`Self::finish`] counts an answer owed before it takes its
+    /// entry, so an answer read in neither is queued already.
+    pub(crate) fn running_unless_owed(&self) -> Option<Vec<Id>> {
+        let running: Vec<Id> = self.map().values().map(|entry| entry.id.clone()).collect();
+        (self.owed() == 0).then_some(running)
+    }
+
     /// Whether no request is in flight.
+    #[cfg(test)]
     pub(crate) fn is_idle(&self) -> bool {
         self.map().is_empty()
     }

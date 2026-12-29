@@ -122,6 +122,37 @@ fn a_finished_request_stays_owed_until_its_ticket_drops() {
     assert_eq!(flights.owed(), 0);
 }
 
+/// A take-over's capture reads the table while another thread finishes a request: it never finds
+/// the request neither running nor owed before its answer is queued, or the fence goes ahead of
+/// that answer and the client never gets it (a probe's `_acpmux/status` lost in a take-over).
+#[test]
+fn a_capture_never_finds_an_unqueued_answer_neither_running_nor_owed() {
+    use std::sync::atomic::AtomicBool;
+    let flights = Arc::new(InFlight::counted(Arc::default()));
+    for round in 0..2_000u64 {
+        let queued = Arc::new(AtomicBool::new(false));
+        let ticket = flights.begin(&json!(round), "_acpmux/status", None, None);
+        let finisher = {
+            let (flights, queued) = (flights.clone(), queued.clone());
+            std::thread::spawn(move || {
+                assert!(flights.finish(&ticket));
+                queued.store(true, Ordering::SeqCst);
+                drop(ticket);
+            })
+        };
+        loop {
+            let done = finisher.is_finished();
+            if flights.running_unless_owed().is_some_and(|running| running.is_empty()) {
+                assert!(queued.load(Ordering::SeqCst), "round {round}: settled before its answer");
+            }
+            if done {
+                break;
+            }
+        }
+        finisher.join().unwrap();
+    }
+}
+
 /// A request between its start and its queued answer is always in the map or owed, never
 /// neither: a take-over checking [`InFlight::quiet`] then would push its fence ahead of the
 /// answer and the client would never get it. `finish` counts the answer before it takes the
