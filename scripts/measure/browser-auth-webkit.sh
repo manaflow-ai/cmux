@@ -10,6 +10,10 @@
 #   engine=webkit|chromium  the tab's engine (default webkit)
 #   dmg=URL | build=JOB | build=here   the app, as in meet-browser.sh (default: newest NIGHTLY)
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/browser-auth-webkit"
@@ -67,6 +71,7 @@ if [[ "$build_job" == here ]]; then
   fi
   echo "AUTHFLOWS building the app at $(git rev-parse HEAD) (reload.sh --tag $tag)"
   # Streamed into the step's output (and kept), so a failure shows its cause, not only cargo's last line.
+  if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches browser-auth-webkit; fi
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" 2>&1 | tee "$out/reload.log"
   built="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
   if [[ -z "$built" || ! -d "$built" ]]; then

@@ -173,8 +173,8 @@ final class HomeChiefAvatarButton: NSButton {
 @MainActor
 final class HomeChiefLinkButton: NSButton {
     /// Nil draws the theme's accent, lifted to read at least as well as secondary text.
-    var ink: ThemeInk? { didSet { applyTitle() } }
-    var textFont: NSFont = Typography.caption { didSet { applyTitle() } }
+    var ink: ThemeInk? { didSet { if ink != oldValue { applyTitle() } } }
+    var textFont: NSFont = Typography.caption { didSet { if textFont != oldValue { applyTitle() } } }
     private var text = ""
     override var title: String {
         get { text }
@@ -184,13 +184,15 @@ final class HomeChiefLinkButton: NSButton {
     var linkTitle: String {
         get { text }
         set {
+            guard newValue != text else { return }
             text = newValue
             setAccessibilityLabel(newValue)
             applyTitle()
         }
     }
-    private var isHovering = false { didSet { applyTitle() } }
+    private var isHovering = false { didSet { if isHovering != oldValue { applyTitle() } } }
     private var tracking: NSTrackingArea?
+    private(set) var cachedTitleKey: (text: String, font: NSFont, color: NSColor, underlined: Bool)?
 
     init(title: String, target: AnyObject? = nil, action: Selector) {
         super.init(frame: .zero)
@@ -240,9 +242,17 @@ final class HomeChiefLinkButton: NSButton {
             case nil: Palette.litGlyph
             }
         }
+        if cachedTitleKey?.text == text,
+           cachedTitleKey?.font == textFont,
+           cachedTitleKey?.color == color,
+           cachedTitleKey?.underlined == isHovering {
+            return
+        }
+        let sizeChanged = cachedTitleKey?.text != text || cachedTitleKey?.font != textFont
+        cachedTitleKey = (text, textFont, color, isHovering)
         var attributes: [NSAttributedString.Key: Any] = [.font: textFont, .foregroundColor: color]
         if isHovering { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         attributedTitle = NSAttributedString(string: text, attributes: attributes)
-        invalidateIntrinsicContentSize()
+        if sizeChanged { invalidateIntrinsicContentSize() }
     }
 }

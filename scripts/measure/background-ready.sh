@@ -39,6 +39,10 @@
 # the hidden app too. A launch A/B at the default setting is launch-ready.sh's base=/head=, unchanged.
 # Not yet: front=chat (a seeded agent chat in front): relaunch_restore_check.py's chat seeding needs debug.* commands.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 
 # launch-ready.sh, sourced, only defines its functions: side_defaults, defaults_aside, defaults_restore, quiesce,
 # load_1m. It sets no state of its own but LR_ASIDE (set below).
@@ -157,7 +161,11 @@ br_get_dmg() {
     | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
   [[ "$dmg" == https://* ]] || { echo "BR no nightly DMG in the feed"; return 3; }
   echo "BR dmg $dmg"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-background-ready/1 -o "$out/head.dmg" "$dmg" || { echo "BR download failed"; return 3; }
+  if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+    measure_download_nightly_dmg "$dmg" "$out/head.dmg" cmux-background-ready/1 "BR" || { echo "BR download failed"; return 3; }
+  else
+    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-background-ready/1 -o "$out/head.dmg" "$dmg" || { echo "BR download failed"; return 3; }
+  fi
 }
 
 # br_arm OUT ARM RUNS SETTLE IDLE SETTING: one arm on its own copy, home, config file and defaults, driven by one

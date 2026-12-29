@@ -206,7 +206,7 @@ async fn a_delayed_compaction_cancel_cannot_cancel_the_next_turn() {
         "haiku",
         "default",
     );
-    s.meta.lock().unwrap().usage = Some(json!({"used": 123, "size": 200000}));
+    s.meta.lock().unwrap().usage = Some(json!({"used": 123, "size": 200000}).into());
     let boundary = remote.inbound(&json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"post_tokens":10}})).await;
     let result = remote.inbound(&json!({"type":"result","subtype":"success","num_turns":0,"duration_api_ms":0,"modelUsage":{"haiku":{"contextWindow":200000}}})).await;
     assert!(result.iter().any(|m| m.params().and_then(|p| p.pointer("/update/sessionUpdate"))
@@ -217,7 +217,11 @@ async fn a_delayed_compaction_cancel_cannot_cancel_the_next_turn() {
             hub.on_update(&s, msg.params(), false);
         }
     }
-    assert_eq!(s.meta().usage.unwrap()["used"], 123, "late boundary-derived usage escaped");
+    assert_eq!(
+        s.meta().usage.unwrap().get_u64("used"),
+        Some(123),
+        "late boundary-derived usage escaped"
+    );
     let records = hub.events(&s.id, before_metadata, 100).unwrap();
     assert!(
         !records.iter().any(|e| e.kind == "usage_update"
@@ -229,7 +233,7 @@ async fn a_delayed_compaction_cancel_cannot_cancel_the_next_turn() {
         assert!(tap(crate::agent::Direction::In, msg, Some(7020)));
         hub.on_update(&s, msg.params(), false);
     }
-    assert_eq!(s.meta().usage.unwrap()["used"], 250);
+    assert_eq!(s.meta().usage.unwrap().get_u64("used"), Some(250));
     // Give the unfixed path time to deliver the new prompt before releasing the delayed
     // cancel. With ordering in place this event cannot arrive until release.
     let _ = tokio::time::timeout(Duration::from_millis(200), async {

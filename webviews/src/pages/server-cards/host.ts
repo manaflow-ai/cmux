@@ -20,20 +20,44 @@ export function cardOfHash(hash: string): string | null {
 
 /** Reports `ref`'s size to the popover whenever it changes (the first layout included). */
 export function useCardSize(client: PageClient | null, card: string, ref: RefObject<HTMLElement | null>): void {
-  const last = useRef<{ width: number; height: number } | undefined>(undefined);
-  const report = () => {
+  const last = useRef<{ client: PageClient; card: string; width: number; height: number } | undefined>(undefined);
+  const readSize = (): { client: PageClient; card: string; width: number; height: number } | undefined => {
     const element = ref.current;
-    if (!client || !element) return;
+    if (!client || !element) return undefined;
     const width = Math.ceil(element.offsetWidth);
     const height = Math.ceil(element.offsetHeight);
-    if (height === 0 || (last.current?.width === width && last.current?.height === height)) return;
-    last.current = { width, height };
-    void client.call(CardOps.resize, { card, width, height }).catch(() => {});
+    if (
+      height <= 0 ||
+      (last.current?.client === client &&
+        last.current.card === card &&
+        last.current.width === width &&
+        last.current.height === height)
+    ) {
+      return undefined;
+    }
+    return { client, card, width, height };
   };
-  const latest = useRef(report);
-  latest.current = report;
+  const sendSize = (next: { client: PageClient; card: string; width: number; height: number } | undefined) => {
+    if (!next) return;
+    if (
+      last.current?.client === next.client &&
+      last.current.card === next.card &&
+      last.current.width === next.width &&
+      last.current.height === next.height
+    ) {
+      return;
+    }
+    last.current = next;
+    void next.client.call(CardOps.resize, { card: next.card, width: next.width, height: next.height }).catch(() => {
+      if (last.current === next) last.current = undefined;
+    });
+  };
+  const latestRead = useRef(readSize);
+  latestRead.current = readSize;
+  const latestSend = useRef(sendSize);
+  latestSend.current = sendSize;
   // A step change may resize the card before the observer runs.
-  useLayoutEffect(() => latest.current());
+  useLayoutEffect(() => latestSend.current(latestRead.current()));
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -45,12 +69,14 @@ export function useCardSize(client: PageClient | null, card: string, ref: RefObj
         return;
       }
       pending = false;
-      latest.current();
+      const next = latestRead.current();
+      if (!next) return;
+      return () => latestSend.current(next);
     });
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (!hidden && pending) {
         pending = false;
-        latest.current();
+        latestSend.current(latestRead.current());
       }
     }, doc);
     return () => {

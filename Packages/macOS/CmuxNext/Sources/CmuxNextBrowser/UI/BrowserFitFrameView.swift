@@ -35,6 +35,8 @@ public final class BrowserFitFrameView: NSView {
     private var presented: CGRect = .zero
     private var tabID: String?
     private var value = ""
+    private var recordedExplained = false
+    private(set) var cachedButtonStyle: (chooseTitle: String, offTitle: String, font: NSFont, ink: NSColor)?
     private let label = ChromeLabel(labelWithString: "")
     private let note = ChromeLabel(labelWithString: Strings.explain)
     private let choose = NSButton(title: "", target: nil, action: nil)
@@ -78,19 +80,22 @@ public final class BrowserFitFrameView: NSView {
         value = emulation?.fit?.value ?? ""
         label.stringValue = text
         note.isHidden = !Self.explains
-        if Self.explains, !UserDefaults.standard.bool(forKey: Self.explainedKey) {
-            UserDefaults.standard.set(true, forKey: Self.explainedKey) // shown now: never in a later app run
+        if Self.explains, !recordedExplained {
+            recordedExplained = true
+            if !UserDefaults.standard.bool(forKey: Self.explainedKey) {
+                UserDefaults.standard.set(true, forKey: Self.explainedKey) // shown now: never in a later app run
+            }
         }
         let title = Strings.title(value)
-        if choose.attributedTitle.string != title {
+        let titleChanged = choose.attributedTitle.string != title
+        if titleChanged {
             // Set as an attributed title every time it differs (a plain title would drop the muted color).
             choose.title = title
-            applyColors()
             needsLayout = true
         }
-        if changed {
+        if titleChanged || changed {
             applyColors()
-            needsDisplay = true
+            if changed { needsDisplay = true }
         }
         layoutBar()
     }
@@ -103,15 +108,49 @@ public final class BrowserFitFrameView: NSView {
 
     private func applyColors() {
         performWithTheme {
-            label.textColor = Palette.textSecondary
+            let ink = Palette.textSecondary
+            label.textColor = ink
             note.textColor = Palette.textTertiary
-            for button in [choose, off] {
-                button.contentTintColor = Palette.textSecondary
-                button.attributedTitle = NSAttributedString(string: button.title, attributes: [
-                    .foregroundColor: Palette.textSecondary, .font: NSFont.systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis),
-                ])
+            let font = NSFont.systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis)
+            let chooseTitle = choose.title
+            let offTitle = off.title
+            if cachedButtonStyle?.chooseTitle != chooseTitle || cachedButtonStyle?.offTitle != offTitle
+                || cachedButtonStyle?.font != font || cachedButtonStyle?.ink != ink {
+                cachedButtonStyle = (chooseTitle, offTitle, font, ink)
+                let attributes: [NSAttributedString.Key: Any] = [.foregroundColor: ink, .font: font]
+                for button in [choose, off] {
+                    button.contentTintColor = ink
+                    button.attributedTitle = NSAttributedString(string: button.title, attributes: attributes)
+                }
             }
         }
+    }
+
+    private struct BarSizesKey: Equatable {
+        let labelText: String
+        let labelFont: NSFont?
+        let noteText: String
+        let noteFont: NSFont?
+        let chooseTitle: String
+        let offTitle: String
+        let buttonFont: NSFont?
+        let scale: CGFloat
+    }
+    private struct BarSizes {
+        let label: CGSize
+        let note: CGSize
+        let choose: CGSize
+        let off: CGSize
+    }
+    private var cachedEdgePath: (presented: NSRect, path: NSBezierPath)?
+    private var cachedBarSizes: (key: BarSizesKey, sizes: BarSizes)?
+
+    func edgePath(for rect: NSRect) -> NSBezierPath {
+        if let cached = cachedEdgePath, cached.presented == rect { return cached.path }
+        let edge = NSBezierPath(rect: rect.insetBy(dx: -0.5, dy: -0.5))
+        edge.lineWidth = 1
+        cachedEdgePath = (rect, edge)
+        return edge
     }
 
     override public func draw(_ dirtyRect: NSRect) {
@@ -120,10 +159,13 @@ public final class BrowserFitFrameView: NSView {
             bounds.fill()
             guard presented.width > 0, presented.height > 0 else { return }
             Palette.separator.setStroke()
-            let edge = NSBezierPath(rect: presented.insetBy(dx: -0.5, dy: -0.5))
-            edge.lineWidth = 1
-            edge.stroke()
+            edgePath(for: presented).stroke()
         }
+    }
+
+    override public func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
 
     override public func layout() {
@@ -131,26 +173,46 @@ public final class BrowserFitFrameView: NSView {
         layoutBar()
     }
 
+    private func resolvedBarSizes() -> BarSizes {
+        let key = BarSizesKey(labelText: label.stringValue, labelFont: label.font,
+                              noteText: note.stringValue, noteFont: note.font,
+                              chooseTitle: choose.title, offTitle: off.title,
+                              buttonFont: cachedButtonStyle?.font,
+                              scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedBarSizes, cached.key == key { return cached.sizes }
+        label.sizeToFit()
+        note.sizeToFit()
+        choose.sizeToFit()
+        off.sizeToFit()
+        let sizes = BarSizes(label: label.frame.size, note: note.frame.size,
+                             choose: choose.frame.size, off: off.frame.size)
+        cachedBarSizes = (key, sizes)
+        return sizes
+    }
+
     /// The bar in the strip under the page, centered on the page: status, explanation, fit menu, Turn Off.
     /// In a narrow pane the explanation shrinks first (hidden under 60 pt), then the status; the controls keep their size.
     private func layoutBar() {
         let strip = CGRect(x: bounds.minX + 8, y: bounds.minY, width: max(0, bounds.width - 16), height: max(0, presented.minY - bounds.minY))
         let spacing: CGFloat = 10
-        label.sizeToFit()
-        note.sizeToFit()
-        for control in [choose, off] { control.sizeToFit() }
-        let controls = choose.frame.width + off.frame.width + spacing
-        let labelWidth = max(0, min(label.frame.width, strip.width - controls - spacing))
-        var noteWidth = !Self.explains ? 0 : min(note.frame.width, strip.width - controls - labelWidth - 2 * spacing)
+        let sizes = resolvedBarSizes()
+        let controls = sizes.choose.width + sizes.off.width + spacing
+        let labelWidth = max(0, min(sizes.label.width, strip.width - controls - spacing))
+        var noteWidth = !Self.explains ? 0 : min(sizes.note.width, strip.width - controls - labelWidth - 2 * spacing)
         if noteWidth < 60 { noteWidth = 0 }
-        let pieces: [(NSView, CGFloat)] = [(label, labelWidth), (note, noteWidth), (choose, choose.frame.width), (off, off.frame.width)]
-        let total = pieces.filter { $0.1 > 0 }.reduce(-spacing) { $0 + $1.1 + spacing }
+        let pieces: [(NSView, CGFloat, CGFloat)] = [
+            (label, labelWidth, sizes.label.height),
+            (note, noteWidth, sizes.note.height),
+            (choose, sizes.choose.width, sizes.choose.height),
+            (off, sizes.off.width, sizes.off.height),
+        ]
+        var total = -spacing
+        for (_, width, _) in pieces where width > 0 { total += width + spacing }
         let center = presented.width > 0 ? presented.midX : strip.midX
         var x = min(max(strip.minX, center - total / 2), max(strip.minX, strip.maxX - total))
-        for (view, width) in pieces {
+        for (view, width, height) in pieces {
             view.isHidden = width <= 0 || (view === note && !Self.explains)
             guard width > 0 else { continue }
-            let height = view.frame.height
             view.frame = CGRect(x: x.rounded(), y: (strip.midY - height / 2).rounded(), width: width, height: height)
             x += width + spacing
         }

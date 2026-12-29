@@ -4,6 +4,12 @@ import CmuxNextDesign
 /// `Button`: its `title` (primary, or danger when `destructive`), or its children laid out in a row
 /// as the label. A click sends `tap`; hover and press paint the shared chrome fill.
 final class AppSceneButtonNSView: AppSceneNodeNSView {
+    struct TitleMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
     private struct ColorKey: Equatable {
         let red: CGFloat
         let green: CGFloat
@@ -36,7 +42,7 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
     private var isPressed = false
     private var configuredAccessibilityLabel: String?
     private var hasConfiguredAccessibility = false
-    private var cachedTitleSize: (text: String, font: NSFont?, size: CGSize)?
+    private(set) var cachedTitleSize: (key: TitleMetricsKey, size: NSSize)?
     private var appliedInkKey: InkKey?
     var measureTitleSize: @MainActor (ChromeLabel) -> CGSize = { $0.naturalSize }
     var onApplyInk: (@MainActor () -> Void)?
@@ -83,22 +89,25 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
         }
     }
 
-    private func resolvedTitleSize() -> CGSize {
-        let text = title.stringValue
-        let font = title.font
-        if let cached = cachedTitleSize, cached.text == text, cached.font == font {
-            return cached.size
-        }
+    private func currentTitleSize() -> NSSize {
+        let key = TitleMetricsKey(text: title.stringValue, font: title.font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
+        if let cached = cachedTitleSize, cached.key == key { return cached.size }
         let size = measureTitleSize(title)
-        cachedTitleSize = (text, font, size)
+        cachedTitleSize = (key, size)
         return size
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedTitleSize = nil
+        needsLayout = true
     }
 
     /// Children label the button only when it has no title.
     private var labelChildren: [AppSceneNodeNSView] { title.isHidden ? childViews : [] }
 
     override var contentNaturalWidth: CGFloat? {
-        if !title.isHidden { return ceil(resolvedTitleSize().width) + 2 * Metrics.space2 }
+        if !title.isHidden { return ceil(currentTitleSize().width) + 2 * Metrics.space2 }
         var total: CGFloat = 0
         for child in labelChildren {
             guard let width = child.naturalWidth else { return nil }
@@ -108,7 +117,7 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
     }
 
     override func contentHeight(width: CGFloat) -> CGFloat {
-        let label = title.isHidden ? (labelChildren.map { $0.height(width: width) }.max() ?? 0) : ceil(resolvedTitleSize().height)
+        let label = title.isHidden ? (labelChildren.map { $0.height(width: width) }.max() ?? 0) : ceil(currentTitleSize().height)
         return max(label + 2 * Metrics.space1, Metrics.iconSize + Metrics.space2)
     }
 
@@ -117,7 +126,7 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
         if fill.cornerRadius != Metrics.buttonCornerRadius { fill.cornerRadius = Metrics.buttonCornerRadius }
         let inner = rect.insetBy(dx: Metrics.space2, dy: 0)
         if !title.isHidden {
-            let height = ceil(resolvedTitleSize().height)
+            let height = ceil(currentTitleSize().height)
             title.frame = CGRect(x: inner.minX, y: rect.midY - height / 2, width: inner.width, height: height).integral
             return
         }
@@ -133,7 +142,7 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
     override func paint() {
         performWithTheme {
             let color = node.flag("destructive") ? Palette.danger : Palette.textPrimary
-            let scale = window?.backingScaleFactor ?? 2
+            let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
             let key = ColorKey(color, in: effectiveAppearance).map { InkKey(color: $0, scale: scale) }
             if key == nil || appliedInkKey != key {
                 title.textColor = color

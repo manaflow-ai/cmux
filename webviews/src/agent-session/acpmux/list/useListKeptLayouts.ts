@@ -7,6 +7,7 @@
 // chat's return and its first show measure only the rows that changed.
 
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { turnRenderCache } from "../conversation/turnRenderCache";
 import { type AcpmuxRow, type ConversationLayout, type RowHeights, layoutConversation } from "../model";
 import { gridScale } from "../transcriptGrid";
@@ -101,8 +102,15 @@ export function useListKeptLayouts(
   useEffect(() => {
     let idle: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const clearPending = () => {
+      if (idle !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+      if (timer !== undefined) clearTimeout(timer);
+      idle = undefined;
+      timer = undefined;
+    };
     const measure = () => {
       idle = timer = undefined;
+      if (isPageHidden()) return;
       const now = drawnWith.current;
       if (now.width <= 0) return;
       const next = keptLayouts.takeAhead(now.sessionId);
@@ -127,17 +135,21 @@ export function useListKeptLayouts(
       schedule();
     };
     const schedule = () => {
-      if (idle !== undefined || timer !== undefined) return;
+      if (idle !== undefined || timer !== undefined || isPageHidden()) return;
       if (typeof requestIdleCallback === "function") idle = requestIdleCallback(measure, { timeout: 2000 });
       // timeout: no idle callback in this host; the next task measures.
       else timer = setTimeout(measure, 0);
     };
     const stop = keptLayouts.onAhead(schedule);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearPending();
+      else schedule();
+    });
     schedule();
     return () => {
       stop();
-      if (idle !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
-      if (timer !== undefined) clearTimeout(timer);
+      stopVisibility();
+      clearPending();
     };
   }, []);
 }

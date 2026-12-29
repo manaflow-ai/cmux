@@ -19,6 +19,7 @@ import { followShownScrollerFade, SHOWN_INK_PROPERTIES } from "../../../scroller
 import { bezierAt } from "../../../ui/cubicBezier";
 import { warmMotionTokens } from "../../../ui/motion/motionTokens";
 import { keepTabOnScreen } from "../../../ui/tabReach";
+import { onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { installGutterSelect } from "../conversation/gutterSelect";
 import { endOffscreenMotion } from "../conversation/offscreenMotion";
 import { stopReadingAloud } from "../conversation/readAloud";
@@ -45,6 +46,7 @@ const GATE_TOKENS = ["--agent-motion-in", "--cmux-motion-stream"] as const;
 /// The inputs besides the wheel that end a notch's glide where it is: the engine stops its glide at
 /// each (`ListEngine.heard`), and the distance left of it goes with it.
 const GLIDE_ENDS = ["pointerdown", "touchstart", "keydown"] as const;
+const EMPTY_IDS: readonly string[] = [];
 
 /// A notch's glide on the engine (wheelGlide.ts `WheelMover`). The engine ends its glide at every
 /// input of the reader's, the next notch included, so the way left of a ride is kept on the ride's own
@@ -120,7 +122,7 @@ export function useListInput(
           rows,
           // The drag's scroll is the reader's input too: what waits on it lets go (`ListEngine.untilInput`).
           () => userScrollIntent(node).mark(),
-          (held) => engine.keep(held ? held.map((row) => row.id) : []),
+          (held) => engine.keep(held ? held.map((row) => row.id) : EMPTY_IDS),
           main,
           scrollBy,
         )
@@ -129,7 +131,12 @@ export function useListInput(
     const mover = engineMover(engine);
     const glide = installWheelGlide(node, mover);
     const page = node.ownerDocument;
-    for (const name of GLIDE_ENDS) page.addEventListener(name, mover.end, { capture: true, passive: true });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) mover.end();
+    }, page);
+    for (let i = 0; i < GLIDE_ENDS.length; i += 1) {
+      page.addEventListener(GLIDE_ENDS[i]!, mover.end, { capture: true, passive: true });
+    }
     // End or Cmd-Down with the page focused scrolls nothing in the browser: go to the latest message,
     // as a row's End does (useListKeys.ts). Fields keep their keys.
     const endKey = (event: KeyboardEvent) => {
@@ -140,13 +147,16 @@ export function useListInput(
     };
     page.addEventListener("keydown", endKey);
     return () => {
+      stopVisibility();
       page.removeEventListener("keydown", endKey);
-      for (const name of GLIDE_ENDS) page.removeEventListener(name, mover.end, { capture: true });
+      for (let i = 0; i < GLIDE_ENDS.length; i += 1) {
+        page.removeEventListener(GLIDE_ENDS[i]!, mover.end, { capture: true });
+      }
       glide.remove();
       mover.end();
       gutterRelease.current = undefined;
       gutter?.remove();
-      engine.keep([]);
+      engine.keep(EMPTY_IDS);
       removeWheel?.();
     };
   }, [engine, scroller, thread]);
@@ -173,11 +183,15 @@ export function useListInput(
   // The send's motion tokens, read ahead of the send: read in its commit, each one recalculated the
   // page's style (ui/motion/motionTokens.ts keeps them per page and theme).
   useEffect(() => {
-    const stops = [scroller.current, thread.current]
-      .filter((node): node is HTMLElement => node !== null)
-      .map((node) => warmMotionTokens(node, SEND_TOKENS));
-    const root = scroller.current?.ownerDocument.documentElement;
+    const stops: (() => void)[] = [];
+    const scrollerNode = scroller.current;
+    const threadNode = thread.current;
+    if (scrollerNode) stops.push(warmMotionTokens(scrollerNode, SEND_TOKENS));
+    if (threadNode) stops.push(warmMotionTokens(threadNode, SEND_TOKENS));
+    const root = scrollerNode?.ownerDocument.documentElement;
     if (root) stops.push(warmMotionTokens(root, GATE_TOKENS));
-    return () => stops.forEach((stop) => stop());
+    return () => {
+      for (let i = 0; i < stops.length; i += 1) stops[i]!();
+    };
   }, [scroller, thread]);
 }

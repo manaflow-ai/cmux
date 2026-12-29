@@ -80,9 +80,47 @@ nonisolated struct AppStoreMarkdownBlock: Sendable, Hashable {
 /// A README drawn natively: the type scale's fonts and the theme's inks, selectable, links opening in
 /// cmux's browser. Read-only; it sizes to its text at the width it is given.
 final class AppStoreMarkdownView: NSTextView, NSTextViewDelegate {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor, appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct RenderKey: Equatable {
+        let primary: ColorKey
+        let secondary: ColorKey
+        let focusRing: ColorKey
+        let selection: ColorKey
+        let heading: CGFloat
+        let title: CGFloat
+        let body: CGFloat
+        let detail: CGFloat
+        let userScale: CGFloat
+        let space1: CGFloat
+        let space2: CGFloat
+        let space3: CGFloat
+        let space4: CGFloat
+    }
+
     private let openLink: @MainActor (URL) -> Void
     private let fixedWidth: CGFloat
     private let blocks: [AppStoreMarkdownBlock]
+    private var renderedKey: RenderKey?
+    private var cachedHeight: CGFloat?
+    var renderBlocks: @MainActor ([AppStoreMarkdownBlock]) -> NSAttributedString = { AppStoreMarkdownView.render($0) }
 
     init(blocks: [AppStoreMarkdownBlock], width: CGFloat, openLink: @escaping @MainActor (URL) -> Void) {
         self.openLink = openLink
@@ -118,9 +156,12 @@ final class AppStoreMarkdownView: NSTextView, NSTextViewDelegate {
     }
 
     override var intrinsicContentSize: NSSize {
+        if let cachedHeight { return NSSize(width: fixedWidth, height: cachedHeight) }
         guard let layoutManager, let textContainer else { return NSSize(width: fixedWidth, height: 0) }
         layoutManager.ensureLayout(for: textContainer)
-        return NSSize(width: fixedWidth, height: ceil(layoutManager.usedRect(for: textContainer).height))
+        let height = ceil(layoutManager.usedRect(for: textContainer).height)
+        cachedHeight = height
+        return NSSize(width: fixedWidth, height: height)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -135,63 +176,108 @@ final class AppStoreMarkdownView: NSTextView, NSTextViewDelegate {
         return true
     }
 
-    private func applyText() {
-        let text = performWithTheme { Self.render(blocks) }
-        textStorage?.setAttributedString(text)
+    func applyText() {
+        let appearance = effectiveAppearance
+        var rendered: NSAttributedString?
+        var nextKey: RenderKey?
+        var shouldUpdate = false
         performWithTheme {
-            linkTextAttributes = [.foregroundColor: Palette.focusRing, .underlineStyle: NSUnderlineStyle.single.rawValue]
-            selectedTextAttributes = [.backgroundColor: Palette.textSelection]
+            if let primary = ColorKey(Palette.textPrimary, appearance: appearance),
+               let secondary = ColorKey(Palette.textSecondary, appearance: appearance),
+               let focusRing = ColorKey(Palette.focusRing, appearance: appearance),
+               let selection = ColorKey(Palette.textSelection, appearance: appearance) {
+                nextKey = RenderKey(
+                    primary: primary, secondary: secondary, focusRing: focusRing, selection: selection,
+                    heading: TypeScale.heading, title: TypeScale.title, body: TypeScale.body, detail: TypeScale.detail,
+                    userScale: Typography.userScale,
+                    space1: Metrics.space1, space2: Metrics.space2, space3: Metrics.space3, space4: Metrics.space4
+                )
+            }
+            if nextKey == nil || renderedKey != nextKey {
+                rendered = renderBlocks(blocks)
+                linkTextAttributes = [.foregroundColor: Palette.focusRing, .underlineStyle: NSUnderlineStyle.single.rawValue]
+                selectedTextAttributes = [.backgroundColor: Palette.textSelection]
+                shouldUpdate = true
+            }
         }
+        guard shouldUpdate, let rendered else { return }
+        renderedKey = nextKey
+        cachedHeight = nil
+        textStorage?.setAttributedString(rendered)
         invalidateIntrinsicContentSize()
     }
 
+    private static func immutableStyle(_ configure: (NSMutableParagraphStyle) -> Void) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        configure(style)
+        return (style.copy() as? NSParagraphStyle) ?? style
+    }
+
     /// The blocks as one attributed string, in the current theme scope.
-    private static func render(_ blocks: [AppStoreMarkdownBlock]) -> NSAttributedString {
+    static func render(_ blocks: [AppStoreMarkdownBlock]) -> NSAttributedString {
+        let h1Font = Typography.system(size: TypeScale.heading, weight: TypeScale.emphasis)
+        let h2Font = Typography.system(size: TypeScale.title, weight: TypeScale.emphasis)
+        let h3Font = Typography.system(size: TypeScale.body, weight: TypeScale.emphasis)
+        let bodyFont = Typography.system(size: TypeScale.body)
+        let monoFont = Typography.system(.monospaced, size: TypeScale.detail)
+        let primaryInk = Palette.textPrimary
+        let secondaryInk = Palette.textSecondary
+        let paragraphStyle = immutableStyle { $0.paragraphSpacing = Metrics.space2 }
+        let headingStyle = immutableStyle {
+            $0.paragraphSpacing = Metrics.space2
+            $0.paragraphSpacingBefore = Metrics.space3
+        }
+        let bulletStyle = immutableStyle {
+            $0.headIndent = Metrics.space4
+            $0.firstLineHeadIndent = 0
+            $0.paragraphSpacing = Metrics.space1
+        }
+        let codeStyle = immutableStyle {
+            $0.headIndent = Metrics.space3
+            $0.firstLineHeadIndent = Metrics.space3
+            $0.paragraphSpacing = Metrics.space2
+        }
         let out = NSMutableAttributedString()
         for (index, block) in blocks.enumerated() {
             let base: NSFont
             let ink: NSColor
-            let style = NSMutableParagraphStyle()
-            style.paragraphSpacing = Metrics.space2
+            let style: NSParagraphStyle
             switch block.kind {
             case .heading(let level):
-                base = Typography.system(size: level <= 1 ? TypeScale.heading : level == 2 ? TypeScale.title : TypeScale.body,
-                                         weight: TypeScale.emphasis)
-                ink = Palette.textPrimary
-                style.paragraphSpacingBefore = index == 0 ? 0 : Metrics.space3
+                base = level <= 1 ? h1Font : level == 2 ? h2Font : h3Font
+                ink = primaryInk
+                style = index == 0 ? paragraphStyle : headingStyle
             case .paragraph:
-                base = Typography.system(size: TypeScale.body)
-                ink = Palette.textPrimary
+                base = bodyFont
+                ink = primaryInk
+                style = paragraphStyle
             case .bullet:
-                base = Typography.system(size: TypeScale.body)
-                ink = Palette.textPrimary
-                style.headIndent = Metrics.space4
-                style.firstLineHeadIndent = 0
-                style.paragraphSpacing = Metrics.space1
+                base = bodyFont
+                ink = primaryInk
+                style = bulletStyle
             case .code:
-                base = Typography.system(.monospaced, size: TypeScale.detail)
-                ink = Palette.textSecondary
-                style.headIndent = Metrics.space3
-                style.firstLineHeadIndent = Metrics.space3
+                base = monoFont
+                ink = secondaryInk
+                style = codeStyle
             }
             let line = NSMutableAttributedString()
-            if block.kind == .bullet { line.append(NSAttributedString(string: "•\t")) }
+            if block.kind == .bullet { line.append(NSAttributedString(string: "•\t", attributes: [.font: base])) }
             for run in block.text.runs {
                 let piece = String(block.text[run.range].characters)
                 var font = base
                 if let intent = run.inlinePresentationIntent {
-                    if intent.contains(.code) { font = Typography.system(.monospaced, size: TypeScale.detail) }
-                    else if intent.contains(.stronglyEmphasized) { font = Typography.system(size: base.pointSize, weight: TypeScale.emphasis) }
-                    else if intent.contains(.emphasized) { font = NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask) }
+                    if intent.contains(.code) { font = monoFont }
+                    else if intent.contains(.stronglyEmphasized) {
+                        font = base.pointSize == bodyFont.pointSize ? h3Font : Typography.system(size: base.pointSize, weight: TypeScale.emphasis)
+                    } else if intent.contains(.emphasized) {
+                        font = NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
+                    }
                 }
                 var attributes: [NSAttributedString.Key: Any] = [.font: font]
                 if let link = run.link { attributes[.link] = link }
                 line.append(NSAttributedString(string: piece, attributes: attributes))
             }
             line.addAttributes([.paragraphStyle: style, .foregroundColor: ink], range: NSRange(location: 0, length: line.length))
-            line.enumerateAttribute(.font, in: NSRange(location: 0, length: line.length)) { value, range, _ in
-                if value == nil { line.addAttribute(.font, value: base, range: range) }
-            }
             if index < blocks.count - 1 { line.append(NSAttributedString(string: "\n", attributes: [.font: base, .paragraphStyle: style])) }
             out.append(line)
         }

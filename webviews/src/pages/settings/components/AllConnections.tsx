@@ -58,6 +58,13 @@ const ACCOUNT_STATUS: Record<"success" | "attention" | "neutral" | "quiet", Conn
   quiet: "connect",
 };
 
+const DOM_ID_RE = /[^\w-]/g;
+
+function joinTwo(first: string | null | undefined, second: string | null | undefined, sep: string): string | null {
+  if (first && second) return `${first}${sep}${second}`;
+  return first || second || null;
+}
+
 /** Every connection the person has, in one order: cmux, GitHub, model accounts, then apps by rank. */
 export function allConnectionRows(
   accounts: AccountsState | null | undefined,
@@ -72,37 +79,61 @@ export function allConnectionRows(
       id: "cmux",
       kind: "account",
       title: accounts.cmux.title,
-      detail: [accounts.cmux.name?.trim(), accounts.cmux.detail].filter(Boolean).join(" · ") || null,
+      detail: joinTwo(accounts.cmux.name?.trim(), accounts.cmux.detail, " · "),
       status: ACCOUNT_STATUS[accounts.cmux.statusKind],
       label: accounts.cmux.status || null,
       action: manage("accounts"),
     });
     // GitHub is one row: the integration's linked accounts and the GitHub sign-ins, both managed in
     // Accounts, so the person never sees two rows called GitHub.
-    const githubSignIns = (accounts.signInAccounts ?? []).filter((row) => row.family === "github");
-    if (accounts.github || githubSignIns.length > 0) {
+    const signIns = accounts.signInAccounts ?? [];
+    let githubSignInCount = 0;
+    let githubSignedIn = false;
+    for (let i = 0; i < signIns.length; i += 1) {
+      const row = signIns[i]!;
+      if (row.family !== "github") continue;
+      githubSignInCount += 1;
+      if (row.signedIn) githubSignedIn = true;
+    }
+    if (accounts.github || githubSignInCount > 0) {
       const linked = accounts.github?.connections ?? [];
-      const names = [...githubSignIns.map((row) => row.name), ...linked.map((connection) => connection.account)];
-      const connected = linked.length > 0 || githubSignIns.some((row) => row.signedIn);
+      const seenNames = new Set<string>();
+      const uniqueNames: string[] = [];
+      for (let i = 0; i < signIns.length; i += 1) {
+        const row = signIns[i]!;
+        if (row.family === "github" && row.name && !seenNames.has(row.name)) {
+          seenNames.add(row.name);
+          uniqueNames.push(row.name);
+        }
+      }
+      for (let i = 0; i < linked.length; i += 1) {
+        const account = linked[i]!.account;
+        if (account && !seenNames.has(account)) {
+          seenNames.add(account);
+          uniqueNames.push(account);
+        }
+      }
+      const connected = linked.length > 0 || githubSignedIn;
       rows.push({
         id: "github",
         kind: "account",
         title: "",
         family: "github",
-        detail: [...new Set(names.filter(Boolean))].join(", ") || null,
-        status: connected ? "connected" : githubSignIns.length > 0 ? "reauth" : "connect",
+        detail: uniqueNames.length > 0 ? uniqueNames.join(", ") : null,
+        status: connected ? "connected" : githubSignInCount > 0 ? "reauth" : "connect",
         label: null,
         action: manage("accounts"),
       });
     }
-    for (const row of accounts.signInAccounts ?? []) {
+    for (let i = 0; i < signIns.length; i += 1) {
+      const row = signIns[i]!;
       if (row.family === "github") continue;
       rows.push({
         id: `signin:${row.family}:${row.id}`,
         kind: "model",
         title: "",
         family: row.family,
-        detail: [row.name, row.email && row.email !== row.name ? row.email : null].filter(Boolean).join(" · ") || null,
+        detail: joinTwo(row.name, row.email && row.email !== row.name ? row.email : null, " · "),
         status: row.signedIn ? "connected" : "reauth",
         label: null,
         action: manage("models"),
@@ -182,40 +213,43 @@ export function AllConnections({
       </div>
       <div className="row-help">{strings.t("connect.all.help")}</div>
       <ul className="all-connections-list">
-        {rows.map((row) => (
-          <li
-            key={row.id}
-            className="all-connections-row"
-            data-all-connections-row={row.id}
-            data-all-connections-kind={row.kind}
-          >
-            <span className="all-connections-text">
-              <span className="all-connections-title" id={`all-connections-${row.id.replace(/[^\w-]/g, "-")}`}>
-                {row.family ? signIn.t(`signIn.group.${row.family}`) : row.title}
+        {rows.map((row) => {
+          const titleId = `all-connections-${row.id.replace(DOM_ID_RE, "-")}`;
+          return (
+            <li
+              key={row.id}
+              className="all-connections-row"
+              data-all-connections-row={row.id}
+              data-all-connections-kind={row.kind}
+            >
+              <span className="all-connections-text">
+                <span className="all-connections-title" id={titleId}>
+                  {row.family ? signIn.t(`signIn.group.${row.family}`) : row.title}
+                </span>
+                <span className="row-help all-connections-detail">
+                  {joinTwo(strings.t(`connect.all.kind.${row.kind}`), row.detail, " · ") ?? ""}
+                </span>
               </span>
-              <span className="row-help all-connections-detail">
-                {[strings.t(`connect.all.kind.${row.kind}`), row.detail].filter(Boolean).join(" · ")}
-              </span>
-            </span>
-            <ConnectPill
-              status={row.status}
-              label={row.label || strings.t(CONNECT_STATUS_KEY[row.status])}
-              dataPrefix="all-connections"
-            />
-            {row.action && (
-              <Button
-                variant={row.action.name === "manage" ? "ghost" : "solid"}
-                className="button"
-                disabled={busy && !!row.action.run}
-                data-all-connections-action={row.action.name}
-                aria-describedby={`all-connections-${row.id.replace(/[^\w-]/g, "-")}`}
-                onClick={() => go(row.action!)}
-              >
-                {label(row.action.name)}
-              </Button>
-            )}
-          </li>
-        ))}
+              <ConnectPill
+                status={row.status}
+                label={row.label || strings.t(CONNECT_STATUS_KEY[row.status])}
+                dataPrefix="all-connections"
+              />
+              {row.action && (
+                <Button
+                  variant={row.action.name === "manage" ? "ghost" : "solid"}
+                  className="button"
+                  disabled={busy && !!row.action.run}
+                  data-all-connections-action={row.action.name}
+                  aria-describedby={titleId}
+                  onClick={() => go(row.action!)}
+                >
+                  {label(row.action.name)}
+                </Button>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

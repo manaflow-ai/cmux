@@ -10,6 +10,9 @@ use std::path::Path;
 /// Days a spool file is kept, sent or not.
 pub const KEEP_DAYS: i64 = 30;
 const SUFFIX: &str = ".jsonl";
+/// 10000-01-01T00:00:00Z in Unix ms (first timestamp whose year exceeds 4 digits).
+const YEAR_10000_MS: u64 = 253_402_300_800_000;
+const MS_PER_DAY: u64 = 86_400_000;
 
 /// Makes `dir` (and its parents) and narrows it to 0700.
 pub fn private_dir(dir: &Path) -> std::io::Result<()> {
@@ -39,8 +42,46 @@ pub(crate) fn open_private(path: &Path, append: bool) -> std::io::Result<File> {
     options.open(path)
 }
 
+/// Howard Hinnant's proleptic Gregorian civil date from days since 1970-01-01.
+#[inline]
+fn civil_from_days(days: i64) -> (u32, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y as u32, m as u32, d as u32)
+}
+
 /// The spool file name of the UTC day holding `at_ms`.
 pub fn day_file(at_ms: u64) -> String {
+    if at_ms < YEAR_10000_MS {
+        let (y, m, d) = civil_from_days((at_ms / MS_PER_DAY) as i64);
+        let buf = [
+            b'0' + (y / 1000) as u8,
+            b'0' + ((y / 100) % 10) as u8,
+            b'0' + ((y / 10) % 10) as u8,
+            b'0' + (y % 10) as u8,
+            b'-',
+            b'0' + (m / 10) as u8,
+            b'0' + (m % 10) as u8,
+            b'-',
+            b'0' + (d / 10) as u8,
+            b'0' + (d % 10) as u8,
+            b'.',
+            b'j',
+            b's',
+            b'o',
+            b'n',
+            b'l',
+        ];
+        return std::str::from_utf8(&buf).unwrap_or("1970-01-01.jsonl").to_owned();
+    }
     let day = i64::try_from(at_ms)
         .ok()
         .and_then(chrono::DateTime::from_timestamp_millis)
@@ -70,10 +111,42 @@ pub fn files(dir: &Path) -> Vec<String> {
     names
 }
 
-fn is_day_file(name: &str) -> bool {
-    name.strip_suffix(SUFFIX).is_some_and(|day| {
-        chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok() && day.len() == 10
-    })
+#[inline]
+fn digit(b: u8) -> Option<u32> {
+    b.is_ascii_digit().then(|| u32::from(b - b'0'))
+}
+
+#[inline]
+fn days_in_month(y: u32, m: u32) -> u32 {
+    match m {
+        2 if (y.is_multiple_of(4) && !y.is_multiple_of(100)) || y.is_multiple_of(400) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+pub(crate) fn is_day_file(name: &str) -> bool {
+    let Some(day) = name.strip_suffix(SUFFIX) else { return false };
+    let Ok([y0, y1, y2, y3, d0, m0, m1, d1, da0, da1]) = <[u8; 10]>::try_from(day.as_bytes())
+    else {
+        return false;
+    };
+    if d0 != b'-' || d1 != b'-' {
+        return false;
+    }
+    let (Some(y0), Some(y1), Some(y2), Some(y3)) = (digit(y0), digit(y1), digit(y2), digit(y3))
+    else {
+        return false;
+    };
+    let (Some(m0), Some(m1), Some(da0), Some(da1)) = (digit(m0), digit(m1), digit(da0), digit(da1))
+    else {
+        return false;
+    };
+    let y = y0 * 1000 + y1 * 100 + y2 * 10 + y3;
+    let m = m0 * 10 + m1;
+    let da = da0 * 10 + da1;
+    (1..=12).contains(&m) && da >= 1 && da <= days_in_month(y, m)
 }
 
 /// Deletes the spool files of days more than [`KEEP_DAYS`] before `now_ms`; returns their names.

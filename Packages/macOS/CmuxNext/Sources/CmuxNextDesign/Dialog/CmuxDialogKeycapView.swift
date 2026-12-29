@@ -8,8 +8,12 @@ import CmuxNextDesignTokens
 /// under it does.
 @MainActor
 final class CmuxDialogKeycapView: NSView {
-    let label: ChromeLabel
-    let style: CmuxDialogKeycapStyle
+    struct MetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
     private struct ColorKey: Equatable {
         let red: CGFloat
         let green: CGFloat
@@ -36,10 +40,12 @@ final class CmuxDialogKeycapView: NSView {
         let scale: CGFloat
     }
 
+    let label: ChromeLabel
+    let style: CmuxDialogKeycapStyle
     /// The plate's corner when its owner sets it (a tooltip's, concentric with the tooltip); nil: the style's, concentric
     /// with the dialog button.
     let cornerOverride: CGFloat?
-    private var cachedNaturalSize: (text: String, font: NSFont?, size: NSSize)?
+    private(set) var cachedNaturalSize: (key: MetricsKey, size: NSSize)?
     private var appliedPaintKey: PaintKey?
     var measureNaturalSize: @MainActor (ChromeLabel) -> NSSize = { $0.naturalSize }
     var onPaint: (@MainActor () -> Void)?
@@ -59,34 +65,37 @@ final class CmuxDialogKeycapView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
-    private func resolvedNaturalSize() -> NSSize {
-        let text = label.stringValue
-        let font = label.font
-        if let cached = cachedNaturalSize, cached.text == text, cached.font == font {
-            return cached.size
-        }
+    private func currentNaturalSize() -> NSSize {
+        let key = MetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
+        if let cached = cachedNaturalSize, cached.key == key { return cached.size }
         let size = measureNaturalSize(label)
-        cachedNaturalSize = (text, font, size)
+        cachedNaturalSize = (key, size)
         return size
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedNaturalSize = nil
+        needsLayout = true
     }
 
     /// The key's width for `height`: on a plate, the glyph and a little room each side, never narrower than square;
     /// a bare glyph, its own width.
     func width(forHeight height: CGFloat) -> CGFloat {
-        let naturalWidth = ceil(resolvedNaturalSize().width)
-        guard style.hasPlate else { return naturalWidth }
-        return max(height, naturalWidth + style.platePadding * 2)
+        let textWidth = ceil(currentNaturalSize().width)
+        guard style.hasPlate else { return textWidth }
+        return max(height, textWidth + style.platePadding * 2)
     }
 
     /// The key's height in a button `buttonHeight` tall.
     func height(inButton buttonHeight: CGFloat) -> CGFloat {
-        guard style.hasPlate else { return ceil(resolvedNaturalSize().height) }
+        guard style.hasPlate else { return ceil(currentNaturalSize().height) }
         return style.plateHeight ?? max(0, buttonHeight - style.trailing * 2)
     }
 
     /// Colors the plate (the title's ink, faint) and the glyph (the key hint's ink).
     func paint(ink: NSColor, glyph: NSColor) {
-        let scale = window?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         let key: PaintKey?
         if let inkKey = ColorKey(ink, in: effectiveAppearance),
            let glyphKey = ColorKey(glyph, in: effectiveAppearance) {
@@ -119,7 +128,7 @@ final class CmuxDialogKeycapView: NSView {
         super.layout()
         let radius = plateCornerRadius(fitting: bounds.size)
         if layer?.cornerRadius != radius { layer?.cornerRadius = radius } // concentric-allow: the style's concentric corner, or the owner's nested one
-        let size = resolvedNaturalSize()
+        let size = currentNaturalSize()
         label.frame = NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
                              width: size.width, height: size.height)
     }
