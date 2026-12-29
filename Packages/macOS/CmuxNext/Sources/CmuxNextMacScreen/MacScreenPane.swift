@@ -52,8 +52,7 @@ public final class MacScreenPaneModel {
     @ObservationIgnored var quiet = MacScreenCardQuiet()
     /// A look fixed for this pane (the gallery and tests draw one look); nil follows Debug Settings `macScreen.viewerLook`.
     var viewerLookOverride: MacScreenViewerLook?
-    /// How the viewer is drawn: the fixed look, else the setting, read live. Reading it tracks the setting (an Observation
-    /// dependency on its key), so the pane, toolbar, card and strip of an open viewer follow a change at once.
+    /// How the viewer is drawn: fixed look override or live setting.
     var viewerLook: MacScreenViewerLook {
         get { viewerLookOverride ?? MacScreenTunables.viewerLook.value }
         set { viewerLookOverride = newValue }
@@ -86,10 +85,7 @@ public final class MacScreenPaneModel {
     /// A View Only device hub session: the picture streams, no input is sent.
     public var viewOnly: Bool { hub?.phase.streamingScope == .view }
 
-    /// Open Terminal and Run Command on this machine show only in a Full Control device hub session: the
-    /// person already holds the machine's keyboard there (View Only never gets them). The machine itself
-    /// still decides (`MacScreenTabEvents/openTerminal`): this only keeps the items out of a session that
-    /// could not use them.
+    /// Open Terminal and Run Command show only in Full Control device hub sessions.
     public var offersTerminal: Bool { hub?.phase.streamingScope == .full }
 }
 
@@ -564,9 +560,9 @@ public final class MacScreenPaneView: NSView {
     private(set) lazy var cursor = input.cursorCoordinator(video: video)
     let chrome: MacScreenChromeHost
     private let model: MacScreenPaneModel
-    /// Under the picture when its look gives it a shadow.
     let pictureShadow = CALayer()
-    /// Over the picture while a card shows, when the look dims it (``MacScreenViewerStyle/cardVeilOpacity``).
+    private var cachedPictureShadow: (bounds: CGRect, radius: CGFloat)?
+    /// Over the picture while a card shows (``MacScreenViewerStyle/cardVeilOpacity``).
     private let veil = MacScreenVeilView()
     private var style: MacScreenViewerStyle { model.viewerLook.style }
     /// The toolbar's own height at the pane's width (a floating toolbar uses its capsule's width).
@@ -653,7 +649,11 @@ public final class MacScreenPaneView: NSView {
         pictureShadow.isHidden = !style.pictureShadow || video.frame.isEmpty
         pictureShadow.cornerRadius = style.pictureCornerRadius; pictureShadow.frame = video.frame
         let pb = pictureShadow.bounds, pr = min(max(style.pictureCornerRadius, 0), min(pb.width, pb.height) / 2)
-        pictureShadow.shadowPath = pictureShadow.isHidden || pb.width <= 0 || pb.height <= 0 ? nil : CGPath(roundedRect: pb, cornerWidth: pr, cornerHeight: pr, transform: nil)
+        if pictureShadow.isHidden || pb.width <= 0 || pb.height <= 0 {
+            if pictureShadow.shadowPath != nil { pictureShadow.shadowPath = nil }; cachedPictureShadow = nil
+        } else if cachedPictureShadow?.bounds != pb || cachedPictureShadow?.radius != pr || pictureShadow.shadowPath == nil {
+            cachedPictureShadow = (pb, pr); pictureShadow.shadowPath = CGPath(roundedRect: pb, cornerWidth: pr, cornerHeight: pr, transform: nil)
+        }
         cursor.update()
         chrome.overlay.place(picture: video.frame, toolbar: chrome.toolbar.frame, in: bounds)
         let showsCard = chrome.layoutStatusStrip(style, in: self) && !model.isQuietOutage

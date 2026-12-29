@@ -23,10 +23,7 @@ class AppSceneNodeNSView: NSView {
     var transitionGeneration = 0
     /// The app bundle's folder (an `Image` node's `src` is inside it), set by the reconciler.
     var bundleDirectory: URL?
-    /// The node draws in a widget tile (``AppSceneNativeView/fillsBounds``). Only there do spacers
-    /// take a tall stack's slack and `transition` / `contentTransition` run: every other app scene
-    /// (a sidebar section, a hover card, a pane) draws as it did before widgets
-    /// (AppSceneDefaultUnchangedTests).
+    /// True when drawing in a widget tile (``AppSceneNativeView/fillsBounds``).
     var drawsInWidgetTile: Bool {
         var view = superview
         while let current = view {
@@ -49,9 +46,7 @@ class AppSceneNodeNSView: NSView {
 
     /// The node's value before the last ``configure(_:)`` (nil before the first).
     private(set) var previousNode: AppSceneNode?
-    /// The node's `animation` while a prop change of it is being applied: set by ``configure(_:)``
-    /// when the node has one and the value changed, cleared at the end of the layout that follows.
-    /// Every animatable write in between animates from what is on screen.
+    /// Active prop-change animation set by ``configure(_:)`` and cleared after layout.
     var changeMotion: SceneMotion?
     /// The node has a `transition` and has not entered yet.
     var enterPending = false
@@ -63,6 +58,7 @@ class AppSceneNodeNSView: NSView {
     var shimmerClip: CALayer?
     /// A non-shape node's `gradient` background.
     var gradientLayer: CAGradientLayer?
+    var cachedGlowShadow: (bounds: CGRect, cornerWidth: CGFloat, cornerHeight: CGFloat)?
     /// Rebuilds the loop when Reduce Motion or the motion settings change.
     var motionSubscription: MotionSubscription?
     /// The parent's child host while the node plays its exit transition, removed from the scene.
