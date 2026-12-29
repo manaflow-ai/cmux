@@ -68,18 +68,19 @@ function ownRows(t: Translate, stats: SessionUsageStats, locale?: string, cacheL
           : known(stats.contextTokens, tokens),
       action: "compact",
     },
-    {
-      id: "cap",
-      name: t("sessionInfo.usage.autocompact"),
-      // Only acpmux's `none` is no cap; a cap it could not read is unknown, never "No cap".
-      value:
-        stats.autocompact === "none"
-          ? t("sessionInfo.usage.noCap")
-          : stats.autocompact === "capped"
-            ? known(stats.autocompactCap, tokens)
-            : UNKNOWN,
-      ...(stats.autocompact === "none" && { action: "cap" as const }),
-    },
+    // Only acpmux's `none` is no cap; a cap it could not read is unknown, never "No cap".
+    stats.autocompact === "none"
+      ? {
+          id: "cap",
+          name: t("sessionInfo.usage.autocompact"),
+          value: t("sessionInfo.usage.noCap"),
+          action: "cap" as const,
+        }
+      : {
+          id: "cap",
+          name: t("sessionInfo.usage.autocompact"),
+          value: stats.autocompact === "capped" ? known(stats.autocompactCap, tokens) : UNKNOWN,
+        },
     { id: "compactions", name: t("sessionInfo.usage.compactions24h"), value: known(stats.compactions24h, String) },
     {
       id: "subagents",

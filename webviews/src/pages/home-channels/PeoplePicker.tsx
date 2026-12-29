@@ -21,6 +21,8 @@ export interface PeoplePickerProps {
   loading?: boolean;
 }
 
+const LOADING_ROWS = [0, 1, 2, 3] as const;
+
 export function PeoplePicker({ people, picked, onPicked, strings, loading }: PeoplePickerProps) {
   const { t, format } = strings;
   const initialLoading = loading === true && people.length === 0;
@@ -53,8 +55,16 @@ export function PeoplePicker({ people, picked, onPicked, strings, loading }: Peo
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const stops = [...(list.current?.querySelectorAll<HTMLInputElement>("input") ?? [])];
-    const at = stops.indexOf(document.activeElement as HTMLInputElement);
+    const stops = list.current?.querySelectorAll<HTMLInputElement>("input");
+    if (!stops || stops.length === 0) return;
+    let at = -1;
+    const active = document.activeElement;
+    for (let i = 0; i < stops.length; i += 1) {
+      if (stops[i] === active) {
+        at = i;
+        break;
+      }
+    }
     if (at < 0) return;
     event.preventDefault();
     stops[Math.min(Math.max(at + (event.key === "ArrowDown" ? 1 : -1), 0), stops.length - 1)]?.focus();
@@ -84,7 +94,7 @@ export function PeoplePicker({ people, picked, onPicked, strings, loading }: Peo
           aria-busy={loading === true || undefined}
         >
           {initialLoading &&
-            Array.from({ length: 4 }, (_, index) => (
+            LOADING_ROWS.map((index) => (
               <div key={index} className="lg-picker-row lg-picker-loading-row" aria-hidden="true">
                 <span className="lg-picker-placeholder lg-picker-placeholder-check" />
                 <span className="lg-picker-placeholder lg-picker-placeholder-avatar" />

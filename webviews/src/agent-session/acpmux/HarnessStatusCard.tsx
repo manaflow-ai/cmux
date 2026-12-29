@@ -149,7 +149,7 @@ export function HarnessStatusCard({
   // does not apply. Otherwise a chat with none yet says so plainly.
   const limitsApply = reportedLimits !== undefined || summary.usageLimitsApply !== false;
   const usageLimits = reportedLimits ?? t("status.noLimitYet");
-  const fields: readonly StatusField[] = [
+  const fields: StatusField[] = [
     [t("status.field.version"), version(summary, t)],
     [t("status.field.session"), display(summary.sessionId, t)],
     [t("status.field.cwd"), display(summary.cwd, t)],
@@ -160,8 +160,8 @@ export function HarnessStatusCard({
     [t("status.field.routing"), routeLabel(summary, t)],
     [t("status.field.settings"), listLabel(settings, t)],
     [t("status.field.context"), usageLabel(summary, t)],
-    ...(limitsApply ? [[t("status.field.usageLimits"), usageLimits] as const] : []),
   ];
+  if (limitsApply) fields.push([t("status.field.usageLimits"), usageLimits]);
   const copyField = async (label: string, value: string, target: HTMLElement) => {
     const selection = window.getSelection();
     if (

@@ -222,19 +222,20 @@ function useReadVideo(video: SentVideo): { video: SentVideo; sizing: boolean } {
   const settled = !needs || info?.path === video.path;
   const read = needs && info?.path === video.path ? info.info : undefined;
   const sizing = !settled && !(video.width && video.height) && !video.shape;
-  const resolved = useMemo(
-    () =>
-      read
-        ? {
-            ...video,
-            length: video.length ?? lengthOf(read.durationMs),
-            // Its own shape once read, when the row knew neither its size nor its chip's shape.
-            ...((video.width && video.height) || video.shape ? {} : { width: read.width, height: read.height }),
-            poster: { id: `${video.path}:poster`, mimeType: "image/jpeg", src: read.poster },
-          }
-        : video,
-    [video, read],
-  );
+  const resolved = useMemo(() => {
+    if (!read) return video;
+    const next: typeof video = {
+      ...video,
+      length: video.length ?? lengthOf(read.durationMs),
+      poster: { id: `${video.path}:poster`, mimeType: "image/jpeg", src: read.poster },
+    };
+    // Its own shape once read, when the row knew neither its size nor its chip's shape.
+    if (!((video.width && video.height) || video.shape)) {
+      next.width = read.width;
+      next.height = read.height;
+    }
+    return next;
+  }, [video, read]);
   return { video: resolved, sizing };
 }
 

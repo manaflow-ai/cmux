@@ -41,11 +41,12 @@ export function keyPresentation(
   if (!(presented > 0)) return null;
   const painted = entry.paintTime ?? 0;
   const floor = isolated ? presented : Math.max(painted, presented - PRESENTATION_COARSENING_MS);
-  return {
+  const result: KeyPresentation = {
     submitted: presented - start,
     submittedFloor: Math.min(presented, floor) - start,
-    ...(painted > 0 && { painted: painted - start }),
   };
+  if (painted > 0) result.painted = painted - start;
+  return result;
 }
 
 /**

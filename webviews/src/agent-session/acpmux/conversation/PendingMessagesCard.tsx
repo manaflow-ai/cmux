@@ -45,7 +45,7 @@ export function PendingMessagesCard({
   const displayRows = row.pendingMessages?.displayRows ?? rows;
   const flat = row.pendingMessages?.flat === true;
   const senders = useMemo(
-    () => (flat ? [{ key: "flat", rows: [...(displayRows ?? [])] }] : bySender(displayRows ?? [])),
+    () => (flat ? [{ key: "flat", rows: displayRows ? displayRows.slice() : [] }] : bySender(displayRows ?? [])),
     [displayRows, flat],
   );
   const sources = useMemo(() => bySender(rows ?? []), [rows]);

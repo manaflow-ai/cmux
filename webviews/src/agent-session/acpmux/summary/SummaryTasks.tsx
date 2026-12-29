@@ -91,20 +91,19 @@ export function SummaryTasks({
   };
   // Keep every card and overflow control in one keyed child list. A task can move from running to
   // finished without remounting, so a focused card keeps its DOM node and terminal affordance.
-  const cards = [
-    ...running.map(row),
-    ...finished.map(row),
-    ...(onOpenInPane && commands.length > 5
-      ? [
-          <li key="open-in-pane">
-            <button type="button" className="acpmux-summary-more" onClick={onOpenInPane}>
-              <Icon name="pane.split.right" size={ROW_ICON} row />
-              {t("summary.openInPane")}
-            </button>
-          </li>,
-        ]
-      : []),
-  ];
+  const cards: ReturnType<typeof row>[] = [];
+  for (let i = 0; i < running.length; i += 1) cards.push(row(running[i]!));
+  for (let i = 0; i < finished.length; i += 1) cards.push(row(finished[i]!));
+  if (onOpenInPane && commands.length > 5) {
+    cards.push(
+      <li key="open-in-pane">
+        <button type="button" className="acpmux-summary-more" onClick={onOpenInPane}>
+          <Icon name="pane.split.right" size={ROW_ICON} row />
+          {t("summary.openInPane")}
+        </button>
+      </li>,
+    );
+  }
   return (
     <section className="acpmux-summary-section acpmux-summary-tasks" aria-label={title}>
       <h3 className="acpmux-summary-title">{title}</h3>
