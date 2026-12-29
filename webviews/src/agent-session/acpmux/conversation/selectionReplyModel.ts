@@ -4,20 +4,32 @@ import { TRANSCRIPT_CHROME } from "./transcriptSelectionCopy";
 
 export type SelectionReplyLook = "chip" | "icon" | "none" | "row";
 const LOOKS: readonly SelectionReplyLook[] = ["chip", "icon", "none", "row"];
+const LOOKS_SET = new Set<unknown>(LOOKS);
 let look: SelectionReplyLook = "chip";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 /// The theme carried a look: the transcript follows at once. Anything else keeps the chip.
 export function configureSelectionReply(value: unknown): void {
-  const next = LOOKS.find((one) => one === value) ?? "chip";
+  const next: SelectionReplyLook = LOOKS_SET.has(value) ? (value as SelectionReplyLook) : "chip";
   if (next === look) return;
   look = next;
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const current = () => look;
 export const useSelectionReplyLook = () => useSyncExternalStore(subscribe, current, current);
@@ -152,7 +164,14 @@ function selectedTextRects(range: Range, node: Node): DOMRect[] {
   part.selectNodeContents(node);
   if (node === range.startContainer) part.setStart(node, range.startOffset);
   if (node === range.endContainer) part.setEnd(node, range.endOffset);
-  return Array.from(part.getClientRects?.() ?? []).filter((rect) => rect.width > 0);
+  const raw = part.getClientRects?.();
+  if (!raw || raw.length === 0) return [];
+  const out: DOMRect[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const rect = raw[i]!;
+    if (rect.width > 0) out.push(rect);
+  }
+  return out;
 }
 
 /// The selected transcript text and where its end is (viewport px), or undefined when the
@@ -160,18 +179,28 @@ function selectedTextRects(range: Range, node: Node): DOMRect[] {
 export function selectionReplyTarget(doc: Document): SelectionReplyTarget | undefined {
   const selection = doc.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
-  for (const node of [selection.anchorNode, selection.focusNode]) {
-    const element = elementOf(node);
-    if (!element?.closest("[data-row-id]") || element.closest(EXCLUDED)) return undefined;
-  }
+  const anchorEl = elementOf(selection.anchorNode);
+  if (!anchorEl?.closest("[data-row-id]") || anchorEl.closest(EXCLUDED)) return undefined;
+  const focusEl = selection.focusNode === selection.anchorNode ? anchorEl : elementOf(selection.focusNode);
+  if (!focusEl?.closest("[data-row-id]") || focusEl.closest(EXCLUDED)) return undefined;
   // A cmux link chip quotes as its link (chipCopy.ts).
   const text = selectionText(selection).trim();
   if (!text) return undefined;
   const range = selection.getRangeAt(0);
-  const rects = Array.from(range.getClientRects?.() ?? []).filter((rect) => rect.width || rect.height);
+  const rawRects = range.getClientRects?.();
+  const rects: DOMRect[] = [];
   // A selection that runs to the start of the next block ends in a caret-thin box there: its last
   // character is the last box with a width.
-  const wide = rects.filter((rect) => rect.width > 0);
+  const wide: DOMRect[] = [];
+  if (rawRects) {
+    for (let i = 0; i < rawRects.length; i += 1) {
+      const rect = rawRects[i]!;
+      if (rect.width || rect.height) {
+        rects.push(rect);
+        if (rect.width > 0) wide.push(rect);
+      }
+    }
+  }
   // The first and last selected characters are measured in their own text nodes, so no element box
   // the range holds stands in for them (selectedTextRects); the range's boxes are the fallback.
   const lastText = edgeTextOf(range, false);
@@ -262,9 +291,16 @@ export function transcriptClip(doc: Document, node: Node | null): { top: number;
   }
   // A composer dock drawn over the transcript's foot (bottomStack.css `data-dock="float"`).
   const dock = doc.querySelector(".acpmux-dock");
-  for (const element of dock ? [dock, ...Array.from(dock.children)] : []) {
-    const box = element.getBoundingClientRect();
-    if (box.height && box.top > top && box.top < bottom && box.bottom >= bottom - 1) bottom = box.top;
+  if (dock) {
+    const dockBox = dock.getBoundingClientRect();
+    if (dockBox.height && dockBox.top > top && dockBox.top < bottom && dockBox.bottom >= bottom - 1)
+      bottom = dockBox.top;
+    const children = dock.children;
+    for (let i = 0; i < children.length; i += 1) {
+      const childBox = children[i]!.getBoundingClientRect();
+      if (childBox.height && childBox.top > top && childBox.top < bottom && childBox.bottom >= bottom - 1)
+        bottom = childBox.top;
+    }
   }
   return { top, bottom };
 }
@@ -273,6 +309,10 @@ export function transcriptClip(doc: Document, node: Node | null): { top: number;
 /// (viewport px). The chip covers no words, the selection's own included (user 2026-11-15: it hid
 /// the words just selected).
 export type TextProbe = (box: PlaceRect) => readonly PlaceRect[];
+
+function compareSpotFar(a: { far: number }, b: { far: number }): number {
+  return a.far - b.far;
+}
 
 const crosses = (a: PlaceRect, b: PlaceRect) =>
   Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
@@ -284,7 +324,9 @@ export function transcriptTextProbe(doc: Document): TextProbe {
   const part = doc.createRange();
   return (box) => {
     const found: PlaceRect[] = [];
-    for (const row of Array.from(doc.querySelectorAll("[data-row-id]"))) {
+    const rows = doc.querySelectorAll("[data-row-id]");
+    for (let r = 0; r < rows.length; r += 1) {
+      const row = rows[r]!;
       if (row.parentElement?.closest("[data-row-id]")) continue;
       const rowBox = row.getBoundingClientRect();
       // A row's content can draw past its box: a prompt's age and Copy hang under its bubble, and
@@ -300,8 +342,12 @@ export function transcriptTextProbe(doc: Document): TextProbe {
       for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
         if (!node.data.trim()) continue;
         part.selectNodeContents(node);
-        for (const rect of Array.from(part.getClientRects?.() ?? []))
+        const clientRects = part.getClientRects?.();
+        if (!clientRects) continue;
+        for (let i = 0; i < clientRects.length; i += 1) {
+          const rect = clientRects[i]!;
           if (rect.width && rect.height && crosses(box, rect)) found.push(rect);
+        }
       }
     }
     return found;
@@ -379,18 +425,40 @@ export function selectionReplyPlace(
   /// the spots that start or end at a gap's edge and cross no text there, nearest the end first.
   const beside = (): [number, number][] => {
     const spots: { x: number; y: number; far: number }[] = [];
-    for (let k = 0; k <= FARTHER; k += 1)
-      for (const y of [over - k * step, under + k * step]) {
-        if (y < top || y + height > bottom) continue;
-        const band = probe({ left, right, top: y, bottom: y + height });
-        const xs = [left, right - width, ...band.flatMap((rect) => [rect.right + gap, rect.left - gap - width])];
-        for (const x of xs) {
-          const box = { left: x, top: y, right: x + width, bottom: y + height };
-          if (x < left || x + width > right || band.some((rect) => crosses(box, rect))) continue;
-          spots.push({ x, y, far: Math.abs(x + width / 2 - end.right) + Math.abs(y - line) });
-        }
+    const scanBand = (y: number) => {
+      if (y < top || y + height > bottom) return;
+      const band = probe({ left, right, top: y, bottom: y + height });
+      const xs: number[] = [left, right - width];
+      for (let i = 0; i < band.length; i += 1) {
+        const rect = band[i]!;
+        xs.push(rect.right + gap, rect.left - gap - width);
       }
-    return spots.sort((a, b) => a.far - b.far).map(({ x, y }) => [x, y]);
+      for (let xi = 0; xi < xs.length; xi += 1) {
+        const x = xs[xi]!;
+        if (x < left || x + width > right) continue;
+        const box = { left: x, top: y, right: x + width, bottom: y + height };
+        let blocked = false;
+        for (let bi = 0; bi < band.length; bi += 1) {
+          if (crosses(box, band[bi]!)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+        spots.push({ x, y, far: Math.abs(x + width / 2 - end.right) + Math.abs(y - line) });
+      }
+    };
+    for (let k = 0; k <= FARTHER; k += 1) {
+      scanBand(over - k * step);
+      scanBand(under + k * step);
+    }
+    spots.sort(compareSpotFar);
+    const out: [number, number][] = [];
+    for (let i = 0; i < spots.length; i += 1) {
+      const spot = spots[i]!;
+      out.push([spot.x, spot.y]);
+    }
+    return out;
   };
   function* candidates(): Generator<[number, number]> {
     yield [target.left - width / 2, target.top - height - gap];
