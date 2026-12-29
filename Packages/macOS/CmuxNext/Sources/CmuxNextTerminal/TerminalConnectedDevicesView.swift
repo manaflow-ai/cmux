@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import AppKit
 import CmuxNextDesign
 
@@ -16,14 +17,7 @@ public final class TerminalConnectedDevicesView: NSView {
 
     /// One mode of Terminal Size When Shared: its `mobile.terminalSizing` value and title (the
     /// Settings window's, from the settings schema).
-    public struct Mode: Equatable, Sendable {
-        public var value: String
-        public var title: String
-        public init(value: String, title: String) {
-            self.value = value
-            self.title = title
-        }
-    }
+    public typealias Mode = TerminalSizingMode
 
     /// What the view shows.
     public struct Content: Equatable, Sendable {

@@ -1,12 +1,12 @@
 import AppKit
-@testable import CmuxNextHome
+@testable import CmuxNextSettings
 import Testing
 
 @MainActor
 @Suite(.serialized)
 struct HomeChiefChatLookRowsCacheTests {
     @Test func showSkipsRedundantControlWritesAndRecoversFromExternalDrift() {
-        let rows = HomeChiefChatLookRows(settings: { nil }, openColors: {})
+        let rows = HomeChiefChatLookRows(settings: { nil }, openColors: {}, chatColorsTitle: "Chat Colors")
         let choices = HomeChiefChatLookRows.choices
         let firstStyle = choices.first?.value ?? "imessage"
         let secondStyle = choices.dropFirst().first?.value ?? firstStyle

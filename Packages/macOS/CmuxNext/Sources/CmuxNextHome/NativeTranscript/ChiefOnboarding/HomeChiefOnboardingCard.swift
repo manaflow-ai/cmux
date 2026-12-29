@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextHomeModel
 import CmuxNextIcons
-import CmuxNextSettings
 
 /// Meet Chief on the empty Chief chat (``ChiefOnboarding``), drawn as Chief's first message (the lab's inline
 /// variant, outputs/2026-12-07-chief-onboarding): the step's sentence in Chief's received bubble, a rich attachment
@@ -211,6 +210,7 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         for view in customizeViews { view.isHidden = !shown }
         avatar.show(name: state.chiefName)
         if nameField.currentEditor() == nil { nameField.stringValue = state.chiefName }
+        modeSegments.setItems(ChiefPermissionMode.allCases.map { (value: $0.rawValue, title: Self.modeName($0, titles: state.modeTitles)) })
         modeSegments.selected = state.mode.rawValue
         modeSegments.isEnabled = state.canChooseMode
         modeHint.stringValue = state.writeFailed || state.renameFailed ? HomeChiefOnboardingStrings.writeFailed
@@ -259,10 +259,8 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
     }
 
     /// The mode's name as Settings shows it (`chief.permissionMode`'s choices), so the card and Settings agree.
-    static func modeName(_ mode: ChiefPermissionMode) -> String {
-        guard let descriptor = SettingsSchema.descriptor(for: ["chief", "permissionMode"]), case .choice(let choices) = descriptor.kind,
-              let choice = choices.first(where: { $0.value == mode.rawValue }) else { return mode.rawValue }
-        return choice.title
+    static func modeName(_ mode: ChiefPermissionMode, titles: [ChiefPermissionMode: String] = [:]) -> String {
+        titles[mode] ?? mode.rawValue
     }
 
     // MARK: Name

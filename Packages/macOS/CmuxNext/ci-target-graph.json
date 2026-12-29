@@ -104,7 +104,6 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextCompat",
-        "CmuxNextSignposts",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -217,7 +216,6 @@
         "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextHistory",
-        "CmuxNextHome",
         "CmuxNextHomeModel",
         "CmuxNextIcons",
         "CmuxNextPageContract",
@@ -1147,7 +1145,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI",
       "targets": [
-        "CmuxNextActions",
         "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextDaemon",
@@ -1426,7 +1423,6 @@
         "CmuxNextCompat",
         "CmuxNextDesignTokens",
         "CmuxNextIcons",
-        "CmuxNextSignposts",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -1877,7 +1873,6 @@
         "CmuxNextDictation",
         "CmuxNextHomeModel",
         "CmuxNextIcons",
-        "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -3122,7 +3117,6 @@
         "CmuxNextActions",
         "CmuxNextCompat",
         "CmuxNextDevices",
-        "CmuxNextSettings",
         "CmuxNextTerminal"
       ],
       "packages": []

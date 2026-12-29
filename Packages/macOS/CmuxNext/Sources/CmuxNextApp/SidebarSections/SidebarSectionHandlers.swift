@@ -1,7 +1,7 @@
 import Foundation
 import CmuxNextActions
 import CmuxNextAgentActivity
-import CmuxNextAgentLanes
+import CmuxNextAgentLanes; import CmuxNextHome
 import CmuxNextAgentPane
 import CmuxNextApps
 import CmuxNextDaemon
@@ -49,7 +49,7 @@ enum SidebarSectionHandlers {
         let layout = context.services.sidebarLayout
         let services = context.services
         let sidebarDoc = services.sidebarDoc
-        ChiefSidebar.shared.bind(into: registry, host: chiefHost(services))
+        ChiefSidebar.shared.bind(into: registry, host: chiefHost(services), installHomeDockRowTools: { HomeDockSwitchView.makeRowTools = $0 })
         SettingsAppFeatures.sidebarItems = storeItems(chief: SettingsAppFeatures.sidebarItems, document: { layout.document }, registry: registry)
         // Name each undo step after the menu item that triggered it.
         func bind(_ id: ActionID, undoable: Bool = false, unavailable: @escaping @MainActor () -> String? = { nil },

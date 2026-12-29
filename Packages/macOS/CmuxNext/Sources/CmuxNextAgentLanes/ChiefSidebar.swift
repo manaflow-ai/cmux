@@ -1,9 +1,9 @@
+public import AppKit
 public import CmuxNextActions
 public import CmuxNextAgentActivity
 import CmuxNextApps
 import CmuxNextCompat
 public import CmuxNextDesign
-import CmuxNextHome
 public import CmuxNextHomeModel
 public import CmuxNextSidebar
 import Foundation
@@ -167,7 +167,7 @@ public final class ChiefSidebar {
     }
 
     /// Binds Open Chief, Open Chief Subagent and the fold, and starts following the lanes into `status`.
-    public func bind(into registry: ActionRegistry, host: Host) {
+    public func bind(into registry: ActionRegistry, host: Host, installHomeDockRowTools: ((@escaping @MainActor (HomeDockMode) -> NSView?) -> Void)? = nil) {
         follow(host)
         registry.bind(Self.openAction, invoke: { [weak self, weak registry] invocation in
             guard let registry else { return }
@@ -185,7 +185,7 @@ public final class ChiefSidebar {
             }
         })
         // The docked Home's Messages view (the Chief's chat) shows its tools in the pane's tab row.
-        HomeDockSwitchView.makeRowTools = { [weak self, weak registry] mode in
+        installHomeDockRowTools? { [weak self, weak registry] mode in
             guard mode == .messages, let self, let registry else { return nil }
             return ChiefPaneTools(chief: self, registry: registry)
         }

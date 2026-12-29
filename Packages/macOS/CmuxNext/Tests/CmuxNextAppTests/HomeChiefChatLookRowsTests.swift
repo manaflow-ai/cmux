@@ -44,7 +44,7 @@ import Testing
     func popover(_ settings: SettingsController, opened: @escaping @MainActor () -> Void = {}) -> (HomeChiefSettingsView, HomeChiefChatLookRows) {
         let home = FileManager.default.temporaryDirectory.appending(path: "cnc-chief-chat-look-brain-\(UUID().uuidString)")
         let view = HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))
-        let rows = HomeChiefChatLookRows(settings: { settings }, openColors: opened)
+        let rows = HomeChiefChatLookRows(settings: { settings }, openColors: opened, chatColorsTitle: HomeChatColorsStrings.title)
         rows.install(addRow: { view.addAppearanceRow($0, control: $1) })
         return (view, rows)
     }
@@ -62,6 +62,7 @@ import Testing
         // Unset: iMessage, the default (no default flips here).
         #expect(rows.style.selectedItem?.representedObject as? String == "imessage")
         #expect(rows.style.isEnabled)
+        #expect(rows.colors.toolTip == HomeChatColorsStrings.title)
     }
 
     @Test func pickingThemeWritesTheSameSettingTheSettingsPageShows() async throws {

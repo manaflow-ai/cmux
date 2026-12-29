@@ -1,6 +1,6 @@
 public import Foundation
 public import Observation
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// Meet Chief: the short first-run introduction on the person's empty Chief chat, so they know who Chief is, what
 /// it does for them and what it may do on this Mac before they start (David Beyer's first run, 2026-11-20: "who is
@@ -130,6 +130,8 @@ public final class ChiefOnboarding {
     public var modeManaged: Bool { settings?.modeManaged ?? false }
     /// Whether the person can change the mode here: there are settings, and no administrator sets it.
     public var canChooseMode: Bool { settings != nil && !modeManaged }
+    /// The permission modes' localized display titles from Settings (`chief.permissionMode`'s choices).
+    public var modeTitles: [ChiefPermissionMode: String] { settings?.modeTitles ?? [:] }
 
     /// The person picks `mode`: it shows at once and is written as their own setting; a failed write puts the
     /// setting's mode back and sets ``writeFailed``.

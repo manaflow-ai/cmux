@@ -1,8 +1,9 @@
 import Foundation
 
 /// The Chat Colors… panel's text (`Resources/Localizable.xcstrings`, `home.chatColors.*`).
-enum HomeChatColorsStrings {
-    static var title: String { String(localized: "home.chatColors.title", defaultValue: "Chat Colors", bundle: .localizedModule) }
+public struct HomeChatColorsStrings {
+    public init() {}
+    public static var title: String { String(localized: "home.chatColors.title", defaultValue: "Chat Colors", bundle: .localizedModule) }
     static var mine: String { String(localized: "home.chatColors.mine", defaultValue: "My Messages", bundle: .localizedModule) }
     static var theirs: String { String(localized: "home.chatColors.theirs", defaultValue: "Their Messages", bundle: .localizedModule) }
     static var bubble: String { String(localized: "home.chatColors.bubble", defaultValue: "Bubble", bundle: .localizedModule) }

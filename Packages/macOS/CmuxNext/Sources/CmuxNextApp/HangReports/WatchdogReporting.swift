@@ -17,7 +17,7 @@ enum WatchdogReporting {
     /// builds also start the performance flight recorder here, before the first window (`PerfRecording`).
     static func install(_ watchdog: MainThreadWatchdog, services: AppServices) -> HangReportsController {
         #if DEBUG || CMUX_BENCH_HOOKS
-        AppProcessRoot.shared.adopt(perfRecording: PerfRecording(bundleID: services.environment.launch.bundleID))
+        AppProcessRoot.shared.adopt(perfRecording: PerfRecording(bundleID: services.environment.launch.bundleID, installSink: { ResizeStepTimes.live.perfSink = $0 }))
         #endif
         let reporter = services.crashReporting.reporter
         let hangReports = HangReportsController.forThisLaunch(

@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextSignposts
+import CmuxNextCompat
 import CmuxNextWakeups
 
 /// The display ticks of a resize gesture (DEBUG and bench builds, the flight recorder `PerfRecorder`): one ``FrameClient``
@@ -37,8 +37,8 @@ final class ResizeGestureTicks {
         // A synthesized frame (the scheduler's stall deadline) is no vsync: the gesture's grid skips it.
         guard let period = tick.refreshInterval else { return true }
         let pointer = NSEvent.mouseLocation
-        PerfRecorder.shared.record(PerfEvent(time: UInt64(max(0, tick.timestamp) * 1_000_000_000), kind: .tick, id: now,
-                                             gesture: gesture, a: period * 1_000, b: pointer.x, c: pointer.y))
+        ResizeStepTimes.live.perfSink?.recordTick(time: UInt64(max(0, tick.timestamp) * 1_000_000_000), id: now,
+                                                  gesture: gesture, periodMs: period * 1_000, pointerX: pointer.x, pointerY: pointer.y)
         return true
     }
 }

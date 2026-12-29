@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextAgentLanes
+import CmuxNextHome
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
@@ -101,7 +102,7 @@ import Testing
         try? FileManager.default.removeItem(at: out)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let renderer = SidebarStatesPlaygroundRenderer(design: .shared, themes: try Self.themes())
-        let playground = SidebarStatesPlaygroundView(renderer: renderer, sections: [HomeFilterPlaygroundSection().section()])
+        let playground = SidebarStatesPlaygroundView(renderer: renderer, sections: [HomeFilterPlaygroundSection { HomeSidebarView(frame: $0) }.section()])
         let stateSheets = SidebarStatesPlaygroundAppearance.allCases.compactMap { playground.sheets[$0] }
         #expect(stateSheets.count == 2)
         // The favicon styles sheets (`sidebar.faviconStyle`, Lawrence msg 19869), one per style at every density and text

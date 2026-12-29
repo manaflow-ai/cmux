@@ -4,7 +4,7 @@ import CmuxNextAgentActivity
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
-import CmuxNextHome
+import CmuxNextHome; import CmuxNextSettings
 import CmuxNextHomeModel
 import CmuxNextHomeEngine
 import CmuxNextHostedChief; import CmuxNextPages
@@ -208,7 +208,7 @@ final class HomeService {
     var pendingSelection: ConversationID?
     /// Each chat's own bubble colours (`home.chatColors`), kept on this Mac, and the app's one Chat Colors… panel (AppKit).
     @ObservationIgnored let chatColors = HomeChatColorStore(defaults: .standard)
-    @ObservationIgnored private(set) lazy var clipboardHistory = HomeClipboardHistory { [weak services] in services?.settings } // the + menu's recent copies
+    @ObservationIgnored private(set) lazy var clipboardHistory = HomeClipboardHistory(isEnabled: { [weak services] in guard let s = services?.settings, s.loadCount > 0 else { return false }; return s.snapshot.homeClipboardHistory }) // the + menu's recent copies
     @ObservationIgnored private(set) lazy var chatColorsPanel = HomeChatColorsPanel(store: chatColors, design: .shared)
     @ObservationIgnored var cloudLinker: HomeCloudLink?
     /// Each conversation tab's view, by tab id; released with the tab.
