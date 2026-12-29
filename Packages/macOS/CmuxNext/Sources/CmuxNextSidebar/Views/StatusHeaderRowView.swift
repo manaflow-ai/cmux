@@ -16,9 +16,24 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
             needsDisplay = true
         }
     }
+    struct MetricsKey: Equatable {
+        let nameText: String
+        let countText: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
+    struct TextMetrics: Equatable {
+        let height: CGFloat
+        let nameNaturalWidth: CGFloat
+        let nameIntrinsicWidth: CGFloat
+        let countNaturalWidth: CGFloat
+    }
+
     private let name = SidebarRowView.label(font: SidebarStyle.headerFont)
     private let count = SidebarRowView.label(font: SidebarStyle.headerFont)
     private let chevron = NSImageView()
+    private(set) var cachedMetrics: (key: MetricsKey, metrics: TextMetrics)?
 
     required init(key: SidebarRowKey) {
         super.init(key: key)
@@ -43,20 +58,39 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
         needsLayout = true
     }
 
+    private func currentMetrics() -> TextMetrics {
+        let key = MetricsKey(nameText: name.stringValue, countText: count.stringValue, font: name.font,
+                             scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedMetrics, cached.key == key { return cached.metrics }
+        let nameIntrinsic = name.intrinsicContentSize
+        let metrics = TextMetrics(height: ceil(nameIntrinsic.height),
+                                  nameNaturalWidth: name.naturalSize.width,
+                                  nameIntrinsicWidth: nameIntrinsic.width,
+                                  countNaturalWidth: count.naturalSize.width)
+        cachedMetrics = (key, metrics)
+        return metrics
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let b = layoutBounds
         let x = SidebarStyle.columns(rowWidth: b.width).lead - SidebarStyle.labelCellPadding
-        let h = ceil(name.intrinsicContentSize.height)
+        let m = currentMetrics()
+        let h = m.height
         let side = Metrics.smallIconSize
         // A label's frame holds its text and its padding on both sides (`naturalSize`); the
         // text alone (`intrinsicContentSize`) truncated "Running" to "Runn…" and clipped the
         // count. The count's text still starts `space1` after the name's text.
-        let nameWidth = min(ceil(name.naturalSize.width), max(0, b.width - x - side - Metrics.space6))
+        let nameWidth = min(ceil(m.nameNaturalWidth), max(0, b.width - x - side - Metrics.space6))
         name.frame = NSRect(x: x, y: SidebarStyle.textY(name, centerY: b.midY), width: nameWidth, height: h)
-        let namePadding = name.naturalSize.width - name.intrinsicContentSize.width
+        let namePadding = m.nameNaturalWidth - m.nameIntrinsicWidth
         count.frame = NSRect(x: name.frame.maxX - namePadding + Metrics.space1, y: name.frame.minY,
-                             width: ceil(count.naturalSize.width), height: h)
+                             width: ceil(m.countNaturalWidth), height: h)
         // On the trailing column every row's mark and the group header's chevron share (Leo 2026-10-28: "the alignment").
         chevron.frame = SidebarStyle.trailingColumnFrame(rowWidth: b.width, centerY: b.midY, side: side).offsetBy(dx: b.minX, dy: 0)
         needsDisplay = true

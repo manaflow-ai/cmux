@@ -4,8 +4,15 @@ import CmuxNextDesign
 /// A count or short label on a capsule of its tone at 14% (secondary by default), in the shortcut
 /// face with tabular digits: a Row's trailing `badge` and the `Badge` node.
 final class AppSceneBadgeLabel: NSView {
+    struct MetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
     private let label = ChromeLabel(labelWithString: "")
     private var tone: AppJSON?
+    private(set) var cachedTextSize: (key: MetricsKey, size: NSSize)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -25,10 +32,15 @@ final class AppSceneBadgeLabel: NSView {
 
     /// Shows `text` (hidden when nil or empty) in `tone`.
     func configure(text: String?, tone: AppJSON?) {
-        label.stringValue = text ?? ""
-        isHidden = (text ?? "").isEmpty
+        let nextText = text ?? ""
+        let nextHidden = nextText.isEmpty
+        let textChanged = label.stringValue != nextText
+        let toneChanged = self.tone != tone
+        guard textChanged || toneChanged || isHidden != nextHidden else { return }
+        if textChanged { label.stringValue = nextText }
+        isHidden = nextHidden
         self.tone = tone
-        needsLayout = true
+        if textChanged { needsLayout = true }
         applyColors()
     }
 
@@ -41,17 +53,31 @@ final class AppSceneBadgeLabel: NSView {
         }
     }
 
+    private func currentTextSize() -> NSSize {
+        let key = MetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedTextSize, cached.key == key { return cached.size }
+        let size = label.naturalSize
+        cachedTextSize = (key, size)
+        return size
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override var fittingSize: NSSize {
-        let text = label.naturalSize
+        let text = currentTextSize()
         return NSSize(width: ceil(text.width) + 2 * Metrics.space2, height: max(Metrics.iconSize, ceil(text.height)))
     }
 
     override func layout() {
         super.layout()
-        let text = label.naturalSize
+        layer?.cornerRadius = bounds.height / 2
+        guard !isHidden else { return }
+        let text = currentTextSize()
         label.frame = CGRect(x: (bounds.width - text.width) / 2, y: (bounds.height - text.height) / 2,
                              width: ceil(text.width), height: ceil(text.height)).integral
-        layer?.cornerRadius = bounds.height / 2
     }
 
     override func viewDidChangeEffectiveAppearance() {
