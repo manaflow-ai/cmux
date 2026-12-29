@@ -53,6 +53,7 @@ The report ends with `strict parity: PASS` or `strict parity: FAIL (<n> differen
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -126,7 +127,7 @@ def slices(data: bytes):
     return None
 
 
-def signature_range(macho: bytes, residue_source: bytes | None = None):
+def signature_range(macho: bytes, residue_source: bytes | None = None, residue: list | None = None):
     """(dataoff, datasize) of LC_CODE_SIGNATURE, or None when there is none.
     Raises ValueError when it points outside the slice or its blob is not a
     complete embedded-signature superblob."""
@@ -176,7 +177,7 @@ def signature_range(macho: bytes, residue_source: bytes | None = None):
                 if any(r != 0 and (k >= len(old) or r != old[k]) for k, r in enumerate(rest)):
                     raise ValueError("the bytes after the signature superblob are not zero padding"
                                      + (" or the input's own bytes" if residue_source else ""))
-                RESIDUE.append(len(rest.rstrip(b"\0")))
+                (RESIDUE if residue is None else residue).append(len(rest.rstrip(b"\0")))
             return dataoff, datasize
         off += size
     return None
@@ -435,7 +436,7 @@ def input_slices(input_root: str | None, rel: str) -> dict:
 _CANDIDATE_MACHO_MAGICS = frozenset((b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"))
 
 
-def describe(root: str, rel: str, path: str, input_root: str | None = None) -> dict:
+def describe(root: str, rel: str, path: str, input_root: str | None = None, *, keep_raw: bool = False) -> dict:
     st = os.lstat(path)
     if stat.S_ISLNK(st.st_mode):
         return {"kind": "symlink", "target": os.readlink(path)}
@@ -462,9 +463,9 @@ def describe(root: str, rel: str, path: str, input_root: str | None = None) -> d
         if fat is not None and not fat[1]:
             record["padding_error"] = "bytes outside the fat slices are not zero padding"
         source = input_slices(input_root, rel)
-        RESIDUE.clear()
+        local_residue: list = []
         try:
-            signed = all(signature_range(body, source.get(arch)) for arch, body in parts)
+            signed = all(signature_range(body, source.get(arch), local_residue) for arch, body in parts)
             for arch, body in parts:
                 digest.update(arch.encode() + b"\0")
                 _update_payload_digest(digest, body)
@@ -474,9 +475,11 @@ def describe(root: str, rel: str, path: str, input_root: str | None = None) -> d
             digest.update(b"invalid\0" + data)
         record.update(kind="macho", archs=[a for a, _ in parts], payload_sha256=digest.hexdigest(),
                       signed=signed)
-        if RESIDUE:
-            record["input_signature_residue_bytes"] = sum(RESIDUE)
+        if local_residue:
+            record["input_signature_residue_bytes"] = sum(local_residue)
         record["_slices"] = parts
+        if keep_raw:
+            record["_raw"] = data
     elif is_manifest:
         body, errors = manifest_payload(root, rel, data)
         record.update(payload_sha256=hashlib.sha256(body).hexdigest(), manifest_errors=errors)
@@ -1293,8 +1296,10 @@ def strict_compare(a_root, b_root, machos: dict, labels, failures: list) -> tupl
     differences are framing, or hashes of items that differ only by framing,
     is marked framing only; it still fails."""
     lines, verdicts, pending, raw, sealed = [], {}, {}, {}, {}
-    for rel, (pa, pb, da, db) in sorted(machos.items()):
-        raw[rel] = (da, db)
+    macho_items = sorted(machos.items())
+
+    def _eval_macho(item):
+        rel, (pa, pb, da, db) = item
         diffs, slots = container_errors(da, db, pa, pb), []
         for (arch, x), (_, y) in zip(pa, pb):
             try:
@@ -1303,6 +1308,16 @@ def strict_compare(a_root, b_root, machos: dict, labels, failures: list) -> tupl
                 d, s = [f"cannot parse the signature ({error})"], []
             diffs += [f"[{arch}] {m}" for m in d]
             slots += s
+        return rel, da, db, pa, pb, diffs, slots
+
+    if len(macho_items) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(macho_items))) as pool:
+            evaluated = list(pool.map(_eval_macho, macho_items))
+    else:
+        evaluated = [_eval_macho(item) for item in macho_items]
+
+    for rel, da, db, pa, pb, diffs, slots in evaluated:
+        raw[rel] = (da, db)
         pending[rel] = ("macho", diffs, slots, (da, db), (pa, pb))
         if slots:
             # The CodeResources slot of a bundle's main executable seals that bundle's CodeResources.
@@ -1331,11 +1346,15 @@ def strict_compare(a_root, b_root, machos: dict, labels, failures: list) -> tupl
             except OSError:
                 continue
         return found
-    ra, rb = resources(a_root), resources(b_root)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        f_ra = pool.submit(resources, a_root)
+        f_rb = pool.submit(resources, b_root)
+        f_wa = pool.submit(walk, a_root)
+        ra, rb, wa = f_ra.result(), f_rb.result(), f_wa.result()
     for rel in sorted(ra ^ rb):
         raw[rel] = (None, b"")
         verdicts[rel] = [f"only in {labels[0] if rel in ra else labels[1]}"]
-    manifests = {rel for rel in walk(a_root) if is_ssh_manifest(rel) and os.path.isfile(os.path.join(b_root, rel))}
+    manifests = {rel for rel in wa if is_ssh_manifest(rel) and os.path.isfile(os.path.join(b_root, rel))}
     for rel in sorted(ra & rb) + sorted(manifests):
         with open(os.path.join(a_root, rel), "rb") as ha, open(os.path.join(b_root, rel), "rb") as hb:
             raw[rel] = (ha.read(), hb.read())
@@ -1563,16 +1582,40 @@ def parse_args():
 
 def compare(args) -> int:
     la, lb = args.labels.split(",", 1)
-    ta, tb = walk(args.a), walk(args.b)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_ta = pool.submit(walk, args.a)
+        f_tb = pool.submit(walk, args.b)
+        ta, tb = f_ta.result(), f_tb.result()
     failures, records, signatures, resources, machos = [], [], {}, {}, {}
     counts = {"paths": 0, "macho": 0, "equal": 0, "slices": 0, "identical_slices": 0, "only_cms_differs": 0}
-    for rel in sorted(set(ta) | set(tb)):
+    all_rels = sorted(set(ta) | set(tb))
+    common_rels = [rel for rel in all_rels if rel in ta and rel in tb]
+
+    def _describe_pair(rel):
+        if args.strict:
+            return (
+                describe(args.a, rel, ta[rel], args.input, keep_raw=True),
+                describe(args.b, rel, tb[rel], args.input, keep_raw=True),
+            )
+        return (
+            describe(args.a, rel, ta[rel], args.input),
+            describe(args.b, rel, tb[rel], args.input),
+        )
+
+    if len(common_rels) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(common_rels))) as pool:
+            described = dict(zip(common_rels, pool.map(_describe_pair, common_rels)))
+    else:
+        described = {rel: _describe_pair(rel) for rel in common_rels}
+
+    for rel in all_rels:
         counts["paths"] += 1
-        if rel not in ta or rel not in tb:
+        if rel not in described:
             failures.append(f"{rel}: only in {la if rel in ta else lb}")
             continue
-        ra, rb = describe(args.a, rel, ta[rel], args.input), describe(args.b, rel, tb[rel], args.input)
+        ra, rb = described[rel]
         pa, pb = ra.pop("_slices", None), rb.pop("_slices", None)
+        raw_a, raw_b = ra.pop("_raw", None), rb.pop("_raw", None)
         keys = ("kind", "target", "mode", "archs", "payload_sha256")
         diff = [k for k in keys if ra.get(k) != rb.get(k)]
         for side, record in ((la, ra), (lb, rb)):
@@ -1591,8 +1634,10 @@ def compare(args) -> int:
         if pa is not None and pb is not None and not diff and ra.get("signed") and rb.get("signed"):
             counts["macho"] += 1
             if args.strict:
-                with open(ta[rel], "rb") as fa, open(tb[rel], "rb") as fb:
-                    machos[rel] = (pa, pb, fa.read(), fb.read())
+                if raw_a is None or raw_b is None:
+                    with open(ta[rel], "rb") as fa, open(tb[rel], "rb") as fb:
+                        raw_a, raw_b = fa.read(), fb.read()
+                machos[rel] = (pa, pb, raw_a, raw_b)
             sig = {arch: signature_diff(x, y) for (arch, x), (_, y) in zip(pa, pb)}
             counts["slices"] += len(sig)
             counts["identical_slices"] += sum(1 for d in sig.values() if not d)
@@ -1623,7 +1668,10 @@ def compare(args) -> int:
             except OSError:
                 continue
         return found
-    ca, cb = code_resources(args.a), code_resources(args.b)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_ca = pool.submit(code_resources, args.a)
+        f_cb = pool.submit(code_resources, args.b)
+        ca, cb = f_ca.result(), f_cb.result()
     for rel in sorted(ca | cb):
         if rel in ca and rel in cb:
             diff = code_resources_diff(os.path.join(args.a, rel), os.path.join(args.b, rel))

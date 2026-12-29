@@ -1069,6 +1069,56 @@ class StrictEighthReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             spc.code_signature_command(bytes(good))
 
+    def test_compare_and_strict_compare_run_files_and_machos_concurrently(self):
+        from unittest import mock  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            a_app = root / "a.app"
+            b_app = root / "b.app"
+            for app in (a_app, b_app):
+                (app / "Contents" / "Resources").mkdir(parents=True)
+                (app / "Contents" / "Resources" / "f1.txt").write_bytes(b"one")
+                (app / "Contents" / "Resources" / "f2.txt").write_bytes(b"two")
+            out_json = root / "out.json"
+            ns = type("Args", (), {
+                "a": str(a_app),
+                "b": str(b_app),
+                "out": str(out_json),
+                "labels": "A,B",
+                "report": None,
+                "strict": False,
+                "input": None,
+            })()
+            desc_barrier = threading.Barrier(2, timeout=5)
+            orig_describe = spc.describe
+
+            def _barrier_describe(app_root, rel, path, input_root=None, **kw):
+                if app_root == str(a_app) and rel.endswith((".txt",)):
+                    desc_barrier.wait()
+                return orig_describe(app_root, rel, path, input_root, **kw)
+
+            with mock.patch.object(spc, "describe", side_effect=_barrier_describe):
+                rc = spc.compare(ns)
+            self.assertEqual(rc, 0)
+
+            strict_barrier = threading.Barrier(2, timeout=5)
+            m1 = macho(b"A" * 32, b"c")
+            m2 = macho(b"B" * 32, b"c")
+            machos = {
+                "Contents/MacOS/one": ([("arm64", m1)], [("arm64", m1)], m1, m1),
+                "Contents/MacOS/two": ([("arm64", m2)], [("arm64", m2)], m2, m2),
+            }
+
+            def _barrier_strict_slice(x, y, labels):
+                strict_barrier.wait()
+                return [], []
+
+            with mock.patch.object(spc, "strict_slice", side_effect=_barrier_strict_slice):
+                _, _, verdicts = spc.strict_compare(str(a_app), str(b_app), machos, ("A", "B"), [])
+            self.assertEqual(verdicts["Contents/MacOS/one"], [])
+            self.assertEqual(verdicts["Contents/MacOS/two"], [])
+
 
 def _available_cpus():
     try:

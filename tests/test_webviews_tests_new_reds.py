@@ -808,6 +808,91 @@ class Workflow(unittest.TestCase):
             self.assertIn("if: ${{ steps.base.outputs.rerun == 'true' }}", found[: found.index("run:")])
         self.assertLess(base.index("Re-run the change's reds alone on the head"), base.index("Fail on the change's own reds"))
 
+    def test_webviews_test_history_parallel_inputs_and_fetch_shared(self):
+        import hashlib  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        import zipfile  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        spec = _git_fixture_importlib.spec_from_file_location("wth_parallel_test", HISTORY)
+        wth = _git_fixture_importlib.module_from_spec(spec)
+        spec.loader.exec_module(wth)
+
+        # 1. inputs() runs base ls-tree, web-bundle-key --routed, and runtime_reads concurrently
+        inputs_barrier = threading.Barrier(3, timeout=5)
+
+        def _fake_run(argv, **kwargs):
+            if "rev-parse" in argv:
+                return subprocess.CompletedProcess(argv, 0, "/fake/repo\n", "")
+            if "ls-tree" in argv and "extra/file.ts" in argv:
+                return subprocess.CompletedProcess(argv, 0, "100644 blob 333\textra/file.ts\n", "")
+            if "ls-tree" in argv:
+                inputs_barrier.wait()
+                return subprocess.CompletedProcess(argv, 0, "040000 tree 111\twebviews\n", "")
+            if any("web-bundle-key.py" in str(a) for a in argv):
+                inputs_barrier.wait()
+                return subprocess.CompletedProcess(argv, 0, "schemas/a.json\n", "")
+            if "ls-files" in argv:
+                return subprocess.CompletedProcess(argv, 0, "100644 222 0\tschemas/a.json\n", "")
+            raise AssertionError(f"unexpected argv: {argv}")
+
+        def _fake_runtime_reads(root):
+            inputs_barrier.wait()
+            return ["extra/file.ts"]
+
+        with mock.patch.object(wth.subprocess, "run", side_effect=_fake_run), \
+             mock.patch.object(wth, "runtime_reads", side_effect=_fake_runtime_reads):
+            got_key = wth.inputs("/fake/repo")
+        expected_listed = (
+            "040000 tree 111\twebviews\n"
+            "100644 222 0\tschemas/a.json\n"
+            "100644 blob 333\textra/file.ts\n"
+        )
+        self.assertEqual(got_key, hashlib.sha256(expected_listed.encode()).hexdigest()[:20])
+
+        # 2. fetch_shared() downloads shared replay artifacts concurrently in deterministic order
+        dl_barrier = threading.Barrier(3, timeout=5)
+
+        def _zip_bytes(run_obj):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(wth.ARTIFACT_FILE, json.dumps({"runs": [run_obj]}))
+            return buf.getvalue()
+
+        artifacts = [
+            {
+                "id": 100 + i,
+                "name": "webviews-base-replay-k-t",
+                "expired": False,
+                "created_at": f"2026-12-29T10:0{3 - i}:00Z",
+                "archive_download_url": f"https://api.github.com/dl/{i}",
+                "workflow_run": {"id": 500 + i, "repository_id": 1, "head_repository_id": 1},
+            }
+            for i in range(3)
+        ]
+
+        def _fake_get(url, token):
+            if "/actions/artifacts?" in url:
+                return 200, {}, json.dumps({"artifacts": artifacts}).encode()
+            if "/dl/" in url:
+                dl_barrier.wait()
+                idx = int(url.rsplit("/", 1)[1])
+                return 302, {"Location": f"https://storage.example/{idx}"}, b""
+            if "storage.example/" in url:
+                idx = int(url.rsplit("/", 1)[1])
+                return 200, {}, _zip_bytes({
+                    "sha": f"{idx:040x}",
+                    "time": 1000 + idx,
+                    "inputs": "k",
+                    "files": [f"test/f{idx}.test.ts"],
+                    "red": [],
+                })
+            raise AssertionError(f"unexpected url: {url}")
+
+        runs, msg = wth.fetch_shared("o/r", "webviews-base-replay-k-t", "k", 999, "tok", get=_fake_get)
+        self.assertEqual([r["time"] for r in runs], [1000, 1001, 1002])
+        self.assertIn("3 shared base replays from 3", msg)
+
 
 
 def _available_cpus():
