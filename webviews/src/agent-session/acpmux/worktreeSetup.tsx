@@ -12,6 +12,7 @@
 // its fingerprint). A failed, timed-out or interrupted setup offers Retry, which runs it again.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePageNow } from "../../ui/pageClock";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { isFinalSetupState, type ResolvedWorktreeRecipe } from "../../worktreeRecipe";
 import { AlertCircle, Check, ChevronDown, ChevronRight, Spinner } from "./conversation/icons";
 import { useT } from "./i18n";
@@ -105,18 +106,37 @@ export function SetupDetails({ view, now, hasScript }: { view: SetupView; now: n
   const log = useRef<HTMLPreElement>(null);
   const pinned = useRef(true);
   const cancelScrollFrame = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
+  const pendingPinnedRead = useRef(false);
+  const hasOutput = Boolean(view.output);
+  useEffect(() => {
+    const doc = log.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (cancelScrollFrame.current) {
+          cancelScrollFrame.current();
+          cancelScrollFrame.current = null;
+          pendingPinnedRead.current = true;
+        }
+        return;
+      }
+      if (!pendingPinnedRead.current) return;
+      pendingPinnedRead.current = false;
+      const element = log.current;
+      if (element?.isConnected) pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+    }, doc);
+    return () => {
+      stopVisibility();
+      pendingPinnedRead.current = false;
       cancelScrollFrame.current?.();
       cancelScrollFrame.current = null;
-    },
-    [],
-  );
+    };
+  }, [hasOutput]);
   useLayoutEffect(() => {
     const element = log.current;
-    if (cancelScrollFrame.current) {
-      cancelScrollFrame.current();
+    if (cancelScrollFrame.current || pendingPinnedRead.current) {
+      cancelScrollFrame.current?.();
       cancelScrollFrame.current = null;
+      pendingPinnedRead.current = false;
       if (element) pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
     }
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
@@ -156,6 +176,10 @@ export function SetupDetails({ view, now, hasScript }: { view: SetupView; now: n
           className="acpmux-worktree-setup__output selectable"
           onScroll={(event) => {
             const element = event.currentTarget;
+            if (isPageHidden(element.ownerDocument)) {
+              pendingPinnedRead.current = true;
+              return;
+            }
             if (cancelScrollFrame.current) return;
             const win = element.ownerDocument.defaultView;
             const raf =

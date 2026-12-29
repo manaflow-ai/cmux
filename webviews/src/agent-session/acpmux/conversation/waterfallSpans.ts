@@ -42,10 +42,19 @@ export function waterfallGaps(
   total: number,
 ): { from: number; to: number }[] {
   const gaps: { from: number; to: number }[] = [];
+  let sorted = true;
+  for (let i = 1; i < spans.length; i += 1) {
+    if (spans[i]!.from < spans[i - 1]!.from) {
+      sorted = false;
+      break;
+    }
+  }
+  const ordered = sorted ? spans : [...spans].sort((a, b) => a.from - b.from);
   let covered = 0;
-  for (const span of [...spans].sort((a, b) => a.from - b.from)) {
+  for (let i = 0; i < ordered.length; i += 1) {
+    const span = ordered[i]!;
     if (span.from > covered) gaps.push({ from: covered, to: span.from });
-    covered = Math.max(covered, span.to);
+    if (span.to > covered) covered = span.to;
   }
   if (covered < total) gaps.push({ from: covered, to: total });
   return gaps;
@@ -98,12 +107,13 @@ export function workEnds(work: readonly AcpmuxActivity[] | undefined): string {
   if (!work) return "";
   let key = endsKeys.get(work);
   if (key === undefined) {
-    key = work
-      .map((item) => {
-        const background = item.tool?.background;
-        return background?.endedAt === undefined ? "" : `${background.endedAt}:${background.state}`;
-      })
-      .join(",");
+    let out = "";
+    for (let i = 0; i < work.length; i += 1) {
+      if (i > 0) out += ",";
+      const background = work[i]!.tool?.background;
+      if (background?.endedAt !== undefined) out += `${background.endedAt}:${background.state}`;
+    }
+    key = out;
     endsKeys.set(work, key);
   }
   return key;
@@ -145,7 +155,9 @@ export function turnWork(rows: readonly AcpmuxRow[]): AcpmuxActivity[] | undefin
     for (const call of row.modelCalls ?? []) work.push(modelCallItem(call));
   }
   // In the order they ran: a row's calls ended after the work it shows began.
-  if (timed) work.sort((a, b) => spanTimes(a)[0]! - spanTimes(b)[0]!);
+  if (timed && work.length > 1) {
+    work.sort((a, b) => (a.tool ? a.tool.startedAt! : a.startedAt!) - (b.tool ? b.tool.startedAt! : b.startedAt!));
+  }
   return work.length ? work : undefined;
 }
 
@@ -182,27 +194,40 @@ export function waterfall(
   const ended = row.workEndedAt ?? row.at;
   const timed = row.durationMs !== undefined;
   const { start, end } = wallSpan(timed ? ended - row.durationMs! : undefined, timed ? ended : undefined, work);
-  const spans = work.map((item): WaterfallSpan => {
-    const [began, ended] = spanTimes(item);
+  const spans: WaterfallSpan[] = [];
+  let toolCount = 0;
+  let slowestIndex = -1;
+  let slowestDuration = -1;
+  for (let i = 0; i < work.length; i += 1) {
+    const item = work[i]!;
+    const [began, itemEnd] = spanTimes(item);
     const from = began! - start;
-    return {
+    const to = Math.max(from, itemEnd! - start);
+    spans.push({
       item,
       ...(item.tool?.id && { toolId: item.tool.id }),
       tone: waterfallTone(item),
       from,
-      to: Math.max(from, ended! - start),
+      to,
       failed: spanFailed(item),
-    };
-  });
-  let slowest: number | undefined;
-  if (spans.filter((span) => span.item.tool).length > 1)
-    spans.forEach((span, at) => {
-      if (!span.item.tool) return;
-      if (slowest === undefined || span.to - span.from > spans[slowest]!.to - spans[slowest]!.from) slowest = at;
     });
+    if (item.tool) {
+      toolCount += 1;
+      const duration = to - from;
+      if (slowestIndex < 0 || duration > slowestDuration) {
+        slowestIndex = i;
+        slowestDuration = duration;
+      }
+    }
+  }
+  const slowest = toolCount > 1 ? slowestIndex : undefined;
   const total = Math.max(1, end - start);
   const gaps = waterfallGaps(spans, total);
-  const gapTotal = gaps.reduce((sum, gap) => sum + gap.to - gap.from, 0);
+  let gapTotal = 0;
+  for (let i = 0; i < gaps.length; i += 1) {
+    const gap = gaps[i]!;
+    gapTotal += gap.to - gap.from;
+  }
   return { start, total, spans, ...(slowest !== undefined && { slowest }), gaps, gapTotal };
 }
 
@@ -232,12 +257,27 @@ export type WaterfallLine = { span?: WaterfallSpan; ms: number };
 /// the model's time around them, which the chart split into a tick and a striped row). Under 1ms of
 /// thinking is no line.
 export function waterfallLines(chart: Pick<Waterfall, "spans" | "total">): WaterfallLine[] {
-  const calls = chart.spans.filter((span) => span.item.tool);
-  const models = chart.spans.filter((span) => span.item.kind === MODEL_CALL);
-  const thinking = models.length
-    ? models.reduce((sum, span) => sum + span.to - span.from, 0)
-    : waterfallGaps(calls, chart.total).reduce((sum, gap) => sum + gap.to - gap.from, 0);
+  const calls: WaterfallSpan[] = [];
+  let hasModels = false;
+  let modelThinking = 0;
+  for (let i = 0; i < chart.spans.length; i += 1) {
+    const span = chart.spans[i]!;
+    if (span.item.tool) calls.push(span);
+    if (span.item.kind === MODEL_CALL) {
+      hasModels = true;
+      modelThinking += span.to - span.from;
+    }
+  }
+  let thinking = modelThinking;
+  if (!hasModels) {
+    const gaps = waterfallGaps(calls, chart.total);
+    thinking = 0;
+    for (let i = 0; i < gaps.length; i += 1) thinking += gaps[i]!.to - gaps[i]!.from;
+  }
   const lines: WaterfallLine[] = thinking >= 1 ? [{ ms: thinking }] : [];
-  for (const span of calls) lines.push({ span, ms: span.to - span.from });
+  for (let i = 0; i < calls.length; i += 1) {
+    const span = calls[i]!;
+    lines.push({ span, ms: span.to - span.from });
+  }
   return lines;
 }

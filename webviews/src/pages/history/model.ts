@@ -191,8 +191,9 @@ export function target(list: ListModel, selection: string | undefined): HistoryE
 
 /** "detail · machine", or undefined when the entry has neither. */
 export function rowDetail(entry: HistoryEntry): string | undefined {
-  const parts = [entry.detail, entry.machine].filter((part): part is string => !!part);
-  return parts.length ? parts.join(" · ") : undefined;
+  const { detail, machine } = entry;
+  if (detail && machine) return `${detail} · ${machine}`;
+  return detail || machine || undefined;
 }
 
 export type RowBadge = "offline" | "current" | "running";
@@ -265,9 +266,15 @@ export function menuItems(entry: HistoryEntry): MenuItem[] {
   return items;
 }
 
+// Punycode-safe fast path for clean ASCII http(s) hostnames without allocating `new URL()`.
+const FAST_SITE_HOST_RE =
+  /^https?:\/\/((?:localhost|(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*))(?::(\d{1,5}))?(?:[/?#]|$)/i;
+
 /** The host of a page entry's URL, for "Remove All from This Site". */
 export function siteHost(entry: HistoryEntry): string | undefined {
   if (entry.kind !== "page" || !entry.url) return undefined;
+  const fast = FAST_SITE_HOST_RE.exec(entry.url);
+  if (fast && (fast[2] === undefined || Number(fast[2]) <= 65_535)) return fast[1]!.toLowerCase();
   try {
     return new URL(entry.url).hostname || undefined;
   } catch {
@@ -281,7 +288,10 @@ export function reconcileSelection(
   selection: string | undefined,
 ): string | undefined {
   if (selection === undefined) return undefined;
-  return entries.some((entry) => entry.id === selection) ? selection : entries[0]?.id;
+  for (let i = 0; i < entries.length; i += 1) {
+    if (entries[i]!.id === selection) return selection;
+  }
+  return entries[0]?.id;
 }
 
 /** Whether the row's primary action can run (Swift: restore refused while the machine is offline). */

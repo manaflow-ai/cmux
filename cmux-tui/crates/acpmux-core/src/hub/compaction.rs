@@ -160,7 +160,11 @@ impl HubWriter {
     fn compaction_failed(&mut self) {
         self.compaction_counters.failed.fetch_add(1, Ordering::Relaxed);
         self.compaction_backoff = self.compaction_backoff.saturating_mul(2).clamp(1, 64);
-        self.next_compaction = Some(Instant::now() + Duration::from_secs(self.compaction_backoff));
+        self.next_compaction = Some(
+            Instant::now()
+                .checked_add(Duration::from_secs(self.compaction_backoff))
+                .unwrap_or_else(Instant::now),
+        );
     }
 
     pub(super) async fn finish_compaction(&mut self, join: bool) {
@@ -267,7 +271,8 @@ impl HubWriter {
                 {
                     touched.insert(folder);
                 }
-                work.evicted_rows += usize::from(next.evict_compacted(&key));
+                work.evicted_rows =
+                    work.evicted_rows.saturating_add(usize::from(next.evict_compacted(&key)));
             } else {
                 break;
             }
@@ -303,7 +308,7 @@ impl HubWriter {
                 return;
             }
             self.compaction_counters.duration_ns.store(
-                work.started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+                u64::try_from(work.started.elapsed().as_nanos()).unwrap_or(u64::MAX),
                 Ordering::Relaxed,
             );
             #[cfg(test)]

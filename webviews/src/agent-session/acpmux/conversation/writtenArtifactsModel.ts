@@ -9,7 +9,18 @@ const MARKDOWN_FILE = /\.(?:md|markdown)$/i;
 export const isMarkdownPath = (path: string) => MARKDOWN_FILE.test(path.trim());
 
 export function writtenArtifacts(rows: readonly AcpmuxRow[]): Artifact[] {
-  return rows.flatMap((row) => (row.items ?? []).flatMap((item) => (item.tool ? toolArtifacts(item.tool) : [])));
+  const out: Artifact[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const items = rows[i]!.items;
+    if (!items) continue;
+    for (let j = 0; j < items.length; j += 1) {
+      const tool = items[j]!.tool;
+      if (!tool) continue;
+      const found = toolArtifacts(tool);
+      for (let k = 0; k < found.length; k += 1) out.push(found[k]!);
+    }
+  }
+  return out;
 }
 /// A file's last completed write and when its tool ended (unset for a recording without end times).
 export type LatestWrite = { readonly artifact: Artifact; readonly endedAt?: number };

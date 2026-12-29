@@ -33,10 +33,12 @@ final class SidebarAgentSignatureImage {
         return image
     }
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     /// Draws the dots into one bitmap of `side * scale` pixels.
     static func draw(_ glyph: SidebarAgentSignature, side: CGFloat, scale: CGFloat) -> NSImage? {
         let pixels = Int((side * scale).rounded(.up))
-        guard pixels > 0, let rgb = glyph.accentRGB, let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard pixels > 0, let rgb = glyph.accentRGB, let space = srgbSpace,
               let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }

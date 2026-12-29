@@ -15,6 +15,8 @@
 /// the cached value (`dropListOrigin` for the last, from the rail's commit), and the next read
 /// measures once. One shared watcher per document tracks every live rail list and detaches as soon as
 /// none remain connected, so chat switches never leak global scroll/resize listeners.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
 const origins = new WeakMap<Element, number>();
 const stickyHosts = new WeakMap<Element, Element | null>();
 
@@ -23,6 +25,8 @@ type DocWatcher = {
   view: Window | null;
   nodes: Set<HTMLElement>;
   attached: boolean;
+  dirtyWhileHidden: boolean;
+  stopVisibility?: () => void;
   onScroll: (event: Event) => void;
   onResize: () => void;
   resizes: ResizeObserver | undefined;
@@ -39,6 +43,9 @@ function resolveStickyHost(node: HTMLElement): Element | null {
 function detach(watcher: DocWatcher): void {
   if (!watcher.attached) return;
   watcher.attached = false;
+  watcher.dirtyWhileHidden = false;
+  watcher.stopVisibility?.();
+  watcher.stopVisibility = undefined;
   watcher.doc.removeEventListener("scroll", watcher.onScroll, true);
   watcher.view?.removeEventListener("resize", watcher.onResize);
 }
@@ -57,6 +64,10 @@ function getWatcher(doc: Document): DocWatcher {
   const view = doc.defaultView;
   const nodes = new Set<HTMLElement>();
   const onScroll = (event: Event) => {
+    if (isPageHidden(doc)) {
+      watcher!.dirtyWhileHidden = true;
+      return;
+    }
     const target = event.target;
     for (const node of nodes) {
       if (!node.isConnected) {
@@ -78,6 +89,10 @@ function getWatcher(doc: Document): DocWatcher {
     }
   };
   const onResize = () => {
+    if (isPageHidden(doc)) {
+      watcher!.dirtyWhileHidden = true;
+      return;
+    }
     for (const node of nodes) {
       if (!node.isConnected) {
         pruneNode(watcher!, node);
@@ -89,14 +104,18 @@ function getWatcher(doc: Document): DocWatcher {
   const Observer = view?.ResizeObserver ?? (typeof ResizeObserver === "function" ? ResizeObserver : undefined);
   const resizes = Observer
     ? new Observer((entries) => {
-        for (const entry of entries) {
-          const target = entry.target as HTMLElement;
+        if (isPageHidden(doc)) {
+          watcher!.dirtyWhileHidden = true;
+          return;
+        }
+        for (let i = 0; i < entries.length; i += 1) {
+          const target = entries[i]!.target as HTMLElement;
           if (!target.isConnected) pruneNode(watcher!, target);
           else drop(target);
         }
       })
     : undefined;
-  watcher = { doc, view, nodes, attached: false, onScroll, onResize, resizes };
+  watcher = { doc, view, nodes, attached: false, dirtyWhileHidden: false, onScroll, onResize, resizes };
   watchers.set(doc, watcher);
   return watcher;
 }
@@ -111,6 +130,16 @@ function watch(node: HTMLElement): void {
     watcher.attached = true;
     watcher.doc.addEventListener("scroll", watcher.onScroll, { capture: true, passive: true });
     watcher.view?.addEventListener("resize", watcher.onResize, { passive: true });
+    if (typeof watcher.doc.addEventListener === "function") {
+      watcher.stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden || !watcher.dirtyWhileHidden) return;
+        watcher.dirtyWhileHidden = false;
+        for (const tracked of watcher.nodes) {
+          if (!tracked.isConnected) pruneNode(watcher, tracked);
+          else drop(tracked);
+        }
+      }, watcher.doc);
+    }
   }
 }
 

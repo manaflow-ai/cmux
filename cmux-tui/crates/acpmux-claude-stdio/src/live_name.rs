@@ -71,6 +71,7 @@ impl Translator {
             ));
         }
         let uuid = uuid::Uuid::now_v7().to_string();
+        self.has_renaming.store(true, Ordering::Release);
         renaming.push_back(Rename {
             uuid: uuid.clone(),
             id: Some(id.clone()),
@@ -99,8 +100,12 @@ impl Translator {
     /// result answers `RENAME` (unless given up on). None for any other line, which the translator
     /// reads as before: a `/rename` the person typed has its own echo, and its lines follow it.
     pub(super) async fn rename_line(&self, line: &Value) -> Option<Vec<Message>> {
+        if !self.has_renaming.load(Ordering::Acquire) {
+            return None;
+        }
         let mut renaming = self.renaming.lock().await;
         if renaming.is_empty() {
+            self.has_renaming.store(false, Ordering::Release);
             return None;
         }
         if line.get("parent_tool_use_id").and_then(Value::as_str).is_some() {
@@ -115,7 +120,9 @@ impl Translator {
             let at = renaming.iter().position(|r| r.uuid == text("uuid"))?;
             // Claude Code is past every line ahead of it: one with no result never gets one.
             renaming.drain(..at);
-            renaming[0].echoed = true;
+            if let Some(first) = renaming.front_mut() {
+                first.echoed = true;
+            }
             return Some(Vec::new());
         }
         // Only the lines after its echo: before that, Claude Code still answers the line ahead.
@@ -136,7 +143,11 @@ impl Translator {
         if kind != "result" {
             return Some(Vec::new());
         }
-        let Some(id) = renaming.pop_front().and_then(|r| r.id) else {
+        let popped = renaming.pop_front();
+        if renaming.is_empty() {
+            self.has_renaming.store(false, Ordering::Release);
+        }
+        let Some(id) = popped.and_then(|r| r.id) else {
             return Some(Vec::new());
         };
         let answer = if line.get("is_error").and_then(Value::as_bool) == Some(true) {

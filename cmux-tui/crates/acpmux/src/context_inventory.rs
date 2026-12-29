@@ -229,7 +229,7 @@ pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
     let provider_total_tokens = breakdown
         .as_ref()
         .and_then(|v| v.get("totalTokens").and_then(Value::as_u64))
-        .or_else(|| meta.usage.as_ref().and_then(|v| v.get("used")).and_then(Value::as_u64));
+        .or_else(|| meta.usage.as_ref().and_then(|v| v.get_u64("used")));
     // Category rows and their memory/tool/skill detail rows overlap. Never sum them.
     let cmux_tokens = parts
         .iter()
@@ -240,7 +240,7 @@ pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
     let max_tokens = breakdown
         .as_ref()
         .and_then(|v| v.get("maxTokens").and_then(Value::as_u64))
-        .or_else(|| meta.usage.as_ref().and_then(|v| v.get("size")).and_then(Value::as_u64));
+        .or_else(|| meta.usage.as_ref().and_then(|v| v.get_u64("size")));
     ContextInventory {
         parts,
         total_tokens,

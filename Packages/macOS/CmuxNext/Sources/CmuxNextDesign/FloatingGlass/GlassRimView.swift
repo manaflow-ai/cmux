@@ -7,6 +7,7 @@ public import AppKit
 public final class GlassRimView: NSView {
     let gradient = CAGradientLayer()
     private let stroke = CAShapeLayer()
+    private(set) var cachedLayoutKey: (size: CGSize, width: CGFloat, lineWidth: CGFloat, radius: CGFloat, fadeDepth: CGFloat?)?
 
     /// The continuous corner radius of the surface it outlines.
     public var cornerRadius: CGFloat {
@@ -51,15 +52,26 @@ public final class GlassRimView: NSView {
         super.layout()
         let scale = max(window?.backingScaleFactor ?? 2, 1)
         let width = 1 / scale
+        let lineWidth = Borders.width(width)
+        let inset = bounds.insetBy(dx: width / 2, dy: width / 2)
+        // CoreGraphics refuses a corner wider than half the rect.
+        let radius = min(max(cornerRadius - width / 2, 0), max(min(inset.width, inset.height) / 2, 0))
+        if let cached = cachedLayoutKey,
+           cached.size == bounds.size,
+           cached.width == width,
+           cached.lineWidth == lineWidth,
+           cached.radius == radius,
+           cached.fadeDepth == fadeDepth,
+           gradient.frame == bounds {
+            return
+        }
+        cachedLayoutKey = (bounds.size, width, lineWidth, radius, fadeDepth)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.frame = bounds
         stroke.frame = bounds
         // A hairline like any other: none under `appearance.borders` none (the Blocks window style).
-        stroke.lineWidth = Borders.width(width)
-        let inset = bounds.insetBy(dx: width / 2, dy: width / 2)
-        // CoreGraphics refuses a corner wider than half the rect.
-        let radius = min(max(cornerRadius - width / 2, 0), max(min(inset.width, inset.height) / 2, 0))
+        stroke.lineWidth = lineWidth
         stroke.path = inset.width > 0 && inset.height > 0
             ? CGPath(roundedRect: inset, cornerWidth: radius, cornerHeight: radius, transform: nil) : nil
         gradient.locations = fadeDepth.map { [0, NSNumber(value: Double(min(1, $0 / max(bounds.height, 1))))] }

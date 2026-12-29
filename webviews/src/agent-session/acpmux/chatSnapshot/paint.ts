@@ -50,16 +50,21 @@ export function smoothingRule(mode: string, value: string): string {
 }
 const SMOOTHING = smoothingRule("antialiased", "antialiased") + smoothingRule("subpixel", "subpixel-antialiased");
 
+const ROOT_SELECTOR_RE = /html|body|:root/;
+
+const isEventAttr = (name: string) =>
+  name.length >= 2 && (name.charCodeAt(0) | 32) === 111 && (name.charCodeAt(1) | 32) === 110;
+
 function rewrite(rules: CSSRuleList): void {
-  for (const rule of Array.from(rules)) {
-    const style = rule as CSSStyleRule;
+  for (let i = 0; i < rules.length; i += 1) {
+    const style = rules[i] as CSSStyleRule;
     const selector = style.selectorText;
-    if (typeof selector === "string" && /html|body|:root/.test(selector)) {
+    if (typeof selector === "string" && ROOT_SELECTOR_RE.test(selector)) {
       const next = shadowSelector(selector);
       if (next !== selector) style.selectorText = next;
     }
-    const nested = (rule as CSSGroupingRule).cssRules;
-    if (nested && nested.length > 0) rewrite(nested);
+    const nested = (rules[i] as CSSGroupingRule).cssRules;
+    if (nested?.length) rewrite(nested);
   }
 }
 
@@ -113,18 +118,21 @@ export function layerHostTheme(stand: HTMLElement, root: HTMLElement, agent?: un
       else stand.style.setProperty(variable, value);
     }
   if (root.style.colorScheme) stand.style.colorScheme = root.style.colorScheme;
-  for (const attribute of Array.from(stand.attributes))
-    if (isHostLookAttribute(attribute.name) && !root.hasAttribute(attribute.name))
-      stand.removeAttribute(attribute.name);
-  for (const attribute of Array.from(root.attributes))
-    if (attribute.name.startsWith("data-")) stand.setAttribute(attribute.name, attribute.value);
+  for (let i = stand.attributes.length - 1; i >= 0; i -= 1) {
+    const name = stand.attributes[i]!.name;
+    if (isHostLookAttribute(name) && !root.hasAttribute(name)) stand.removeAttribute(name);
+  }
+  for (let i = 0; i < root.attributes.length; i += 1)
+    if (root.attributes[i]!.name.startsWith("data-"))
+      stand.setAttribute(root.attributes[i]!.name, root.attributes[i]!.value);
 }
 
 function setAttributes(element: Element, attributes: SnapshotAttributes): void {
-  for (const [name, value] of Object.entries(attributes)) {
-    if (name === "id" || /^on/i.test(name)) continue;
+  for (const name in attributes) {
+    if (!Object.prototype.hasOwnProperty.call(attributes, name)) continue;
+    if (name === "id" || isEventAttr(name)) continue;
     try {
-      element.setAttribute(name, value);
+      element.setAttribute(name, attributes[name]!);
     } catch {
       // A name the markup allowed but setAttribute does not: left out.
     }
@@ -133,10 +141,14 @@ function setAttributes(element: Element, attributes: SnapshotAttributes): void {
 
 /// Script, frames and handlers out of the parsed copy: it draws, it never runs anything.
 function inertCopy(root: ParentNode): void {
-  for (const node of Array.from(root.querySelectorAll("script, iframe, object, embed, frame, frameset"))) node.remove();
-  for (const element of Array.from(root.querySelectorAll("*")))
-    for (const attribute of Array.from(element.attributes))
-      if (/^on/i.test(attribute.name)) element.removeAttribute(attribute.name);
+  const blocked = root.querySelectorAll("script, iframe, object, embed, frame, frameset");
+  for (let i = 0; i < blocked.length; i += 1) blocked[i]!.remove();
+  const elements = root.querySelectorAll("*");
+  for (let i = 0; i < elements.length; i += 1) {
+    const el = elements[i]!;
+    for (let j = el.attributes.length - 1; j >= 0; j -= 1)
+      if (isEventAttr(el.attributes[j]!.name)) el.removeAttribute(el.attributes[j]!.name);
+  }
 }
 
 /// Declarative shadow roots of the copy (an edit card's diff) get their adopted sheets.
@@ -228,22 +240,32 @@ function restoreScroll(root: ParentNode): void {
   // `shadowTemplate` keeps their offsets).
   const scrolled: HTMLElement[] = [];
   const collect = (scope: ParentNode) => {
-    scrolled.push(...Array.from(scope.querySelectorAll<HTMLElement>(`[${SNAPSHOT_SCROLL_ATTRIBUTE}]`)));
-    for (const element of Array.from(scope.querySelectorAll("*"))) if (element.shadowRoot) collect(element.shadowRoot);
+    const marked = scope.querySelectorAll<HTMLElement>(`[${SNAPSHOT_SCROLL_ATTRIBUTE}]`);
+    for (let i = 0; i < marked.length; i += 1) scrolled.push(marked[i]!);
+    const all = scope.querySelectorAll("*");
+    for (let i = 0; i < all.length; i += 1) if (all[i]!.shadowRoot) collect(all[i]!.shadowRoot!);
   };
   collect(root);
+  if (scrolled.length === 0) return;
   // One scrolled to its end (the transcript at its latest row) stays there in a window of another
   // height, as the live page keeps it: at its saved top, the copy drew every row that far from where the
   // live page then drew it (Leo, 2026-11-16, after a restart: "it layout shifted as it drew").
-  const marks = scrolled.map((element) => (element.getAttribute(SNAPSHOT_SCROLL_ATTRIBUTE) ?? "").split(","));
-  const ends = scrolled.map((element, at) =>
-    marks[at]![2] === "end" ? element.scrollHeight - element.clientHeight : undefined,
-  );
-  scrolled.forEach((element, at) => {
-    const [top, left] = marks[at]!.map(Number);
-    element.scrollTop = ends[at] ?? (top || 0);
-    element.scrollLeft = left || 0;
-  });
+  const tops: number[] = [];
+  const lefts: number[] = [];
+  for (let i = 0; i < scrolled.length; i += 1) {
+    const el = scrolled[i]!;
+    const raw = el.getAttribute(SNAPSHOT_SCROLL_ATTRIBUTE) ?? "";
+    const c1 = raw.indexOf(",");
+    const c2 = c1 >= 0 ? raw.indexOf(",", c1 + 1) : -1;
+    const c3 = c2 >= 0 ? raw.indexOf(",", c2 + 1) : -1;
+    const isEnd = c2 >= 0 && (c3 >= 0 ? raw.slice(c2 + 1, c3) : raw.slice(c2 + 1)) === "end";
+    tops[i] = isEnd ? el.scrollHeight - el.clientHeight : Number(c1 >= 0 ? raw.slice(0, c1) : raw) || 0;
+    lefts[i] = Number(c1 >= 0 ? (c2 >= 0 ? raw.slice(c1 + 1, c2) : raw.slice(c1 + 1)) : "") || 0;
+  }
+  for (let i = 0; i < scrolled.length; i += 1) {
+    scrolled[i]!.scrollTop = tops[i]!;
+    scrolled[i]!.scrollLeft = lefts[i]!;
+  }
 }
 
 /// What the boot script hears of a copy it asked for (boot.ts).
@@ -281,11 +303,16 @@ export function paintSnapshot(
   if (!chromeOnly && !fitsDocument(snapshot, doc)) return false;
   const copySheet = pageSheet instanceof view.HTMLLinkElement && pageSheet.href ? pageSheet.dataset.copy : undefined;
   if (!copySheet) return false;
-  const styles = snapshot.styles.map((text) => sheetOf(view, text));
   const still = sheetOf(view, BASE + STILL + SMOOTHING + (chromeOnly ? CHROME_ONLY_RULE : ""));
-  if (!still || styles.some((sheet) => !sheet)) return false;
+  if (!still) return false;
+  const styles: CSSStyleSheet[] = [];
+  for (let i = 0; i < snapshot.styles.length; i += 1) {
+    const sheet = sheetOf(view, snapshot.styles[i]!);
+    if (!sheet) return false;
+    styles.push(sheet);
+  }
   try {
-    for (const sheet of styles) rewrite(sheet!.cssRules);
+    for (let i = 0; i < styles.length; i += 1) rewrite(styles[i]!.cssRules);
   } catch {
     return false;
   }

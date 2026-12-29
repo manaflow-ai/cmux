@@ -172,23 +172,29 @@ const BLOCKED_ELEMENTS = new Set(["script", "iframe", "object", "embed", "link",
  * `<br>`, which XML parsing stops at) and removes what could run script or leave the page: script-like
  * elements, `on*` handlers, and `javascript:`/`data:`/`vbscript:` links and sources.
  */
+function cleanSvgElement(element: Element): void {
+  if (!element.isConnected) return;
+  if (BLOCKED_ELEMENTS.has(element.localName.toLowerCase())) {
+    element.remove();
+    return;
+  }
+  const attrs = element.attributes;
+  for (let i = attrs.length - 1; i >= 0; i -= 1) {
+    const attribute = attrs[i]!;
+    const name = attribute.name.toLowerCase();
+    const url = name === "href" || name.endsWith(":href") || name === "src" || name === "action";
+    if (name.startsWith("on") || (url && SCRIPT_URL.test(withoutControls(attribute.value)))) {
+      element.removeAttribute(attribute.name);
+    }
+  }
+}
+
 export function cleanSVG(text: string): SVGSVGElement {
   const svg = (sharedDOMParser() ?? new DOMParser()).parseFromString(text, "text/html").body.querySelector("svg");
   if (!svg) throw new Error("mermaid produced no svg");
-  for (const element of [svg, ...svg.querySelectorAll("*")]) {
-    if (BLOCKED_ELEMENTS.has(element.localName.toLowerCase())) {
-      element.remove();
-      continue;
-    }
-    // A copy: removing an attribute changes the live NamedNodeMap.
-    for (const attribute of Array.from(element.attributes)) {
-      const name = attribute.name.toLowerCase();
-      const url = name === "href" || name.endsWith(":href") || name === "src" || name === "action";
-      if (name.startsWith("on") || (url && SCRIPT_URL.test(withoutControls(attribute.value)))) {
-        element.removeAttribute(attribute.name);
-      }
-    }
-  }
+  cleanSvgElement(svg);
+  const descendants = svg.querySelectorAll("*");
+  for (let i = 0; i < descendants.length; i += 1) cleanSvgElement(descendants[i]!);
   return svg as unknown as SVGSVGElement;
 }
 

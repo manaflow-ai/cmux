@@ -36,7 +36,9 @@ const CAMEL_BOUNDARY_RE = /([a-z])([A-Z])/g;
 const TOKEN_SEP_RE = /[^a-z0-9\p{L}\p{N}]+/u;
 
 export function queryTerms(query: string): string[] {
-  return query.toLowerCase().split(QUERY_WS_RE).filter(Boolean);
+  const trimmed = query.trim();
+  if (trimmed === "") return [];
+  return trimmed.toLowerCase().split(QUERY_WS_RE);
 }
 
 /** Semantic shorthand aliases expanded at match time. */
@@ -77,7 +79,13 @@ export function synonymExpansions(term: string): readonly string[] {
 
 /** Visible sidebar categories for search: hidden/retired categories never surface. */
 function visibleSearchCategories(devBuild: boolean, anyRelease = false): Category[] {
-  return shownSidebarSections(devBuild, anyRelease).flatMap((section) => section.categories);
+  const sections = shownSidebarSections(devBuild, anyRelease);
+  const out: Category[] = [];
+  for (let i = 0; i < sections.length; i += 1) {
+    const cats = sections[i]!.categories;
+    for (let j = 0; j < cats.length; j += 1) out.push(cats[j]!);
+  }
+  return out;
 }
 
 // Rows the page never lists: appearance.themeEdits is the theme pickers' "(custom)" themes and
@@ -117,12 +125,17 @@ function buildVisibleGroups(category: Category): CategoryGroup[] {
     }
     return groups;
   }
-  return category.groups
-    .map((group) => ({
-      ...group,
-      rows: group.rows.filter((row) => !unlisted(row.key) && ROW_LEVELS.levels[row.key] !== "hidden"),
-    }))
-    .filter((group) => group.rows.length > 0);
+  const groups: CategoryGroup[] = [];
+  for (let i = 0; i < category.groups.length; i += 1) {
+    const group = category.groups[i]!;
+    const rows: SchemaRow[] = [];
+    for (let j = 0; j < group.rows.length; j += 1) {
+      const row = group.rows[j]!;
+      if (!unlisted(row.key) && ROW_LEVELS.levels[row.key] !== "hidden") rows.push(row);
+    }
+    if (rows.length > 0) groups.push({ ...group, rows });
+  }
+  return groups;
 }
 
 // Built once with every release flag on; `visibleSearchCandidates` leaves out what is hidden now.
