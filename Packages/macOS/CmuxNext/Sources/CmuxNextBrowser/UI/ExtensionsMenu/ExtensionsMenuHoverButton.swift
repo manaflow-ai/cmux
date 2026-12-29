@@ -56,6 +56,13 @@ final class ExtensionsMenuHoverButton: NSView {
     var isHighlighted: Bool { isEnabled && (isHovering || hasFocus || isPressed) }
     private let tint: (() -> NSColor)?
     private var tracking: NSTrackingArea?
+    private struct LabelMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+    }
+    private var cachedTitleMetrics: (key: LabelMetricsKey, size: NSSize)?
+    private var cachedDetailMetrics: (key: LabelMetricsKey, height: CGFloat)?
+    private var cachedHighlightPath: (bounds: NSRect, radius: CGFloat, path: NSBezierPath)?
 
     /// - Parameters:
     ///   - image: The icon; a template image is tinted by `tint`.
@@ -105,10 +112,26 @@ final class ExtensionsMenuHoverButton: NSView {
         needsLayout = true
     }
 
+    private func measuredTitleSize() -> NSSize {
+        let key = LabelMetricsKey(text: titleLabel.stringValue, font: titleLabel.font)
+        if let cached = cachedTitleMetrics, cached.key == key { return cached.size }
+        let size = titleLabel.intrinsicContentSize
+        cachedTitleMetrics = (key, size)
+        return size
+    }
+
+    private func measuredDetailHeight() -> CGFloat {
+        let key = LabelMetricsKey(text: detailLabel.stringValue, font: detailLabel.font)
+        if let cached = cachedDetailMetrics, cached.key == key { return cached.height }
+        let height = ceil(detailLabel.intrinsicContentSize.height)
+        cachedDetailMetrics = (key, height)
+        return height
+    }
+
     /// The width the button needs: borders, the image box, and the label when it has one.
     var preferredWidth: CGFloat {
         var width = insets.left + imageBox + insets.right
-        if titleLabel.superview != nil { width += imageLabelSpacing + ceil(titleLabel.intrinsicContentSize.width) }
+        if titleLabel.superview != nil { width += imageLabelSpacing + ceil(measuredTitleSize().width) }
         return width
     }
 
@@ -127,13 +150,13 @@ final class ExtensionsMenuHoverButton: NSView {
         // around its text box (a frame the size of the text alone truncated the name).
         let x = boxX + imageBox + imageLabelSpacing
         let width = max(0, bounds.width - x - insets.right)
-        let height = ceil(titleLabel.intrinsicContentSize.height)
+        let height = ceil(measuredTitleSize().height)
         guard detailLabel.superview != nil, !detailLabel.stringValue.isEmpty else {
             titleLabel.frame = titleLabel.frame(forAlignmentRect: NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height))
             return
         }
         // Two lines centered together, the name over its access.
-        let detailHeight = ceil(detailLabel.intrinsicContentSize.height)
+        let detailHeight = measuredDetailHeight()
         let top = (bounds.height - height - detailHeight) / 2
         titleLabel.frame = titleLabel.frame(forAlignmentRect: NSRect(x: x, y: top, width: width, height: height))
         detailLabel.frame = detailLabel.frame(forAlignmentRect: NSRect(x: x, y: top + height, width: width, height: detailHeight))
@@ -141,16 +164,27 @@ final class ExtensionsMenuHoverButton: NSView {
 
     // MARK: Drawing
 
+    func highlightPath() -> NSBezierPath {
+        let radius = style.highlightRadius
+        if let cached = cachedHighlightPath, cached.bounds == bounds, cached.radius == radius { return cached.path }
+        // radius-allow: a menu row's highlight, concentric with the menu card (ExtensionsMenuStyle)
+        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius) // radius-allow: menu row
+        cachedHighlightPath = (bounds, radius, path)
+        return path
+    }
+
     /// The highlight: hover, keyboard focus or a press, in the theme's gray; a selected button
     /// sits on the accent, a little stronger under the pointer.
     override func draw(_ dirtyRect: NSRect) {
-        // radius-allow: a menu row's highlight, concentric with the menu card (ExtensionsMenuStyle)
-        let path = NSBezierPath(roundedRect: bounds, xRadius: style.highlightRadius, yRadius: style.highlightRadius) // radius-allow: menu row
+        let showsSelection = isSelected && isEnabled
+        let showsHighlight = drawsHighlight && isHighlighted
+        guard showsSelection || showsHighlight else { return }
+        let path = highlightPath()
         performWithTheme {
-            if isSelected, isEnabled {
+            if showsSelection {
                 Palette.accentFill.withAlphaComponent(isHighlighted ? style.pinnedHoverFillOpacity : style.pinnedFillOpacity).setFill()
                 path.fill()
-            } else if drawsHighlight, isHighlighted {
+            } else {
                 (isPressed ? Palette.pressedFill : Palette.hoverFill).setFill()
                 path.fill()
             }
