@@ -29,14 +29,19 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-const HEX: &[u8; 16] = b"0123456789abcdef";
+#[inline]
+fn hex_digit(nibble: u8) -> u8 {
+    if nibble < 10 { b'0' + nibble } else { b'a' + (nibble - 10) }
+}
 
 /// Encodes a 32-byte digest as 64 lowercase ASCII hex bytes on the stack.
 pub(crate) fn hex_lower_32(digest: &[u8; 32]) -> [u8; 64] {
     let mut out = [0u8; 64];
-    for (idx, &byte) in digest.iter().enumerate() {
-        out[idx * 2] = HEX[(byte >> 4) as usize];
-        out[idx * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    for (pair, &byte) in out.chunks_exact_mut(2).zip(digest.iter()) {
+        if let [hi, lo] = pair {
+            *hi = hex_digit(byte >> 4);
+            *lo = hex_digit(byte & 0x0f);
+        }
     }
     out
 }
@@ -44,11 +49,14 @@ pub(crate) fn hex_lower_32(digest: &[u8; 32]) -> [u8; 64] {
 /// Encodes a 32-byte digest as `<64 lowercase hex>.json` on the stack.
 pub(crate) fn hex_json_name(digest: &[u8; 32]) -> [u8; 69] {
     let mut out = [0u8; 69];
-    for (idx, &byte) in digest.iter().enumerate() {
-        out[idx * 2] = HEX[(byte >> 4) as usize];
-        out[idx * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    let (hex, ext) = out.split_at_mut(64);
+    for (pair, &byte) in hex.chunks_exact_mut(2).zip(digest.iter()) {
+        if let [hi, lo] = pair {
+            *hi = hex_digit(byte >> 4);
+            *lo = hex_digit(byte & 0x0f);
+        }
     }
-    out[64..].copy_from_slice(b".json");
+    ext.copy_from_slice(b".json");
     out
 }
 

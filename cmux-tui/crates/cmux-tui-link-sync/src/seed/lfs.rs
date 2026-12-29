@@ -126,20 +126,11 @@ fn parse_ascii_usize(bytes: &[u8]) -> Option<usize> {
 
 #[inline]
 fn next_ascii_token<'a>(s: &mut &'a [u8]) -> Option<&'a [u8]> {
-    let mut i = 0;
-    while i < s.len() && s[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    if i == s.len() {
-        *s = &s[i..];
-        return None;
-    }
-    let start = i;
-    while i < s.len() && !s[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    let tok = &s[start..i];
-    *s = &s[i..];
+    let start = s.iter().position(|b| !b.is_ascii_whitespace())?;
+    let rest = s.get(start..)?;
+    let end = rest.iter().position(|b| b.is_ascii_whitespace()).unwrap_or(rest.len());
+    let (tok, tail) = rest.split_at_checked(end)?;
+    *s = tail;
     Some(tok)
 }
 
@@ -299,8 +290,9 @@ fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
     }
     let mut out = [0u8; 32];
     for (dst, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
-        let hi = decode_hex_nibble(pair[0])?;
-        let lo = decode_hex_nibble(pair[1])?;
+        let &[hi_b, lo_b] = pair else { return None };
+        let hi = decode_hex_nibble(hi_b)?;
+        let lo = decode_hex_nibble(lo_b)?;
         *dst = (hi << 4) | lo;
     }
     Some(out)
@@ -334,7 +326,7 @@ pub fn stage_objects(files: &[LfsFile], lfs_dir: &Path, dest: &Path) -> Result<u
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(format!("{}: {error}", file.path)),
             };
-            let chunk = &buf[..n];
+            let Some(chunk) = buf.get(..n) else { break };
             hasher.update(chunk);
             tmp.write_all(chunk).map_err(|error| format!("{}: {error}", file.path))?;
         }

@@ -489,16 +489,13 @@ pub(crate) fn attribute_files<'a>(
 pub(crate) fn submodule_entries(staged: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     staged.split(|&byte| byte == 0).filter_map(|entry| {
         let rest = entry.strip_prefix(b"160000")?;
-        match rest.first().copied() {
-            Some(b' ') => {
-                let after = &rest[1..];
-                let tab = after.iter().position(|&b| b == b'\t')?;
-                let (meta, path) = (after.get(..tab)?, after.get(tab + 1..)?);
-                let oid = meta.split(|&b| b == b' ').next().unwrap_or_default();
-                Some((oid, path))
-            }
-            Some(b'\t') => Some((&b""[..], rest.get(1..)?)),
-            _ => None,
+        if let Some(after) = rest.strip_prefix(b" ") {
+            let tab = after.iter().position(|&b| b == b'\t')?;
+            let (meta, path) = (after.get(..tab)?, after.get(tab + 1..)?);
+            let oid = meta.split(|&b| b == b' ').next().unwrap_or_default();
+            Some((oid, path))
+        } else {
+            rest.strip_prefix(b"\t").map(|path| (b"".as_slice(), path))
         }
     })
 }
