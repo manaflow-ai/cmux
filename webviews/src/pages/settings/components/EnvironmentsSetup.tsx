@@ -9,7 +9,17 @@
 // draft and creates the environment transparently on the first save gesture.
 //
 // Signed out, it draws only the sign-in prompt and asks for nothing.
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   nestedEnvDirectoriesFromFiles,
   normalizeDirectory,
@@ -37,7 +47,6 @@ import {
 } from "../../cloud/environmentModel";
 import { DOTENV_LINE_BREAK, KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../../shared/dotenv";
 import { focusRoute } from "../../../ui/focusRoute";
-import { motionMode } from "../../../ui/motion/motionMode";
 import { GitHubMark, LockIcon } from "../../../agent-session/acpmux/GitHubIcons";
 import { groupByRepo, type RepoFolder } from "../../../agent-session/acpmux/projectRepos";
 import { EnvironmentStore, type EnvironmentState } from "../../cloud/environmentStore";
@@ -560,14 +569,14 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const patchKeys = draft && original ? Object.keys(environmentPatch(original, draft)) : [];
   const changed = patchKeys.length > 0;
 
-  // Scroll to a targeted section (e.g. Cloud options > Environment variables / Setup script / Network secrets) once loaded.
+  // Scroll to a targeted section (e.g. Cloud options > Environment variables / Setup script / Network secrets) before paint.
   const sectionRootRef = useRef<HTMLElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!subpageOpen || !targetSection || !draft || !original) return;
     const node = sectionRootRef.current?.querySelector<HTMLElement>(`[data-project-setup-part="${targetSection}"]`);
     if (node) {
       node.scrollIntoView?.({
-        behavior: motionMode(node.ownerDocument, node) === "full" ? "smooth" : "auto",
+        behavior: "instant",
         block: "start",
       });
       setTargetSection(null);

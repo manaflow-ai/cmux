@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { experimentArm } from "../../experiments/experiment";
@@ -223,19 +224,56 @@ function GoalStrip({
   useLayoutEffect(() => {
     const node = text.current;
     if (!node) return;
+    const doc = node.ownerDocument;
+    let active = true;
+    let pending = false;
     const readCut = () => clamped && !shown && node.scrollWidth > node.clientWidth + 0.5;
-    let lastCut = readCut();
-    setCut(lastCut);
-    if (!clamped || shown) return;
-    return observeElementResize(node, () => {
+    let lastCut: boolean | undefined;
+    if (!clamped || shown) {
+      setCut(false);
+      return;
+    }
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else if (node.clientWidth > 0) {
+      lastCut = readCut();
+      setCut(lastCut);
+    } else {
+      lastCut = false;
+      setCut(false);
+    }
+    let observing = false;
+    const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (node.clientWidth <= 0) return;
       const next = readCut();
       if (next === lastCut) return;
       lastCut = next;
-      return () => {
-        flushSync(() => setCut(next));
+      const apply = () => {
+        if (active) setCut(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      if (node.clientWidth <= 0) return;
+      const next = readCut();
+      if (next !== lastCut) {
+        lastCut = next;
+        flushSync(() => setCut(next));
+      }
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [goal.objective, clamped, shown]);
   const toggle = () => {
     if (editing) return;

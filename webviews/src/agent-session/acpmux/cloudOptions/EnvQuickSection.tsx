@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/environmentModel";
 import { DOTENV_LINE_BREAK, parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
@@ -218,6 +219,9 @@ export function EnvQuickSection({
   useLayoutEffect(() => {
     const el = listNodeRef.current;
     if (!el || disabled) return;
+    const doc = el.ownerDocument;
+    let active = true;
+    let pending = false;
     const applyFits = (fits: number) => {
       setSlotCount(fits);
       setRows((current) => {
@@ -231,19 +235,45 @@ export function EnvQuickSection({
       if (h <= 0) return undefined;
       return Math.max(1, Math.floor((h - LIST_PADDING_Y_PX + 5) / ROW_PITCH_PX));
     };
-    const initialFits = readFits();
-    if (initialFits !== undefined && initialFits !== slotCountRef.current) {
-      slotCountRef.current = initialFits;
-      applyFits(initialFits);
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initialFits = readFits();
+      if (initialFits !== undefined && initialFits !== slotCountRef.current) {
+        slotCountRef.current = initialFits;
+        applyFits(initialFits);
+      }
     }
-    return observeElementResize(el, () => {
+    let observing = false;
+    const stopResize = observeElementResize(el, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const fits = readFits();
       if (fits === undefined || fits === slotCountRef.current) return;
       slotCountRef.current = fits;
-      return () => {
-        flushSync(() => applyFits(fits));
+      const apply = () => {
+        if (active) applyFits(fits);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const fits = readFits();
+      if (fits !== undefined && fits !== slotCountRef.current) {
+        slotCountRef.current = fits;
+        flushSync(() => applyFits(fits));
+      }
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [disabled, listing.state, environment?.id]);
 
   // Sync editable rows when the target environment or active directory switches.
