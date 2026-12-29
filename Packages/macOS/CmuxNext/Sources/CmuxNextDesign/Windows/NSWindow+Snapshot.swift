@@ -267,12 +267,13 @@ extension NSWindow {
     /// translucent (a shadow, a fade, an antialiased edge), since the composite there already
     /// blends the overlay with the window, and painted over a page it would fade the overlay twice;
     /// transparent elsewhere.
+    private nonisolated static let snapshotSRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)
     nonisolated static func masked(_ image: CGImage, by coverage: CGImage) -> CGImage? {
         let width = image.width, height = image.height
-        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard width > 0, height > 0, let space = snapshotSRGBSpace else { return nil }
         let info = CGImageAlphaInfo.premultipliedLast.rawValue
-        func pixels(_ source: CGImage) -> [UInt8]? {
-            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        func pixels(_ source: CGImage) -> Data? {
+            var bytes = Data(count: width * height * 4)
             let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
                 guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
                                               bytesPerRow: width * 4, space: space, bitmapInfo: info) else { return false }
@@ -283,16 +284,14 @@ extension NSWindow {
             return drawn ? bytes : nil
         }
         guard var result = pixels(coverage), let composite = pixels(image) else { return nil }
-        result.withUnsafeMutableBufferPointer { out in
-            composite.withUnsafeBufferPointer { under in
+        result.withUnsafeMutableBytes { out in
+            composite.withUnsafeBytes { under in
                 for index in stride(from: 0, to: out.count, by: 4) where out[index + 3] == 255 {
-                    out[index] = under[index]
-                    out[index + 1] = under[index + 1]
-                    out[index + 2] = under[index + 2]
+                    out[index] = under[index]; out[index + 1] = under[index + 1]; out[index + 2] = under[index + 2]
                 }
             }
         }
-        guard let provider = CGDataProvider(data: Data(result) as CFData) else { return nil }
+        guard let provider = CGDataProvider(data: result as CFData) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space,
                        bitmapInfo: CGBitmapInfo(rawValue: info), provider: provider, decode: nil, shouldInterpolate: false,
                        intent: .defaultIntent)
