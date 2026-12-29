@@ -7,12 +7,36 @@ import CmuxNextIcons
 /// Mode", or "Esc again to exit" once the first Escape armed the exit.
 /// Clicking it leaves focus mode.
 final class FocusModeBadgeView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let background: ColorKey
+        let ink: ColorKey
+        let scale: CGFloat
+    }
+
     private let label = ChromeLabel(labelWithString: "")
     private let glyph = NSImageView()
     private(set) var isArmed: Bool?
     private var appliedHelp: String?
+    private var appliedThemeKey: ThemeKey?
     /// Runs on click: the host leaves focus mode.
     var onPress: (() -> Void)?
+    var onShowWrite: (@MainActor () -> Void)?
+    var onUpdateLayer: (@MainActor () -> Void)?
     /// The text shown now (tests).
     var shownText: String { label.stringValue }
     /// The label's color now (tests).
@@ -67,6 +91,7 @@ final class FocusModeBadgeView: NSView {
         label.stringValue = nextText
         setAccessibilityLabel(nextText)
         setAccessibilityHelp(help) // it shows its words: no tooltip (a1315's cut 2)
+        onShowWrite?()
         needsDisplay = true
     }
 
@@ -80,11 +105,23 @@ final class FocusModeBadgeView: NSView {
     nonisolated override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
+        let scale = window?.backingScaleFactor ?? 2
         // A lit chip in the theme's accent, never orange (Leo 2026-10-21: "the accent is never orange").
         performWithTheme {
-            layer?.backgroundColor = Palette.accentFill.withAlphaComponent(0.16).cgColor
-            label.textColor = Palette.litGlyph
-            glyph.contentTintColor = Palette.litGlyph
+            let background = Palette.accentFill.withAlphaComponent(0.16)
+            let ink = Palette.litGlyph
+            let key: ThemeKey?
+            if let bgKey = ColorKey(background), let inkKey = ColorKey(ink) {
+                key = ThemeKey(background: bgKey, ink: inkKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            layer?.backgroundColor = background.cgColor
+            label.textColor = ink
+            glyph.contentTintColor = ink
+            appliedThemeKey = key
+            onUpdateLayer?()
         }
     }
 }
