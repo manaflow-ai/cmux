@@ -6,7 +6,43 @@ import CmuxNextDesign
 /// the terminal does the same; the button says so where it can be seen.
 /// Styled like ``TerminalRestartButton``.
 final class TerminalRetryButton: ClickableButton {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct TintKey: Equatable {
+        let tint: ColorKey
+        let bezel: ColorKey
+        let scale: CGFloat
+    }
+
     var onRetry: (@MainActor () -> Void)?
+    private var appliedTintKey: TintKey?
+    var onApplyThemeTint: (@MainActor () -> Void)?
+
+    override var contentTintColor: NSColor? {
+        didSet { appliedTintKey = nil }
+    }
+
+    override var bezelColor: NSColor? {
+        didSet { appliedTintKey = nil }
+    }
 
     init() {
         let title = ModuleResourceBundle.terminal.text("terminal.retry.button", defaultValue: "Retry")
@@ -30,17 +66,32 @@ final class TerminalRetryButton: ClickableButton {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyThemeTint()
+        needsDisplay = true
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyThemeTint()
+        needsDisplay = true
     }
 
     private func applyThemeTint() {
         performWithTheme {
-            contentTintColor = Palette.textSecondary
-            bezelColor = Palette.selectionFill
+            let tint = Palette.textSecondary
+            let bezel = Palette.selectionFill
+            let scale = window?.backingScaleFactor ?? 2
+            let key: TintKey?
+            if let tKey = ColorKey(tint, in: effectiveAppearance),
+               let bKey = ColorKey(bezel, in: effectiveAppearance) {
+                key = TintKey(tint: tKey, bezel: bKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedTintKey == key { return }
+            contentTintColor = tint
+            bezelColor = bezel
+            appliedTintKey = key
+            onApplyThemeTint?()
         }
     }
 
@@ -48,7 +99,8 @@ final class TerminalRetryButton: ClickableButton {
     /// (never for an administrator's block: it cannot reconnect), and not while the
     /// label under it still `waiting` out its reveal delay.
     func show(_ status: TerminalConnectionStatus, waiting: Bool = false) {
-        isHidden = waiting || !Self.shows(status)
+        let nextHidden = waiting || !Self.shows(status)
+        if isHidden != nextHidden { isHidden = nextHidden }
     }
 
     /// Whether `status` shows the button (the host builds it the first time one does).
