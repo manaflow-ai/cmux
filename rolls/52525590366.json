@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52525590366",
+  "recorded_at": "2026-12-29T13:13:37Z",
+  "reason": "cmux-tui 4eef4e8bdb99 changes the image's cmux-tui (pinned f0b679bb703c)",
+  "dry_run": false,
+  "cmux_tui": "4eef4e8bdb99720ac7e1b4d7ce0ea9585fbb7c6f",
+  "fixes": [
+    {
+      "sha": "4eef4e8bdb99720ac7e1b4d7ce0ea9585fbb7c6f",
+      "mergedAt": "2026-12-29T12:34:21Z",
+      "subject": "perf(cmux-git): optimize binary index v2/v4 parser, zero-alloc config/refs/drain_records, and 23->0 panic-ratchet (#91086)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T13:13:37Z",
+    "snapshot_id": "sh-05c73ac85dff49dc9e3341e3649cd4a6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52525590366): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "31f12330b48d1ea9f93e68ff2ea20cdc8e10e10d",
+    "image": "cloud-native-auto-4eef4e8b-52525590366-1",
+    "revision": "ci-52525590366-1",
+    "at": "2026-12-29T13:13:37Z"
+  },
+  "rolled_back": false
+}
