@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import base64
 import calendar
+import concurrent.futures
 import json
 import os
 import subprocess
@@ -73,7 +74,10 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
 from cmux_tui_tree_handoff import compile_error_failure  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 WORKFLOW = "cmux-tui-artifacts.yml"
 
@@ -149,10 +153,14 @@ def cloud_recovery_action(candidate_action: str, failed_jobs: list[str]) -> str:
     return "rerun" if failed_jobs else "dispatch"
 
 
+DAEMON_RED_READS = 3  # cancelled runs read for a red daemon-tests job per tick (one jobs page each)
+
+
 def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: float = 45,
            rerun_max_age_h: float = 6, max_attempt: int = 3, starve_min: float = 120,
            dispatch_bound_min: float = 90,
            compile_red: Callable[[int], bool] = lambda run_id: False,
+           daemon_red: Callable[[int], bool] = lambda run_id: False,
            doomed: Callable[[int], str | None] = lambda run_id: None) -> tuple[str, int | None, str]:
     """Return (action, run_id, why). action is fresh, waiting, hold, rerun or dispatch.
 
@@ -163,6 +171,23 @@ def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: flo
     if lag_min is not None and lag_min < lag_bound:
         return "fresh", None, f"oldest missing commit {lag_min:.0f} min old (bound {lag_bound:.0f})"
     lag_txt = "unknown" if lag_min is None else f"{lag_min:.0f} min"
+    # STRANDED DAEMON TESTS: a run whose `cmux_next_ daemon tests` job failed or timed out ends "cancelled" (its
+    # sibling jobs are cancelled with it), not "failure", and every later run of the other trees already deferred to
+    # it while it ran. 2026-12-16 10:31Z-11:43Z run 49775095675 (tree 82d245cbff2b, #85577) timed out at 65 min, the
+    # channel stayed on 841ebf74 for 2 h while queued push runs held every tick at "waiting", and only a hand
+    # `gh run rerun --failed` at 12:04Z moved it (it passed, the channel moved at 12:2xZ). The heal only reran a
+    # newest-completed "failure", so a cancelled run with a red daemon-tests job was never a candidate. Such a run
+    # is rerun whatever is in flight: its tree is already published, a rerun reuses it, and the point is forward-only.
+    reads = 0
+    for r in runs:
+        if r.status != "completed" or r.conclusion != "cancelled":
+            continue
+        if r.attempt >= max_attempt or now - r.created >= rerun_max_age_h * 3600 or reads >= DAEMON_RED_READS:
+            continue
+        reads += 1
+        if daemon_red(r.id):
+            return "rerun", r.id, (f"lag {lag_txt}; cancelled run {r.id} (attempt {r.attempt}) has a failed or timed-out "
+                                   "daemon-tests job, so its published tree has no marker")
     # STARVED: feat-cmux-next pushes land about once a minute and each starts a run, so some push run is always
     # queued or running and "waiting" alone never let this job act. 2026-11-29 10Z-21Z almost no tree published
     # (windowed builds replaced in the one feat-push group, musl red from the #65619 chunks/c/ asset) while every
@@ -256,8 +281,8 @@ def gh(method: str, path: str, body: dict | None = None) -> dict:
 def channel_commit(url: str) -> str:
     # files.cmux.com (Cloudflare) answers urllib's default User-Agent with 403, error code 1010.
     req = urllib.request.Request(f"{url}?heal={int(time.time())}", headers={"User-Agent": "cmux-ci/cmux-tui-channel-heal"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        doc = json.load(resp)
+    _, raw, _ = _HTTP_POOL.request(req, 20, follow_redirects=True, raise_errors=True)
+    doc = json.loads(raw)
     # cloud-machine.json is signed: {"payload": base64 of the JSON that names the commit, "signature": ...}.
     if isinstance(doc.get("payload"), str) and "commit" not in doc:
         doc = json.loads(base64.b64decode(doc["payload"]))
@@ -295,6 +320,17 @@ def failed_on_compile_error(repo: str, run_id: int) -> bool:
     return compile_error_failure(jobs, log_of)
 
 
+def daemon_tests_red(repo: str, run_id: int) -> bool:
+    """Whether the run's latest attempt has a `cmux_next_ daemon tests` job that failed or timed out (one jobs page).
+    A read error answers False, so the heal acts as before."""
+    try:
+        jobs = gh("GET", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100").get("jobs") or []
+    except GhError:
+        return False
+    return any(str(j.get("name", "")).startswith("cmux_next_ daemon tests")
+               and j.get("conclusion") in ("failure", "timed_out") for j in jobs)
+
+
 REQUIRED_JOB_PREFIXES = ("cmux_next_ daemon tests", "build / build ", "build-linux / build ")
 
 
@@ -311,9 +347,17 @@ def cloud_main(dry: bool) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux")
     branch = os.environ.get("BRANCH", "feat-cmux-next")
     now = time.time()
-    commit = channel_commit(os.environ.get("CLOUD_CHANNEL_URL", CLOUD_CHANNEL_URL))
-    lag = lag_minutes(commit, branch, now, CLOUD_LAG_PATHS)
-    runs = parse_runs(gh("GET", f"repos/{repo}/actions/workflows/{CLOUD_WORKFLOW}/runs?branch={branch}&per_page=100"))
+    channel_url = os.environ.get("CLOUD_CHANNEL_URL", CLOUD_CHANNEL_URL)
+
+    def _read_cloud_lag() -> tuple[str, float | None]:
+        commit = channel_commit(channel_url)
+        return commit, lag_minutes(commit, branch, now, CLOUD_LAG_PATHS)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        chan_fut = pool.submit(_read_cloud_lag)
+        runs_fut = pool.submit(gh, "GET", f"repos/{repo}/actions/workflows/{CLOUD_WORKFLOW}/runs?branch={branch}&per_page=100")
+        commit, lag = chan_fut.result()
+        runs = parse_runs(runs_fut.result())
     action, run_id, why = cloud_candidate(lag, runs, now,
                                           lag_bound=float(os.environ.get("CLOUD_LAG_MIN", "25")),
                                           min_run_min=float(os.environ.get("CLOUD_MIN_RUN_MIN", "8")),
@@ -350,6 +394,8 @@ LAG_ALARM_HINTS = {
                "tests and build legs (a red there on every run is a base red to fix, not a rerun)"),
     "Cloud machine": "; newer builds exist: read the point job of the newest cmux-machine-channel run, rerun it or dispatch",
 }
+# A channel without its own hint still names the next step (cmux#78707's alarm text).
+LAG_ALARM_DEFAULT_HINT = "; read the point job of the newest run, rerun it or dispatch"
 
 
 def lag_alarm_lines(lags: dict[str, float | None], bounds: dict[str, float]) -> list[str]:
@@ -364,7 +410,7 @@ def lag_alarm_lines(lags: dict[str, float | None], bounds: dict[str, float]) -> 
             out.append(f"::warning title={name} channel lag unknown::the channel's commit is not in the fetched history")
         elif lag >= bound:
             out.append(f"::error title={name} channel behind::the {name} channel lacks a change {lag / 60:.1f} h old "
-                       f"(alarm at {bound / 60:.1f} h){LAG_ALARM_HINTS.get(name, '')}")
+                       f"(alarm at {bound / 60:.1f} h){LAG_ALARM_HINTS.get(name, LAG_ALARM_DEFAULT_HINT)}")
     return out
 
 
@@ -376,13 +422,26 @@ def lag_alarm_main() -> int:
     ::error past CLOUD_ALARM_MIN (default 90, cmux-tui/ changes only) or HEAL_ALARM_MIN (default 180) of lag."""
     branch = os.environ.get("BRANCH", "feat-cmux-next")
     now = time.time()
-    lags: dict[str, float | None] = {}
-    for name, url, paths in (("Cloud machine", os.environ.get("CLOUD_CHANNEL_URL", CLOUD_CHANNEL_URL), CLOUD_LAG_PATHS),
-                             ("acpmux", os.environ.get("CHANNEL_URL", f"https://files.cmux.com/cmux-tui/channels/{branch}.json"), ())):
+    channels = (
+        ("Cloud machine", os.environ.get("CLOUD_CHANNEL_URL", CLOUD_CHANNEL_URL), CLOUD_LAG_PATHS),
+        ("acpmux", os.environ.get("CHANNEL_URL", f"https://files.cmux.com/cmux-tui/channels/{branch}.json"), ()),
+    )
+
+    def _probe(url: str, paths: tuple[str, ...]) -> tuple[float | None, Exception | None]:
         try:
-            lags[name] = lag_minutes(channel_commit(url), branch, now, paths)
+            return lag_minutes(channel_commit(url), branch, now, paths), None
         except Exception as err:  # noqa: BLE001 - one unread file must not hide the other
-            print(f"::warning title={name} channel unread::{err}")
+            return None, err
+
+    lags: dict[str, float | None] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(channels)) as pool:
+        futs = [(name, pool.submit(_probe, url, paths)) for name, url, paths in channels]
+        for name, fut in futs:
+            lag, err = fut.result()
+            if err is not None:
+                print(f"::warning title={name} channel unread::{err}")
+            else:
+                lags[name] = lag
     bounds = {"Cloud machine": float(os.environ.get("CLOUD_ALARM_MIN", "90")),
               "acpmux": float(os.environ.get("HEAL_ALARM_MIN", "180"))}
     for name, lag in lags.items():
@@ -402,18 +461,31 @@ def main() -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux")
     branch = os.environ.get("BRANCH", "feat-cmux-next")
     url = os.environ.get("CHANNEL_URL", f"https://files.cmux.com/cmux-tui/channels/{branch}.json")
+    mac_url = os.environ.get("MAC_LIVE_URL", MAC_LIVE_URL)
     now = time.time()
-    commit = channel_commit(url)
-    feat_lag = lag_minutes(commit, branch, now)
-    try:
-        mac_commit = channel_commit(os.environ.get("MAC_LIVE_URL", MAC_LIVE_URL))
-        mac_lag = lag_minutes(mac_commit, branch, now)
-    except Exception as err:  # noqa: BLE001 - an unread Mac live file must not stop the acpmux channel's heal
-        print(f"::warning title=Mac live channel unread::{err}")
-        mac_commit, mac_lag = "", None
-    # An unknown acpmux lag stays unknown (its commit left the fetched history: act), whatever the Mac file says.
-    lag = None if feat_lag is None else worst_lag(feat_lag, mac_lag)
-    runs = parse_runs(gh("GET", f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={branch}&per_page=20"))
+
+    def _read_feat() -> tuple[str, float | None]:
+        c = channel_commit(url)
+        return c, lag_minutes(c, branch, now)
+
+    def _read_mac() -> tuple[str, float | None, Exception | None]:
+        try:
+            c = channel_commit(mac_url)
+            return c, lag_minutes(c, branch, now), None
+        except Exception as err:  # noqa: BLE001 - an unread Mac live file must not stop the acpmux channel's heal
+            return "", None, err
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        feat_fut = pool.submit(_read_feat)
+        mac_fut = pool.submit(_read_mac)
+        runs_fut = pool.submit(gh, "GET", f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={branch}&per_page=20")
+        commit, feat_lag = feat_fut.result()
+        mac_commit, mac_lag, mac_err = mac_fut.result()
+        if mac_err is not None:
+            print(f"::warning title=Mac live channel unread::{mac_err}")
+        # An unknown acpmux lag stays unknown (its commit left the fetched history: act), whatever the Mac file says.
+        lag = None if feat_lag is None else worst_lag(feat_lag, mac_lag)
+        runs = parse_runs(runs_fut.result())
     action, run_id, why = decide(lag, runs, now,
                                  lag_bound=float(os.environ.get("HEAL_LAG_MIN", "45")),
                                  rerun_max_age_h=float(os.environ.get("HEAL_RERUN_MAX_AGE_H", "6")),
@@ -421,6 +493,7 @@ def main() -> int:
                                  starve_min=float(os.environ.get("HEAL_STARVE_MIN", "120")),
                                  dispatch_bound_min=float(os.environ.get("HEAL_DISPATCH_BOUND_MIN", "90")),
                                  compile_red=lambda run_id: failed_on_compile_error(repo, run_id),
+                                 daemon_red=lambda run_id: daemon_tests_red(repo, run_id),
                                  doomed=lambda run_id: required_job_failed(
                                      gh("GET", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")))
     mac_txt = "unknown" if mac_lag is None else f"{mac_lag:.0f} min"

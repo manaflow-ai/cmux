@@ -67,6 +67,7 @@ SCHEMA = "ghostty-cli-helper-reuse-v1"
 INPUT_FILES = ("scripts/build-ghostty-cli-helper.sh", "scripts/ghostty-zig-version.sh")
 TRUSTED_BRANCHES = {"main", "nightly-next"}
 TRUSTED_EVENTS = {"push", "workflow_dispatch", "schedule"}
+TRUSTED_WORKFLOW_PATH = ".github/workflows/nightly.yml"
 MAX_CANDIDATES = 15
 FIND_BATCH_SIZE = 4
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -214,7 +215,7 @@ def job_log(repo: str, job_id: int, token: str) -> str:
         except urllib.error.HTTPError as error:
             if error.code in (301, 302, 303, 307, 308) and error.headers.get("Location"):
                 try:
-                    _, raw, _ = _LOG_POOL.request(error.headers["Location"], 60, raise_errors=True)
+                    _, raw, _ = _LOG_POOL.request(error.headers["Location"], 60, follow_redirects=True, raise_errors=True)
                     return raw.decode("utf-8", "replace")
                 except urllib.error.HTTPError as missing:
                     if missing.code == 404:  # a live job's log is not a blob yet
@@ -229,7 +230,7 @@ def job_log(repo: str, job_id: int, token: str) -> str:
 
 
 def trusted_run(run: dict, repo: str) -> bool:
-    return (run.get("path") == ".github/workflows/nightly.yml" and run.get("event") in TRUSTED_EVENTS and
+    return (run.get("path") == TRUSTED_WORKFLOW_PATH and run.get("event") in TRUSTED_EVENTS and
             run.get("head_branch") in TRUSTED_BRANCHES and
             run.get("repository", {}).get("full_name") == repo and
             run.get("head_repository", {}).get("full_name") == repo)
@@ -274,15 +275,21 @@ def candidates(repo: str, token: str) -> list[dict]:
 
 
 def _load_trusted_run_jobs(repo: str, run_id: int, token: str) -> list[dict] | None:
-    run = download.api_json(f"/repos/{repo}/actions/runs/{run_id}", token)
-    if not trusted_run(run, repo):
-        return None
-    jobs = []
-    for page in range(1, 4):
-        listed = download.api_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}", token)
-        jobs += listed.get("jobs", [])
-        if len(jobs) >= listed.get("total_count", 0):
-            break
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        run_fut = pool.submit(download.api_json, f"/repos/{repo}/actions/runs/{run_id}", token)
+        jobs1_fut = pool.submit(download.api_json, f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page=1", token)
+        run = run_fut.result()
+        if not trusted_run(run, repo):
+            return None
+        first = jobs1_fut.result()
+    jobs = list(first.get("jobs", []))
+    total = int(first.get("total_count", 0) or 0)
+    if len(jobs) < total:
+        for page in range(2, 4):
+            listed = download.api_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}", token)
+            jobs += listed.get("jobs", [])
+            if len(jobs) >= listed.get("total_count", 0):
+                break
     return jobs
 
 
@@ -295,10 +302,13 @@ def _artifact_run_id(artifact: dict) -> int | None:
 
 def find(repo: str, build_sha: str, token: str, accept) -> tuple[str, dict | None, str]:
     """The newest trusted helper with this build's inputs that accept() takes."""
-    key = input_key(repo, build_sha, token)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        key_fut = pool.submit(input_key, repo, build_sha, token)
+        cand_fut = pool.submit(candidates, repo, token)
+        key = key_fut.result()
+        items = cand_fut.result()
     keys = {build_sha: key}
     run_jobs: dict[int, list[dict] | None] = {}
-    items = candidates(repo, token)
     batch_size = max(1, FIND_BATCH_SIZE)
     for start in range(0, len(items), batch_size):
         batch = items[start:start + batch_size]

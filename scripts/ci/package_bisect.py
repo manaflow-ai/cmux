@@ -28,6 +28,7 @@ it per run attempt, so `status --refetch` re-reads a rerun but not an old log. P
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import dataclasses
 import json
 import os
@@ -260,12 +261,23 @@ def find_dispatched_run(branch: str, since: str) -> int | None:
     return None
 
 
+_EXCUSE_MOD = None
+
+
+def _base_red_excuse():
+    global _EXCUSE_MOD
+    if _EXCUSE_MOD is None:
+        import importlib.util  # noqa: PLC0415
+        spec = importlib.util.spec_from_file_location("base_red_excuse", Path(__file__).with_name("base_red_excuse.py"))
+        excuse = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(excuse)
+        _EXCUSE_MOD = excuse
+    return _EXCUSE_MOD
+
+
 def job_log(job_id: int) -> str:
     """A job's own log; ANSI is normalized by the Python red classifiers."""
-    import importlib.util  # noqa: PLC0415
-    spec = importlib.util.spec_from_file_location("base_red_excuse", Path(__file__).with_name("base_red_excuse.py"))
-    excuse = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(excuse)
+    excuse = _base_red_excuse()
     route = f"repos/{REPO}/actions/jobs/{job_id}/logs"
     result = subprocess.run(["gh", "api", excuse.ESCAPE_FLAG, route], text=True, capture_output=True)
     if result.returncode != 0 and excuse.escape_flag_unknown(result.stderr):
@@ -304,13 +316,27 @@ def package_job_log(run_id: int) -> tuple[str, str]:
 
 
 def refresh(state: State, refetch: bool = False, keep: frozenset[str] = frozenset()) -> None:
-    for probe in state.probes.values():
-        if probe.run_id is None or (probe.status != "pending" and not refetch):
-            continue
+    todo = [
+        probe for probe in state.probes.values()
+        if probe.run_id is not None and (probe.status == "pending" or refetch)
+    ]
+
+    def _fetch_one(run_id: int) -> tuple[str | None, str, SystemExit | None]:
         try:
-            status, log = package_job_log(probe.run_id)
+            status, log = package_job_log(run_id)
+            return status, log, None
         except SystemExit as error:  # e.g. the shared REST budget ran out
-            print(f"skipping run {probe.run_id} for now: {error}", file=sys.stderr)
+            return None, "", error
+
+    if len(todo) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(todo))) as pool:
+            fetched = [fut.result() for fut in [pool.submit(_fetch_one, probe.run_id) for probe in todo]]
+    else:
+        fetched = [_fetch_one(probe.run_id) for probe in todo]
+
+    for probe, (status, log, err) in zip(todo, fetched):
+        if err is not None:
+            print(f"skipping run {probe.run_id} for now: {err}", file=sys.stderr)
             continue
         if status == "error":
             probe.status = "error"

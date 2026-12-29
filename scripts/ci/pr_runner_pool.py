@@ -2824,7 +2824,7 @@ class GitHub:
             raise RuntimeError(f"artifact download failed ({status})")
         blob = urllib.request.Request(location, headers={"User-Agent": self.headers["User-Agent"]})
         if deadline_http.request is _ORIG_DEADLINE_REQUEST:
-            return _HTTP_POOL.request(blob, self._timeout(30), raise_errors=True)[1]
+            return _HTTP_POOL.request(blob, self._timeout(30), follow_redirects=True, raise_errors=True)[1]
         return deadline_http.request(blob, self._timeout(30), raise_errors=True)[1]
 
     def runs_since(self, workflow: str, since: str, **filters: str) -> list[Mapping[str, Any]]:

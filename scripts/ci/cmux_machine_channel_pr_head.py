@@ -17,6 +17,7 @@ artifacts whose head has SHA's v2 tree key. Any miss prints nothing and the push
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import re
 import os
@@ -28,6 +29,11 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+import gh_http  # noqa: E402
+
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
@@ -58,8 +64,12 @@ def github_api(repo: str, token: str, fallback: str = "") -> Api:
             headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return json.load(r)
+            opener = urllib.request.urlopen
+            if opener is not _STDLIB_URLOPEN:
+                with opener(req, timeout=30) as r:
+                    return json.load(r)
+            _, body, _ = gh_http.request(req, 30, raise_errors=True)
+            return json.loads(body)
         except urllib.error.HTTPError as exc:
             # The refusal's own words: a spent quota and a missing permission are both a 403.
             body = exc.read(300).decode("utf-8", "replace").replace("\n", " ")
@@ -79,17 +89,27 @@ def github_api(repo: str, token: str, fallback: str = "") -> Api:
 
 
 def tree_key(rev: str) -> str:
-    # --depth=1 only in a checkout that is already shallow (CI): in a full clone it would write .git/shallow
-    # for every worktree sharing it (tests/test_ci_no_shallow_dev_fetch.py).
-    shallow = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
-        check=False, capture_output=True, text=True, timeout=30,
-    ).stdout.strip() == "true"
-    subprocess.run(
-        ["git", "-C", str(ROOT), "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", rev],
-        check=False, capture_output=True, timeout=120,
+    # Skip the network fetch when rev is HEAD or an immutable 40-char commit SHA already present locally.
+    is_local_immutable = rev == "HEAD" or (len(rev) == 40 and all(c in "0123456789abcdefABCDEF" for c in rev))
+    have_local = (
+        is_local_immutable
+        and run_bounded(
+            ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
+            check=False, capture_output=True, text=True, timeout=30,
+        ).returncode == 0
     )
-    out = subprocess.run(
+    if not have_local:
+        # --depth=1 only in a checkout that is already shallow (CI): in a full clone it would write .git/shallow
+        # for every worktree sharing it (tests/test_ci_no_shallow_dev_fetch.py).
+        shallow = run_bounded(
+            ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+            check=False, capture_output=True, text=True, timeout=30,
+        ).stdout.strip() == "true"
+        run_bounded(
+            ["git", "-C", str(ROOT), "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", rev],
+            check=False, capture_output=True, timeout=120,
+        )
+    out = run_bounded(
         [sys.executable, str(ROOT / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", rev],
         check=False, capture_output=True, text=True, timeout=120,
     )
@@ -97,7 +117,7 @@ def tree_key(rev: str) -> str:
 
 
 def git_tree(rev: str) -> str:
-    out = subprocess.run(
+    out = run_bounded(
         ["git", "-C", str(ROOT), "rev-parse", f"{rev}^{{tree}}"],
         check=False, capture_output=True, text=True, timeout=60,
     )
@@ -119,7 +139,7 @@ def train_tip(api: Api, tree: str) -> str:
 
 
 def commit_subject(rev: str) -> str:
-    out = subprocess.run(
+    out = run_bounded(
         ["git", "-C", str(ROOT), "log", "-1", "--format=%s", rev],
         check=False, capture_output=True, text=True, timeout=60,
     )
@@ -191,15 +211,23 @@ def earlier_head_run(api: Api, branch: str, head: str, mine: str, prefix: str,
     runs = (api(f"actions/workflows/{ROUTER}/runs?branch={q}&event=pull_request&per_page=30") or {}).get(
         "workflow_runs", []
     )
-    reads, keyed = 0, {}
-    for run in sorted(runs, key=lambda r: r.get("id", 0), reverse=True):
-        other = run.get("head_sha") or ""
-        if not other or other == head or keyed.get(other) is False:
+    candidates = [
+        run for run in sorted(runs, key=lambda r: r.get("id", 0), reverse=True)
+        if (run.get("head_sha") or "") and run.get("head_sha") != head
+    ][:EARLIER_ARTIFACT_READS]
+    if not candidates:
+        return None
+    if len(candidates) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+            ready_flags = [fut.result() for fut in [pool.submit(artifacts_ready, api, run["id"], prefix) for run in candidates]]
+    else:
+        ready_flags = [artifacts_ready(api, candidates[0]["id"], prefix)]
+    keyed: dict[str, bool] = {}
+    for run, ready in zip(candidates, ready_flags):
+        if not ready:
             continue
-        if reads >= EARLIER_ARTIFACT_READS:
-            break
-        reads += 1
-        if not artifacts_ready(api, run["id"], prefix):
+        other = run.get("head_sha") or ""
+        if keyed.get(other) is False:
             continue
         if other not in keyed:
             if len(keyed) >= EARLIER_KEY_READS:
@@ -219,7 +247,14 @@ def find(api: Api, repo: str, sha: str, prefix: str, wait_s: float,
     if not head:
         log(f"{sha} is not a same-repository squash merge into {BASE}")
         return None
-    mine, theirs = key(sha), key(head)
+    if head == sha:
+        mine = theirs = key(sha)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            mine_fut = pool.submit(key, sha)
+            theirs_fut = pool.submit(key, head)
+            mine = mine_fut.result()
+            theirs = theirs_fut.result()
     if not mine or mine != theirs:
         tip = train_tip(api, tree(sha))
         if not tip:
@@ -232,12 +267,22 @@ def find(api: Api, repo: str, sha: str, prefix: str, wait_s: float,
         runs = (api(f"actions/workflows/{ROUTER}/runs?head_sha={head}&event=pull_request&per_page=20") or {}).get(
             "workflow_runs", []
         )
-        waiting = False
-        for run in sorted(runs, key=lambda r: r.get("id", 0), reverse=True):
-            if artifacts_ready(api, run["id"], prefix):
+        ordered = sorted(runs, key=lambda r: r.get("id", 0), reverse=True)
+        if len(ordered) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(ordered))) as pool:
+                ready_flags = [fut.result() for fut in [pool.submit(artifacts_ready, api, run["id"], prefix) for run in ordered]]
+        else:
+            ready_flags = [artifacts_ready(api, run["id"], prefix) for run in ordered]
+        for run, ready in zip(ordered, ready_flags):
+            if ready:
                 log(f"run {run['id']} built {head} (tree key {mine})")
                 return int(run["id"])
-            waiting = waiting or still_building(api, run)
+        active = [run for run in ordered if run.get("status") != "completed"]
+        if len(active) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(active))) as pool:
+                waiting = any(fut.result() for fut in [pool.submit(still_building, api, run) for run in active])
+        else:
+            waiting = any(still_building(api, run) for run in active)
         if not waiting:
             branch = next((r.get("head_branch") or "" for r in runs if r.get("head_branch")), "")
             earlier = earlier_head_run(api, branch, head, mine, prefix, key)

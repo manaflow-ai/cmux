@@ -37,6 +37,7 @@ import fnmatch
 import itertools
 import json
 import math
+import os
 import re
 import shlex
 from pathlib import Path
@@ -294,14 +295,47 @@ def value_of(raw: object, context: dict[str, object]) -> object:
 # --- workflows ---------------------------------------------------------------------------
 
 
+_YAML_STAT_CACHE: dict[str, tuple[int, int, int, int, dict]] = {}
+_YAML_TEXT_CACHE: dict[str, dict] = {}
+_YAML_CACHE_MAX = 2048
+_GUARDS_PLAN_CACHE: dict[int, list] = {}
+_STEP_TABLE_CACHE: dict[tuple[str, int, int, tuple[tuple[str, int, int], ...]], object] = {}
+
+
 def load_yaml(path: Path) -> dict:
     import yaml  # PyYAML: the guard venv and the Linux runners have it.
 
     # libyaml's loader when the wheel has it: the pure-Python one took 16 of the registry check's 31 s over 465
     # workflow files (2026-11-24), on every tooling-tests run. Both build the same documents (tests/test_pr_test_lanes.py).
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    loaded = yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
-    return loaded if isinstance(loaded, dict) else {}
+    key = str(path)
+    try:
+        st = os.stat(key)
+    except OSError:
+        st = None
+    if st is not None:
+        cached = _YAML_STAT_CACHE.get(key)
+        if (
+            cached is not None
+            and cached[0] == st.st_dev
+            and cached[1] == st.st_ino
+            and cached[2] == st.st_mtime_ns
+            and cached[3] == st.st_size
+        ):
+            return cached[4]
+    text = path.read_text(encoding="utf-8")
+    doc = _YAML_TEXT_CACHE.get(text)
+    if doc is None:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        loaded = yaml.load(text, Loader=loader)
+        doc = loaded if isinstance(loaded, dict) else {}
+        if len(_YAML_TEXT_CACHE) >= _YAML_CACHE_MAX:
+            _YAML_TEXT_CACHE.clear()
+        _YAML_TEXT_CACHE[text] = doc
+    if st is not None:
+        if len(_YAML_STAT_CACHE) >= _YAML_CACHE_MAX:
+            _YAML_STAT_CACHE.clear()
+        _YAML_STAT_CACHE[key] = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, doc)
+    return doc
 
 
 def triggers(workflow: dict) -> dict:
@@ -433,10 +467,16 @@ def guards_local_texts(root: Path, run: str) -> list[str]:
         import run_ci_guards  # noqa: PLC0415 - imported only where a step runs the guards
 
         workflow = load_yaml(root / WORKFLOWS / "ci-guards.yml")
-        try:
-            units = run_ci_guards.plan(workflow, "", "")
-        except run_ci_guards.PlanError:
-            continue
+        wf_id = id(workflow)
+        units = _GUARDS_PLAN_CACHE.get(wf_id)
+        if units is None:
+            try:
+                units = run_ci_guards.plan(workflow, "", "")
+            except run_ci_guards.PlanError:
+                continue
+            if len(_GUARDS_PLAN_CACHE) >= 32:
+                _GUARDS_PLAN_CACHE.clear()
+            _GUARDS_PLAN_CACHE[wf_id] = units
         # A group from a shell variable is routed at run time: any group may run.
         everything = everything or any("$" in group for group in groups)
         wanted = None if everything else (set(groups) or set(run_ci_guards.FAST_GROUPS))
@@ -458,10 +498,30 @@ def step_table_texts(root: Path, run: str) -> list[str]:
         return []
     import ci_steps  # noqa: PLC0415 - imported only where a step runs the table
 
+    table_path = root / STEP_TABLE
+    cache_key = None
     try:
-        table = ci_steps.load(root / STEP_TABLE)
-    except (OSError, ValueError):
-        return []
+        st = os.stat(table_path)
+        entries_dir = table_path.parent / "steps.d"
+        frag_sig: tuple[tuple[str, int, int], ...] = ()
+        if entries_dir.is_dir():
+            with os.scandir(entries_dir) as it:
+                frag_sig = tuple(
+                    sorted((e.name, s.st_mtime_ns, s.st_size) for e in it if e.name.endswith(".toml") for s in (e.stat(),))
+                )
+        cache_key = (str(table_path), st.st_mtime_ns, st.st_size, frag_sig)
+    except OSError:
+        cache_key = None
+    table = _STEP_TABLE_CACHE.get(cache_key) if cache_key is not None else None
+    if table is None:
+        try:
+            table = ci_steps.load(table_path)
+        except (OSError, ValueError):
+            return []
+        if cache_key is not None:
+            if len(_STEP_TABLE_CACHE) >= 32:
+                _STEP_TABLE_CACHE.clear()
+            _STEP_TABLE_CACHE[cache_key] = table
     texts = [command for job, command in table.setup.items() if job in jobs]
     return texts + [step.run for step in table.steps.values() if step.job in jobs]
 
