@@ -7,7 +7,7 @@
 // the list's scroll fade. The header now reads whole (the title, the full version, What's New on
 // its own line), each change's title wraps onto a second line instead of being cut, and the list
 // marks more rows with its scrollbar, not by fading a row.
-import { useEffect, useRef, type Ref } from "react";
+import { useLayoutEffect, useRef, type Ref } from "react";
 import { CARD_SCROLL_ATTRIBUTE, installScrollEdges } from "../../scrollers";
 import type { Strings } from "../shared/i18n";
 import type { AreaKey } from "./areas";
@@ -49,7 +49,7 @@ export function UpdatedCardPreview({
   onOpen: (target?: PreviewTarget) => void;
 }) {
   const scroller = useRef<HTMLUListElement | null>(null);
-  useEffect(() => (scroller.current ? installScrollEdges(scroller.current) : undefined), [entries]);
+  useLayoutEffect(() => (scroller.current ? installScrollEdges(scroller.current) : undefined), [entries]);
   const tab = shown ? 0 : -1;
   return (
     <div className="wn-preview" aria-hidden={!shown}>
