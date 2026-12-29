@@ -331,7 +331,10 @@ export const ToolGroupRow = memo(function ToolGroupRow({
   // its run finishes; a choice inside the group pins it (`pin`).
   const members = useMemo(() => callDisclosureKeys(items), [items]);
   // Its thoughts' ids, as `entryNodes` numbers them: closing the group forgets their open choices.
-  const thoughts = items.filter((item) => !item.tool).map((_, n) => thoughtId(n));
+  const thoughts: string[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    if (!items[i]!.tool) thoughts.push(thoughtId(thoughts.length));
+  }
   const [open, setOpen] = useTranscriptDisclosure(disclosureKey, (kind !== "edits" && !folded) || holdsThought, true, {
     inherits,
     members,
@@ -352,8 +355,13 @@ export const ToolGroupRow = memo(function ToolGroupRow({
   // The line's totals leave out a file a Write rewrote with old contents unknown (model.ts
   // `contentsUnknown`), as the edited-files card does: its written text is not lines added.
   const totals = useEditTotals(items);
-  const running = tools.some(isRunning);
-  const failures = tools.filter(countsFailed).length;
+  let running = false;
+  let failures = 0;
+  for (let i = 0; i < tools.length; i += 1) {
+    const tool = tools[i]!;
+    if (!running && isRunning(tool)) running = true;
+    if (countsFailed(tool)) failures += 1;
+  }
   // A lone Write reads as what it wrote, "Wrote notes.md +18", not as an edit (WriteLabel.tsx).
   const single = tools.length === 1 ? tools[0] : undefined;
   const description = single?.description?.trim() || undefined;

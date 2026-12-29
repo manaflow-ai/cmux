@@ -197,7 +197,15 @@ export function SentMessageLine({
     );
   const more = others === 1 ? t("send.moreOne") : others > 1 ? t("send.more", { n: others }) : undefined;
   const icon = state === "failed" ? <AlertCircle /> : <Envelope />;
-  const words = [before.trim(), target, after.trim()].filter(Boolean).join(" ");
+  const beforeTrim = before.trim();
+  const afterTrim = after.trim();
+  let words = beforeTrim;
+  if (target) words = words ? `${words} ${target}` : target;
+  if (afterTrim) words = words ? `${words} ${afterTrim}` : afterTrim;
+  const tailLabel = trailing || source;
+  let rowLabel = words;
+  if (more) rowLabel = rowLabel ? `${rowLabel} · ${more}` : more;
+  if (tailLabel) rowLabel = rowLabel ? `${rowLabel} · ${tailLabel}` : tailLabel;
   // The one message row (AgentMessageRow.tsx), as a received message's (`cv-received`): the
   // envelope in the icon column, "Sent to", the recipient's chip and machine in the sender span, the
   // count, the first line; opened, the message in the same card as theirs with Copy in its corner,
@@ -228,13 +236,13 @@ export function SentMessageLine({
       nameSlot={
         <span className="cv-received__sender cv-sent__sender">
           {/* The spaces are part of the accessible sentence; flex gap supplies their visual spacing. */}
-          {before.trim() && <span className="cv-sent__words">{before.trim()}</span>}
-          {before.trim() && " "}
+          {beforeTrim && <span className="cv-sent__words">{beforeTrim}</span>}
+          {beforeTrim && " "}
           {name}
           {place.host && " "}
           {place.host && <span className="cv-received__host">{place.host}</span>}
-          {after.trim() && " "}
-          {after.trim() && <span className="cv-sent__words">{after.trim()}</span>}
+          {afterTrim && " "}
+          {afterTrim && <span className="cv-sent__words">{afterTrim}</span>}
         </span>
       }
       detail={
@@ -256,7 +264,7 @@ export function SentMessageLine({
       }
       // Stacked, the first line (or the file) takes the line under the row (`below`).
       preview={stacked ? below : quoted}
-      label={[words, more, trailing || source].filter(Boolean).join(" · ")}
+      label={rowLabel}
       open={open}
       onToggle={() => setOpen((value) => !value)}
       failed={state === "failed"}
@@ -487,40 +495,59 @@ export function SentMessageGroup({
   const names = useContext(AgentNamesContext);
   const [open, setOpen] = useTranscriptDisclosure(disclosureKey);
   const bodyId = useId();
-  const tools = useMemo(() => [...new Set(entries.map(({ item }) => item))], [entries]);
+  const tools = useMemo(() => {
+    const unique: AcpmuxActivity[] = [];
+    const seen = new Set<AcpmuxActivity>();
+    for (let i = 0; i < entries.length; i += 1) {
+      const item = entries[i]!.item;
+      if (!seen.has(item)) {
+        seen.add(item);
+        unique.push(item);
+      }
+    }
+    return unique;
+  }, [entries]);
   // Find in Chat opens the group when its match is in one of its messages.
   useFindReveal(tools, () => setOpen(true));
-  const running = entries.some((entry) =>
-    entry.type === "send"
-      ? entry.send.state === "sending"
-      : entry.type === "subsession"
-        ? entry.call.running
-        : isRunning(entry.item.tool!),
-  );
-  const failed = entries.filter((entry) =>
-    entry.type === "send" ? entry.send.state === "failed" : entry.type === "message" && isFailed(entry.item.tool!),
-  ).length;
+  let running = false;
+  let failed = 0;
   // Each call's other commands once: a batch's messages all carry its count.
-  const others = [
-    ...new Map(entries.map((entry) => [entry.item, entry.type === "send" ? (entry.send.others ?? 0) : 0])).values(),
-  ].reduce((sum, n) => sum + n, 0);
+  const othersByItem = new Map<AcpmuxActivity, number>();
+  const recipientSeen = new Set<string>();
+  let recipients = "";
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (!running) {
+      if (entry.type === "send") running = entry.send.state === "sending";
+      else if (entry.type === "subsession") running = entry.call.running;
+      else running = isRunning(entry.item.tool!);
+    }
+    if (entry.type === "send") {
+      if (entry.send.state === "failed") failed += 1;
+      othersByItem.set(entry.item, entry.send.others ?? 0);
+    } else {
+      if (entry.type === "message" && isFailed(entry.item.tool!)) failed += 1;
+      othersByItem.set(entry.item, 0);
+    }
+    const recipient =
+      entry.type === "send"
+        ? entry.send.target
+        : entry.type === "subsession"
+          ? shortId(entry.call.sessionId)
+          : entry.message.to
+            ? (recipientName(entry.message.to, names) ?? entry.message.toName ?? shortId(entry.message.to))
+            : t("message.unknown");
+    if (!recipientSeen.has(recipient)) {
+      recipientSeen.add(recipient);
+      recipients = recipients ? `${recipients}, ${recipient}` : recipient;
+    }
+  }
+  let others = 0;
+  for (const n of othersByItem.values()) others += n;
   const summary = messageRunSummary(t, { sent: entries.length, received: 0, work: [], failed, running, rows: [] });
   const more = others === 1 ? t("send.moreOne") : others > 1 ? t("send.more", { n: others }) : undefined;
   const failedText = failed > 0 ? ` (${t("tools.failedCount", { n: failed })})` : "";
   const count = `${summary}${failedText}${more ? ` · ${more}` : ""}`;
-  const recipients = [
-    ...new Set(
-      entries.map((entry) =>
-        entry.type === "send"
-          ? entry.send.target
-          : entry.type === "subsession"
-            ? shortId(entry.call.sessionId)
-            : entry.message.to
-              ? (recipientName(entry.message.to, names) ?? entry.message.toName ?? shortId(entry.message.to))
-              : t("message.unknown"),
-      ),
-    ),
-  ].join(", ");
   return (
     <div className="cv-sent-group" data-open={open || undefined} data-live={running || undefined}>
       <MessageGroupHead
@@ -530,7 +557,7 @@ export function SentMessageGroup({
         bodyId={bodyId}
         onToggle={() => setOpen((value) => !value)}
         className={`cv-sent-group__head${running ? " is-live" : ""}`}
-        ariaLabel={[count, recipients].join(". ")}
+        ariaLabel={`${count}. ${recipients}`}
         mark={failed ? <AlertCircle /> : <Envelope />}
       />
       {open && (
