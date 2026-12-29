@@ -47,12 +47,10 @@ extension NativePopupContent {
         let footer = Set((model?.footer ?? []).map(\.id))
         let hairline = max(Metrics.lineWidth(0.5), 0)
         var y = inset
-        if let title { title.frame = NSRect(x: inset + 7, y: y, width: max(0, width - inset * 2 - 14), height: 24); y += 24 }
-        if let search { search.frame = NSRect(x: inset + 4, y: y, width: max(0, width - inset * 2 - 8), height: 28); y += 34 }
-        let tabs = rowViews.filter { rail.contains($0.0.id) }.compactMap { $0.1 as? NativePopupRailTab }
-        var bodyX = inset
-        var listTop = y
-        var railBottom = y
+        if let title { placePopupView(title, NSRect(x: inset + 7, y: y, width: max(0, width - inset * 2 - 14), height: 24)); y += 24 }
+        if let search { placePopupView(search, NSRect(x: inset + 4, y: y, width: max(0, width - inset * 2 - 8), height: 28)); y += 34 }
+        let tabs: [NativePopupRailTab] = rowViews.compactMap { rail.contains($0.0.id) ? ($0.1 as? NativePopupRailTab) : nil }
+        var bodyX = inset, listTop = y, railBottom = y
         switch placement {
         case .symbols, .top:
             let strip = railStrip
@@ -62,7 +60,7 @@ extension NativePopupContent {
             for tab in tabs {
                 let size = tab.preferredSize(available: max(0, width - pad * 2))
                 if x > pad, x + size.width > width - pad { x = pad; line += lineHeight + gap; lineHeight = 0 }
-                tab.frame = NSRect(origin: NSPoint(x: x, y: line), size: size)
+                placePopupView(tab, NSRect(origin: NSPoint(x: x, y: line), size: size))
                 x += size.width + gap
                 lineHeight = max(lineHeight, size.height)
             }
@@ -70,9 +68,9 @@ extension NativePopupContent {
             let total = line + lineHeight + (placement == .symbols ? gap : pad)
             let limit = placement == .symbols ? pad + 3 * PopupStyle.standard.rowHeight + 3 * gap : 132
             let height = min(total, limit)
-            strip?.frame = NSRect(x: 0, y: y, width: width, height: height)
-            strip?.documentView?.frame = NSRect(x: 0, y: 0, width: width, height: total)
-            railDivider?.frame = NSRect(x: 0, y: y + height, width: width, height: hairline)
+            if let strip { placePopupView(strip, NSRect(x: 0, y: y, width: width, height: height)) }
+            if let doc = strip?.documentView { placePopupView(doc, NSRect(x: 0, y: 0, width: width, height: total)) }
+            if let railDivider { placePopupView(railDivider, NSRect(x: 0, y: y + height, width: width, height: hairline)) }
             listTop = y + height + hairline
             railBottom = listTop
         case .left, .compact:
@@ -80,7 +78,7 @@ extension NativePopupContent {
             var tabY = y + Metrics.space1
             for tab in tabs {
                 let size = tab.preferredSize(available: max(0, column - Metrics.space1 * 2))
-                tab.frame = NSRect(origin: NSPoint(x: Metrics.space1, y: tabY), size: size)
+                placePopupView(tab, NSRect(origin: NSPoint(x: Metrics.space1, y: tabY), size: size))
                 tabY += size.height
             }
             railBottom = tabY + Metrics.space1
@@ -90,17 +88,17 @@ extension NativePopupContent {
         var rowY = listTop
         for (row, view) in rowViews where !rail.contains(row.id) && !footer.contains(row.id) {
             let height = rowHeight(row, view: view)
-            view.frame = NSRect(x: bodyX, y: rowY, width: bodyWidth, height: height)
+            placePopupView(view, NSRect(x: bodyX, y: rowY, width: bodyWidth, height: height))
             rowY += height
         }
-        if placement == .left || placement == .compact {
+        if placement == .left || placement == .compact, let railDivider {
             let column = bodyX - inset - hairline
-            railDivider?.frame = NSRect(x: column, y: y, width: hairline, height: max(rowY, railBottom) - y)
+            placePopupView(railDivider, NSRect(x: column, y: y, width: hairline, height: max(rowY, railBottom) - y))
         }
         var bottom = max(rowY, railBottom)
         for (row, view) in rowViews where footer.contains(row.id) {
             let height = rowHeight(row, view: view)
-            view.frame = NSRect(x: inset, y: bottom, width: max(0, width - inset * 2), height: height)
+            placePopupView(view, NSRect(x: inset, y: bottom, width: max(0, width - inset * 2), height: height))
             bottom += height
         }
         // The checked tab stays in view in a strip past its row limit, once per change of tab.
