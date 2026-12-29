@@ -213,12 +213,24 @@ pub(super) fn secret(name: &str) -> Option<Why> {
     if name.starts_with(".env") {
         return Some(Why::EnvFile);
     }
-    let lower = name.to_ascii_lowercase();
-    let key = ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
-        || [".pem", ".p12", ".pfx", ".key"].iter().any(|suffix| lower.ends_with(suffix));
-    key.then_some(Why::KeyFile)
+    let bytes = name.as_bytes();
+    let has_key_prefix = bytes.first().is_some_and(|&b| b == b'i' || b == b'I')
+        && ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"].iter().any(|prefix| {
+            bytes
+                .get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+        });
+    if has_key_prefix {
+        return Some(Why::KeyFile);
+    }
+    let has_key_suffix =
+        bytes.len().checked_sub(4).and_then(|start| bytes.get(start..)).is_some_and(|tail| {
+            tail.first() == Some(&b'.')
+                && [".pem", ".p12", ".pfx", ".key"]
+                    .iter()
+                    .any(|suffix| tail.eq_ignore_ascii_case(suffix.as_bytes()))
+        });
+    has_key_suffix.then_some(Why::KeyFile)
 }
 
 /// Why the untracked file at `relative` (under `top`) stays on this Mac
@@ -264,42 +276,125 @@ const CREDENTIAL_NAMES: &[&str] =
 /// Files of tokens by path (`.config/hub`: hub's GitHub token).
 const CREDENTIAL_FILES: &[&str] = &[".config/hub"];
 
-/// Whether the names of `names` that end at `end` (exclusive) are `path`.
-fn ends_with(names: &[String], end: usize, path: &str) -> bool {
-    let parts: Vec<String> = path.split('/').map(str::to_ascii_lowercase).collect();
-    end.checked_sub(parts.len())
-        .and_then(|start| names.get(start..end))
-        .is_some_and(|tail| tail == parts.as_slice())
+/// Compile-time ASCII first-byte bitmask of the final path component of every entry in `list`.
+/// Lets the hot per-segment scan reject non-matching folder/file names in ~2 cycles with zero drift.
+const fn last_segment_first_byte_mask(mut list: &[&str]) -> u128 {
+    let mut mask = 0u128;
+    while let Some((&entry, rest)) = list.split_first() {
+        let mut bytes = entry.as_bytes();
+        let mut seg_first: Option<u8> = None;
+        let mut at_start = true;
+        while let Some((&b, tail)) = bytes.split_first() {
+            if b == b'/' {
+                at_start = true;
+                seg_first = None;
+            } else if at_start {
+                seg_first = Some(b);
+                at_start = false;
+            }
+            bytes = tail;
+        }
+        if let Some(b) = seg_first {
+            let low = b.to_ascii_lowercase();
+            if low < 128 {
+                mask |= 1u128 << low;
+            }
+        }
+        list = rest;
+    }
+    mask
+}
+
+const CREDENTIAL_FOLDER_FIRST_MASK: u128 = last_segment_first_byte_mask(CREDENTIAL_FOLDERS);
+const CREDENTIAL_NAME_FIRST_MASK: u128 = last_segment_first_byte_mask(CREDENTIAL_NAMES);
+const CREDENTIAL_FILE_FIRST_MASK: u128 = last_segment_first_byte_mask(CREDENTIAL_FILES);
+
+#[inline]
+fn first_byte_in_mask(seg: &str, mask: u128) -> bool {
+    match seg.as_bytes().first() {
+        Some(&b) if b < 128 => (mask & (1u128 << b.to_ascii_lowercase())) != 0,
+        _ => false,
+    }
+}
+
+/// Whether the slash-delimited `prefix` ends with the slash-delimited `pattern`, ASCII
+/// case-insensitively on full path components, with zero heap allocations.
+#[inline]
+fn path_ends_with_ci(prefix: &str, last_seg: &str, pattern: &str) -> bool {
+    let Some((pat_parent, pat_last)) = pattern.rsplit_once('/') else {
+        return last_seg.eq_ignore_ascii_case(pattern);
+    };
+    if !last_seg.eq_ignore_ascii_case(pat_last) {
+        return false;
+    }
+    let Some((pre_parent, _)) = prefix.rsplit_once('/') else {
+        return false;
+    };
+    let mut pat_parts = pat_parent.rsplit('/');
+    let mut pre_parts = pre_parent.rsplit('/');
+    for pat_seg in &mut pat_parts {
+        let Some(pre_seg) = pre_parts.next() else {
+            return false;
+        };
+        if !pre_seg.eq_ignore_ascii_case(pat_seg) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether `relative` (a folder when `folder`) is, or is in, a folder of
 /// keys and logins, or is a file of tokens or passwords: never copied
 /// (gh's `hosts.yml`, Cargo's `credentials.toml`, `.netrc`, ...).
 pub(super) fn credential(relative: &str, folder: bool) -> Option<Why> {
-    let names: Vec<String> = relative.split('/').map(str::to_ascii_lowercase).collect();
-    let folders = if folder { names.len() } else { names.len().saturating_sub(1) };
-    for end in 1..=folders {
-        if CREDENTIAL_FOLDERS.iter().any(|path| ends_with(&names, end, path)) {
-            return Some(Why::CredentialFolder);
+    let mut seg_start = 0usize;
+    for (slash_idx, _) in relative.match_indices('/') {
+        let seg = relative.get(seg_start..slash_idx).unwrap_or("");
+        if first_byte_in_mask(seg, CREDENTIAL_FOLDER_FIRST_MASK) {
+            let prefix = relative.get(..slash_idx).unwrap_or("");
+            if CREDENTIAL_FOLDERS.iter().any(|path| path_ends_with_ci(prefix, seg, path)) {
+                return Some(Why::CredentialFolder);
+            }
         }
+        seg_start = slash_idx.saturating_add(1);
     }
+    let last = relative.get(seg_start..).unwrap_or("");
     if folder {
-        return None;
+        return (first_byte_in_mask(last, CREDENTIAL_FOLDER_FIRST_MASK)
+            && CREDENTIAL_FOLDERS.iter().any(|path| path_ends_with_ci(relative, last, path)))
+        .then_some(Why::CredentialFolder);
     }
-    let last = names.last().map_or("", String::as_str);
-    (CREDENTIAL_NAMES.contains(&last)
-        || CREDENTIAL_FILES.iter().any(|path| ends_with(&names, names.len(), path)))
-    .then_some(Why::CredentialFile)
+    let is_cred_name = first_byte_in_mask(last, CREDENTIAL_NAME_FIRST_MASK)
+        && CREDENTIAL_NAMES.iter().any(|&name| last.eq_ignore_ascii_case(name));
+    let is_cred_file = !is_cred_name
+        && first_byte_in_mask(last, CREDENTIAL_FILE_FIRST_MASK)
+        && CREDENTIAL_FILES.iter().any(|path| path_ends_with_ci(relative, last, path));
+    (is_cred_name || is_cred_file).then_some(Why::CredentialFile)
 }
 
 /// The first of [`CREDENTIAL_FOLDERS`] that the canonical `folder` is in anywhere on this Mac
 /// (`/Users/me/backup/.aws`), in any case: a copy of it would hold only the files inside, whose
 /// own names say nothing. Mirrors the App's `AgentPaneCloudFolderRefusal.nestedSecretFolder`.
 pub fn credential_folder_of(folder: &str) -> Option<&'static str> {
-    let names: Vec<String> = folder.split('/').map(str::to_ascii_lowercase).collect();
-    (1..=names.len()).find_map(|end| {
-        CREDENTIAL_FOLDERS.iter().copied().find(|path| ends_with(&names, end, path))
-    })
+    let mut seg_start = 0usize;
+    for (slash_idx, _) in folder.match_indices('/') {
+        let seg = folder.get(seg_start..slash_idx).unwrap_or("");
+        if first_byte_in_mask(seg, CREDENTIAL_FOLDER_FIRST_MASK) {
+            let prefix = folder.get(..slash_idx).unwrap_or("");
+            if let Some(matched) =
+                CREDENTIAL_FOLDERS.iter().copied().find(|path| path_ends_with_ci(prefix, seg, path))
+            {
+                return Some(matched);
+            }
+        }
+        seg_start = slash_idx.saturating_add(1);
+    }
+    let last = folder.get(seg_start..).unwrap_or("");
+    if first_byte_in_mask(last, CREDENTIAL_FOLDER_FIRST_MASK) {
+        CREDENTIAL_FOLDERS.iter().copied().find(|path| path_ends_with_ci(folder, last, path))
+    } else {
+        None
+    }
 }
 
 /// Why an untracked file at `relative` (in its working copy) stays on this Mac as a credential, for the
@@ -328,10 +423,19 @@ pub fn home_credential_folder(folder: &str, home: &str) -> Option<&'static str> 
 /// Whether `path` is `root` or inside it, by path components and in any case (this Mac's disk does
 /// not tell `~/.SSH` from `~/.ssh`). The root `/` holds every path.
 pub fn within(path: &str, root: &str) -> bool {
-    let (root, path) = (root.trim_end_matches('/').to_lowercase(), path.to_lowercase());
-    root.is_empty()
-        || path == root
-        || path.strip_prefix(&root).is_some_and(|rest| rest.starts_with('/'))
+    let root_trimmed = root.trim_end_matches('/');
+    if root_trimmed.is_empty() {
+        return true;
+    }
+    if path.is_ascii() && root_trimmed.is_ascii() {
+        let pb = path.as_bytes();
+        let rb = root_trimmed.as_bytes();
+        return pb.len() >= rb.len()
+            && pb.get(..rb.len()).is_some_and(|head| head.eq_ignore_ascii_case(rb))
+            && (pb.len() == rb.len() || pb.get(rb.len()) == Some(&b'/'));
+    }
+    let (root, path) = (root_trimmed.to_lowercase(), path.to_lowercase());
+    path == root || path.strip_prefix(&root).is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Whether the folder `name` in `dir` is a dependency or build folder its

@@ -43,3 +43,20 @@ fn apply_writes_the_files_under_a_test_root() {
     let hosts = std::fs::read_to_string(root.path().join("etc/hosts")).unwrap();
     assert!(hosts.contains(&format!("127.0.1.1\t{name}")) && !hosts.contains(" cmux\n"), "{hosts}");
 }
+
+#[test]
+fn for_machine_and_hosts_with_handle_edge_cases() {
+    // Non-ASCII and leading/trailing dashes are stripped cleanly.
+    assert_eq!(for_machine("vm_---AbC_123---é---").as_deref(), Some("cmux-abc123"));
+    assert_eq!(for_machine("vm_---"), None);
+
+    // Duplicate 127.0.1.1 lines collapse into a single replacement, empty input adds one line.
+    assert_eq!(hosts_with("", "cmux-x"), "127.0.1.1\tcmux-x\n");
+    assert_eq!(
+        hosts_with(
+            "127.0.0.1\tlocalhost\n127.0.1.1\told1\n127.0.1.1\told2\n::1\tlocalhost\n",
+            "cmux-new"
+        ),
+        "127.0.0.1\tlocalhost\n127.0.1.1\tcmux-new\n::1\tlocalhost\n",
+    );
+}

@@ -7,7 +7,16 @@ import CmuxNextMobile
 @MainActor enum IPhoneHostOffline {
     /// The account (Stack user id) of a running key.
     static func owner(of key: String) -> String? {
-        key.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init).flatMap { $0.isEmpty ? nil : $0 }
+        var copy = key
+        return copy.withUTF8 { buf in
+            let n = buf.count
+            guard n > 0 else { return nil }
+            var i = 0
+            while i < n && buf[i] != 0 { i += 1 }
+            if i == 0 { return nil }
+            if i == n { return key }
+            return String(decoding: buf[0..<i], as: UTF8.self)
+        }
     }
 
     /// Why the hostd of `running` stops when the host wants `account` with connections `allowed`: connections

@@ -26,34 +26,137 @@ const KNOWN: Record<string, string> = {
   chief: "Chief",
 };
 
+const KNOWN_MAP = new Map<string, string>(Object.entries(KNOWN));
+const CACHE_LIMIT = 256;
+const knownNameCache = new Map<string, string | undefined>();
+const displayNameCache = new Map<string, string>();
+
 /// acpmux's harness id of the bridge a Cloud v2 chat runs on (cloudV2.ts `CLOUD_V2_HARNESS`): cmux's own wiring,
 /// no agent the person picked, so nothing names it to them. Where only the harness is known it is the place, never
 /// the profile's name ("Cloud V2").
 const CLOUD_BRIDGE = "cloud-v2";
 const CLOUD_BRIDGE_NAME = "Cloud"; // l10n-allow: the product's name for the place, as KNOWN's names are.
+const CLOUD_V2_NAME_RE = /^cloud[ -]?v2$/i;
+const WORD_SEP_RE = /[-_\s]+/;
+
+function setBounded<V>(cache: Map<string, V>, key: string, value: V): void {
+  if (cache.size >= CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
+
+function isAsciiWordSep(code: number): boolean {
+  return (
+    code === 45 || // -
+    code === 95 || // _
+    code === 32 || // space
+    code === 9 || // \t
+    code === 10 || // \n
+    code === 11 || // \v
+    code === 12 || // \f
+    code === 13 // \r
+  );
+}
+
+function titleCaseId(id: string): string {
+  const len = id.length;
+  let out = "";
+  let i = 0;
+  while (i < len) {
+    while (i < len) {
+      const c = id.charCodeAt(i);
+      if (c >= 128) {
+        const words = id.split(WORD_SEP_RE).filter(Boolean);
+        return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ") || id;
+      }
+      if (!isAsciiWordSep(c)) break;
+      i += 1;
+    }
+    if (i >= len) break;
+    const start = i;
+    while (i < len) {
+      const c = id.charCodeAt(i);
+      if (c >= 128) {
+        const words = id.split(WORD_SEP_RE).filter(Boolean);
+        return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ") || id;
+      }
+      if (isAsciiWordSep(c)) break;
+      i += 1;
+    }
+    const first = id.charCodeAt(start);
+    const head = first >= 97 && first <= 122 ? String.fromCharCode(first - 32) : id[start]!;
+    const word = i - start === 1 ? head : head + id.slice(start + 1, i);
+    out = out ? `${out} ${word}` : word;
+  }
+  return out || id;
+}
 
 /// The agent's name for a harness id. Variants share their agent's name ("claude-sr" is
 /// Claude Code); an unknown id is title-cased ("my-agent" is "My Agent").
 export function agentDisplayName(id: string): string {
   if (id === CLOUD_BRIDGE) return CLOUD_BRIDGE_NAME;
-  const words = id.split(/[-_\s]+/).filter(Boolean);
+  const direct = KNOWN_MAP.get(id);
+  if (direct !== undefined) return direct;
+  const cached = displayNameCache.get(id);
+  if (cached !== undefined) return cached;
   const known = knownAgentName(id);
-  if (known) return known;
-  return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ") || id;
+  const result = known ?? titleCaseId(id);
+  setBounded(displayNameCache, id, result);
+  return result;
 }
 
 /// The name of the agent this app knows a harness id or program as ("claude-sr" is Claude Code), or
 /// undefined for one it does not know ("cmux", "my-agent").
 export function knownAgentName(id: string): string | undefined {
-  const key = agentKey(id);
-  return key && Object.hasOwn(KNOWN, key) ? KNOWN[key] : undefined;
+  if (!id) return undefined;
+  const direct = KNOWN_MAP.get(id);
+  if (direct !== undefined) return direct;
+  if (knownNameCache.has(id)) return knownNameCache.get(id);
+  const len = id.length;
+  let i = 0;
+  let hasUpper = false;
+  while (i < len) {
+    const c = id.charCodeAt(i);
+    if (c >= 128) {
+      const key = agentKey(id);
+      const found = key ? KNOWN_MAP.get(key) : undefined;
+      setBounded(knownNameCache, id, found);
+      return found;
+    }
+    if (!isAsciiWordSep(c)) break;
+    i += 1;
+  }
+  if (i >= len) {
+    setBounded(knownNameCache, id, undefined);
+    return undefined;
+  }
+  const start = i;
+  while (i < len) {
+    const c = id.charCodeAt(i);
+    if (c >= 128) {
+      const key = agentKey(id);
+      const found = key ? KNOWN_MAP.get(key) : undefined;
+      setBounded(knownNameCache, id, found);
+      return found;
+    }
+    if (isAsciiWordSep(c)) break;
+    if (c >= 65 && c <= 90) hasUpper = true;
+    i += 1;
+  }
+  const raw = start === 0 && i === len ? id : id.slice(start, i);
+  const key = hasUpper ? raw.toLowerCase() : raw;
+  const found = KNOWN_MAP.get(key);
+  setBounded(knownNameCache, id, found);
+  return found;
 }
 
 /// The catalog's name when the daemon gave a real one, else the display name for the id.
 export function agentName(id: string, name?: string): string {
   // The bridge's profile name ("Cloud V2") is never said: the place is. A name a picker gave its entry (the agent
   // the chat runs, or cmux for the plan's included models) is that entry's.
-  if (id === CLOUD_BRIDGE && (!name || name === id || /^cloud[ -]?v2$/i.test(name))) return agentDisplayName(id);
+  if (id === CLOUD_BRIDGE && (!name || name === id || CLOUD_V2_NAME_RE.test(name))) return agentDisplayName(id);
   return name && name !== id ? name : agentDisplayName(id);
 }
 
@@ -62,8 +165,22 @@ export function agentName(id: string, name?: string): string {
 /// else "Cloud" while it has said no model. Any other chat: its harness's name (`agentName`).
 export function chatAgentName(chat: { harness: string; model?: string | undefined }, name?: string): string {
   if (chat.harness !== CLOUD_BRIDGE) return agentName(chat.harness, name);
-  const head = chat.model?.split("/")[0];
-  return (head && head !== chat.model ? knownAgentName(head) : undefined) ?? agentDisplayName(CLOUD_BRIDGE);
+  const model = chat.model;
+  if (model) {
+    const slash = model.indexOf("/");
+    if (slash > 0) {
+      const known = knownAgentName(model.slice(0, slash));
+      if (known) return known;
+    }
+  }
+  return CLOUD_BRIDGE_NAME;
+}
+
+function hasRealModel(models: readonly { id: string; name?: string }[]): boolean {
+  for (let i = 0; i < models.length; i += 1) {
+    if (!isDefaultChoice(models[i]!)) return true;
+  }
+  return false;
 }
 
 /// The model chip's label when the chat's harness offers no models at all (its catalog row and
@@ -76,8 +193,7 @@ export function modelChipFallback(
 ): string | undefined {
   // acpmux lists a harness that reports none with its agent's default only (`default (agent's
   // choice)`), which the picker never shows as a row: that is no model either.
-  const real = (models: readonly { id: string; name?: string }[]) => models.some((m) => !isDefaultChoice(m));
-  if (!entry || real(entry.models) || real(sessionModels)) return undefined;
+  if (!entry || hasRealModel(entry.models) || hasRealModel(sessionModels)) return undefined;
   return agentName(entry.id, entry.name);
 }
 

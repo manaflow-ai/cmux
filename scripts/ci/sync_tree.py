@@ -33,10 +33,12 @@ Usage: sync_tree.py SOURCE DESTINATION [--keep NAME]... [--exclude RELPATH]... [
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 import shutil
 import stat
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -51,6 +53,22 @@ class Counts:
         self.identical = 0
         self.vanished = 0
 
+    def merge(self, other: "Counts") -> None:
+        self.seen += other.seen
+        self.copied += other.copied
+        self.copied_bytes += other.copied_bytes
+        self.removed += other.removed
+        self.links += other.links
+        self.identical += other.identical
+        self.vanished += other.vanished
+
+
+def _sync_workers() -> int:
+    raw = os.environ.get("CMUX_SYNC_TREE_JOBS", "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return min(16, max(4, (os.cpu_count() or 4) * 2))
+
 
 def remove(path: str) -> None:
     try:
@@ -64,13 +82,14 @@ def remove(path: str) -> None:
 
 
 def copy_file(src: str, dst: str, entry_stat: os.stat_result, counts: Counts, now: bool = False) -> None:
-    tmp = f"{dst}.sync-tree.{os.getpid()}"
+    tmp = f"{dst}.sync-tree.{os.getpid()}.{threading.get_ident()}"
     try:
-        shutil.copy2(src, tmp, follow_symlinks=False)
+        shutil.copyfile(src, tmp, follow_symlinks=False)
         if now:
             os.utime(tmp, follow_symlinks=False)
         else:
             os.utime(tmp, ns=(entry_stat.st_atime_ns, entry_stat.st_mtime_ns), follow_symlinks=False)
+        os.chmod(tmp, stat.S_IMODE(entry_stat.st_mode))
         os.replace(tmp, dst)
     except BaseException:
         try:
@@ -82,11 +101,14 @@ def copy_file(src: str, dst: str, entry_stat: os.stat_result, counts: Counts, no
     counts.copied_bytes += entry_stat.st_size
 
 
-def same_content(source: str, destination: str) -> bool:
+def same_content(source: str, destination: str, size: int | None = None) -> bool:
+    if size == 0:
+        return True
+    chunk_size = 256 * 1024 if size is None else max(1, min(size, 256 * 1024))
     with open(source, "rb") as left, open(destination, "rb") as right:
         while True:
-            chunk = left.read(256 * 1024)
-            if chunk != right.read(256 * 1024):
+            chunk = left.read(chunk_size)
+            if chunk != right.read(chunk_size):
                 return False
             if not chunk:
                 return True
@@ -101,8 +123,25 @@ def normalize_exclude(paths: list[str] | frozenset[str]) -> frozenset[str]:
     return frozenset(normalized)
 
 
+def _exclude_ancestors(exclude: frozenset[str]) -> frozenset[str]:
+    if not exclude:
+        return frozenset()
+    ancestors: set[str] = {""}
+    for path in exclude:
+        parent = path.rpartition("/")[0]
+        while parent:
+            ancestors.add(parent)
+            parent = parent.rpartition("/")[0]
+    return frozenset(ancestors)
+
+
 def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_content: bool,
-             identical_times: bool = False, exclude: frozenset[str] = frozenset(), rel: str = "") -> None:
+             identical_times: bool = False, exclude: frozenset[str] = frozenset(), rel: str = "",
+             exclude_ancestors: frozenset[str] | None = None,
+             split_depth: int = -1,
+             deferred: list[tuple[str, str, str, frozenset[str], frozenset[str]]] | None = None) -> None:
+    if exclude_ancestors is None:
+        exclude_ancestors = _exclude_ancestors(exclude)
     try:
         dst_entries = {entry.name: entry for entry in os.scandir(dst)}
     except FileNotFoundError:
@@ -121,7 +160,7 @@ def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_co
             seen.add(name)
             continue
         child_rel = f"{rel}/{name}" if rel else name
-        if child_rel in exclude:
+        if exclude and child_rel in exclude:
             # Excluded subtrees are neither walked in SOURCE nor retained in DESTINATION.
             continue
         counts.seen += 1
@@ -157,18 +196,27 @@ def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_co
                 os.mkdir(target)
             if have_st is None or stat.S_IMODE(have_st.st_mode) != stat.S_IMODE(st.st_mode):
                 os.chmod(target, stat.S_IMODE(st.st_mode))
-            sync_dir(entry.path, target, frozenset(), counts, verify_content, identical_times, exclude, child_rel)
+            child_excl = exclude if child_rel in exclude_ancestors else frozenset()
+            child_anc = exclude_ancestors if child_excl else frozenset()
+            if split_depth == 0 and deferred is not None:
+                deferred.append((entry.path, target, child_rel, child_excl, child_anc))
+            else:
+                next_depth = split_depth - 1 if split_depth > 0 else -1
+                sync_dir(
+                    entry.path, target, frozenset(), counts, verify_content, identical_times,
+                    child_excl, child_rel, child_anc, next_depth, deferred,
+                )
         elif stat.S_ISREG(st.st_mode):
             try:
                 if have_st is not None:
                     if (stat.S_ISREG(have_st.st_mode) and have_st.st_size == st.st_size
                             and have_st.st_mtime_ns == st.st_mtime_ns
-                            and (not verify_content or same_content(entry.path, target))):
+                            and (not verify_content or same_content(entry.path, target, st.st_size))):
                         if stat.S_IMODE(have_st.st_mode) != stat.S_IMODE(st.st_mode):
                             os.chmod(target, stat.S_IMODE(st.st_mode))
                         continue
                     if (identical_times and stat.S_ISREG(have_st.st_mode) and have_st.st_size == st.st_size
-                            and same_content(entry.path, target)):
+                            and same_content(entry.path, target, st.st_size)):
                         if stat.S_IMODE(have_st.st_mode) != stat.S_IMODE(st.st_mode):
                             os.chmod(target, stat.S_IMODE(st.st_mode))
                         counts.identical += 1
@@ -191,6 +239,16 @@ def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_co
         counts.removed += 1
 
 
+def _sync_subtree(task: tuple[str, str, str, frozenset[str], frozenset[str], bool, bool]) -> Counts:
+    src_dir, dst_dir, rel, child_excl, child_anc, verify_content, identical_times = task
+    local = Counts()
+    sync_dir(
+        src_dir, dst_dir, frozenset(), local, verify_content, identical_times,
+        child_excl, rel, child_anc,
+    )
+    return local
+
+
 def sync_tree(source: Path, destination: Path, keep: frozenset[str] = frozenset(), *,
               verify_content: bool = False, identical_times: bool = False,
               exclude: frozenset[str] = frozenset()) -> Counts:
@@ -200,8 +258,30 @@ def sync_tree(source: Path, destination: Path, keep: frozenset[str] = frozenset(
         destination.unlink()
     destination.mkdir(parents=True, exist_ok=True)
     counts = Counts()
+    norm_excl = normalize_exclude(exclude)
+    ancestors = _exclude_ancestors(norm_excl)
+    workers = _sync_workers()
+    if workers <= 1:
+        sync_dir(str(source), str(destination), keep, counts, verify_content, identical_times,
+                 norm_excl, "", ancestors)
+        return counts
+    deferred: list[tuple[str, str, str, frozenset[str], frozenset[str]]] = []
+    # Split at depth 2 (third-level subtrees such as Packages/macOS/*, Packages/Shared/*,
+    # cmux-tui/crates/*, .git/objects/*) so workers balance evenly across hundreds of
+    # disjoint subtrees with zero straggler tail and zero lock contention.
     sync_dir(str(source), str(destination), keep, counts, verify_content, identical_times,
-             normalize_exclude(exclude))
+             norm_excl, "", ancestors, split_depth=2, deferred=deferred)
+    if len(deferred) == 1:
+        s_dir, d_dir, rel, c_excl, c_anc = deferred[0]
+        sync_dir(s_dir, d_dir, frozenset(), counts, verify_content, identical_times, c_excl, rel, c_anc)
+    elif len(deferred) > 1:
+        tasks = [
+            (s_dir, d_dir, rel, c_excl, c_anc, verify_content, identical_times)
+            for s_dir, d_dir, rel, c_excl, c_anc in deferred
+        ]
+        with ThreadPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
+            for sub_counts in pool.map(_sync_subtree, tasks):
+                counts.merge(sub_counts)
     return counts
 
 
