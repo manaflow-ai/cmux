@@ -28,6 +28,7 @@
 // newest card last, a top deck first. Gathered, only the front card can be reached, and focusing it
 // spreads the deck. Tab leaving the deck goes to the nearest control on screen that way
 // (tabReach.ts), never to one with no box or to a transcript row drawn past the viewport's edge.
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { observeElementResize } from "./sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -267,33 +268,56 @@ export function NoticeDeck({
 
   // Natural heights, read once per change of the cards or of the deck's width.
   useLayoutEffect(() => {
-    // Every card at its natural height first, then every read, then every restore: one layout for
-    // the deck, not one per card.
-    const open: [string, HTMLElement][] = [];
-    for (const card of shown) {
-      if (card.phase === "leaving") continue;
-      const element = elements.current.get(card.entry.spec.id);
-      if (element) open.push([card.entry.spec.id, element]);
+    const doc = deck.current?.ownerDocument ?? document;
+    const measure = () => {
+      if (isPageHidden(doc)) return;
+      // Every card at its natural height first, then every read, then every restore: one layout for
+      // the deck, not one per card.
+      const open: [string, HTMLElement][] = [];
+      for (const card of shown) {
+        if (card.phase === "leaving") continue;
+        const element = elements.current.get(card.entry.spec.id);
+        if (element) open.push([card.entry.spec.id, element]);
+      }
+      for (const [, element] of open) element.style.setProperty("--ui-notice-deck-card-h", "auto");
+      // offsetHeight: the layout height, which the card's scale leaves alone.
+      const measured = new Map<string, number>(
+        open.map(([id, element]) => [id, (element.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0]),
+      );
+      for (const [, element] of open) element.style.removeProperty("--ui-notice-deck-card-h");
+      setHeights((current) => {
+        if (current.size === measured.size && [...measured].every(([id, height]) => current.get(id) === height))
+          return current;
+        return measured;
+      });
+    };
+    if (!isPageHidden(doc)) {
+      measure();
+      return undefined;
     }
-    for (const [, element] of open) element.style.setProperty("--ui-notice-deck-card-h", "auto");
-    // offsetHeight: the layout height, which the card's scale leaves alone.
-    const measured = new Map<string, number>(
-      open.map(([id, element]) => [id, (element.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0]),
-    );
-    for (const [, element] of open) element.style.removeProperty("--ui-notice-deck-card-h");
-    setHeights((current) => {
-      if (current.size === measured.size && [...measured].every(([id, height]) => current.get(id) === height))
-        return current;
-      return measured;
-    });
+    let stopVisible: (() => void) | undefined;
+    stopVisible = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stopVisible?.();
+      stopVisible = undefined;
+      measure();
+    }, doc);
+    return () => {
+      stopVisible?.();
+    };
   }, [shown, width]);
 
   useLayoutEffect(() => {
     const element = deck.current;
     if (!element) return;
-    let lastWidth = Math.round(element.clientWidth);
-    if (lastWidth > 0) setWidth(lastWidth);
-    return observeElementResize(element, (entry) => {
+    const doc = element.ownerDocument;
+    let lastWidth = 0;
+    if (!isPageHidden(doc)) {
+      lastWidth = Math.round(element.clientWidth);
+      if (lastWidth > 0) setWidth(lastWidth);
+    }
+    const stopResize = observeElementResize(element, (entry) => {
+      if (isPageHidden(doc)) return;
       const raw = entry?.contentRect?.width;
       const next = Math.round(raw && raw > 0 ? raw : element.clientWidth);
       if (next <= 0 || next === lastWidth) return;
@@ -302,6 +326,17 @@ export function NoticeDeck({
         flushSync(() => setWidth(next));
       };
     });
+    const stopVisible = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      const next = Math.round(element.clientWidth);
+      if (next <= 0 || next === lastWidth) return;
+      lastWidth = next;
+      setWidth(next);
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisible();
+    };
   }, []);
 
   // A new card's start must be drawn before it moves to its place, or no transition runs. A card
@@ -309,6 +344,14 @@ export function NoticeDeck({
   useLayoutEffect(() => {
     const arriving = shown.filter((card) => card.phase === "from" || card.phase === "fly");
     if (arriving.length === 0) return;
+    const doc = deck.current?.ownerDocument ?? document;
+    if (isPageHidden(doc)) {
+      for (const card of arriving) flights?.delete(card.entry.spec.id);
+      setCards((current) =>
+        current.map((card) => (card.phase === "from" || card.phase === "fly" ? { ...card, phase: "shown" } : card)),
+      );
+      return;
+    }
     // Every place is read before any start is written, then the starts are drawn together: one
     // layout for the deck, not one per card.
     const starts: { element: HTMLElement; from?: DOMRect; to?: DOMRect }[] = [];

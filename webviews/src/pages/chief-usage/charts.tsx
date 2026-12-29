@@ -3,6 +3,7 @@
 // (styles.css), and a hover tooltip per bucket. Every design under designs/ draws from these.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import type { Strings } from "../shared/i18n";
 import {
@@ -40,9 +41,14 @@ function useWidth(fallback = 640) {
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    let lastWidth = Math.round(node.clientWidth);
-    if (lastWidth > 0) setWidth(lastWidth);
-    return observeElementResize(node, (entry) => {
+    const doc = node.ownerDocument;
+    let lastWidth = 0;
+    if (!isPageHidden(doc)) {
+      lastWidth = Math.round(node.clientWidth);
+      if (lastWidth > 0) setWidth(lastWidth);
+    }
+    const stopResize = observeElementResize(node, (entry) => {
+      if (isPageHidden(doc)) return;
       const raw = entry?.contentRect?.width;
       const next = Math.round(raw && raw > 0 ? raw : node.clientWidth);
       if (next <= 0 || next === lastWidth) return;
@@ -51,6 +57,17 @@ function useWidth(fallback = 640) {
         flushSync(() => setWidth(next));
       };
     });
+    const stopVisible = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      const next = Math.round(node.clientWidth);
+      if (next <= 0 || next === lastWidth) return;
+      lastWidth = next;
+      setWidth(next);
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisible();
+    };
   }, []);
   return { ref, width };
 }

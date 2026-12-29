@@ -28,6 +28,7 @@
 //
 // The saved report-disclosure look keeps its inline Markdown report. Its row toggles the report;
 // the agent name opens the agent's view (doneReport.experiment.ts).
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, useEffect } from "react";
 import { flushSync } from "react-dom";
@@ -499,12 +500,16 @@ function ReportPreview({ report, onOpenView }: { report: WholeReport; onOpenView
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || open) return;
+    const doc = node.ownerDocument;
     const readLong = () => node.scrollHeight - node.clientHeight > 1;
-    let lastLong = readLong();
-    setLong(lastLong);
+    let lastLong: boolean | undefined;
+    if (!isPageHidden(doc)) {
+      lastLong = readLong();
+      setLong(lastLong);
+    }
     // Stops with the effect: the cleanup unsubscribes when the text changes, it opens or unmounts.
-    return observeElementResize(node, () => {
-      if (node.clientHeight <= 0) return;
+    const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc) || node.clientHeight <= 0) return;
       const next = readLong();
       if (next === lastLong) return;
       lastLong = next;
@@ -512,6 +517,17 @@ function ReportPreview({ report, onOpenView }: { report: WholeReport; onOpenView
         flushSync(() => setLong(next));
       };
     });
+    const stopVisible = onPageVisibilityChange((hidden) => {
+      if (hidden || (node.clientHeight <= 0 && lastLong !== undefined)) return;
+      const next = readLong();
+      if (next === lastLong) return;
+      lastLong = next;
+      setLong(next);
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisible();
+    };
   }, [text, open]);
   return (
     <div className="cv-subagent-done__report">
