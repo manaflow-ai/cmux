@@ -121,6 +121,7 @@ export function MoveProgress({
     const start = Date.now();
     const dueAt = start + linger;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
     let active = true;
     const clear = () => {
       if (timer !== undefined) {
@@ -128,10 +129,16 @@ export function MoveProgress({
         timer = undefined;
       }
     };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
     const dismiss = () => {
       timer = undefined;
       if (!active) return;
-      active = false;
+      stop();
       setGone(true);
     };
     const arm = (at: number) => {
@@ -144,17 +151,15 @@ export function MoveProgress({
       // timeout: finished move banner linger timer; hibernates while hidden.
       timer = setTimeout(dismiss, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
-    return () => {
-      active = false;
-      clear();
-      unsubscribe();
-    };
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [move.state, move.startedMs, linger]);
   if (gone) return null;
   const actions = moveActions(move);

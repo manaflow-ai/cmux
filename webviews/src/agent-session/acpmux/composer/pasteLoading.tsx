@@ -35,6 +35,7 @@ export function PasteLoadingMark({
     const start = Date.now();
     const dueAt = start + LATE_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
     let active = true;
     const clear = () => {
       if (timer !== undefined) {
@@ -42,10 +43,16 @@ export function PasteLoadingMark({
         timer = undefined;
       }
     };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
     const reveal = () => {
       timer = undefined;
       if (!active) return;
-      active = false;
+      stop();
       setLate(true);
     };
     const arm = (at: number) => {
@@ -58,17 +65,15 @@ export function PasteLoadingMark({
       // timeout: a quick read shows no indicator at all; hibernates while hidden and clears when the tile leaves.
       timer = setTimeout(reveal, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
-    return () => {
-      active = false;
-      clear();
-      unsubscribe();
-    };
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, []);
   const lateAttr = late ? LATE_ATTR : EMPTY_ATTR;
   if (upload)

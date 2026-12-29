@@ -118,6 +118,7 @@ export function useMentionSearch(search: FileSearchSource | undefined, query: st
     const start = Date.now();
     const dueAt = start + MENTION_DEBOUNCE_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
     let active = true;
     const clear = () => {
       if (timer !== undefined) {
@@ -125,10 +126,16 @@ export function useMentionSearch(search: FileSearchSource | undefined, query: st
         timer = undefined;
       }
     };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
     const run = () => {
       timer = undefined;
       if (!active) return;
-      active = false;
+      stop();
       search(text).then(
         (reply) => {
           if (ask !== generation.current) return;
@@ -150,17 +157,15 @@ export function useMentionSearch(search: FileSearchSource | undefined, query: st
       // timeout: mention file-search typing debounce; hibernates while hidden.
       timer = setTimeout(run, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
-    return () => {
-      active = false;
-      clear();
-      unsubscribe();
-    };
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [search, query]);
   return state;
 }

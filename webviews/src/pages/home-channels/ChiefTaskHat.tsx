@@ -53,12 +53,23 @@ export function ChiefTaskHat({
     if (nextAt === undefined) return;
     const start = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
     let active = true;
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
         timer = undefined;
       }
+    };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const expire = () => {
+      stop();
+      setExpired((n) => n + 1);
     };
     const fire = () => {
       timer = undefined;
@@ -69,31 +80,27 @@ export function ChiefTaskHat({
         if (!isPageHidden()) arm(now);
         return;
       }
-      active = false;
-      setExpired((n) => n + 1);
+      expire();
     };
     const arm = (currentNow: number) => {
       if (!active || timer !== undefined) return;
       const left = nextAt - currentNow;
       if (left <= 0) {
-        active = false;
-        setExpired((n) => n + 1);
+        expire();
         return;
       }
       // timeout: next Chief task expiry/stall boundary; hibernates while hidden.
       timer = setTimeout(fire, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
-    return () => {
-      active = false;
-      clear();
-      unsubscribe();
-    };
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [nextAt]);
   if (!tasks.length) return null;
   const at = fixedNow ?? now;

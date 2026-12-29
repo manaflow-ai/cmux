@@ -103,6 +103,7 @@ function SlotScene({
     const start = Date.now();
     const dueAt = start + deadlineMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
     let active = true;
     const clear = () => {
       if (timer !== undefined) {
@@ -110,10 +111,16 @@ function SlotScene({
         timer = undefined;
       }
     };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
     const expire = () => {
       timer = undefined;
       if (!active) return;
-      active = false;
+      stop();
       mount.stop();
       gone(`it did not draw within ${deadlineMs / 1000} s`);
     };
@@ -127,17 +134,15 @@ function SlotScene({
       // timeout: New Tab extension scene draw budget; hibernates while parked/hidden.
       timer = setTimeout(expire, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
-    return () => {
-      active = false;
-      clear();
-      unsubscribe();
-    };
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [mount, drawn, deadlineMs]);
   return (
     <div className="nt-app-slot-body" data-status={status.state} aria-busy={!drawn}>

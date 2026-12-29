@@ -264,6 +264,7 @@ function Poster({ video, width, height }: { video: SentVideo; width: number; hei
     const start = Date.now();
     const dueAt = start + delay;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
     let active = true;
     const clear = () => {
       if (timer !== undefined) {
@@ -271,10 +272,16 @@ function Poster({ video, width, height }: { video: SentVideo; width: number; hei
         timer = undefined;
       }
     };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
     const trigger = () => {
       timer = undefined;
       if (!active) return;
-      active = false;
+      stop();
       retry.current();
     };
     const arm = (at: number) => {
@@ -287,17 +294,15 @@ function Poster({ video, width, height }: { video: SentVideo; width: number; hei
       // timeout: video poster retry backoff; hibernates while hidden.
       timer = setTimeout(trigger, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
-    return () => {
-      active = false;
-      clear();
-      unsubscribe();
-    };
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [shown.status, image.id]);
   // A poster never read (imageEntries.ts IMAGE_READ_MS) leaves the tile its plain slot with the play
   // glyph: the video still plays; only its picture is missing.

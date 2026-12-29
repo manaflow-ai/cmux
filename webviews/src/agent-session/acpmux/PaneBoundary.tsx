@@ -83,46 +83,46 @@ export class PaneBoundary extends Component<Props, State> {
     const start = Date.now();
     const dueAt = start + STABLE_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let done = false;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
         timer = undefined;
       }
     };
-    const finish = () => {
-      if (done) return;
-      done = true;
+    const stop = () => {
+      active = false;
       clear();
-      unsubscribe();
+      unsubscribe?.();
+      unsubscribe = undefined;
       this.stopStable = undefined;
+    };
+    const finish = () => {
+      timer = undefined;
+      if (!active) return;
+      stop();
       if (!this.state.failed) writeReloads(undefined);
     };
     const arm = (at: number) => {
-      if (done || timer !== undefined) return;
+      if (!active || timer !== undefined) return;
       const left = dueAt - at;
       if (left <= 0) {
         finish();
         return;
       }
       // timeout: 30s pane stability window before clearing reload backoff; hibernates while hidden.
-      timer = setTimeout(() => {
-        timer = undefined;
-        finish();
-      }, left);
+      timer = setTimeout(finish, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (done) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
-    this.stopStable = () => {
-      done = true;
-      clear();
-      unsubscribe();
-      this.stopStable = undefined;
-    };
+    this.stopStable = stop;
     if (!isPageHidden()) arm(start);
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
   }
 
   componentWillUnmount() {

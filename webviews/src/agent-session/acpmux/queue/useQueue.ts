@@ -144,6 +144,7 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
     const start = Date.now();
     const dueAt = start + SETTLE_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
     let active = true;
     const clear = () => {
       if (timer !== undefined) {
@@ -151,10 +152,16 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
         timer = undefined;
       }
     };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
     const trigger = () => {
       timer = undefined;
       if (!active) return;
-      active = false;
+      stop();
       read();
     };
     const arm = (at: number) => {
@@ -167,17 +174,15 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
       // timeout: review-queue refresh burst settle timer; hibernates while hidden.
       timer = setTimeout(trigger, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
-    return () => {
-      active = false;
-      clear();
-      unsubscribe();
-    };
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [refreshKey, read, cache]);
 
   return { state, refresh: read };

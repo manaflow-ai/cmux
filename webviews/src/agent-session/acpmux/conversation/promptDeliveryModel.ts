@@ -35,6 +35,7 @@ export function usePendingShown(delivery: PromptDelivery | undefined, queued = f
     const start = Date.now();
     const dueAt = sentAt + PENDING_AFTER_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
     let active = true;
     const clear = () => {
       if (timer !== undefined) {
@@ -42,10 +43,16 @@ export function usePendingShown(delivery: PromptDelivery | undefined, queued = f
         timer = undefined;
       }
     };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
     const markLate = () => {
       timer = undefined;
       if (!active) return;
-      active = false;
+      stop();
       setLate(true);
     };
     const arm = (at: number) => {
@@ -58,17 +65,15 @@ export function usePendingShown(delivery: PromptDelivery | undefined, queued = f
       // timeout: pending prompt indicator delay; hibernates while hidden.
       timer = setTimeout(markLate, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
-    return () => {
-      active = false;
-      clear();
-      unsubscribe();
-    };
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [sending, late, sentAt]);
   // Once it went again by itself, its next try keeps the row from its first frame: no footer
   // flashing between tries.
