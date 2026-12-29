@@ -306,10 +306,24 @@ describe("Wave 16 zero-shift seeThroughBlur and Scene panels/particles/renderer"
     expect(reportedCountInPhase1).toBe(1);
     expect(reported).toEqual([140, 220]);
 
-    // Hidden-tab 0-height collapse must be ignored once positive height was reported!
+    // Hidden-page 0-height collapse must be ignored while hidden and caught up on reveal.
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new window.Event("visibilitychange"));
     boxHeight = 0;
     harness.trigger([boxEl]);
     expect(reported).toEqual([140, 220]);
+
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    boxHeight = 260;
+    document.dispatchEvent(new window.Event("visibilitychange"));
+    expect(reported).toEqual([140, 220, 260]);
+
+    // Genuine visible 0-height (e.g. scene reset to empty) MUST reach layout(0).
+    boxHeight = 0;
+    harness.trigger([boxEl]);
+    expect(reported).toEqual([140, 220, 260, 0]);
 
     stopProbe();
   });

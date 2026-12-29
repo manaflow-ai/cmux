@@ -85,10 +85,8 @@ export function SceneMount({ mounted }: { mounted: MountedPanel }) {
     const doc = element.ownerDocument;
     let pending = false;
     let lastHeight: number | undefined;
-    const readHeight = (target: Element, fromObserver: boolean): number | undefined => {
+    const readHeight = (target: Element): number | undefined => {
       const height = target.getBoundingClientRect().height;
-      // Ignore hidden-tab 0-height collapse once a positive height has been reported.
-      if (fromObserver && height <= 0 && lastHeight !== undefined && lastHeight > 0) return undefined;
       if (height === lastHeight) return undefined;
       return height;
     };
@@ -98,7 +96,7 @@ export function SceneMount({ mounted }: { mounted: MountedPanel }) {
       layout(height);
     };
     if (isPageHidden(doc)) pending = true;
-    else sendHeight(readHeight(element, false));
+    else sendHeight(readHeight(element));
     const stopResize = observeElementResize(element, (entry) => {
       if (isPageHidden(doc)) {
         pending = true;
@@ -106,7 +104,7 @@ export function SceneMount({ mounted }: { mounted: MountedPanel }) {
       }
       pending = false;
       if (!entry) return;
-      const height = readHeight(entry.target, true);
+      const height = readHeight(entry.target);
       if (height === undefined) return;
       return () => {
         if (element.isConnected) sendHeight(height);
@@ -115,7 +113,7 @@ export function SceneMount({ mounted }: { mounted: MountedPanel }) {
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (!hidden && pending) {
         pending = false;
-        sendHeight(readHeight(element, false));
+        sendHeight(readHeight(element));
       }
     }, doc);
     return () => {

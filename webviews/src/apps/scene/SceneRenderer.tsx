@@ -1,3 +1,4 @@
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import {
   createContext,
@@ -932,22 +933,26 @@ function LazyStackChildren({
   useLayoutEffect(() => {
     const viewport = frame();
     if (!windowed || !viewport) return;
+    const doc = viewport.ownerDocument;
     const targets: Element[] = [];
     for (let element: HTMLElement | null = stack.current; element; element = element.parentElement) {
       targets.push(element);
       if (element === viewport) break;
     }
-    return observeElementsResize(targets, () => {
+    let pending = false;
+    const measureAndApply = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return undefined;
+      }
+      pending = false;
       const nextMargin = readMargin(true);
       const resizes: { index: number; height: number }[] = [];
       for (const wrapper of wrappers.current) {
         if (!wrapper.isConnected) wrappers.current.delete(wrapper);
-        else {
-          const height = childHeight(wrapper, gap);
-          if (height > 0) resizes.push({ index: Number(wrapper.dataset.index), height });
-        }
+        else resizes.push({ index: Number(wrapper.dataset.index), height: childHeight(wrapper, gap) });
       }
-      if (nextMargin === undefined && resizes.length === 0) return;
+      if (nextMargin === undefined && resizes.length === 0) return undefined;
       return () => {
         applyMargin(nextMargin);
         for (let i = 0; i < resizes.length; i += 1) {
@@ -955,7 +960,18 @@ function LazyStackChildren({
           virtualizer.resizeItem(index, height);
         }
       };
-    });
+    };
+    const stopResize = observeElementsResize(targets, () => measureAndApply());
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        const apply = measureAndApply();
+        apply?.();
+      }
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisibility();
+    };
   }, [windowed, frame, readMargin, applyMargin, stack, virtualizer, gap]);
   const measure = useCallback(
     (element: HTMLElement | null) => {
