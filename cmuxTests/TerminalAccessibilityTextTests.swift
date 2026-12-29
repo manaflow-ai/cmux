@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GhosttyKit
 import Testing
 
 #if canImport(cmux_DEV)
@@ -220,6 +221,21 @@ struct TerminalAccessibilityTextTests {
             _ = text.value(now: testNow) { screen }
         }
         #expect(text.takePasteRetry(for: retry) == nil)
+    }
+
+    @Test("A shortcut handling a key does not confirm that the terminal received the text")
+    func consumedShortcutDoesNotConfirmInput() {
+        let view = GhosttyNSView(frame: .zero)
+        for flags in [GHOSTTY_BINDING_FLAGS_CONSUMED, GHOSTTY_BINDING_FLAGS_ALL, GHOSTTY_BINDING_FLAGS_GLOBAL] {
+            var dispatched = false
+            let accepted = view.sendBoundAccessibilityInput(flags, text: "x") {
+                dispatched = true
+                return true
+            }
+            #expect(dispatched)
+            #expect(!accepted)
+        }
+        #expect(view.sendBoundAccessibilityInput(ghostty_binding_flags_e(0), text: "x") { true })
     }
 
     @Test("Only key events posted by another process count as foreign")

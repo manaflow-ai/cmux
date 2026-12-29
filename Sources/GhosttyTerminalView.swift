@@ -5856,7 +5856,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
 
     private func performBindingAction(_ action: String, pasteRetry: TerminalAccessibilityText.Insertion?) -> Bool {
         if deferRuntimeInputDuringClipboardRead(
-            estimatedBytes: action.utf8.count + (pasteRetry?.byteCount ?? 0),
+            estimatedBytes: action.utf8.count,
             replay: { [weak self] in _ = self?.performBindingAction(action, pasteRetry: pasteRetry) }
         ) { return true }
         pasteRetryText = pasteRetry?.committedText
@@ -7391,8 +7391,8 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         if !event.isARepeat { textEditingGestureAlternateScreenAtPress = nil }
         // A disconnected shared-terminal view sends nothing until Reattach.
         if terminalSurface?.sharingViewDetached == true { return }
-        if routeInputDuringClipboardRead(event) { return }
         terminalAccessibilityText.cancelPasteRetry()
+        if routeInputDuringClipboardRead(event) { return }
         let cancelledDeferredAdmission = terminalSurface?.didReceiveExplicitInput() == true
 #if DEBUG
         let typingTimingStart = CmuxTypingTiming.start()
@@ -14602,11 +14602,11 @@ extension GhosttyNSView: NSTextInputClient {
         keyEvent.composing = false
         func send(_ pointer: UnsafePointer<CChar>?) -> Bool {
             keyEvent.text = pointer
-            // A consumed binding can handle the key without sending its text.
             var flags = ghostty_binding_flags_e(0)
-            let consumed = checkBinding && ghostty_surface_key_is_binding(surface, keyEvent, &flags)
-                && (flags.rawValue & GHOSTTY_BINDING_FLAGS_CONSUMED.rawValue) != 0
-            return sendGhosttyKey(surface, keyEvent) && !consumed
+            if checkBinding, ghostty_surface_key_is_binding(surface, keyEvent, &flags) {
+                return sendBoundAccessibilityInput(flags, text: text) { sendGhosttyKey(surface, keyEvent) }
+            }
+            return sendGhosttyKey(surface, keyEvent)
         }
         if let text { return text.withCString(send) }
         return send(nil)

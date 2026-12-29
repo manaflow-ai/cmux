@@ -1,5 +1,6 @@
 import AppKit
 import CmuxTerminal
+import GhosttyKit
 
 extension GhosttyNSView {
     // MARK: - Accessibility
@@ -114,6 +115,24 @@ extension GhosttyNSView {
         default:
             return nil
         }
+    }
+
+    /// A consumed binding can handle a key without sending its text. Ghostty
+    /// always consumes all/global bindings, including ones marked unconsumed.
+    func sendBoundAccessibilityInput(
+        _ flags: ghostty_binding_flags_e,
+        text: String?,
+        sendKey: () -> Bool
+    ) -> Bool {
+        let acrossSurfaces = flags.rawValue & (GHOSTTY_BINDING_FLAGS_ALL.rawValue | GHOSTTY_BINDING_FLAGS_GLOBAL.rawValue) != 0
+        let consumed = flags.rawValue & GHOSTTY_BINDING_FLAGS_CONSUMED.rawValue != 0
+        // A performable shortcut can decline and type the key instead. Both
+        // outcomes return true, so deliver printable dictation as literal input.
+        if !acrossSurfaces, consumed, flags.rawValue & GHOSTTY_BINDING_FLAGS_PERFORMABLE.rawValue != 0,
+           let text, text.rangeOfCharacter(from: .controlCharacters) == nil {
+            return terminalSurface?.sendInput(text) == true
+        }
+        return sendKey() && !acrossSurfaces && !consumed
     }
 
     /// Commits text from an accessibility client into the terminal.

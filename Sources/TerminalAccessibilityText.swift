@@ -52,8 +52,6 @@ final class TerminalAccessibilityText {
 
         func accept(_ text: String) { accepted += text }
 
-        var byteCount: Int { requested.utf8.count }
-
         var committedText: String? {
             accepted.utf8.elementsEqual(requested.utf8) ? requested : nil
         }
@@ -79,9 +77,7 @@ final class TerminalAccessibilityText {
         }
         // Clients verify through AXValue or AXNumberOfCharacters and
         // AXStringForRange. All three read this same screen snapshot.
-        if let pendingVerification, let baseline = valueChangedBaseline {
-            pendingVerification.readBackUnchanged = value == baseline
-        }
+        pendingVerification?.readBackUnchanged = valueChangedBaseline == value
         recordVendedValue(value, at: now)
         return value
     }
