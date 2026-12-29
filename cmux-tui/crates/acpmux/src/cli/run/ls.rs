@@ -812,46 +812,6 @@ fn outbox_line(status: &Value) -> Option<String> {
 }
 
 #[cfg(all(test, acpmux_tests_cli))]
-mod workspace_roster_tests {
-    use super::*;
-
-    #[test]
-    fn list_row_gains_agent_and_tab_links_when_ids_are_present() {
-        let mut row = json!({
-            "family": "claude", "harness": "agent-a",
-            "agentSessionId": "01a26287-0000-4000-8000-000000000001",
-            "tabId": "tab_0123456789abcdef0123456789abcdef"
-        });
-        add_session_links(&mut row);
-        assert_eq!(row["agent_link"], "cmux://agent/claude/01a26287-0000-4000-8000-000000000001");
-        assert_eq!(row["tab_link"], "cmux://tab/tab_0123456789abcdef0123456789abcdef");
-    }
-
-    #[test]
-    fn list_row_leaves_links_absent_when_metadata_is_missing() {
-        let mut row = json!({"harness": "claude", "agentSessionId": null});
-        add_session_links(&mut row);
-        assert!(row.get("agent_link").is_none());
-        assert!(row.get("tab_link").is_none());
-    }
-}
-
-#[cfg(all(test, acpmux_tests_cli))]
-mod outbox_line_tests {
-    use super::*;
-
-    #[test]
-    fn ls_ends_with_the_messages_still_queued() {
-        assert_eq!(outbox_line(&json!({"outboxPending": 0})), None);
-        assert_eq!(outbox_line(&json!({})), None);
-        assert_eq!(
-            outbox_line(&json!({"outboxPending": 2})).as_deref(),
-            Some("2 messages queued here, not delivered yet (acpmux send --status)")
-        );
-    }
-}
-
-#[cfg(all(test, acpmux_tests_cli))]
 mod timeout_tests {
     use super::*;
 

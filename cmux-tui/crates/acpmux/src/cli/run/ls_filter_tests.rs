@@ -192,20 +192,20 @@ fn summarizes_and_renders_sessions() -> Result<()> {
 
     let rows = vec![
         json!({"sessionId": "s1", "status": "running", "agent": "claude", "pendingPermissions": 1}),
-        json!({"sessionId": "s2", "status": "idle", "agent": "claude", "peer": "cmux25"}),
-        json!({"sessionId": "s3", "status": "idle", "harness": "codex", "peer": "cmux25", "pendingPermissions": 2}),
+        json!({"sessionId": "s2", "status": "idle", "agent": "claude", "peer": "host-a"}),
+        json!({"sessionId": "s3", "status": "idle", "harness": "codex", "peer": "host-a", "pendingPermissions": 2}),
     ];
     let doc = summarize_sessions(&rows);
     assert_eq!(doc["total"], json!(3));
     assert_eq!(doc["byStatus"], json!({"idle": 2, "running": 1}));
     assert_eq!(doc["byAgent"], json!({"claude": 2, "codex": 1}));
-    assert_eq!(doc["byHost"], json!({"cmux25": 2, "local": 1}));
+    assert_eq!(doc["byHost"], json!({"host-a": 2, "local": 1}));
     assert_eq!(doc["pendingPermissions"], json!(2));
 
     let text = render_summary(&doc);
     assert_eq!(
         text,
-        "total=3 | status: idle=2 running=1 | agent: claude=2 codex=1 | host: cmux25=2 local=1 | pending=2\n"
+        "total=3 | status: idle=2 running=1 | agent: claude=2 codex=1 | host: host-a=2 local=1 | pending=2\n"
     );
 
     let empty = summarize_sessions(&[]);
