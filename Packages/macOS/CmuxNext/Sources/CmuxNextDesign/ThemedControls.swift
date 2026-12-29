@@ -15,9 +15,8 @@ public final class ThemedTableRowView: NSTableRowView {
         guard selectionHighlightStyle != .none, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let rect = bounds.insetBy(dx: Metrics.space1, dy: 1)
         guard rect.width > 0, rect.height > 0 else { return }
-        let color = performWithTheme { Palette.selectionFill.cgColor }
-        ctx.setFillColor(color)
         let radius = max(0, min(Metrics.itemCornerRadius, min(rect.width, rect.height) / 2)) // radius-allow: a table row's selection, not a button
+        ctx.setFillColor(performWithTheme { Palette.selectionFill.cgColor })
         if radius > 0 {
             ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
             ctx.fillPath()

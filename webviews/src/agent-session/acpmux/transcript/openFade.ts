@@ -1,6 +1,7 @@
 // The fade a chat read cold opens with, for both transcript lists (VirtualTranscript.tsx, list/AnchoredList.tsx).
 import { useCallback, useLayoutEffect, useState } from "react";
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { entranceAllowed } from "../../shared/pageReveal";
@@ -14,17 +15,41 @@ const CHAT_OPEN_FADE_MS = 150; // motion-allow: ceiling on the host's fade-in to
 /// step), at most CHAT_OPEN_FADE_MS: opacity only, from the frame rows first draw. None when motion
 /// is off or the token is 0 (Reduce Motion, ui.animationSpeed off), or the page is away (entranceAllowed).
 export function fadeInOpenedChat(node: HTMLElement | null): Animation | undefined {
-  if (!node || typeof node.animate !== "function" || !entranceAllowed()) return undefined;
-  if (prefersReducedMotion(window)) return undefined;
-  const token = motionToken(document.documentElement, "--agent-motion-in", document);
+  const doc = node?.ownerDocument;
+  const view = doc?.defaultView;
+  if (!node || !doc || !view || typeof node.animate !== "function" || isPageHidden(doc) || !entranceAllowed(doc))
+    return undefined;
+  if (prefersReducedMotion(view)) return undefined;
+  const root = doc.documentElement;
+  const token = motionToken(root, "--agent-motion-in", doc);
   const value = Number.parseFloat(token);
   const asked = !token || !Number.isFinite(value) ? MOTION_MS.micro : token.endsWith("ms") ? value : value * 1000;
   const duration = Math.min(asked, CHAT_OPEN_FADE_MS);
   if (!(duration > 0)) return undefined;
-  return node.animate([{ opacity: 0 }, { opacity: 1 }], {
+  const animation = node.animate([{ opacity: 0 }, { opacity: 1 }], {
     duration,
-    easing: motionToken(document.documentElement, "--agent-ease-out", document) || "ease-out",
+    easing: motionToken(root, "--agent-ease-out", doc) || "ease-out",
   });
+  if (typeof doc.addEventListener === "function") {
+    let stopVisibility: (() => void) | undefined;
+    const clearVisibility = () => {
+      stopVisibility?.();
+      stopVisibility = undefined;
+      animation.removeEventListener?.("finish", clearVisibility);
+      animation.removeEventListener?.("cancel", clearVisibility);
+    };
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      clearVisibility();
+      animation.cancel();
+    }, doc);
+    animation.addEventListener?.("finish", clearVisibility);
+    animation.addEventListener?.("cancel", clearVisibility);
+    if (animation.finished && typeof animation.finished.then === "function") {
+      void animation.finished.then(clearVisibility, clearVisibility);
+    }
+  }
+  return animation;
 }
 
 export type OpenedState = {
