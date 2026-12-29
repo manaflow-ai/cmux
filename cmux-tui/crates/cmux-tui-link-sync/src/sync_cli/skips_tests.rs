@@ -70,6 +70,7 @@ fn zero_alloc_credential_secret_and_names_match_case_and_hfs_edge_cases() {
     use super::super::names::{
         carries_repository_or_hook, folded_path, folded_within, is_dotgit, is_repository_part,
     };
+    use super::{Why, credential, credential_folder_of, secret, within};
 
     assert_eq!(credential("packages/web/src/components/editor/toolbar.tsx", false), None);
     assert_eq!(credential("home/.SSH/id_ed25519", false), Some(Why::CredentialFolder));
