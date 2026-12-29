@@ -124,7 +124,7 @@ fn cmp_name_ignore_case(left: &str, right: &str) -> std::cmp::Ordering {
         }
         left.len().cmp(&right.len())
     } else {
-        left.chars().flat_map(char::to_lowercase).cmp(right.chars().flat_map(char::to_lowercase))
+        left.to_lowercase().cmp(&right.to_lowercase())
     }
 }
 

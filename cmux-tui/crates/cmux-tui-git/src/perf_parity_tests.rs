@@ -198,6 +198,9 @@ fn wave156_list_entries_matches_unicode_and_partial_limits() {
         ("äpfel.txt", false),
         ("apfel.txt", false),
         ("Straße.md", false),
+        ("ΟΣ", false),
+        ("οσ", false),
+        ("ος", false),
         ("dir_b", true),
         ("Dir_A", true),
     ];
