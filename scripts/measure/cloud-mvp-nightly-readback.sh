@@ -125,7 +125,7 @@ cleanup() {
     "$side" remove "$name" >/dev/null 2>&1 || cleanup_status=1
   fi
   if [[ -n "${mnt:-}" ]]; then
-    hdiutil detach "$mnt" >/dev/null 2>&1 || cleanup_status=1
+    measure_detach_dmg "$mnt" || cleanup_status=1
   fi
   remove_work "$work" || cleanup_status=1
   return "$cleanup_status"
@@ -142,7 +142,7 @@ fi
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud mvp" --neutral-shell \
   --bundle-env CLOUD_ENVIRONMENTS_ENABLED=true \
   --bundle-env CMUX_FEATURE_FLAGS=cloud-environments-release=true \

@@ -29,11 +29,29 @@ final class HomeChiefOnboardingButton: NSView {
     var isOn = false { didSet { if isOn != oldValue { applyFont(); paint(); setAccessibilityValue(isOn) } } }
     /// Off: dimmed, and clicks do nothing (the text size at the end of its range).
     var isEnabled = true { didSet { if isEnabled != oldValue { alphaValue = isEnabled ? 1 : 0.4; setAccessibilityEnabled(isEnabled) } } }
+    struct PaintState: Equatable {
+        let isSegmentOn: Bool
+        let textColor: CGColor
+        let backgroundColor: CGColor
+        let borderWidth: CGFloat
+        let borderColor: CGColor
+        let shadowOpacity: Float
+    }
+    struct LayoutKey: Equatable {
+        let boundsSize: NSSize
+        let labelFont: NSFont?
+        let isEmpty: Bool
+        let cornerRadius: CGFloat
+        let isSegmentOn: Bool
+    }
+    private static let segmentShadowColor = NSColor.black.withAlphaComponent(0.16).cgColor
+
     var title: String {
         get { label.stringValue }
         set {
             guard label.stringValue != newValue else { return }
             label.stringValue = newValue
+            cachedLayoutKey = nil
             setAccessibilityLabel(newValue)
             invalidateIntrinsicContentSize()
             needsLayout = true
@@ -48,7 +66,11 @@ final class HomeChiefOnboardingButton: NSView {
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var isPressed = false { didSet { if isPressed != oldValue { paint() } } }
     private var tracking: NSTrackingArea?
+    private(set) var appliedScale: CGFloat?
+    private(set) var appliedPaintState: PaintState?
     private(set) var cachedTitleWidth: (text: String, font: NSFont?, width: CGFloat)?
+    private(set) var cachedLabelHeight: (font: NSFont?, isEmpty: Bool, height: CGFloat)?
+    private(set) var cachedLayoutKey: LayoutKey?
     private(set) var cachedShadowKey: (size: CGSize, radius: CGFloat)?
 
     init(style: Style, title: String) {
@@ -113,13 +135,17 @@ final class HomeChiefOnboardingButton: NSView {
     private var hairline: CGFloat { 1 / max(1, window?.backingScaleFactor ?? WindowlessScale.current ?? 2) }
 
     func applyScale(_ scale: CGFloat) {
+        guard appliedScale != scale else { return }
+        appliedScale = scale
         self.scale = scale
         applyFont()
-        switch style {
-        case .primary, .secondary, .quiet, .row: layer?.cornerRadius = height / 2 // radius-allow: the Meet Chief lab's capsule buttons
+        let radius: CGFloat = switch style {
+        case .primary, .secondary, .quiet, .row: height / 2 // radius-allow: the Meet Chief lab's capsule buttons
         // Concentric with its 8 point track, 2 points in.
-        case .segment, .link: layer?.cornerRadius = 6 * scale // radius-allow: a concentric child of its 8 pt segment track
+        case .segment, .link: 6 * scale // radius-allow: a concentric child of its 8 pt segment track
         }
+        if let layer, layer.cornerRadius != radius { layer.cornerRadius = radius }
+        cachedLayoutKey = nil
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
@@ -127,7 +153,11 @@ final class HomeChiefOnboardingButton: NSView {
     private func applyFont() {
         let size = (style == .primary ? TypeScale.Base.body : TypeScale.Base.detail) * scale
         let emphasis = style == .primary || style == .row || (style == .segment && isOn)
-        label.font = .systemFont(ofSize: size, weight: emphasis ? TypeScale.emphasis : TypeScale.regular)
+        let font = NSFont.systemFont(ofSize: size, weight: emphasis ? TypeScale.emphasis : TypeScale.regular)
+        if label.font != font {
+            label.font = font
+            cachedLayoutKey = nil
+        }
     }
 
     /// The colours of a primary, secondary, quiet or link button, or of a segment while not picked.
@@ -144,30 +174,41 @@ final class HomeChiefOnboardingButton: NSView {
     }
 
     private func paint() {
+        let live = isEnabled
+        let segmentOn = style == .segment && isOn
+        let textNSColor = segmentOn ? onText : (isHovered && live ? ink.hoverText : ink.text)
+        let bgColor = segmentOn
+            ? onFill.cgColor
+            : (isPressed && live ? ink.pressedFill : isHovered && live ? ink.hoverFill : ink.fill).cgColor
+        let borderWidth: CGFloat = segmentOn ? hairline : (style == .secondary ? hairline : 0)
+        let borderColor = ink.border.cgColor
+        let shadowOpacity: Float = segmentOn ? 1 : 0
+        let state = PaintState(isSegmentOn: segmentOn, textColor: textNSColor.cgColor, backgroundColor: bgColor,
+                               borderWidth: borderWidth, borderColor: borderColor, shadowOpacity: shadowOpacity)
+        guard appliedPaintState != state else {
+            if segmentOn { updateShadowPath() }
+            return
+        }
+        appliedPaintState = state
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let live = isEnabled
-        if style == .segment, isOn {
-            label.textColor = onText
-            layer?.backgroundColor = onFill.cgColor
-            layer?.borderWidth = hairline
-            layer?.borderColor = ink.border.cgColor
-            layer?.shadowOpacity = 1
-            layer?.shadowColor = NSColor.black.withAlphaComponent(0.16).cgColor
-            layer?.shadowOffset = CGSize(width: 0, height: -1)
-            layer?.shadowRadius = 1
+        if label.textColor != textNSColor { label.textColor = textNSColor }
+        if layer?.backgroundColor != bgColor { layer?.backgroundColor = bgColor }
+        if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
+        if layer?.borderColor != borderColor { layer?.borderColor = borderColor }
+        if segmentOn {
+            if layer?.shadowOpacity != 1 { layer?.shadowOpacity = 1 }
+            if layer?.shadowColor != Self.segmentShadowColor { layer?.shadowColor = Self.segmentShadowColor }
+            let offset = CGSize(width: 0, height: -1)
+            if layer?.shadowOffset != offset { layer?.shadowOffset = offset }
+            if layer?.shadowRadius != 1 { layer?.shadowRadius = 1 }
             updateShadowPath()
             return
         }
-        layer?.shadowOpacity = 0
-        layer?.shadowPath = nil
+        if layer?.shadowOpacity != 0 { layer?.shadowOpacity = 0 }
+        if layer?.shadowPath != nil { layer?.shadowPath = nil }
         cachedShadowKey = nil
-        label.textColor = isHovered && live ? ink.hoverText : ink.text
-        let fill = isPressed && live ? ink.pressedFill : isHovered && live ? ink.hoverFill : ink.fill
-        layer?.backgroundColor = fill.cgColor
-        layer?.borderWidth = style == .secondary ? hairline : 0
-        layer?.borderColor = ink.border.cgColor
     }
 
     override func viewDidChangeBackingProperties() {
@@ -179,7 +220,7 @@ final class HomeChiefOnboardingButton: NSView {
 
     private func updateShadowPath() {
         guard style == .segment, isOn, let layer, bounds.width > 0, bounds.height > 0 else {
-            layer?.shadowPath = nil
+            if layer?.shadowPath != nil { layer?.shadowPath = nil }
             cachedShadowKey = nil
             return
         }
@@ -193,8 +234,21 @@ final class HomeChiefOnboardingButton: NSView {
 
     override func layout() {
         super.layout()
-        let height = ceil(label.intrinsicContentSize.height)
-        let labelFrame = CGRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
+        let font = label.font
+        let isEmpty = label.stringValue.isEmpty
+        let segmentOn = style == .segment && isOn
+        let key = LayoutKey(boundsSize: bounds.size, labelFont: font, isEmpty: isEmpty,
+                            cornerRadius: layer?.cornerRadius ?? 0, isSegmentOn: segmentOn)
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
+        let labelHeight: CGFloat
+        if let cached = cachedLabelHeight, cached.font == font, cached.isEmpty == isEmpty {
+            labelHeight = cached.height
+        } else {
+            labelHeight = ceil(label.intrinsicContentSize.height)
+            cachedLabelHeight = (font, isEmpty, labelHeight)
+        }
+        let labelFrame = CGRect(x: 0, y: (bounds.height - labelHeight) / 2, width: bounds.width, height: labelHeight)
         if label.frame != labelFrame { label.frame = labelFrame }
         updateShadowPath()
     }

@@ -3,7 +3,6 @@ import CmuxNextCompat
 public import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextDictation
-import CmuxNextErrorCapture
 public import CmuxNextPages
 public import CmuxNextSettings
 import CmuxNextWakeups
@@ -124,7 +123,7 @@ public final class AgentPaneView: NSView {
     let page: PageWebView?
     let pageEvents: AgentPageProvider?
     /// The page's generated resources (its media, its chat's drawn copy); nil on the old host.
-    private var pageResources: AgentPageResources?
+    var pageResources: AgentPageResources?
     /// Whether the page can take typing yet (the key dispatcher queues keys until then).
     public let inputReadiness: PageInputReadiness
     /// The text of held keys on its way into the page while the app is not active (``typeHeldText(of:appIsActive:)``), in order.
@@ -331,7 +330,7 @@ public final class AgentPaneView: NSView {
                     WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
             // Console errors, uncaught errors and rejections go to the error journal (`cmux errors`).
-            ConsoleErrorCapture(page: "agent-pane").install(in: configuration.userContentController)
+            PageConsoleErrorCapture.install(page: "agent-pane", in: configuration.userContentController)
             inputReadiness = PageInputReadiness(configuration: configuration)
             // Pages share web content processes, 8 per process (WebProcessGroups): a process per
             // page made 55 tabs cost 54 processes and 4 GB (plans/cmux-next/sequoia-lag.md).

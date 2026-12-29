@@ -389,6 +389,19 @@ async fn a_lane_that_closes_or_is_deleted_with_its_task_open_orphans_it_and_the_
 /// other call goes to `0`.
 struct ListFails(Box<dyn acpmux::store::Store>);
 
+impl acpmux::store::StoreOps for ListFails {
+    fn briefs_path(&self) -> Option<std::path::PathBuf> {
+        self.0.briefs_path()
+    }
+    // The journal's durability, stop and shutdown seal go to the store underneath: a wrapper
+    // that kept the trait's defaults would never hand the journal's lock to the next open.
+    fn durability(&self) -> Option<acpmux::store::Durability> {
+        self.0.durability()
+    }
+    fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
+        self.0.stop_reason()
+    }
+}
 impl acpmux::store::Store for ListFails {
     fn list(&self) -> anyhow::Result<Vec<acpmux::store::SessionMeta>> {
         anyhow::bail!("the session inventory could not be read")
@@ -413,22 +426,11 @@ impl acpmux::store::Store for ListFails {
     fn delete(&self, id: &str) -> anyhow::Result<()> {
         self.0.delete(id)
     }
-    fn briefs_path(&self) -> Option<std::path::PathBuf> {
-        self.0.briefs_path()
-    }
-    // The journal's durability, stop and shutdown seal go to the store underneath: a wrapper
-    // that kept the trait's defaults would never hand the journal's lock to the next open.
     fn flush(&self) -> anyhow::Result<()> {
         self.0.flush()
     }
     fn wait_durable(&self, timeout: std::time::Duration) -> anyhow::Result<bool> {
         self.0.wait_durable(timeout)
-    }
-    fn durability(&self) -> Option<acpmux::store::Durability> {
-        self.0.durability()
-    }
-    fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
-        self.0.stop_reason()
     }
     fn seal(&self) {
         self.0.seal()
@@ -660,6 +662,7 @@ async fn a_lane_closed_mid_move_keeps_its_task_open() {
 /// to `0`.
 struct ScanFails(Box<dyn acpmux::store::Store>);
 
+impl acpmux::store::StoreOps for ScanFails {}
 impl acpmux::store::Store for ScanFails {
     fn list(&self) -> anyhow::Result<Vec<acpmux::store::SessionMeta>> {
         self.0.list()
