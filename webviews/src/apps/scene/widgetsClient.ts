@@ -82,9 +82,15 @@ export function readWidgets(value: unknown): WidgetInfo[] {
   if (!Array.isArray(rows)) return [];
   const seen = new Set<string>();
   const out: WidgetInfo[] = [];
-  for (const row of rows as Record<string, unknown>[]) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] as Record<string, unknown> | null | undefined;
     if (!row || typeof row.app !== "string" || !row.app || seen.has(row.app)) continue;
-    const sizes = Array.isArray(row.sizes) ? row.sizes.filter(isSize) : [];
+    if (!Array.isArray(row.sizes)) continue;
+    const sizes: WidgetSize[] = [];
+    for (let j = 0; j < row.sizes.length; j += 1) {
+      const s = row.sizes[j];
+      if (isSize(s)) sizes.push(s);
+    }
     if (sizes.length === 0) continue;
     seen.add(row.app);
     const every = (row.refresh as { everySeconds?: unknown } | null | undefined)?.everySeconds;
@@ -107,7 +113,8 @@ export function readTiles(value: unknown, place: WidgetPlace): WidgetTilePlaceme
   if (!Array.isArray(items)) return [];
   const seen = new Set<string>();
   const out: WidgetTilePlacement[] = [];
-  for (const item of items as Record<string, unknown>[]) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i] as Record<string, unknown> | null | undefined;
     if (!item || typeof item.instance !== "string" || !item.instance || seen.has(item.instance)) continue;
     if (typeof item.app !== "string" || !item.app || !isSize(item.size)) continue;
     seen.add(item.instance);
@@ -120,9 +127,10 @@ export function readMeters(value: unknown, tiles: ReadonlyMap<string, string>): 
   const rows = (value as { meters?: unknown } | null)?.meters;
   if (!Array.isArray(rows)) return [];
   const out: WidgetMeter[] = [];
-  for (const row of rows as Record<string, unknown>[]) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] as Record<string, unknown> | null | undefined;
     const instance = typeof row?.mount_id === "string" ? tiles.get(row.mount_id) : undefined;
-    if (!instance) continue;
+    if (!instance || !row) continue;
     out.push({
       instance,
       ...(typeof row.everySeconds === "number" && { everySeconds: row.everySeconds }),
@@ -138,10 +146,22 @@ export function readMeters(value: unknown, tiles: ReadonlyMap<string, string>): 
 /** A layout's tile order after moving `instance` to before `before` (the end when absent): what
  * the page draws until the daemon's answer comes back. */
 function moved(tiles: readonly WidgetTilePlacement[], instance: string, before?: string): WidgetTilePlacement[] {
-  const tile = tiles.find((t) => t.instance === instance);
-  if (!tile) return [...tiles];
-  const rest = tiles.filter((t) => t.instance !== instance);
-  const at = before ? rest.findIndex((t) => t.instance === before) : -1;
+  let tile: WidgetTilePlacement | undefined;
+  for (let i = 0; i < tiles.length; i += 1) {
+    if (tiles[i]!.instance === instance) {
+      tile = tiles[i];
+      break;
+    }
+  }
+  if (!tile) return tiles.slice();
+  const rest: WidgetTilePlacement[] = [];
+  let at = -1;
+  for (let i = 0; i < tiles.length; i += 1) {
+    const cur = tiles[i]!;
+    if (cur.instance === instance) continue;
+    if (at < 0 && before !== undefined && cur.instance === before) at = rest.length;
+    rest.push(cur);
+  }
   rest.splice(at < 0 ? rest.length : at, 0, tile);
   return rest;
 }
@@ -152,6 +172,7 @@ export class WidgetTileMount {
   readonly mount: AppSceneMount;
   private health: WidgetHealth = NO_HEALTH;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   /** Shown on the page and in view; the last value sent for the live mount. */
   private visible = true;
   private sent: boolean | undefined;
@@ -179,7 +200,10 @@ export class WidgetTileMount {
   getHealth = (): WidgetHealth => this.health;
   subscribeHealth = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   setHealth(health: WidgetHealth): void {
@@ -190,7 +214,21 @@ export class WidgetTileMount {
     )
       return;
     this.health = health.stale ? health : NO_HEALTH;
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 
   /** The tile's view (in view and the page shown). Sent once per change, after the mount answers. */
@@ -225,6 +263,7 @@ export function widgetEditKey(): string {
 export class AppWidgetsClient {
   private view: WidgetsView = EMPTY_VIEW;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private readonly mounts = new Map<string, WidgetTileMount>();
   /** Daemon mount id to tile, for health and meters. */
   private readonly byMountId = new Map<string, WidgetTileMount>();
@@ -247,8 +286,29 @@ export class AppWidgetsClient {
   getView = (): WidgetsView => this.view;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
+
+  private notifyListeners(): void {
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
+  }
 
   /** The tile's mount (absent while the tile is not placed). */
   tile(instance: string): WidgetTileMount | undefined {
@@ -287,7 +347,7 @@ export class AppWidgetsClient {
     this.mounts.clear();
     this.byMountId.clear();
     this.view = EMPTY_VIEW;
-    for (const listener of this.listeners) listener();
+    this.notifyListeners();
   }
 
   async refresh(): Promise<void> {
@@ -325,8 +385,14 @@ export class AppWidgetsClient {
     const seq = ++this.edits;
     this.pending += 1;
     if (edit.op === "move") this.publish({ ...this.view, tiles: moved(this.view.tiles, edit.instance, edit.before) });
-    if (edit.op === "remove")
-      this.publish({ ...this.view, tiles: this.view.tiles.filter((t) => t.instance !== edit.instance) });
+    if (edit.op === "remove") {
+      const remaining: WidgetTilePlacement[] = [];
+      for (let i = 0; i < this.view.tiles.length; i += 1) {
+        const t = this.view.tiles[i]!;
+        if (t.instance !== edit.instance) remaining.push(t);
+      }
+      this.publish({ ...this.view, tiles: remaining });
+    }
     return this.client
       .call<{ layout?: unknown }>(WIDGET_OPS.edit, { place: this.place, edit, idempotency_key: widgetEditKey() })
       .then(
@@ -355,7 +421,8 @@ export class AppWidgetsClient {
   /** The edit mode's meter: this page's tiles with their interval, ticks and held batches. */
   async meters(): Promise<WidgetMeter[]> {
     if (!this.active || !this.client || this.byMountId.size === 0) return [];
-    const tiles = new Map([...this.byMountId].map(([id, tile]) => [id, tile.placement.instance]));
+    const tiles = new Map<string, string>();
+    for (const [id, tile] of this.byMountId) tiles.set(id, tile.placement.instance);
     try {
       return readMeters(await this.client.call(WIDGET_OPS.meters, {}), tiles);
     } catch {
@@ -370,18 +437,22 @@ export class AppWidgetsClient {
   private publish(view: WidgetsView): void {
     this.reconcile(view.tiles);
     this.view = view;
-    for (const listener of this.listeners) listener();
+    this.notifyListeners();
   }
 
   /** Mounts each placed tile once, ends a removed or resized one. No tile, no mount. */
   private reconcile(tiles: readonly WidgetTilePlacement[]): void {
-    const wanted = new Set(tiles.map(key));
-    for (const [k, tile] of this.mounts) {
-      if (wanted.has(k)) continue;
-      tile.mount.stop();
-      this.mounts.delete(k);
+    if (this.mounts.size > 0) {
+      const wanted = new Set<string>();
+      for (let i = 0; i < tiles.length; i += 1) wanted.add(key(tiles[i]!));
+      for (const [k, tile] of this.mounts) {
+        if (wanted.has(k)) continue;
+        tile.mount.stop();
+        this.mounts.delete(k);
+      }
     }
-    for (const placement of tiles) {
+    for (let i = 0; i < tiles.length; i += 1) {
+      const placement = tiles[i]!;
       const k = key(placement);
       if (this.mounts.has(k)) continue;
       const tile = new WidgetTileMount(placement, this.client, this.place, (t, id) => this.mountIdChanged(t, id));

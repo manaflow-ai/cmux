@@ -76,9 +76,53 @@ final class SidebarPriorityFilterBarView: NSView {
         private let count = ChromeLabel(labelWithString: "")
         private(set) var selected = false
         private var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
+        private struct ColorKey: Equatable {
+            let red: CGFloat
+            let green: CGFloat
+            let blue: CGFloat
+            let alpha: CGFloat
+
+            @MainActor
+            init?(_ color: NSColor, in appearance: NSAppearance) {
+                var resolved: NSColor?
+                appearance.performAsCurrentDrawingAppearance {
+                    resolved = color.usingColorSpace(.extendedSRGB)
+                }
+                guard let resolved else { return nil }
+                red = resolved.redComponent
+                green = resolved.greenComponent
+                blue = resolved.blueComponent
+                alpha = resolved.alphaComponent
+            }
+        }
+
+        private struct MeasureCache {
+            let countText: String
+            let nameFont: NSFont
+            let countFont: NSFont
+            let nameSize: NSSize
+            let countSize: NSSize
+        }
+
+        private struct StyleKey: Equatable {
+            let nameColor: ColorKey
+            let countColor: ColorKey
+            let borderColor: ColorKey
+            let borderWidth: CGFloat
+            let scale: CGFloat
+        }
+
         private(set) var isKeyFocused = false { didSet { if isKeyFocused != oldValue { needsDisplay = true } } }
         private lazy var keyRepaint = KeyWindowRepaint(self)
         private var pointerHover: PointerHover?
+        private var configuredCount: Int?
+        private var configuredSelected: Bool?
+        private var cachedMeasure: MeasureCache?
+        private var appliedStyleKey: StyleKey?
+        var measureLabels: @MainActor (ChromeLabel, ChromeLabel) -> (name: NSSize, count: NSSize) = {
+            ($0.naturalSize, $1.naturalSize)
+        }
+        var onApplyStyle: (@MainActor () -> Void)?
 
         init(_ filter: SidebarPriorityFilter) {
             self.filter = filter
@@ -111,31 +155,58 @@ final class SidebarPriorityFilterBarView: NSView {
         var countText: String { count.stringValue }
 
         func configure(count value: Int, selected: Bool) {
-            count.stringValue = String(value)
+            let countChanged = configuredCount != value
+            let selectedChanged = configuredSelected != selected
+            guard countChanged || selectedChanged else { return }
+            configuredCount = value
+            configuredSelected = selected
             self.selected = selected
-            setAccessibilityLabel([Self.title(filter), String(value)].joined(separator: ", "))
-            setAccessibilityValue(NSNumber(value: selected))
-            setAccessibilitySelected(selected)
-            needsLayout = true
+            if countChanged {
+                count.stringValue = String(value)
+                cachedMeasure = nil
+                setAccessibilityLabel([Self.title(filter), String(value)].joined(separator: ", "))
+                needsLayout = true
+            }
+            if selectedChanged {
+                setAccessibilityValue(NSNumber(value: selected))
+                setAccessibilitySelected(selected)
+            }
             needsDisplay = true
         }
 
+        private func measuredLabelSizes() -> (name: NSSize, count: NSSize) {
+            let nameFont = SidebarStyle.subtitleFont
+            let countFont = SidebarStyle.badgeFont
+            if name.font != nameFont { name.font = nameFont }
+            if count.font != countFont { count.font = countFont }
+            let countText = count.stringValue
+            if let cached = cachedMeasure, cached.countText == countText, cached.nameFont == nameFont, cached.countFont == countFont {
+                return (cached.nameSize, cached.countSize)
+            }
+            let measured = measureLabels(name, count)
+            cachedMeasure = MeasureCache(
+                countText: countText,
+                nameFont: nameFont,
+                countFont: countFont,
+                nameSize: measured.name,
+                countSize: measured.count
+            )
+            return measured
+        }
+
         var naturalWidth: CGFloat {
-            name.font = SidebarStyle.subtitleFont
-            count.font = SidebarStyle.badgeFont
-            return ceil(name.naturalSize.width + Metrics.space1 + count.naturalSize.width) + Metrics.space2 * 2
+            let (nameSize, countSize) = measuredLabelSizes()
+            return ceil(nameSize.width + Metrics.space1 + countSize.width) + Metrics.space2 * 2
         }
 
         override func layout() {
             super.layout()
-            name.font = SidebarStyle.subtitleFont
-            count.font = SidebarStyle.badgeFont
-            let nameSize = name.naturalSize, countSize = count.naturalSize
+            let (nameSize, countSize) = measuredLabelSizes()
             let content = nameSize.width + Metrics.space1 + countSize.width
             // Centred; a narrow chip truncates its name and keeps the count.
             let x = max(Metrics.space2, (bounds.width - content) / 2)
             let nameWidth = max(0, min(nameSize.width, bounds.width - Metrics.space2 * 2 - Metrics.space1 - countSize.width))
-            name.lineBreakMode = .byTruncatingTail
+            if name.lineBreakMode != .byTruncatingTail { name.lineBreakMode = .byTruncatingTail }
             name.frame = NSRect(x: x, y: (bounds.height - nameSize.height) / 2, width: nameWidth, height: nameSize.height)
             count.frame = NSRect(x: name.frame.maxX + Metrics.space1, y: (bounds.height - countSize.height) / 2,
                                  width: countSize.width, height: countSize.height)
@@ -143,13 +214,35 @@ final class SidebarPriorityFilterBarView: NSView {
 
         override func updateLayer() {
             performWithTheme {
-                name.textColor = selected ? Palette.textPrimary : Palette.textSecondary
-                count.textColor = filter == .waiting && count.stringValue != "0" ? Palette.attention : Palette.textTertiary
+                let nameColor = selected ? Palette.textPrimary : Palette.textSecondary
+                let countColor = filter == .waiting && count.stringValue != "0" ? Palette.attention : Palette.textTertiary
+                let borderColor = Palette.focusRing
+                let borderWidth = KeyWindowRepaint.showsFocus(self, focused: isKeyFocused) ? Metrics.lineWidth(1.5) : 0
+                let scale = window?.backingScaleFactor ?? 2
+                let styleKey: StyleKey?
+                if let nKey = ColorKey(nameColor, in: effectiveAppearance),
+                   let cKey = ColorKey(countColor, in: effectiveAppearance),
+                   let bKey = ColorKey(borderColor, in: effectiveAppearance) {
+                    styleKey = StyleKey(nameColor: nKey, countColor: cKey, borderColor: bKey, borderWidth: borderWidth, scale: scale)
+                } else {
+                    styleKey = nil
+                }
+                if styleKey == nil || appliedStyleKey != styleKey {
+                    name.textColor = nameColor
+                    count.textColor = countColor
+                    if let layer {
+                        effectiveAppearance.performAsCurrentDrawingAppearance {
+                            layer.borderColor = borderColor.cgColor
+                        }
+                        layer.borderWidth = borderWidth
+                    }
+                    appliedStyleKey = styleKey
+                    onApplyStyle?()
+                }
                 if let layer {
-                    layer.cornerRadius = bounds.height / 2
+                    let radius = bounds.height / 2
+                    if layer.cornerRadius != radius { layer.cornerRadius = radius }
                     ChromeHover.paint(layer, selected ? Palette.selectionFill : isHovered ? Palette.hoverFill : nil, animated: window != nil)
-                    layer.borderColor = Palette.focusRing.cgColor
-                    layer.borderWidth = KeyWindowRepaint.showsFocus(self, focused: isKeyFocused) ? Metrics.lineWidth(1.5) : 0
                 }
             }
         }
@@ -165,6 +258,12 @@ final class SidebarPriorityFilterBarView: NSView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             keyRepaint.track()
+            needsDisplay = true
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            needsDisplay = true
         }
 
         override func becomeFirstResponder() -> Bool {

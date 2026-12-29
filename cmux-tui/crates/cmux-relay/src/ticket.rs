@@ -13,6 +13,8 @@ const MINIMUM_SECRET_BYTES: usize = 32;
 const MAXIMUM_TICKET_BYTES: usize = 4 * 1024;
 const OPAQUE_CAPABILITY_BYTES: usize = 32;
 const MAXIMUM_SCOPE_BYTES: usize = 256;
+const STACK_PAYLOAD_DECODE_BYTES: usize = 1024;
+const STACK_SIGNATURE_DECODE_BYTES: usize = 96;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -89,12 +91,25 @@ impl TicketAuthority {
     pub fn issue(&self, claims: &RelayTicketClaims) -> Result<String, TicketError> {
         let secret = self.secret.as_ref().ok_or(TicketError::SigningDisabled)?;
         validate_issuable_claims(claims, &self.issuer)?;
-        let payload =
-            URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).map_err(|_| TicketError::Claims)?);
+        let json = serde_json::to_vec(claims).map_err(|_| TicketError::Claims)?;
         let mut mac = HmacSha256::new_from_slice(secret).map_err(|_| TicketError::InvalidSecret)?;
         mac.update(&claims.signing_payload());
-        let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
-        Ok(format!("{SIGNED_TICKET_PREFIX}.{payload}.{signature}"))
+        let digest = mac.finalize().into_bytes();
+        let encoded_payload_len = base64::encoded_len(json.len(), false).unwrap_or(0);
+        let encoded_sig_len = base64::encoded_len(digest.len(), false).unwrap_or(43);
+        let mut ticket = String::with_capacity(
+            SIGNED_TICKET_PREFIX
+                .len()
+                .saturating_add(2)
+                .saturating_add(encoded_payload_len)
+                .saturating_add(encoded_sig_len),
+        );
+        ticket.push_str(SIGNED_TICKET_PREFIX);
+        ticket.push('.');
+        URL_SAFE_NO_PAD.encode_string(&json, &mut ticket);
+        ticket.push('.');
+        URL_SAFE_NO_PAD.encode_string(digest, &mut ticket);
+        Ok(ticket)
     }
 
     pub fn issue_join_capability(&self, claims: &RelayTicketClaims) -> Result<String, TicketError> {
@@ -107,7 +122,14 @@ impl TicketAuthority {
         }
         let mut capability = [0_u8; OPAQUE_CAPABILITY_BYTES];
         getrandom::fill(&mut capability).map_err(|_| TicketError::RandomnessUnavailable)?;
-        Ok(format!("{OPAQUE_TICKET_PREFIX}.{}", URL_SAFE_NO_PAD.encode(capability)))
+        let encoded_len = base64::encoded_len(capability.len(), false).unwrap_or(43);
+        let mut ticket = String::with_capacity(
+            OPAQUE_TICKET_PREFIX.len().saturating_add(1).saturating_add(encoded_len),
+        );
+        ticket.push_str(OPAQUE_TICKET_PREFIX);
+        ticket.push('.');
+        URL_SAFE_NO_PAD.encode_string(capability, &mut ticket);
+        Ok(ticket)
     }
 
     pub(crate) fn verify_provider(
@@ -165,14 +187,38 @@ impl TicketAuthority {
         if fields.next().is_some() {
             return Err(TicketError::Encoding);
         }
-        let payload = URL_SAFE_NO_PAD.decode(payload).map_err(|_| TicketError::Encoding)?;
+        let mut payload_stack = [0_u8; STACK_PAYLOAD_DECODE_BYTES];
+        let payload_heap;
+        let payload_bytes: &[u8] = if base64::decoded_len_estimate(payload.len())
+            <= payload_stack.len()
+        {
+            let decoded_len = URL_SAFE_NO_PAD
+                .decode_slice(payload, &mut payload_stack)
+                .map_err(|_| TicketError::Encoding)?;
+            payload_stack.get(..decoded_len).ok_or(TicketError::Encoding)?
+        } else {
+            payload_heap = URL_SAFE_NO_PAD.decode(payload).map_err(|_| TicketError::Encoding)?;
+            &payload_heap
+        };
         let claims: RelayTicketClaims =
-            serde_json::from_slice(&payload).map_err(|_| TicketError::Claims)?;
+            serde_json::from_slice(payload_bytes).map_err(|_| TicketError::Claims)?;
         validate_claim_shape(&claims, &self.issuer)?;
-        let signature = URL_SAFE_NO_PAD.decode(signature).map_err(|_| TicketError::Encoding)?;
+        let mut signature_stack = [0_u8; STACK_SIGNATURE_DECODE_BYTES];
+        let signature_heap;
+        let signature_bytes: &[u8] =
+            if base64::decoded_len_estimate(signature.len()) <= signature_stack.len() {
+                let decoded_len = URL_SAFE_NO_PAD
+                    .decode_slice(signature, &mut signature_stack)
+                    .map_err(|_| TicketError::Encoding)?;
+                signature_stack.get(..decoded_len).ok_or(TicketError::Encoding)?
+            } else {
+                signature_heap =
+                    URL_SAFE_NO_PAD.decode(signature).map_err(|_| TicketError::Encoding)?;
+                &signature_heap
+            };
         let mut mac = HmacSha256::new_from_slice(secret).map_err(|_| TicketError::InvalidSecret)?;
         mac.update(&claims.signing_payload());
-        mac.verify_slice(&signature).map_err(|_| TicketError::InvalidSignature)?;
+        mac.verify_slice(signature_bytes).map_err(|_| TicketError::InvalidSignature)?;
 
         let now = now.duration_since(UNIX_EPOCH).map_err(|_| TicketError::InvalidClock)?.as_secs();
         if claims.expires_at_unix <= now {
@@ -317,3 +363,91 @@ impl fmt::Display for TicketError {
 }
 
 impl std::error::Error for TicketError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn sample_claims(now_unix: u64, slot: &str) -> RelayTicketClaims {
+        RelayTicketClaims {
+            version: RelayTicketClaims::VERSION,
+            issuer: DEFAULT_ISSUER.into(),
+            permission: RelayPermission::Register,
+            role: RelayRole::Daemon,
+            slot: slot.into(),
+            circuit: None,
+            lane: None,
+            generation: None,
+            issued_at_unix: now_unix,
+            expires_at_unix: now_unix.saturating_add(60),
+            grant: None,
+            region: None,
+            home: None,
+        }
+    }
+
+    #[test]
+    fn issue_and_verify_signed_covers_stack_and_heap_paths_and_error_parity() {
+        let authority =
+            TicketAuthority::hmac(b"0123456789abcdef0123456789abcdef".to_vec()).unwrap();
+        let now_unix = 1_700_000_000_u64;
+        let now = UNIX_EPOCH + Duration::from_secs(now_unix);
+        let claims = sample_claims(now_unix, "slot-fast");
+        let ticket = authority.issue(&claims).unwrap();
+        assert!(ticket.starts_with("v2."));
+
+        let expectation = TicketExpectation {
+            permission: RelayPermission::Register,
+            role: RelayRole::Daemon,
+            slot: "slot-fast",
+            circuit: None,
+            lane: None,
+            generation: None,
+            require_route_binding: false,
+        };
+        let verified = authority.verify_provider(&ticket, expectation, now).unwrap().unwrap();
+        assert_eq!(verified.slot, "slot-fast");
+
+        // Wrong-length valid-base64 signature must still yield InvalidSignature, not Encoding.
+        let mut parts = ticket.split('.');
+        let prefix = parts.next().unwrap();
+        let payload = parts.next().unwrap();
+        let short_sig = format!("{prefix}.{payload}.{}", URL_SAFE_NO_PAD.encode([1_u8; 16]));
+        assert_eq!(
+            authority.verify_provider(&short_sig, expectation, now).unwrap_err(),
+            TicketError::InvalidSignature
+        );
+        let long_sig = format!("{prefix}.{payload}.{}", URL_SAFE_NO_PAD.encode([2_u8; 128]));
+        assert_eq!(
+            authority.verify_provider(&long_sig, expectation, now).unwrap_err(),
+            TicketError::InvalidSignature
+        );
+        let bad_sig = format!("{prefix}.{payload}.***invalid***");
+        assert_eq!(
+            authority.verify_provider(&bad_sig, expectation, now).unwrap_err(),
+            TicketError::Encoding
+        );
+
+        // Open join capability uses o2.<43 base64url chars>.
+        let open = TicketAuthority::open();
+        let join_claims = RelayTicketClaims {
+            version: RelayTicketClaims::VERSION,
+            issuer: DEFAULT_ISSUER.into(),
+            permission: RelayPermission::Join,
+            role: RelayRole::Client,
+            slot: "slot-fast".into(),
+            circuit: Some(CircuitId("circ-1".into())),
+            lane: Some(LaneToken("lane-1".into())),
+            generation: Some(1),
+            issued_at_unix: now_unix,
+            expires_at_unix: now_unix.saturating_add(30),
+            grant: None,
+            region: None,
+            home: None,
+        };
+        let opaque = open.issue_join_capability(&join_claims).unwrap();
+        assert!(opaque.starts_with("o2."));
+        assert_eq!(opaque.len(), 3 + 43);
+    }
+}

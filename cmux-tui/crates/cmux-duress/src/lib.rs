@@ -153,10 +153,11 @@ impl Generated {
         let path = dir.join(STREAM);
         let file = std::fs::File::create(&path).map_err(|error| err(&path, error))?;
         let mut out = std::io::BufWriter::with_capacity(1 << 20, file);
+        use std::fmt::Write as _;
         let mut line = String::new();
         for chunk in &self.stream {
             line.clear();
-            line.push_str(&format!("{{\"t_ms\":{},\"b64\":\"", chunk.t_ms));
+            let _ = write!(line, "{{\"t_ms\":{},\"b64\":\"", chunk.t_ms);
             STANDARD.encode_string(&chunk.bytes, &mut line);
             line.push_str("\"}\n");
             out.write_all(line.as_bytes()).map_err(|error| err(&path, error))?;
@@ -193,6 +194,16 @@ impl Generated {
 
 /// A written record's `at`.
 fn at_of(line: &str) -> u64 {
+    if let Some(pos) = line.find(",\"at\":")
+        && let Some(rest) = line.get(pos + 6..)
+    {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0
+            && let Some(num) = rest.get(..digits).and_then(|s| s.parse::<u64>().ok())
+        {
+            return num;
+        }
+    }
     #[derive(serde::Deserialize)]
     struct At {
         at: u64,

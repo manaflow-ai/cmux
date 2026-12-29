@@ -296,7 +296,7 @@ fn apply_event(state: &mut Session, event: Value, effects: &mut Vec<Effect>) -> 
     if at <= rev {
         return true; // stale
     }
-    if at != rev + 1 {
+    if rev.checked_add(1) != Some(at) {
         return false; // gap
     }
     state.mirror_rev = Some(at);
@@ -438,4 +438,31 @@ struct StepRequest {
 pub fn session_step_op(request: &Value) -> Result<Value, OpError> {
     let request: StepRequest = ops::parse(request)?;
     ops::reply(&session_step(request.state, request.event))
+}
+
+/// Runs `mapping` source ops directly from request bytes to reply bytes without `Value` trees.
+pub fn call_bytes(name: &str, bytes: &[u8]) -> Option<Result<Vec<u8>, OpError>> {
+    match name {
+        "conversationEvent" => {
+            ops::typed_bytes_ok_sized(bytes, bytes.len().clamp(256, 1 << 20), |r: EventRequest| {
+                let chief = r.chief_name.as_deref().unwrap_or(CHIEF_NAME);
+                conversation_event(&r.event, r.summary.as_ref(), chief)
+            })
+        }
+        "rejection" => ops::typed_bytes_ok(bytes, |r: RejectionRequest| RejectionReply {
+            rejection: rejection(&r.error),
+        }),
+        "requestLimits" => ops::typed_bytes_ok(bytes, |r: Limits| request_limits(&r)),
+        "searchHits" => {
+            ops::typed_bytes_ok_sized(bytes, bytes.len().clamp(256, 1 << 20), |r: HitsRequest| {
+                HitsReply { hits: r.hits.iter().map(search_hit).collect() }
+            })
+        }
+        "sessionStep" => {
+            ops::typed_bytes_ok_sized(bytes, bytes.len().clamp(256, 1 << 20), |r: StepRequest| {
+                session_step(r.state, r.event)
+            })
+        }
+        _ => None,
+    }
 }

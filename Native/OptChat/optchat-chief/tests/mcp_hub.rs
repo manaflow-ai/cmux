@@ -32,6 +32,22 @@ fn fake() -> String {
     .clone()
 }
 
+struct StopHub(McpHub);
+
+impl std::ops::Deref for StopHub {
+    type Target = McpHub;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for StopHub {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
 struct Rig {
     _tmp: tempfile::TempDir,
     root: PathBuf,
@@ -39,7 +55,13 @@ struct Rig {
     shared: PathBuf,
     skills: PathBuf,
     notes: Arc<Mutex<Vec<String>>>,
-    hub: McpHub,
+    hub: StopHub,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.hub.stop();
+    }
 }
 
 fn rig() -> Rig {
@@ -59,7 +81,7 @@ fn rig() -> Rig {
     }
 }
 
-fn hub_at(root: &Path, shared: &Path, skills: &Path, notes: &Arc<Mutex<Vec<String>>>) -> McpHub {
+fn hub_at(root: &Path, shared: &Path, skills: &Path, notes: &Arc<Mutex<Vec<String>>>) -> StopHub {
     let n = notes.clone();
     let hub = McpHub::new(
         root.to_path_buf(),
@@ -68,7 +90,7 @@ fn hub_at(root: &Path, shared: &Path, skills: &Path, notes: &Arc<Mutex<Vec<Strin
         Arc::new(move |t: String| n.lock().unwrap().push(t)),
     );
     hub.start();
-    hub
+    StopHub(hub)
 }
 
 fn call(hub: &McpHub, args: Value) -> String {
@@ -111,6 +133,7 @@ fn add_stdio(r: &Rig, era: &str) -> String {
 
 #[test]
 fn chief_adds_a_stdio_server_and_calls_a_tool_in_the_same_turn() {
+    let _env = crate::env_guard::read();
     let r = rig();
     let added = add_stdio(&r, "session");
     assert!(added.contains("outcome: done"), "{added}");
@@ -143,6 +166,7 @@ fn chief_adds_a_stdio_server_and_calls_a_tool_in_the_same_turn() {
 
 #[test]
 fn describe_and_search_give_typed_api_without_connecting_every_server() {
+    let _env = crate::env_guard::read();
     let r = rig();
     add_stdio(&r, "session");
     let d = call(
@@ -159,6 +183,7 @@ fn describe_and_search_give_typed_api_without_connecting_every_server() {
 
 #[test]
 fn servers_outlive_the_hub_and_reconnect_lazily() {
+    let _env = crate::env_guard::read();
     let r = rig();
     add_stdio(&r, "session");
     r.hub.stop();
@@ -175,6 +200,7 @@ fn servers_outlive_the_hub_and_reconnect_lazily() {
 
 #[test]
 fn code_mode_runs_a_script_against_the_servers() {
+    let mut env_guard = crate::env_guard::lock();
     let r = rig();
     add_stdio(&r, "session");
     let have_runtime =
@@ -202,9 +228,7 @@ fn code_mode_runs_a_script_against_the_servers() {
     assert!(err.contains("The script failed"), "{err}");
     // The script has no network and no files of its own (Deno), or at least
     // no environment: the secrets of the host never reach it.
-    // SAFETY: set once, before any thread of this test reads it; other tests
-    // never read this name.
-    unsafe { std::env::set_var("MCP_HUB_TEST_SECRET", "s3cret") };
+    env_guard.set("MCP_HUB_TEST_SECRET", "s3cret");
     let env = call(
         &r.hub,
         json!({"action": "run", "code": "try { const e = typeof Deno !== 'undefined' ? Deno.env.toObject() : process.env; return 'MCP_HUB_TEST_SECRET' in e; } catch { return 'denied'; }"}),
@@ -217,6 +241,7 @@ fn code_mode_runs_a_script_against_the_servers() {
 
 #[test]
 fn a_task_wakes_the_chief_with_its_result_session_era() {
+    let _env = crate::env_guard::read();
     let r = rig();
     add_stdio(&r, "session");
     let started = call(
@@ -234,6 +259,7 @@ fn a_task_wakes_the_chief_with_its_result_session_era() {
 
 #[test]
 fn a_task_wakes_the_chief_with_its_result_stateless_era() {
+    let _env = crate::env_guard::read();
     let r = rig();
     let added = add_stdio(&r, "stateless");
     assert!(added.contains("tasks"), "{added}");
@@ -248,6 +274,7 @@ fn a_task_wakes_the_chief_with_its_result_stateless_era() {
 
 #[test]
 fn a_task_can_be_cancelled() {
+    let _env = crate::env_guard::read();
     let r = rig();
     add_stdio(&r, "session");
     call(
@@ -265,6 +292,7 @@ fn a_task_can_be_cancelled() {
 
 #[test]
 fn a_resource_event_wakes_the_chief_session_and_stateless() {
+    let _env = crate::env_guard::read();
     for era in ["session", "stateless"] {
         let r = rig();
         add_stdio(&r, era);
@@ -306,6 +334,7 @@ fn a_resource_event_wakes_the_chief_session_and_stateless() {
 
 #[test]
 fn mcp_prompts_become_chief_skills_and_go_with_the_server() {
+    let _env = crate::env_guard::read();
     let r = rig();
     add_stdio(&r, "session");
     let skill = std::fs::read_to_string(r.skills.join("mcp-fake-review/SKILL.md")).unwrap();
@@ -331,6 +360,7 @@ fn mcp_prompts_become_chief_skills_and_go_with_the_server() {
 
 #[test]
 fn a_subagent_uses_servers_but_cannot_add_or_remove_them() {
+    let _env = crate::env_guard::read();
     let r = rig();
     add_stdio(&r, "session");
     let sub = Caller::Subagent("a7".into());
@@ -368,6 +398,7 @@ fn a_subagent_uses_servers_but_cannot_add_or_remove_them() {
 
 #[test]
 fn unsafe_targets_are_refused_before_anything_runs() {
+    let _env = crate::env_guard::read();
     let r = rig();
     for target in [
         "http://10.0.0.5/mcp",
@@ -429,6 +460,7 @@ impl Drop for Kill {
 
 #[test]
 fn streamable_http_server_with_get_stream_events() {
+    let _env = crate::env_guard::read();
     let (child, port) = http_server(&[]);
     let _k = Kill(child);
     let r = rig();
@@ -462,6 +494,7 @@ fn streamable_http_server_with_get_stream_events() {
 
 #[test]
 fn oauth_sign_in_then_the_server_connects_and_wakes_the_chief() {
+    let _env = crate::env_guard::read();
     let (child, port) = http_server(&["--token", "tok-123"]);
     let _k = Kill(child);
     let r = rig();
@@ -518,6 +551,7 @@ fn oauth_sign_in_then_the_server_connects_and_wakes_the_chief() {
 
 #[test]
 fn device_code_sign_in_shows_the_code_then_connects_and_wakes_the_chief() {
+    let _env = crate::env_guard::read();
     let (child, port) = http_server(&["--token", "dev-tok-1", "--device", "fake-device-client"]);
     let _k = Kill(child);
     let tmp = tempfile::tempdir().unwrap();
@@ -535,7 +569,7 @@ fn device_code_sign_in_shows_the_code_then_connects_and_wakes_the_chief() {
     let notes: Arc<Mutex<Vec<String>>> = Arc::default();
     let n = notes.clone();
     let registry_path = registry.display().to_string();
-    let hub = McpHub::with_env(
+    let hub = StopHub(McpHub::with_env(
         tmp.path().join("optchat/mcp"),
         tmp.path().join("cmux/mcp"),
         None,
@@ -547,7 +581,7 @@ fn device_code_sign_in_shows_the_code_then_connects_and_wakes_the_chief() {
                 std::env::var(k).ok()
             }
         }),
-    );
+    ));
     hub.start();
     let out = call(
         &hub,
@@ -580,6 +614,7 @@ fn device_code_sign_in_shows_the_code_then_connects_and_wakes_the_chief() {
 
 #[test]
 fn the_mcp_tool_is_one_fixed_tool_for_the_chief_and_its_subagents() {
+    let _env = crate::env_guard::read();
     for subagent in [false, true] {
         let list = optchat_chief::mcp::tools_for(subagent);
         let tools: Vec<&str> = list
@@ -598,6 +633,7 @@ fn the_mcp_tool_is_one_fixed_tool_for_the_chief_and_its_subagents() {
 
 #[test]
 fn agent_mcp_schema_describes_how_to_discover_and_call_tools() {
+    let _env = crate::env_guard::read();
     let mcp = optchat_chief::mcp_hub::serve::tool();
     let properties = &mcp["inputSchema"]["properties"];
     for (field, marker) in [
@@ -618,6 +654,7 @@ fn agent_mcp_schema_describes_how_to_discover_and_call_tools() {
 
 #[test]
 fn the_host_socket_answers_the_mcp_tool() {
+    let _env = crate::env_guard::read();
     let r = rig();
     let tmp = tempfile::tempdir().unwrap();
     let sock = tmp.path().join("tools.sock");
@@ -664,6 +701,7 @@ impl optchat_chief::tools::Memory for NoMemory {
 
 #[test]
 fn a_server_one_chief_connects_is_there_for_every_chief_and_removal_goes_everywhere() {
+    let _env = crate::env_guard::read();
     let r = rig();
     add_stdio(&r, "session");
     // A second Chief home on this machine: its own folder, the same store.
@@ -701,6 +739,7 @@ fn a_server_one_chief_connects_is_there_for_every_chief_and_removal_goes_everywh
 
 #[test]
 fn servers_an_older_chief_kept_move_to_the_shared_store() {
+    let _env = crate::env_guard::read();
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("optchat/mcp");
     let shared = tmp.path().join("cmux/mcp");
@@ -731,6 +770,7 @@ fn servers_an_older_chief_kept_move_to_the_shared_store() {
 
 #[test]
 fn a_rejected_token_is_refreshed_once_before_asking_for_a_sign_in() {
+    let _env = crate::env_guard::read();
     let (child, port) = http_server(&["--token", "tok-123"]);
     let _k = Kill(child);
     let r = rig();
@@ -778,6 +818,7 @@ fn seed_tokens(shared: &Path, name: &str, base: &str, access: &str, refresh: Opt
 /// refreshed once and the call retried, not reported as a failed connect.
 #[test]
 fn a_token_revoked_mid_session_is_refreshed_and_the_call_retried() {
+    let _env = crate::env_guard::read();
     let (child, port) = http_server(&["--token", "tok-123", "--revoke-on-call"]);
     let _k = Kill(child);
     let r = rig();
@@ -804,6 +845,7 @@ fn a_token_revoked_mid_session_is_refreshed_and_the_call_retried() {
 /// say the server "did not connect".
 #[test]
 fn a_token_revoked_mid_session_without_a_refresh_asks_for_a_sign_in() {
+    let _env = crate::env_guard::read();
     let (child, port) = http_server(&["--token", "tok-123", "--revoke-on-call"]);
     let _k = Kill(child);
     let r = rig();
@@ -826,6 +868,7 @@ fn a_token_revoked_mid_session_without_a_refresh_asks_for_a_sign_in() {
 /// tools it does have; it is not a connect failure.
 #[test]
 fn an_unknown_tool_names_the_server_s_tools() {
+    let _env = crate::env_guard::read();
     let r = rig();
     add_stdio(&r, "session");
     let out = call_err(
@@ -843,6 +886,7 @@ fn an_unknown_tool_names_the_server_s_tools() {
 /// not turned into a sign-in the person never asked for.
 #[test]
 fn a_refused_key_is_a_bad_key_not_a_sign_in() {
+    let _env = crate::env_guard::read();
     let (child, port) = http_server(&["--token", "tok-123"]);
     let _k = Kill(child);
     let r = rig();
@@ -864,6 +908,7 @@ fn a_refused_key_is_a_bad_key_not_a_sign_in() {
 /// hinted in a form code can call: a quoted method, bracket access.
 #[test]
 fn a_tool_with_a_dash_is_declared_and_hinted_as_code_can_call_it() {
+    let _env = crate::env_guard::read();
     use optchat_chief::mcp_hub::codemode::{declarations, member};
     let tools = vec![
         json!({"name": "resolve-library-id", "inputSchema": {"type": "object"}}),
@@ -897,15 +942,15 @@ fn set_scope(shared: &Path, name: &str, scope: &str, owner: Option<&str>) {
     std::fs::write(&path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
 }
 
-fn viewer_hub(root: &Path, shared: &Path, viewer: optchat_chief::mcp_hub::Viewer) -> McpHub {
-    McpHub::for_viewer(
+fn viewer_hub(root: &Path, shared: &Path, viewer: optchat_chief::mcp_hub::Viewer) -> StopHub {
+    StopHub(McpHub::for_viewer(
         root.to_path_buf(),
         shared.to_path_buf(),
         None,
         Arc::new(|_| {}),
         Arc::new(|k: &str| std::env::var(k).ok()),
         viewer,
-    )
+    ))
 }
 
 /// The scope the person picks on the connect card holds per Chief: "this
@@ -914,6 +959,7 @@ fn viewer_hub(root: &Path, shared: &Path, viewer: optchat_chief::mcp_hub::Viewer
 /// the scope as it was.
 #[test]
 fn a_server_for_this_chief_is_that_chief_s_only() {
+    let _env = crate::env_guard::read();
     use optchat_chief::mcp_hub::Viewer;
     let r = rig();
     add_stdio(&r, "session");
@@ -991,6 +1037,7 @@ fn a_server_for_this_chief_is_that_chief_s_only() {
 /// scope's servers only, no adding or removing.
 #[test]
 fn an_agent_chat_uses_the_saved_servers_over_stdio() {
+    let _env = crate::env_guard::read();
     use std::io::{BufRead, BufReader, Write};
     let r = rig();
     add_stdio(&r, "session");
@@ -1061,6 +1108,7 @@ fn an_agent_chat_uses_the_saved_servers_over_stdio() {
 /// scope in plain fields, never a secret; remove forgets it everywhere.
 #[test]
 fn settings_lists_and_removes_saved_servers_through_the_cli() {
+    let _env = crate::env_guard::read();
     let r = rig();
     call(
         &r.hub,
@@ -1124,6 +1172,7 @@ fn row(r: &Rig, name: &str) -> Value {
 
 #[test]
 fn a_local_server_that_cannot_run_fails_with_its_own_reason_and_settings_shows_it() {
+    let _env = crate::env_guard::read();
     let r = rig();
     // A command that is not installed: at once, by name.
     let started = Instant::now();
@@ -1177,6 +1226,7 @@ fn a_local_server_that_cannot_run_fails_with_its_own_reason_and_settings_shows_i
 
 #[test]
 fn a_local_server_that_never_answers_fails_within_its_bound_and_says_the_bound() {
+    let _env = crate::env_guard::read();
     let r = rig();
     let started = Instant::now();
     let e = call_err(
@@ -1194,6 +1244,7 @@ fn a_local_server_that_never_answers_fails_within_its_bound_and_says_the_bound()
 
 #[test]
 fn a_server_that_drops_mid_session_comes_back_or_settings_shows_why_and_retry_fixes_it() {
+    let _env = crate::env_guard::read();
     let r = rig();
     let lock = r._tmp.path().join("once.lock");
     call(
@@ -1260,6 +1311,7 @@ fn list_line(list: &str, name: &str) -> String {
 
 #[test]
 fn a_hand_saved_server_lists_its_real_tools_and_one_with_none_is_flagged() {
+    let _env = crate::env_guard::read();
     let r = rig();
     hand_saved(&r, "mesh", &[fake()]);
     hand_saved(&r, "hollow", &[fake(), "--no-tools".into()]);

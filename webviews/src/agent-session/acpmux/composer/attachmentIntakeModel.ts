@@ -308,6 +308,8 @@ function isMadeFile(file: File | MadeFile): file is MadeFile {
 /// adds (document-level drop contract, attachments.ts), plus the note a refusal leaves.
 /// `attach(files, uploads, kind)` adds files another way (the + menu chooser, which uploads like a
 /// drop, or a capture). `pending`: files still being read, shown at once (PendingAttachment).
+const EMPTY_PENDING: PendingAttachment[] = [];
+
 export function useAttachmentIntake(options: AttachmentIntakeOptions) {
   const t = useT();
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
@@ -1128,12 +1130,42 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       document.removeEventListener("paste", paste);
     };
   }, [attach, showDrop, refused]);
-  const shown = pending.filter((chip) => chip.scope === scope);
   /// The chips a send waits for: ones still reading, streaming to the session's machine, or whose
   /// upload failed (retried on its own until made or removed by its x). A prompt never goes without a
   /// file the person added (Leo, 2026-11-01: "oh i guess mp4 couldnt get sent").
   /// A refused file (no images here, undecodable) holds none: retrying could never help.
-  const loading = shown.filter((chip) => !chip.failed).length + twinReads.filter((read) => read.scope === scope).length;
+  let shown: PendingAttachment[];
+  let loading = 0;
+  if (pending.length === 0) {
+    shown = EMPTY_PENDING;
+  } else {
+    let allMatch = true;
+    for (let i = 0; i < pending.length; i += 1) {
+      if (pending[i]!.scope !== scope) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) {
+      shown = pending;
+      for (let i = 0; i < pending.length; i += 1) {
+        if (!pending[i]!.failed) loading += 1;
+      }
+    } else {
+      const filtered: PendingAttachment[] = [];
+      for (let i = 0; i < pending.length; i += 1) {
+        const chip = pending[i]!;
+        if (chip.scope === scope) {
+          filtered.push(chip);
+          if (!chip.failed) loading += 1;
+        }
+      }
+      shown = filtered.length === 0 ? EMPTY_PENDING : filtered;
+    }
+  }
+  for (let i = 0; i < twinReads.length; i += 1) {
+    if (twinReads[i]!.scope === scope) loading += 1;
+  }
   /// The same chips (useSendWhenAttached's `unsettled`).
   const unsettled = loading;
   /// Video chips whose poster and frames the host still reads, for a chat on this Mac

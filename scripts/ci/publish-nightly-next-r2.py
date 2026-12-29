@@ -55,6 +55,7 @@ import base64
 import concurrent.futures
 import datetime as dt
 import email.utils
+import functools
 import hashlib
 import importlib.util
 import json
@@ -72,6 +73,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
+import deadline_http  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 UPLOADER = HERE / "upload-r2-object.py"
@@ -94,6 +96,12 @@ ITEM_SOURCE = re.compile(rb"<cmux:sourceCommit(?:\s+[^>]*)?>\s*([0-9a-f]{7,40})\
 ITEM_CHANNEL = re.compile(rb"<sparkle:channel>\s*([^<]*?)\s*</sparkle:channel>")
 NIGHTLY_CHANNELS = (None, b"cmux-next")  # what a Nightly-ring app is offered (untagged or cmux-next)
 _sleep = time.sleep
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=16)
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+# Captured at import time so cross-repo unit tests (test_publish_nightly_next_r2.py) that patch
+# urllib.request.urlopen in provenance_json continue to intercept it, while real traffic always uses
+# _HTTP_POOL (HTTP/1.1 keep-alive + TCP_NODELAY + whole-call deadline) and never stdlib urlopen.
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 
 def env(name: str) -> str:
@@ -122,8 +130,8 @@ def public_length(url: str, attempts: int = 5) -> int | None:
     for attempt in range(attempts):
         request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "cmux-nightly-next-r2/1"})
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return int(response.headers.get("Content-Length", "-1"))
+            _, _, headers = _HTTP_POOL.request(request, 30.0, raise_errors=True)
+            return int(headers.get("Content-Length", "-1"))
         except (urllib.error.URLError, OSError, ValueError) as error:
             if attempt == attempts - 1:
                 print(f"{url}: {error}", file=sys.stderr)
@@ -186,10 +194,18 @@ def require_published_packs(pins: list[Path]) -> None:
 
 
 def file_sha256(path: Path) -> str:
+    if _HAS_FILE_DIGEST:
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
     digest = hashlib.sha256()
+    buf = bytearray(1 << 20)
+    view = memoryview(buf)
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
     return digest.hexdigest()
 
 
@@ -215,6 +231,18 @@ def verification_retry_delay() -> float:
     return float(os.environ.get("CMUX_R2_VERIFICATION_RETRY_DELAY", "5"))
 
 
+# key -> the uploader's --proof-to receipt: R2 checked the written bytes, so verify_upload need not read them back.
+WRITE_PROOFS: dict[str, dict] = {}
+
+
+def write_proof(proof_file: Path) -> dict | None:
+    try:
+        proof = json.loads(proof_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return proof if isinstance(proof, dict) else None
+
+
 def write_upload(path: Path) -> tuple[str, float, float]:
     key = env("NIGHTLY_NEXT_R2_PREFIX") + path.name
     guard_key(key)
@@ -224,7 +252,13 @@ def write_upload(path: Path) -> tuple[str, float, float]:
         content_type = "application/json"
     elif path.suffix == ".txt":
         content_type = "text/plain; charset=utf-8"
-    subprocess.run(uploader_args(path, key, IMMUTABLE_CACHE, content_type) + ["--write-once"], check=True)
+    with tempfile.TemporaryDirectory(prefix="nightly-next-r2-proof-") as scratch:
+        proof_file = Path(scratch) / "proof.json"
+        subprocess.run(uploader_args(path, key, IMMUTABLE_CACHE, content_type)
+                       + ["--write-once", "--proof-to", str(proof_file)], check=True)
+        proof = write_proof(proof_file)
+    if proof is not None:
+        WRITE_PROOFS[key] = proof
     return key, started, time.monotonic()
 
 
@@ -235,6 +269,12 @@ def verify_upload(path: Path, key: str, started: float, written_at: float) -> st
     attempts = verification_attempts()
     delay = verification_retry_delay()
     storage_verified_at = None
+    how = "R2 read-back"
+    proof = WRITE_PROOFS.get(key)
+    if proof is not None and proof.get("sha256") == sha256 and proof.get("size") == size:
+        # The write itself proved these bytes (upload-r2-object.py _proved); reading 288 MB back through the
+        # runner's line only proves them again (run 49876653763: 39.5 s for the DMG, 41.5 s for one delta).
+        storage_verified_at, how = hashed_at, f"R2 {proof.get('proof')} proof"
     for attempt in range(1, attempts + 1):
         if storage_verified_at is None:
             try:
@@ -256,7 +296,7 @@ def verify_upload(path: Path, key: str, started: float, written_at: float) -> st
             finished = time.monotonic()
             return (f"{path.name}: {size} bytes, SHA-256 {sha256}, in {finished - started:.1f} s "
                     f"(write {written_at - started:.1f} s, local hash {hashed_at - written_at:.1f} s, "
-                    f"R2 read-back {storage_verified_at - hashed_at:.1f} s, "
+                    f"{how} {storage_verified_at - hashed_at:.1f} s, "
                     f"public verification {finished - storage_verified_at:.1f} s), live at {url}")
         if attempt == attempts:
             raise RuntimeError(f"{url} serves {served} bytes, expected {size}")
@@ -306,9 +346,11 @@ def upload_download_batch(dmg: Path, signature_file: Path, deltas: list[Path], f
     missing = [str(path) for path in (dmg, signature_file) if not path.is_file()]
     if missing:
         raise SystemExit(f"missing: {', '.join(missing)}")
-    workers = max(2, len(deltas))
-    # The old batches used two workers for required assets and one per delta.
-    # Give the DMG its full share of upload bandwidth until its write completes.
+    # Keep a read-back worker in addition to one per delta. The required DMG
+    # write still gets the upload link first: no delta is submitted until the
+    # write and signature proof finish. This lets the DMG's full-byte read-back
+    # overlap every delta upload without making the last delta wait for a slot.
+    workers = max(2, len(deltas) + 1)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         signature = pool.submit(upload_one, signature_file)
         dmg_write = pool.submit(write_upload, dmg)
@@ -522,19 +564,44 @@ def rewrite(feed: Path, names: set[str], if_public: bool, *,
             url = element.get("url") or ""
             if url.startswith(GITHUB_PREFIX):
                 lengths[url[len(GITHUB_PREFIX):]] = element.get("length")
+    def eligible_name(match: re.Match) -> str | None:
+        url = match.group(2)
+        if not url.startswith(GITHUB_PREFIX):
+            return None
+        name = url[len(GITHUB_PREFIX):]
+        if "/" in name or not name.startswith("cmux-nightly-next-macos-"):
+            return None
+        if (names and name not in names) or (keep is not None and not keep(name)):
+            return None
+        return name
+
+    # Independent public HEAD checks need not serialize the feed rewrite. Probe
+    # each eligible immutable URL once per feed, with the same bounded attempt
+    # count and length comparison as before. Never probe rejected enclosures.
+    eligible = {}
+    served_lengths = {}
+    if if_public:
+        for match in ENCLOSURE_URL.finditer(text):
+            name = eligible_name(match)
+            if name is not None:
+                eligible[match.start()] = name
+        candidates = list(dict.fromkeys(eligible.values()))
+        if len(candidates) == 1:
+            name = candidates[0]
+            served_lengths[name] = public_length(base + name, attempts=1)
+        elif candidates:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(candidates))) as pool:
+                served_lengths = dict(zip(candidates, pool.map(
+                    lambda name: public_length(base + name, attempts=1), candidates)))
+
     changed = []
 
     def replace(match: re.Match) -> str:
-        url = match.group(2)
-        if not url.startswith(GITHUB_PREFIX):
-            return match.group(0)
-        name = url[len(GITHUB_PREFIX):]
-        if "/" in name or not name.startswith("cmux-nightly-next-macos-"):
-            return match.group(0)
-        if (names and name not in names) or (keep is not None and not keep(name)):
+        name = eligible.get(match.start()) if if_public else eligible_name(match)
+        if name is None:
             return match.group(0)
         if if_public:
-            served = public_length(base + name, attempts=1)
+            served = served_lengths[name]
             if served is None or str(served) != str(lengths.get(name)):
                 return match.group(0)
         changed.append(name)
@@ -755,8 +822,8 @@ def signed_notes_source(build: int) -> str | None:
         for path, suffix in ((notes, f"notes/{build}.json"), (signature, f"notes/{build}.json.sig")):
             request = urllib.request.Request(f"{base}/{suffix}", headers={"User-Agent": "cmux-nightly-next-r2/1"})
             try:
-                with urllib.request.urlopen(request, timeout=30) as response:
-                    path.write_bytes(response.read())
+                _, body, _ = _HTTP_POOL.request(request, 30.0, raise_errors=True)
+                path.write_bytes(body)
             except urllib.error.HTTPError as error:
                 if error.code == 404:
                     return None
@@ -791,9 +858,13 @@ def provenance_json(path: str, token: str) -> dict:
         "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
         "User-Agent": "cmux-nightly-next-source/1",
     })
+    patched = urllib.request.urlopen
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            return json.load(response)
+        if patched is not _STDLIB_URLOPEN:
+            with patched(request, timeout=15) as response:
+                return json.load(response)
+        _, body, _ = _HTTP_POOL.request(request, 15.0, raise_errors=True)
+        return json.loads(body)
     except (urllib.error.URLError, OSError, ValueError) as error:
         raise RuntimeError(f"could not read compiled-source provenance: {type(error).__name__}") from error
 
@@ -824,7 +895,7 @@ def compiled_artifact_source(build: int) -> str | None:
             run.get("path") == ".github/workflows/nightly.yml" and
             run.get("head_branch") == "nightly-next" and run.get("event") in {"push", "workflow_dispatch"}):
         raise RuntimeError("compiled-source run is not the exact protected nightly producer")
-    jobs = [job for job in job_list.get("jobs", []) if job.get("name") == "build-nightly-app" and
+    jobs = [job for job in job_list.get("jobs", []) if job.get("name") in ("build-nightly-app", "build-nightly-app / build-nightly-app") and
             job.get("run_attempt") == attempt and job.get("conclusion") == "success"]
     if len(jobs) != 1 or not jobs[0].get("started_at") or not jobs[0].get("completed_at"):
         raise RuntimeError("compiled-source build has no unique successful producer attempt")
@@ -1006,6 +1077,7 @@ def previous_nightly_dmg(feed: Path, build: int, dmg_prefix: str) -> tuple[str, 
     return url, next(iter(lengths)) if len(lengths) == 1 else ""
 
 
+@functools.lru_cache(maxsize=1)
 def _uploader_module():
     spec = importlib.util.spec_from_file_location("upload_r2_object", UPLOADER)
     module = importlib.util.module_from_spec(spec)

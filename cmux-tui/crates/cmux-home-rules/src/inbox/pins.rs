@@ -75,7 +75,8 @@ impl Pins {
     /// `HomePins.place(_:at:shown:)`: a drag dropped `id` at `index` of the shown pinned rows.
     pub fn place(&mut self, id: &str, index: i64, shown: &[String]) {
         let mut order: Vec<String> = shown.iter().filter(|s| *s != id).cloned().collect();
-        let at = index.clamp(0, order.len() as i64) as usize;
+        let at = usize::try_from(index.clamp(0, i64::try_from(order.len()).unwrap_or(i64::MAX)))
+            .unwrap_or(0);
         order.insert(at, id.to_owned());
         self.arrange(&order, &[]);
     }
@@ -83,7 +84,7 @@ impl Pins {
     /// `HomePins.arrange(_:positions:)`.
     pub fn arrange(&mut self, order: &[String], numbered: &[u64]) {
         let placed: HashSet<&str> = order.iter().map(String::as_str).collect();
-        let mut pinned = Vec::with_capacity(order.len() + self.pinned.len());
+        let mut pinned = Vec::with_capacity(order.len().saturating_add(self.pinned.len()));
         pinned.extend(order.iter().cloned());
         pinned.extend(self.pinned.iter().filter(|id| !placed.contains(id.as_str())).cloned());
         self.pinned = pinned;

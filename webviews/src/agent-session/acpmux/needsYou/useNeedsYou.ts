@@ -17,6 +17,10 @@ import { focusRoute } from "../../../ui/focusRoute";
 
 type CallNative = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 
+const EMPTY_NEEDS_YOU_ITEMS: NeedsYouItem[] = [];
+const EMPTY_ASKS: NonNullable<AcpmuxSnapshot["asks"]> = [];
+const EMPTY_THERE: { turnId?: string; ask?: string } = {};
+
 /// What an answer sends: a held pair's Resume, a question's choice in its harness's shape, or a
 /// permission's option. Every answer goes through the page's own `chat.permission` action, the
 /// path the ask's card uses (its gesture ticket included), with the ask's chat named.
@@ -80,25 +84,27 @@ export function useNeedsYou({
   const pillOn = needsYouPillOn();
   const { sessions, asks, sessionId, rows, queue, queueApproval } = snapshot;
   const tabs = useAttentionTabs();
-  const items = useMemo(
-    () =>
-      mode === "off" && !pillOn
-        ? []
-        : needsYouItems({
-            sessions,
-            asks: asks ?? [],
-            open: { ...(sessionId ? { sessionId } : {}), rows, queue, queueApproval },
-            tabs,
-          }),
-    [mode, pillOn, sessions, asks, sessionId, rows, queue, queueApproval, tabs],
-  );
+  const items = useMemo(() => {
+    if (mode === "off" && !pillOn) return EMPTY_NEEDS_YOU_ITEMS;
+    const open: { sessionId?: string; rows: typeof rows; queue: typeof queue; queueApproval: typeof queueApproval } = {
+      rows,
+      queue,
+      queueApproval,
+    };
+    if (sessionId) open.sessionId = sessionId;
+    return needsYouItems({
+      sessions,
+      asks: asks ?? EMPTY_ASKS,
+      open,
+      tabs,
+    });
+  }, [mode, pillOn, sessions, asks, sessionId, rows, queue, queueApproval, tabs]);
   /// Another chat's ask: the app shows that chat's tab or opens it in this chat's side pane on the
   /// right (`chat.asks.open`, AgentPaneAskOpen). Never `chat.select`, which replaced the chat on
   /// screen in its own tab (Leo 2026-10-21). A host that opens none leaves this chat as it is.
   /// `place` other than the right (the default, sent as no `where` so an older host reads it the
   /// same) is the expanded row's pick: the workspace whose tab shows the chat, or a new workspace.
-  const isPeer = (item: NeedsYouItem) =>
-    sessions.some((session) => session.sessionId === item.sessionId && session.peer);
+  const isPeer = (item: NeedsYouItem) => Boolean(findSession(sessions, item.sessionId)?.peer);
   /// `there` is what the pane that shows the chat does once it does (Leo 2026-10-20: "have an
   /// option to go to the source, or like have an option to maybe even make a side chat to just ask
   /// like, okay, but what is going on here?"): `turnId` scrolls to the asking turn, `ask` starts
@@ -108,17 +114,15 @@ export function useNeedsYou({
   const openElsewhere = (
     item: NeedsYouItem,
     place: NeedsYouPlace = "right",
-    there: { turnId?: string; ask?: string } = {},
+    there: { turnId?: string; ask?: string } = EMPTY_THERE,
   ): Promise<{ asked?: boolean } | undefined> => {
     // Peer sessions stay in the header list; they are not local chats that this pane can open.
     if (isPeer(item)) return Promise.resolve(undefined);
-    const where = place === "right" ? {} : { where: place };
-    return callNative<{ asked?: boolean } | undefined>("chat.asks.open", {
-      sessionId: item.sessionId,
-      ...where,
-      ...(there.turnId ? { turnId: there.turnId } : {}),
-      ...(there.ask ? { ask: there.ask } : {}),
-    }).catch(() => undefined);
+    const params: Record<string, unknown> = { sessionId: item.sessionId };
+    if (place !== "right") params.where = place;
+    if (there.turnId) params.turnId = there.turnId;
+    if (there.ask) params.ask = there.ask;
+    return callNative<{ asked?: boolean } | undefined>("chat.asks.open", params).catch(() => undefined);
   };
   const goTo = (item: NeedsYouItem) => {
     // A tab an agent marked: the app shows it as Search Tabs does.
@@ -178,7 +182,7 @@ export function useNeedsYou({
       }
       return callNative("chat.permission", replyParams(sent));
     },
-    context: (item: NeedsYouItem) => askContext(item, { ...(sessionId ? { sessionId } : {}), rows }, sessions),
+    context: (item: NeedsYouItem) => askContext(item, sessionId ? { sessionId, rows } : { rows }, sessions),
     open: (item: NeedsYouItem, place: NeedsYouPlace) => void openElsewhere(item, place),
     opensElsewhere: (item: NeedsYouItem) => item.kind !== "tab" && item.sessionId !== sessionId && !isPeer(item),
     goTo,
@@ -189,10 +193,9 @@ export function useNeedsYou({
       // and the row says so. A marked tab names no chat.
       if (item.kind === "tab") throw new Error();
       if (item.sessionId !== sessionId) {
-        const opened = await openElsewhere(item, "right", {
-          ...(item.turnId ? { turnId: item.turnId } : {}),
-          ask: question,
-        });
+        const there: { turnId?: string; ask?: string } = { ask: question };
+        if (item.turnId) there.turnId = item.turnId;
+        const opened = await openElsewhere(item, "right", there);
         if (opened?.asked === true) return;
         throw new Error();
       }
@@ -212,7 +215,10 @@ export function useNeedsYou({
       }),
     [pillOn, items, sessions, sessionId],
   );
-  const elsewhere = ours.filter((item) => item.sessionId !== sessionId).length;
+  let elsewhere = 0;
+  for (let i = 0; i < ours.length; i += 1) {
+    if (ours[i]!.sessionId !== sessionId) elsewhere += 1;
+  }
   const pill: TranscriptNeedsYou | undefined =
     pillOn && ours.length > 0
       ? {

@@ -1,4 +1,5 @@
 import { KeyHint } from "../../ui/KeyHint";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useWebSwapHold } from "../../pages/shared/useWebSwapHold";
 import { runResumed } from "./composer/resumedSend";
 import { WEB_SWAP_KEPT_TEXT } from "../../pages/shared/webSwap";
@@ -219,6 +220,7 @@ export function NewTabPage({
   const [kindSwitch, setKindSwitch] = useState<KindSwitchDirection>();
   const kindSwitchTimer = useRef<number | undefined>(undefined);
   const kindSwitchFrame = useRef<number | undefined>(undefined);
+  const kindSwitchStopVisibility = useRef<(() => void) | null>(null);
   const kindSwitchView = useRef<Window | undefined>(undefined);
   const kindSwitchSeq = useRef(0);
   const kindSwitchMounted = useRef(true);
@@ -462,6 +464,7 @@ export function NewTabPage({
   useEffect(() => {
     // Rows past the window's edge draw in the host; the invisible list never scrolls the page.
     if (list.current?.hasAttribute("data-escaped")) return;
+    if (isPageHidden(list.current?.ownerDocument)) return;
     list.current?.querySelector<HTMLElement>(`#acpmux-omni-${selected}`)?.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
   // A pane without a known folder names none rather than showing "No folder".
@@ -470,11 +473,10 @@ export function NewTabPage({
   const agent = agentDisplayName(harness ?? "agent");
   const placeholder = NEW_TAB_LABELS.placeholder[kind](t, kind === "agent" ? agent : folder);
 
-  const changeKind = (next: TabKind) => {
-    if (next === kind) return;
-    const direction: KindSwitchDirection = cycleKind(kind) === next ? "next" : "previous";
-    const view = fieldElement()?.ownerDocument.defaultView ?? window;
-    const prevView = kindSwitchView.current ?? view;
+  const cancelKindSwitch = (fallbackView?: Window | null) => {
+    kindSwitchStopVisibility.current?.();
+    kindSwitchStopVisibility.current = null;
+    const prevView = kindSwitchView.current ?? fallbackView;
     if (kindSwitchFrame.current !== undefined) {
       prevView?.cancelAnimationFrame(kindSwitchFrame.current);
       kindSwitchFrame.current = undefined;
@@ -483,18 +485,38 @@ export function NewTabPage({
       prevView?.clearTimeout(kindSwitchTimer.current);
       kindSwitchTimer.current = undefined;
     }
+  };
+
+  const changeKind = (next: TabKind) => {
+    if (next === kind) return;
+    const direction: KindSwitchDirection = cycleKind(kind) === next ? "next" : "previous";
+    const doc = fieldElement()?.ownerDocument ?? document;
+    const view = doc.defaultView ?? window;
+    cancelKindSwitch(view);
     kindSwitchView.current = view;
     const seq = ++kindSwitchSeq.current;
     // Clear first, then re-arm on the next frame. Consecutive forward switches (Tab) therefore
     // restart the animation even though the direction stays the same.
     setKindSwitch(undefined);
     setKind(next);
+    if (isPageHidden(doc)) return;
+    kindSwitchStopVisibility.current = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      kindSwitchSeq.current += 1;
+      cancelKindSwitch(view);
+      if (kindSwitchMounted.current) setKindSwitch(undefined);
+    }, doc);
     kindSwitchFrame.current = view?.requestAnimationFrame(() => {
       kindSwitchFrame.current = undefined;
-      if (!kindSwitchMounted.current || kindSwitchSeq.current !== seq) return;
+      if (!kindSwitchMounted.current || kindSwitchSeq.current !== seq || isPageHidden(doc)) {
+        cancelKindSwitch(view);
+        return;
+      }
       setKindSwitch(direction);
       kindSwitchTimer.current = view.setTimeout(() => {
         kindSwitchTimer.current = undefined;
+        kindSwitchStopVisibility.current?.();
+        kindSwitchStopVisibility.current = null;
         if (kindSwitchMounted.current && kindSwitchSeq.current === seq) setKindSwitch(undefined);
       }, 220);
     });
@@ -505,6 +527,8 @@ export function NewTabPage({
     return () => {
       kindSwitchMounted.current = false;
       kindSwitchSeq.current += 1;
+      kindSwitchStopVisibility.current?.();
+      kindSwitchStopVisibility.current = null;
       const view = kindSwitchView.current ?? window;
       if (kindSwitchFrame.current !== undefined) {
         view.cancelAnimationFrame(kindSwitchFrame.current);

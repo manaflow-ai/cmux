@@ -7,20 +7,37 @@ import { ImageIcon } from "./icons";
 import { DATA_REF, INLINE_IMAGE, MAX_DATA_URL_LENGTH, OVERSIZED_DATA_URL } from "./markdownModel";
 import { linkLabel, renderInline, restoreCodes, type InlineOptions } from "./inlineMarkdown";
 
+const INLINE_IMAGE_SRC_RE = /^!\[([^\]]*)\]\((.+)\)$/;
+
+function imageFallbackName(src: string): string {
+  const q = src.indexOf("?");
+  const h = src.indexOf("#");
+  let end = src.length;
+  if (q >= 0 && q < end) end = q;
+  if (h >= 0 && h < end) end = h;
+  while (end > 0 && src.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return src;
+  const slash = src.lastIndexOf("/", end - 1);
+  return slash >= 0 ? src.slice(slash + 1, end) : src.slice(0, end);
+}
+
 /// `![alt](src)`: a data URL image draws inline, and a click opens it in the image viewer; a web
 /// image the pane cannot load draws as a link to it, named by its alt text or file name.
 export function InlineImage({ source, opts }: { source: string; opts: InlineOptions }) {
-  const [, alt = "", written = ""] = source.match(/^!\[([^\]]*)\]\((.+)\)$/) ?? [];
+  const match = INLINE_IMAGE_SRC_RE.exec(source);
+  const alt = match?.[1] ?? "";
+  const written = match?.[2] ?? "";
   const altText = restoreCodes(alt, opts);
   const src = written.startsWith(DATA_REF) ? (opts.dataRefs?.[Number(written.slice(DATA_REF.length))] ?? "") : written;
   if (opts.overBudget?.has(src)) return <OversizedImage alt={alt} opts={opts} />;
-  if (src === OVERSIZED_DATA_URL || (INLINE_IMAGE.test(src) && src.length > MAX_DATA_URL_LENGTH))
+  const isDataUrl = INLINE_IMAGE.test(src);
+  if (src === OVERSIZED_DATA_URL || (isDataUrl && src.length > MAX_DATA_URL_LENGTH))
     return <OversizedImage alt={alt} opts={opts} />;
-  if (INLINE_IMAGE.test(src)) return <OpenableImage src={src} alt={altText} thumb />;
+  if (isDataUrl) return <OpenableImage src={src} alt={altText} thumb />;
   // An image only its provider opens (`sediment://…`) is named as that, never a broken image.
   const foreign = foreignFileId(src);
   if (foreign) return <ForeignFileRef id={foreign} />;
-  const name = alt || src.split(/[?#]/)[0]!.split("/").filter(Boolean).at(-1) || src;
+  const name = alt || imageFallbackName(src);
   const labelOpts = {
     ...opts,
     githubRepository: undefined,

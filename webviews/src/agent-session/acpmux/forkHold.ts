@@ -99,14 +99,15 @@ export function sendHeldFork(
 ): Promise<string> | undefined {
   const pick = heldFork(sessionId);
   if (!pick) return undefined;
-  return fork({
+  const params: HeldForkParams = {
     expectedSessionId: pick.sessionId,
     harness: pick.harness,
-    ...(pick.model ? { model: pick.model } : {}),
-    ...(pick.effort ? { effort: pick.effort } : {}),
-    ...(pick.fast ? { fast: true } : {}),
-    ...(pick.mode ? { mode: pick.mode } : {}),
-  }).then(
+  };
+  if (pick.model) params.model = pick.model;
+  if (pick.effort) params.effort = pick.effort;
+  if (pick.fast) params.fast = true;
+  if (pick.mode) params.mode = pick.mode;
+  return fork(params).then(
     (target) => {
       clearHeldFork(pick.sessionId);
       sent?.(pick.sessionId);

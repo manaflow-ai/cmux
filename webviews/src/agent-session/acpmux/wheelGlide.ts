@@ -1,6 +1,7 @@
 // A notched wheel eases its distance; precise trackpads and Mos stay native (Leo, 2026-10-22).
 import { MOTION_MS } from "../../motion/scale.generated";
 import { motionToken } from "../../ui/motion/motionTokens";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { wheelTarget } from "../../scrollers";
 import { isAgentMotionOff } from "../shared/motion";
 import type { CubicBezier } from "../../ui/cubicBezier";
@@ -152,8 +153,17 @@ export function installWheelGlide(node: HTMLElement, mover?: WheelMover): { stop
     ride = move.by(distance, duration, curve, wanted >= max, finished);
     if (gliding !== mine) ride = undefined;
   };
+  const doc = node.ownerDocument;
   let armed = preferNotchedWheel;
-  if (armed) node.addEventListener("wheel", onWheel, { passive: false });
+  let attached = false;
+  let wheelAttached = false;
+  const syncWheelListener = () => {
+    const want = attached && armed;
+    if (want === wheelAttached) return;
+    wheelAttached = want;
+    if (want) node.addEventListener("wheel", onWheel, { passive: false });
+    else node.removeEventListener("wheel", onWheel);
+  };
   const watch = (event: WheelEvent) => {
     if (!event.deltaY || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
     const now = performance.now();
@@ -167,16 +177,31 @@ export function installWheelGlide(node: HTMLElement, mover?: WheelMover): { stop
     if (shouldArm) preferNotchedWheel = true;
     if (shouldArm === armed) return;
     armed = shouldArm;
-    if (shouldArm) node.addEventListener("wheel", onWheel, { passive: false });
-    else node.removeEventListener("wheel", onWheel);
+    syncWheelListener();
   };
-  node.addEventListener("wheel", watch, { passive: true });
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    node.addEventListener("wheel", watch, { passive: true });
+    syncWheelListener();
+  };
+  const detach = () => {
+    stop();
+    if (!attached) return;
+    attached = false;
+    node.removeEventListener("wheel", watch);
+    syncWheelListener();
+  };
+  if (!isPageHidden(doc)) attach();
+  const unsubscribe = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
   return {
     stop,
     remove: () => {
-      stop();
-      node.removeEventListener("wheel", watch);
-      if (armed) node.removeEventListener("wheel", onWheel);
+      unsubscribe();
+      detach();
       armed = false;
     },
   };

@@ -73,10 +73,6 @@ const defaultPersistence: CheckpointPersistence = {
   },
 };
 
-function compareLocale(a: string, b: string): number {
-  return a.localeCompare(b);
-}
-
 function stable(value: unknown): string {
   if (Array.isArray(value)) {
     if (value.length === 0) return "[]";
@@ -91,7 +87,7 @@ function stable(value: unknown): string {
     const record = value as Record<string, unknown>;
     const keys = Object.keys(record);
     if (keys.length === 0) return "{}";
-    if (keys.length > 1) keys.sort(compareLocale);
+    if (keys.length > 1) keys.sort((a, b) => a.localeCompare(b));
     let out = "{";
     for (let i = 0; i < keys.length; i += 1) {
       if (i > 0) out += ",";
@@ -100,6 +96,9 @@ function stable(value: unknown): string {
     }
     return `${out}}`;
   }
+  if (value === null || value === undefined) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "null";
   return JSON.stringify(value) ?? "null";
 }
 function requestError(error: unknown): CheckpointRpcError {
@@ -174,14 +173,21 @@ export class CheckpointClient {
   }
   private changed(): void {
     this.onChange?.();
-    if (this.listeners.size === 0) return;
-    if (this.listenersSnapshot === null) {
-      const snap: (() => void)[] = [];
-      for (const listener of this.listeners) snap.push(listener);
-      this.listenersSnapshot = snap;
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
     }
-    const snap = this.listenersSnapshot;
-    for (let i = 0; i < snap.length; i += 1) snap[i]!();
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
   select(target?: CheckpointTarget): void {
     this.generation += 1;
@@ -320,7 +326,8 @@ export class CheckpointClient {
   async recoverPending(): Promise<void> {
     const target = this.requireReady();
     const generation = this.generation;
-    const value = await this.persistence.get(this.mutationStorageKey(target));
+    const storageKey = this.mutationStorageKey(target);
+    const value = await this.persistence.get(storageKey);
     if (generation !== this.generation || !value || typeof value !== "object") return;
     const pending = value as StoredMutation;
     if (
@@ -336,7 +343,7 @@ export class CheckpointClient {
         ? await this.reconcile(pending.operation, target, pending.body, pending.idempotency_key, generation)
         : undefined;
       if (result) {
-        await this.persistence.delete(this.mutationStorageKey(target));
+        await this.persistence.delete(storageKey);
         if (generation === this.generation) this.state = { ...this.state, pending: undefined, record: result.result };
       }
     } catch (error) {
