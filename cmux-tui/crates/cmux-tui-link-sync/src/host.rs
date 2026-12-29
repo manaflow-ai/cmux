@@ -12,6 +12,10 @@ pub const LEFT_ON_MAC_NOTE: &str = ".cmux-sync-left-on-mac.md";
 pub type PlatformOriginFn =
     fn(Option<&str>, &dyn Fn(&str) -> Option<String>) -> Result<String, String>;
 
+/// Callback for `cmux link seed fetch` (lives in `cmux-tui/src/link/seed_cli/fetch.rs`).
+pub type SeedFetchFn =
+    fn(&std::path::Path, &std::path::Path, &str, bool, bool) -> (serde_json::Value, i32);
+
 /// Callbacks provided by the enclosing `cmux-tui` library at startup.
 #[derive(Clone, Copy)]
 pub struct HostHooks {
@@ -19,6 +23,7 @@ pub struct HostHooks {
     pub build_time: fn() -> u64,
     pub platform_origin: PlatformOriginFn,
     pub app_access_token: fn() -> Result<String, String>,
+    pub seed_fetch: SeedFetchFn,
 }
 
 static HOOKS: OnceLock<HostHooks> = OnceLock::new();
@@ -54,6 +59,26 @@ pub(crate) fn app_access_token() -> Result<String, String> {
     match hooks() {
         Some(h) => (h.app_access_token)(),
         None => Err("app_access_token host hook is not installed".into()),
+    }
+}
+
+pub(crate) fn seed_fetch(
+    socket: &std::path::Path,
+    local: &std::path::Path,
+    remote: &str,
+    adopt: bool,
+    find_root: bool,
+) -> (serde_json::Value, i32) {
+    match hooks() {
+        Some(h) => (h.seed_fetch)(socket, local, remote, adopt, find_root),
+        None => (
+            serde_json::json!({
+                "ok": false,
+                "error": "seed_fetch host hook is not installed",
+                "error_code": "sync_failed",
+            }),
+            1,
+        ),
     }
 }
 

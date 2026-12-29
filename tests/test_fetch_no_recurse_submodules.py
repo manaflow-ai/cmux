@@ -45,7 +45,7 @@ PROGRAM_FETCH_BASELINE: dict[str, int] = {
     "cmux-tui/crates/cmux-git-cache/src/mirror.rs": 1,
     "cmux-tui/crates/cmux-tui/src/cli/ext/remix.rs": 1,
     "cmux-tui/crates/cmux-tui/src/cli/ext/source.rs": 1,
-    "cmux-tui/crates/cmux-tui-link-sync/src/seed_cli/fetch.rs": 1,
+    "cmux-tui/crates/cmux-tui/src/link/seed_cli/fetch.rs": 1,
     "cmux-tui/crates/cmux-worktree-care/src/restore.rs": 1,
     "scripts/check-test-determinism.py": 1,
     "scripts/ci/affected_tests_replay.py": 2,
