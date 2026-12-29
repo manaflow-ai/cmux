@@ -1,7 +1,7 @@
 // appearance.accent as a swatch popup in the theme picker's style: the button shows the chosen
 // accent's swatch and name at the theme pickers' one width, and the list shows every choice with the
 // color it gives the current app theme, the checkmark on the right like the theme list's.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Listbox } from "../../../ui/Listbox";
 import { Popover } from "../../../ui/Popover";
@@ -52,9 +52,7 @@ export function AccentPicker({
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const chosen = choices.find((choice) => choice.value === value) ?? choices[0];
   // Disabled while open (the key became managed, the host disconnected) closes it too.
-  useEffect(() => {
-    if (disabled && open) setOpen(false);
-  }, [disabled, open]);
+  if (disabled && open) setOpen(false);
   const triggerProps = usePopoverTrigger(open && !disabled, (next) => {
     if (disabled) return;
     setOpen(next);

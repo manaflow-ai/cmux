@@ -468,8 +468,19 @@ function Columns({
   // Each open counts one: a menu reopened before the chip takes focus (⌘⌃M right after Escape) keeps it
   // in its search field.
   const opens = useRef(0);
+  const returnCleanup = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    return () => {
+      returnCleanup.current?.();
+      returnCleanup.current = undefined;
+    };
+  }, []);
   useLayoutEffect(() => {
-    if (open) opens.current += 1;
+    if (open) {
+      opens.current += 1;
+      returnCleanup.current?.();
+      returnCleanup.current = undefined;
+    }
   }, [open]);
   // The menu's button is read each time the popup is placed: a composer can remount its controls row as
   // the menu opens, and an element read once has no box (the menu went to New Tab's top left).
@@ -487,21 +498,59 @@ function Columns({
     setPendingState(next);
   };
   const returnToChip = () => {
+    returnCleanup.current?.();
+    returnCleanup.current = undefined;
     const chip = buttonRef.current ?? triggerRef.current;
     const closedAt = opens.current;
     const doc = chip?.ownerDocument;
     const view = doc?.defaultView;
     if (!chip || !doc || !view) return;
     // A page with no frames (a test DOM) waits a task instead.
-    const frame = (run: () => void) =>
-      typeof view.requestAnimationFrame === "function" ? view.requestAnimationFrame(run) : view.setTimeout(run, 0);
-    frame(() =>
-      frame(() => {
-        if (opens.current !== closedAt) return;
-        const active = doc.activeElement;
-        if (!active || active === doc.body || active.closest(".acpmux-cols")) chip.focus({ preventScroll: true });
-      }),
-    );
+    const hasRaf = typeof view.requestAnimationFrame === "function";
+    const frame = (run: () => void) => (hasRaf ? view.requestAnimationFrame(run) : view.setTimeout(run, 0));
+    const cancelHandle = (handle: number | ReturnType<typeof view.setTimeout> | undefined) => {
+      if (handle === undefined) return;
+      if (hasRaf) view.cancelAnimationFrame(handle as number);
+      else view.clearTimeout(handle as ReturnType<typeof view.setTimeout>);
+    };
+    let first: number | ReturnType<typeof view.setTimeout> | undefined;
+    let second: number | ReturnType<typeof view.setTimeout> | undefined;
+    let done = false;
+    let stopVisibility: (() => void) | undefined;
+    const cancel = () => {
+      cancelHandle(first);
+      first = undefined;
+      cancelHandle(second);
+      second = undefined;
+    };
+    const cleanup = () => {
+      done = true;
+      stopVisibility?.();
+      stopVisibility = undefined;
+      cancel();
+      if (returnCleanup.current === cleanup) returnCleanup.current = undefined;
+    };
+    const schedule = () => {
+      if (done || first !== undefined || second !== undefined || isPageHidden(doc)) return;
+      first = frame(() => {
+        first = undefined;
+        if (done || isPageHidden(doc)) return;
+        second = frame(() => {
+          second = undefined;
+          if (done || isPageHidden(doc)) return;
+          cleanup();
+          if (opens.current !== closedAt) return;
+          const active = doc.activeElement;
+          if (!active || active === doc.body || active.closest(".acpmux-cols")) chip.focus({ preventScroll: true });
+        });
+      });
+    };
+    returnCleanup.current = cleanup;
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancel();
+      else schedule();
+    }, doc);
+    schedule();
   };
   /// `back`: a key closed the menu (Escape, Return, a digit), so focus returns to the chip. A press
   /// elsewhere keeps the focus it gave.
@@ -520,12 +569,29 @@ function Columns({
   useLayoutEffect(() => {
     const chip = buttonRef.current ?? triggerRef.current;
     if (!open || !chip) return;
-    const box = chip.getBoundingClientRect();
-    const column = chip.ownerDocument.querySelector(CHAT_COLUMN)?.getBoundingClientRect();
-    const left = column?.left ?? 0;
-    const right = column?.right ?? chip.ownerDocument.defaultView?.innerWidth ?? box.right;
-    const endHalf = box.left + box.width / 2 > (left + right) / 2;
-    setAlign(rowPackedToEnd(chip) || endHalf ? "end" : "start");
+    const doc = chip.ownerDocument;
+    const measureAlign = () => {
+      if (isPageHidden(doc)) return false;
+      const box = chip.getBoundingClientRect();
+      const column = doc.querySelector(CHAT_COLUMN)?.getBoundingClientRect();
+      const left = column?.left ?? 0;
+      const right = column?.right ?? doc.defaultView?.innerWidth ?? box.right;
+      const endHalf = box.left + box.width / 2 > (left + right) / 2;
+      setAlign(rowPackedToEnd(chip) || endHalf ? "end" : "start");
+      return true;
+    };
+    if (measureAlign()) return undefined;
+    let stopVisibility: (() => void) | undefined;
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      if (measureAlign()) {
+        stopVisibility?.();
+        stopVisibility = undefined;
+      }
+    }, doc);
+    return () => {
+      stopVisibility?.();
+    };
   }, [open, triggerRef]);
   // The menu stays horizontally put where it opened: a pick renames the chip, and a changed name
   // never slides the menu sideways under the pointer. Vertical moves (e.g. a composer top strip or

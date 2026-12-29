@@ -149,12 +149,11 @@ function NewTaskField({ store, strings, request }: { store: TasksStore; strings:
     if (store.takeNewTaskRequest()) input.current?.focus();
   }, [request, store]);
   const settled = outcome?.state === "done" || outcome?.state === "refused" ? outcome.state : undefined;
-  useEffect(() => {
-    if (!settled) return;
+  if (settled) {
     // Done: the next task starts empty. Refused: the text stays for the person to fix.
     if (settled === "done") setTitle("");
     setSent(undefined);
-  }, [settled]);
+  }
   const unsentKey = outcome?.state === "unsent" ? outcome.key : undefined;
   const busy = outcome?.state === "sending" || unsentKey !== undefined;
   return (

@@ -42,9 +42,7 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
   // A press counts only while what it was about is on show (islandToggle): a failure the person
   // folded that clears and comes back opens again.
   const toggled = islandToggle(pressed, state.focus);
-  useEffect(() => {
-    if (pressed && !toggled) setToggled(undefined);
-  }, [pressed, toggled]);
+  if (pressed && !toggled) setToggled(undefined);
   const [sending, setSending] = useState<string>();
   const [failedFocus, setFailedFocus] = useState<string>();
   const expanded = islandExpanded(state, toggled);
