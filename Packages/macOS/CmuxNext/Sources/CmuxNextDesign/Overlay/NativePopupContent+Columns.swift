@@ -69,10 +69,7 @@ extension NativePopupContent {
         let byID = Dictionary(rowViews.map { ($0.0.id, $0.1) }, uniquingKeysWith: { first, _ in first })
         var lines: [NSRect] = []
         var y: CGFloat = 0
-        if let title {
-            placePopupView(title, NSRect(x: inset + 7, y: inset, width: max(0, width - inset * 2 - 14), height: 24))
-            y = inset + 24
-        }
+        if let title { placePopupView(title, NSRect(x: inset + 7, y: inset, width: max(0, width - inset * 2 - 14), height: 24)); y = inset + 24 }
         // The search row: the accessory over the first column, its divider running up through it.
         let row = Self.columnsSearchRow
         let lead = model.searchAccessory == nil ? inset : CGFloat(columns.first?.width ?? 48)
@@ -98,12 +95,9 @@ extension NativePopupContent {
         }
         // The columns: as tall as the tallest, up to the cap, and never shorter than they have been.
         var fixed: Double = 0, flexible = 0
-        for column in columns {
-            if let w = column.width { fixed += w } else { flexible += 1 }
-        }
+        for column in columns { if let w = column.width { fixed += w } else { flexible += 1 } }
         let rest = flexible > 0 ? max(0, (width - CGFloat(fixed)) / CGFloat(flexible)) : 0
-        var heights: [CGFloat] = []
-        heights.reserveCapacity(columns.count)
+        var heights: [CGFloat] = []; heights.reserveCapacity(columns.count)
         for column in columns {
             var cursor = inset
             let columnWidth = column.width.map { CGFloat($0) } ?? rest
@@ -156,10 +150,7 @@ extension NativePopupContent {
             addSubview(line)
             columnsLines.append(line)
         }
-        for (line, rect) in zip(columnsLines, rects) {
-            placePopupView(line, rect)
-            if line.isHidden { line.isHidden = false }
-        }
+        for (line, rect) in zip(columnsLines, rects) { placePopupView(line, rect); if line.isHidden { line.isHidden = false } }
         for line in columnsLines.dropFirst(rects.count) where !line.isHidden { line.isHidden = true }
     }
 

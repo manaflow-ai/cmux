@@ -41,11 +41,8 @@ extension NativePopupContent {
     /// Lays out the title, the search field across the top, the rail in its placement, the list
     /// and the footer; returns the content height.
     func layoutPlacedRail(_ placement: NativePopupRailPlacement, title: NSView?, search: NSView?) -> CGFloat {
-        let inset = PopupStyle.standard.padding
-        let width = bounds.width
-        let rail = railIDs
-        let footer = Set((model?.footer ?? []).map(\.id))
-        let hairline = max(Metrics.lineWidth(0.5), 0)
+        let inset = PopupStyle.standard.padding, width = bounds.width, rail = railIDs
+        let footer = Set((model?.footer ?? []).map(\.id)), hairline = max(Metrics.lineWidth(0.5), 0)
         var y = inset
         if let title { placePopupView(title, NSRect(x: inset + 7, y: y, width: max(0, width - inset * 2 - 14), height: 24)); y += 24 }
         if let search { placePopupView(search, NSRect(x: inset + 4, y: y, width: max(0, width - inset * 2 - 8), height: 28)); y += 34 }
