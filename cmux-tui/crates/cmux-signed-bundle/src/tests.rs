@@ -462,4 +462,21 @@ fn digest_of_matches_sha256_across_large_multi_part_files_and_search_apps_dedups
             PathBuf::from("/Applications/cmux.app"),
         ]
     );
+
+    // Equivalent path spellings (e.g. trailing slash) must still deduplicate.
+    let dedup_slash = search_apps(
+        Path::new("/Applications/cmux.app/Contents/Resources/bin/acpmux"),
+        &[
+            "/Applications/cmux.app/",
+            "/Applications/cmux NIGHTLY.app",
+            "/Applications/cmux NIGHTLY.app/",
+        ],
+    );
+    assert_eq!(
+        dedup_slash,
+        vec![
+            PathBuf::from("/Applications/cmux.app"),
+            PathBuf::from("/Applications/cmux NIGHTLY.app"),
+        ]
+    );
 }

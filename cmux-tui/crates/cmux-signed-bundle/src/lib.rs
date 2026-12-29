@@ -29,7 +29,6 @@
 //! rest (the digest, the folder, the swap, the lock, the old-copy cleanup) is tested on any Unix.
 
 use cmux_process::{Command, Stdio};
-use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -159,9 +158,9 @@ pub fn search_apps(exe: &Path, installed: &[&str]) -> Vec<PathBuf> {
         apps.push(app);
     }
     for &app in installed {
-        let os = OsStr::new(app);
-        if apps.iter().all(|existing| existing.as_os_str() != os) {
-            apps.push(PathBuf::from(app));
+        let candidate = Path::new(app);
+        if apps.iter().all(|existing| existing.as_path() != candidate) {
+            apps.push(candidate.to_path_buf());
         }
     }
     apps
