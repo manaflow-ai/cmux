@@ -681,8 +681,7 @@ public final class AddressBarView: NSView {
     /// Every mark on the bar takes the bar's ink again (`OmnibarStyle.ink`): the look changed (glass, transparent,
     /// flat, its tint or coverage), which brings no appearance change and no theme repaint.
     func repaintInk() {
-        field.repaintInk()
-        chip.repaintInk()
-        for view in [starButton, zoomButton, annotateButton, egressButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
+        field.repaintInk(); chip.repaintInk(); zoomButton.repaintInk()
+        for view in [starButton, annotateButton, egressButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
     }
 }

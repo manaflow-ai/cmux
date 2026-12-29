@@ -1,6 +1,5 @@
 public import AppKit
-import CmuxNextCompat
-public import CmuxNextDaemon
+public import CmuxNextCompat
 import CmuxNextDesign
 
 /// Content of a window that has no workspace yet. The window opens at
@@ -16,7 +15,7 @@ public final class DaemonConnectingView: NSView {
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
     private let copyDetailsButton = ThemedBezelButton(title: "", target: nil, action: nil)
     private let recoveryControls: DaemonRecoveryControls?
-    private let recovery: (any DaemonRecovering)?
+    private let recovery: (any DaemonRecoveryControlling)?
     /// Follows ``DaemonRecovery/restoring`` (about every 5 s while an owner restores); ends after this view is gone.
     private var restoreObservation: Task<Void, Never>?
     /// The failure's raw text, for Copy Details.
@@ -26,20 +25,50 @@ public final class DaemonConnectingView: NSView {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
-    private(set) var state: DaemonStartupState = .connecting
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedContentKey: Equatable {
+        let title: String
+        let titleAlpha: CGFloat
+        let detail: String
+        let detailHidden: Bool
+        let failureDetails: String
+        let copyHidden: Bool
+        let controlsOffered: Bool
+        let shouldRevealMark: Bool
+    }
+
+    private(set) var currentState: (any DaemonRecoveryStartupState)?
+    private var appliedColorKey: ColorKey?
+    private var appliedContentKey: AppliedContentKey?
+    var onApplyThemeColors: (@MainActor () -> Void)?
+    var onApplyContent: (@MainActor () -> Void)?
 
     public convenience override init(frame: NSRect) {
         self.init(frame: frame, clock: ContinuousClock())
     }
 
-    public convenience init(frame: NSRect, recovery: any DaemonRecovering) {
+    public convenience init(frame: NSRect, recovery: any DaemonRecoveryControlling) {
         self.init(frame: frame, clock: ContinuousClock(), recovery: recovery)
     }
 
     /// - Parameters:
     ///   - clock: Kept for callers that inject the startup clock.
     ///   - recovery: The local daemon's Retry Now and Restart; nil shows neither.
-    init(frame: NSRect, clock: any Clock<Duration>, recovery: (any DaemonRecovering)? = nil) {
+    init(frame: NSRect, clock: any Clock<Duration>, recovery: (any DaemonRecoveryControlling)? = nil) {
         recoveryControls = recovery.map(DaemonRecoveryControls.init(recovery:))
         self.recovery = recovery
         super.init(frame: frame)
@@ -73,13 +102,13 @@ public final class DaemonConnectingView: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        apply(.connecting)
+        applyUnavailable(nil)
         guard let recovery else { return }
         // task-owner: ends after this view is gone (weak self), at the recovery's next change
         restoreObservation = Task { [weak self, recovery] in
             for await _ in ObservationStream({ recovery.restoring }) {
                 guard let self else { return }
-                self.apply(self.state)
+                self.applyUnavailable(self.currentState?.recoveryUnavailable)
             }
         }
     }
@@ -89,64 +118,88 @@ public final class DaemonConnectingView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        performWithTheme {
-            titleLabel.textColor = Palette.textSecondary
-            detailLabel.textColor = Palette.textSecondary
-        }
+        applyThemeColors()
     }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        viewDidChangeEffectiveAppearance()
+        applyThemeColors()
     }
 
-    public func apply(_ state: DaemonStartupState) {
-        self.state = state
-        switch state {
-        case .connecting, .connected:
-            // Connected: what is left is the first workspace (cx-b4sjc), not cmux-tui, so no status line (cx-r650e).
-            titleLabel.stringValue = ""
-            titleLabel.alphaValue = 0
-            detailLabel.stringValue = ""
-            detailLabel.isHidden = true
-            copyDetailsButton.isHidden = true
-            recoveryControls?.isOffered = false
-        case .unavailable(let error):
-            titleLabel.alphaValue = 1
-            if !mark.isRevealed { mark.reveal() }
-            if case .sessionRestoreTimedOut = error {
+    private func applyThemeColors() {
+        performWithTheme {
+            let secondary = Palette.textSecondary
+            let key = ColorKey(secondary)
+            if let key, appliedColorKey == key { return }
+            titleLabel.textColor = secondary
+            detailLabel.textColor = secondary
+            appliedColorKey = key
+            onApplyThemeColors?()
+        }
+    }
+
+    public func apply(_ state: any DaemonRecoveryStartupState) {
+        currentState = state
+        applyUnavailable(state.recoveryUnavailable)
+    }
+
+    private func applyUnavailable(_ unavailable: DaemonRecoveryUnavailable?) {
+        let key: AppliedContentKey
+        if let unavailable {
+            let refusals = recovery?.refusalCopy ?? DaemonRecoveryStrings.defaultRefusals
+            let baseTitle: String
+            let detail: String
+            if case .sessionRestoreTimedOut = unavailable.reason {
                 // The service started; it is still restoring terminals.
-                titleLabel.stringValue = (recovery?.refusalCopy ?? DaemonRecoveryStrings.defaultRefusals).daemonRestoreTimedOut()
-                detailLabel.stringValue = ""
+                baseTitle = refusals.daemonRestoreTimedOut()
+                detail = ""
             } else {
-                titleLabel.stringValue = DaemonRecoveryStrings.serviceUnavailable
-                detailLabel.stringValue = Self.plainReason(error, refusals: recovery?.refusalCopy ?? DaemonRecoveryStrings.defaultRefusals) ?? ""
+                baseTitle = DaemonRecoveryStrings.serviceUnavailable
+                detail = Self.plainReason(unavailable, hasCustomRefusals: recovery != nil, refusals: refusals) ?? ""
             }
-            detailLabel.isHidden = detailLabel.stringValue.isEmpty
-            failureDetails = String(describing: error)
-            copyDetailsButton.isHidden = false
-            recoveryControls?.isOffered = true
+            let title = if let restoring = recovery?.restoring {
+                // After the failure deadline, explain a restore that still needs recovery.
+                refusals.restoringSessions(restoring.waitedMs)
+            } else {
+                baseTitle
+            }
+            key = AppliedContentKey(title: title, titleAlpha: 1, detail: detail, detailHidden: detail.isEmpty,
+                                    failureDetails: unavailable.details, copyHidden: false, controlsOffered: true,
+                                    shouldRevealMark: true)
+        } else {
+            // Connected or connecting: no status line (cx-r650e).
+            key = AppliedContentKey(title: "", titleAlpha: 0, detail: "", detailHidden: true,
+                                    failureDetails: failureDetails, copyHidden: true, controlsOffered: false,
+                                    shouldRevealMark: false)
         }
-        if state.isUnavailable, let restoring = recovery?.restoring {
-            // After the failure deadline, explain a restore that still needs recovery.
-            titleLabel.stringValue = (recovery?.refusalCopy ?? DaemonRecoveryStrings.defaultRefusals).restoringSessions(restoring.waitedMs)
-            titleLabel.alphaValue = 1
-        }
-        setAccessibilityLabel([titleLabel.stringValue, detailLabel.stringValue].filter { !$0.isEmpty }.joined(separator: ". "))
+        if appliedContentKey == key, !key.shouldRevealMark || mark.isRevealed { return }
+        if key.shouldRevealMark, !mark.isRevealed { mark.reveal() }
+        titleLabel.stringValue = key.title
+        titleLabel.alphaValue = key.titleAlpha
+        detailLabel.stringValue = key.detail
+        detailLabel.isHidden = key.detailHidden
+        failureDetails = key.failureDetails
+        copyDetailsButton.isHidden = key.copyHidden
+        recoveryControls?.isOffered = key.controlsOffered
+        setAccessibilityLabel([key.title, key.detail].filter { !$0.isEmpty }.joined(separator: ". "))
+        appliedContentKey = key
+        onApplyContent?()
     }
 
     var titleText: String { titleLabel.stringValue }
 
     /// What the user can expect, in plain words, or nil when no advice would be true (another
     /// app serves the socket, a bad launch tag): Copy Details carries the specifics.
-    private static func plainReason(_ error: DaemonError, refusals: DaemonRecoveryRefusalCopy) -> String? {
-        switch error {
+    private static func plainReason(_ unavailable: DaemonRecoveryUnavailable, hasCustomRefusals: Bool,
+                                    refusals: DaemonRecoveryRefusalCopy) -> String? {
+        switch unavailable.reason {
         case .binaryNotFound: DaemonRecoveryStrings.reinstall
         case .unsupportedProtocol: refusals.restartToUpdateDaemon()
-        case .missingCapabilities, .sessionRestoreTimedOut: refusals.describe(error)
+        case .describeError(let fallback): hasCustomRefusals ? refusals.describe(unavailable.error) : fallback
+        case .sessionRestoreTimedOut: refusals.describe(unavailable.error)
         case .endpointBlocked(let reason): reason
-        case .wrongApp, .invalidSessionName: nil
-        default: DaemonStartup.shared.isPermanent(error) ? nil : DaemonRecoveryStrings.retrying
+        case .permanent: nil
+        case .retrying: DaemonRecoveryStrings.retrying
         }
     }
 

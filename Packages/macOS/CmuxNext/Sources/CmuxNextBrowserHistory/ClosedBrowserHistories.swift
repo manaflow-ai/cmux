@@ -1,6 +1,5 @@
 public import CmuxNextCompat
 public import CmuxNextBrowserCore; public import CmuxNextWakeups
-public import CmuxNextDaemon
 public import Foundation
 
 /// Reopen Closed Tab brings back a browser tab's back/forward history
@@ -47,11 +46,11 @@ public final class ClosedBrowserHistories {
 
     /// `item` is about to reopen: each of its browser tabs' newest saved
     /// history waits for the tab's new page.
-    public func expect(_ item: ClosedItem) {
+    public func expect(_ item: any ClosedBrowserHistoryItem) {
         let now = clock.now
         expected.removeAll { now - $0.at > Self.claimWindow }
-        for tab in item.tabs where tab.kind == "browser" {
-            guard let url = tab.url, let index = closed.lastIndex(where: { $0.url == url }) else { continue }
+        for url in item.closedBrowserURLs {
+            guard let index = closed.lastIndex(where: { $0.url == url }) else { continue }
             var saved = closed.remove(at: index)
             saved.at = now
             expected.append(saved)
@@ -59,8 +58,8 @@ public final class ClosedBrowserHistories {
     }
 
     /// `item`'s reopen failed: its histories wait no longer.
-    public func drop(_ item: ClosedItem) {
-        let urls = Set(item.tabs.compactMap(\.url))
+    public func drop(_ item: any ClosedBrowserHistoryItem) {
+        let urls = Set(item.closedTabURLs)
         expected.removeAll { urls.contains($0.url) }
     }
 

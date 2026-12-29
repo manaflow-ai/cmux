@@ -7,6 +7,7 @@ import type { WorkspaceBackground } from "../ops";
 import { t } from "../strings";
 import { rangeFill } from "../format";
 import { rangeDrag } from "../../../ui/rangeRelease";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /** The tile that clears a workspace's own background, so it follows All Workspaces again. */
 export const FOLLOW_ID = "follow";
@@ -96,7 +97,11 @@ export function WorkspaceOpacity({
   const pending = useRef<number | null>(null);
   // A drag saves on release; keyboard steps save once they pause.
   const dragging = useRef(false);
-  const keySave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const keySaveCleanup = useRef<(() => void) | null>(null);
+  const cancelKeySave = () => {
+    keySaveCleanup.current?.();
+    keySaveCleanup.current = null;
+  };
   const stored = background.opacity ?? null;
   const save = async (opacity: number | null) => {
     if (await store.setWorkspaceOpacity(background.workspace, opacity)) onSaved(opacity);
@@ -105,8 +110,7 @@ export function WorkspaceOpacity({
     store.previewWorkspaceBackground(background.workspace, undefined);
   };
   const release = () => {
-    if (keySave.current !== null) clearTimeout(keySave.current);
-    keySave.current = null;
+    cancelKeySave();
     const next = pending.current;
     if (next === null) return;
     pending.current = null;
@@ -121,7 +125,7 @@ export function WorkspaceOpacity({
     release();
   });
   const onLeave = useEffectEvent(() => {
-    if (keySave.current !== null) clearTimeout(keySave.current);
+    cancelKeySave();
     if (pending.current !== null) store.previewWorkspaceBackground(background.workspace, undefined);
   });
   useEffect(() => () => onLeave(), []);
@@ -156,8 +160,47 @@ export function WorkspaceOpacity({
                   setDrag(next);
                   store.previewWorkspaceOpacity(background.workspace, next);
                   if (dragging.current) return;
-                  if (keySave.current !== null) clearTimeout(keySave.current);
-                  keySave.current = setTimeout(release, KEY_SAVE_MS);
+                  cancelKeySave();
+                  const startNow = Date.now();
+                  const dueAt = startNow + KEY_SAVE_MS;
+                  let timer: ReturnType<typeof setTimeout> | null = null;
+                  let stopped = false;
+                  const clearTimer = () => {
+                    if (timer !== null) clearTimeout(timer);
+                    timer = null;
+                  };
+                  let unsubscribe: () => void = () => {};
+                  const cleanup = () => {
+                    if (stopped) return;
+                    stopped = true;
+                    clearTimer();
+                    unsubscribe();
+                    if (keySaveCleanup.current === cleanup) keySaveCleanup.current = null;
+                  };
+                  const arm = (now: number) => {
+                    if (stopped || isPageHidden()) return;
+                    clearTimer();
+                    const remaining = Math.max(0, dueAt - now);
+                    // timeout: debounce keyboard slider steps before saving workspace opacity
+                    timer = setTimeout(() => {
+                      timer = null;
+                      if (stopped) return;
+                      const nowAt = Date.now();
+                      if (dueAt - nowAt > 0) {
+                        arm(nowAt);
+                        return;
+                      }
+                      cleanup();
+                      release();
+                    }, remaining);
+                  };
+                  keySaveCleanup.current = cleanup;
+                  unsubscribe = onPageVisibilityChange((hidden) => {
+                    if (stopped) return;
+                    if (hidden) clearTimer();
+                    else arm(Date.now());
+                  });
+                  arm(startNow);
                 }}
                 // A drag on the thumb ends on its mouseup, with no pointerup (rangeRelease.ts).
                 {...rangeDrag({

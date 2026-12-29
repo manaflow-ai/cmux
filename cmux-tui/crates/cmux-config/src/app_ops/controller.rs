@@ -95,9 +95,9 @@ pub fn fingerprint(
     file: Option<&str>,
 ) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let file_len = file.map_or(0, |f| f.len() + 1);
+    let file_len = file.map_or(0, |f| f.len().saturating_add(1));
     if kind == "unreadableFile" {
-        let mut out = String::with_capacity(file_len + kind.len());
+        let mut out = String::with_capacity(file_len.saturating_add(kind.len()));
         if let Some(f) = file {
             out.push_str(f);
             out.push('\0');
@@ -106,7 +106,12 @@ pub fn fingerprint(
         return out;
     }
     let digest_len = if value.is_some() { 24 } else { 0 };
-    let mut out = String::with_capacity(file_len + path.len() + 1 + digest_len + 1 + message.len());
+    let cap = file_len
+        .saturating_add(path.len())
+        .saturating_add(digest_len)
+        .saturating_add(message.len())
+        .saturating_add(2);
+    let mut out = String::with_capacity(cap);
     if let Some(f) = file {
         out.push_str(f);
         out.push('\0');

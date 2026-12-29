@@ -74,6 +74,7 @@ members = [
     "crates/cmux-tui-apps",
     "crates/cmux-tui-git",
     "crates/cmux-tui-hosts",
+    "crates/cmux-tui-link-sync",
     "crates/cmux-tui-runtime",
     "crates/cmux-tui-stores",
     "crates/cmux-tui-cloud-conversations",
@@ -308,6 +309,7 @@ default-members = [
     "crates/cmux-tui-apps",
     "crates/cmux-tui-git",
     "crates/cmux-tui-hosts",
+    "crates/cmux-tui-link-sync",
     "crates/cmux-tui-runtime",
     "crates/cmux-tui-stores",
     "crates/cmux-tui-cloud-conversations",
@@ -626,6 +628,7 @@ cmux-tui-git = { path = "crates/cmux-tui-git" }
 acpmux-rpc = { path = "crates/acpmux-rpc" }
 acpmux-claude-stdio = { path = "crates/acpmux-claude-stdio" }
 cmux-tui-hosts = { path = "crates/cmux-tui-hosts" }
+cmux-tui-link-sync = { path = "crates/cmux-tui-link-sync" }
 cmux-tui-runtime = { path = "crates/cmux-tui-runtime" }
 cmux-tui-stores = { path = "crates/cmux-tui-stores" }
 cmux-tui-cloud-conversations = { path = "crates/cmux-tui-cloud-conversations" }

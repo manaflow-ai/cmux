@@ -9,10 +9,16 @@ final class VisitCoachmarkCardNSView: NSView {
 
     let bubbleLayer = CAShapeLayer()
     private var lastBubbleRect: CGRect?
+    private var appliedLayoutBounds: CGRect?
+    private var appliedNudged: Bool?
+    private var cachedTitleHeight: CGFloat?
+    private var cachedSubtitleHeight: CGFloat?
     private let titleLabel = NSTextField(labelWithString: "Type any URL & press ↵")
     private let subtitleLabel = NSTextField(labelWithString: "Try cmux.com or any site you like.")
     private let actionButton = NSButton(title: "cmux.com →", target: nil, action: nil)
     private let onQuickFill: @MainActor () -> Void
+    var onSetNudged: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
 
     init(frame: NSRect, onQuickFill: @escaping @MainActor () -> Void) {
         self.onQuickFill = onQuickFill
@@ -28,6 +34,7 @@ final class VisitCoachmarkCardNSView: NSView {
         bubbleLayer.shadowRadius = 14
         bubbleLayer.shadowOffset = CGSize(width: 0, height: 7)
         layer?.addSublayer(bubbleLayer)
+        appliedNudged = false
 
         titleLabel.font = .systemFont(ofSize: TypeScale.Base.body, weight: .semibold)
         titleLabel.textColor = NSColor.white.withAlphaComponent(0.96)
@@ -62,12 +69,16 @@ final class VisitCoachmarkCardNSView: NSView {
     }
 
     func setNudged(_ nudged: Bool) {
+        guard appliedNudged != nudged else { return }
+        appliedNudged = nudged
         bubbleLayer.strokeColor = NSColor.white.withAlphaComponent(nudged ? 0.52 : 0.16).cgColor
         bubbleLayer.lineWidth = nudged ? 1.25 : 0.9
+        onSetNudged?()
     }
 
     override func layout() {
         super.layout()
+        if appliedLayoutBounds == bounds, bubbleLayer.shadowPath != nil { return }
         let cardW: CGFloat = 392
         let cardH: CGFloat = 68
         let cardX = (bounds.width - cardW) * 0.5
@@ -81,16 +92,33 @@ final class VisitCoachmarkCardNSView: NSView {
             bubbleLayer.shadowPath = path
         }
 
-        titleLabel.sizeToFit()
-        subtitleLabel.sizeToFit()
+        let titleH = cachedTitleHeight ?? {
+            titleLabel.sizeToFit()
+            let h = titleLabel.frame.height
+            cachedTitleHeight = h
+            return h
+        }()
+        let subtitleH = cachedSubtitleHeight ?? {
+            subtitleLabel.sizeToFit()
+            let h = subtitleLabel.frame.height
+            cachedSubtitleHeight = h
+            return h
+        }()
         let textX = cardX + 16
-        titleLabel.frame = NSRect(x: textX, y: cardY + 19, width: 240, height: titleLabel.frame.height)
-        subtitleLabel.frame = NSRect(x: textX, y: cardY + 19 + titleLabel.frame.height + 3, width: 240, height: subtitleLabel.frame.height)
+        let titleFrame = NSRect(x: textX, y: cardY + 19, width: 240, height: titleH)
+        if titleLabel.frame != titleFrame { titleLabel.frame = titleFrame }
+        let subtitleFrame = NSRect(x: textX, y: cardY + 19 + titleH + 3, width: 240, height: subtitleH)
+        if subtitleLabel.frame != subtitleFrame { subtitleLabel.frame = subtitleFrame }
 
         let btnW: CGFloat = 96
         let btnH: CGFloat = 28
-        actionButton.frame = NSRect(x: cardRect.maxX - 16 - btnW, y: cardY + 7 + (cardH - 7 - btnH) * 0.5, width: btnW, height: btnH)
-        actionButton.layer?.cornerRadius = btnH * 0.5 // radius-allow: full-pill onboarding coachmark CTA
+        let btnFrame = NSRect(x: cardRect.maxX - 16 - btnW, y: cardY + 7 + (cardH - 7 - btnH) * 0.5, width: btnW, height: btnH)
+        if actionButton.frame != btnFrame { actionButton.frame = btnFrame }
+        if actionButton.layer?.cornerRadius != btnH * 0.5 {
+            actionButton.layer?.cornerRadius = btnH * 0.5 // radius-allow: full-pill onboarding coachmark CTA
+        }
+        appliedLayoutBounds = bounds
+        onLayoutPass?()
     }
 
     private static func bubblePath(in rect: CGRect, cornerRadius: CGFloat, caretWidth: CGFloat, caretHeight: CGFloat) -> CGPath {

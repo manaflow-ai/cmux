@@ -241,10 +241,14 @@ pub fn send(request: &SendRequest, runner: &dyn CommandRunner) -> Result<(), Sen
         return Ok(());
     }
     let detail = output.stderr.trim().to_string();
-    let code = terminal_error_code(&detail).map(str::to_owned);
-    Err(match code.as_deref() {
-        Some(ERR_NOT_AUTHORIZED) => SendError::NotPermitted(detail),
-        Some(ERR_NO_SUCH_OBJECT) => SendError::InvalidChat(detail),
+    let kind = match terminal_error_code(&detail) {
+        Some(ERR_NOT_AUTHORIZED) => 1u8,
+        Some(ERR_NO_SUCH_OBJECT) => 2u8,
+        _ => 0u8,
+    };
+    Err(match kind {
+        1 => SendError::NotPermitted(detail),
+        2 => SendError::InvalidChat(detail),
         _ => SendError::Failed(detail),
     })
 }
@@ -265,11 +269,12 @@ fn terminal_error_code(detail: &str) -> Option<&str> {
 /// `service;-;handle` (1:1) or `service;+;room` (group), with no control characters, and not
 /// starting with `-` (so `osascript` never reads it as an option).
 fn is_chat_guid(guid: &str) -> bool {
-    if guid.is_empty()
-        || guid.len() > 512
-        || guid.starts_with('-')
-        || guid.chars().any(char::is_control)
-    {
+    let has_control = if guid.is_ascii() {
+        guid.bytes().any(|b| b.is_ascii_control())
+    } else {
+        guid.chars().any(char::is_control)
+    };
+    if guid.is_empty() || guid.len() > 512 || guid.starts_with('-') || has_control {
         return false;
     }
     let mut parts = guid.splitn(3, ';');

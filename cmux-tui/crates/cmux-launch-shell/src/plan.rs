@@ -140,6 +140,35 @@ pub struct Plan {
     pub reason: Reason,
 }
 
+/// Decides stage 0 from an owned front window (`None`: no readable record, `Some(None)`: record
+/// had no windows), moving the front window into the returned [`Plan`] without cloning.
+pub(crate) fn plan_front(
+    front: Option<Option<SavedWindow>>,
+    prior_state: bool,
+    image_dir: &Path,
+    now: &Now<'_>,
+) -> Plan {
+    let Some(front) = front else {
+        let reason = if prior_state { Reason::Upgrade } else { Reason::FreshInstall };
+        return Plan { window: None, image: None, reason };
+    };
+    let Some(front) = front.filter(|w| frame_is_usable(&w.frame)) else {
+        return Plan { window: None, image: None, reason: Reason::NoWindows };
+    };
+    // Both ids known and different; an unknown one draws as before (the real launch does too).
+    if let Some(current) = now.registry_id
+        && !front.registry_id.is_empty()
+        && front.registry_id != current
+    {
+        return Plan { window: Some(front), image: None, reason: Reason::SessionDiffers };
+    }
+    let (image, reason) = match image_for(&front, image_dir, now) {
+        Ok(path) => (Some(path), Reason::Image),
+        Err(reason) => (None, reason),
+    };
+    Plan { window: Some(front), image, reason }
+}
+
 /// Decides stage 0 from the saved windows (front first; `None`: no readable record).
 /// `prior_state`: an earlier run left its state beside the record (`launch-times.jsonl`).
 pub fn plan(
@@ -148,25 +177,12 @@ pub fn plan(
     image_dir: &Path,
     now: &Now<'_>,
 ) -> Plan {
-    let Some(windows) = windows else {
-        let reason = if prior_state { Reason::Upgrade } else { Reason::FreshInstall };
-        return Plan { window: None, image: None, reason };
-    };
-    let Some(front) = windows.first().filter(|w| frame_is_usable(&w.frame)) else {
-        return Plan { window: None, image: None, reason: Reason::NoWindows };
-    };
-    // Both ids known and different; an unknown one draws as before (the real launch does too).
-    if let Some(current) = now.registry_id
-        && !front.registry_id.is_empty()
-        && front.registry_id != current
-    {
-        return Plan { window: Some(front.clone()), image: None, reason: Reason::SessionDiffers };
-    }
-    let (image, reason) = match image_for(front, image_dir, now) {
-        Ok(path) => (Some(path), Reason::Image),
-        Err(reason) => (None, reason),
-    };
-    Plan { window: Some(front.clone()), image, reason }
+    plan_front(windows.map(|w| w.first().cloned()), prior_state, image_dir, now)
+}
+
+pub(crate) fn pixel_matches(actual: u32, points: f64, scale: f64, tolerance_px: f64) -> bool {
+    let expected = (points * scale).round();
+    (f64::from(actual) - expected).abs() <= tolerance_px
 }
 
 fn image_for(w: &SavedWindow, image_dir: &Path, now: &Now<'_>) -> Result<PathBuf, Reason> {
@@ -195,9 +211,9 @@ fn image_for(w: &SavedWindow, image_dir: &Path, now: &Now<'_>) -> Result<PathBuf
     }
     let path = key.path(image_dir);
     let (width, height) = png_size(&path).ok_or(Reason::ImageUnreadable)?;
-    let expected = |points: f64| (points * w.backing_scale).round() as i64;
-    if (i64::from(width) - expected(w.frame.width)).abs() > IMAGE_SIZE_TOLERANCE_PX
-        || (i64::from(height) - expected(w.frame.height)).abs() > IMAGE_SIZE_TOLERANCE_PX
+    let tol = IMAGE_SIZE_TOLERANCE_PX as f64;
+    if !pixel_matches(width, w.frame.width, w.backing_scale, tol)
+        || !pixel_matches(height, w.frame.height, w.backing_scale, tol)
     {
         return Err(Reason::ImageSizeDiffers);
     }
@@ -251,27 +267,40 @@ fn is_component(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'))
 }
 
+fn saved_window_from_view(w: cmux_launch_record::WindowView<'_>, registry_id: &str) -> SavedWindow {
+    let frame =
+        |f: cmux_launch_record::Frame| Frame { x: f.x, y: f.y, width: f.width, height: f.height };
+    SavedWindow {
+        id: w.id.to_owned(),
+        frame: frame(w.frame),
+        background_rgba: w.background_rgba,
+        bar_rgba: w.bar_rgba,
+        backing_scale: w.backing_scale,
+        appearance: Appearance::from_u8(w.appearance),
+        appearance_follows_system: w.appearance_follows_system != 0,
+        screen_frame: frame(w.screen_frame),
+        fullscreen: w.fullscreen != 0,
+        image_key: w.image_key.to_owned(),
+        registry_id: registry_id.to_owned(),
+    }
+}
+
+/// Decodes only the front window from `record`, avoiding allocating `SavedWindow`s for trailing
+/// windows that `plan` never inspects.
+pub(crate) fn front_saved_window(record: &cmux_launch_record::LaunchRecord) -> Option<SavedWindow> {
+    let registry_id = record.session_registry_id();
+    record.front_window().map(|w| saved_window_from_view(w, registry_id))
+}
+
 /// The launch record's windows, front first, as the plan reads them. A v1 record's carry no scale
 /// or key (`backing_scale` 0), so their image is stale and their frame stands.
 pub fn saved_windows(record: &cmux_launch_record::LaunchRecord) -> Vec<SavedWindow> {
-    let frame =
-        |f: cmux_launch_record::Frame| Frame { x: f.x, y: f.y, width: f.width, height: f.height };
-    record
-        .windows()
-        .map(|w| SavedWindow {
-            id: w.id.to_owned(),
-            frame: frame(w.frame),
-            background_rgba: w.background_rgba,
-            bar_rgba: w.bar_rgba,
-            backing_scale: w.backing_scale,
-            appearance: Appearance::from_u8(w.appearance),
-            appearance_follows_system: w.appearance_follows_system != 0,
-            screen_frame: frame(w.screen_frame),
-            fullscreen: w.fullscreen != 0,
-            image_key: w.image_key.to_owned(),
-            registry_id: record.session_registry_id().to_owned(),
-        })
-        .collect()
+    let registry_id = record.session_registry_id();
+    let mut out = Vec::with_capacity(record.window_count());
+    for w in record.windows() {
+        out.push(saved_window_from_view(w, registry_id));
+    }
+    out
 }
 
 /// An earlier run left its state in the app's support folder: every past build wrote

@@ -40,26 +40,6 @@ export function isCommandGroupItem(item: TrayItem): boolean {
   return item.kind === "command" || item.kind === "turn";
 }
 
-/** Longest-running active card (earliest start timestamp), falling back to the first card. */
-function longestRunningLead(cards: readonly TrayCard[]): TrayCard | undefined {
-  let best: TrayCard | undefined;
-  let bestStart = Number.POSITIVE_INFINITY;
-  for (const card of cards) {
-    if (card.finished) continue;
-    const start = itemStart(card.item);
-    if (best === undefined) {
-      best = card;
-      bestStart = start ?? Number.POSITIVE_INFINITY;
-      continue;
-    }
-    if (start !== undefined && start < bestStart) {
-      best = card;
-      bestStart = start;
-    }
-  }
-  return best ?? cards[0];
-}
-
 /**
  * Splits `cards` (already ordered running-before-finished) into the Leading Pair crown's groups.
  * Finished silent turns (e.g. background compaction) are excluded so they never produce a stray
@@ -71,22 +51,51 @@ export function crownGroups(cards: readonly TrayCard[]): CrownGroups {
   const commands: TrayCard[] = [];
   let agentsRunning = 0;
   let commandsRunning = 0;
+  /** Longest-running active card (earliest start timestamp), falling back to the first card. */
+  let leadAgent: TrayCard | undefined;
+  let leadAgentStart = Number.POSITIVE_INFINITY;
+  let leadCommand: TrayCard | undefined;
+  let leadCommandStart = Number.POSITIVE_INFINITY;
 
-  for (const card of cards) {
-    if (card.item.kind === "turn" && card.finished) continue;
-    if (isCommandGroupItem(card.item)) {
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i]!;
+    const item = card.item;
+    const kind = item.kind;
+    if (kind === "turn" && card.finished) continue;
+    if (kind === "command" || kind === "turn") {
       commands.push(card);
-      if (!card.finished) commandsRunning += 1;
+      if (!card.finished) {
+        commandsRunning += 1;
+        const start = itemStart(item);
+        if (leadCommand === undefined) {
+          leadCommand = card;
+          leadCommandStart = start ?? Number.POSITIVE_INFINITY;
+        } else if (start !== undefined && start < leadCommandStart) {
+          leadCommand = card;
+          leadCommandStart = start;
+        }
+      }
     } else {
       agents.push(card);
-      if (!card.finished) agentsRunning += 1;
+      if (!card.finished) {
+        agentsRunning += 1;
+        const start = itemStart(item);
+        if (leadAgent === undefined) {
+          leadAgent = card;
+          leadAgentStart = start ?? Number.POSITIVE_INFINITY;
+        } else if (start !== undefined && start < leadAgentStart) {
+          leadAgent = card;
+          leadAgentStart = start;
+        }
+      }
     }
   }
 
-  const leadAgent = longestRunningLead(agents);
-  const leadCommand = longestRunningLead(commands);
+  if (leadAgent === undefined) leadAgent = agents[0];
+  if (leadCommand === undefined) leadCommand = commands[0];
   const lead = agentsRunning > 0 ? leadAgent : commandsRunning > 0 ? leadCommand : (leadAgent ?? leadCommand);
   const visibleCount = agents.length + commands.length;
+  const flatList = commands.length === 0 ? agents : agents.length === 0 ? commands : agents.concat(commands);
 
   return {
     agents,
@@ -96,7 +105,7 @@ export function crownGroups(cards: readonly TrayCard[]): CrownGroups {
     leadAgent,
     leadCommand,
     lead,
-    flatList: [...agents, ...commands],
+    flatList,
     anyRunning: agentsRunning + commandsRunning > 0,
     isSingle: visibleCount === 1,
     hasVisibleWork: visibleCount > 0,
@@ -119,8 +128,18 @@ export function subagentWordsClick(named: readonly TrayItem[]): SubagentWordsCli
 
 /** What the crown's subagent badge counts: the subagents and started chats still running, else all it lists. */
 export function crownBadgeAgents(crown: CrownGroups): readonly TrayItem[] {
-  const running = crown.agents.filter((card) => !card.finished);
-  return (running.length > 0 ? running : crown.agents).map((card) => card.item);
+  const agents = crown.agents;
+  const len = agents.length;
+  if (len === 0) return [];
+  const out: TrayItem[] = [];
+  for (let i = 0; i < len; i += 1) {
+    const card = agents[i]!;
+    if (!card.finished) out.push(card.item);
+  }
+  if (out.length === 0) {
+    for (let i = 0; i < len; i += 1) out.push(agents[i]!.item);
+  }
+  return out;
 }
 
 /**
@@ -135,9 +154,16 @@ export function crownHeadStatus(
   anyRunning: boolean,
   working: boolean,
 ): SubagentStatus {
-  if (statuses.includes("waiting")) return "waiting";
+  let hasFailed = false;
+  let allStopped = true;
+  for (let i = 0; i < statuses.length; i += 1) {
+    const status = statuses[i]!;
+    if (status === "waiting") return "waiting";
+    if (status === "failed") hasFailed = true;
+    if (status !== "stopped") allStopped = false;
+  }
   if (anyRunning) return "running";
-  if (statuses.includes("failed")) return "failed";
+  if (hasFailed) return "failed";
   if (working) return "running";
-  return statuses.every((status) => status === "stopped") ? "stopped" : "done";
+  return allStopped ? "stopped" : "done";
 }

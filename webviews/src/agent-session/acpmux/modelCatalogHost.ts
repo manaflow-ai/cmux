@@ -36,19 +36,21 @@ let bundledLoad: Promise<ModelCatalog> | undefined;
 export const loadBundledModelCatalog = lazyChunk((): Promise<ModelCatalog> => {
   const existing = getBundledCatalogFallback();
   if (existing) return Promise.resolve(existing);
-  bundledLoad ??= import("./bundledModelCatalog").then(
-    (module) => {
-      if (state.provisional && state.catalog === EMPTY_MODEL_CATALOG) {
-        state = { ...state, catalog: module.BUNDLED_MODEL_CATALOG };
-        for (const listener of listeners) listener();
-      }
-      return module.BUNDLED_MODEL_CATALOG;
-    },
-    (error: unknown) => {
-      bundledLoad = undefined;
-      throw error;
-    },
-  );
+  if (!bundledLoad) {
+    bundledLoad = import("./bundledModelCatalog").then(
+      (module) => {
+        if (state.provisional && state.catalog === EMPTY_MODEL_CATALOG) {
+          state = { ...state, catalog: module.BUNDLED_MODEL_CATALOG };
+          for (const listener of listeners) listener();
+        }
+        return module.BUNDLED_MODEL_CATALOG;
+      },
+      (error: unknown) => {
+        bundledLoad = undefined;
+        throw error;
+      },
+    );
+  }
   return bundledLoad;
 });
 
@@ -119,24 +121,25 @@ function withinTime<T>(promise: Promise<T>, ms: number): Promise<T> {
  *  neon didn't automatically appear in model picker for us"). */
 export function loadModelCatalog(refresh = false): Promise<void> {
   if (pending) return refresh ? pending.then(() => loadModelCatalog(true)) : pending;
-  pending ??= withinTime(
-    postNative<ModelCatalogDelivery>("models.catalog", refresh ? { refresh: true } : {}),
-    refresh ? ACPMUX_REFRESH_WAIT_MS : ACPMUX_WAIT_MS,
-  )
-    .then(receiveModelCatalog, (error: unknown) => {
-      const acpmux = window.cmuxAcpmuxActions?.["models.catalog"];
-      // Any host refusal (unserved, not connected) still has acpmux's copy, which beats the bundle.
-      if (!acpmux) throw error;
-      return withinTime(acpmux({ refresh }), refresh ? ACPMUX_REFRESH_WAIT_MS : ACPMUX_WAIT_MS).then((reply) => {
-        if (window.cmuxAcpmuxActions?.["models.catalog"] !== acpmux) return;
-        const catalog = (reply as { catalog?: unknown } | undefined)?.catalog;
-        // No catalog in the reply (an older acpmux) keeps the bundled one, still provisional.
-        if (readModelCatalog(catalog)) receiveModelCatalog({ catalog, delivery: "network" });
+  if (!pending)
+    pending = withinTime(
+      postNative<ModelCatalogDelivery>("models.catalog", refresh ? { refresh: true } : {}),
+      refresh ? ACPMUX_REFRESH_WAIT_MS : ACPMUX_WAIT_MS,
+    )
+      .then(receiveModelCatalog, (error: unknown) => {
+        const acpmux = window.cmuxAcpmuxActions?.["models.catalog"];
+        // Any host refusal (unserved, not connected) still has acpmux's copy, which beats the bundle.
+        if (!acpmux) throw error;
+        return withinTime(acpmux({ refresh }), refresh ? ACPMUX_REFRESH_WAIT_MS : ACPMUX_WAIT_MS).then((reply) => {
+          if (window.cmuxAcpmuxActions?.["models.catalog"] !== acpmux) return;
+          const catalog = (reply as { catalog?: unknown } | undefined)?.catalog;
+          // No catalog in the reply (an older acpmux) keeps the bundled one, still provisional.
+          if (readModelCatalog(catalog)) receiveModelCatalog({ catalog, delivery: "network" });
+        });
+      })
+      .finally(() => {
+        pending = undefined;
       });
-    })
-    .finally(() => {
-      pending = undefined;
-    });
   return pending;
 }
 
@@ -144,12 +147,13 @@ export function loadModelCatalog(refresh = false): Promise<void> {
  * more after it settles, including after a refusal; coalesce events waiting on that same read. */
 export function reloadModelCatalog(): Promise<void> {
   if (!pending) return loadModelCatalog();
-  reload ??= pending
-    .catch(() => undefined)
-    .then(() => {
-      reload = undefined;
-      return loadModelCatalog();
-    });
+  if (!reload)
+    reload = pending
+      .catch(() => undefined)
+      .then(() => {
+        reload = undefined;
+        return loadModelCatalog();
+      });
   return reload;
 }
 
@@ -216,16 +220,19 @@ function sharedPickerCatalog(
   workedKey: string,
   provisional: boolean | undefined,
 ): PickerCatalog {
-  const found = sharedPickers.find(
-    (entry) =>
+  for (let i = 0; i < sharedPickers.length; i += 1) {
+    const entry = sharedPickers[i]!;
+    if (
       entry.catalog === catalog &&
       entry.user === user &&
       entry.acpmux === acpmux &&
       entry.sessionKey === sessionKey &&
       entry.workedKey === workedKey &&
-      entry.provisional === provisional,
-  );
-  if (found) return found.picker;
+      entry.provisional === provisional
+    ) {
+      return entry.picker;
+    }
+  }
   const picker = buildPickerCatalog({
     catalog,
     user,
@@ -234,10 +241,8 @@ function sharedPickerCatalog(
     worked: workedKey ? workedKey.split("\n") : [],
     provisional,
   });
-  sharedPickers = [{ catalog, user, acpmux, sessionKey, workedKey, provisional, picker }, ...sharedPickers].slice(
-    0,
-    SHARED_PICKERS,
-  );
+  sharedPickers.unshift({ catalog, user, acpmux, sessionKey, workedKey, provisional, picker });
+  if (sharedPickers.length > SHARED_PICKERS) sharedPickers.length = SHARED_PICKERS;
   return picker;
 }
 

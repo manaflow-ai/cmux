@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// Tab groups, screen metadata and groups, and personal workspace groups as
