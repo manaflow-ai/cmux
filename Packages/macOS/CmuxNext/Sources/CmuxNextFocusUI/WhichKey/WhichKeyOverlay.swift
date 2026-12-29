@@ -159,22 +159,36 @@ final class WhichKeyView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         performWithTheme {
-            let fill = Palette.hoverFill, primary = Palette.textPrimary, dimmed = Palette.textTertiary
+            let fill = Palette.hoverFill.cgColor, primary = Palette.textPrimary, dimmed = Palette.textTertiary
+            let shortcutFont = Typography.shortcut, bodyFont = Typography.body, captionFont = Typography.caption
+            let bodyHeight = ceil(bodyFont.ascender - bodyFont.descender)
+            let captionHeight = ceil(captionFont.ascender - captionFont.descender)
+            let capPrimary: [NSAttributedString.Key: Any] = [.font: shortcutFont, .foregroundColor: primary]
+            let capDimmed: [NSAttributedString.Key: Any] = [.font: shortcutFont, .foregroundColor: dimmed]
+            let titlePrimary: [NSAttributedString.Key: Any] = [.font: bodyFont, .foregroundColor: primary, .paragraphStyle: Self.truncatingParagraphStyle]
+            let titleDimmed: [NSAttributedString.Key: Any] = [.font: bodyFont, .foregroundColor: dimmed, .paragraphStyle: Self.truncatingParagraphStyle]
+            let hintAttrs: [NSAttributedString.Key: Any] = [.font: captionFont, .foregroundColor: dimmed, .paragraphStyle: Self.truncatingParagraphStyle]
+            let cornerRadius = Metrics.itemCornerRadius
             var x = inset
-            for cap in prefixCaps { x += drawCap(cap, at: NSPoint(x: x, y: inset), fill: fill, color: primary) + Metrics.space1 }
+            for cap in prefixCaps {
+                x += drawCap(cap, at: NSPoint(x: x, y: inset), shortcutFont: shortcutFont, fill: fill,
+                             cornerRadius: cornerRadius, attributes: capPrimary, in: ctx) + Metrics.space1
+            }
             let hint = WhichKeyStrings.cancelHint
-            let hintWidth = width(hint, Typography.caption)
-            drawText(hint, font: Typography.caption, color: dimmed,
+            let hintWidth = width(hint, captionFont)
+            drawText(hint, height: captionHeight, attributes: hintAttrs,
                      in: NSRect(x: bounds.maxX - inset - hintWidth, y: inset,
                                 width: hintWidth, height: lineHeight))
             let top = inset + lineHeight + Metrics.space3
             for (index, row) in rows.enumerated() {
                 let column = CGFloat(index / rowsPerColumn), line = CGFloat(index % rowsPerColumn)
                 let origin = NSPoint(x: inset + column * (columnWidth + columnGap), y: top + line * (lineHeight + Metrics.space1))
-                _ = drawCap(row.key, at: origin, fill: fill, color: row.isEnabled ? primary : dimmed)
+                _ = drawCap(row.key, at: origin, shortcutFont: shortcutFont, fill: fill,
+                            cornerRadius: cornerRadius, attributes: row.isEnabled ? capPrimary : capDimmed, in: ctx)
                 let titleX = origin.x + keyColumnWidth + Metrics.space2
-                drawText(row.title, font: Typography.body, color: row.isEnabled ? primary : dimmed,
+                drawText(row.title, height: bodyHeight, attributes: row.isEnabled ? titlePrimary : titleDimmed,
                          in: NSRect(x: titleX, y: origin.y, width: max(0, min(columnWidth - keyColumnWidth - Metrics.space2,
                                                                                bounds.maxX - inset - titleX)), height: lineHeight))
             }
@@ -183,14 +197,21 @@ final class WhichKeyView: NSView {
 
     /// One rounded keycap at the top left of a line, in colors `draw`
     /// read in the theme scope; returns its width.
-    private func drawCap(_ cap: String, at origin: NSPoint, fill: NSColor, color: NSColor) -> CGFloat {
-        let shortcutFont = Typography.shortcut
+    private func drawCap(_ cap: String, at origin: NSPoint, shortcutFont: NSFont, fill: CGColor,
+                         cornerRadius: CGFloat, attributes: [NSAttributedString.Key: Any], in ctx: CGContext) -> CGFloat {
         let textSize = measuredSize(cap, shortcutFont)
         let size = NSSize(width: max(capHeight, ceil(textSize.width) + Metrics.space2 * 2), height: capHeight)
         let rect = NSRect(origin: NSPoint(x: origin.x, y: origin.y + (lineHeight - size.height) / 2), size: size)
-        fill.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: Metrics.itemCornerRadius, yRadius: Metrics.itemCornerRadius).fill()
-        let attributes: [NSAttributedString.Key: Any] = [.font: shortcutFont, .foregroundColor: color]
+        if rect.width > 0, rect.height > 0 {
+            ctx.setFillColor(fill)
+            let clamped = max(0, min(cornerRadius, min(rect.width, rect.height) / 2))
+            if clamped > 0 {
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: clamped, cornerHeight: clamped, transform: nil))
+                ctx.fillPath()
+            } else {
+                ctx.fill(rect)
+            }
+        }
         (cap as NSString).draw(at: NSPoint(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2), withAttributes: attributes)
         return size.width
     }
@@ -202,9 +223,7 @@ final class WhichKeyView: NSView {
     }()
 
     /// One line of text, vertically centered in `rect`, truncated at its end.
-    private func drawText(_ text: String, font: NSFont, color: NSColor, in rect: NSRect) {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: Self.truncatingParagraphStyle]
-        let height = ceil(font.ascender - font.descender)
+    private func drawText(_ text: String, height: CGFloat, attributes: [NSAttributedString.Key: Any], in rect: NSRect) {
         (text as NSString).draw(in: NSRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height),
                                 withAttributes: attributes)
     }

@@ -6,18 +6,25 @@ import CmuxNextDesign
 /// Theme-scoped: drawn inside `draw(_:)`'s `performWithTheme`.
 extension VerticalTabListView {
     /// The row's tint, over its own fill and under its icon and title.
-    func drawGlass(_ item: TabItem, in frame: CGRect, selected: Bool, hovered: Bool, alpha: CGFloat) {
-        guard let token = item.tint else { return }
+    func drawGlass(_ item: TabItem, in frame: CGRect, selected: Bool, hovered: Bool, alpha: CGFloat, in ctx: CGContext) {
+        guard let token = item.tint, frame.width > 0, frame.height > 0 else { return }
         let multi = model.multiSelection.isMultiple && model.multiSelection.contains(item.id)
         let a = GroupColor.glassAlpha * GroupColor.glassStep(selected: selected, softSelected: multi, hovered: hovered) * alpha
         let paint = glassGradientCache.tabGlass(for: token, tokens: themeTokens, alpha: a)
-        let shape = NSBezierPath(roundedRect: frame, xRadius: metrics.cornerRadius, yRadius: metrics.cornerRadius)
-        paint.gradient?.draw(in: shape, angle: isFlipped ? 90 : -90)
+        if let gradient = paint.gradient {
+            let clamped = max(0, min(metrics.cornerRadius, min(frame.width, frame.height) / 2))
+            ctx.saveGState()
+            if clamped > 0 {
+                ctx.addPath(CGPath(roundedRect: frame, cornerWidth: clamped, cornerHeight: clamped, transform: nil))
+                ctx.clip()
+            } else {
+                ctx.clip(to: frame)
+            }
+            gradient.draw(in: frame, angle: isFlipped ? 90 : -90)
+            ctx.restoreGState()
+        }
         let hairline = Metrics.dividerThickness
-        let ring = NSBezierPath(roundedRect: frame.insetBy(dx: hairline / 2, dy: hairline / 2),
-                                xRadius: max(0, metrics.cornerRadius - hairline / 2), yRadius: max(0, metrics.cornerRadius - hairline / 2))
-        ring.lineWidth = hairline
-        paint.stroke.setStroke()
-        ring.stroke()
+        let ringRect = frame.insetBy(dx: hairline / 2, dy: hairline / 2)
+        strokeRoundedRect(ringRect, radius: max(0, metrics.cornerRadius - hairline / 2), lineWidth: hairline, color: paint.stroke, in: ctx)
     }
 }

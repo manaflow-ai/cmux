@@ -7,13 +7,61 @@ import CmuxNextIcons
 extension VerticalTabListView {
     typealias Row = VerticalTabListLayout.Row
 
+    private struct DrawPass {
+        let ctx: CGContext
+        let bodyFont: NSFont, boldFont: NSFont
+        let bodyHeight: CGFloat, boldHeight: CGFloat
+        let textPrimary: NSColor, textSecondary: NSColor, textTertiary: NSColor
+        let selectedAttrs: [NSAttributedString.Key: Any], unselectedAttrs: [NSAttributedString.Key: Any]
+    }
+
+    func fillRoundedRect(_ rect: CGRect, radius: CGFloat, color: NSColor, in ctx: CGContext) {
+        guard rect.width > 0, rect.height > 0 else { return }
+        ctx.setFillColor(color.cgColor)
+        let clamped = max(0, min(radius, min(rect.width, rect.height) / 2))
+        if clamped > 0 {
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: clamped, cornerHeight: clamped, transform: nil))
+            ctx.fillPath()
+        } else {
+            ctx.fill(rect)
+        }
+    }
+
+    func strokeRoundedRect(_ rect: CGRect, radius: CGFloat, lineWidth: CGFloat, color: NSColor, in ctx: CGContext) {
+        guard rect.width > 0, rect.height > 0, lineWidth > 0 else { return }
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(lineWidth)
+        let clamped = max(0, min(radius, min(rect.width, rect.height) / 2))
+        if clamped > 0 {
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: clamped, cornerHeight: clamped, transform: nil))
+            ctx.strokePath()
+        } else {
+            ctx.stroke(rect)
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         performWithTheme {
             if isHoverExpanded {
                 // Widened over the content: an opaque panel, as the strip's own background.
-                Palette.windowBackground.setFill(); bounds.fill()
-                Palette.separator.setFill(); CGRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
+                ctx.setFillColor(Palette.windowBackground.cgColor)
+                ctx.fill(bounds)
+                ctx.setFillColor(Palette.separator.cgColor)
+                ctx.fill(CGRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height))
             }
+            let bodyFont = Typography.body
+            let boldFont = Typography.bodyEmphasized
+            let textPrimary = Palette.textPrimary
+            let textSecondary = Palette.textSecondary
+            let pass = DrawPass(
+                ctx: ctx, bodyFont: bodyFont, boldFont: boldFont,
+                bodyHeight: ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading),
+                boldHeight: ceil(boldFont.ascender - boldFont.descender + boldFont.leading),
+                textPrimary: textPrimary, textSecondary: textSecondary, textTertiary: Palette.textTertiary,
+                selectedAttrs: [.font: boldFont, .foregroundColor: textPrimary, .paragraphStyle: Self.truncatingTailStyle],
+                unselectedAttrs: [.font: bodyFont, .foregroundColor: textSecondary, .paragraphStyle: Self.truncatingTailStyle]
+            )
             let visible = CGRect(x: 0, y: scrollOffset, width: bounds.width, height: bounds.height)
             // A group with no color: one neutral pane behind its header and tabs, with a hairline rim and no hue
             // (Leo 2026-11-05: "at least slightly distinguishing from, like, literally depicting it as if it were
@@ -23,50 +71,46 @@ extension VerticalTabListView {
             for pane in listLayout.groupPanes where look != .plain && pane.frame.intersects(visible) {
                 guard model.group(pane.group)?.tint.isNone == true else { continue }
                 let rect = viewRect(pane.frame)
-                Palette.sidebarStep.setFill()
-                NSBezierPath(roundedRect: rect, xRadius: metrics.cornerRadius, yRadius: metrics.cornerRadius).fill()
+                fillRoundedRect(rect, radius: metrics.cornerRadius, color: Palette.sidebarStep, in: ctx)
                 guard look == .rimmed else { continue }
                 // The `group` surface role's rim, a hairline inset half a pixel so it stays inside the pane.
                 let rim = FloatingGlassStyle.group.look(isDark: themeTokens.isDark).rimTop
                 let inset = 0.5 / scale, radius = metrics.cornerRadius - inset
-                let path = NSBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset), xRadius: radius, yRadius: radius)
-                rim.nsColor.setStroke(); path.lineWidth = 1 / scale; path.stroke()
+                strokeRoundedRect(rect.insetBy(dx: inset, dy: inset), radius: radius, lineWidth: 1 / scale, color: rim.nsColor, in: ctx)
             }
             for line in listLayout.groupLines where line.frame.intersects(visible) {
                 guard let group = model.group(line.group) else { continue }
-                group.tint.headerFill.setFill()
-                NSBezierPath(roundedRect: viewRect(line.frame), xRadius: line.frame.width / 2, yRadius: line.frame.width / 2).fill()
+                fillRoundedRect(viewRect(line.frame), radius: line.frame.width / 2, color: group.tint.headerFill, in: ctx)
             }
             let rows = listLayout.rows
             var low = 0, high = rows.count
             while low < high { let mid = (low + high) >> 1; if rows[mid].frame.maxY + 1 < visible.minY { low = mid + 1 } else { high = mid } }
-            for row in rows[low...] { if row.frame.minY - 1 > visible.maxY { break }; if row.frame.insetBy(dx: 0, dy: -1).intersects(visible) { drawRow(row) } }
+            for row in rows[low...] { if row.frame.minY - 1 > visible.maxY { break }; if row.frame.insetBy(dx: 0, dy: -1).intersects(visible) { drawRow(row, pass: pass) } }
             if let drag, drag.isActive, let slot = drag.slot {
-                Palette.accent.setFill()
                 let mark = viewRect(slot.indicator)
-                NSBezierPath(roundedRect: mark, xRadius: min(mark.width, mark.height) / 2, yRadius: min(mark.width, mark.height) / 2).fill()
+                fillRoundedRect(mark, radius: min(mark.width, mark.height) / 2, color: Palette.accent, in: ctx)
             }
         }
     }
 
-    private func drawRow(_ row: Row) {
+    private func drawRow(_ row: Row, pass: DrawPass) {
         switch row.kind {
         case .pinned(let id), .tab(let id):
             guard let item = model.tab(id) else { return }
-            drawTab(item, row: row)
+            drawTab(item, row: row, pass: pass)
         case .groupHeader(let id):
             guard let group = model.group(id) else { return }
-            drawGroupHeader(group, row: row)
+            drawGroupHeader(group, row: row, pass: pass)
         case .separator:
-            Palette.separator.setFill()
+            pass.ctx.setFillColor(Palette.separator.cgColor)
             let frame = viewRect(row.frame)
-            CGRect(x: frame.minX + metrics.padding / 2, y: frame.midY.rounded(.down), width: max(0, frame.width - metrics.padding), height: 1 / scale).fill()
+            pass.ctx.fill(CGRect(x: frame.minX + metrics.padding / 2, y: frame.midY.rounded(.down), width: max(0, frame.width - metrics.padding), height: 1 / scale))
         case .newTab:
-            drawNewTab(row)
+            drawNewTab(row, pass: pass)
         }
     }
 
-    var scale: CGFloat { window?.backingScaleFactor ?? 2 }
+    var scale: CGFloat { window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
 
     // MARK: Tabs
 
@@ -77,25 +121,25 @@ extension VerticalTabListView {
         return hovered && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : nil
     }
 
-    private func drawTab(_ item: TabItem, row: Row) {
+    private func drawTab(_ item: TabItem, row: Row, pass: DrawPass) {
         let frame = viewRect(row.frame)
         let isHovered = hovered == row.kind
         let dragged = drag?.isActive == true && drag?.id == item.id
         let alpha: CGFloat = dragged ? 0.45 : 1
         if let fill = fill(for: item, hovered: isHovered) {
-            fill.withAlphaComponent(fill.alphaComponent * alpha).setFill()
-            NSBezierPath(roundedRect: frame, xRadius: metrics.cornerRadius, yRadius: metrics.cornerRadius).fill()
+            let color = alpha < 1 ? fill.withAlphaComponent(fill.alphaComponent * alpha) : fill
+            fillRoundedRect(frame, radius: metrics.cornerRadius, color: color, in: pass.ctx)
         }
         let selected = item.id == model.selectedID
-        drawGlass(item, in: frame, selected: selected, hovered: isHovered, alpha: alpha)
-        let text = selected ? Palette.textPrimary : Palette.textSecondary
+        drawGlass(item, in: frame, selected: selected, hovered: isHovered, alpha: alpha, in: pass.ctx)
+        let text = selected ? pass.textPrimary : pass.textSecondary
         let tile: Bool = if case .pinned = row.kind { true } else { false }
         let iconOnly = tile || !showsTitles
         let size = metrics.iconSize
         let iconX = iconOnly ? frame.midX - size / 2 : frame.minX + metrics.padding
         let iconFrame = CGRect(x: pixel(iconX), y: pixel(frame.midY - size / 2), width: size, height: size)
         // A colored tab says its color with its glass tint, so its icon keeps the row's own ink.
-        drawIcon(item, in: iconFrame, tint: text, alpha: alpha)
+        drawIcon(item, in: iconFrame, tint: text, alpha: alpha, pass: pass)
         let close = closeFrame(row).map(viewRect)
         // The hovered close replaces the status. Rows without a close keep their mark in place.
         if !(isHovered && close != nil), let badge = badgeColor(item) {
@@ -103,32 +147,37 @@ extension VerticalTabListView {
             let place = iconOnly || close != nil
                 ? CGRect(x: iconFrame.maxX - dot * 0.6, y: iconFrame.minY - dot * 0.4, width: dot, height: dot)
                 : CGRect(x: frame.maxX - metrics.padding - dot, y: frame.midY - dot / 2, width: dot, height: dot)
-            badge.setFill()
-            NSBezierPath(ovalIn: place).fill()
+            pass.ctx.setFillColor(badge.cgColor)
+            pass.ctx.fillEllipse(in: place)
         }
         guard !iconOnly else { return }
         var titleEnd = frame.maxX - metrics.padding
         if let close {
-            drawClose(in: close, hovered: hoveredClose == item.id, pressed: press?.target == .close(item.id))
+            drawClose(in: close, hovered: hoveredClose == item.id, pressed: press?.target == .close(item.id), pass: pass)
             titleEnd = close.minX - Metrics.space1
         }
         if let audio = audioFrame(row).map(viewRect), let sound = item.audio {
             let name: IconName = sound == .muted ? .browserTabMuted : .browserTabAudio
             let hot = hoveredAudio == item.id
             if hot, let fill = ChromeHover.fillColor(.init(hovering: true, pressed: press?.target == .audio(item.id))) {
-                fill.setFill()
-                NSBezierPath(roundedRect: audio, xRadius: audio.height / 2, yRadius: audio.height / 2).fill()
+                fillRoundedRect(audio, radius: audio.height / 2, color: fill, in: pass.ctx)
             }
             let glyph = TabCell.audioIconSize
-            if let image = TabPackIconCache.shared.image(name: name, tint: hot ? Palette.textPrimary : Palette.textSecondary, size: glyph, scale: scale) {
+            if let image = TabPackIconCache.shared.image(name: name, tint: hot ? pass.textPrimary : pass.textSecondary, size: glyph, scale: scale) {
                 draw(image, in: CGRect(x: audio.midX - glyph / 2, y: audio.midY - glyph / 2, width: glyph, height: glyph), alpha: alpha)
             }
             titleEnd = audio.minX - Metrics.space1
         }
         let titleX = iconFrame.maxX + TabTunables.iconTitleSpacing.value
         let title = item.title.isEmpty ? Strings.untitled : item.title
-        drawTitle(title, font: selected ? Typography.bodyEmphasized : Typography.body, color: text.withAlphaComponent(alpha),
-                  in: CGRect(x: titleX, y: frame.minY, width: max(0, titleEnd - titleX), height: frame.height))
+        let titleRect = CGRect(x: titleX, y: frame.minY, width: max(0, titleEnd - titleX), height: frame.height)
+        if alpha < 1 {
+            drawTitle(title, font: selected ? pass.boldFont : pass.bodyFont, height: selected ? pass.boldHeight : pass.bodyHeight,
+                      color: text.withAlphaComponent(alpha), in: titleRect)
+        } else {
+            drawTitle(title, height: selected ? pass.boldHeight : pass.bodyHeight,
+                      attributes: selected ? pass.selectedAttrs : pass.unselectedAttrs, in: titleRect)
+        }
     }
 
     /// theme-scoped, as `TabCell.badgeColor`.
@@ -143,7 +192,7 @@ extension VerticalTabListView {
 
     /// The tab's icon, as the strip's cell draws it (`TabCell.iconImage`): a pinned tab with no icon
     /// shows a pin, a hibernated tab's icon shrinks inside a ring.
-    private func drawIcon(_ item: TabItem, in frame: CGRect, tint: NSColor, alpha: CGFloat) {
+    private func drawIcon(_ item: TabItem, in frame: CGRect, tint: NSColor, alpha: CGFloat, pass: DrawPass) {
         let image: CGImage? = switch item.icon {
         case .none where item.isPinned:
             TabPackIconCache.shared.image(name: .statePinned, tint: tint, size: frame.width, scale: scale)
@@ -157,8 +206,9 @@ extension VerticalTabListView {
         }
         var box = frame
         if item.isDormant {
-            Palette.textTertiary.setStroke()
-            let ring = NSBezierPath(ovalIn: frame.insetBy(dx: 0.5, dy: 0.5)); ring.lineWidth = 1; ring.stroke()
+            pass.ctx.setStrokeColor(pass.textTertiary.cgColor)
+            pass.ctx.setLineWidth(1)
+            pass.ctx.strokeEllipse(in: frame.insetBy(dx: 0.5, dy: 0.5))
             box = frame.insetBy(dx: frame.width * 0.2, dy: frame.height * 0.2)
         }
         if let image { draw(image, in: box, alpha: alpha) }
@@ -175,22 +225,24 @@ extension VerticalTabListView {
         ctx.draw(image, in: CGRect(origin: .zero, size: rect.size)); ctx.restoreGState()
     }
 
-    private func drawTitle(_ title: String, font: NSFont, color: NSColor, in rect: CGRect) {
+    private func drawTitle(_ title: String, height: CGFloat, attributes: [NSAttributedString.Key: Any], in rect: CGRect) {
         guard rect.width > 4 else { return }
-        let height = ceil(font.ascender - font.descender + font.leading)
         (title as NSString).draw(with: CGRect(x: rect.minX, y: pixel(rect.midY - height / 2), width: rect.width, height: height),
                                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                 attributes: [.font: font, .foregroundColor: color, .paragraphStyle: Self.truncatingTailStyle])
+                                 attributes: attributes)
     }
 
-    private func drawClose(in rect: CGRect, hovered: Bool, pressed: Bool) {
+    private func drawTitle(_ title: String, font: NSFont, height: CGFloat, color: NSColor, in rect: CGRect) {
+        drawTitle(title, height: height, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: Self.truncatingTailStyle], in: rect)
+    }
+
+    private func drawClose(in rect: CGRect, hovered: Bool, pressed: Bool, pass: DrawPass) {
         if hovered || pressed, let fill = ChromeHover.fillColor(.init(hovering: hovered, pressed: pressed)) {
-            fill.setFill()
             let radius = min(Metrics.buttonCornerRadius(proportionalTo: rect.width), rect.height / 2)
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            fillRoundedRect(rect, radius: radius, color: fill, in: pass.ctx)
         }
         let side = min(TabTunables.closeGlyphSize.value, rect.width)
-        let tint = hovered || pressed ? Palette.textPrimary : Palette.textSecondary
+        let tint = hovered || pressed ? pass.textPrimary : pass.textSecondary
         if let image = TabPackIconCache.shared.image(name: .actionClose, tint: tint, size: side, scale: scale) {
             draw(image, in: CGRect(x: pixel(rect.midX - side / 2), y: pixel(rect.midY - side / 2), width: side, height: side))
         }
@@ -202,42 +254,40 @@ extension VerticalTabListView {
     /// that says whether its tabs show. The pill is the strip chip's glass with a rim
     /// (``GroupChipGlass``), or the solid fill when `sidebar.groupHeader.background` is solid.
     /// Collapsed to icons, a short bar of the color.
-    private func drawGroupHeader(_ group: TabGroupItem, row: Row) {
+    private func drawGroupHeader(_ group: TabGroupItem, row: Row, pass: DrawPass) {
         let frame = viewRect(row.frame)
         guard showsTitles else {
-            group.tint.headerFill.setFill()
             let bar = CGRect(x: frame.minX + Metrics.space1, y: frame.midY - 1.5, width: max(0, frame.width - 2 * Metrics.space1), height: 3)
-            NSBezierPath(roundedRect: bar, xRadius: Metrics.capsuleRadius(bar.size), yRadius: Metrics.capsuleRadius(bar.size)).fill()
+            fillRoundedRect(bar, radius: Metrics.capsuleRadius(bar.size), color: group.tint.headerFill, in: pass.ctx)
             return
         }
         if hovered == row.kind, DesignSettings.shared.showsHoverFills {
-            Palette.hoverFill.setFill()
-            NSBezierPath(roundedRect: frame, xRadius: metrics.cornerRadius, yRadius: metrics.cornerRadius).fill()
+            fillRoundedRect(frame, radius: metrics.cornerRadius, color: Palette.hoverFill, in: pass.ctx)
         }
         let chevron = Metrics.smallIconSize
         let pillHeight = max(Metrics.space5, frame.height - 2 * Metrics.space1)
         // The rows' own face and size at the regular weight (`Typography.body`, as the tab titles under it), as the
         // sidebar's group headers (`SidebarStyle.groupHeaderFont`): it was the smaller caption face (Leo 2026-11-05: "this
         // strange font of the group on the side"). The color sets the group apart, not a different face.
-        let font = VerticalTabListView.groupNameFont
+        let font = pass.bodyFont
         let iconSize = metrics.iconSize * 0.8
         let iconWidth = group.icon == nil ? 0 : iconSize + Metrics.space1
         let textWidth = cachedGroupNameWidth(group.name, font: font)
         let maxPill = max(pillHeight, frame.width - chevron - 2 * Metrics.space2)
         let pillWidth = textWidth + iconWidth == 0 ? pillHeight : min(maxPill, textWidth + iconWidth + 2 * TabTunables.groupChipPadding.value)
         let pill = CGRect(x: frame.minX, y: pixel(frame.midY - pillHeight / 2), width: pillWidth, height: pillHeight)
-        let ink = drawGroupPill(group, in: pill)
+        let ink = drawGroupPill(group, in: pill, ctx: pass.ctx)
         var x = pill.minX + TabTunables.groupChipPadding.value
         if let icon = group.icon, let image = icon.groupChipImage(tint: ink, size: iconSize, scale: scale) {
             draw(image, in: CGRect(x: x, y: pill.midY - iconSize / 2, width: iconSize, height: iconSize))
             x += iconWidth
         }
         if textWidth > 0 {
-            drawTitle(group.name, font: font, color: ink,
+            drawTitle(group.name, font: font, height: pass.bodyHeight, color: ink,
                       in: CGRect(x: x, y: pill.minY, width: max(0, pill.maxX - TabTunables.groupChipPadding.value - x), height: pill.height))
         }
         let symbol = group.isCollapsed ? "chevron.right" : "chevron.down"
-        if let image = TabSymbolCache.shared.image(named: symbol, tint: Palette.textSecondary, pointSize: Metrics.smallIconSize * 0.75,
+        if let image = TabSymbolCache.shared.image(named: symbol, tint: pass.textSecondary, pointSize: Metrics.smallIconSize * 0.75,
                                                    size: chevron, scale: scale) {
             draw(image, in: CGRect(x: frame.maxX - Metrics.space1 - chevron, y: frame.midY - chevron / 2, width: chevron, height: chevron))
         }
@@ -248,64 +298,72 @@ extension VerticalTabListView {
 
     /// Paints a group header's pill (glass with its rim, or the solid fill) and returns the ink for its name and icon.
     /// The row's own hover fill sits behind the pill, so the glass takes no hover step of its own.
-    private func drawGroupPill(_ group: TabGroupItem, in pill: CGRect) -> NSColor {
+    private func drawGroupPill(_ group: TabGroupItem, in pill: CGRect, ctx: CGContext) -> NSColor {
         let isUnnamedSquare = group.name.isEmpty && group.icon == nil
         let radius = isUnnamedSquare ? TabStripMetrics.groupSquareCornerRadius(side: pill.height) : pill.height / 2
         let tokens = themeTokens
         let opaque = ReduceTransparency.shared.isEnabled
         guard let paint = GroupChipGlass.current.paint(tint: group.tint, tokens: tokens, opaque: opaque) else {
-            group.tint.chipFill.setFill()
-            NSBezierPath(roundedRect: pill, xRadius: radius, yRadius: radius).fill()
+            fillRoundedRect(pill, radius: radius, color: group.tint.chipFill, in: ctx)
             return Palette.textPrimary
         }
-        paint.fill.nsColor.setFill()
-        NSBezierPath(roundedRect: pill, xRadius: radius, yRadius: radius).fill()
+        fillRoundedRect(pill, radius: radius, color: paint.fill.nsColor, in: ctx)
         let hairline = Metrics.lineWidth(1 / max(scale, 1))
-        if hairline > 0 {
+        if hairline > 0, pill.width > hairline * 2, pill.height > hairline * 2 {
             // The rim: a hairline ring inside the pill, lit at the top (the `group` role's, as on the strip's chip);
             // under Reduce Transparency a plain separator hairline.
+            let outerRadius = max(0, min(radius, min(pill.width, pill.height) / 2))
             let inner = pill.insetBy(dx: hairline, dy: hairline)
-            let ring = NSBezierPath(roundedRect: pill, xRadius: radius, yRadius: radius)
-            ring.append(NSBezierPath(roundedRect: inner, xRadius: max(0, radius - hairline), yRadius: max(0, radius - hairline)))
-            ring.windingRule = .evenOdd
+            let innerRadius = max(0, min(radius - hairline, min(inner.width, inner.height) / 2))
+            let outerPath = CGPath(roundedRect: pill, cornerWidth: outerRadius, cornerHeight: outerRadius, transform: nil)
+            let innerPath = CGPath(roundedRect: inner, cornerWidth: innerRadius, cornerHeight: innerRadius, transform: nil)
             if opaque {
-                tokens.separator.nsColor.setFill()
-                ring.fill()
+                ctx.setFillColor(tokens.separator.nsColor.cgColor)
+                ctx.addPath(outerPath)
+                ctx.addPath(innerPath)
+                ctx.fillPath(using: .evenOdd)
             } else {
-                NSGraphicsContext.saveGraphicsState()
-                ring.addClip()
+                ctx.saveGState()
+                ctx.addPath(outerPath)
+                ctx.addPath(innerPath)
+                ctx.clip(using: .evenOdd)
                 // The list is flipped: 90 degrees runs from its top edge down.
                 glassGradientCache.groupRimGradient(isDark: tokens.isDark)?.draw(in: pill, angle: isFlipped ? 90 : -90)
-                NSGraphicsContext.restoreGraphicsState()
+                ctx.restoreGState()
             }
         }
         return paint.ink.nsColor
     }
 
-    private func drawNewTab(_ row: Row) {
+    private func drawNewTab(_ row: Row, pass: DrawPass) {
         let frame = viewRect(row.frame)
         let isHovered = hovered == row.kind
         if isHovered || press?.target == .newTab, let fill = ChromeHover.fillColor(.init(hovering: isHovered, pressed: press?.target == .newTab)) {
-            fill.setFill()
-            NSBezierPath(roundedRect: frame, xRadius: metrics.cornerRadius, yRadius: metrics.cornerRadius).fill()
+            fillRoundedRect(frame, radius: metrics.cornerRadius, color: fill, in: pass.ctx)
         }
-        let color = isHovered ? Palette.textPrimary : Palette.textSecondary
+        let color = isHovered ? pass.textPrimary : pass.textSecondary
         let size = metrics.iconSize
         let center = CGPoint(x: showsTitles ? frame.minX + metrics.padding + size / 2 : frame.midX, y: frame.midY)
         let arm = Metrics.space2 + Metrics.space1 / 2
-        let plus = NSBezierPath()
-        plus.move(to: CGPoint(x: pixel(center.x - arm), y: pixel(center.y)))
-        plus.line(to: CGPoint(x: pixel(center.x + arm), y: pixel(center.y)))
-        plus.move(to: CGPoint(x: pixel(center.x), y: pixel(center.y - arm)))
-        plus.line(to: CGPoint(x: pixel(center.x), y: pixel(center.y + arm)))
-        plus.lineWidth = 1.25
-        plus.lineCapStyle = .round
-        color.setStroke()
-        plus.stroke()
+        let ctx = pass.ctx
+        ctx.saveGState()
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(1.25)
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: pixel(center.x - arm), y: pixel(center.y)))
+        ctx.addLine(to: CGPoint(x: pixel(center.x + arm), y: pixel(center.y)))
+        ctx.move(to: CGPoint(x: pixel(center.x), y: pixel(center.y - arm)))
+        ctx.addLine(to: CGPoint(x: pixel(center.x), y: pixel(center.y + arm)))
+        ctx.strokePath()
+        ctx.restoreGState()
         guard showsTitles else { return }
         let titleX = center.x + size / 2 + TabTunables.iconTitleSpacing.value
-        drawTitle(Strings.axNewTab, font: Typography.body, color: color,
-                  in: CGRect(x: titleX, y: frame.minY, width: max(0, frame.maxX - metrics.padding - titleX), height: frame.height))
+        let titleRect = CGRect(x: titleX, y: frame.minY, width: max(0, frame.maxX - metrics.padding - titleX), height: frame.height)
+        if isHovered {
+            drawTitle(Strings.axNewTab, font: pass.bodyFont, height: pass.bodyHeight, color: color, in: titleRect)
+        } else {
+            drawTitle(Strings.axNewTab, height: pass.bodyHeight, attributes: pass.unselectedAttrs, in: titleRect)
+        }
     }
 
     func pixel(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
