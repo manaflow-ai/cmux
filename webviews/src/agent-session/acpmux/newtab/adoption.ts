@@ -212,25 +212,60 @@ export function useLostSharedPart(
 /// folder, a split's inherited chat pick (`startAs`, applied in place when adopting a parked spare), and
 /// the bar's places (open tabs, workspaces, actions; places events update them in place). A spare prepared
 /// with the tab's context (NewTabSparePool) gets such an adopt on both Cmd-T and Cmd-D.
+function isIgnoredAdoptField(key: string): boolean {
+  return key === "inputToken" || key === "omnibar" || key === "start" || key === "startAs";
+}
+
 export function sameNewTabScreen(a: NewTabHost | undefined, b: NewTabHost): boolean {
   if (!a) return false;
   // Clearing or replacing an already-applied `startAs` (recycling a closed split tab at rest) still
   // remounts so runMode, machine, and folder picks reset cleanly.
   if (a.startAs !== undefined && !sameValue(a.startAs, b.startAs)) return false;
   // Start folder is the chat's: an adopt applies it in place (App adoptNewTab).
-  const { inputToken: _a1, omnibar: _a2, start: _a3, startAs: _a4, ...left } = a;
-  const { inputToken: _b1, omnibar: _b2, start: _b3, startAs: _b4, ...right } = b;
-  return sameValue(left, right);
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key) || isIgnoredAdoptField(key)) continue;
+    const lv = left[key];
+    if (lv === undefined) continue;
+    leftCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const rv = right[key];
+    if (rv === undefined || !sameValue(lv, rv)) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (!Object.prototype.hasOwnProperty.call(right, key) || isIgnoredAdoptField(key)) continue;
+    if (right[key] !== undefined) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 /// Deep equality of plain JSON values, key order ignored.
 function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const left = Object.entries(a as Record<string, unknown>).filter(([, v]) => v !== undefined);
-  const right = new Map(Object.entries(b as Record<string, unknown>).filter(([, v]) => v !== undefined));
-  return left.length === right.size && left.every(([key, value]) => right.has(key) && sameValue(value, right.get(key)));
+  const aIsArray = Array.isArray(a);
+  if (aIsArray !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    const lv = left[key];
+    if (lv === undefined) continue;
+    leftCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const rv = right[key];
+    if (rv === undefined || !sameValue(lv, rv)) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (!Object.prototype.hasOwnProperty.call(right, key)) continue;
+    if (right[key] !== undefined) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 /// Calls `onAdopt` with each adopt event's context; returns the adoption count, a key that remounts the
