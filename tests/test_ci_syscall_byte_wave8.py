@@ -27,6 +27,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -303,6 +304,91 @@ class SwiftPmTestProductWave8Tests(unittest.TestCase):
                 with self.assertRaises(stp.Miss):
                     stp.identity(repo, scratch, "100", "1", "debug", ["--build-tests"])
                 with self.assertRaises(stp.Miss):
+                    stp.verify_source(ident)
+
+    def test_seal_inspect_restore_streaming_hash_and_parallel_verify_source(self):
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            repo = base / "repo"
+            scratch = base / "scratch"
+            (scratch / "DemoTests.xctest/Contents/MacOS").mkdir(parents=True)
+            exe = scratch / "DemoTests.xctest/Contents/MacOS/DemoTests"
+            exe.write_bytes(b"#!/bin/sh\necho ok\n")
+            exe.chmod(0o755)
+            (scratch / "payload.bin").write_bytes(b"swiftpm-payload-" * 256)
+            os.symlink("payload.bin", scratch / "payload-link.bin")
+
+            (repo / "Packages/macOS/CmuxNext").mkdir(parents=True)
+            (repo / "Packages/macOS/CmuxNext/Package.swift").write_text("// pkg\n")
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "init", "-q"], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "config", "user.name", "Test"], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "config", "user.email", "t@example.com"], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "remote", "add", "origin", "https://github.com/manaflow-ai/cmux.git"], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "commit", "-qm", "init"], cwd=repo, env=git_env, check=True)
+
+            real_run_bounded = stp.run_bounded
+
+            def fake_run_bounded(argv, **kwargs):
+                cmd = list(argv)
+                if cmd and cmd[0] == "git":
+                    return real_run_bounded(["git", "-c", "core.hooksPath=/dev/null", *cmd[1:]], **kwargs)
+                if cmd[:1] == ["xcodebuild"]:
+                    return mock.Mock(stdout="Xcode 16.2\nBuild version 16C5032a\n")
+                if cmd[:1] == ["xcode-select"]:
+                    return mock.Mock(stdout="/Applications/Xcode.app/Contents/Developer\n")
+                if cmd and cmd[0].endswith("swift"):
+                    return mock.Mock(stdout="Apple Swift version 6.0.3\n")
+                if cmd[:1] == ["xcrun"] and "--show-sdk-path" in cmd:
+                    return mock.Mock(stdout="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk\n")
+                if cmd[:1] == ["xcrun"] and "--show-sdk-version" in cmd:
+                    return mock.Mock(stdout="15.2\n")
+                raise AssertionError(f"unexpected command: {argv}")
+
+            dev_dir = str(base / "Dev")
+            os.makedirs(dev_dir, exist_ok=True)
+            archive = base / "product.tar.gz"
+            with mock.patch.object(stp, "run_bounded", side_effect=fake_run_bounded), \
+                    mock.patch.object(stp.shutil, "which", return_value="/usr/bin/swift"), \
+                    mock.patch.dict(os.environ, {**git_env, "DEVELOPER_DIR": dev_dir}, clear=False):
+                ident = stp.identity(repo, scratch, "101", "1", "debug", ["--build-tests"])
+                sealed = stp.seal(scratch, archive, ident)
+                self.assertEqual(sealed["outcome"], "sealed")
+                self.assertEqual(sealed["sha256"], stp.digest_file(archive))
+                self.assertEqual(sealed["bytes"], archive.stat().st_size)
+
+                validated = stp.inspect(archive, ident, sealed["sha256"])
+                self.assertEqual(validated["outcome"], "validated")
+
+                # Remove original scratch and verify full restore round-trip.
+                for p in (scratch / "payload-link.bin", scratch / "payload.bin", exe):
+                    p.unlink()
+                (scratch / "DemoTests.xctest/Contents/MacOS").rmdir()
+                (scratch / "DemoTests.xctest/Contents").rmdir()
+                (scratch / "DemoTests.xctest").rmdir()
+                scratch.rmdir()
+                restored = stp.restore(archive, ident, sealed["sha256"], scratch)
+                self.assertEqual(restored["outcome"], "restored")
+                self.assertEqual((scratch / "payload.bin").read_bytes(), b"swiftpm-payload-" * 256)
+                self.assertTrue((scratch / "payload-link.bin").is_symlink())
+                self.assertEqual(stat.S_IMODE(exe.stat().st_mode), 0o755)
+
+                # Deterministic concurrency proof: verify_source overlaps input_digest with git probes.
+                barrier = threading.Barrier(2)
+                real_input_digest = stp.input_digest
+
+                def synced_run(argv, **kwargs):
+                    if len(argv) >= 2 and argv[0] == "git" and argv[1] == "status":
+                        barrier.wait(timeout=5.0)
+                    return fake_run_bounded(argv, **kwargs)
+
+                def synced_digest(path):
+                    barrier.wait(timeout=5.0)
+                    return real_input_digest(path)
+
+                with mock.patch.object(stp, "run_bounded", side_effect=synced_run), \
+                        mock.patch.object(stp, "input_digest", side_effect=synced_digest):
                     stp.verify_source(ident)
 
 

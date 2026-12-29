@@ -313,19 +313,23 @@ def verify_source(expected):
             return run_bounded(["git", *args], cwd=expected["checkout"], text=True, stderr=subprocess.PIPE, timeout=60, stdout=subprocess.PIPE, check=True).stdout
         except (OSError, subprocess.SubprocessError) as error:
             raise Miss("source context unavailable") from error
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=3 + len(INPUT_ROOTS)) as pool:
         status_fut = pool.submit(read_raw, "status", "--porcelain", "-z", "--untracked-files=no")
         rev_fut = pool.submit(read_raw, "rev-parse", "HEAD", "HEAD^{tree}")
         repo_fut = pool.submit(read_raw, "remote", "get-url", "origin")
+        input_futs = {
+            name: pool.submit(input_digest, Path(expected["checkout"]) / name)
+            for name in INPUT_ROOTS
+        }
         status_raw = status_fut.result()
         revs = rev_fut.result().strip().splitlines()
         repository = repo_fut.result().strip()
-    if len(revs) != 2:
-        raise Miss("source revision/context changed")
-    current = {"revision": revs[0].strip(), "tree": revs[1].strip(), "repository": repository}
-    if _non_overlay_dirty_paths(status_raw) or any(current[k] != expected[k] for k in current):
-        raise Miss("source revision/context changed")
-    current_inputs = {name: input_digest(Path(expected["checkout"]) / name) for name in INPUT_ROOTS}
+        if len(revs) != 2:
+            raise Miss("source revision/context changed")
+        current = {"revision": revs[0].strip(), "tree": revs[1].strip(), "repository": repository}
+        if _non_overlay_dirty_paths(status_raw) or any(current[k] != expected[k] for k in current):
+            raise Miss("source revision/context changed")
+        current_inputs = {name: fut.result() for name, fut in input_futs.items()}
     if current_inputs != expected["inputs"]:
         raise Miss("materialized package inputs changed")
 
@@ -346,6 +350,24 @@ class HashingReader:
         return chunk
 
 
+class HashingWriter:
+    def __init__(self, target):
+        self.target, self.hash, self.size = target, hashlib.sha256(), 0
+
+    def write(self, data):
+        written = self.target.write(data)
+        if written:
+            self.hash.update(memoryview(data)[:written])
+            self.size += written
+        return written
+
+    def flush(self):
+        self.target.flush()
+
+    def tell(self):
+        return self.size
+
+
 def seal(scratch, archive, expected):
     validate_identity(expected)
     verify_source(expected)
@@ -363,43 +385,49 @@ def seal(scratch, archive, expected):
     if sum(item.get("size", 0) for item in items) > MAX_EXPANDED:
         raise Miss("product expansion limit exceeded")
     # Build the immutable archive beside its destination; publish only after
-    # closing it. The manifest hashes the bytes actually written, not a prior
-    # read of a possibly changing build output.
+    # closing it. Stream through gzip level 1 + HashingWriter so we avoid
+    # single-threaded level-9 compression and eliminate a second multi-GiB
+    # disk pass to hash the archive.
     with tempfile.TemporaryDirectory(prefix=".swiftpm-seal-", dir=archive.parent) as temporary:
         output = Path(temporary) / "product.tar.gz"
-        with tarfile.open(output, "w:gz", format=tarfile.PAX_FORMAT) as tar:
-            for item in items:
-                info = tarfile.TarInfo("scratch/" + item["path"])
-                info.mode = item["mode"]
-                if item["kind"] == "directory":
-                    info.type = tarfile.DIRTYPE
-                    tar.addfile(info)
-                elif item["kind"] == "symlink":
-                    info.type, info.linkname = tarfile.SYMTYPE, item["target"]
-                    raw = item["target"].encode()
-                    item.update(size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
-                    tar.addfile(info)
-                else:
-                    info.size = item["size"]
-                    with os.fdopen(os.open(root / item["path"], os.O_RDONLY | os.O_NOFOLLOW), "rb") as source:
-                        reader = HashingReader(source)
-                        tar.addfile(info, reader)
-                        if source.read(1):
-                            raise Miss("build output changed during sealing")
-                    item["sha256"] = reader.hash.hexdigest()
-            manifest = json.dumps({"shape": PAYLOAD_SHAPE, "identity": expected, "entries": items}, sort_keys=True).encode()
-            if len(manifest) > MAX_MANIFEST:
-                raise Miss("manifest size limit exceeded")
-            info = tarfile.TarInfo("manifest.json")
-            info.size = len(manifest)
-            tar.addfile(info, io.BytesIO(manifest))
-        if output.stat().st_size > MAX_ARCHIVE:
+        with output.open("wb") as raw_out:
+            writer = HashingWriter(raw_out)
+            with gzip.GzipFile(filename="", fileobj=writer, mode="wb", compresslevel=1) as gz:
+                with tarfile.open(fileobj=gz, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+                    for item in items:
+                        info = tarfile.TarInfo("scratch/" + item["path"])
+                        info.mode = item["mode"]
+                        if item["kind"] == "directory":
+                            info.type = tarfile.DIRTYPE
+                            tar.addfile(info)
+                        elif item["kind"] == "symlink":
+                            info.type, info.linkname = tarfile.SYMTYPE, item["target"]
+                            raw = item["target"].encode()
+                            item.update(size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+                            tar.addfile(info)
+                        else:
+                            info.size = item["size"]
+                            with os.fdopen(os.open(root / item["path"], os.O_RDONLY | os.O_NOFOLLOW), "rb") as source:
+                                reader = HashingReader(source)
+                                tar.addfile(info, reader)
+                                if source.read(1):
+                                    raise Miss("build output changed during sealing")
+                            item["sha256"] = reader.hash.hexdigest()
+                    manifest = json.dumps({"shape": PAYLOAD_SHAPE, "identity": expected, "entries": items}, sort_keys=True).encode()
+                    if len(manifest) > MAX_MANIFEST:
+                        raise Miss("manifest size limit exceeded")
+                    info = tarfile.TarInfo("manifest.json")
+                    info.size = len(manifest)
+                    tar.addfile(info, io.BytesIO(manifest))
+        archive_bytes = writer.size
+        archive_sha256 = writer.hash.hexdigest()
+        if archive_bytes > MAX_ARCHIVE:
             raise Miss("archive size limit exceeded")
         verify_source(expected)
         # Do not overwrite another producer's immutable publication.
         os.link(output, archive)
-    return {"outcome": "sealed", "sha256": digest_file(archive),
-            "bytes": archive.stat().st_size, "entries": len(items)}
+    return {"outcome": "sealed", "sha256": archive_sha256,
+            "bytes": archive_bytes, "entries": len(items)}
 
 
 def inspect(archive, expected, sha256, staging=None):
