@@ -28,17 +28,27 @@ const COLUMN_GAP = /\S(?: {2,}|\t+)\S|[\u2500-\u257f]/;
 
 /// Whether an output block wraps until the viewer picks: everything but a table, which is at least
 /// two rows with a column gap, and at least half its printed rows.
+function hasNonWhitespace(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code > 32 && code !== 160 && code !== 0xfeff) return true;
+    if (code > 127 && !/\s/.test(text[i]!)) return true;
+  }
+  return false;
+}
+
 export function outputWraps(text: string | undefined): boolean {
   if (!text) return true;
   let rows = 0;
   let gapped = 0;
   let start = 0;
-  for (let read = 0; read < SHAPE_LINES && start <= text.length; read++) {
+  const len = text.length;
+  for (let read = 0; read < SHAPE_LINES && start <= len; read++) {
     const end = text.indexOf("\n", start);
-    const line = text.slice(start, end < 0 ? text.length : end);
-    if (line.trim()) {
+    const lineEnd = end < 0 ? len : end;
+    if (hasNonWhitespace(text, start, lineEnd)) {
       rows++;
-      if (COLUMN_GAP.test(line)) gapped++;
+      if (COLUMN_GAP.test(text.slice(start, lineEnd))) gapped++;
     }
     if (end < 0) break;
     start = end + 1;
@@ -60,13 +70,18 @@ export function fileBlockKind(path: string): BlockKind {
 type Choices = Readonly<Partial<Record<BlockKind, boolean>>>;
 
 const KINDS: readonly BlockKind[] = ["prose", "code", "output"];
+const EMPTY_CHOICES: Choices = {};
 let cachedStorage: { raw: string | null; choices: Choices } | undefined;
 
 function read(): Choices {
   try {
     const raw = globalThis.localStorage?.getItem(KEY) ?? null;
     if (cachedStorage && cachedStorage.raw === raw) return cachedStorage.choices;
-    const value: unknown = JSON.parse(raw ?? "{}");
+    if (raw === null) {
+      cachedStorage = { raw: null, choices: EMPTY_CHOICES };
+      return EMPTY_CHOICES;
+    }
+    const value: unknown = JSON.parse(raw);
     const choices: Partial<Record<BlockKind, boolean>> = {};
     if (value && typeof value === "object") {
       for (let i = 0; i < KINDS.length; i += 1) {
@@ -78,13 +93,33 @@ function read(): Choices {
     cachedStorage = { raw, choices };
     return choices;
   } catch {
-    return {};
+    return EMPTY_CHOICES;
   }
 }
 
 /// The page's copy, for a page with no storage (a private window); storage's when there is one.
-let fallback: Choices = {};
+let fallback: Choices = EMPTY_CHOICES;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
+
 function current(): Choices {
   try {
     return globalThis.localStorage ? read() : fallback;
@@ -96,14 +131,15 @@ function current(): Choices {
 const onStorage = (event: StorageEvent) => {
   if (event.key !== null && event.key !== KEY) return;
   cachedStorage = undefined;
-  for (const listener of listeners) listener();
+  notifyListeners();
 };
 
 function subscribe(listener: () => void) {
   if (listeners.size === 0) globalThis.addEventListener?.("storage", onStorage);
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
   };
 }
@@ -126,7 +162,7 @@ export function setBlockWrap(kind: BlockKind, wrap: boolean) {
   } catch {
     // Storage off: the page's copy still holds it.
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// Whether blocks of `kind` wrap now (outside React: the chat menu's Wrap lines row).

@@ -31,6 +31,25 @@ function stored(): boolean {
 /// The page's copy, for a page whose storage is blocked.
 let on = stored();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 
 /** Whether the model chip draws its provider's logo: the host's value once it came, else this launch's. */
 export function modelChipIconShown(): boolean {
@@ -54,7 +73,7 @@ export function setModelChipIcon(next: boolean) {
   }
   // On is the default: the file keeps only an off.
   changeChatDisplay(MODEL_CHIP_ICON_KEY, next ? null : false);
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 // One shared storage listener across all mounted subscribers so cross-tab changes read storage once.
@@ -63,7 +82,7 @@ function onStorage(event: StorageEvent) {
   on = stored();
   // Another page's pick is the newest: it stands over the host's last value until the host's push.
   if (event.key === STORAGE_KEY) notePickedElsewhere(MODEL_CHIP_ICON_KEY, on ? null : false);
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 let storageAttached = false;
@@ -93,7 +112,7 @@ function startStorageWatch() {
     const next = stored();
     if (next !== on) {
       on = next;
-      for (const listener of listeners) listener();
+      notifyListeners();
     }
   });
 }
@@ -107,10 +126,11 @@ function stopStorageWatch() {
 function subscribe(listener: () => void) {
   if (listeners.size === 0) startStorageWatch();
   listeners.add(listener);
+  listenersSnapshot = null;
   // The host's value came or changed.
   const unfollow = subscribeChatDisplay(listener);
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) stopStorageWatch();
     unfollow();
   };

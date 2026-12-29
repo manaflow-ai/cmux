@@ -22,11 +22,31 @@ const POST_DELAY_MS = 2000;
 
 type Sessions = AcpmuxSnapshot["sessions"];
 
-let warm: Sessions = [];
+const EMPTY_SESSIONS: Sessions = [];
+let warm: Sessions = EMPTY_SESSIONS;
 /// The page's own connection has listed the chats once: a carried list never shows again, not
 /// after a reconnect (whose first snapshot lists nothing yet) or a later adoption.
 let listedOnce = false;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 
 /// Takes the context's `warm` (JSON text `{sessions, device}`) as the page's starting chats, and the
 /// device chats when the host has pushed none yet. Anything malformed leaves what the page had.
@@ -39,16 +59,22 @@ export function seedWarmNewTab(value: unknown): void {
     return;
   }
   if (!parsed || typeof parsed !== "object") return;
-  const sessions = Array.isArray(parsed.sessions)
-    ? (parsed.sessions as unknown[]).filter(
-        (entry): entry is Sessions[number] =>
-          !!entry && typeof entry === "object" && typeof (entry as { sessionId?: unknown }).sessionId === "string",
-      )
-    : [];
+  let sessions: Sessions = EMPTY_SESSIONS;
+  if (Array.isArray(parsed.sessions) && parsed.sessions.length > 0) {
+    const raw = parsed.sessions as unknown[];
+    const valid: Sessions[number][] = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const entry = raw[i];
+      if (entry && typeof entry === "object" && typeof (entry as { sessionId?: unknown }).sessionId === "string") {
+        valid.push(entry as Sessions[number]);
+      }
+    }
+    if (valid.length > 0) sessions = valid;
+  }
   if (deviceChats().length === 0 && Array.isArray(parsed.device)) setDeviceChats(parsed.device);
   if (sessions.length === 0 || listedOnce) return;
   warm = sessions;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// The chats the context carried, newest first; empty when it carried none.
@@ -62,7 +88,10 @@ export function useWarmNewTabSessions(): Sessions {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /// The chats a page lists while its own list has not arrived: the context's, until then.
@@ -99,7 +128,9 @@ function flush(): void {
   clearScheduled();
   if (!listed || !post) return;
   // The same chats the live list has (a peer's and Cloud's too), so its arrival changes no row.
-  const sessions = [...listed].sort((a, b) => (activityTime(b) ?? 0) - (activityTime(a) ?? 0)).slice(0, KEPT);
+  const sessions = listed.slice();
+  if (sessions.length > 1) sessions.sort((a, b) => (activityTime(b) ?? 0) - (activityTime(a) ?? 0));
+  if (sessions.length > KEPT) sessions.length = KEPT;
   const next: { sessions: Sessions; device: DeviceChat[] } = { sessions, device: deviceChats() };
   const text = JSON.stringify(next);
   if (text === posted) return;
@@ -139,8 +170,8 @@ export function publishWarmNewTab(
   if (!listedOnce) {
     listedOnce = true;
     if (warm.length > 0) {
-      warm = [];
-      for (const listener of listeners) listener();
+      warm = EMPTY_SESSIONS;
+      notifyListeners();
     }
   }
   if (snapshot.origin !== "local" || !posts) return;
@@ -173,7 +204,7 @@ function schedule(): void {
 
 /// A new page's start (tests).
 export function resetWarmNewTabForTests(): void {
-  warm = [];
+  warm = EMPTY_SESSIONS;
   listedOnce = false;
   listed = undefined;
   posted = undefined;

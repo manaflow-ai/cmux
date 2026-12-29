@@ -46,6 +46,7 @@ const SESSION_ID = /^(?!\.+$)[A-Za-z0-9._:-]{1,256}$/;
 /// (opaque_agent_id.rs); elsewhere it resolves nothing and the link opens its web page.
 const OPAQUE_ID = /^aid-[0-9a-f]{20}$/;
 const AMP_RE = /&amp;/g;
+const DIGITS_ONLY_RE = /^\d+$/;
 
 function parseAgentLinkQuery(rawQuery: string): { harness: string | null; session: string | null; opaque: boolean } {
   if (!rawQuery) return { harness: null, session: null, opaque: false };
@@ -107,9 +108,11 @@ export function agentRef(text: string): AgentRef | undefined {
     return href ? { kind: "link", href, query: value } : undefined;
   }
   if (!NAME_REF.test(value)) return undefined;
-  const [host, name] = value.split("/") as [string, string];
+  const slash = value.indexOf("/");
+  const host = value.slice(0, slash);
+  const name = value.slice(slash + 1);
   // A fraction or a date (`3/4`, `10/31`), and a file (`src/app.ts`), name no session.
-  if (/^\d+$/.test(host) && /^\d+$/.test(name)) return undefined;
+  if (DIGITS_ONLY_RE.test(host) && DIGITS_ONLY_RE.test(name)) return undefined;
   if (FILE_EXT.test(name)) return undefined;
   return { kind: "name", query: value };
 }
@@ -142,6 +145,25 @@ export const MISS_KEPT_MS = 60_000;
 export const MISS_MAX_KEPT_MS = 10 * 60_000;
 const pending = new Map<string, Promise<SessionRefTarget | null>>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 let resolver: Resolver | undefined;
 /// Lowercased machine/peer names the connected daemon knows (`local`, this Mac, peers, session
 /// hosts). Undefined until published so unit tests and environments without host metadata keep
@@ -176,7 +198,7 @@ export function setKnownSessionRefHosts(hosts: Iterable<string> | undefined): vo
   if (hosts === undefined) {
     if (knownHosts === undefined) return;
     knownHosts = undefined;
-    for (const listener of listeners) listener();
+    notifyListeners();
     return;
   }
   const next = new Set<string>();
@@ -212,7 +234,7 @@ export function setKnownSessionRefHosts(hosts: Iterable<string> | undefined): vo
       }
     }
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// Whether speculative idle resolution of a `HOST/NAME` inline code span is worthwhile: skips
@@ -278,7 +300,7 @@ export function resolveSessionRef(query: string): Promise<SessionRefTarget | nul
         missedAt.set(query, Date.now());
         missCounts.set(query, (missCounts.get(query) ?? 0) + 1);
       }
-      for (const listener of listeners) listener();
+      notifyListeners();
       return target;
     });
   pending.set(query, ask);
@@ -287,7 +309,10 @@ export function resolveSessionRef(query: string): Promise<SessionRefTarget | nul
 
 export function subscribeSessionRefs(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /// Forgets every answer (tests).

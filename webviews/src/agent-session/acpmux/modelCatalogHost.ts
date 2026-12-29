@@ -29,6 +29,8 @@ export type ModelCatalogDelivery = { catalog?: unknown; delivery?: unknown; user
 type State = { catalog: ModelCatalog; user: unknown; provisional: boolean };
 
 const STORAGE_KEY = "cmux.acpmux.modelCatalog";
+const EMPTY_SESSIONS: AcpmuxSnapshot["sessions"] = [];
+const EMPTY_WORKED: string[] = [];
 
 let bundledLoad: Promise<ModelCatalog> | undefined;
 
@@ -41,7 +43,7 @@ export const loadBundledModelCatalog = lazyChunk((): Promise<ModelCatalog> => {
       (module) => {
         if (state.provisional && state.catalog === EMPTY_MODEL_CATALOG) {
           state = { ...state, catalog: module.BUNDLED_MODEL_CATALOG };
-          for (const listener of listeners) listener();
+          notifyListeners();
         }
         return module.BUNDLED_MODEL_CATALOG;
       },
@@ -79,6 +81,25 @@ function remember(delivery: ModelCatalogDelivery): void {
 
 let state: State = remembered();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 let pending: Promise<void> | undefined;
 let reload: Promise<void> | undefined;
 
@@ -96,7 +117,7 @@ export function receiveModelCatalog(value: unknown): void {
     provisional: false,
   };
   if (catalog) remember(delivery);
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /** How long the page waits for acpmux's catalog, and for a refresh (two catalog URLs and the
@@ -165,11 +186,14 @@ function keepBundledWhenUnserved(error: unknown): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
+  listenersSnapshot = null;
   if (state.provisional) {
     if (state.catalog === EMPTY_MODEL_CATALOG) void loadBundledModelCatalog().catch(() => undefined);
     void loadModelCatalog().catch(() => undefined);
   }
-  return () => listeners.delete(listener);
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /** The catalog a render reads now. */
@@ -238,7 +262,7 @@ function sharedPickerCatalog(
     user,
     acpmux,
     session,
-    worked: workedKey ? workedKey.split("\n") : [],
+    worked: workedKey ? workedKey.split("\n") : EMPTY_WORKED,
     provisional,
   });
   sharedPickers.unshift({ catalog, user, acpmux, sessionKey, workedKey, provisional, picker });
@@ -270,7 +294,7 @@ export function usePickerCatalog(
     configOptions?: NonNullable<AcpmuxSnapshot["summary"]>["configOptions"];
   },
   /** acpmux's chats: a provider's pick starts the profile its chats last completed a turn on. */
-  sessions: AcpmuxSnapshot["sessions"] = [],
+  sessions: AcpmuxSnapshot["sessions"] = EMPTY_SESSIONS,
 ): { catalog: PickerCatalog; date?: string; refresh(): Promise<void> } {
   const { catalog, user, provisional } = useModelCatalogState();
   const queryClient = useQueryClient();
