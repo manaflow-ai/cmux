@@ -203,13 +203,13 @@ mod host_view;
 pub(crate) use host_view::FakeHosts;
 mod hosts;
 pub(crate) mod transcript_offload;
-// Row 3b's first PR: the source, driven by tests. Its second PR (the tee at v1's append and the
-// chat registry in the daemon's v2 handle) is its first caller in the daemon.
+// Row 3b: driven by tests until the tee at v1's append and the chat registry call it.
 pub(crate) mod hub_health;
 mod hunk_summary;
 mod hybrid_hold;
 pub(super) mod idle;
 mod idle_census;
+pub(crate) mod in_cloud;
 pub(super) mod residency;
 mod wait_handoff;
 pub use residency::IdlePolicyKind;

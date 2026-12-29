@@ -15,6 +15,7 @@
 //! exits 6. It is also refused while anything but the harness's own MCP servers runs under it
 //! (`idle_census.rs`, `busyWith` `process`): its exit would end that too.
 
+use super::in_cloud::InCloud;
 use super::stop_if_idle::{BUSY, NOT_IDLE_CODE};
 use super::*;
 
@@ -32,7 +33,26 @@ fn not_idle(session: &Session, what: &str) -> RpcError {
 impl Hub {
     /// Hibernates `session` now (module docs): `{sessionId, paused, exitMs}`, or `paused: false`
     /// with `reason` `stopped` (closed: no agent runs) or `paused` (already hibernated).
-    pub(crate) async fn pause(&self, session: &Arc<Session>) -> Result<Value, RpcError> {
+    pub(crate) async fn pause(self: &Arc<Self>, session: &Arc<Session>) -> Result<Value, RpcError> {
+        self.pause_for_cloud(session, None).await
+    }
+
+    /// [`Hub::pause`], and marks the chat `cloud` (`in_cloud.rs`) before its leases go, so no
+    /// prompt gets between the two. The answer then carries the mark, `inCloud`.
+    pub(crate) async fn pause_for_cloud(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        cloud: Option<InCloud>,
+    ) -> Result<Value, RpcError> {
+        self.refuse_second_move(session, cloud.as_ref())?;
+        let marked = |mut answer: Value| -> Result<Value, RpcError> {
+            if let Some(mark) = &cloud {
+                answer["inCloud"] = json!(mark.told());
+                self.mark_in_cloud(session, Some(mark.clone()))?;
+                self.watch_mover(session);
+            }
+            Ok(answer)
+        };
         let not_paused =
             |reason: &str| json!({"sessionId": session.id, "paused": false, "reason": reason});
         if self.stopping.load(Ordering::SeqCst) {
@@ -48,7 +68,7 @@ impl Hub {
             return Err(not_idle(session, "starting"));
         };
         let Some(child) = session.child.lock().await.clone() else {
-            return Ok(if self.waking(session) {
+            return marked(if self.waking(session) {
                 not_paused("paused")
             } else {
                 not_paused("stopped")
@@ -72,7 +92,7 @@ impl Hub {
         let link_lost = child.host_record().is_some() && !child.is_alive().await;
         drop(child);
         if !self.hibernate_held(session, link_lost, None, None).await {
-            return Ok(not_paused("stopped"));
+            return marked(not_paused("stopped"));
         }
         let exit_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::info!(
@@ -82,7 +102,7 @@ impl Hub {
             "hibernated: paused on request; the harness and its MCP servers exited and the \
              session resumes its conversation on its next prompt or `session wake`"
         );
-        Ok(json!({"sessionId": session.id, "paused": true, "exitMs": exit_ms}))
+        marked(json!({"sessionId": session.id, "paused": true, "exitMs": exit_ms}))
     }
 
     /// Starts a hibernated (paused or idle) `session`'s agent now, on its conversation:
@@ -90,6 +110,7 @@ impl Hub {
     /// `stopped` (closed: its next prompt starts it). A failed start is the request's error, and
     /// the session stays hibernated.
     pub(crate) async fn wake(self: &Arc<Self>, session: &Arc<Session>) -> Result<Value, RpcError> {
+        self.refuse_in_cloud(session)?;
         if !self.waking(session) || session.status() == SessionStatus::Closed {
             let running = session.child.lock().await.is_some();
             let reason = if running { "running" } else { "stopped" };
