@@ -20,6 +20,7 @@ nonisolated public final class WallpaperRimLayer: CAGradientLayer {
     private let light: WallpaperLight?
     private let stroke = CAShapeLayer()
     private var shape: (rect: CGRect, radius: CGFloat, width: CGFloat)?
+    @MainActor private(set) var cachedStrokePathKey: (size: CGSize, inset: CGFloat, radius: CGFloat)?
 
     /// A rim drawn in `host`'s coordinates (its layer's sublayer), lit by `light` (the app's by default).
     @MainActor
@@ -84,7 +85,10 @@ nonisolated public final class WallpaperRimLayer: CAGradientLayer {
         let radius = max(0, min(shape.radius - inset, min(bounds.width, bounds.height) / 2 - inset))
         stroke.frame = bounds
         stroke.lineWidth = shape.width
-        stroke.path = CGPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), cornerWidth: radius, cornerHeight: radius, transform: nil)
+        if cachedStrokePathKey?.size != bounds.size || cachedStrokePathKey?.inset != inset || cachedStrokePathKey?.radius != radius || stroke.path == nil {
+            cachedStrokePathKey = (bounds.size, inset, radius)
+            stroke.path = CGPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), cornerWidth: radius, cornerHeight: radius, transform: nil)
+        }
         let color = lit.field.rim
         colors = [NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: rim.alpha).cgColor, // colour-allow: the wallpaper's key light, read per picture
                   NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 0).cgColor] // colour-allow: the same light, faded out
