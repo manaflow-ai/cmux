@@ -69,6 +69,9 @@
 /* Delete Machine… and a paused machine's near delete date: the danger colour, its glyph too, even on a row no click runs. */
 .ui-menu-item.acpmux-chat-menu-item.ui-menu-item-destructive,.ui-menu-item.acpmux-chat-menu-item.ui-menu-item-destructive>svg{color:var(--menu-destructive,var(--cmux-app-danger,var(--agent-danger,var(--agent-text))))}
 .acpmux-chat-menu-label{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* Words to read (what a pause means, the day a machine is deleted): all of them, over as many lines as they take. */
+.ui-menu-item.acpmux-chat-menu-item.acpmux-chat-menu-note{height:auto;padding-block:var(--ds-space-fixed-1)}
+.acpmux-chat-menu-note .acpmux-chat-menu-label{white-space:normal;overflow-wrap:break-word}
 .acpmux-chat-menu-key{flex:none}
 .ui-popup.acpmux-chat-menu-popover .ui-separator{height:.5px;margin:var(--ds-space-fixed-1) var(--ds-space-fixed-2);background:var(--agent-border)}
 /* The agent pane does not load src/ui/ui.css, so the pane carries the primitive's stacking: every Base UI overlay

@@ -16,6 +16,8 @@ export type MachineRow = {
   size: { cpu: number; memoryMb: number; diskMb: number };
   /** Folders on the machine its chats ran in, newest first: Add project's "Folder on a Cloud machine". */
   folders: string[];
+  /** When the control plane deletes it (`ttlAt`, epoch ms), for a machine with a time to live. */
+  evictAt?: number;
   /** The title of the chat the machine ran last: what tells one machine from another where its name does not. */
   last?: string;
 };
@@ -80,6 +82,7 @@ export function machineRows(machines: MachineInfo[], threads: ThreadInfo[]): Mac
       stage,
       size: size ? { cpu: size.vcpu, memoryMb: size.memGiB * 1024, diskMb: size.diskGiB * 1024 } : { cpu: 0, memoryMb: 0, diskMb: 0 },
       folders,
+      ...(m.ttlAt ? { evictAt: m.ttlAt } : {}),
       ...(last ? { last } : {}),
     });
   }

@@ -12,17 +12,23 @@
 // Delete Machine… sits after them while the machine runs or is paused (Leo, 2026-11-08: "how would
 // I be able to shut it down?"): it asks the app (`cloudMachine.delete`), which shows Kill Machine's
 // own confirmation and deletes it only on the person's answer. A paused machine's rows start with
-// what pausing means: opening the chat resumes it, and, when the server says so (`evictAt`), the
-// date it is deleted unless it resumes, drawn as a warning within its last EVICT_WARN_MS.
-import type { ChatMenuItem } from "./header/chatHeaderToolsModel";
+// what pausing means: a message resumes it, opening the chat or this menu does not. When the server says
+// so (`evictAt`, a machine with a time to live), the date it is deleted, running or paused, drawn as a
+// warning within its last EVICT_WARN_MS. While one of the three is under way the rows are one: Pausing….
+import type { ChatMenuChild, ChatMenuItem } from "./header/chatHeaderToolsModel";
 import type { CloudMachine } from "./cloudMachines";
 import { currentLanguage, type Translate } from "./i18n";
 import { intl } from "../../ui/intl";
 
-type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+/// `confirmed` runs once the person said yes to the call's own question (Delete Machine…).
+type Call = (method: string, params?: Record<string, unknown>, confirmed?: () => void) => Promise<unknown>;
 
-/// A paused machine's delete date within this long (7 days, in ms) is drawn as a warning.
+/// A machine's delete date within this long (7 days, in ms) is drawn as a warning.
 export const EVICT_WARN_MS = 7 * 24 * 60 * 60 * 1000;
+
+/// How long the menu says Pausing…, Resuming… or Deleting… for a change nobody answers: as long as the bridge
+/// itself waits for a machine to wake (cmux-bridge WAKE_WAIT_MS). Then the change counts as failed.
+export const CHANGE_WAIT_MS = 150_000;
 
 /// How long Stop and Pause waits for the chat's turn to end before it gives up on the pause.
 export const STOP_WAIT_MS = 10_000;
@@ -81,6 +87,18 @@ export function chatCloudMachine(
   return named.size === 1 ? [...named.values()][0] : undefined;
 }
 
+/// The change the person asked for that has not been answered yet, by machine: a menu opened meanwhile says so
+/// instead of offering it again.
+const underway = new Map<string, { method: keyof typeof UNDERWAY }>();
+
+/// The machines whose delete question is open: a second Delete asks nothing until the first is answered.
+const asking = new Set<string>();
+const UNDERWAY = {
+  "cloudMachine.pause": ["chatMenu.machinePausing", "action.pause"],
+  "cloudMachine.resume": ["chatMenu.machineResuming", "action.resume"],
+  "cloudMachine.delete": ["chatMenu.machineDeleting", "action.delete"],
+} as const;
+
 /// The menu rows for the chat's machine: Pause while it runs (stopping a running turn first),
 /// Resume while it is paused (after what pausing means, `pausedInfoRows`), Delete Machine… in
 /// both, none while it starts, fails or is not one of the account's.
@@ -104,34 +122,69 @@ export function cloudMachineRows(
   /// Whether the pane still shows the chat the menu was drawn for: a row picked from a menu kept
   /// open across a chat switch runs nothing, so Delete never lands on another chat's machine.
   current: () => boolean = () => true,
+  /// Pause, Resume or Delete was refused, or never answered: the person must hear it, since a machine they
+  /// believe paused or deleted goes on costing money.
+  failed: (method: string, machine: CloudMachine) => void = () => {},
+  /// How long a change may stay unanswered before the rows come back (tests pass their own).
+  limit: number = CHANGE_WAIT_MS,
 ): ChatMenuItem[] {
   if (!machine) return [];
-  const run = (method: string) => () =>
-    void (async () => {
-      if (!current()) return;
-      const { session, running } = live();
-      try {
-        if (method === "cloudMachine.pause" && (session === undefined || session !== drawnFor)) return;
-        if (method === "cloudMachine.pause" && running) {
-          await call("chat.cancel");
-          // A paused machine would freeze a turn that has not stopped yet: no pause then.
-          if (!(await stopped(session))) return;
-        }
-        // The pane moved to another chat meanwhile (this pick was for the one it left), or a
-        // turn started again in it: no pause freezes it.
-        // A Resume freezes nothing, and a paused machine's chat may show no live session.
-        const before = live();
-        if (method === "cloudMachine.pause" && (session === undefined || before.session !== session || before.running))
-          return;
-        // A stop awaited above may outlast a chat switch: check the chat again before the call.
-        if (!current()) return;
-        await call(method, { id: machine.id });
-      } catch {
-        // The app refused (no gesture, the machine moved on): the list read shows its stage.
-      } finally {
-        after(machine);
+  const change = underway.get(machine.id);
+  if (change) {
+    const [label, icon] = UNDERWAY[change.method];
+    return [{ key: "machineChanging", label: t(label), icon, disabled: true, note: true }];
+  }
+  const run = (method: keyof typeof UNDERWAY) => () => {
+    // A menu drawn before the last pick was answered asks nothing twice.
+    if (!current() || underway.has(machine.id) || asking.has(machine.id)) return;
+    const deleting = method === "cloudMachine.delete";
+    const change = { method };
+    let over = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const end = (refused: boolean) => {
+      if (deleting) asking.delete(machine.id);
+      if (!over) {
+        over = true;
+        clearTimeout(timer);
+        if (underway.get(machine.id) === change) underway.delete(machine.id);
+        if (refused) failed(method, machine);
       }
-    })();
+      // An answer after the limit too: the list read here shows what became of the machine.
+      after(machine);
+    };
+    const begin = () => {
+      if (over || underway.has(machine.id)) return;
+      asking.delete(machine.id);
+      underway.set(machine.id, change);
+      timer = setTimeout(() => end(true), limit);
+    };
+    const work = async () => {
+      const { session, running } = live();
+      const pausing = method === "cloudMachine.pause";
+      if (pausing && (session === undefined || session !== drawnFor)) return;
+      if (pausing && running) {
+        await call("chat.cancel");
+        // A paused machine would freeze a turn that has not stopped yet: no pause then.
+        if (!(await stopped(session))) throw new Error("the turn still runs"); // l10n-allow: never shown.
+      }
+      // The pane moved to another chat meanwhile (this pick was for the one it left), or a
+      // turn started again in it: no pause freezes it.
+      // A Resume freezes nothing, and a paused machine's chat may show no live session.
+      const before = live();
+      if (pausing && (session === undefined || before.session !== session || before.running)) return;
+      // A stop awaited above may outlast a chat switch, or the limit: check again before the call.
+      if (!current() || over) return;
+      await call(method, { id: machine.id }, begin);
+    };
+    // A delete is under way only once the person said yes to its question (`begin`, from the call).
+    if (deleting) asking.add(machine.id);
+    else begin();
+    // Refused: the list read in `end` shows the machine's stage.
+    void work().then(
+      () => end(false),
+      () => end(true),
+    );
+  };
   // The app asks before it deletes (Kill Machine's sheet); the row's ellipsis says so.
   const remove: ChatMenuItem = {
     key: "deleteMachine",
@@ -142,6 +195,7 @@ export function cloudMachineRows(
   };
   if (machine.stage === "ready") {
     return [
+      ...deleteDateRow(machine, t, now),
       {
         key: "pauseMachine",
         label: t(working ? "chatMenu.stopAndPauseMachine" : "chatMenu.pauseMachine"),
@@ -166,24 +220,49 @@ export function cloudMachineRows(
   return [];
 }
 
-/// What a paused machine's pause means, as rows no click runs: opening the chat resumes it, and the
-/// date the server deletes it unless it resumes (when the record carries `evictAt`), a warning
-/// within EVICT_WARN_MS of it.
+/// The rows above as one row of the chat menu, which holds at most ten: a submenu, its info rows disabled.
+export function cloudMachineMenu(rows: ChatMenuItem[], t: Translate): ChatMenuItem[] {
+  const children = rows.flatMap((row): ChatMenuChild[] =>
+    row === "separator"
+      ? []
+      : [
+          {
+            key: row.key,
+            label: row.label,
+            disabled: row.disabled,
+            note: row.note,
+            destructive: row.note && row.destructive,
+            separatorBefore: row.key === "deleteMachine",
+            onSelect: () => row.onSelect?.(),
+          },
+        ],
+  );
+  return children.length > 0 ? [{ key: "cloudMachine", label: t("machineCard.label"), icon: "cloud", children }] : [];
+}
+
+/// What a paused machine's pause means, as rows no click runs: a message resumes it, and the date the server
+/// deletes it (`deleteDateRow`).
 export function pausedInfoRows(machine: CloudMachine, t: Translate, now: number = Date.now()): ChatMenuItem[] {
-  const rows: ChatMenuItem[] = [
-    { key: "machinePaused", label: t("chatMenu.machinePausedInfo"), icon: "agent.paused", disabled: true },
+  return [
+    { key: "machinePaused", label: t("chatMenu.machinePausedInfo"), icon: "agent.paused", disabled: true, note: true },
+    ...deleteDateRow(machine, t, now),
   ];
-  if (machine.evictAt !== undefined) {
-    const language = currentLanguage() || globalThis.navigator?.language || "en";
-    const date = intl.DateTimeFormat(language, { dateStyle: "medium" }).format(new Date(machine.evictAt));
-    const soon = machine.evictAt - now <= EVICT_WARN_MS;
-    rows.push({
+}
+
+/// The date the server deletes the machine, when its record carries one (`evictAt`): a warning within EVICT_WARN_MS.
+function deleteDateRow(machine: CloudMachine, t: Translate, now: number): ChatMenuItem[] {
+  if (machine.evictAt === undefined) return [];
+  const language = currentLanguage() || globalThis.navigator?.language || "en";
+  const date = intl.DateTimeFormat(language, { dateStyle: "medium" }).format(new Date(machine.evictAt));
+  const soon = machine.evictAt - now <= EVICT_WARN_MS;
+  return [
+    {
       key: "machineEvicts",
       label: t("chatMenu.machineDeletedOn", { date }),
       icon: soon ? "status.warning" : "time.waiting",
       disabled: true,
+      note: true,
       ...(soon ? { destructive: true } : {}),
-    });
-  }
-  return rows;
+    },
+  ];
 }

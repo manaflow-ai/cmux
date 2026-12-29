@@ -21,6 +21,8 @@ export type ChatMenuItem =
       /// bare letter on the row's right reads as meaningless (design/menus.md, Leo 2026-10-31).
       accelerator?: string;
       disabled?: boolean;
+      /// Words to read, not to pick: wrapped over as many lines as they need, never cut off.
+      note?: boolean;
       /// Drawn in the danger colour (Delete Machine…; a paused machine's near delete date), and the
       /// native menu's destructive role.
       destructive?: boolean;
@@ -45,6 +47,9 @@ export type ChatMenuChild = {
   /// A row that is on or off on its own (Transcript view's Wrap lines), drawn with a check when on.
   on?: boolean;
   separatorBefore?: boolean;
+  /// Words to read (`ChatMenuItem.note`), and in the danger colour when `destructive`.
+  note?: boolean;
+  destructive?: boolean;
   onSelect: () => void;
 };
 
