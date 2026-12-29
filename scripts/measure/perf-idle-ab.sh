@@ -288,8 +288,13 @@ nightly_app() {  # nightly_app: the DMG (dmg=) copied into the scratch, as both 
       | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
   fi
   [[ "$url" == https://* ]] || { echo "IDLE-AB nightly: no DMG in the NIGHTLY feed" >&2; return 3; }
-  measure_download_nightly_dmg "$url" "$scratch/in.dmg" cmux-perf-idle-ab/1 "IDLE-AB" \
-    || { echo "IDLE-AB nightly: download of $url failed" >&2; return 3; }
+  if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+    measure_download_nightly_dmg "$url" "$scratch/in.dmg" cmux-perf-idle-ab/1 "IDLE-AB" \
+      || { echo "IDLE-AB nightly: download of $url failed" >&2; return 3; }
+  else
+    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-perf-idle-ab/1 -o "$scratch/in.dmg" "$url" \
+      || { echo "IDLE-AB nightly: download of $url failed" >&2; return 3; }
+  fi
   mnt="$scratch/mnt"; mkdir -p "$mnt" "$scratch/app"
   hdiutil attach "$scratch/in.dmg" -nobrowse -readonly -mountpoint "$mnt" >/dev/null || { echo "IDLE-AB nightly: attach failed" >&2; return 3; }
   found="$(find "$mnt" -maxdepth 1 -name '*.app' | head -n 1)"

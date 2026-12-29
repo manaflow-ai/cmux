@@ -71,7 +71,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" cmux-ext-rows-nightly/1 "ERW" || { echo "ERW download failed"; exit 3; }
+if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" cmux-ext-rows-nightly/1 "ERW" || { echo "ERW download failed"; exit 3; }
+else
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "ERW download failed"; exit 3; }
+fi
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
