@@ -82,7 +82,7 @@ struct SidebarBottomCardSlot {
         updated.slotWidth = Self.cardWidth(in: sidebarWidth)
         updated.holdFirstFrame()
         return switch shown {
-        case .update: (update.card.map(SidebarUpdateCardView.height(for:)) ?? 0) + 2 * Metrics.space2
+        case .update: update.height(width: Self.cardWidth(in: sidebarWidth)) + 2 * Metrics.space2
         case .nowPlaying: (nowPlaying.nowPlaying.map(SidebarNowPlayingCardView.height(for:)) ?? 0) + 2 * Metrics.space2
         case .updated: updated.height + 2 * Metrics.space2
         case .notice: (notice.notice.map { notice.height(for: $0, width: Self.cardWidth(in: sidebarWidth)) } ?? 0) + 2 * Metrics.space2
@@ -122,7 +122,7 @@ struct SidebarBottomCardSlot {
         // showed it again (its configure), which cancelled its exit, and the next layout started a new one.
         if let shown, shown != .update, update.isLeaving { update.presence.hideAtOnce() }
         if shown == .update || !update.isLeaving {
-            update.frame = frame(.update, height: update.card.map(SidebarUpdateCardView.height(for:)) ?? 0)
+            update.frame = frame(.update, height: update.height(width: width))
         }
         if let shown, shown != .notice {
             notice.presence.hideAtOnce()

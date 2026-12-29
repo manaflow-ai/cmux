@@ -14,6 +14,7 @@ public nonisolated struct SidebarUpdateCard: Hashable, Sendable {
     public var title: String
     /// The short version and build date ("nightly 3845050 · Oct 13"), nil when unknown.
     public var detail: String?
+    public var workflowNotice: String?
     /// "See all changes" (`openUpdateChanges`): an accessibility action of the card's button
     /// only (the popup, which shows it, opens on hover); nil leaves it out.
     public var seeAllTitle: String?
@@ -39,7 +40,7 @@ public nonisolated struct SidebarUpdateCard: Hashable, Sendable {
     /// The card's right-click menu: each item sends `noticeAction(card: id, action: item.id)`.
     public var closeMenu: [SidebarNoticeCard.Action]
 
-    public init(title: String, detail: String? = nil, seeAllTitle: String? = nil, buttonTitle: String, isEnabled: Bool = true, automaticUpdatesTitle: String,
+    public init(title: String, detail: String? = nil, workflowNotice: String? = nil, seeAllTitle: String? = nil, buttonTitle: String, isEnabled: Bool = true, automaticUpdatesTitle: String,
                 automaticUpdates: Bool, notes: Notes, id: String = SidebarUpdateCard.cardID, closeTitle: String? = nil,
                 closeLabel: String? = nil, closeAction: String? = nil, closeMenu: [SidebarNoticeCard.Action] = []) {
         self.id = id
@@ -49,6 +50,7 @@ public nonisolated struct SidebarUpdateCard: Hashable, Sendable {
         self.closeMenu = closeMenu
         self.title = title
         self.detail = detail
+        self.workflowNotice = workflowNotice
         self.seeAllTitle = seeAllTitle
         self.buttonTitle = buttonTitle
         self.isEnabled = isEnabled
