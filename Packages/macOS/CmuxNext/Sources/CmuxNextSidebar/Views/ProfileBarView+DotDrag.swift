@@ -176,7 +176,7 @@ extension ProfileBarView {
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         guard width > 0, height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: DotDragColorSpace.rgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.scaleBy(x: scale, y: scale)
         context.translateBy(x: 0, y: size.height)
@@ -194,8 +194,4 @@ extension ProfileBarView {
         let band = superview.map { convert($0.bounds, from: $0) }.map { $0.union(bounds) } ?? bounds
         return band.insetBy(dx: 0, dy: -Metrics.space2).contains(point)
     }
-}
-
-private enum DotDragColorSpace {
-    nonisolated static let rgb = CGColorSpaceCreateDeviceRGB()
 }
