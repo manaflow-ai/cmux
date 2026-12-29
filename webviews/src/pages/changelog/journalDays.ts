@@ -145,9 +145,27 @@ export function useDayWindow(
   const rangeExtractor = useCallback(
     (range: Range) => {
       const near = defaultRangeExtractor(range);
-      const held = focused === undefined ? pinned : [...pinned, focused];
-      const far = held.filter((index) => index < range.count && !near.includes(index));
-      return far.length === 0 ? near : [...new Set([...far, ...near])].sort((a, b) => a - b);
+      if (pinned.length === 0 && focused === undefined) return near;
+      const nearStart = near.length > 0 ? near[0]! : -1;
+      const nearEnd = near.length > 0 ? near[near.length - 1]! : -1;
+      const contiguous = near.length > 0 && nearEnd - nearStart + 1 === near.length;
+      const inNear = (index: number) => (contiguous ? index >= nearStart && index <= nearEnd : near.includes(index));
+      let extra: Set<number> | undefined;
+      for (let i = 0; i < pinned.length; i += 1) {
+        const index = pinned[i]!;
+        if (index >= 0 && index < range.count && !inNear(index)) {
+          if (!extra) extra = new Set();
+          extra.add(index);
+        }
+      }
+      if (focused !== undefined && focused >= 0 && focused < range.count && !inNear(focused)) {
+        if (!extra) extra = new Set();
+        extra.add(focused);
+      }
+      if (!extra) return near;
+      const merged = [...near, ...extra];
+      merged.sort((a, b) => a - b);
+      return merged;
     },
     [pinned, focused],
   );
@@ -221,7 +239,7 @@ export function journalKeys(event: KeyboardEvent<HTMLDivElement>) {
   const key = event.key.toLowerCase();
   if (key !== "j" && key !== "k") return;
   const doc = event.currentTarget.ownerDocument;
-  const sections = [...event.currentTarget.querySelectorAll<HTMLElement>(".clj-section")];
+  const sections = event.currentTarget.querySelectorAll<HTMLElement>(".clj-section");
   // A section scrolled into view rests at the scroll padding, not at 0.
   const padding = Number.parseFloat(doc.defaultView?.getComputedStyle(doc.documentElement).scrollPaddingTop ?? "") || 0;
   const top = (r: HTMLElement) => r.getBoundingClientRect().top - padding;

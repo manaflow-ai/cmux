@@ -46,6 +46,7 @@ Commands (default: install):
   doctor                    Inspect local Prism binaries, CAS store, live prismd /health + /v1/stats, upstream AC, and env dropin
   probe-upstream            Run a read-only POST /ac/has capability probe against upstream prism-blobs
   status                    Print live prismd /health and /v1/stats JSON over AF_UNIX
+  bench                     Run fast non-destructive local Prism telemetry & latency check
   gc                        Trigger immediate bounded POST /v1/gc over prismd AF_UNIX socket
   env                       Print Rule #0 Yield-If-Set shell export snippet
   uninstall                 Unload LaunchAgent and remove plist + env dropin (preserves CAS store)
@@ -78,7 +79,7 @@ USAGE
 
 if [[ $# -gt 0 ]]; then
   case "$1" in
-    install|doctor|probe-upstream|status|gc|env|uninstall)
+    install|doctor|probe-upstream|status|bench|gc|env|uninstall)
       ACTION="$1"
       shift
       ;;
@@ -130,6 +131,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -228,12 +230,17 @@ class UnixHTTP(http.client.HTTPConnection):
         self.sock = s
 
 
-def unix_json(sock_path: str, method: str, req_path: str, timeout: float = 5.0) -> dict:
+def unix_json(sock_path: str, method: str, req_path: str, timeout: float = 5.0, body_obj: dict | None = None) -> dict:
     sock = validate_path(sock_path, "socket", is_socket=True)
     conn = UnixHTTP(sock, timeout=timeout)
     try:
-        headers = {"Content-Length": "0"} if method == "POST" else {}
-        conn.request(method, req_path, body=b"" if method == "POST" else None, headers=headers)
+        if body_obj is not None:
+            raw_req = json.dumps(body_obj, separators=(",", ":")).encode("utf-8")
+            headers = {"Content-Type": "application/json", "Content-Length": str(len(raw_req))}
+            conn.request(method, req_path, body=raw_req, headers=headers)
+        else:
+            headers = {"Content-Length": "0"} if method == "POST" else {}
+            conn.request(method, req_path, body=b"" if method == "POST" else None, headers=headers)
         resp = conn.getresponse()
         raw = resp.read(1024 * 1024)
     finally:
@@ -264,11 +271,19 @@ def probe(sock_path: str) -> bool:
         s.close()
 
 
-def render_env(sock_path: str) -> str:
+def render_env(sock_path: str, bin_dir: str = "") -> str:
     sock = validate_path(sock_path, "socket", is_socket=True)
+    art_line = ""
+    if bin_dir:
+        art = validate_path(os.path.join(bin_dir, "prism-artifact"), "prism_artifact_bin")
+        art_line = (
+            f'      if [ -z "${{PRISM_ARTIFACT_BIN+set}}" ] && [ -x "{art}" ]; then\n'
+            f'        export PRISM_ARTIFACT_BIN="{art}"\n'
+            "      fi\n"
+        )
     return (
         "# Managed by scripts/dev/prism-local-setup.sh\n"
-        "# Rule #0 (Yield-If-Set): honor explicit PRISM_DAEMON_SOCKET (even \"\")\n"
+        "# Rule #0 (Yield-If-Set): honor explicit PRISM_DAEMON_SOCKET / PRISM_ARTIFACT_BIN (even \"\")\n"
         "# and CMUX_PRISMD_DISABLE=1 / CMUX_PRISM_DAEMON=off kill switches.\n"
         'if [ "${CMUX_PRISMD_DISABLE:-0}" != "1" ]; then\n'
         '  case "$(printf \'%s\' "${CMUX_PRISM_DAEMON:-}" | tr \'[:upper:]\' \'[:lower:]\')" in\n'
@@ -277,7 +292,8 @@ def render_env(sock_path: str) -> str:
         f'      if [ -z "${{PRISM_DAEMON_SOCKET+set}}" ] && [ -S "{sock}" ]; then\n'
         f'        export PRISM_DAEMON_SOCKET="{sock}"\n'
         "      fi\n"
-        "      ;;\n"
+        + art_line
+        + "      ;;\n"
         "  esac\n"
         "fi\n"
     )
@@ -570,7 +586,7 @@ def extract_plist_upstream(plist_path: Path) -> tuple[str | None, str | None, st
 
 cmd = sys.argv[1]
 if cmd == "render-env":
-    sys.stdout.write(render_env(sys.argv[2]))
+    sys.stdout.write(render_env(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else ""))
 elif cmd == "render-plist":
     sys.stdout.write(render_plist(sys.argv[2:]))
 elif cmd == "install-bundle":
@@ -597,6 +613,45 @@ elif cmd == "probe-upstream":
 elif cmd == "status":
     sock = sys.argv[2]
     print(json.dumps({"health": unix_json(sock, "GET", "/health"), "stats": unix_json(sock, "GET", "/v1/stats")}, indent=2, sort_keys=True))
+elif cmd == "bench":
+    bin_dir, store, sock = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+    bins = {t: bin_ver(bin_dir / t) for t in ("prism-bench", "prism-attach", "prismd", "prism-artifact")}
+    tbc = store / "trees-by-commit"
+    apfs_dir = store / "apfs-trees"
+    cached_commits = sum(1 for p in tbc.iterdir() if p.is_file()) if tbc.is_dir() else 0
+    apfs_trees = sum(1 for p in apfs_dir.iterdir() if p.name.endswith(".complete") and p.is_file()) if apfs_dir.is_dir() else 0
+    live = probe(sock)
+    health_ms = ac_has_1_ms = ac_has_10_ms = stats = err = None
+    if live:
+        try:
+            t0 = time.monotonic()
+            unix_json(sock, "GET", "/health", timeout=3.0)
+            health_ms = round((time.monotonic() - t0) * 1000.0, 2)
+            st = unix_json(sock, "GET", "/v1/stats", timeout=3.0)
+            stats = {k: st.get(k) for k in ("uptime_s", "errors", "ac_l1_hits", "ac_l2_hits", "ac_misses", "ac_hit_rate", "ac_disk_entries", "ac_disk_bytes", "upstream_mode")}
+        except Exception as exc:
+            err = str(exc)
+        if err is None:
+            for count in (1, 10):
+                keys = [f"prism-bench-probe/{i:064x}" for i in range(count)]
+                t0 = time.monotonic()
+                try:
+                    unix_json(sock, "POST", "/v1/ac/has", timeout=5.0, body_obj={"keys": keys})
+                    ms = round((time.monotonic() - t0) * 1000.0, 2)
+                    if count == 1:
+                        ac_has_1_ms = ms
+                    else:
+                        ac_has_10_ms = ms
+                except Exception:
+                    pass
+    ok = bool(live and err is None and bins.get("prism-bench") and bins.get("prismd"))
+    print(json.dumps({
+        "ok": ok,
+        "binaries": bins,
+        "store": {"path": str(store), "exists": store.is_dir(), "cached_commits": cached_commits, "apfs_tree_cache_entries": apfs_trees},
+        "daemon": {"socket": sock, "live": live, "health_ms": health_ms, "ac_has_1_ms": ac_has_1_ms, "ac_has_10_ms": ac_has_10_ms, "stats": stats, "error": err},
+    }, indent=2, sort_keys=True))
+    sys.exit(0 if ok else 1)
 elif cmd == "gc":
     print(json.dumps(unix_json(sys.argv[2], "POST", "/v1/gc"), indent=2, sort_keys=True))
 elif cmd == "doctor":
@@ -647,12 +702,16 @@ PY
 
 case "$ACTION" in
   env)
-    run_py_helper render-env "$SOCKET_PATH"
+    run_py_helper render-env "$SOCKET_PATH" "$BIN_DIR"
     exit 0
     ;;
   status)
     run_py_helper status "$SOCKET_PATH"
     exit 0
+    ;;
+  bench)
+    run_py_helper bench "$BIN_DIR" "$STORE_PATH" "$SOCKET_PATH"
+    exit $?
     ;;
   gc)
     run_py_helper gc "$SOCKET_PATH"
@@ -693,7 +752,7 @@ fi
 
 PRISMD_BIN="$BIN_DIR/prismd"
 PLIST_CONTENT="$(run_py_helper render-plist "$LABEL" "$PRISMD_BIN" "$STORE_PATH" "$SOCKET_PATH" "$AC_CACHE_DIR" "$LOG_DIR" "$AC_MAX_BYTES" "$AC_MIN_FREE_BYTES" "$GC_INTERVAL_S" "$ENABLE_REMOTE" "$AC_UPSTREAM_URL" "$AC_TOKEN_FILE" "$AC_TENANT")"
-ENV_CONTENT="$(run_py_helper render-env "$SOCKET_PATH")"
+ENV_CONTENT="$(run_py_helper render-env "$SOCKET_PATH" "$BIN_DIR")"
 
 if [[ "$DRY_RUN" == "1" ]]; then
   echo "=== [dry-run] $PLIST_PATH (0644) ==="

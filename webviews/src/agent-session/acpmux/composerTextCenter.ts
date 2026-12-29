@@ -45,12 +45,14 @@ export function followTextCenter(field: HTMLElement): (() => void) | undefined {
   let disposed = false;
   let pending = false;
   let pendingFresh = false;
-  const measure = (fresh = false) => {
-    if (disposed || !field.isConnected) return;
+  const planMeasure = (
+    fresh = false,
+  ): { font: string; lineHeightCss: string; lineHeight: number; key: string } | undefined => {
+    if (disposed || !field.isConnected) return undefined;
     if (isPageHidden(doc)) {
       pending = true;
       if (fresh) pendingFresh = true;
-      return;
+      return undefined;
     }
     pending = false;
     pendingFresh = false;
@@ -58,36 +60,49 @@ export function followTextCenter(field: HTMLElement): (() => void) | undefined {
     const text = field.querySelector<HTMLElement>("[contenteditable]") ?? field;
     const style = view.getComputedStyle(text);
     const lineHeight = Number.parseFloat(style.lineHeight);
-    if (!Number.isFinite(lineHeight)) return;
+    if (!Number.isFinite(lineHeight)) return undefined;
     const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     const key = `${font}/${style.lineHeight}`;
-    if (!fresh && key === measuredFor && box.style.getPropertyValue(PROPERTY) === last) return;
+    if (!fresh && key === measuredFor && box.style.getPropertyValue(PROPERTY) === last) return undefined;
+    return { font, lineHeightCss: style.lineHeight, lineHeight, key };
+  };
+  const applyMeasure = (plan: { font: string; lineHeightCss: string; lineHeight: number; key: string }) => {
+    if (disposed || !field.isConnected) return;
     const context = doc.createElement("canvas").getContext("2d");
     if (!context) return;
-    context.font = font;
+    context.font = plan.font;
     const capHeight = context.measureText("H").actualBoundingBoxAscent;
     if (!(capHeight > 0)) return;
     // One line of the prompt's font and line height, out of sight; a zero-size box on its baseline.
     const line = doc.createElement("div");
     line.setAttribute("aria-hidden", "true");
-    line.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;white-space:pre;margin:0;padding:0;border:0;font:${font};line-height:${style.lineHeight};`;
+    line.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;white-space:pre;margin:0;padding:0;border:0;font:${plan.font};line-height:${plan.lineHeightCss};`;
     const mark = doc.createElement("span");
     mark.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline;";
     line.append("H", mark);
     box.append(line);
     const baseline = mark.getBoundingClientRect().top - line.getBoundingClientRect().top;
     line.remove();
-    const drop = capCenterDrop({ lineHeight, baseline, capHeight });
+    const drop = capCenterDrop({ lineHeight: plan.lineHeight, baseline, capHeight });
     if (!Number.isFinite(drop)) return;
     const value = `${drop.toFixed(3)}px`;
-    measuredFor = key;
+    measuredFor = plan.key;
     if (value === last && box.style.getPropertyValue(PROPERTY) === value) return;
     last = value;
     box.style.setProperty(PROPERTY, value);
   };
+  const measure = (fresh = false) => {
+    const plan = planMeasure(fresh);
+    if (plan) applyMeasure(plan);
+  };
   // A density or text size change resizes the field (its line height is its height); a web font
-  // arriving changes the metrics without one.
-  const resized = () => measure();
+  // arriving changes the metrics without one. Phase 1 only checks computed font/line-height; if it
+  // changed, the DOM probe and CSS variable write run in Phase 2 after sibling reads finish.
+  const resized = (): (() => void) | undefined => {
+    const plan = planMeasure(false);
+    if (!plan) return undefined;
+    return () => applyMeasure(plan);
+  };
   const remeasure = () => measure(true);
   const stopResize = observeElementResize(field, resized);
   const stopVisibility = onPageVisibilityChange((hidden) => {

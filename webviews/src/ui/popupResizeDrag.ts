@@ -5,6 +5,7 @@
 // from its bottom edge, the same side edge, and that corner.
 
 import { watchPress } from "./pressRelease";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /// One size the person dragged a popup to, in px, kept in local storage under `key`. The sizes kept
 /// under `retired` keys (an older default's) are dropped once, so an update that changes the default
@@ -181,13 +182,16 @@ export function startPopupResize(
   grip.setPointerCapture?.(event.pointerId ?? 0);
   grip.dataset.dragging = "";
   drag.onStart?.();
+  const doc = popup.ownerDocument;
   let frame = 0;
+  let pendingApply = false;
   let pointerX = startX;
   let pointerY = startY;
   // A press with no move (a click, a double-click's first half) changes nothing.
   let moved = false;
   const apply = () => {
     frame = 0;
+    pendingApply = false;
     if (horizontal) {
       const delta = (pointerX - startX) * (fromEnd ? -1 : 1);
       width = Math.round(Math.min(mostWidth, Math.max(leastWidth, start.width + delta)));
@@ -204,16 +208,41 @@ export function startPopupResize(
     }
     pin();
   };
+  const scheduleApply = () => {
+    if (isPageHidden(doc)) {
+      pendingApply = true;
+      return;
+    }
+    if (!frame) frame = view?.requestAnimationFrame(apply) ?? 0;
+    if (!frame) apply();
+  };
   const move = (next: PointerEvent) => {
     pointerX = next.clientX;
     pointerY = next.clientY;
     moved ||= pointerX !== startX || pointerY !== startY;
     if (!moved) return;
-    if (!frame) frame = view?.requestAnimationFrame(apply) ?? 0;
-    if (!frame) apply();
+    scheduleApply();
   };
+  const stopVisibility =
+    typeof doc.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (frame) {
+              view?.cancelAnimationFrame(frame);
+              frame = 0;
+              pendingApply = true;
+            }
+          } else if (pendingApply && dragging && moved) {
+            pendingApply = false;
+            scheduleApply();
+          }
+        }, doc)
+      : () => {};
   const end = () => {
+    stopVisibility();
     if (frame) view?.cancelAnimationFrame(frame);
+    frame = 0;
+    pendingApply = false;
     if (moved) apply();
     delete grip.dataset.dragging;
     dragging = false;
