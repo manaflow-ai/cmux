@@ -259,6 +259,7 @@ final class DragLiftView: NSView {
     /// The ghost stands the picture on glass of its own (`isGlass`). AppKit pictures the content (`cacheDisplay`),
     /// without the cut's mask: the fade is drawn here.
     private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    private nonisolated static let fadeGradient = CGGradient(colorsSpace: nil, colors: [CGColor(gray: 0, alpha: 0), CGColor(gray: 0, alpha: 1)] as CFArray, locations: nil)
 
     func picture() -> CGImage? {
         let size = content.bounds.size
@@ -283,7 +284,7 @@ final class DragLiftView: NSView {
         context.draw(rows, in: frame)
         // A cut card: clear at its bottom edge, whole `fade` above it (`SidebarLiftCap`).
         if let cap = liftCap, size.height < cap.full - 0.5,
-           let gradient = CGGradient(colorsSpace: nil, colors: [NSColor.clear.cgColor, NSColor.black.cgColor] as CFArray, locations: nil) {
+           let gradient = Self.fadeGradient {
             context.clip(to: CGRect(x: 0, y: 0, width: size.width, height: cap.fade))
             context.setBlendMode(.destinationIn)
             context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: cap.fade), options: [])

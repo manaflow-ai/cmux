@@ -71,7 +71,7 @@ final class AppSceneRowNSView: AppSceneNodeNSView {
     private func detailLineHeight(_ metrics: AppSceneRowMetrics) -> CGFloat {
         let font = metrics.captionFont
         if let detailLine, detailLine.font == font { return detailLine.height }
-        let height = ceil(NSLayoutManager().defaultLineHeight(for: font))
+        let height = ceil(Typography.defaultLineHeight(for: font))
         detailLine = (font, height)
         return height
     }
