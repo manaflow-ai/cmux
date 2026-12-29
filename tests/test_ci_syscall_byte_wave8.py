@@ -208,6 +208,103 @@ class SwiftPmTestProductWave8Tests(unittest.TestCase):
             self.assertEqual(paths, ["src", "src/a.bin", "src/link.bin"])
             self.assertEqual(stp.digest_file(root / "src/a.bin"), hashlib.sha256(payload).hexdigest())
 
+    def test_parallel_input_digest_matches_serial_bit_for_bit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Sources").mkdir()
+            for i in range(40):
+                (root / "Sources" / f"f{i:02d}.swift").write_bytes(f"let x{i} = {i}\n".encode())
+            os.symlink("f00.swift", root / "Sources" / "alias.swift")
+            parallel_digest = stp.input_digest(root)
+
+            items = stp.entries(root, excluded=(".build", ".git"))
+            for item in items:
+                if item["kind"] == "file":
+                    item["sha256"] = stp.digest_file(root / item["path"])
+            serial_digest = hashlib.sha256(stp.json.dumps(items, sort_keys=True).encode()).hexdigest()
+            self.assertEqual(parallel_digest, serial_digest)
+
+    def test_overlay_dirty_parser_and_identity_verify_source_accept_ci_stable_overlay(self):
+        # Pure overlay edits under scripts/ci and tests are allowed; anything outside fails closed.
+        self.assertEqual(stp._non_overlay_dirty_paths(""), [])
+        self.assertEqual(
+            stp._non_overlay_dirty_paths(" M scripts/ci/foo.py\x00M  tests/test_bar.py\x00"),
+            [],
+        )
+        self.assertEqual(
+            stp._non_overlay_dirty_paths("R  scripts/ci/new.py\x00scripts/ci/old.py\x00"),
+            [],
+        )
+        self.assertEqual(
+            stp._non_overlay_dirty_paths("R  scripts/ci/moved.py\x00Packages/a.swift\x00"),
+            ["Packages/a.swift"],
+        )
+        self.assertEqual(
+            stp._non_overlay_dirty_paths(" M Packages/macOS/CmuxNext/a.swift\x00"),
+            ["Packages/macOS/CmuxNext/a.swift"],
+        )
+        self.assertEqual(
+            stp._non_overlay_dirty_paths(" M scripts/other/x.py\x00"),
+            ["scripts/other/x.py"],
+        )
+        # Malformed porcelain entry fails closed.
+        self.assertEqual(stp._non_overlay_dirty_paths("BAD"), ["BAD"])
+
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            scratch = Path(tmp).resolve() / "scratch"
+            scratch.mkdir(parents=True)
+            (repo / "Packages/macOS/CmuxNext").mkdir(parents=True)
+            (repo / "Packages/macOS/CmuxNext/Package.swift").write_text("// pkg\n")
+            (repo / "scripts/ci").mkdir(parents=True)
+            (repo / "scripts/ci/helper.py").write_text("# v1\n")
+            (repo / "tests").mkdir(parents=True)
+            (repo / "tests/test_demo.py").write_text("# v1\n")
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "init", "-q"], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "config", "user.name", "Test"], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "config", "user.email", "t@example.com"], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "remote", "add", "origin", "https://github.com/manaflow-ai/cmux.git"], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=repo, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "commit", "-qm", "init"], cwd=repo, env=git_env, check=True)
+
+            # Simulate RFD 0284 ci-stable overlay on tracked scripts/ci and tests files.
+            (repo / "scripts/ci/helper.py").write_text("# overlaid\n")
+            (repo / "tests/test_demo.py").write_text("# overlaid\n")
+
+            real_run_bounded = stp.run_bounded
+
+            def fake_run_bounded(argv, **kwargs):
+                cmd = list(argv)
+                if cmd and cmd[0] == "git":
+                    return real_run_bounded(["git", "-c", "core.hooksPath=/dev/null", *cmd[1:]], **kwargs)
+                if cmd[:1] == ["xcodebuild"]:
+                    return mock.Mock(stdout="Xcode 16.2\nBuild version 16C5032a\n")
+                if cmd[:1] == ["xcode-select"]:
+                    return mock.Mock(stdout="/Applications/Xcode.app/Contents/Developer\n")
+                if cmd and cmd[0].endswith("swift"):
+                    return mock.Mock(stdout="Apple Swift version 6.0.3\n")
+                if cmd[:1] == ["xcrun"] and "--show-sdk-path" in cmd:
+                    return mock.Mock(stdout="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk\n")
+                if cmd[:1] == ["xcrun"] and "--show-sdk-version" in cmd:
+                    return mock.Mock(stdout="15.2\n")
+                raise AssertionError(f"unexpected command: {argv}")
+
+            dev_dir = str(Path(tmp).resolve() / "Dev")
+            os.makedirs(dev_dir, exist_ok=True)
+            with mock.patch.object(stp, "run_bounded", side_effect=fake_run_bounded), \
+                    mock.patch.object(stp.shutil, "which", return_value="/usr/bin/swift"), \
+                    mock.patch.dict(os.environ, {**git_env, "DEVELOPER_DIR": dev_dir}, clear=False):
+                ident = stp.identity(repo, scratch, "100", "1", "debug", ["--build-tests"])
+                stp.verify_source(ident)
+
+                # Dirtying a non-overlay file under Packages/ must still fail closed on both identity() and verify_source().
+                (repo / "Packages/macOS/CmuxNext/Package.swift").write_text("// dirty\n")
+                with self.assertRaises(stp.Miss):
+                    stp.identity(repo, scratch, "100", "1", "debug", ["--build-tests"])
+                with self.assertRaises(stp.Miss):
+                    stp.verify_source(ident)
+
 
 class AppFfiPinWave8Tests(unittest.TestCase):
     def test_not_built_scandir_pruning_and_references(self):

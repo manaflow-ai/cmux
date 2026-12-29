@@ -7,6 +7,7 @@ replaces an existing scratch directory (including a warm .build symlink).
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
 import io
@@ -37,6 +38,9 @@ PACKAGE_ROOT = "Packages/macOS/CmuxNext"
 # Includes local macOS/iOS packages and their transitive package dependencies.
 # Start conservatively; narrowing this closure needs measured misses/proof.
 INPUT_ROOTS = ("Packages",)
+# RFD 0284 ci-stable overlays modify only scripts/ci/ and tests/; they are never
+# SwiftPM package inputs and must not invalidate exact-source product identity.
+OVERLAY_ROOTS = ("scripts/ci", "tests")
 ENV_KEYS = ("DEVELOPER_DIR", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET",
             "SWIFT_EXEC", "CC", "CXX", "SWIFTFLAGS", "CFLAGS", "CXXFLAGS", "LDFLAGS",
             "TOOLCHAINS", "SWIFTPM_CUSTOM_LIBS_DIR", "SWIFTPM_CUSTOM_BIN_DIR")
@@ -150,40 +154,111 @@ def check_links(items):
             raise Miss("unresolved product symlink")
 
 
+def _is_overlay_path(rel):
+    if not rel or rel.startswith("/") or ".." in PurePosixPath(rel).parts:
+        return False
+    return any(rel == root or rel.startswith(root + "/") for root in OVERLAY_ROOTS)
+
+
+def _non_overlay_dirty_paths(raw):
+    """Return tracked dirty paths from `git status --porcelain -z --untracked-files=no` outside OVERLAY_ROOTS."""
+    if not raw:
+        return []
+    dirty = []
+    tokens = raw.split("\x00")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec:
+            continue
+        if len(rec) < 4 or rec[2] != " ":
+            dirty.append(rec)
+            continue
+        xy, path = rec[:2], rec[3:]
+        paths = [path]
+        if "R" in xy or "C" in xy:
+            if idx >= len(tokens) or not tokens[idx]:
+                dirty.append(path or rec)
+                continue
+            paths.append(tokens[idx])
+            idx += 1
+        for p in paths:
+            if not _is_overlay_path(p):
+                dirty.append(p)
+    return dirty
+
+
+def _digest_item(pair):
+    root_str, rel = pair
+    return digest_file(os.path.join(root_str, rel))
+
+
 def input_digest(root):
     # Includes ignored generated web/resources, not merely the Git tree. Nested
     # SwiftPM scratch directories are outputs, never source inputs.
     items = entries(root, excluded=(".build", ".git"))
-    for item in items:
-        if item["kind"] == "file":
-            item["sha256"] = digest_file(Path(root) / item["path"])
+    file_items = [item for item in items if item["kind"] == "file"]
+    root_str = os.fspath(root)
+    if len(file_items) >= 32:
+        workers = min(8, os.cpu_count() or 4)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            digests = list(pool.map(_digest_item, ((root_str, item["path"]) for item in file_items)))
+        for item, dig in zip(file_items, digests):
+            item["sha256"] = dig
+    else:
+        for item in file_items:
+            item["sha256"] = digest_file(os.path.join(root_str, item["path"]))
     return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()
 
 
 def identity(checkout, scratch, run_id, run_attempt, configuration, flags):
     checkout = Path(checkout).resolve()
+    def read_raw(*argv):
+        return run_bounded(argv, cwd=checkout, text=True, timeout=60, stdout=subprocess.PIPE, check=True).stdout
     def read(*argv):
-        return run_bounded(argv, cwd=checkout, text=True, timeout=60, stdout=subprocess.PIPE, check=True).stdout.strip()
-    if read("git", "status", "--porcelain", "--untracked-files=no"):
+        return read_raw(*argv).strip()
+    if _non_overlay_dirty_paths(read_raw("git", "status", "--porcelain", "-z", "--untracked-files=no")):
         raise Miss("test products require a clean exact source revision")
     swift_path = shutil.which("swift")
     if not swift_path:
         raise Miss("Swift executable is unavailable")
+    env_dev = os.environ.get("DEVELOPER_DIR")
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+        rev_fut = pool.submit(read, "git", "rev-parse", "HEAD", "HEAD^{tree}")
+        repo_fut = pool.submit(read, "git", "remote", "get-url", "origin")
+        xcode_fut = pool.submit(read, "xcodebuild", "-version")
+        dev_fut = None if env_dev else pool.submit(read, "xcode-select", "-p")
+        swift_fut = pool.submit(read, swift_path, "--version")
+        sdk_fut = pool.submit(read, "xcrun", "--sdk", "macosx", "--show-sdk-path")
+        sdk_ver_fut = pool.submit(read, "xcrun", "--sdk", "macosx", "--show-sdk-version")
+        input_futs = {name: pool.submit(input_digest, checkout / name) for name in INPUT_ROOTS}
+        revs = rev_fut.result().splitlines()
+        if len(revs) != 2:
+            raise Miss("source identity is not a clean exact commit")
+        revision, tree = revs[0].strip(), revs[1].strip()
+        repository = repo_fut.result()
+        xcode = xcode_fut.result()
+        developer = canonical(env_dev or dev_fut.result())
+        swift_version = swift_fut.result()
+        sdk = sdk_fut.result()
+        sdk_version = sdk_ver_fut.result()
+        inputs = {name: fut.result() for name, fut in input_futs.items()}
     value = {
         "schema": SCHEMA, "run_id": str(run_id), "run_attempt": str(run_attempt),
-        "revision": read("git", "rev-parse", "HEAD"),
-        "tree": read("git", "rev-parse", "HEAD^{tree}"), "dirty": False,
-        "repository": read("git", "remote", "get-url", "origin"),
+        "revision": revision,
+        "tree": tree, "dirty": False,
+        "repository": repository,
         "checkout": str(checkout), "scratch": canonical(scratch),
-        "xcode": read("xcodebuild", "-version"),
-        "developer": canonical(os.environ.get("DEVELOPER_DIR") or read("xcode-select", "-p")),
-        "swift": read(swift_path, "--version"),
+        "xcode": xcode,
+        "developer": developer,
+        "swift": swift_version,
         "swift_path": canonical(swift_path),
-        "sdk": read("xcrun", "--sdk", "macosx", "--show-sdk-path"),
-        "sdk_version": read("xcrun", "--sdk", "macosx", "--show-sdk-version"),
+        "sdk": sdk,
+        "sdk_version": sdk_version,
         "architecture": platform.machine(), "configuration": configuration,
         "flags": flags, "environment": {k: os.environ.get(k, "") for k in ENV_KEYS},
-        "inputs": {name: input_digest(checkout / name) for name in INPUT_ROOTS},
+        "inputs": inputs,
     }
     validate_identity(value)
     return value
@@ -233,14 +308,22 @@ def validate_identity(value):
 
 def verify_source(expected):
     """Do not let an old identity file hide a changed checkout or overlay."""
-    def read(*args):
+    def read_raw(*args):
         try:
-            return run_bounded(["git", *args], cwd=expected["checkout"], text=True, stderr=subprocess.PIPE, timeout=60, stdout=subprocess.PIPE, check=True).stdout.strip()
+            return run_bounded(["git", *args], cwd=expected["checkout"], text=True, stderr=subprocess.PIPE, timeout=60, stdout=subprocess.PIPE, check=True).stdout
         except (OSError, subprocess.SubprocessError) as error:
             raise Miss("source context unavailable") from error
-    current = {"revision": read("rev-parse", "HEAD"), "tree": read("rev-parse", "HEAD^{tree}"),
-               "repository": read("remote", "get-url", "origin")}
-    if read("status", "--porcelain", "--untracked-files=no") or any(current[k] != expected[k] for k in current):
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        status_fut = pool.submit(read_raw, "status", "--porcelain", "-z", "--untracked-files=no")
+        rev_fut = pool.submit(read_raw, "rev-parse", "HEAD", "HEAD^{tree}")
+        repo_fut = pool.submit(read_raw, "remote", "get-url", "origin")
+        status_raw = status_fut.result()
+        revs = rev_fut.result().strip().splitlines()
+        repository = repo_fut.result().strip()
+    if len(revs) != 2:
+        raise Miss("source revision/context changed")
+    current = {"revision": revs[0].strip(), "tree": revs[1].strip(), "repository": repository}
+    if _non_overlay_dirty_paths(status_raw) or any(current[k] != expected[k] for k in current):
         raise Miss("source revision/context changed")
     current_inputs = {name: input_digest(Path(expected["checkout"]) / name) for name in INPUT_ROOTS}
     if current_inputs != expected["inputs"]:

@@ -5,6 +5,7 @@ Runs scripts/ci/react_doctor_gate.py's main on stand-in JSON reports (the shape
 React Doctor 0.9 writes with --json) and a temporary baseline, so no scan runs.
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -454,7 +455,13 @@ class PrismActionCacheTest(unittest.TestCase):
         self._bp = mock.patch.object(gate, "BASELINE", self.baseline)
         self._bp.start()
         self.addCleanup(self._bp.stop)
-        self._ep = mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "", "GITHUB_STEP_SUMMARY": ""})
+        self._ep = mock.patch.dict(os.environ, {
+            "GITHUB_ACTIONS": "",
+            "GITHUB_STEP_SUMMARY": "",
+            "CMUX_CI_SHARED_CACHE_DIR": "",
+            "CMUX_CI_CACHE_DIR": "",
+            "CMUX_REACT_DOCTOR_NO_DISK_CACHE": "",
+        })
         self._ep.start()
         self.addCleanup(self._ep.stop)
 
@@ -781,6 +788,117 @@ class PrismActionCacheTest(unittest.TestCase):
         self.assertEqual(rc2, 0)
         self.assertEqual(scanned, [])
         self.assertIn("react-doctor: 1/1 project(s) cached (prismd)", buf2.getvalue())
+
+    def test_l2_disk_cache_fallback_large_reports_and_l1_backfill(self):
+        repo_dir, tool_dir = self._make_repo({
+            "webviews/package.json": json.dumps({"dependencies": {"react": "19.0.0"}}),
+            "webviews/src/a.tsx": "export const A = () => 1;\n",
+            "web/package.json": json.dumps({"dependencies": {"react": "19.0.0"}}),
+            "web/src/b.tsx": "export const B = () => 2;\n",
+        })
+        self._make_fake_binary_and_node_modules(repo_dir, tool_dir, ["webviews", "web"])
+        disk_root = os.path.join(self.td.name, "shared-cache")
+        os.makedirs(disk_root, exist_ok=True)
+        scanned = []
+
+        # Create a large high-entropy report for webviews that exceeds L1 prismd's 60 KiB cap,
+        # plus a normal report for web that fits in L1 prismd.
+        large_diags = [
+            {
+                "id": f"src/f{i:04d}.tsx::react-doctor/r{i}",
+                "filePath": f"src/f{i:04d}.tsx",
+                "plugin": "react-doctor",
+                "rule": f"r{i}",
+                "severity": "warning",
+                "line": i + 1,
+                "column": 1,
+                "message": f"msg-{i}-" + hashlib.sha256(f"m{i}".encode()).hexdigest(),
+                "help": f"help-{i}-" + hashlib.sha256(f"h{i}".encode()).hexdigest(),
+            }
+            for i in range(900)
+        ]
+
+        def fake_scan(_binary, project, out_dir, files=None):
+            scanned.append(project)
+            out_path = os.path.join(out_dir, gate.report_name(project) + ".json")
+            data = {"ok": True, "reactDetected": True, "diagnostics": large_diags} if project == "webviews" else report()
+            with open(out_path, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2)
+            return out_path
+
+        # 1. Cold run without prismd (PRISM_DAEMON_SOCKET=""): populates L2 disk cache for both projects.
+        env_no_prism = {
+            "PRISM_DAEMON_SOCKET": "",
+            "CMUX_CI_SHARED_CACHE_DIR": disk_root,
+            "CMUX_CI_CACHE_DIR": "",
+            "CMUX_REACT_DOCTOR_NO_DISK_CACHE": "",
+            "CMUX_REACT_DOCTOR_NO_PRISM_CACHE": "",
+            "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+        }
+        buf1 = io.StringIO()
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "scan", side_effect=fake_scan), \
+                mock.patch.dict(os.environ, env_no_prism), \
+                contextlib.redirect_stdout(buf1), contextlib.redirect_stderr(io.StringIO()):
+            rc1 = gate.main(["--strict", "--project", "webviews", "--project", "web", "--out-dir", os.path.join(self.td.name, "d1")])
+        self.assertEqual(rc1, 0, buf1.getvalue())
+        self.assertEqual(sorted(scanned), ["web", "webviews"])
+        cache_files = [f for f in os.listdir(os.path.join(disk_root, "react-doctor-cache")) if f.endswith(".json")]
+        self.assertEqual(len(cache_files), 2)
+
+        # 2. Warm run without prismd: BOTH large webviews report AND web hit L2 disk cache without install/scan!
+        scanned.clear()
+        buf2 = io.StringIO()
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "run_install", side_effect=AssertionError("must not install")), \
+                mock.patch.object(gate, "scan", side_effect=AssertionError("must not scan")), \
+                mock.patch.dict(os.environ, env_no_prism), \
+                contextlib.redirect_stdout(buf2), contextlib.redirect_stderr(io.StringIO()):
+            rc2 = gate.main(["--strict", "--project", "webviews", "--project", "web", "--out-dir", os.path.join(self.td.name, "d2")])
+        self.assertEqual(rc2, 0, buf2.getvalue())
+        self.assertIn("react-doctor: 2/2 project(s) cached (disk)", buf2.getvalue())
+
+        # 3. With a fresh L1 prismd, web hits L2 disk AND backfills L1 prismd; oversized webviews stays on L2 disk.
+        srv = self._start_prismd()
+        env_both = {**env_no_prism, "PRISM_DAEMON_SOCKET": srv.sock_path}
+        buf3 = io.StringIO()
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "run_install", side_effect=AssertionError("must not install")), \
+                mock.patch.object(gate, "scan", side_effect=AssertionError("must not scan")), \
+                mock.patch.dict(os.environ, env_both), \
+                contextlib.redirect_stdout(buf3), contextlib.redirect_stderr(io.StringIO()):
+            rc3 = gate.main(["--strict", "--project", "webviews", "--project", "web", "--out-dir", os.path.join(self.td.name, "d3")])
+        self.assertEqual(rc3, 0, buf3.getvalue())
+        self.assertIn("react-doctor: 2/2 project(s) cached (disk)", buf3.getvalue())
+        # web was backfilled into L1 prismd (webviews exceeded 60 KiB L1 cap).
+        self.assertEqual(len(srv.store), 1)
+
+        # 4. Next run with both L1 + L2 hits web from L1 prismd and webviews from L2 disk!
+        buf4 = io.StringIO()
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "run_install", side_effect=AssertionError("must not install")), \
+                mock.patch.object(gate, "scan", side_effect=AssertionError("must not scan")), \
+                mock.patch.dict(os.environ, env_both), \
+                contextlib.redirect_stdout(buf4), contextlib.redirect_stderr(io.StringIO()):
+            rc4 = gate.main(["--strict", "--project", "webviews", "--project", "web", "--out-dir", os.path.join(self.td.name, "d4")])
+        self.assertEqual(rc4, 0, buf4.getvalue())
+        self.assertIn("react-doctor: 2/2 project(s) cached (prismd, disk)", buf4.getvalue())
+
+        # 5. CMUX_REACT_DOCTOR_NO_DISK_CACHE=1 disables L2 disk lookup and forces scan when prismd is off.
+        buf5 = io.StringIO()
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "scan", side_effect=fake_scan), \
+                mock.patch.dict(os.environ, {**env_no_prism, "CMUX_REACT_DOCTOR_NO_DISK_CACHE": "1"}), \
+                contextlib.redirect_stdout(buf5), contextlib.redirect_stderr(io.StringIO()):
+            rc5 = gate.main(["--strict", "--project", "web", "--out-dir", os.path.join(self.td.name, "d5")])
+        self.assertEqual(rc5, 0, buf5.getvalue())
+        self.assertEqual(scanned, ["web"])
+        self.assertNotIn("cached", buf5.getvalue())
 
 
 if __name__ == "__main__":
