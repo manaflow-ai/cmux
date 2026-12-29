@@ -104,7 +104,6 @@ final class GlassMenuLookView: NSView {
 
     private var fill: ThemeRGB?
     private var borderOpacity: CGFloat?
-    private var lastUpdate: (fill: ThemeRGB?, borderOpacity: CGFloat?, cornerRadius: CGFloat)?
     private var appliedLayerKey: AppliedLayerKey?
     var onUpdateLayer: (@MainActor () -> Void)?
 
@@ -121,12 +120,8 @@ final class GlassMenuLookView: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     func update(fill: ThemeRGB?, borderOpacity: CGFloat?, cornerRadius: CGFloat) {
-        if let last = lastUpdate, last.fill == fill, last.borderOpacity == borderOpacity, last.cornerRadius == cornerRadius {
-            return
-        }
-        lastUpdate = (fill, borderOpacity, cornerRadius)
-        self.fill = fill
-        self.borderOpacity = borderOpacity
+        if self.fill != fill { self.fill = fill }
+        if self.borderOpacity != borderOpacity { self.borderOpacity = borderOpacity }
         if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = cornerRadius }
         needsDisplay = true
     }
@@ -171,6 +166,11 @@ final class GlassMenuLookView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
         needsDisplay = true
     }
 

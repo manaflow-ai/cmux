@@ -25,5 +25,18 @@ import Testing
         #expect(colorApplies == afterLight + 1)
         card.applyColors()
         #expect(colorApplies == afterLight + 1)
+
+        card.glass.materialOverride = .opaque
+        card.applyColors()
+        let afterOpaque = colorApplies
+        #expect(afterOpaque >= afterLight + 1)
+        card.applyColors()
+        #expect(colorApplies == afterOpaque)
+
+        card.glass.materialOverride = .vibrancy
+        card.applyColors()
+        #expect(colorApplies == afterOpaque + 1)
+        card.applyColors()
+        #expect(colorApplies == afterOpaque + 1)
     }
 }

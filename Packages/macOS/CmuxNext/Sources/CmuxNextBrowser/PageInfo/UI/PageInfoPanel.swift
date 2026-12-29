@@ -40,11 +40,18 @@ final class PageInfoCardView: NSView {
     }
 
     private struct AppliedThemeKey: Equatable {
+        let material: OverlayMaterial
         let isDark: Bool
+        let drawsLines: Bool
         let glassTint: ColorKey
-        let elevated: ColorKey
+        let windowBackground: ColorKey
+        let textPrimary: ColorKey
+        let textSecondary: ColorKey
+        let hoverFill: ColorKey
         let separator: ColorKey
         let scale: CGFloat
+        let opaqueOverlayLift: Double
+        let cardOpacity: Double
     }
 
     private let body: OverlayBackingView
@@ -81,28 +88,44 @@ final class PageInfoCardView: NSView {
     /// The glass tint of the bubble's theme scope (the panel adopts the omnibar's scope when it
     /// opens).
     func applyColors() {
+        let material = glass.material
         let isDark = themeTokens.isDark
+        let drawsLines = Borders.drawsLines
         let scale = window?.backingScaleFactor ?? 2
-        performWithTheme {
+        let opaqueOverlayLift = ChromeTunables.opaqueOverlayLift.value
+        let cardOpacity = ChromeTunables.cardOpacity.value
+        let shouldApply: Bool = performWithTheme {
             let key: AppliedThemeKey?
-            if let glassKey = ColorKey(Palette.glassTint),
-               let elevatedKey = ColorKey(Palette.elevatedBackground),
-               let separatorKey = ColorKey(Palette.separator) {
+            if let glassTint = ColorKey(Palette.glassTint),
+               let windowBackground = ColorKey(Palette.windowBackground),
+               let textPrimary = ColorKey(Palette.textPrimary),
+               let textSecondary = ColorKey(Palette.textSecondary),
+               let hoverFill = ColorKey(Palette.hoverFill),
+               let separator = ColorKey(Palette.separator) {
                 key = AppliedThemeKey(
+                    material: material,
                     isDark: isDark,
-                    glassTint: glassKey,
-                    elevated: elevatedKey,
-                    separator: separatorKey,
-                    scale: scale
+                    drawsLines: drawsLines,
+                    glassTint: glassTint,
+                    windowBackground: windowBackground,
+                    textPrimary: textPrimary,
+                    textSecondary: textSecondary,
+                    hoverFill: hoverFill,
+                    separator: separator,
+                    scale: scale,
+                    opaqueOverlayLift: opaqueOverlayLift,
+                    cardOpacity: cardOpacity
                 )
             } else {
                 key = nil
             }
-            if let key, appliedThemeKey == key { return }
-            glass.applyTheme()
+            if let key, appliedThemeKey == key { return false }
             appliedThemeKey = key
-            onApplyColors?()
+            return true
         }
+        guard shouldApply else { return }
+        glass.applyTheme()
+        onApplyColors?()
     }
 
     @available(*, unavailable)

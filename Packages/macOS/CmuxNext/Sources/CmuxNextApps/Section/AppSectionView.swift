@@ -78,7 +78,7 @@ final class AppSectionView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if card.frame != box { card.frame = box }
-        if card.cornerRadius != radius { card.cornerRadius = Metrics.surfaceCornerRadius }
+        if card.cornerRadius != radius { card.cornerRadius = radius }
         CATransaction.commit()
         let sceneFrame = CGRect(x: box.minX, y: inset, width: box.width, height: max(0, box.height - 2 * inset))
         if scene.frame != sceneFrame { scene.frame = sceneFrame }
