@@ -105,11 +105,8 @@ const storage = (): Storage | undefined => {
   }
 };
 
-let storedRaw: string | null | undefined;
-
 function read(): number | undefined {
   const raw = storage()?.getItem(STORAGE_KEY) ?? null;
-  storedRaw = raw;
   const value = Number(raw);
   return Number.isFinite(value) && value >= HAT_MIN_HEIGHT ? value : undefined;
 }
@@ -119,10 +116,21 @@ const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
-  if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
-  const snapshot = listenersSnapshot;
-  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 }
 
 /// Sets the hat's list height for every hat on the page (undefined: the default), and keeps it
@@ -137,16 +145,10 @@ export function setHatHeight(next: number | undefined, keep: boolean): void {
     const store = storage();
     if (!store) return;
     if (next === undefined) {
-      if (storedRaw !== null) {
-        if (store.getItem(STORAGE_KEY) !== null) store.removeItem(STORAGE_KEY);
-        storedRaw = null;
-      }
+      if (store.getItem(STORAGE_KEY) !== null) store.removeItem(STORAGE_KEY);
     } else {
       const raw = String(next);
-      if (storedRaw !== raw) {
-        if (store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
-        storedRaw = raw;
-      }
+      if (store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
     }
   } catch {
     // A full or refused store keeps the height for this page only.
