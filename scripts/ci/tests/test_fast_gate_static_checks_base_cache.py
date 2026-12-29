@@ -20,10 +20,17 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 import fast_gate_static_checks as mod  # noqa: E402
 
 
+def _git_iso_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    return env
+
+
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, text=True, env=_git_iso_env(),
     ).stdout
 
 
@@ -387,5 +394,62 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
                 self.assertEqual(rc3, 0, out3.getvalue())
                 self.assertEqual(export_calls, 2, "edit inside guard input prefix must miss tree cache")
 
+
+def _run_pool_case(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _run_parallel_main() -> None:
+    import multiprocessing as mp  # noqa: PLC0415
+    import os as _os  # noqa: PLC0415
+    import sys as _sys  # noqa: PLC0415
+    import time as _time  # noqa: PLC0415
+    if (
+        len(_sys.argv) > 1
+        or _os.environ.get("TEST_FAST_GATE_STATIC_CHECKS_BASE_CACHE_SERIAL") == "1"
+        or _sys.platform == "win32"
+    ):
+        unittest.main()
+        return
+    loader = unittest.defaultTestLoader
+    items: list[tuple[str, str]] = []
+    for name, obj in sorted(globals().items()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for m in loader.getTestCaseNames(obj):
+                items.append((name, m))
+    workers = min(8, _os.cpu_count() or 1, len(items))
+    if workers <= 1:
+        unittest.main()
+        return
+    t0 = _time.monotonic()
+    ctx = mp.get_context("fork")
+    with ctx.Pool(processes=workers) as pool:
+        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    dt = _time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        _sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    _sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        _sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        _sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    _sys.stderr.write(f"OK{suffix}\n")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_main()
