@@ -73,6 +73,10 @@ const defaultPersistence: CheckpointPersistence = {
   },
 };
 
+function compareLocale(a: string, b: string): number {
+  return a.localeCompare(b);
+}
+
 function stable(value: unknown): string {
   if (Array.isArray(value)) {
     if (value.length === 0) return "[]";
@@ -87,7 +91,7 @@ function stable(value: unknown): string {
     const record = value as Record<string, unknown>;
     const keys = Object.keys(record);
     if (keys.length === 0) return "{}";
-    if (keys.length > 1) keys.sort((a, b) => a.localeCompare(b));
+    if (keys.length > 1) keys.sort(compareLocale);
     let out = "{";
     for (let i = 0; i < keys.length; i += 1) {
       if (i > 0) out += ",";
@@ -142,6 +146,7 @@ export class CheckpointClient {
   private mutationActive = false;
   private capabilityGeneration = 0;
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   constructor(
     request: Request,
     persistenceOrOptions: CheckpointPersistence | CheckpointClientOptions = defaultPersistence,
@@ -159,14 +164,24 @@ export class CheckpointClient {
   private onChange?: () => void;
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   }
   getSnapshot(): CheckpointClientState {
     return this.state;
   }
   private changed(): void {
     this.onChange?.();
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    if (this.listenersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const listener of this.listeners) snap.push(listener);
+      this.listenersSnapshot = snap;
+    }
+    const snap = this.listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   }
   select(target?: CheckpointTarget): void {
     this.generation += 1;
