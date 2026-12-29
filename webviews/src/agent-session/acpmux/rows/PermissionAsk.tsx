@@ -13,13 +13,15 @@ let permissionQuestionLoad: Promise<PermissionQuestionModule> | undefined;
 
 /** Fetches the agent question prompt chunk once. */
 const loadPermissionQuestion = lazyChunk((): Promise<PermissionQuestionModule> => {
-  permissionQuestionLoad ??= import("../question/PermissionQuestion").then(
-    (module) => (permissionQuestionModule = module),
-    (error: unknown) => {
-      permissionQuestionLoad = undefined;
-      throw error;
-    },
-  );
+  if (!permissionQuestionLoad) {
+    permissionQuestionLoad = import("../question/PermissionQuestion").then(
+      (module) => (permissionQuestionModule = module),
+      (error: unknown) => {
+        permissionQuestionLoad = undefined;
+        throw error;
+      },
+    );
+  }
   return permissionQuestionLoad;
 });
 
@@ -31,8 +33,11 @@ const answerPermission = (permission: AcpmuxPermission) => (optionId: string) =>
 /// Builds a plan approval's plan elsewhere (`_acpmux/plan/build`): a new worktree, or two harnesses
 /// to compare. acpmux answers the ask itself once the new chats started; a refusal rejects, which
 /// the card shows.
-const buildPlan = (permission: AcpmuxPermission) => (target: PlanBuildElsewhere, plan?: string) =>
-  callNative("chat.plan.build", { permissionId: permission.permissionId, target, ...(plan ? { plan } : {}) });
+const buildPlan = (permission: AcpmuxPermission) => (target: PlanBuildElsewhere, plan?: string) => {
+  const params: Record<string, unknown> = { permissionId: permission.permissionId, target };
+  if (plan) params.plan = plan;
+  return callNative("chat.plan.build", params);
+};
 
 /// Approves a plan the person edited on the card (`_acpmux/plan/build` here, with `plan`): the
 /// agent builds the edited plan.
@@ -41,13 +46,13 @@ const approveEditedPlan = (permission: AcpmuxPermission) => (plan: string) =>
 
 /// Sends a question card's reply: the harness's option (absent cancels) and its answers. The card
 /// shows a refusal (the promise rejects) and takes input again for a retry.
-const replyToQuestion = (permission: AcpmuxPermission, sent: QuestionReply) =>
-  callNative("chat.permission", {
-    permissionId: permission.permissionId,
-    ...(sent.optionId === undefined ? {} : { optionId: sent.optionId }),
-    ...(sent.answers === undefined ? {} : { answers: sent.answers }),
-    ...(sent.annotations === undefined ? {} : { annotations: sent.annotations }),
-  });
+const replyToQuestion = (permission: AcpmuxPermission, sent: QuestionReply) => {
+  const params: Record<string, unknown> = { permissionId: permission.permissionId };
+  if (sent.optionId !== undefined) params.optionId = sent.optionId;
+  if (sent.answers !== undefined) params.answers = sent.answers;
+  if (sent.annotations !== undefined) params.annotations = sent.annotations;
+  return callNative("chat.permission", params);
+};
 
 /// A permission ask: a question card when the request asks a question, else its option buttons.
 export function PermissionAsk({

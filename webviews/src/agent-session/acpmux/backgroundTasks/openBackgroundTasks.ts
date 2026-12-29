@@ -11,6 +11,7 @@
 // own column). A request is stamped with its time: one older than `FOCUS_FRESH_MS` when a panel
 // first draws is history (a panel opened later from the ⋯ menu), never acted on.
 import { createContext, useEffect, useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// What identifies a background command to open in the Background Task Output view: a tool call id,
 /// or a structured target carrying toolCallId, processId, and/or task id so daemon-owned or
@@ -157,9 +158,32 @@ const onStorage = (event: StorageEvent) => {
   notify();
 };
 
+let storageListening = false;
+let stopStorageVisibility: (() => void) | undefined;
+
+const attachStorage = () => {
+  if (storageListening) return;
+  storageListening = true;
+  globalThis.addEventListener?.("storage", onStorage);
+};
+
+const detachStorage = () => {
+  if (!storageListening) return;
+  storageListening = false;
+  globalThis.removeEventListener?.("storage", onStorage);
+};
+
 const subscribe = (listener: () => void) => {
   if (listeners.size === 0) {
-    globalThis.addEventListener?.("storage", onStorage);
+    stopStorageVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        detachStorage();
+      } else {
+        attachStorage();
+        syncBackgroundFocus();
+      }
+    });
+    if (!isPageHidden()) attachStorage();
   }
   listeners.add(listener);
   listenersSnapshot = null;
@@ -168,7 +192,9 @@ const subscribe = (listener: () => void) => {
   return () => {
     if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) {
-      globalThis.removeEventListener?.("storage", onStorage);
+      stopStorageVisibility?.();
+      stopStorageVisibility = undefined;
+      detachStorage();
     }
   };
 };

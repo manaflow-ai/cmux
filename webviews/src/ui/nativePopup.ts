@@ -30,7 +30,9 @@ export function useNativePopup(options: NativePopupOptions): { available: boolea
   const transport = usePopupHost()?.native;
   const id = `popup-${useId()}`;
   const latest = useRef(options);
-  latest.current = options;
+  useLayoutEffect(() => {
+    latest.current = options;
+  });
   const revision = useRef(0);
   const openingRevision = useRef(0);
   const shown = useRef(false);
@@ -123,9 +125,11 @@ function withEditSequences(
   model: NativePopupDescription,
   sequences: Map<string, { received: number; value: string | undefined; applied: number }>,
 ): NativePopupDescription {
-  const liveFields = new Set(model.search ? [model.search.id] : []);
+  const liveFields = new Set<string>();
+  if (model.search) liveFields.add(model.search.id);
   const collect = (items: NativePopupRow[]) => {
-    for (const row of items) {
+    for (let i = 0; i < items.length; i += 1) {
+      const row = items[i]!;
       if (row.kind === "textField") liveFields.add(row.id);
       if (row.children) collect(row.children);
     }
@@ -140,26 +144,34 @@ function withEditSequences(
     if (explicit !== undefined) edit.applied = Math.max(edit.applied, explicit);
     return edit.applied;
   };
-  const rows = (items: NativePopupRow[]): NativePopupRow[] =>
-    items.map((row) => ({
-      ...row,
-      ...(row.kind === "textField" ? { editSequence: applied(row.id, row.value, row.editSequence) } : {}),
-      ...(row.children ? { children: rows(row.children) } : {}),
-    }));
-  return {
-    ...model,
-    ...(model.search
-      ? {
-          search: {
-            ...model.search,
-            editSequence: applied(model.search.id, model.search.value, model.search.editSequence),
-          },
-        }
-      : {}),
-    rows: rows(model.rows),
-    ...(model.rail ? { rail: rows(model.rail) } : {}),
-    ...(model.footer ? { footer: rows(model.footer) } : {}),
-    ...(model.searchAccessory ? { searchAccessory: rows([model.searchAccessory])[0]! } : {}),
-    ...(model.columns ? { columns: model.columns.map((column) => ({ ...column, rows: rows(column.rows) })) } : {}),
+  const mapRow = (row: NativePopupRow): NativePopupRow => {
+    const next: NativePopupRow = { ...row };
+    if (row.kind === "textField") next.editSequence = applied(row.id, row.value, row.editSequence);
+    if (row.children) next.children = mapRows(row.children);
+    return next;
   };
+  const mapRows = (items: NativePopupRow[]): NativePopupRow[] => {
+    const out: NativePopupRow[] = [];
+    for (let i = 0; i < items.length; i += 1) out.push(mapRow(items[i]!));
+    return out;
+  };
+  const next: NativePopupDescription = { ...model, rows: mapRows(model.rows) };
+  if (model.search) {
+    next.search = {
+      ...model.search,
+      editSequence: applied(model.search.id, model.search.value, model.search.editSequence),
+    };
+  }
+  if (model.rail) next.rail = mapRows(model.rail);
+  if (model.footer) next.footer = mapRows(model.footer);
+  if (model.searchAccessory) next.searchAccessory = mapRow(model.searchAccessory);
+  if (model.columns) {
+    const columns: NonNullable<NativePopupDescription["columns"]> = [];
+    for (let i = 0; i < model.columns.length; i += 1) {
+      const column = model.columns[i]!;
+      columns.push({ ...column, rows: mapRows(column.rows) });
+    }
+    next.columns = columns;
+  }
+  return next;
 }

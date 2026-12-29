@@ -1,4 +1,5 @@
 import { CLOUD_CHATGPT_SIGN_IN_READY } from "../shared/cloudModelConnections";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { CLOUD_SIGN_IN_ANSWERS, type CloudSignInWait } from "./cloudSignIn";
 import type { CloudStartAnswer } from "./cloudRun";
 import { translate } from "./i18n";
@@ -19,16 +20,24 @@ const setupNames = {
   openrouter: "OpenRouter",
 } as const;
 
+const INVALID_FAMILY_CHAR_RE = /[^a-zA-Z0-9._:@-]/;
+const MACHINE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
 export function cloudSetupName(family: string): string {
   return Object.hasOwn(setupNames, family) ? setupNames[family as keyof typeof setupNames] : family;
 }
 
 function setupFamily(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length <= 128 &&
-    value.split("/").every((part) => part.length > 0 && !/[^a-zA-Z0-9._:@-]/.test(part))
-  );
+  if (typeof value !== "string" || value.length === 0 || value.length > 128) return false;
+  let start = 0;
+  for (let i = 0; i <= value.length; i += 1) {
+    if (i === value.length || value.charCodeAt(i) === 47) {
+      if (i === start) return false;
+      if (INVALID_FAMILY_CHAR_RE.test(value.slice(start, i))) return false;
+      start = i + 1;
+    }
+  }
+  return true;
 }
 
 /// What the card names: the picker's agent family and its model id, when the host said one.
@@ -51,7 +60,8 @@ export const CLOUD_SETUP_LIMIT_MS = 600_000;
 
 /// The refusal's details (`{family, model}`) as the card's need; undefined for anything else.
 export function readCloudSetupNeed(details: unknown): CloudSetupNeed | undefined {
-  const raw = (details && typeof details === "object" ? details : {}) as {
+  if (!details || typeof details !== "object") return undefined;
+  const raw = details as {
     family?: unknown;
     model?: unknown;
     machine?: unknown;
@@ -59,17 +69,18 @@ export function readCloudSetupNeed(details: unknown): CloudSetupNeed | undefined
     error?: unknown;
   };
   if (!setupFamily(raw.family)) return undefined;
-  const model = typeof raw.model === "string" && raw.model.trim() ? raw.model.trim().slice(0, 128) : undefined;
-  const machine =
-    typeof raw.machine === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(raw.machine) ? raw.machine : undefined;
-  const error = typeof raw.error === "string" && raw.error.trim() ? raw.error.trim().slice(0, 240) : undefined;
-  return {
-    family: raw.family,
-    ...(model ? { model } : {}),
-    ...(machine ? { machine } : {}),
-    ...(raw.timedOut === true ? { timedOut: true } : {}),
-    ...(error ? { error } : {}),
-  };
+  const out: CloudSetupNeed = { family: raw.family };
+  if (typeof raw.model === "string") {
+    const trimmed = raw.model.trim();
+    if (trimmed) out.model = trimmed.slice(0, 128);
+  }
+  if (typeof raw.machine === "string" && MACHINE_ID_RE.test(raw.machine)) out.machine = raw.machine;
+  if (raw.timedOut === true) out.timedOut = true;
+  if (typeof raw.error === "string") {
+    const trimmed = raw.error.trim();
+    if (trimmed) out.error = trimmed.slice(0, 240);
+  }
+  return out;
 }
 
 /// The card's single way in: open Settings > Cloud > Cloud models for the family so the person
@@ -92,6 +103,46 @@ export function connectHeldCloudSend(
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
+function defaultCloudSetupSchedule(run: () => void): () => void {
+  const nowAt = Date.now();
+  const dueAt = nowAt + CLOUD_SETUP_LIMIT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let done = false;
+  let stopVisibility: (() => void) | undefined;
+  const cancel = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    timer = undefined;
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  const arm = (delayMs: number) => {
+    // timeout: cloud setup connection wait deadline
+    timer = setTimeout(() => {
+      cancel();
+      run();
+    }, delayMs);
+  };
+  stopVisibility = onPageVisibilityChange((hidden) => {
+    if (done) return;
+    if (hidden) {
+      clearTimeout(timer);
+      timer = undefined;
+      return;
+    }
+    const remaining = dueAt - Date.now();
+    if (remaining > 0) {
+      if (timer === undefined) arm(remaining);
+    } else {
+      cancel();
+      run();
+    }
+  });
+  if (!isPageHidden()) arm(CLOUD_SETUP_LIMIT_MS);
+  return cancel;
+}
+
 /// Runs `action` for start `key` on the card's click and waits for a connection serving `need`'s family,
 /// ending at the first of: the host's answer, the page's withdraw, or `limitMs`. Shaped as a sign-in's
 /// wait (cloudSignIn.ts), so the start goes again the same way (`startAfterSignIn`).
@@ -100,10 +151,7 @@ export function waitForCloudSetUp(
   key: string,
   action: CloudSetupAction,
   need: CloudSetupNeed,
-  schedule = (run: () => void) => {
-    const deadline = setTimeout(run, CLOUD_SETUP_LIMIT_MS);
-    return () => clearTimeout(deadline);
-  },
+  schedule: (run: () => void) => () => void = defaultCloudSetupSchedule,
   machine?: string,
   environment?: string,
 ): CloudSignInWait {
@@ -125,13 +173,14 @@ export function waitForCloudSetUp(
   };
   const cancelDeadline = schedule(() => end({ ...notReady, details: { ...details, timedOut: true } }, true));
   const target = machine ?? need.machine;
-  call("cloud.setUp", {
+  const setupParams: Record<string, unknown> = {
     key,
     action,
     family: need.family,
-    ...(target ? { machine: target } : {}),
-    ...(environment ? { environment } : {}),
-  }).then(
+  };
+  if (target) setupParams.machine = target;
+  if (environment) setupParams.environment = environment;
+  call("cloud.setUp", setupParams).then(
     () => end("signedIn"),
     (error: unknown) => {
       const { code, userMessage, message } = (error ?? {}) as {

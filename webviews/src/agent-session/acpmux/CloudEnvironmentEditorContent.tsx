@@ -3,6 +3,7 @@ import { EnvironmentSheet } from "../../pages/cloud/EnvironmentSheet";
 import { EnvironmentStore } from "../../pages/cloud/environmentStore";
 import { createStrings } from "../../pages/shared/i18n";
 import table from "../../pages/cloud/environment/generated/strings.json";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { postNative } from "./native";
 import { cloudEnvironmentRequest, closeCloudEnvironmentRequest, subscribeCloudEnvironment } from "./cloudEnvironment";
 
@@ -10,9 +11,34 @@ export default function CloudEnvironmentEditorContent() {
   const request = useSyncExternalStore(subscribeCloudEnvironment, cloudEnvironmentRequest);
   const [strings, setStrings] = useState(() => createStrings(table));
   useEffect(() => {
-    const onLanguageChange = () => setStrings(createStrings(table));
-    window.addEventListener("languagechange", onLanguageChange);
-    return () => window.removeEventListener("languagechange", onLanguageChange);
+    const onLanguageChange = () =>
+      setStrings((prev) => {
+        const next = createStrings(table);
+        return next.language === prev.language ? prev : next;
+      });
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      window.addEventListener("languagechange", onLanguageChange);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      window.removeEventListener("languagechange", onLanguageChange);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else {
+        attach();
+        onLanguageChange();
+      }
+    });
+    if (!isPageHidden()) attach();
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, []);
   const [store] = useState(
     () =>
