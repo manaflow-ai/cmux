@@ -10,6 +10,28 @@ import CmuxNextIcons
 /// cmux.com. The App presents it (`app.shareCmux`).
 @MainActor
 public final class ShareCmuxView: NSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct ColorsKey: Equatable {
+        let primary: ColorKey
+        let secondary: ColorKey
+        let caret: ColorKey
+        let hoverFill: ColorKey
+    }
+
     /// cmux's home page, which leads with the Download button (cmux.com/download serves the
     /// classic cmux build). A constant URL (a test parses it); /dev/null stands in rather than a trap.
     public static let downloadURL = URL(string: "https://cmux.com") ?? URL(fileURLWithPath: "/dev/null")
@@ -37,6 +59,8 @@ public final class ShareCmuxView: NSView {
     /// opaque (the only exception is the Reduce Transparency fallback)").
     let surface: OverlaySurfaceView
     private let writeToPasteboard: @MainActor (String) -> Void
+    private var appliedColorsKey: ColorsKey?
+    var colorsApplyCount = 0
 
     /// `writeToPasteboard` puts the copied message on the general pasteboard
     /// (tests record it instead).
@@ -190,12 +214,26 @@ public final class ShareCmuxView: NSView {
 
     private func applyColors() {
         performWithTheme {
-            titleLabel.textColor = Palette.textPrimary
-            bodyLabel.textColor = Palette.textSecondary
-            messageView.textColor = Palette.textPrimary
-            messageView.insertionPointColor = Palette.caret
-            messageScroll.layer?.backgroundColor = Palette.hoverFill.cgColor
-            closeButton.contentTintColor = Palette.textSecondary
+            let primary = Palette.textPrimary
+            let secondary = Palette.textSecondary
+            let caret = Palette.caret
+            let hoverFill = Palette.hoverFill
+            let key = ColorsKey(
+                primary: ColorKey(primary),
+                secondary: ColorKey(secondary),
+                caret: ColorKey(caret),
+                hoverFill: ColorKey(hoverFill)
+            )
+            guard appliedColorsKey != key else { return }
+            appliedColorsKey = key
+            colorsApplyCount += 1
+
+            titleLabel.textColor = primary
+            bodyLabel.textColor = secondary
+            messageView.textColor = primary
+            messageView.insertionPointColor = caret
+            messageScroll.layer?.backgroundColor = hoverFill.cgColor
+            closeButton.contentTintColor = secondary
         }
     }
 

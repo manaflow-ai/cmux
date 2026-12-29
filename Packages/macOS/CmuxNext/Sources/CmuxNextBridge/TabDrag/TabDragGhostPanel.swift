@@ -16,6 +16,11 @@ package import CmuxNextTabs
 /// The panel has a fixed size (the largest card plus shadow room) and only
 /// moves, so a frame costs one window move and a few layer frames.
 package final class TabDragGhostPanel {
+    private struct RenderKey: Equatable {
+        let motion: TabDragGhostMotion
+        let onGlass: Bool
+    }
+
     package let panel: NSPanel
     private let root: GhostRootView
     private let glass: GlassPanelView
@@ -44,6 +49,9 @@ package final class TabDragGhostPanel {
     private var lastMotion: TabDragGhostMotion?
     /// Cached geometry of `tabLayer.shadowPath` so 120Hz translation frames do not reallocate a CGPath.
     private var tabShadowKey: (size: CGSize, corner: CGFloat)?
+    private var appliedRenderKey: RenderKey?
+    var renderApplyCount = 0
+    var thumbnailApplyCount = 0
 
     /// - Parameter onGlass: The image was rendered without a card (`WindowBackdrop.dragCardFill`)
     ///   in the scope it was lifted from, not the app's: a workspace can pin its own background.
@@ -115,6 +123,8 @@ package final class TabDragGhostPanel {
 
     /// The live content preview, when the snapshot arrives.
     package func setThumbnail(_ image: CGImage?) {
+        guard (thumbLayer.contents as AnyObject?) !== (image as AnyObject?) else { return }
+        thumbnailApplyCount += 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         thumbLayer.contents = image
@@ -149,28 +159,37 @@ package final class TabDragGhostPanel {
     /// (`TabDragGhostLayout`): the card unfolds around the tab image, which
     /// never moves under the pointer, and a shrink pivots on the grabbed
     /// point.
-    package func render(_ motion: TabDragGhostMotion) {
+    package func render(_ motion: TabDragGhostMotion, force: Bool = false) {
         lastMotion = motion
+        let key = RenderKey(motion: motion, onGlass: onGlass)
+        guard force || appliedRenderKey != key else { return }
+        appliedRenderKey = key
+        renderApplyCount += 1
+
         let layout = layout(motion)
         let tab = layout.tab
         let c = layout.cardness
         let origin = CGPoint(x: (tab.minX - pad).rounded(), y: (tab.maxY + pad - panelSize.height).rounded())
-        panel.setFrameOrigin(origin)
-        panel.alphaValue = motion.presentedOpacity
+        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+        if panel.alphaValue != motion.presentedOpacity { panel.alphaValue = motion.presentedOpacity }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let tabLocal = tab.offsetBy(dx: -origin.x, dy: -origin.y)
         let current = layout.card.offsetBy(dx: -origin.x, dy: -origin.y)
-        glass.frame = current
-        glass.alphaValue = onGlass ? 1 : c
+        if glass.frame != current { glass.frame = current }
+        let glassAlpha = onGlass ? 1 : c
+        if glass.alphaValue != glassAlpha { glass.alphaValue = glassAlpha }
         let thumbHeight = max(0, current.height - tab.height - inset * 3)
-        thumbLayer.frame = CGRect(x: current.minX + inset, y: current.minY + inset,
-                                  width: max(0, current.width - inset * 2), height: thumbHeight)
-        thumbLayer.opacity = Float(c)
-        tabLayer.frame = tabLocal
+        let thumbFrame = CGRect(x: current.minX + inset, y: current.minY + inset,
+                                width: max(0, current.width - inset * 2), height: thumbHeight)
+        if thumbLayer.frame != thumbFrame { thumbLayer.frame = thumbFrame }
+        let thumbOpacity = Float(c)
+        if thumbLayer.opacity != thumbOpacity { thumbLayer.opacity = thumbOpacity }
+        if tabLayer.frame != tabLocal { tabLayer.frame = tabLocal }
         updateTabShadowPath(for: tabLocal.size)
-        tabLayer.shadowOpacity = onGlass ? 0 : Float(PopupStyle.elevation2.alpha * (1 - c))
+        let shadowOpacity = onGlass ? 0 : Float(PopupStyle.elevation2.alpha * (1 - c))
+        if tabLayer.shadowOpacity != shadowOpacity { tabLayer.shadowOpacity = shadowOpacity }
         let s = layout.scale
         if s != 1 {
             // The root layer's anchor is (0, 0) (AppKit), so the pivot is explicit.
@@ -216,7 +235,7 @@ extension TabDragGhostPanel: ThemeResponsive {
             glass.tintColor = GlassLevel.chrome.tint(Palette.glassTint)
         }
         CATransaction.commit()
-        if let lastMotion { render(lastMotion) }
+        if let lastMotion { render(lastMotion, force: true) }
     }
 }
 
