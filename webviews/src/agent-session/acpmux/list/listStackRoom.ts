@@ -27,7 +27,7 @@
 // Pure: no DOM, and the clock is the caller's (`StackPass.now`). `listEngine.ts` keeps the result and
 // takes it out of the room under the rows.
 
-import { ROWS_MOVED_PX, heldBlank, stackHolds } from "../conversation/roomUnder";
+import { ROWS_MOVED_PX, stackHolds } from "../conversation/roomUnder";
 import { type LayoutGeometry } from "../conversationGeometry";
 import { type AcpmuxRow } from "../model";
 import { indexOfId } from "./listPlacement";
@@ -118,25 +118,24 @@ const NONE: StackRoom = {
   blank: 0,
   until: undefined,
 };
-const BASE_KEYS = [
-  "tray",
-  "notice",
-  "toggled",
-  "space",
-  "queued",
-  "card",
-  "sent",
-  "sentIds",
-  "sentFor",
-  "sentUntil",
-  "sends",
-  "sendUntil",
-  "cleared",
-  "reach",
-  "left",
-  "kept",
-] as const satisfies readonly (keyof StackBase)[];
-const ROOM_KEYS = [...BASE_KEYS, "over", "opened", "blank", "until"] as const satisfies readonly (keyof StackRoom)[];
+type MutableSendRooms = {
+  sent: number;
+  sentIds: readonly string[];
+  sentFor: boolean;
+  sentUntil: number;
+  cleared: number;
+  sendUntil: number;
+  sends: number;
+};
+const SEND_ROOMS_SCRATCH: MutableSendRooms = {
+  sent: 0,
+  sentIds: NO_IDS,
+  sentFor: false,
+  sentUntil: 0,
+  cleared: 0,
+  sendUntil: 0,
+  sends: 0,
+};
 
 /// What a pass knows besides the stack's parts (`stackRoomFor`).
 export type StackPass = {
@@ -200,7 +199,44 @@ export function grewInView(before: PlacedRows & { viewTop: number }, now: Placed
 
 /// `ids`, or `base`'s list when it holds the same ids in the same order.
 function sameIds(base: readonly string[] | undefined, ids: readonly string[]): readonly string[] {
-  return base && base.length === ids.length && ids.every((id, at) => base[at] === id) ? base : ids;
+  if (base === ids) return base;
+  if (!base || base.length !== ids.length) return ids;
+  for (let index = 0; index < ids.length; index += 1) {
+    if (base[index] !== ids[index]) return ids;
+  }
+  return base;
+}
+
+function hasComing(ids: readonly string[], withdrawn: ((id: string) => boolean) | undefined): boolean {
+  const len = ids.length;
+  if (len === 0) return false;
+  if (!withdrawn) return true;
+  for (let index = 0; index < len; index += 1) {
+    if (!withdrawn(ids[index]!)) return true;
+  }
+  return false;
+}
+
+function mergeUniqueIds(first: readonly string[], second: readonly string[]): readonly string[] {
+  const fl = first.length;
+  const sl = second.length;
+  if (fl === 0) return second;
+  if (sl === 0) return first;
+  if (fl + sl <= 8) {
+    const out: string[] = [];
+    for (let index = 0; index < fl; index += 1) {
+      const id = first[index]!;
+      if (!out.includes(id)) out.push(id);
+    }
+    for (let index = 0; index < sl; index += 1) {
+      const id = second[index]!;
+      if (!out.includes(id)) out.push(id);
+    }
+    return out;
+  }
+  const seen = new Set<string>(first);
+  for (let index = 0; index < sl; index += 1) seen.add(second[index]!);
+  return Array.from(seen);
 }
 
 /// The blank room kept under the rows for what left the stack with a send, after a pass.
@@ -229,42 +265,151 @@ function sendRoomsFor(
 ): SendRooms {
   const now = pass.now ?? 0;
   const sends = pass.sends ?? 0;
-  if (!base) return { sent: 0, sentIds: NO_IDS, sentFor: false, sentUntil: 0, cleared: 0, sendUntil: 0, sends };
+  if (!base) {
+    SEND_ROOMS_SCRATCH.sent = 0;
+    SEND_ROOMS_SCRATCH.sentIds = NO_IDS;
+    SEND_ROOMS_SCRATCH.sentFor = false;
+    SEND_ROOMS_SCRATCH.sentUntil = 0;
+    SEND_ROOMS_SCRATCH.cleared = 0;
+    SEND_ROOMS_SCRATCH.sendUntil = 0;
+    SEND_ROOMS_SCRATCH.sends = sends;
+    return SEND_ROOMS_SCRATCH;
+  }
   // Another count in the same chat is a send: its window opens with the pass that hears of it.
   const sendUntil = base.sends !== sends ? now + SEND_WINDOW_MS : base.sendUntil;
   const dropped = Math.max(0, base.space - parts.space);
   // What rows that grew and a stack that grew again fill, once.
   let fill = Math.max(0, parts.space - base.space) + (pass.rowsGrew > ROWS_MOVED_PX ? pass.rowsGrew : 0);
-  const take = (room: number) => {
-    const left = Math.max(0, room - fill);
-    fill -= room - left;
-    return left;
-  };
   const cardDrop = base.card - (parts.card ?? 0);
   const gaveCard = pass.follows && now < sendUntil && cardDrop > ROWS_MOVED_PX ? Math.min(cardDrop, dropped) : 0;
-  const cleared = pass.follows ? take(base.cleared + gaveCard) : 0;
-  const left = base.queued === queued ? NO_IDS : base.queued.filter((id) => !queued.includes(id) && !pass.landed?.(id));
-  const coming = (ids: readonly string[]) => ids.some((id) => !pass.withdrawn?.(id));
-  const onItsWay = coming(left);
+  let cleared = 0;
+  if (pass.follows) {
+    const clearRoom = base.cleared + gaveCard;
+    cleared = Math.max(0, clearRoom - fill);
+    fill -= clearRoom - cleared;
+  }
+  let left: readonly string[] = NO_IDS;
+  if (base.queued !== queued && base.queued.length > 0) {
+    const bq = base.queued;
+    const ql = queued.length;
+    const landed = pass.landed;
+    let acc: string[] | undefined;
+    for (let index = 0; index < bq.length; index += 1) {
+      const id = bq[index]!;
+      if ((ql === 0 || !queued.includes(id)) && !landed?.(id)) {
+        if (!acc) acc = [id];
+        else acc.push(id);
+      }
+    }
+    if (acc) left = acc;
+  }
+  const withdrawn = pass.withdrawn;
+  const onItsWay = hasComing(left, withdrawn);
   const gaveQueue =
     pass.follows && left.length > 0 && (pass.running || onItsWay) && dropped - gaveCard > ROWS_MOVED_PX
       ? dropped - gaveCard
       : 0;
   // The wait is over, or only withdrawn prompts' room is kept and no turn runs to fill it.
-  const gone = now >= base.sentUntil || (!coming(base.sentIds) && !pass.running);
+  const gone = now >= base.sentUntil || (!hasComing(base.sentIds, withdrawn) && !pass.running);
   const held = base.sent > 0 && !gone ? base.sent : 0;
-  const sent = take(held + gaveQueue);
-  if (sent <= 0) return { sent: 0, sentIds: NO_IDS, sentFor: false, sentUntil: 0, cleared, sendUntil, sends };
+  const sentRoom = held + gaveQueue;
+  const sent = Math.max(0, sentRoom - fill);
+  if (sent <= 0) {
+    SEND_ROOMS_SCRATCH.sent = 0;
+    SEND_ROOMS_SCRATCH.sentIds = NO_IDS;
+    SEND_ROOMS_SCRATCH.sentFor = false;
+    SEND_ROOMS_SCRATCH.sentUntil = 0;
+    SEND_ROOMS_SCRATCH.cleared = cleared;
+    SEND_ROOMS_SCRATCH.sendUntil = sendUntil;
+    SEND_ROOMS_SCRATCH.sends = sends;
+    return SEND_ROOMS_SCRATCH;
+  }
   const sentIds = sameIds(
     base.sentIds,
-    held > 0 ? (gaveQueue > 0 ? [...new Set([...base.sentIds, ...left])] : base.sentIds) : left,
+    held > 0 ? (gaveQueue > 0 ? mergeUniqueIds(base.sentIds, left) : base.sentIds) : left,
   );
-  const sentFor = coming(sentIds);
+  const sentFor = hasComing(sentIds, withdrawn);
   // One wait for a prompt on its way. For withdrawn ones the wait starts anew while the turn's rows
   // change, and a pass that changes none (a timer of the view's, another render) leaves it.
   const waits = held > 0 && base.sentFor === sentFor && (sentFor || Math.abs(pass.rowsGrew) <= ROWS_MOVED_PX);
   const sentUntil = waits ? base.sentUntil : now + (sentFor ? SENT_ROOM_MS : WITHDRAWN_ROOM_MS);
-  return { sent, sentIds, sentFor, sentUntil, cleared, sendUntil, sends };
+  SEND_ROOMS_SCRATCH.sent = sent;
+  SEND_ROOMS_SCRATCH.sentIds = sentIds;
+  SEND_ROOMS_SCRATCH.sentFor = sentFor;
+  SEND_ROOMS_SCRATCH.sentUntil = sentUntil;
+  SEND_ROOMS_SCRATCH.cleared = cleared;
+  SEND_ROOMS_SCRATCH.sendUntil = sendUntil;
+  SEND_ROOMS_SCRATCH.sends = sends;
+  return SEND_ROOMS_SCRATCH;
+}
+
+/// `next`, or `base` when it says the same: a frame that changed nothing keeps its object.
+function sameOrNewRoom(
+  base: StackBase | undefined,
+  rooms: SendRooms,
+  tray: number,
+  notice: number,
+  toggled: boolean,
+  space: number,
+  queued: readonly string[],
+  card: number,
+  reach: number | undefined,
+  left: boolean,
+  kept: number,
+  over: number,
+  opened: number,
+  blank: number,
+  until: number | undefined,
+): StackRoom {
+  if (base !== undefined) {
+    const was = base as Partial<StackRoom>;
+    if (
+      was.tray === tray &&
+      was.notice === notice &&
+      was.toggled === toggled &&
+      was.space === space &&
+      was.queued === queued &&
+      was.card === card &&
+      was.sent === rooms.sent &&
+      was.sentIds === rooms.sentIds &&
+      was.sentFor === rooms.sentFor &&
+      was.sentUntil === rooms.sentUntil &&
+      was.sends === rooms.sends &&
+      was.sendUntil === rooms.sendUntil &&
+      was.cleared === rooms.cleared &&
+      was.reach === reach &&
+      was.left === left &&
+      was.kept === kept &&
+      was.over === over &&
+      was.opened === opened &&
+      was.blank === blank &&
+      was.until === until
+    ) {
+      return was as StackRoom;
+    }
+  }
+  return {
+    tray,
+    notice,
+    toggled,
+    space,
+    queued,
+    card,
+    sent: rooms.sent,
+    sentIds: rooms.sentIds,
+    sentFor: rooms.sentFor,
+    sentUntil: rooms.sentUntil,
+    sends: rooms.sends,
+    sendUntil: rooms.sendUntil,
+    cleared: rooms.cleared,
+    reach,
+    left,
+    kept,
+    over,
+    opened,
+    blank,
+    until,
+  };
 }
 
 /**
@@ -284,32 +429,46 @@ export function stackRoomFor(base: StackBase | undefined, parts: StackParts, pas
   const queued = sameIds(base?.queued, parts.queued ?? NO_IDS);
   const sends = pass.sends ?? 0;
   // A stack in the page's flow, or none: nothing reaches over the view.
-  if (!(parts.space > 0)) return queued.length === 0 && sends === 0 ? NONE : same(base, { ...NONE, queued, sends });
+  if (!(parts.space > 0)) {
+    if (queued.length === 0 && sends === 0) return NONE;
+    SEND_ROOMS_SCRATCH.sent = 0;
+    SEND_ROOMS_SCRATCH.sentIds = NO_IDS;
+    SEND_ROOMS_SCRATCH.sentFor = false;
+    SEND_ROOMS_SCRATCH.sentUntil = 0;
+    SEND_ROOMS_SCRATCH.cleared = 0;
+    SEND_ROOMS_SCRATCH.sendUntil = 0;
+    SEND_ROOMS_SCRATCH.sends = sends;
+    return sameOrNewRoom(base, SEND_ROOMS_SCRATCH, 0, 0, false, 0, queued, 0, undefined, false, 0, 0, 0, 0, undefined);
+  }
   const from = base ?? NONE;
   const now = pass.now ?? 0;
   const rooms = sendRoomsFor(base, parts, queued, pass);
+  const card = parts.card ?? 0;
   const clearedQuiet = !pass.running && rooms.cleared > 0 && now >= rooms.sendUntil;
   const clearedWake = !pass.running && rooms.cleared > 0 && now < rooms.sendUntil ? rooms.sendUntil : undefined;
   const sentWake = rooms.sent > 0 ? rooms.sentUntil : undefined;
   const until =
     sentWake !== undefined && clearedWake !== undefined ? Math.min(sentWake, clearedWake) : (sentWake ?? clearedWake);
-  const taken = { space: parts.space, queued, card: parts.card ?? 0, ...rooms };
   if (!pass.follows) {
     const noticeHold = Math.min(parts.notice - from.notice, parts.space);
     const reach = from.reach ?? parts.space - noticeHold + rooms.sent;
-    return same(base, {
-      ...taken,
-      tray: parts.tray,
-      notice: from.notice,
-      toggled: false,
+    return sameOrNewRoom(
+      base,
+      rooms,
+      parts.tray,
+      from.notice,
+      false,
+      parts.space,
+      queued,
+      card,
       reach,
-      left: true,
-      kept: 0,
-      over: parts.space - reach,
-      opened: 0,
-      blank: 0,
+      true,
+      0,
+      parts.space - reach,
+      0,
+      0,
       until,
-    });
+    );
   }
   const holds = stackHolds(
     {
@@ -340,56 +499,86 @@ export function stackRoomFor(base: StackBase | undefined, parts: StackParts, pas
   const kept =
     from.reach !== undefined && (from.left || from.kept > ROWS_MOVED_PX) ? Math.max(0, from.reach - grew - own) : 0;
   const reach = own + (kept > ROWS_MOVED_PX ? kept : 0);
-  return same(base, {
-    ...taken,
-    tray: holds.trayBase,
-    notice: parts.notice - holds.noticeHold,
-    toggled: from.toggled && parts.tray > 0 && !spent,
+  const blank = Math.max(0, -holds.trayHold) + Math.max(0, -holds.noticeHold) + (clearedQuiet ? rooms.cleared : 0);
+  return sameOrNewRoom(
+    base,
+    rooms,
+    holds.trayBase,
+    parts.notice - holds.noticeHold,
+    from.toggled && parts.tray > 0 && !spent,
+    parts.space,
+    queued,
+    card,
     reach,
-    left: false,
-    kept: reach - own,
-    over: parts.space - reach,
-    opened: Math.max(0, holds.trayHold),
-    blank: heldBlank({ tailHold: 0, ...holds }) + (clearedQuiet ? rooms.cleared : 0),
+    false,
+    reach - own,
+    parts.space - reach,
+    Math.max(0, holds.trayHold),
+    blank,
     until,
-  });
-}
-
-/// `next`, or `base` when it says the same: a frame that changed nothing keeps its object.
-function same(base: StackBase | undefined, next: StackRoom): StackRoom {
-  const was = base as Partial<StackRoom> | undefined;
-  return was && ROOM_KEYS.every((key) => was[key] === next[key]) ? (was as StackRoom) : next;
+  );
 }
 
 /// `base` with other values: nothing of a frame's own.
-function based(base: StackBase, next: Partial<StackBase>): StackBase {
-  const out = {} as Record<string, unknown>;
-  for (const key of BASE_KEYS) out[key] = key in next ? next[key] : base[key];
-  return out as StackBase;
+function makeBase(
+  base: StackBase,
+  tray: number,
+  notice: number,
+  toggled: boolean,
+  sent: number,
+  sentIds: readonly string[],
+  sentFor: boolean,
+  sentUntil: number,
+  cleared: number,
+  reach: number | undefined,
+  left: boolean,
+  kept: number,
+): StackBase {
+  return {
+    tray,
+    notice,
+    toggled,
+    space: base.space,
+    queued: base.queued,
+    card: base.card,
+    sent,
+    sentIds,
+    sentFor,
+    sentUntil,
+    sends: base.sends,
+    sendUntil: base.sendUntil,
+    cleared,
+    reach,
+    left,
+    kept,
+  };
 }
 
 /// `base` with the reader's toggle in the tray set or spent.
 export const stackToggled = (base: StackBase, toggled: boolean): StackBase =>
-  base.toggled === toggled ? base : based(base, { toggled });
+  base.toggled === toggled
+    ? base
+    : makeBase(
+        base,
+        base.tray,
+        base.notice,
+        toggled,
+        base.sent,
+        base.sentIds,
+        base.sentFor,
+        base.sentUntil,
+        base.cleared,
+        base.reach,
+        base.left,
+        base.kept,
+      );
 
 /// What the room has taken once it takes all of `parts` (Jump to latest, a send): nothing lies over
 /// the rows' foot and no blank room is held. `base` itself when that is so already.
 export function stackTaken(base: StackBase, parts: StackParts): StackBase {
   const taken = !base.toggled && Math.abs(base.tray - parts.tray) <= 0.5 && Math.abs(base.notice - parts.notice) <= 0.5;
   if (taken && base.sent <= 0 && base.cleared <= 0 && base.kept <= 0 && !base.left) return base;
-  return based(base, {
-    tray: parts.tray,
-    notice: parts.notice,
-    toggled: false,
-    sent: 0,
-    sentIds: NO_IDS,
-    sentFor: false,
-    sentUntil: 0,
-    cleared: 0,
-    reach: undefined,
-    left: false,
-    kept: 0,
-  });
+  return makeBase(base, parts.tray, parts.notice, false, 0, NO_IDS, false, 0, 0, undefined, false, 0);
 }
 
 /// What the room has taken once the blank room held goes (the still view's timer): the part of the tray
@@ -404,15 +593,37 @@ export function stackBlankGiven(
   const dropCleared =
     base.cleared > 0 && options?.running !== true && (options?.now === undefined || options.now >= base.sendUntil);
   if (base.tray <= parts.tray && base.notice <= parts.notice && !dropCleared) return base;
-  return based(base, {
-    tray: Math.min(base.tray, parts.tray),
-    notice: Math.min(base.notice, parts.notice),
-    ...(dropCleared ? { cleared: 0 } : {}),
-  });
+  return makeBase(
+    base,
+    Math.min(base.tray, parts.tray),
+    Math.min(base.notice, parts.notice),
+    base.toggled,
+    base.sent,
+    base.sentIds,
+    base.sentFor,
+    base.sentUntil,
+    dropCleared ? 0 : base.cleared,
+    base.reach,
+    base.left,
+    base.kept,
+  );
 }
 
 /// What the room has taken once it takes the tray as it is under a view that stops following (the
 /// reader's wheel past the end over a list they opened): the next pass takes the stack's reach anew.
 export function stackTrayGiven(base: StackBase, parts: StackParts): StackBase {
-  return based(base, { tray: parts.tray, toggled: false, reach: undefined, kept: 0 });
+  return makeBase(
+    base,
+    parts.tray,
+    base.notice,
+    false,
+    base.sent,
+    base.sentIds,
+    base.sentFor,
+    base.sentUntil,
+    base.cleared,
+    undefined,
+    base.left,
+    0,
+  );
 }

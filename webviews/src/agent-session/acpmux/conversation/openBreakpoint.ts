@@ -20,6 +20,7 @@ export const DRAWN_ROWS_KEPT = 4000;
 export class ChatRows {
   readonly #keys = new Set<string>();
   readonly #kept: number;
+  #last: string | undefined;
 
   constructor(kept = DRAWN_ROWS_KEPT) {
     this.#kept = kept;
@@ -35,13 +36,19 @@ export class ChatRows {
 
   /// Row `key` drew now: kept as the newest, and the oldest go past the bound.
   add(key: string): void {
-    this.#keys.delete(key);
-    this.#keys.add(key);
-    while (this.#keys.size > this.#kept) {
-      const oldest = this.#keys.values().next().value;
-      if (oldest === undefined) break;
-      this.#keys.delete(oldest);
+    if (this.#kept <= 0) {
+      if (this.#keys.size > 0) this.#keys.clear();
+      this.#last = undefined;
+      return;
     }
+    if (key === this.#last) return;
+    const existed = this.#keys.delete(key);
+    this.#keys.add(key);
+    if (!existed && this.#keys.size > this.#kept) {
+      const oldest = this.#keys.values().next().value;
+      if (oldest !== undefined) this.#keys.delete(oldest);
+    }
+    this.#last = key;
   }
 }
 
@@ -50,6 +57,8 @@ export class ChatDrawn {
   readonly #chats = new Map<string, ChatRows>();
   readonly #kept: number;
   readonly #rowsKept: number;
+  #lastSession: string | undefined;
+  #lastRows: ChatRows | undefined;
 
   constructor(kept = DRAWN_CHATS_KEPT, rowsKept = DRAWN_ROWS_KEPT) {
     this.#kept = kept;
@@ -58,15 +67,26 @@ export class ChatDrawn {
 
   /// The drawn rows of chat `session`, made the most recently opened.
   open(session: string): ChatRows {
+    if (session === this.#lastSession && this.#lastRows !== undefined && this.#kept > 0) return this.#lastRows;
     let rows = this.#chats.get(session);
-    if (rows) this.#chats.delete(session);
-    else rows = new ChatRows(this.#rowsKept);
-    this.#chats.set(session, rows);
-    while (this.#chats.size > this.#kept) {
-      const oldest = this.#chats.keys().next().value;
-      if (oldest === undefined) break;
-      this.#chats.delete(oldest);
+    if (rows !== undefined) {
+      this.#chats.delete(session);
+    } else {
+      rows = new ChatRows(this.#rowsKept);
     }
+    if (this.#kept <= 0) {
+      if (this.#chats.size > 0) this.#chats.clear();
+      this.#lastSession = undefined;
+      this.#lastRows = undefined;
+      return rows;
+    }
+    this.#chats.set(session, rows);
+    if (this.#chats.size > this.#kept) {
+      const oldest = this.#chats.keys().next().value;
+      if (oldest !== undefined) this.#chats.delete(oldest);
+    }
+    this.#lastSession = session;
+    this.#lastRows = rows;
     return rows;
   }
 
@@ -106,7 +126,8 @@ export const drawnKey = (row: DrawnRow): string =>
 
 /// Whether a row's time is already on this computer's clock: a prompt the pane echoed before the
 /// host had it (direct.ts, `local-` ids) and the running turn's live line (turns.ts moves it).
-const onLocalClock = (row: Pick<AcpmuxRow, "id" | "below">) => row.below === true || row.id.startsWith("local-");
+const onLocalClock = (row: Pick<AcpmuxRow, "id" | "below">) =>
+  row.below === true || (row.id.length >= 6 && row.id.charCodeAt(0) === 108 && row.id.startsWith("local-"));
 
 /// Whether a row that arrived now happened after the chat was opened (`openedAt`, the open's tick on
 /// this computer's clock), and so may take a live entrance. A host row's time is the agent host's clock;
