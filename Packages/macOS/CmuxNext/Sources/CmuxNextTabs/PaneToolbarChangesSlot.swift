@@ -47,18 +47,16 @@ final class PaneToolbarChangesSlot {
     /// Called whenever `progress` or collapsing ownership changes so the toolbar updates width and layout.
     var onStep: (@MainActor () -> Void)?
 
-    private var _motion: TimedProgress?
-
     /// Steps on the window's `MotionClock` so toolbar width, button motion, and tab-strip reflow commit together.
-    var motion: TimedProgress {
-        if let existing = _motion { return existing }
+    private(set) var motion: TimedProgress?
+    var collapsingButton: TitlebarBandButton? { collapsing?.button }
+
+    private func ensureMotion() -> TimedProgress {
+        if let existing = motion { return existing }
         let created = TimedProgress { [weak self] t in self?.step(t) }
-        _motion = created
+        motion = created
         return created
     }
-
-    var isAnimating: Bool { _motion?.isRunning ?? false }
-    var collapsingButton: TitlebarBandButton? { collapsing?.button }
 
     /// Layer scale factor for the `changes` button at `progress` (`0.6` at `0` up to `1.0` at `1`).
     static func scale(for progress: CGFloat) -> CGFloat { 0.6 + 0.4 * min(max(progress, 0), 1) }
@@ -96,11 +94,11 @@ final class PaneToolbarChangesSlot {
         return Motion.tabs.duration(expanding ? .appear : .disappear, in: window)
     }
 
-    func stop() { _motion?.stop(); expandCompletion = nil }
+    func stop() { motion?.stop(); expandCompletion = nil }
 
     /// Immediately settles any in-flight animation to its target and removes finished collapsing views.
     func settle() {
-        if let active = _motion, active.isRunning {
+        if let active = motion, active.isRunning {
             active.motionSettle()
         } else if collapsing != nil && targetProgress <= 0 {
             removeCollapsingViews()
@@ -111,7 +109,7 @@ final class PaneToolbarChangesSlot {
 
     /// Stops animation, removes any collapsing views, and sets settled state for `present`.
     func snap(present: Bool) {
-        _motion?.stop()
+        motion?.stop()
         expandCompletion = nil
         removeCollapsingViews()
         let value: CGFloat = present ? 1 : 0
@@ -120,7 +118,7 @@ final class PaneToolbarChangesSlot {
 
     /// Detaches and returns any collapsing views so the toolbar can fade them out with the rest of the row.
     func takeCollapsingViews() -> [NSView] {
-        _motion?.stop()
+        motion?.stop()
         expandCompletion = nil
         guard let c = collapsing else { return [] }
         collapsing = nil
@@ -132,13 +130,13 @@ final class PaneToolbarChangesSlot {
     func takeCollapsing(matching item: PaneTabRowTool, glass: Bool) -> Collapsing? {
         guard let c = collapsing, c.item.symbol == item.symbol, c.item.text == item.text,
               c.item.glass == item.glass, (c.glassSurface != nil) == glass else { return nil }
-        _motion?.stop(); expandCompletion = nil; collapsing = nil
+        motion?.stop(); expandCompletion = nil; collapsing = nil
         return c
     }
 
     /// Animates `changes` expanding from current `progress` to `1`.
     func animateExpand(in view: NSView, duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
-        _motion?.stop()
+        motion?.stop()
         removeCollapsingViews()
         expandCompletion = nil
         startProgress = progress
@@ -149,14 +147,14 @@ final class PaneToolbarChangesSlot {
             return
         }
         expandCompletion = completion
-        let active = motion
+        let active = ensureMotion()
         active.activeCurve = TimedProgress.curve
         active.run(duration: duration, in: view, trace: "toolbar.changes.expand")
     }
 
     /// Keeps `collapsing` mounted while animating `changes` from current `progress` down to `0`.
     func animateCollapse(collapsing next: Collapsing, in view: NSView, duration: TimeInterval) {
-        _motion?.stop()
+        motion?.stop()
         expandCompletion = nil
         removeCollapsingViews()
         guard duration > 0, progress > 0 else {
@@ -168,7 +166,7 @@ final class PaneToolbarChangesSlot {
         collapsing = next
         startProgress = progress
         targetProgress = 0
-        let active = motion
+        let active = ensureMotion()
         active.activeCurve = TimedProgress.curve
         active.run(duration: duration, in: view, trace: "toolbar.changes.collapse")
     }
@@ -314,6 +312,7 @@ final class PaneToolbarChangesSlot {
                 CATransaction.commit()
             }
         } else {
+            button.alphaValue = revealAlpha
             glass?.alphaValue = revealAlpha
             resetLayerTransform(button)
         }
@@ -354,6 +353,8 @@ final class PaneToolbarChangesSlot {
             for (index, tool) in items.enumerated() { bar.configureNativeButton(bar.nativeButtons[index], index: index, item: tool) }
             if dur > 0 {
                 bar.reveal.remove(button)
+                let revealAlpha: CGFloat = bar.reveal.isRevealed ? 1 : bar.reveal.restAlpha
+                Self.applyVisuals(to: button, glass: glass, progress: progress, revealAlpha: revealAlpha)
                 animateExpand(in: bar, duration: dur) { [weak bar, weak button, weak glass] in
                     guard let bar, let button, bar.nativeButtons.contains(where: { $0 === button }) else { return }
                     bar.reveal.add(button)
@@ -374,6 +375,8 @@ final class PaneToolbarChangesSlot {
         bar.nativeItems = items
         for (index, tool) in items.enumerated() { bar.configureNativeButton(bar.nativeButtons[index], index: index, item: tool) }
         bar.reveal.remove(button)
+        let revealAlpha: CGFloat = bar.reveal.isRevealed ? 1 : bar.reveal.restAlpha
+        Self.applyVisuals(to: button, glass: glass, progress: progress, revealAlpha: revealAlpha)
         (button.isEnabled, button.pressMenu, button.menuProvider, button.onMenuOpenChange) = (false, nil, nil, nil)
         let next = Collapsing(item: oldItem, button: button, glassSurface: glass, nativeOffset: oldIndex)
         animateCollapse(collapsing: next, in: bar, duration: Self.duration(expanding: false, in: bar))

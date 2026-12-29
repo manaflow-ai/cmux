@@ -88,7 +88,7 @@ struct PaneToolbarChangesSlotAnimationTests {
 
         offWindow.show(nativeItems: Self.toolsWithoutDiff)
         offWindow.layoutSubtreeIfNeeded()
-        #expect(!offWindow.changesSlot.isAnimating)
+        #expect(!(offWindow.changesSlot.motion?.isRunning ?? false))
         #expect(offWindow.changesSlot.collapsing == nil)
         #expect(changesButton.superview == nil, "collapsed button must be removed cleanly")
         #expect(abs(offWindow.tabRowWidth - expectedWidth(for: offWindow)) < 0.01)
@@ -98,7 +98,7 @@ struct PaneToolbarChangesSlotAnimationTests {
 
         offWindow.show(nativeItems: Self.toolsWithDiff)
         offWindow.layoutSubtreeIfNeeded()
-        #expect(!offWindow.changesSlot.isAnimating)
+        #expect(!(offWindow.changesSlot.motion?.isRunning ?? false))
         #expect(abs(offWindow.tabRowWidth - fullWidth) < 0.01)
         #expect(offWindow.nativeButtons[1].alphaValue == 1)
 
@@ -114,13 +114,13 @@ struct PaneToolbarChangesSlotAnimationTests {
 
         bar.show(nativeItems: Self.toolsWithoutDiff)
         bar.layoutSubtreeIfNeeded()
-        #expect(!bar.changesSlot.isAnimating)
+        #expect(!(bar.changesSlot.motion?.isRunning ?? false))
         #expect(bar.changesSlot.collapsing == nil)
         #expect(abs(bar.tabRowWidth - expectedWidth(for: bar)) < 0.01)
 
         bar.show(nativeItems: Self.toolsWithDiff)
         bar.layoutSubtreeIfNeeded()
-        #expect(!bar.changesSlot.isAnimating)
+        #expect(!(bar.changesSlot.motion?.isRunning ?? false))
         #expect(abs(bar.tabRowWidth - fullWidth) < 0.01)
     }
 
@@ -152,7 +152,7 @@ struct PaneToolbarChangesSlotAnimationTests {
         }
 
         if canAnimate {
-            try #require(bar.changesSlot.isAnimating)
+            try #require((bar.changesSlot.motion?.isRunning ?? false))
             try #require(bar.changesSlot.collapsingButton === outgoingChanges)
             #expect(outgoingChanges.superview === bar, "collapsing button stays mounted during collapse")
             #expect(!outgoingChanges.isEnabled)
@@ -165,7 +165,7 @@ struct PaneToolbarChangesSlotAnimationTests {
 
             for stepIndex in 1..<steps {
                 container.needsLayout = false
-                _ = bar.changesSlot.motion.motionStep(dt)
+                _ = bar.changesSlot.motion?.motionStep(dt)
                 #expect(container.needsLayout, "superview must be marked for layout on every animation tick")
                 bar.layoutSubtreeIfNeeded()
 
@@ -186,13 +186,13 @@ struct PaneToolbarChangesSlotAnimationTests {
             }
 
             // Finish collapse.
-            _ = bar.changesSlot.motion.motionStep(dt)
-            bar.changesSlot.motion.motionSettle()
+            _ = bar.changesSlot.motion?.motionStep(dt)
+            bar.changesSlot.motion?.motionSettle()
             bar.layoutSubtreeIfNeeded()
         }
 
         let width4 = expectedWidth(for: bar)
-        #expect(!bar.changesSlot.isAnimating)
+        #expect(!(bar.changesSlot.motion?.isRunning ?? false))
         #expect(bar.changesSlot.collapsing == nil)
         #expect(outgoingChanges.superview == nil, "collapsed button must be removed once progress reaches 0")
         #expect(abs(bar.tabRowWidth - width4) < 0.01)
@@ -211,7 +211,7 @@ struct PaneToolbarChangesSlotAnimationTests {
         }
 
         if canAnimate && expandDuration > 0 {
-            try #require(bar.changesSlot.isAnimating)
+            try #require((bar.changesSlot.motion?.isRunning ?? false))
             #expect(abs(bar.tabRowWidth - width4) < 0.01, "expand starts continuously from collapsed width")
             let steps = 6
             let dt = expandDuration / Double(steps)
@@ -219,7 +219,7 @@ struct PaneToolbarChangesSlotAnimationTests {
             var previousAlpha: CGFloat = 0
 
             for stepIndex in 1..<steps {
-                _ = bar.changesSlot.motion.motionStep(dt)
+                _ = bar.changesSlot.motion?.motionStep(dt)
                 bar.layoutSubtreeIfNeeded()
 
                 let w = bar.tabRowWidth
@@ -230,12 +230,12 @@ struct PaneToolbarChangesSlotAnimationTests {
                 previousAlpha = alpha
             }
 
-            _ = bar.changesSlot.motion.motionStep(dt)
-            bar.changesSlot.motion.motionSettle()
+            _ = bar.changesSlot.motion?.motionStep(dt)
+            bar.changesSlot.motion?.motionSettle()
             bar.layoutSubtreeIfNeeded()
         }
 
-        #expect(!bar.changesSlot.isAnimating)
+        #expect(!(bar.changesSlot.motion?.isRunning ?? false))
         #expect(abs(bar.tabRowWidth - width5) < 0.01)
         #expect(abs(bar.intrinsicContentSize.width - width5) < 0.01)
         #expect(expandedChanges.alphaValue == 1)
@@ -265,7 +265,7 @@ struct PaneToolbarChangesSlotAnimationTests {
 
         // Start collapsing, step halfway.
         bar.show(nativeItems: Self.toolsWithoutDiff)
-        _ = bar.changesSlot.motion.motionStep(collapseDuration / 2)
+        _ = bar.changesSlot.motion?.motionStep(collapseDuration / 2)
         bar.layoutSubtreeIfNeeded()
 
         let midCollapseProgress = bar.changesSlot.progress
@@ -281,7 +281,7 @@ struct PaneToolbarChangesSlotAnimationTests {
         #expect(abs(bar.tabRowWidth - midCollapseWidth) < 0.01, "reversal must keep width continuous")
 
         // Step partway through expand, then reverse back to collapse!
-        _ = bar.changesSlot.motion.motionStep(expandDuration / 3)
+        _ = bar.changesSlot.motion?.motionStep(expandDuration / 3)
         bar.layoutSubtreeIfNeeded()
         let midExpandProgress = bar.changesSlot.progress
         let midExpandWidth = bar.tabRowWidth
@@ -294,16 +294,16 @@ struct PaneToolbarChangesSlotAnimationTests {
         #expect(abs(bar.tabRowWidth - midExpandWidth) < 0.01)
 
         // Settle collapse to 0 cleanly.
-        bar.changesSlot.motion.motionSettle()
+        bar.changesSlot.motion?.motionSettle()
         bar.layoutSubtreeIfNeeded()
-        #expect(!bar.changesSlot.isAnimating)
+        #expect(!(bar.changesSlot.motion?.isRunning ?? false))
         #expect(bar.changesSlot.collapsing == nil)
         #expect(originalChanges.superview == nil)
         #expect(abs(bar.tabRowWidth - expectedWidth(for: bar)) < 0.01)
 
         // Expand cleanly back to full width5.
         bar.show(nativeItems: Self.toolsWithDiff)
-        bar.changesSlot.motion.motionSettle()
+        bar.changesSlot.motion?.motionSettle()
         bar.layoutSubtreeIfNeeded()
         #expect(abs(bar.tabRowWidth - width5) < 0.01)
     }
@@ -380,13 +380,13 @@ struct PaneToolbarChangesSlotAnimationTests {
         bar.reveal.remove(changesButton)
         changesButton.isEnabled = false
         bar.changesSlot.animateCollapse(collapsing: collapsing, in: bar, duration: 0.2)
-        #expect(bar.changesSlot.isAnimating)
+        #expect((bar.changesSlot.motion?.isRunning ?? false))
 
         var previousWidth = width5
         var previousAlpha: CGFloat = 1
         var previousInspectorX = inspectorBefore.minX
         for _ in 1...4 {
-            _ = bar.changesSlot.motion.motionStep(0.04)
+            _ = bar.changesSlot.motion?.motionStep(0.04)
             bar.layoutSubtreeIfNeeded()
             let w = bar.tabRowWidth
             let alpha = changesButton.alphaValue
@@ -405,12 +405,53 @@ struct PaneToolbarChangesSlotAnimationTests {
         }
 
         // Settle collapse to 0 cleanly.
-        bar.changesSlot.motion.motionSettle()
+        bar.changesSlot.motion?.motionSettle()
         bar.layoutSubtreeIfNeeded()
-        #expect(!bar.changesSlot.isAnimating)
+        #expect(!(bar.changesSlot.motion?.isRunning ?? false))
         #expect(bar.changesSlot.collapsing == nil)
         #expect(changesButton.superview == nil)
         #expect(abs(bar.tabRowWidth - width4Expected) < 0.01)
         #expect(abs((bar.nativeButtons[1].frame.minX - bar.nativeButtons[0].frame.maxX) - PaneToolbarView.toolGap) < 0.01)
+    }
+
+    @Test func minimalModeHiddenControlsNeverFlashDuringCollapseOrExpand() {
+        let previousOverride = Motion.reduceMotionOverride
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = previousOverride }
+
+        let (window, _, bar) = makeOnWindowBar()
+        defer { window.close() }
+        bar.reveal.isEnabled = true
+        bar.reveal.restAlpha = 0
+        bar.reveal.setPointerInside(false)
+
+        bar.show(nativeItems: Self.toolsWithDiff)
+        bar.layoutSubtreeIfNeeded()
+        let outgoing = bar.nativeButtons[1]
+        #expect(outgoing.alphaValue == 0, "Minimal Mode hides toolbar buttons at rest")
+
+        // Clearing diff in Minimal Mode must never flash the collapsing button visible on frame 0 or mid-collapse.
+        bar.show(nativeItems: Self.toolsWithoutDiff)
+        #expect(outgoing.alphaValue == 0, "reveal.remove must not flash collapsing button before layout")
+        bar.layoutSubtreeIfNeeded()
+        #expect(outgoing.alphaValue == 0, "collapsing button must remain at alpha 0 in Minimal Mode at progress 1")
+        _ = bar.changesSlot.motion?.motionStep(0.05)
+        bar.layoutSubtreeIfNeeded()
+        #expect(outgoing.alphaValue == 0, "collapsing button must remain at alpha 0 mid-collapse in Minimal Mode")
+        bar.changesSlot.settle()
+        bar.layoutSubtreeIfNeeded()
+
+        // Re-adding diff in Minimal Mode must also keep alpha at 0 while hidden at rest.
+        bar.show(nativeItems: Self.toolsWithDiff)
+        let incoming = bar.nativeButtons[1]
+        #expect(incoming.alphaValue == 0)
+        bar.layoutSubtreeIfNeeded()
+        #expect(incoming.alphaValue == 0)
+        _ = bar.changesSlot.motion?.motionStep(0.05)
+        bar.layoutSubtreeIfNeeded()
+        #expect(incoming.alphaValue == 0)
+        bar.changesSlot.settle()
+        bar.layoutSubtreeIfNeeded()
+        #expect(incoming.alphaValue == 0)
     }
 }
