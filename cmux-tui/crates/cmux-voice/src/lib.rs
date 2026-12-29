@@ -137,7 +137,11 @@ impl VoiceSession {
             }
             VoiceEvent::AgentText { text } if self.state == VoiceState::Thinking => {
                 if !text.is_empty() {
-                    self.response.push_str(&text);
+                    if self.response.is_empty() && self.response.capacity() < text.len() {
+                        self.response = text;
+                    } else {
+                        self.response.push_str(&text);
+                    }
                     self.has_unread = true;
                 }
                 Vec::new()
