@@ -149,21 +149,26 @@ struct PaletteHighlightPrewarmTests {
 
         // 2. Global Search open-tab and open-chat-tab rows carry .tab hoverTarget and prewarm on highlight/hover.
         let openTerm = GlobalSearchChatSource.OpenTab(
-            tabID: "tab-term-1", title: "Shell", place: "Alpha", symbol: "terminal",
+            tabID: "tab-term-1", title: "Shell", place: "Alpha",
+            acpmuxSessionID: nil, harnessSessionID: nil, symbol: "terminal",
             reveal: { _ in }, revealChat: { _ in }
         )
         let openChat = GlobalSearchChatSource.OpenTab(
-            tabID: "tab-chat-1", title: "Agent", place: "Beta", symbol: "bubble.left.and.text.bubble.right",
+            tabID: "tab-chat-1", title: "Agent", place: "Beta",
+            acpmuxSessionID: "sess-1", harnessSessionID: nil, symbol: "bubble.left.and.text.bubble.right",
             reveal: { _ in }, revealChat: { _ in }
         )
-        let corpusHit = GlobalSearchCorpus.Hit(tabID: "tab-term-1", line: "needle in shell", count: 1, origin: .terminal)
+        let corpusHit = GlobalSearchCorpus.Hit(
+            tabID: "tab-term-1", line: "needle in shell", origin: .terminal, count: 1, titleMatched: false
+        )
         let chatHit = GlobalSearchChatHit(
-            id: "chat-1", title: "Agent", line: "needle in chat", matches: 1,
-            harness: "claude", host: nil, target: .openTab("tab-chat-1"), revealTurn: nil
+            id: "chat-1", line: "needle in chat", title: "Agent", harness: "claude", host: nil,
+            matches: 1, isAnswer: false, sessionID: "sess-1", agentSessionID: nil,
+            target: .agentChat(key: "tab-chat-1", reveal: nil)
         )
         let labels = GlobalSearchChatSource.Labels(
-            prompt: "Search", reading: "Searching", nothing: "None", show: "Open",
-            copyLine: "Copy", matches: { "\($0)" }, limited: { "Limited \($0)" }, unreadable: { "Unreadable \($0)" }
+            prompt: "Search", show: "Open", copyLine: "Copy", noMatches: "None",
+            limited: { "Limited \($0)" }, unreadable: { "Unreadable \($0)" }, matches: { "\($0)" }
         )
         let rows = GlobalSearchChatSource.items(
             [corpusHit], limited: false, unreadable: 0, chatHits: [chatHit], words: ["needle"],
