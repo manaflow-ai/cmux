@@ -117,3 +117,113 @@ fn debug_never_shows_a_value() {
         assert!(!text.contains(value), "{text}");
     }
 }
+
+#[test]
+fn dns_name_and_host_pattern_match_reference_on_edge_cases() {
+    fn ref_dns_name(host: &str) -> bool {
+        if host.is_empty() || host.len() > 253 {
+            return false;
+        }
+        let labels: Vec<&str> = host.split('.').collect();
+        if labels.len() < 2 {
+            return false;
+        }
+        let label_ok = |l: &str| {
+            !l.is_empty()
+                && l.len() <= 63
+                && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+        };
+        labels.iter().all(|l| label_ok(l))
+            && labels
+                .last()
+                .is_some_and(|l| l.bytes().next().is_some_and(|b| b.is_ascii_lowercase()))
+    }
+
+    let max_label = "a".repeat(63);
+    let over_label = "a".repeat(64);
+    let exact_253 =
+        format!("{}.{}.{}.{}", "a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(61));
+    assert_eq!(exact_253.len(), 253);
+    let over_254 = format!("{exact_253}e");
+    assert_eq!(over_254.len(), 254);
+
+    let cases: Vec<String> = vec![
+        String::new(),
+        ".".into(),
+        "a.".into(),
+        ".a".into(),
+        "a..b".into(),
+        "localhost".into(),
+        "a.b".into(),
+        "a.1".into(),
+        "1.2.3.4".into(),
+        "1.a".into(),
+        "-a.b".into(),
+        "a-.b".into(),
+        "a.-b".into(),
+        "a.b-".into(),
+        "a-b.c-d".into(),
+        "A.b".into(),
+        "a_b.com".into(),
+        format!("{max_label}.com"),
+        format!("{over_label}.com"),
+        exact_253,
+        over_254,
+        "sub.domain.co.uk".into(),
+        "xn--bcher-kva.example".into(),
+    ];
+    for case in &cases {
+        assert_eq!(dns_name(case), ref_dns_name(case), "dns_name parity failed for {case:?}");
+    }
+    // Port boundary parity
+    assert!(HostPattern::parse("a.b:1").is_some());
+    assert!(HostPattern::parse("a.b:65535").is_some());
+    assert!(HostPattern::parse("a.b:65536").is_none());
+    assert!(HostPattern::parse("a.b:0").is_none());
+    assert!(HostPattern::parse("a.b:0443").is_none());
+    assert!(HostPattern::parse("a.b:999999").is_none());
+    assert_eq!(placeholder("TOKEN"), "cmux-secret://TOKEN");
+}
+
+#[test]
+fn substitute_text_and_basic_header_parity_small_and_large() {
+    let p = policy();
+    // Disallowed placeholders produce None without altering output
+    assert!(
+        p.substitute_text("prefix cmux-secret://UNKNOWN suffix", "api.github.com", 443).is_none()
+    );
+    assert!(p.substitute_text("cmux-secret://GITHUB_TOKEN", "evil.test", 443).is_none());
+    assert!(
+        Policy::default()
+            .substitute_text("cmux-secret://GITHUB_TOKEN", "api.github.com", 443)
+            .is_none()
+    );
+    assert!(
+        Policy::default()
+            .substitute_header("Bearer cmux-secret://GITHUB_TOKEN", "api.github.com", 443)
+            .is_none()
+    );
+
+    // Mixed disallowed-first then allowed (tests lazy prefix copy)
+    let (out, names) = p
+        .substitute_text(
+            "x=cmux-secret://UNKNOWN y=cmux-secret://NOWHERE z=cmux-secret://GITHUB_TOKEN tail",
+            "api.github.com",
+            443,
+        )
+        .unwrap();
+    assert_eq!(out.as_str(), "x=cmux-secret://UNKNOWN y=cmux-secret://NOWHERE z=ghp_real tail");
+    assert_eq!(names, ["GITHUB_TOKEN"]);
+
+    // Large Basic header (> 512 decoded bytes) exercises the heap fallback path identically
+    let engine = base64::engine::general_purpose::STANDARD;
+    let long_user = "u".repeat(600);
+    let plain_in = format!("{long_user}:cmux-secret://GITHUB_TOKEN");
+    let plain_expected = format!("{long_user}:ghp_real");
+    let hdr = format!("basic {}", engine.encode(&plain_in));
+    let (out, names) = p.substitute_header(&hdr, "github.com", 443).unwrap();
+    assert_eq!(out.as_str(), format!("basic {}", engine.encode(&plain_expected)));
+    assert_eq!(names, ["GITHUB_TOKEN"]);
+}

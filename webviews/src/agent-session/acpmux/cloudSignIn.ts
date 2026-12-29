@@ -1,3 +1,4 @@
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { CloudStartAnswer } from "./cloudRun";
 
 /// A Cloud start's inline sign-in. The page owns it: the card's waiting state, the wait's deadline
@@ -31,27 +32,67 @@ function refusal(error: unknown): CloudStartAnswer {
   const { code, message, userMessage } = (error ?? {}) as { code?: unknown; message?: unknown; userMessage?: unknown };
   if (typeof code !== "string" || code === "not_signed_in") return CLOUD_SIGN_IN_ANSWERS.notSignedIn;
   const words = typeof userMessage === "string" ? userMessage : typeof message === "string" ? message : undefined;
-  return { ok: false, code, ...(words ? { message: words } : {}) };
+  return words ? { ok: false, code, message: words } : { ok: false, code };
 }
 
 /// Signs in for start `key` on the card's click, ending at the first of: the app's answer, the
 /// page's withdraw, or `limitMs`. Past the limit the app's browser sign-in is cancelled too
-/// (`cloud.signInCancel {expired: true}`), so Sign in again opens a fresh one.
+/// (`cloud.signInCancel {expired: true}`), so Sign in again opens a fresh one. Hibernates the
+/// deadline timer while the page is hidden and checks/resumes remaining wait on reveal.
 export function waitForCloudSignIn(call: Native, key: string, limitMs = CLOUD_SIGN_IN_LIMIT_MS): CloudSignInWait {
   let finish!: (end: "signedIn" | CloudStartAnswer) => void;
   const ended = new Promise<"signedIn" | CloudStartAnswer>((resolve) => {
     finish = resolve;
   });
   let over = false;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const nowAt = Date.now();
+  const dueAt = nowAt + limitMs;
+
+  const clearTimer = () => {
+    if (deadline !== undefined) {
+      clearTimeout(deadline);
+      deadline = undefined;
+    }
+  };
+
   const end = (value: "signedIn" | CloudStartAnswer, cancel?: { expired: boolean }) => {
     if (over) return;
     over = true;
-    clearTimeout(deadline);
+    stopVisibility();
+    clearTimer();
     if (cancel) void call("cloud.signInCancel", cancel.expired ? { expired: true } : {}).catch(() => undefined);
     finish(value);
   };
-  // Its stop: the app answers, the page withdraws, or this deadline passes; each clears it.
-  const deadline = setTimeout(() => end(CLOUD_SIGN_IN_ANSWERS.expired, { expired: true }), limitMs);
+
+  const arm = (delay: number) => {
+    if (over || deadline !== undefined) return;
+    // timeout: interactive cloud sign-in expiry deadline while page is visible
+    deadline = setTimeout(() => {
+      deadline = undefined;
+      if (over || isPageHidden()) return;
+      const remaining = dueAt - Date.now();
+      if (remaining > 0) {
+        arm(remaining);
+        return;
+      }
+      end(CLOUD_SIGN_IN_ANSWERS.expired, { expired: true });
+    }, delay);
+  };
+
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (over) return;
+    if (hidden) {
+      clearTimer();
+      return;
+    }
+    const remaining = dueAt - Date.now();
+    if (remaining > 0) arm(remaining);
+    else end(CLOUD_SIGN_IN_ANSWERS.expired, { expired: true });
+  });
+
+  if (!isPageHidden()) arm(limitMs);
+
   call("cloud.signIn", { key }).then(
     () => end("signedIn"),
     (error: unknown) => end(refusal(error)),

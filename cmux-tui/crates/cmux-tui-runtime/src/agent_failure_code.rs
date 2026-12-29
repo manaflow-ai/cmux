@@ -70,10 +70,11 @@ impl FailureCode {
 
 /// `text` holds the number `code` as a whole number ("HTTP 429", not "14290").
 fn has_status(text: &str, code: &str) -> bool {
+    let bytes = text.as_bytes();
     text.match_indices(code).any(|(at, _)| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + code.len()..].chars().next();
-        !before.is_some_and(|c| c.is_ascii_digit()) && !after.is_some_and(|c| c.is_ascii_digit())
+        let before = at.checked_sub(1).and_then(|idx| bytes.get(idx)).copied();
+        let after = at.checked_add(code.len()).and_then(|idx| bytes.get(idx)).copied();
+        !before.is_some_and(|b| b.is_ascii_digit()) && !after.is_some_and(|b| b.is_ascii_digit())
     })
 }
 
@@ -211,14 +212,14 @@ impl FailureFolds {
         if let Some(window) = self.open.get_mut(&code)
             && now.saturating_duration_since(window.since) < FOLD_WINDOW
         {
-            window.count += 1;
+            window.count = window.count.saturating_add(1);
             return if window.count == 2 {
                 Fold::Group { window: self.windows, count: 2 }
             } else {
                 Fold::Silent
             };
         }
-        self.windows += 1;
+        self.windows = self.windows.saturating_add(1);
         self.open.insert(code, Window { since: now, count: 1 });
         Fold::Own
     }

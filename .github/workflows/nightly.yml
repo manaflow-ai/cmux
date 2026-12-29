@@ -2652,6 +2652,9 @@ jobs:
       CMUX_GHOSTTY_SRC: ""
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+      ACPMUX_BUILD_OVERRIDE: clippy-seed
+      CMUX_TUI_BUILD_COMMIT: clippy-seed
+      CMUX_TUI_BUILD_TIME: "0"
     outputs:
       sha: ${{ steps.shelf.outcome == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
       red: ${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}
@@ -3198,7 +3201,7 @@ jobs:
           NIGHTLY_FEEDS: &shr-v6-9 ${{ needs.decide.outputs.feeds }}
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: &r2-secret ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: bash .nightly-signing-control/scripts/ci/nightly-steps/sign-manual-source-fence.sh
       - name: Install the current signing keychain controls
@@ -4835,7 +4838,7 @@ jobs:
           BUILD_SHA: *source-sha
           OWN_BUILD_SHA: *build-sha
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: *r2-secret
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           set -euo pipefail
@@ -5987,7 +5990,7 @@ jobs:
           NIGHTLY_FEEDS: *shr-v6-9
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: *r2-secret
           R2_ENDPOINT: *next-r2-endpoint
           ADMIT_PUBLISHED_EVERY_S: "300"
         run: bash .github/scripts/nightly/admit-nightly-next-source.sh
@@ -6033,7 +6036,7 @@ jobs:
         env:
           BUILD_SHA: *build-sha
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: *r2-secret
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: python3 scripts/ci/nightly_next_signer_admission.py release
 
@@ -6171,7 +6174,7 @@ jobs:
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: *r2-secret
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: *next-r2-endpoint
         run: bash scripts/ci/nightly-steps/inline-24-build-sign-notarize-and-upload.sh
@@ -6374,7 +6377,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: *r2-secret
           R2_ENDPOINT: *next-r2-endpoint
         run: bash .publish-tooling/scripts/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh
       - name: Mint the release App token for the warm checkout
@@ -6926,7 +6929,7 @@ jobs:
           GH_TOKEN_SPARES: *pool-spares-r1
           WRITER_TOKEN: ${{ steps.writer-token.outputs.token }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: *r2-secret
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: *next-r2-endpoint
           REQUIRED: *same-required-52
@@ -7073,7 +7076,7 @@ jobs:
           BUILD_SHA: *build-sha
           SIGNER_JOB_ID: ${{ job.check_run_id }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: *r2-secret
           R2_ENDPOINT: *next-r2-endpoint
         run: python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" release --job-id "$SIGNER_JOB_ID"
       - name: Bundle size budget
@@ -7106,7 +7109,7 @@ jobs:
         env:
           BUILD_SHA: *build-sha
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: *r2-secret
           R2_ENDPOINT: *next-r2-endpoint
         run: python3 scripts/ci/nightly_next_signer_admission.py release
 
@@ -7406,28 +7409,17 @@ jobs:
     environment: release-next
     runs-on: *nightly-jit-runs-on
     timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
+    permissions: {contents: read, actions: read}
     steps:
       - *github-token-for-git
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: *a-checkout
+        with: {persist-credentials: false, sparse-checkout-cone-mode: false, sparse-checkout: "scripts/ci/nightly-steps/variant-from-r2.sh\nscripts/ci/upload-r2-object.py\nscripts/ci/api_call_log/"}
       - uses: *a-download
         with: {name: cmux-nightly-feed-files-arm64, path: feed-files}
       - uses: *a-download
         with: {name: cmux-nightly-tested-arm64, path: tested}
       - name: Rebuild the variant artifact from R2
-        env:
-          CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
-          NIGHTLY_BUILD: ${{ needs.nightly-next-one.outputs.build }}
-          AWS_ACCESS_KEY_ID: *next-r2-access-key
-          AWS_SECRET_ACCESS_KEY: *next-r2-secret-key
-          R2_ENDPOINT: *next-r2-endpoint
-          PUBLISH_TOOLING: scripts
-          FEED_FILES: feed-files
-          TESTED: tested
-          OUT: variant
+        env: {CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10, NIGHTLY_BUILD: "${{ needs.nightly-next-one.outputs.build }}", AWS_ACCESS_KEY_ID: *next-r2-access-key, AWS_SECRET_ACCESS_KEY: *next-r2-secret-key, R2_ENDPOINT: *next-r2-endpoint, PUBLISH_TOOLING: scripts, FEED_FILES: feed-files, TESTED: tested, OUT: variant}
         run: bash scripts/ci/nightly-steps/variant-from-r2.sh
       - name: Upload the variant artifact
         id: up-variant-from-r2
@@ -8076,7 +8068,7 @@ jobs:
       - name: Publish the variant and its module outputs
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: *r2-secret
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: *next-r2-endpoint
           LIVE_CODE_MODULES_UPLOADED: ${{ needs.upload-live-code-modules.outputs.uploaded == 'true' }}

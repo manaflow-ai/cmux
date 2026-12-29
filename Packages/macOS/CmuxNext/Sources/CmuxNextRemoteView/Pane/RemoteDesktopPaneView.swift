@@ -211,8 +211,11 @@ public final class RemoteDesktopPaneView: NSView {
     private func updateToolbarVisibility(animated: Bool) {
         let visible = showsChrome && (revealedUntilIdle || toolbarPinned)
         // The handle shows while the bar is faded over a live picture, where the reveal has one.
-        handle.isHidden = visible || !showsChrome || !Self.topBar.handle || state?.sessionState != .streaming
-        if !handle.isHidden { needsLayout = true }
+        let hideHandle = visible || !showsChrome || !Self.topBar.handle || state?.sessionState != .streaming
+        if handle.isHidden != hideHandle {
+            handle.isHidden = hideHandle
+            if !hideHandle { needsLayout = true }
+        }
         let target: CGFloat = visible ? 1 : 0
         // A transparent toolbar must not take clicks meant for the host, but it is never hidden:
         // a hidden view leaves the Accessibility tree, and VoiceOver could not reach Take over.
@@ -229,34 +232,32 @@ public final class RemoteDesktopPaneView: NSView {
 
     // MARK: Layout
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     public override func layout() {
         super.layout()
-        video.frame = bounds
-        capture.frame = bounds
-        connectingCard?.frame = bounds
+        place(video, bounds)
+        place(capture, bounds)
+        if let connectingCard { place(connectingCard, bounds) }
         cursor.update()
         let inset = Self.toolbarInset
         let toolbarWidth = min(toolbar.fittingWidth, bounds.width - inset * 2)
-        toolbar.frame = CGRect(
-            x: ((bounds.width - toolbarWidth) / 2).rounded(), y: inset,
-            width: max(toolbarWidth, 0), height: RemoteHoverToolbar.height)
+        place(toolbar, CGRect(x: ((bounds.width - toolbarWidth) / 2).rounded(), y: inset,
+                              width: max(toolbarWidth, 0), height: RemoteHoverToolbar.height))
         let handleSize = RemoteTopBarHandle.size
-        handle.frame = CGRect(x: ((bounds.width - handleSize.width) / 2).rounded(), y: Metrics.space1,
-                              width: handleSize.width, height: handleSize.height)
+        place(handle, CGRect(x: ((bounds.width - handleSize.width) / 2).rounded(), y: Metrics.space1,
+                             width: handleSize.width, height: handleSize.height))
         let bannerSize = banner.fittingContentSize
         let bannerWidth = min(bannerSize.width, bounds.width - inset * 2)
-        banner.frame = CGRect(
-            x: ((bounds.width - bannerWidth) / 2).rounded(), y: toolbar.frame.maxY + inset,
-            width: max(bannerWidth, 0), height: bannerSize.height)
+        place(banner, CGRect(x: ((bounds.width - bannerWidth) / 2).rounded(), y: toolbar.frame.maxY + inset,
+                             width: max(bannerWidth, 0), height: bannerSize.height))
         // The upstream indicator: bottom left, never hover-only.
         let indicatorWidth = min(upstreamIndicator.fittingWidth, bounds.width - inset * 2)
-        upstreamIndicator.frame = CGRect(
-            x: inset, y: bounds.height - inset - RemoteUpstreamIndicator.height,
-            width: max(indicatorWidth, 0), height: RemoteUpstreamIndicator.height)
+        place(upstreamIndicator, CGRect(x: inset, y: bounds.height - inset - RemoteUpstreamIndicator.height,
+                                        width: max(indicatorWidth, 0), height: RemoteUpstreamIndicator.height))
         let cardSize = card.fittingContentSize
         let cardWidth = min(max(cardSize.width, 300), bounds.width - inset * 2)
-        card.frame = CGRect(
-            x: ((bounds.width - cardWidth) / 2).rounded(), y: ((bounds.height - cardSize.height) / 2).rounded(),
-            width: max(cardWidth, 0), height: cardSize.height)
+        place(card, CGRect(x: ((bounds.width - cardWidth) / 2).rounded(), y: ((bounds.height - cardSize.height) / 2).rounded(),
+                           width: max(cardWidth, 0), height: cardSize.height))
     }
 }

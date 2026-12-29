@@ -30,14 +30,33 @@ function flushMoreBelow(boxes: Iterable<HTMLElement>): void {
 }
 
 type DocPool = {
+  doc: Document;
   resize: SharedResizeObserverHandle;
   targetToBox: Map<Element, HTMLElement>;
   boxChild: Map<HTMLElement, Element | null>;
   pending: Set<HTMLElement>;
+  deferred: Set<HTMLElement>;
+  stopVisibility: (() => void) | null;
   scheduled: boolean;
 };
 
 const pools = new WeakMap<Document, DocPool>();
+
+function ensurePoolVisibility(pool: DocPool): void {
+  if (pool.stopVisibility) return;
+  pool.stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden || pool.deferred.size === 0) return;
+    const batch = [...pool.deferred];
+    pool.deferred.clear();
+    flushMoreBelow(batch);
+  }, pool.doc);
+}
+
+function maybeReleasePoolVisibility(pool: DocPool): void {
+  if (pool.targetToBox.size > 0) return;
+  pool.stopVisibility?.();
+  pool.stopVisibility = null;
+}
 
 function getPool(doc: Document): DocPool {
   let pool = pools.get(doc);
@@ -45,15 +64,26 @@ function getPool(doc: Document): DocPool {
   const targetToBox = new Map<Element, HTMLElement>();
   const boxChild = new Map<HTMLElement, Element | null>();
   const pending = new Set<HTMLElement>();
+  const deferred = new Set<HTMLElement>();
   const resize = createSharedResizeBatchObserver((entries) => {
-    const batch = new Set<HTMLElement>();
+    const hidden = isPageHidden(doc);
+    const batch = hidden ? null : new Set<HTMLElement>();
     for (const entry of entries) {
       const box = targetToBox.get(entry.target);
-      if (box) batch.add(box);
+      if (!box) continue;
+      if (hidden) {
+        deferred.add(box);
+      } else {
+        batch?.add(box);
+      }
     }
-    if (batch.size > 0) flushMoreBelow(batch);
+    if (hidden) {
+      if (pool && deferred.size > 0) ensurePoolVisibility(pool);
+      return;
+    }
+    if (batch && batch.size > 0) flushMoreBelow(batch);
   });
-  pool = { resize, targetToBox, boxChild, pending, scheduled: false };
+  pool = { doc, resize, targetToBox, boxChild, pending, deferred, stopVisibility: null, scheduled: false };
   pools.set(doc, pool);
   return pool;
 }
@@ -74,12 +104,23 @@ function syncObservedChild(pool: DocPool, box: HTMLElement): void {
 }
 
 function scheduleMeasure(pool: DocPool, box: HTMLElement): void {
+  if (isPageHidden(pool.doc)) {
+    pool.deferred.add(box);
+    ensurePoolVisibility(pool);
+    return;
+  }
   pool.pending.add(box);
   if (pool.scheduled) return;
   pool.scheduled = true;
   queueMicrotask(() => {
     pool.scheduled = false;
     if (pool.pending.size === 0) return;
+    if (isPageHidden(pool.doc)) {
+      for (const pendingBox of pool.pending) pool.deferred.add(pendingBox);
+      pool.pending.clear();
+      if (pool.deferred.size > 0) ensurePoolVisibility(pool);
+      return;
+    }
     const batch = [...pool.pending];
     pool.pending.clear();
     flushMoreBelow(batch);
@@ -145,6 +186,7 @@ export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unkn
       }
       box.removeEventListener("scroll", onScroll);
       pool.pending.delete(box);
+      pool.deferred.delete(box);
       if (pool.targetToBox.get(box) === box) pool.targetToBox.delete(box);
       pool.resize?.unobserve(box);
       const child = pool.boxChild.get(box);
@@ -153,6 +195,7 @@ export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unkn
         pool.resize?.unobserve(child);
       }
       pool.boxChild.delete(box);
+      maybeReleasePoolVisibility(pool);
     };
   }, [ref]);
 

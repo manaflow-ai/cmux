@@ -171,7 +171,7 @@ struct Run {
 
 impl Run {
     fn end(&self) -> u64 {
-        self.base + self.buffer.len() as u64
+        self.base.saturating_add(self.buffer.len() as u64)
     }
 
     fn finished(&self) -> bool {
@@ -330,7 +330,7 @@ impl ShellRuns {
 
     /// Output after `after`, waiting up to `wait` (at most [`READ_WAIT`]) for some.
     pub fn wait_read(&self, id: &str, after: u64, wait: Duration) -> Result<Chunk, Refusal> {
-        let deadline = Instant::now() + wait.min(READ_WAIT);
+        let deadline = Instant::now().checked_add(wait.min(READ_WAIT)).unwrap_or_else(Instant::now);
         let mut state = self.shared.state.lock().recover_poison();
         loop {
             let run = state.runs.get(id).ok_or(Refusal::UnknownRun)?;
@@ -338,7 +338,12 @@ impl ShellRuns {
             if run.has_news(after) || now >= deadline {
                 return Ok(chunk(run, after));
             }
-            state = self.shared.changed.wait_timeout(state, deadline - now).recover_poison().0;
+            state = self
+                .shared
+                .changed
+                .wait_timeout(state, deadline.saturating_duration_since(now))
+                .recover_poison()
+                .0;
         }
     }
 
@@ -370,7 +375,8 @@ impl ShellRuns {
             .stack_size(THREAD_STACK_BYTES)
             .spawn(move || {
                 for signal in [libc::SIGTERM, libc::SIGKILL] {
-                    let deadline = Instant::now() + STOP_ESCALATION;
+                    let deadline =
+                        Instant::now().checked_add(STOP_ESCALATION).unwrap_or_else(Instant::now);
                     let mut state = shared.state.lock().recover_poison();
                     loop {
                         // Gone or ended: the group may no longer be this command's.
@@ -381,8 +387,11 @@ impl ShellRuns {
                         if now >= deadline {
                             break;
                         }
-                        state =
-                            shared.changed.wait_timeout(state, deadline - now).recover_poison().0;
+                        state = shared
+                            .changed
+                            .wait_timeout(state, deadline.saturating_duration_since(now))
+                            .recover_poison()
+                            .0;
                     }
                     signal_group(pgid, signal);
                 }
@@ -421,9 +430,16 @@ impl ShellRuns {
 }
 
 fn new_id() -> Option<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).ok()?;
-    Some(format!("run_{}", bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>()))
+    let mut out = String::with_capacity(36);
+    out.push_str("run_");
+    for byte in bytes {
+        out.push(char::from(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+        out.push(char::from(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
+    }
+    Some(out)
 }
 
 /// A run id as ``new_id`` makes them: `run_` and 32 lowercase hex digits.
@@ -436,7 +452,7 @@ fn is_run_id(id: &str) -> bool {
 fn signal_group(pgid: i32, signal: i32) {
     if pgid > 1 {
         // SAFETY: kill(2) takes plain integers; a negative pid names the process group.
-        unsafe { libc::kill(-pgid, signal) };
+        unsafe { libc::kill(pgid.saturating_neg(), signal) };
     }
 }
 
@@ -506,9 +522,9 @@ fn append(shared: &Shared, id: &str, bytes: &[u8]) {
     if let Some(run) = state.runs.get_mut(id) {
         run.buffer.extend(bytes);
         if run.buffer.len() > MAX_BUFFER {
-            let drop = run.buffer.len() - MAX_BUFFER;
+            let drop = run.buffer.len().saturating_sub(MAX_BUFFER);
             run.buffer.drain(..drop);
-            run.base += drop as u64;
+            run.base = run.base.saturating_add(drop as u64);
         }
     }
     drop(state);
@@ -522,7 +538,7 @@ fn finish(shared: &Shared, id: &str, exit: Exit) {
     let Some(run) = state.runs.get_mut(id) else { return };
     run.exit = Some(exit);
     shared.changed.notify_all();
-    let deadline = Instant::now() + DRAIN_AFTER_EXIT;
+    let deadline = Instant::now().checked_add(DRAIN_AFTER_EXIT).unwrap_or_else(Instant::now);
     loop {
         let Some(run) = state.runs.get_mut(id) else { return };
         if run.output_closed {
@@ -538,22 +554,49 @@ fn finish(shared: &Shared, id: &str, exit: Exit) {
             shared.changed.notify_all();
             return;
         }
-        state = shared.changed.wait_timeout(state, deadline - now).recover_poison().0;
+        state = shared
+            .changed
+            .wait_timeout(state, deadline.saturating_duration_since(now))
+            .recover_poison()
+            .0;
     }
 }
 
 fn chunk(run: &Run, after: u64) -> Chunk {
     let start = after.clamp(run.base, run.end());
-    let skip = usize::try_from(start - run.base).unwrap_or(usize::MAX);
+    let skip = usize::try_from(start.saturating_sub(run.base)).unwrap_or(usize::MAX);
     let available = run.buffer.len().saturating_sub(skip);
-    let mut bytes: Vec<u8> = run.buffer.iter().skip(skip).take(MAX_READ).copied().collect();
+    let to_copy = available.min(MAX_READ);
+    let mut bytes = Vec::with_capacity(to_copy);
+    if to_copy > 0 {
+        let (first, second) = run.buffer.as_slices();
+        if skip < first.len() {
+            let tail = first.get(skip..).unwrap_or_default();
+            let take_first = tail.len().min(to_copy);
+            bytes.extend_from_slice(tail.get(..take_first).unwrap_or_default());
+            let rem = to_copy.saturating_sub(take_first);
+            if rem > 0 {
+                bytes.extend_from_slice(second.get(..rem.min(second.len())).unwrap_or_default());
+            }
+        } else {
+            let second_skip = skip.saturating_sub(first.len());
+            let tail = second.get(second_skip..).unwrap_or_default();
+            let take_second = tail.len().min(to_copy);
+            bytes.extend_from_slice(tail.get(..take_second).unwrap_or_default());
+        }
+    }
     let complete = run.finished() && bytes.len() == available;
     if !complete {
         bytes.truncate(utf8_complete(&bytes));
     }
+    let byte_len = bytes.len() as u64;
+    let output = match String::from_utf8(bytes) {
+        Ok(valid) => valid,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    };
     Chunk {
-        next: start + bytes.len() as u64,
-        output: String::from_utf8_lossy(&bytes).into_owned(),
+        next: start.saturating_add(byte_len),
+        output,
         truncated: after < run.base,
         exit: if complete { run.exit } else { None },
     }
@@ -571,7 +614,11 @@ pub fn utf8_complete(bytes: &[u8]) -> usize {
                 0xC0..=0xDF => 2,
                 _ => 1,
             };
-            return if back + 1 >= length { count } else { count - back - 1 };
+            return if back.saturating_add(1) >= length {
+                count
+            } else {
+                count.saturating_sub(back).saturating_sub(1)
+            };
         }
     }
     count

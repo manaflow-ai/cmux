@@ -42,7 +42,7 @@ pub fn wait_for_pty_readable_or_forced_drain(
         let timeout_ms = forced_at
             .map(|started| {
                 let remaining = HOST_FORCED_DRAIN_WINDOW.saturating_sub(started.elapsed());
-                remaining.as_millis().clamp(1, i32::MAX as u128) as i32
+                i32::try_from(remaining.as_millis().max(1)).unwrap_or(i32::MAX)
             })
             .unwrap_or(-1);
         // SAFETY: poll_fds points to two initialized values and both

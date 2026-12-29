@@ -13,6 +13,7 @@ import { FileSearchLoading } from "./FileSearchLoading";
 import { useScrollEdges } from "../../ui/scrollEdges";
 import { useKeyStyleSettings, useListKeys } from "../../ui/useListKeys";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { scrollActiveMenuRow } from "./scrollActiveMenuRow";
 
 /// How long typing settles before the palette asks again.
@@ -91,7 +92,22 @@ export function FileSearch({
       kind: "searching",
       results: current.kind === "done" || current.kind === "searching" ? current.results : [],
     }));
-    const timer = setTimeout(() => {
+    const start = Date.now();
+    const dueAt = start + debounceMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const run = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
       runFileSearch(search, text).then(
         (reply) => {
           if (ask !== generation.current) return;
@@ -106,8 +122,36 @@ export function FileSearch({
             setState({ kind: "failed", outside: failureReason(error) === OUTSIDE_REPOSITORY });
         },
       );
-    }, debounceMs);
-    return () => clearTimeout(timer);
+    };
+    const arm = (now: number, initial: boolean) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (!initial && left <= 0) {
+        run();
+        return;
+      }
+      // timeout: typing debounce before querying files; hibernates while hidden.
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          run();
+        },
+        Math.max(0, left),
+      );
+    };
+    if (!isPageHidden()) arm(start, true);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now(), false);
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [query, search, debounceMs]);
 
   const results = state.kind === "done" || state.kind === "searching" ? state.results : [];

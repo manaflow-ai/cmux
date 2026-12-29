@@ -22,6 +22,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import { getMediaQuery } from "../../ui/mediaQuery";
 import type { Strings } from "../shared/i18n";
 import { AppDetailView } from "./AppDetailView";
@@ -487,8 +488,7 @@ function CatalogList({
   // Tab and Shift-Tab go on in listing order, and into the catalog at its first or last listing.
   const [focused, setFocused] = useState<string | undefined>(undefined);
   const focusedRow = focused === undefined ? -1 : (rowOf.get(focused) ?? -1);
-  const kept = [0, rows.length - 1, selected === undefined ? -1 : (rowOf.get(selected) ?? -1)];
-  if (focusedRow >= 0) kept.push(focusedRow - 1, focusedRow, focusedRow + 1);
+  const selectedRow = selected === undefined ? -1 : (rowOf.get(selected) ?? -1);
   // A grid row's height follows its cards' width (a description wraps to more or fewer lines), so a
   // grid row's estimate is learned per column count.
   const kind = grid ? `grid:${card}:${columns}` : "list";
@@ -505,8 +505,16 @@ function CatalogList({
     scrollMargin: box.margin,
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      for (const index of kept) if (index >= 0 && index < rows.length && !indexes.includes(index)) indexes.push(index);
-      return indexes.sort((a, b) => a - b);
+      const max = rows.length - 1;
+      insertSortedUnique(indexes, 0, max);
+      insertSortedUnique(indexes, max, max);
+      insertSortedUnique(indexes, selectedRow, max);
+      if (focusedRow >= 0) {
+        insertSortedUnique(indexes, focusedRow - 1, max);
+        insertSortedUnique(indexes, focusedRow, max);
+        insertSortedUnique(indexes, focusedRow + 1, max);
+      }
+      return indexes;
     },
   });
   // A grid row is as tall as its tallest card, and each of its cards is stretched to that height:

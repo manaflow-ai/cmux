@@ -21,13 +21,19 @@ const PROPERTY = "--acpmux-actions-width";
 export function followActionsWidth(field: HTMLElement): (() => void) | undefined {
   const box = field.closest<HTMLElement>(".acpmux-composer-box");
   if (!box) return undefined;
-  const view = box.ownerDocument.defaultView;
+  const doc = box.ownerDocument;
+  const view = doc.defaultView;
   let actions: HTMLElement | null = null;
   let lastValue = box.style.getPropertyValue(PROPERTY);
   let sawPositiveWidth = Number.parseFloat(lastValue) > 0;
   let mutationFrame = 0;
+  let pendingFollow = false;
   const planApply = (checkStyleAttr = false): (() => void) | undefined => {
     if (!actions?.isConnected) return undefined;
+    if (isPageHidden(doc)) {
+      pendingFollow = true;
+      return undefined;
+    }
     const width = Math.ceil(actions.getBoundingClientRect().width);
     // Ignore hidden-tab 0px collapse once a positive actions width was measured.
     if (width <= 0 && sawPositiveWidth) return undefined;
@@ -61,8 +67,6 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
     }
     apply(checkStyleAttr);
   };
-  const doc = box.ownerDocument;
-  let pendingFollow = false;
   const scheduleFollow = () => {
     if (isPageHidden(doc)) {
       pendingFollow = true;
@@ -127,14 +131,30 @@ const PENDING_FRAMES = 6;
 
 /** Marks `field` scrolling when its draft's length changes while it overflows; returns the cleanup. */
 export function flashThumbOnLength(field: HTMLElement): () => void {
-  let length = hasDeliveredInitialResize(field) ? field.scrollHeight : -1;
+  const doc = field.ownerDocument;
+  let length = !isPageHidden(doc) && hasDeliveredInitialResize(field) ? field.scrollHeight : -1;
   let waiting = 0;
+  let pendingSync = isPageHidden(doc);
+  const cancelWaiting = () => {
+    if (!waiting) return;
+    cancelAnimationFrame(waiting);
+    waiting = 0;
+  };
   const observer = createSharedResizeObserver(() => {
+    if (isPageHidden(doc)) {
+      pendingSync = true;
+      return;
+    }
     const now = field.scrollHeight;
     const clientHeight = field.clientHeight;
     const clientWidth = field.clientWidth;
     // Ignore hidden-tab 0x0 collapse once measured so switching back does not falsely flash the thumb.
     if (clientWidth <= 0 && clientHeight <= 0 && length > 0) return;
+    if (pendingSync) {
+      pendingSync = false;
+      length = now;
+      return;
+    }
     const first = length < 0;
     if (now === length) return;
     length = now;
@@ -151,17 +171,17 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
       const shouldMark = now > clientHeight + 1 && !field.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE);
       if (!shouldMark) return;
       return () => {
-        if (field.isConnected) markScrolling(field);
+        if (field.isConnected && !isPageHidden(doc)) markScrolling(field);
       };
     }
     if (typeof requestAnimationFrame !== "function") return;
     return () => {
-      if (!field.isConnected) return;
-      if (waiting) cancelAnimationFrame(waiting);
+      if (!field.isConnected || isPageHidden(doc)) return;
+      cancelWaiting();
       let frames = 0;
       const decide = () => {
         waiting = 0;
-        if (!field.isConnected) return;
+        if (!field.isConnected || isPageHidden(doc)) return;
         if (growthPending(field) && ++frames < PENDING_FRAMES) {
           waiting = requestAnimationFrame(decide);
           return;
@@ -172,6 +192,16 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
     };
   });
   observer.observe(field);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      cancelWaiting();
+    } else if (pendingSync && field.isConnected) {
+      pendingSync = false;
+      const clientWidth = field.clientWidth;
+      const clientHeight = field.clientHeight;
+      if (clientWidth > 0 || clientHeight > 0 || length < 0) length = field.scrollHeight;
+    }
+  }, doc);
   const watchedChildren = new Set<HTMLElement>();
   const watchText = () => {
     const live = new Set<HTMLElement>();
@@ -195,7 +225,8 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
   const children = typeof MutationObserver === "function" ? new MutationObserver(watchText) : undefined;
   children?.observe(field, { childList: true });
   return () => {
-    if (waiting) cancelAnimationFrame(waiting);
+    stopVisibility();
+    cancelWaiting();
     watchedChildren.clear();
     observer.disconnect();
     children?.disconnect();

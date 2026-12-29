@@ -27,16 +27,18 @@ function makeChunkSlot<T>(importer: () => Promise<T>): {
   let inflight: Promise<T> | undefined;
   const load = lazyChunk((): Promise<T> => {
     if (loaded) return Promise.resolve(loaded);
-    inflight ??= importer().then(
-      (mod) => {
-        loaded = mod;
-        return mod;
-      },
-      (error: unknown) => {
-        inflight = undefined;
-        throw error;
-      },
-    );
+    if (!inflight) {
+      inflight = importer().then(
+        (mod) => {
+          loaded = mod;
+          return mod;
+        },
+        (error: unknown) => {
+          inflight = undefined;
+          throw error;
+        },
+      );
+    }
     return inflight;
   });
   return {
