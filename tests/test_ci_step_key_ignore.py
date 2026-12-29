@@ -324,6 +324,49 @@ class BuiltInputsTreeKeyTest(unittest.TestCase):
         )
         self.assertEqual(got_keys, expected)
 
+    def test_cli_only_land_gates_loads_once_writes_names_and_handles_empty(self) -> None:
+        import contextlib
+        import io
+        import shutil
+        import tempfile
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        table_path = tmp / "steps.toml"
+        table_path.write_text(
+            '[jobs]\nlinux = "Linux"\n\n'
+            '[step.gate-a]\njob = "linux"\nrun = "echo gate-a-ok"\ninputs = ["a.txt"]\nland_gate = true\n\n'
+            '[step.non-gate]\njob = "linux"\nrun = "echo non-gate"\ninputs = ["a.txt"]\n',
+            encoding="utf-8",
+        )
+        paths_hit = tmp / "changed-hit.txt"
+        paths_hit.write_text("a.txt\n", encoding="utf-8")
+        paths_miss = tmp / "changed-miss.txt"
+        paths_miss.write_text("unrelated.txt\n", encoding="utf-8")
+        names_out = tmp / "names.txt"
+
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"CI_STEP_RESULTS": "off"}, clear=False), contextlib.redirect_stdout(buf):
+            rc = ci_steps.main([
+                "--table", str(table_path), "run", "--job", "linux",
+                "--paths-file", str(paths_hit),
+                "--only-land-gates", "--land-gates-names-out", str(names_out),
+            ])
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertIn("routed land_gate steps: gate-a", buf.getvalue())
+        self.assertEqual(names_out.read_text(encoding="utf-8").strip(), "gate-a")
+
+        buf_empty = io.StringIO()
+        with mock.patch.dict(os.environ, {"CI_STEP_RESULTS": "off"}, clear=False), contextlib.redirect_stdout(buf_empty):
+            rc_empty = ci_steps.main([
+                "--table", str(table_path), "run", "--job", "linux",
+                "--paths-file", str(paths_miss),
+                "--only-land-gates", "--land-gates-names-out", str(names_out),
+            ])
+        self.assertEqual(rc_empty, 0, buf_empty.getvalue())
+        self.assertIn("routed land_gate steps: none", buf_empty.getvalue())
+        self.assertEqual(names_out.read_text(encoding="utf-8").strip(), "")
+
 
 class StepResultsOidcCacheAndPostTest(unittest.TestCase):
     def _start_server(self, *, reject_first_token: bool = False):

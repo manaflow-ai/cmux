@@ -1225,9 +1225,17 @@ if [[ "$mode" == land-gates ]]; then
     git -C "$tree" show --no-notes --no-show-signature --no-patch \
       --format='land-gate checkout: commit=%H tree=%T parents=%P' HEAD ||
       echo "land-gate checkout: unavailable" >&2
-    steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
-    echo "routed land_gate steps: ${steps:-none}"
+    if grep -Fq -- "--only-land-gates" "$tree/scripts/ci/ci_steps.py" 2>/dev/null; then
+      lg_single_load=1
+      steps="routed"
+      : > "$lg_dir/routed-steps"
+    else
+      lg_single_load=0
+      steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
+      echo "routed land_gate steps: ${steps:-none}"
+    fi
   }
+  lg_single_load=0
   judged_at_tip=0
   # The base branch's tip now, when the recorded TIP is behind it on that branch; empty otherwise.
   lg_newer_tip() {
@@ -1314,13 +1322,33 @@ if [[ "$mode" == land-gates ]]; then
   fi
   lg_run() {
     local rc=0
-    (cd "$tree" && CMUX_LAND_GATE_CI_OVERLAY="$overlay_dir" CMUX_LAND_GATE_WORKTREE="$(pwd -P)" \
-      python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps" --fail-fast) || rc=$?
+    if [[ "$lg_single_load" -eq 1 ]]; then
+      (cd "$tree" && CMUX_LAND_GATE_CI_OVERLAY="$overlay_dir" CMUX_LAND_GATE_WORKTREE="$(pwd -P)" \
+        python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" \
+        --only-land-gates --land-gates-names-out "$lg_dir/routed-steps" --fail-fast) || rc=$?
+    else
+      (cd "$tree" && CMUX_LAND_GATE_CI_OVERLAY="$overlay_dir" CMUX_LAND_GATE_WORKTREE="$(pwd -P)" \
+        python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps" --fail-fast) || rc=$?
+    fi
     # ci/run exits 1 for a blocking step's red; any other code is the runner's own fault, not a verdict.
     [[ "$rc" -eq 0 || "$rc" -eq 1 ]] || rc=3
     return "$rc"
   }
+  lg_relabel_last_row() { # PREFIX: replace "PREFIX (routed)" with the routed step list when single-load ran
+    [[ "$lg_single_load" -eq 1 ]] || return 0
+    local prefix="$1" actual="" last_idx=$((${#step_rows[@]} - 1)) row rest
+    (( last_idx >= 0 )) || return 0
+    actual="$(tr -s '[:space:]' ' ' < "$lg_dir/routed-steps" 2>/dev/null | sed 's/^ //; s/ $//' || true)"
+    row="${step_rows[$last_idx]}"
+    rest="${row#*$'\t'}"
+    if [[ -z "$actual" && "$last_rc" -eq 0 ]]; then
+      step_rows[$last_idx]="${prefix}"$'\t'"pass (none routed)"$'\t'"${rest#*$'\t'}"
+    elif [[ -n "$actual" ]]; then
+      step_rows[$last_idx]="${prefix} (${actual})"$'\t'"${rest}"
+    fi
+  }
   step "land gates ($steps)" lg_run
+  lg_relabel_last_row "land gates"
   # A red merged into the recorded base is judged again at the base's tip when the branch moved on since: the land
   # merges into the tip, and a fix that landed there in between is the land's too. cmux#78774 at 31106a1c
   # (2026-12-09 23:12Z) was merged into its recorded base 355fb131, where tests/test_ci_workflows_registered.py still
@@ -1337,6 +1365,7 @@ if [[ "$mode" == land-gates ]]; then
         step_rows+=("land gates at ${now:0:12}"$'\t'"pass (none routed)"$'\t'"0")
       else
         step "land gates at ${now:0:12} ($steps)" lg_run
+        lg_relabel_last_row "land gates at ${now:0:12}"
       fi
     else
       echo "land gates: $head does not merge cleanly into ${now:0:12}; the red at ${tip:0:12} stands" >&2

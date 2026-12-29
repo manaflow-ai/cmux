@@ -987,6 +987,40 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             self.assertTrue(saw_abort.is_set(), "all-cached reds must abort speculative export")
             self.assertIn("fail (base debt)", out.getvalue())
 
+    def test_fast_export_overlaps_give_history_and_honors_abort_event(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            self._make_two_dir_repo(root)
+            base_sha = git(root, "rev-parse", "HEAD^1").strip()
+            # 1. Overlapping give_history runs inside _try_fast_export, passes maintenance.auto=false, and creates valid git tree.
+            recorded_git_cmds: list[tuple[str, ...]] = []
+            real_git = mod.git
+
+            def spy_git(r, *args):
+                recorded_git_cmds.append(tuple(args))
+                return real_git(r, *args)
+
+            into = Path(td) / "out"
+            into.mkdir()
+            with mock.patch.object(mod, "git", side_effect=spy_git):
+                mod.export(root, base_sha, into)
+            self.assertEqual(
+                git(into, "rev-parse", "HEAD^{tree}").strip(),
+                git(root, "rev-parse", f"{base_sha}^{{tree}}").strip(),
+            )
+            self.assertTrue(git(into, "rev-parse", "HEAD^1").strip())
+            self.assertTrue(git(into, "ls-files").strip())
+            init_cmds = [c for c in recorded_git_cmds if "init" in c]
+            self.assertTrue(init_cmds and "maintenance.auto=false" in init_cmds[0])
+
+            # 2. Pre-set abort_event short-circuits give_history without spawning git init.
+            into2 = Path(td) / "aborted"
+            into2.mkdir()
+            ev = threading.Event()
+            ev.set()
+            mod.give_history(root, base_sha, into2, abort_event=ev)
+            self.assertFalse((into2 / ".git").exists())
+
 
 if __name__ == "__main__":
     _run_parallel_main()

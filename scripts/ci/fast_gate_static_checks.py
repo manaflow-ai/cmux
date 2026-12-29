@@ -562,37 +562,55 @@ def _try_fast_export(
     rev: str,
     into: Path,
     abort_event: threading.Event | None = None,
-) -> tuple[bool, bool]:
+    *,
+    with_history: bool = False,
+) -> tuple[bool, bool, bool]:
     """Materialize `rev` into `into` by hardlinking unchanged clean tracked files on the same FS
     and streaming `git archive` only for changed/dirty/sparse/non-regular entries.
 
-    Returns (handled, aborted): handled=False means caller should fall back to full `git archive`.
+    When `with_history=True`, overlaps `give_history(repo, rev, into)` (which writes only `into/.git/`)
+    with parallel hardlinking and `git archive`.
+
+    Returns (handled, aborted, history_done): handled=False means caller should fall back to full `git archive`.
     """
     if os.environ.get("CMUX_STATIC_CHECKS_FAST_EXPORT", "1").strip().lower() in ("0", "false", "off", "no"):
-        return False, False
+        return False, False, False
     try:
         if os.stat(repo).st_dev != os.stat(into).st_dev:
-            return False, False
+            return False, False, False
     except OSError:
-        return False, False
+        return False, False, False
     head_check = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD^{commit}"],
                                 capture_output=True)
     if head_check.returncode != 0:
-        return False, False
+        return False, False, False
     if abort_event is not None and abort_event.is_set():
-        return True, True
+        return True, True, False
     try:
-        changed_raw = subprocess.check_output(
-            ["git", "-C", str(repo), "diff", "--no-renames", "--name-only", "-z", rev, "HEAD"]
-        )
-        dirty_raw = subprocess.check_output(["git", "-C", str(repo), "diff", "--name-only", "-z", "HEAD"])
-        tree_raw = subprocess.check_output(["git", "-C", str(repo), "ls-tree", "-r", "-z", rev])
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as git_pool:
+            f_changed = git_pool.submit(
+                subprocess.check_output,
+                ["git", "-C", str(repo), "diff", "--no-renames", "--name-only", "-z", rev, "HEAD"],
+            )
+            f_dirty = git_pool.submit(
+                subprocess.check_output,
+                ["git", "-C", str(repo), "diff", "--name-only", "-z", "HEAD"],
+            )
+            f_tree = git_pool.submit(
+                subprocess.check_output,
+                ["git", "-C", str(repo), "ls-tree", "-r", "-z", rev],
+            )
+            f_sparse = git_pool.submit(skip_worktree_paths, repo)
+            changed_raw = f_changed.result()
+            dirty_raw = f_dirty.result()
+            tree_raw = f_tree.result()
+            sparse_paths = f_sparse.result()
     except (OSError, subprocess.CalledProcessError):
-        return False, False
+        return False, False, False
 
     skip = {p for p in changed_raw.decode("utf-8", "surrogateescape").split("\0") if p}
     skip.update(p for p in dirty_raw.decode("utf-8", "surrogateescape").split("\0") if p)
-    skip.update(skip_worktree_paths(repo))
+    skip.update(sparse_paths)
 
     repo_s = str(repo)
     into_s = str(into)
@@ -622,16 +640,16 @@ def _try_fast_export(
         links.append((os.path.join(repo_s, rel), dst, rel))
 
     if not links or (len(need_archive) > _FAST_EXPORT_MAX_ARCHIVE_PATHS and len(need_archive) > 3 * len(links)):
-        return False, False
+        return False, False, False
     pre_specs = _collapse_archive_pathspecs(
         need_archive, [rel for _, _, rel in links] + submodule_paths
     )
     if len(pre_specs) > _FAST_EXPORT_MAX_ARCHIVE_PATHS:
-        return False, False
+        return False, False, False
 
     for d in sorted(dirs):
         if abort_event is not None and abort_event.is_set():
-            return True, True
+            return True, True, False
         os.makedirs(d, exist_ok=True)
 
     # Probe one link before fanning out so unsupported-hardlink FS errors bail cleanly.
@@ -656,42 +674,56 @@ def _try_fast_export(
         os.link(first_src, first_dst)
     except OSError as err:
         if err.errno in fatal_errnos:
-            return False, False
+            return False, False, False
         link_fallback.append(first_rel)
 
-    rest = links[1:]
-    if rest and not (abort_event is not None and abort_event.is_set()):
-        if len(rest) >= 512:
-            workers = min(8, os.cpu_count() or 4)
-            chunk_sz = max(256, (len(rest) + workers - 1) // workers)
-            chunks = [rest[i : i + chunk_sz] for i in range(0, len(rest), chunk_sz)]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as link_pool:
-                for missed, fatal in link_pool.map(_link_chunk, chunks):
-                    if fatal:
-                        return False, False
-                    link_fallback.extend(missed)
+    history_pool: concurrent.futures.ThreadPoolExecutor | None = None
+    history_fut: concurrent.futures.Future | None = None
+    history_done = False
+    if with_history and not (abort_event is not None and abort_event.is_set()):
+        history_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        history_fut = history_pool.submit(give_history, repo, rev, into, abort_event)
+
+    try:
+        rest = links[1:]
+        if rest and not (abort_event is not None and abort_event.is_set()):
+            if len(rest) >= 512:
+                workers = min(8, os.cpu_count() or 4)
+                chunk_sz = max(256, (len(rest) + workers - 1) // workers)
+                chunks = [rest[i : i + chunk_sz] for i in range(0, len(rest), chunk_sz)]
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as link_pool:
+                    for missed, fatal in link_pool.map(_link_chunk, chunks):
+                        if fatal:
+                            return False, False, False
+                        link_fallback.extend(missed)
+            else:
+                missed, fatal = _link_chunk(rest)
+                if fatal:
+                    return False, False, False
+                link_fallback.extend(missed)
+
+        if abort_event is not None and abort_event.is_set():
+            return True, True, False
+
+        if link_fallback:
+            fallback_set = set(link_fallback)
+            need_archive.extend(link_fallback)
+            preserved = [rel for _, _, rel in links if rel not in fallback_set] + submodule_paths
+            archive_specs = _collapse_archive_pathspecs(need_archive, preserved)
         else:
-            missed, fatal = _link_chunk(rest)
-            if fatal:
-                return False, False
-            link_fallback.extend(missed)
-
-    if abort_event is not None and abort_event.is_set():
-        return True, True
-
-    if link_fallback:
-        fallback_set = set(link_fallback)
-        need_archive.extend(link_fallback)
-        preserved = [rel for _, _, rel in links if rel not in fallback_set] + submodule_paths
-        archive_specs = _collapse_archive_pathspecs(need_archive, preserved)
-    else:
-        archive_specs = pre_specs
-    if len(archive_specs) > _FAST_EXPORT_MAX_ARCHIVE_PATHS:
-        return False, False
-    for i in range(0, len(archive_specs), _FAST_EXPORT_ARCHIVE_CHUNK):
-        if not _stream_archive(repo, rev, into, archive_specs[i : i + _FAST_EXPORT_ARCHIVE_CHUNK], abort_event):
-            return True, True
-    return True, False
+            archive_specs = pre_specs
+        if len(archive_specs) > _FAST_EXPORT_MAX_ARCHIVE_PATHS:
+            return False, False, False
+        for i in range(0, len(archive_specs), _FAST_EXPORT_ARCHIVE_CHUNK):
+            if not _stream_archive(repo, rev, into, archive_specs[i : i + _FAST_EXPORT_ARCHIVE_CHUNK], abort_event):
+                return True, True, False
+        if history_fut is not None:
+            history_fut.result()
+            history_done = True
+        return True, False, history_done
+    finally:
+        if history_pool is not None:
+            history_pool.shutdown(wait=True)
 
 
 def export(repo: Path, rev: str, into: Path) -> None:
@@ -699,7 +731,7 @@ def export(repo: Path, rev: str, into: Path) -> None:
     (streaming only changed/dirty/sparse entries via git archive) and falling back to full
     `git archive | tar -x` across filesystems or on huge diffs."""
     abort_event = getattr(_EXPORT_TLS, "abort_event", None)
-    handled, aborted = _try_fast_export(repo, rev, into, abort_event)
+    handled, aborted, history_done = _try_fast_export(repo, rev, into, abort_event, with_history=True)
     if aborted:
         return
     if not handled:
@@ -716,7 +748,8 @@ def export(repo: Path, rev: str, into: Path) -> None:
             return
     if abort_event is not None and abort_event.is_set():
         return
-    give_history(repo, rev, into)
+    if not history_done:
+        give_history(repo, rev, into, abort_event)
     if abort_event is not None and abort_event.is_set():
         return
     lay_head_overlay(repo, into)
@@ -736,10 +769,19 @@ def lay_head_overlay(repo: Path, into: Path) -> int:
     placement, as did 3 more PRs on older bases (jobs 3389de50, 837592a3). guards_reached.sh and new_red_only.sh lay
     the overlay on their base the same way (cmux-infra#6665, #6452). The change itself is committed, so nothing of it
     moves. Returns the number of files laid."""
-    listed = subprocess.run(["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--",
-                             *OVERLAY_ROOTS], capture_output=True, text=True)
-    untracked = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--",
-                                *OVERLAY_ROOTS], capture_output=True, text=True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as git_pool:
+        f_listed = git_pool.submit(
+            subprocess.run,
+            ["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", *OVERLAY_ROOTS],
+            capture_output=True, text=True,
+        )
+        f_untracked = git_pool.submit(
+            subprocess.run,
+            ["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--", *OVERLAY_ROOTS],
+            capture_output=True, text=True,
+        )
+        listed = f_listed.result()
+        untracked = f_untracked.result()
     if listed.returncode != 0 or untracked.returncode != 0:
         return 0
     rels = [
@@ -771,24 +813,37 @@ def lay_head_overlay(repo: Path, into: Path) -> int:
     return laid
 
 
-def give_history(repo: Path, rev: str, into: Path) -> None:
+def give_history(
+    repo: Path,
+    rev: str,
+    into: Path,
+    abort_event: threading.Event | None = None,
+) -> None:
     """Make the export a git tree whose HEAD is REV and whose HEAD^1 resolves, reading REPO's objects (no copy).
     Why: a guard that ratchets against HEAD^1 (check-connection-notices.sh) exits 2 "cannot judge" in a tree with no
     git and prints no finding, so every finding the base has was counted as added by the pull request (run
     46573239182: 3 "added" in Swift files a gallery change never touched). Where REPO is too shallow to hold REV's
     parent, HEAD is a stand-in commit of REV's tree on a parent with the same tree: the base judged against itself."""
+    if abort_event is not None and abort_event.is_set():
+        return
     tip = git(repo, "rev-parse", f"{rev}^{{commit}}").strip()
     if subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{tip}^1^{{commit}}"],
                       capture_output=True).returncode != 0:
-        who = ["-c", "user.name=static-checks", "-c", "user.email=static-checks@invalid"]
+        who = ["-c", "user.name=static-checks", "-c", "user.email=static-checks@invalid",
+               "-c", "gc.auto=0", "-c", "maintenance.auto=false"]
         tree = git(repo, "rev-parse", f"{tip}^{{tree}}").strip()
         parent = git(repo, *who, "commit-tree", tree, "-m", "stand-in for the base's parent").strip()
         tip = git(repo, *who, "commit-tree", tree, "-p", parent, "-m", "stand-in for the base").strip()
+    if abort_event is not None and abort_event.is_set():
+        return
     objects = (repo / git(repo, "rev-parse", "--git-common-dir").strip() / "objects").resolve()
-    git(into, "init", "-q")
+    no_maint = ("-c", "gc.auto=0", "-c", "maintenance.auto=false")
+    git(into, *no_maint, "init", "-q")
     (into / ".git/objects/info/alternates").write_text(f"{objects}\n")
-    git(into, "update-ref", "--no-deref", "HEAD", tip)
-    git(into, "read-tree", "HEAD")  # the index lists the tree, so a guard's `git ls-files` sees what it sees on the merge
+    git(into, *no_maint, "update-ref", "--no-deref", "HEAD", tip)
+    if abort_event is not None and abort_event.is_set():
+        return
+    git(into, *no_maint, "read-tree", "HEAD")  # the index lists the tree, so a guard's `git ls-files` sees what it sees on the merge
 
 
 # What varies between two runs of one guard and is no finding: the tree's root (the merge is the checkout, the base a

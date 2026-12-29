@@ -4721,6 +4721,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="pr: leave the steps marked `tier = \"push\"` to the push tier; push: leave out only those marked "
                         "`tier = \"full\"`; full (default): every routed step")
     x.add_argument("--only", default="", help="run only these routed steps (comma or space separated); empty: all")
+    x.add_argument("--only-land-gates", action="store_true",
+                   help="compute controller_land_gates(table, paths) in the same table load and run only those steps")
+    x.add_argument("--land-gates-names-out", default="",
+                   help="with --only-land-gates, write the space-separated routed step names to this file")
     x.add_argument("--tools-only", action="store_true",
                    help="run the job's setup and the tools its routed steps need, then no step (a cache warm)")
     x.add_argument("--pr-scope", action="store_true",
@@ -4785,10 +4789,19 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.pop("CI_RUN_SHARD", None)
     # A routed run names no step, even when a step run by name starts it (a test of the runner).
     os.environ.pop("CI_STEP_NAMED", None)
+    if args.only_land_gates:
+        only_steps = controller_land_gates(table, paths)
+        print(f"routed land_gate steps: {' '.join(only_steps) if only_steps else 'none'}", flush=True)
+        if args.land_gates_names_out:
+            Path(args.land_gates_names_out).write_text(" ".join(only_steps) + "\n", encoding="utf-8")
+        if not only_steps:
+            return 0
+    else:
+        only_steps = parse_only(args.only)
     # A label event runs only the steps that name the label: those read the event, so none is reused.
     store = None if args.label or args.tools_only else StepResults.from_env(dict(os.environ))
     return run_job(table, args.job, paths, args.label or None, workers=args.workers or None,
-                   only=parse_only(args.only), store=store, root=Path.cwd(), pr_scope=args.pr_scope, tier=args.tier,
+                   only=only_steps, store=store, root=Path.cwd(), pr_scope=args.pr_scope, tier=args.tier,
                    tools_only=args.tools_only, alone_on_red=args.alone_on_red,
                    alone_deadline=args.alone_deadline, alone_turn=args.alone_turn, fail_fast=args.fail_fast,
                    shard=shard)

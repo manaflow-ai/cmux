@@ -292,6 +292,25 @@ def _run_one_parallel_case(item):
             self.assertIn("=gc.auto", text, name)
             self.assertIn("=maintenance.auto", text, name)
 
+    def test_single_load_only_land_gates_skips_separate_route_python(self):
+        """When ci_steps.py supports --only-land-gates, land-gates loads the table once and relabels summary rows."""
+        stub = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "# supports --only-land-gates --land-gates-names-out\n"
+            "if '--only-land-gates' not in sys.argv:\n"
+            "    raise SystemExit(99)\n"
+            "out_idx = sys.argv.index('--land-gates-names-out') + 1\n"
+            "Path(sys.argv[out_idx]).write_text('alpha-gate beta-gate\\n', encoding='utf-8')\n"
+            "print('routed land_gate steps: alpha-gate beta-gate')\n"
+            "sys.exit(0)\n"
+        )
+        (self.work / "scripts" / "ci" / "ci_steps.py").write_text(stub, encoding="utf-8")
+        r = self.gates()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("routed land_gate steps: alpha-gate beta-gate", r.stdout)
+        self.assertIn("land gates (alpha-gate beta-gate)", r.stdout)
+
 
 def _maybe_run_parallel() -> None:
     import concurrent.futures as _cf
