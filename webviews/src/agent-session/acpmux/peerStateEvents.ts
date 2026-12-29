@@ -6,15 +6,22 @@ import type { PeerLinkState } from "./protocol/generated/types";
 /// `PeerLinkState`; `_acpmux/peers` also says `restarting` during a restart and `idle` when the
 /// peer will dial on use. Keep both in the authoritative snapshot for the machine picker.
 type LinkState = PeerLinkState | "restarting" | "idle";
-const STATES = new Set<unknown>([
-  "connecting",
-  "connected",
-  "degraded",
-  "reconnecting",
-  "restarting",
-  "offline",
-  "idle",
-]);
+
+function asLinkState(value: unknown): LinkState | undefined {
+  switch (value) {
+    case "connecting":
+    case "connected":
+    case "degraded":
+    case "reconnecting":
+    case "restarting":
+    case "offline":
+    case "idle":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
 /// `detail`: acpmux's whole link state (`link`, `carrier`, `cause`, `downReason`, `since`, `nextRetryAt`, `status`), what the pane
 /// draws (linkState.ts); `state` stays the older word every other reader compares.
 type Link = {
@@ -25,13 +32,19 @@ type Link = {
   detail: PeerLinkDetail | undefined;
 };
 type VersionedLink = { link: Link; revision: number };
-const object = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
 
 /// Configured default target machine (`defaultMachine`) from `_acpmux/peers` or `_acpmux/status`.
 /// Omitted, `null`, empty/whitespace, or non-string values read as `null`.
 export function parseDefaultMachine(value: unknown): string | null {
-  const raw = object(value).defaultMachine;
+  const rec = asRecord(value);
+  if (!rec) return null;
+  const raw = rec.defaultMachine;
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : null;
@@ -49,17 +62,37 @@ const sameStatus = (a: StatusItem | undefined, b: StatusItem | undefined) =>
     a.until === b.until &&
     a.showAt === b.showAt &&
     a.action === b.action);
-const same = (a: Link | undefined, b: Link) =>
-  a?.state === b.state &&
-  a.lastSeen === b.lastSeen &&
-  a.error === b.error &&
-  a.detail?.link === b.detail?.link &&
-  a.detail?.carrier === b.detail?.carrier &&
-  a.detail?.cause === b.detail?.cause &&
-  a.detail?.downReason === b.detail?.downReason &&
-  a.detail?.reason === b.detail?.reason &&
-  a.detail?.nextRetryAt === b.detail?.nextRetryAt &&
-  sameStatus(a.detail?.status, b.detail?.status);
+
+function same(a: Link | undefined, b: Link): boolean {
+  if (a === undefined) return false;
+  if (a === b) return true;
+  if (a.state !== b.state || a.lastSeen !== b.lastSeen || a.error !== b.error) return false;
+  const ad = a.detail;
+  const bd = b.detail;
+  if (ad === bd) return true;
+  return (
+    ad?.link === bd?.link &&
+    ad?.carrier === bd?.carrier &&
+    ad?.cause === bd?.cause &&
+    ad?.downReason === bd?.downReason &&
+    ad?.reason === bd?.reason &&
+    ad?.nextRetryAt === bd?.nextRetryAt &&
+    sameStatus(ad?.status, bd?.status)
+  );
+}
+
+function matchesSimpleDetail(detail: PeerLinkDetail, raw: Record<string, unknown>): boolean {
+  if (detail.status !== undefined) return false;
+  const linkWord = raw.link !== undefined ? raw.link : raw.state;
+  if (detail.link !== linkWord) return false;
+  if (detail.carrier !== raw.carrier) return false;
+  if (detail.cause !== raw.cause) return false;
+  if (detail.downReason !== raw.downReason) return false;
+  if (detail.reason !== raw.reason) return false;
+  const nextRetryAt = raw.nextRetryAt;
+  const parsedRetry = typeof nextRetryAt === "number" && Number.isFinite(nextRetryAt) ? nextRetryAt : undefined;
+  return detail.nextRetryAt === parsedRetry;
+}
 
 /// One local/app connection's snapshot and pushed state. The daemon names both proven origins
 /// `local`; a peer daemon's connection never hears this host's peer inventory (#26860).
@@ -79,9 +112,13 @@ export class PeerStateEvents {
   private links = new Map<string, VersionedLink>();
 
   configure(initialized: unknown): void {
-    const acpmux = object(object(object(initialized)._meta).acpmux);
+    const meta = asRecord(asRecord(initialized)?._meta);
+    const acpmux = asRecord(meta?.acpmux);
     this.supported =
-      acpmux.origin === "local" && Array.isArray(acpmux.features) && acpmux.features.includes("peerStateEvents");
+      acpmux !== undefined &&
+      acpmux.origin === "local" &&
+      Array.isArray(acpmux.features) &&
+      acpmux.features.includes("peerStateEvents");
     this.authoritative = false;
     this.defaultMachine = null;
     this.links.clear();
@@ -97,21 +134,59 @@ export class PeerStateEvents {
   }
 
   changed(value: unknown): boolean {
-    const note = object(value);
-    const link = observation(note);
-    if (
-      !this.supported ||
-      typeof note.peer !== "string" ||
-      !note.peer ||
-      !link ||
-      typeof note.at !== "number" ||
-      !Number.isFinite(note.at)
-    )
-      return false;
-    const previous = this.links.get(note.peer)?.link;
+    if (!this.supported) return false;
+    const note = asRecord(value);
+    if (!note) return false;
+    const peer = note.peer;
+    if (typeof peer !== "string" || !peer) return false;
+    const at = note.at;
+    if (typeof at !== "number" || !Number.isFinite(at)) return false;
+    const state = asLinkState(note.state);
+    if (state === undefined) return false;
+    const existing = this.links.get(peer);
+    if (existing !== undefined) {
+      const prev = existing.link;
+      const rawLastSeen = note.lastSeen;
+      const lastSeen = typeof rawLastSeen === "number" && Number.isFinite(rawLastSeen) ? rawLastSeen : undefined;
+      const rawError = note.error;
+      const error = typeof rawError === "string" ? rawError : undefined;
+      if (prev.state === state && prev.lastSeen === lastSeen && prev.error === error) {
+        const hasLink = note.link !== undefined || "link" in note;
+        if (!hasLink && prev.detail === undefined) {
+          // Even a repeated note fences an in-flight stale read, without redrawing identical content.
+          existing.revision = ++this.clock;
+          return false;
+        }
+        if (
+          hasLink &&
+          prev.detail !== undefined &&
+          (note.status === undefined || note.status === null) &&
+          matchesSimpleDetail(prev.detail, note)
+        ) {
+          // Even a repeated note fences an in-flight stale read, without redrawing identical content.
+          existing.revision = ++this.clock;
+          return false;
+        }
+      }
+      const link: Link = {
+        state,
+        connected: state === "connected",
+        // A full observation clears old nullable values when overlaid on an older status read.
+        lastSeen,
+        error,
+        // Only a daemon that sends `link` has a whole state to draw; an older one's `state` says it.
+        detail: note.link !== undefined || "link" in note ? readPeerLinkDetail(note) : undefined,
+      };
+      const unchanged = same(prev, link);
+      // Even a repeated note fences an in-flight stale read, without redrawing identical content.
+      if (!unchanged) existing.link = link;
+      existing.revision = ++this.clock;
+      return !unchanged;
+    }
+    const link = observationWithState(note, state);
     // Even a repeated note fences an in-flight stale read, without redrawing identical content.
-    this.links.set(note.peer, { link, revision: ++this.clock });
-    return !same(previous, link);
+    this.links.set(peer, { link, revision: ++this.clock });
+    return true;
   }
 
   /// A `_acpmux/peers` read starts: its tick, which `snapshot` takes when it lands.
@@ -129,20 +204,47 @@ export class PeerStateEvents {
   /// started later and already landed, says more than it does: it is dropped. Entries written after
   /// it started (a note, a newer status read's) stay.
   snapshot(value: unknown, start = this.latestRead): boolean {
-    const peers = object(value).peers;
-    if (!this.supported || start !== this.latestRead || start < this.statusLanded || !Array.isArray(peers))
-      return false;
-    const next = new Map<string, VersionedLink>();
-    for (const value of peers) {
-      const peer = object(value);
-      const link = observation(peer);
-      if (typeof peer.name === "string" && peer.name && link) next.set(peer.name, { link, revision: start });
+    if (!this.supported || start !== this.latestRead || start < this.statusLanded) return false;
+    const rec = asRecord(value);
+    const peers = rec?.peers;
+    if (!Array.isArray(peers)) return false;
+    if (start > this.snapshotLanded) {
+      const links = this.links;
+      for (let i = 0; i < peers.length; i += 1) {
+        const peer = asRecord(peers[i]);
+        if (!peer) continue;
+        const name = peer.name;
+        if (typeof name !== "string" || !name) continue;
+        const existing = links.get(name);
+        if (existing !== undefined) {
+          if (existing.revision > start) continue;
+          const link = observation(peer);
+          if (link) {
+            existing.link = link;
+            existing.revision = start;
+          }
+        } else {
+          const link = observation(peer);
+          if (link) links.set(name, { link, revision: start });
+        }
+      }
+      for (const [name, entry] of links) if (entry.revision < start) links.delete(name);
+    } else {
+      const next = new Map<string, VersionedLink>();
+      for (let i = 0; i < peers.length; i += 1) {
+        const peer = asRecord(peers[i]);
+        if (!peer) continue;
+        const name = peer.name;
+        if (typeof name !== "string" || !name) continue;
+        const link = observation(peer);
+        if (link) next.set(name, { link, revision: start });
+      }
+      for (const [name, entry] of this.links) if (entry.revision > start) next.set(name, entry);
+      this.links = next;
     }
-    for (const [name, entry] of this.links) if (entry.revision > start) next.set(name, entry);
-    this.links = next;
     this.snapshotLanded = start;
     this.authoritative = true;
-    this.defaultMachine = parseDefaultMachine(value);
+    this.defaultMachine = parseDefaultMachine(rec);
     return true;
   }
 
@@ -155,7 +257,9 @@ export class PeerStateEvents {
   statusRead(start: number, value?: unknown): boolean {
     if (start <= this.statusLanded) return false;
     this.statusLanded = start;
-    for (const [name, entry] of this.links) if (entry.revision < start) this.links.delete(name);
+    if (this.links.size > 0) {
+      for (const [name, entry] of this.links) if (entry.revision < start) this.links.delete(name);
+    }
     if (start > this.snapshotLanded) {
       this.authoritative = false;
       if (value !== undefined) this.defaultMachine = parseDefaultMachine(value);
@@ -168,15 +272,21 @@ export class PeerStateEvents {
   }
 }
 
-function observation(value: Record<string, unknown>): Link | undefined {
-  if (!STATES.has(value.state)) return undefined;
+function observationWithState(value: Record<string, unknown>, state: LinkState): Link {
+  const lastSeen = value.lastSeen;
+  const error = value.error;
   return {
-    state: value.state as LinkState,
-    connected: value.state === "connected",
+    state,
+    connected: state === "connected",
     // A full observation clears old nullable values when overlaid on an older status read.
-    lastSeen: typeof value.lastSeen === "number" && Number.isFinite(value.lastSeen) ? value.lastSeen : undefined,
-    error: typeof value.error === "string" ? value.error : undefined,
+    lastSeen: typeof lastSeen === "number" && Number.isFinite(lastSeen) ? lastSeen : undefined,
+    error: typeof error === "string" ? error : undefined,
     // Only a daemon that sends `link` has a whole state to draw; an older one's `state` says it.
-    detail: "link" in value ? readPeerLinkDetail(value) : undefined,
+    detail: value.link !== undefined || "link" in value ? readPeerLinkDetail(value) : undefined,
   };
+}
+
+function observation(value: Record<string, unknown>): Link | undefined {
+  const state = asLinkState(value.state);
+  return state === undefined ? undefined : observationWithState(value, state);
 }
