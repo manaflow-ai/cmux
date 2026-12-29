@@ -1413,6 +1413,22 @@ class R2MissFallsBack(unittest.TestCase):
                 pb.stage_archive(RUN, Path(tmp), 60, r2=MissingR2())
         service.assert_called_once()
 
+    def test_r2_handoff_downloads_all_three_objects_concurrently(self):
+        import threading
+
+        r2 = pb.R2Handoff("https://ci-cache.cmux.com", REPO, RUN, "1")
+        barrier = threading.Barrier(3, timeout=5.0)
+
+        def fake_dl(name, dest, timeout):
+            barrier.wait()
+            dest.write_text(f"body:{name}")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(r2, "_download", side_effect=fake_dl):
+            out = Path(tmp) / "dl"
+            r2.download(out, 30)
+            for name in (pb.MANIFEST_NAME, pb.ARCHIVE_DIGEST_NAME, pb.ARCHIVE_NAME):
+                self.assertEqual((out / name).read_text(), f"body:{name}")
+
 
 if __name__ == "__main__":
     unittest.main()

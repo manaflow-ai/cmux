@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import hashlib
 import errno
 import json
@@ -315,14 +316,19 @@ class R2Handoff:
             raise R2Miss(f"R2 could not download {name}: {error}") from error
 
     def download(self, destination: Path, timeout: float) -> None:
-        """Download manifest, digest, and archive into destination."""
+        """Download manifest, digest, and archive into destination concurrently."""
         destination.mkdir(parents=True, exist_ok=True)
         started = time.monotonic()
-        for name in (MANIFEST_NAME, ARCHIVE_DIGEST_NAME, ARCHIVE_NAME):
+        names = (MANIFEST_NAME, ARCHIVE_DIGEST_NAME, ARCHIVE_NAME)
+
+        def _fetch_one(name: str) -> None:
             remaining = timeout - (time.monotonic() - started)
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(self.url(name), timeout)
             self._download(name, destination / name, remaining)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(names)) as pool:
+            list(pool.map(_fetch_one, names))
 
     def publish(self, handoff: Path) -> None:
         """Publish the three handoff objects to the CI-cache bucket."""

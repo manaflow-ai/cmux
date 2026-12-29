@@ -15,11 +15,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import focused_tests  # noqa: E402
 
 
+_GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+_GIT_ENV_ON = False
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV_PATCH.stop()
+
+
 class FocusedTestsSpeedAndParityTest(unittest.TestCase):
-    def setUp(self) -> None:
-        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
-        env_p.start()
-        self.addCleanup(env_p.stop)
 
     def test_tracked_folder_counts_fast_and_special_paths_match_pathlib(self) -> None:
         cases = [
@@ -159,7 +175,7 @@ class FocusedTestsSpeedAndParityTest(unittest.TestCase):
                 "    assert helper_mod.load_spec\n",
                 encoding="utf-8",
             )
-            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", "--template="], cwd=repo, check=True)
             subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=repo, check=True)
 
             with mock.patch.object(focused_tests, "RAW_READS_CACHE", cache_file), mock.patch.dict(
@@ -198,7 +214,7 @@ class FocusedTestsSpeedAndParityTest(unittest.TestCase):
                 "    return (root / 'docs/spec.md').read_text(), tool.VALUE\n",
                 encoding="utf-8",
             )
-            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", "--template="], cwd=repo, check=True)
             subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=repo, check=True)
 
             # Mimic cmux/tests/test_invalidation_cases.py: 3-arg monkeypatch without kwargs.
@@ -250,7 +266,7 @@ class FocusedTestsSpeedAndParityTest(unittest.TestCase):
                 "    return (root / 'docs/spec.md').read_text(), tool.VALUE\n",
                 encoding="utf-8",
             )
-            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", "--template="], cwd=repo, check=True)
             subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=repo, check=True)
 
             # 1) Unpatched fast path (test_reads is _DEFAULT_TEST_READS): tracked_inventory runs once
@@ -279,6 +295,16 @@ class FocusedTestsSpeedAndParityTest(unittest.TestCase):
                 self.assertIsInstance(kwargs.get("imports_by_text"), dict)
                 self.assertTrue(kwargs["imports_by_text"])
             self.assertEqual(plan_unpatched, plan_wrapped)
+
+
+_PARENTS = Path(__file__).resolve().parents
+_TOOLS = _PARENTS[2] / "tools" if len(_PARENTS) > 2 else None
+if _TOOLS is not None and (_TOOLS / "parallel_unittest.py").is_file():
+    _tools_s = str(_TOOLS)
+    if _tools_s not in sys.path:
+        sys.path.insert(0, _tools_s)
+    import parallel_unittest  # noqa: E402
+    parallel_unittest.install_module_pool(__name__, serial_env="CMUX_TEST_FOCUSED_TESTS_SPEED_SERIAL", chunksize=1)
 
 
 if __name__ == "__main__":

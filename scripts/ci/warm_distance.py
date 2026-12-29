@@ -65,6 +65,7 @@ request. The model is scripts/ci/warm-distance-model.json; refit all of it with
 """
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import datetime as dt
 import fcntl
@@ -1460,7 +1461,9 @@ def evaluate(rows: Sequence[Mapping[str, Any]], model: Mapping[str, Any]) -> str
 def collect(hosts: Sequence[str], out: Any = None) -> int:
     """Every HOST's admission logs (root 1's, its rotated copy, and any root's own), over SSH, to OUT."""
     out = out or sys.stdout
-    for host in hosts:
+    host_list = list(hosts)
+
+    def _collect_one(host: str) -> tuple[str, str | None, str]:
         try:
             text = run_bounded(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
                                   # find, not a glob: the minis' login shell is zsh, whose unmatched glob
@@ -1468,8 +1471,18 @@ def collect(hosts: Sequence[str], out: Any = None) -> int:
                                   "find /Users/Shared/cmux-build-fleet/ci -maxdepth 2 -type f "
                                   f"\\( -name {LOG_NAME} -o -name {LOG_NAME}.1 \\) -exec cat {{}} + 2>/dev/null; true"],
                                  capture_output=True, text=True, timeout=120).stdout
+            return host, text, ""
         except (OSError, subprocess.SubprocessError) as error:
-            print(f"{host}: {error}", file=sys.stderr)
+            return host, None, str(error)
+
+    if len(host_list) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(host_list))) as pool:
+            results = list(pool.map(_collect_one, host_list))
+    else:
+        results = [_collect_one(host) for host in host_list]
+    for host, text, err in results:
+        if text is None:
+            print(f"{host}: {err}", file=sys.stderr)
             continue
         out.write(text)
     return 0

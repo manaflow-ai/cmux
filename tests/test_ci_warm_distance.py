@@ -776,6 +776,22 @@ class RefitJob(unittest.TestCase):
         with unittest.mock.patch.object(refit_job, "REFIT_BRANCH", "main"), self.assertRaises(RuntimeError):
             refit_job.open_pull_request("t", "a" * 40, "{}", "body")
 
+    def test_collect_reads_multiple_hosts_concurrently_in_host_order(self):
+        import threading
+
+        barrier = threading.Barrier(3, timeout=5.0)
+
+        def fake_run(cmd, **kwargs):
+            host = cmd[5]
+            barrier.wait()
+            return subprocess.CompletedProcess(cmd, 0, f'{{"host":"{host}"}}\n', "")
+
+        buf = io.StringIO()
+        with unittest.mock.patch.object(wd, "run_bounded", side_effect=fake_run):
+            rc = wd.collect(["h1", "h2", "h3"], buf)
+        self.assertEqual(rc, 0)
+        self.assertEqual(buf.getvalue().splitlines(), ['{"host":"h1"}', '{"host":"h2"}', '{"host":"h3"}'])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,16 +13,18 @@ mkdir -p "$tmp/bin" "$tmp/bucket" "$tmp/src/deps" "$tmp/store"
 cat > "$tmp/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
 # Serves "$FAKE_BUCKET/<last path segment>" for -o; anything else is a miss (curl --fail's 22).
-out="" url=""
+out="" url="" is_head=0
 while (($#)); do
   case "$1" in
     -o) out="$2"; shift ;;
-    --retry|--retry-delay|--connect-timeout|--max-time) shift ;;
+    --head|-I|-*I*) is_head=1 ;;
+    --retry|--retry-delay|--connect-timeout|--max-time|--speed-limit|--speed-time|-H|-w|--dump-header|-X) shift ;;
     -*) ;;
     *) url="$1" ;;
   esac
   shift
 done
+[[ "$is_head" == 1 ]] && exit 22
 echo "$url" >> "$FAKE_COUNT"
 [[ -n "${FAKE_CURL_DELAY:-}" ]] && sleep "$FAKE_CURL_DELAY"
 f="$FAKE_BUCKET/${url##*/}"
