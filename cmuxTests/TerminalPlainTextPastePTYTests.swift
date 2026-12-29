@@ -135,6 +135,37 @@ extension TerminalPlainTextPasteStartupTests {
         #expect(fixture.surface.clipboardReadGeneration == generation + priorPastes + (expectsRetry ? 2 : 1))
     }
 
+    @Test("The next paste follows normalized dictation and its Return without a duplicate")
+    func normalizedDictationPaste() async throws {
+        defer { NSPasteboard.general.clearContents() }
+        let fixture = try PlainPastePTYFixture(optimized: true)
+        defer { fixture.close() }
+        try await fixture.waitUntilReady()
+        try await fixture.warmWorkerLaunchPath()
+        let view = fixture.view
+        try #require(fixture.window.makeFirstResponder(view))
+        let retry = try dictationRetry(in: fixture.window)
+        let raw = "\u{1b}[31mone\u{7}\ntwo\n"
+        NSPasteboard.general.clearContents()
+        try #require(NSPasteboard.general.setString(raw, forType: .string))
+        let generation = fixture.surface.clipboardReadGeneration
+        let before = try #require(view.accessibilityValue() as? String)
+        view.setAccessibilitySelectedText(raw)
+        try #require(view.accessibilityValue() as? String == before)
+        try #require(view.performKeyEquivalentAfterMenuMiss(with: retry))
+
+        // A second block ends the receiver's next record. A duplicate would
+        // end it early, before the marker arrives.
+        view.setAccessibilitySelectedText("next\nblock")
+        let blocks = ["\u{1b}[200~one\ntwo\u{1b}[201~", "\r\u{1b}[200~next\nblock\u{1b}[201~"]
+        for (trial, expected) in blocks.enumerated() {
+            let receipt = try await fixture.receipt(trial: trial)
+            let bytes = try #require(receipt["hex"] as? String)
+            #expect(bytes == expected.utf8.map { String($0, radix: 16).leftPaddedByte }.joined())
+        }
+        #expect(fixture.surface.clipboardReadGeneration == generation + 1)
+    }
+
     @Test("Dictation paste retains requested text after the sender restores the clipboard")
     func clipboardRestorationAfterNativePaste() async throws {
         defer { NSPasteboard.general.clearContents() }

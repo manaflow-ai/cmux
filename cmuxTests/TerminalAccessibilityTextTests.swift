@@ -227,17 +227,18 @@ struct TerminalAccessibilityTextTests {
         #expect(queued.delivery?.matches("one\ntwo\n", on: surface) == true)
     }
 
-    @Test("An unchanged readback survives the no-echo notification", .timeLimit(.minutes(1)))
-    func retryAfterNoEchoNotification() async throws {
+    @Test("Only a prior readback survives the no-echo notification", .timeLimit(.minutes(1)), arguments: [false, true])
+    func retryAfterNoEchoNotification(verifiedBeforeNotification: Bool) async throws {
         let retry = try pasteKey(sourcePID: 1)
         let text = model(vending: [screen])
         let view = NSView()
         await withCheckedContinuation { done in
             text.insert("words", on: surface, for: view, send: { $0?.accept("words") }) { done.resume() }
-            _ = text.value(now: testNow) { screen }
+            if verifiedBeforeNotification { _ = text.value(now: testNow) { screen } }
         }
-        let write = try #require(text.beginInput(paste: retry))
-        #expect(write.delivery?.matches("words", on: surface) == true)
+        if !verifiedBeforeNotification { _ = text.value(now: testNow) { screen } }
+        let delivery = text.beginInput(paste: retry)?.delivery
+        #expect((delivery?.matches("words", on: surface) == true) == verifiedBeforeNotification)
         #expect(text.beginInput(paste: retry) == nil)
     }
 
