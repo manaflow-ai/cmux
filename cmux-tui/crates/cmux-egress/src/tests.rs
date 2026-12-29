@@ -479,7 +479,7 @@ fn host_of_cow_is_local_mode_parse_and_audit_line_edge_cases() {
     for b in 0u8..0x20 {
         host.push(char::from(b));
     }
-    host.push_str("é");
+    host.push('é');
     let entry = AuditEntry { host, site: "site\"\\1\n", verdict: Verdict::Unlisted, refused: true };
     let line = audit_line(&entry, Mode::Enforce, 42);
     assert!(line.ends_with('\n'));
