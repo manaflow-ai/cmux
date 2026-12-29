@@ -326,6 +326,7 @@ wait-timeout.workspace = true
 acpmux-rpc = { path = "../acpmux-rpc" }
 acpmux-claude-stdio = { path = "../acpmux-claude-stdio" }
 acpmux-store = { path = "../acpmux-store" }
+acpmux-placement = { path = "../acpmux-placement" }
 acpmux-sandbox = { path = "../acpmux-sandbox" }
 zeroize.workspace = true
 regex = "1"

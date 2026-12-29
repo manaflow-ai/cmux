@@ -279,25 +279,7 @@ async fn npm_global_bin() -> Option<PathBuf> {
     (out.status.success() && !prefix.is_empty()).then(|| PathBuf::from(prefix).join("bin"))
 }
 
-pub(crate) fn which_on_path(program: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
-        .map(|dir| dir.join(program))
-        .find(|path| is_executable(path))
-}
-
-/// A file someone may run: a stale or non-executable `claude` is no installed CLI.
-#[cfg(unix)]
-pub(crate) fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    path.metadata().is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn is_executable(path: &Path) -> bool {
-    path.is_file()
-}
+pub(crate) use acpmux_placement::which_on_path::{is_executable, which_on_path};
 
 async fn fetch(url: &str) -> Result<String> {
     // The workspace builds reqwest with `rustls-no-provider` (as `managed_codex::install`).

@@ -87,11 +87,11 @@ mod artifacts_fs;
 pub mod artifacts_sync;
 pub mod attach;
 pub mod author;
-pub mod autocloud_enroll;
+pub use acpmux_placement::autocloud_enroll;
 /// One budget and background priority for the agent CLIs the daemon starts unasked.
 pub mod background_cli;
 pub mod beads;
-pub mod bg_exit_masking;
+pub use acpmux_placement::bg_exit_masking;
 pub mod bg_hook;
 pub mod bg_run;
 #[cfg(unix)]
@@ -187,9 +187,9 @@ pub mod cli_caller;
 pub mod client;
 pub(crate) mod client_deadline;
 pub mod clock;
-pub(crate) mod clock_text;
+pub(crate) use acpmux_placement::clock_text;
 pub mod close_why;
-pub mod cloud_host;
+pub use acpmux_placement::cloud_host;
 pub mod cloud_model_plane;
 pub mod cloud_readme;
 pub mod cloud_repo_mcp;
@@ -225,27 +225,27 @@ pub mod consent_grant_service;
 pub mod context_inventory;
 pub mod cpu_class;
 pub mod customize_run;
-pub mod cwd_pin;
+pub use acpmux_placement::cwd_pin;
 pub mod daemon;
 pub(crate) mod daemon_parts;
 pub(crate) mod daemon_pause;
 pub mod daemon_priority;
 pub mod daemon_skew;
 mod dead_temps;
-pub mod death_route;
+pub use acpmux_placement::death_route;
 mod default_harness;
 pub mod deliver;
 pub mod deps;
 pub mod desktop_bridge;
 pub mod desktop_link;
 pub mod directory_input;
-pub mod disk_evict;
-pub mod disk_usage;
+pub use acpmux_placement::disk_evict;
+pub use acpmux_placement::disk_usage;
 pub(crate) mod disk_writer;
 pub mod folder_instructions;
 pub mod fork_place;
 pub mod fork_risky;
-pub mod fork_spec;
+pub use acpmux_placement::fork_spec;
 #[cfg(all(test, unix))]
 mod fork_tests;
 pub mod forum;
@@ -341,8 +341,8 @@ pub(crate) mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
 pub mod heap_return;
-pub mod heap_sample;
-pub mod heavy_precheck;
+pub use acpmux_placement::heap_sample;
+pub use acpmux_placement::heavy_precheck;
 pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -353,10 +353,10 @@ mod home_writers_by_path_tests;
 #[path = "cli/host_broker_forward.rs"]
 pub mod host_broker_forward;
 pub(crate) mod host_fingerprint;
-pub mod host_label;
+pub use acpmux_placement::host_label;
 pub mod host_load;
-pub mod host_load_watch;
-pub mod host_pressure;
+pub use acpmux_placement::host_load_watch;
+pub use acpmux_placement::host_pressure;
 #[path = "cli/host_vault.rs"]
 pub mod host_vault;
 pub mod hosted_mcp;
@@ -399,7 +399,7 @@ pub mod github_arrival;
 /// Hot paths for the instruction-count bench (`benches/icount.rs`); not an API.
 #[doc(hidden)]
 pub mod icount;
-pub mod lane_death_watch;
+pub use acpmux_placement::lane_death_watch;
 pub mod launch_credential;
 pub mod launch_policy;
 pub mod left_on_mac;
@@ -415,8 +415,8 @@ pub mod live_models;
 pub mod local_stream;
 pub mod lockdown;
 pub mod log_keep;
-pub mod log_repeats;
-pub mod log_sink;
+pub use acpmux_placement::log_repeats;
+pub use acpmux_placement::log_sink;
 pub mod login_env;
 pub mod lossy_lines;
 #[cfg(test)]
@@ -467,7 +467,7 @@ pub mod no_panic;
 pub mod notice_read;
 pub mod offer_mcp;
 pub(crate) mod ollama;
-pub mod oom_rank;
+pub use acpmux_placement::oom_rank;
 pub mod opaque_agent_id;
 pub(crate) mod opencode_ask;
 #[path = "daemon/owner_exit.rs"]
@@ -486,7 +486,7 @@ pub mod peer_link;
 pub mod peer_verbs;
 /// `_acpmux/remote.circuit`, the pipe host's redial of a pipe it holds (`remote_circuit.rs`).
 pub mod remote_circuit;
-pub(crate) mod state_read_cache;
+pub(crate) use acpmux_placement::state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
 pub mod perf_trace;
@@ -504,18 +504,18 @@ pub mod person_proof;
 pub mod person_tokens;
 // The model picker's one rule, served as `_acpmux/pick/next` (`hub/pick_view.rs`).
 pub mod pick_rule;
-pub mod place_move;
+pub use acpmux_placement::place_move;
 // A new chat's place mode (Auto, Cloud, one machine) and where it starts with it.
-pub mod fleet_elastic;
-pub mod place_mode;
+pub use acpmux_placement::fleet_elastic;
+pub use acpmux_placement::place_mode;
 // A chat's stored pin and the one-time migration that pins every older chat to its machine.
-pub mod place_pin;
+pub use acpmux_placement::place_pin;
 pub mod placement;
 // `acpmux machine cells`: lane hosts against their caps and the registry (RFD 0181 B2).
 pub mod care_machine;
-pub mod cell_report;
-pub(crate) mod host_drain;
-pub(crate) mod host_drain_hold;
+pub use acpmux_placement::cell_report;
+pub(crate) use acpmux_placement::host_drain;
+pub(crate) use acpmux_placement::host_drain_hold;
 pub mod plan_build_records;
 #[cfg(not(unix))]
 mod platform;
@@ -532,7 +532,7 @@ pub mod prompt_context;
 pub mod prompt_provenance;
 pub mod prompt_uploads;
 pub mod prompts;
-pub mod protected_folders;
+pub use acpmux_placement::protected_folders;
 pub mod protocol;
 pub mod provenance_keys;
 mod provider_cloud_auth;
@@ -541,11 +541,11 @@ pub mod qos;
 pub mod question_answer;
 pub(crate) mod questions;
 #[cfg(target_os = "linux")]
-mod quiet_dirs;
+use acpmux_placement::quiet_dirs;
 pub mod race_records;
 pub mod range_fetch;
-pub(crate) mod rearm;
-pub(crate) mod rebalance;
+pub(crate) use acpmux_placement::rearm;
+pub(crate) use acpmux_placement::rebalance;
 pub mod recovery;
 pub mod registry;
 pub(crate) use acpmux_sandbox::remote_chain_profile;
@@ -565,12 +565,12 @@ pub use acpmux_rpc::rpc;
 #[cfg(unix)]
 pub mod exe_handover;
 pub mod run_ask;
-pub mod run_elsewhere;
+pub use acpmux_placement::run_elsewhere;
 pub mod sccache_env;
 pub mod schema;
 pub mod secret_mcp;
+pub use acpmux_placement::self_command;
 pub use cmux_redact::secret_scan;
-pub mod self_command;
 pub mod send_fanout;
 pub(crate) mod sender_env;
 pub mod sender_harness;
@@ -615,7 +615,7 @@ pub(crate) mod worker_lock;
 pub mod memory_inbox;
 pub mod shadow_admission;
 pub(crate) mod shell_readonly;
-pub mod shell_words;
+pub use acpmux_placement::shell_words;
 pub mod sidecar_census;
 #[cfg(feature = "sim")]
 pub mod sim_agent;
@@ -628,7 +628,7 @@ pub mod scorecard_replay;
 mod single_shot_list_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 mod source_scan_smoke;
-pub mod sr2_cost_labels;
+pub use acpmux_placement::sr2_cost_labels;
 pub mod sr2_priority;
 pub mod ssh_config_hosts;
 pub(crate) mod ssh_forward;
@@ -646,14 +646,14 @@ pub mod subagent_call;
 pub mod subagent_notice;
 pub mod subagents;
 pub mod subrouter_priority;
-pub mod subrouter_session;
+pub use acpmux_placement::subrouter_session;
 pub mod subsession_mcp;
 pub mod subsession_settings;
-pub mod subsession_worktree;
-pub mod suggestion_gate;
+pub use acpmux_placement::subsession_worktree;
+pub use acpmux_placement::suggestion_gate;
 pub(crate) mod supervise;
 pub mod supervisor;
-pub mod surge_triage;
+pub use acpmux_placement::surge_triage;
 pub mod tailnet;
 pub mod tailnet_carrier;
 #[cfg(unix)]
@@ -675,8 +675,8 @@ pub mod tool_mentions;
 pub mod tools_mcp;
 pub mod touched_files;
 pub mod transcript;
-pub mod trust;
-pub mod trust_auto;
+pub use acpmux_placement::trust;
+pub use acpmux_placement::trust_auto;
 /// Where the CLI opens a session in a terminal UI: one the process installed (acpmux-tui, in the
 /// `cmux` binary), else a handoff to `cmux` (acpmux itself is headless).
 pub mod tui_entry;
@@ -690,7 +690,7 @@ pub mod update_inventory;
 pub mod update_turns;
 pub mod usage_insights;
 pub mod usage_stats;
-pub mod user_settings;
+pub use acpmux_placement::user_settings;
 pub mod vault;
 #[cfg(target_os = "macos")]
 mod warm_shell;

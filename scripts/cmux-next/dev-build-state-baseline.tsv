@@ -73,7 +73,7 @@ cmux-tui/crates/acpmux/src/login_env/machine.rs	2	a Cloud or SSH machine's file 
 cmux-tui/crates/acpmux/src/named_files_watch.rs	2	an inline test module's temporary home, not product state
 cmux-tui/crates/acpmux/src/provider_cloud_auth.rs	1	a Cloud or SSH machine's file (written there over SSH or read by acpmux on that machine), not this Mac's state
 cmux-tui/crates/acpmux/src/server/secrets.rs	1	text only (help, a description, an error message), no path is read
-cmux-tui/crates/acpmux/src/user_settings.rs	4	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
+cmux-tui/crates/acpmux-placement/src/user_settings.rs	4	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
 cmux-tui/crates/cmux-action-catalog/src/catalog/cloud.rs	1	text only (help, a description, an error message), no path is read
 cmux-tui/crates/cmux-automations/src/store.rs	1	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
 cmux-tui/crates/cmux-cloud-codex-holder/src/broker_files.rs	5	a Cloud or SSH machine's file (written there over SSH or read by acpmux on that machine), not this Mac's state

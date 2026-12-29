@@ -13,6 +13,7 @@ dependencies = [
  "acpmux-core",
  "acpmux-hot",
  "acpmux-list-types",
+ "acpmux-placement",
  "acpmux-rpc",
  "acpmux-sandbox",
  "acpmux-store",
@@ -271,6 +272,53 @@ version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "acpmux-placement"
+version = "2.0.0"
+dependencies = [
+ "acpmux-rpc",
+ "acpmux-sandbox",
+ "acpmux-store",
+ "anyhow",
+ "backtrace",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "cmux-cloud-api",
+ "cmux-cloud-client",
+ "cmux-cloud-disk",
+ "cmux-cloud-start-core",
+ "cmux-config",
+ "cmux-deadline",
+ "cmux-embed",
+ "cmux-file-lock",
+ "cmux-git",
+ "cmux-host-budget",
+ "cmux-json",
+ "cmux-process",
+ "cmux-scope",
+ "cmux-tier-caps",
+ "cmux-tui-util",
+ "dirs",
+ "flate2",
+ "glob",
+ "inotify",
+ "libc",
+ "notify",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "wait-timeout",
+ "zeroize",
 ]
 
 [[package]]

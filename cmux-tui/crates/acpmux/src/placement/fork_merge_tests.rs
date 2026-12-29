@@ -1,5 +1,41 @@
 use super::*;
-use crate::placement::sub_fork::tests::{checkout, fork_of};
+fn sh(dir: &std::path::Path, args: &[&str]) {
+    crate::placement::sub_fork::git(dir, None, args, None).unwrap();
+}
+
+fn checkout() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    sh(p, &["init", "-q", "-b", "main"]);
+    sh(p, &["config", "user.email", "t@example.com"]);
+    sh(p, &["config", "user.name", "t"]);
+    std::fs::write(p.join(".gitignore"), "target/\n").unwrap();
+    std::fs::write(p.join("keep.txt"), "keep\n").unwrap();
+    std::fs::write(p.join("gone.txt"), "to be deleted\n").unwrap();
+    std::fs::write(p.join("old_name.rs"), "fn moved() {}\n".repeat(20)).unwrap();
+    std::fs::write(p.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+    std::fs::write(p.join("blob.bin"), [0u8, 1, 2, 255, 254, 0, 10, 13]).unwrap();
+    sh(p, &["add", "-A"]);
+    sh(p, &["commit", "-q", "-m", "base"]);
+    std::fs::write(p.join("keep.txt"), "keep, edited before the fork\n").unwrap();
+    std::fs::write(p.join("untracked.txt"), "new before the fork\n").unwrap();
+    std::fs::create_dir_all(p.join("target")).unwrap();
+    std::fs::write(p.join("target/out"), "ignored\n").unwrap();
+    dir
+}
+
+fn fork_of(src: &std::path::Path) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let ok = std::process::Command::new("cp")
+        .arg("-a")
+        .arg(format!("{}/.", src.display()))
+        .arg(dir.path())
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    dir
+}
 
 fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).unwrap()

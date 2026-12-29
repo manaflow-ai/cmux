@@ -496,6 +496,8 @@ cmux-tui/crates/cmux-tui-image-paste/Cargo.toml
 cmux-tui/crates/cmux-tui-image-paste/src/**
 cmux-tui/crates/cmux-tui-lib/Cargo.toml
 cmux-tui/crates/cmux-tui-lib/build.rs
+cmux-tui/crates/cmux-tui-link-sync/Cargo.toml
+cmux-tui/crates/cmux-tui-link-sync/src/**
 cmux-tui/crates/cmux-tui-machine-agent-protocol/Cargo.toml
 cmux-tui/crates/cmux-tui-machine-agent-protocol/src/**
 cmux-tui/crates/cmux-tui-machine-protocol/Cargo.toml

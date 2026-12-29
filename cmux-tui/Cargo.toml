@@ -36,6 +36,7 @@ members = [
     "crates/acpmux-rpc",
     "crates/acpmux-claude-stdio",
     "crates/acpmux-store",
+    "crates/acpmux-placement",
     "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
@@ -282,6 +283,7 @@ default-members = [
     "crates/acpmux-rpc",
     "crates/acpmux-claude-stdio",
     "crates/acpmux-store",
+    "crates/acpmux-placement",
     "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
@@ -630,6 +632,7 @@ cmux-tui-git = { path = "crates/cmux-tui-git" }
 acpmux-rpc = { path = "crates/acpmux-rpc" }
 acpmux-claude-stdio = { path = "crates/acpmux-claude-stdio" }
 acpmux-store = { path = "crates/acpmux-store" }
+acpmux-placement = { path = "crates/acpmux-placement" }
 cmux-tui-hosts = { path = "crates/cmux-tui-hosts" }
 cmux-tui-link-sync = { path = "crates/cmux-tui-link-sync" }
 cmux-tui-runtime = { path = "crates/cmux-tui-runtime" }
