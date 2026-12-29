@@ -33,6 +33,8 @@ export type PreviewItem = {
 };
 
 const previewItems = new WeakMap<DiffItem, PreviewItem>();
+const EMPTY_FILE_DIFF: Record<string, unknown> = {};
+const INITIAL_LOADED: Loaded = { state: "loading" };
 
 // The Markdown renderer (and its lexer) loads with the first rendered Markdown file, not with
 // the diff page: scripts/check-webviews-diff-budget.mjs keeps the page's eager JS in budget.
@@ -50,7 +52,7 @@ export function previewItemFor(
   options: { richPreview: boolean; canRead: boolean },
 ): PreviewItem | null {
   if (!options.canRead) return null;
-  const fileDiff = item.fileDiff ?? {};
+  const fileDiff = item.fileDiff ?? EMPTY_FILE_DIFF;
   const path = typeof fileDiff.name === "string" ? fileDiff.name : "";
   const preview = path ? previewKindOf(path) : undefined;
   if (!preview || ((preview === "markdown" || isTextImage(path)) && !options.richPreview)) return null;
@@ -58,16 +60,16 @@ export function previewItemFor(
   if (known && known.collapsed === item.collapsed) return known;
   const previousPath =
     typeof fileDiff.prevName === "string" && fileDiff.prevName !== path ? fileDiff.prevName : undefined;
+  const metadata: PreviewAnnotation["metadata"] = { kind: "rich-preview", preview, path };
+  if (previousPath) metadata.previousPath = previousPath;
   const made: PreviewItem = {
     id: item.id,
     type: "file",
     file: { name: path, contents: " ", cacheKey: `${item.id}:preview`, lang: "text" },
-    annotations: [
-      { lineNumber: 1, metadata: { kind: "rich-preview", preview, path, ...(previousPath ? { previousPath } : {}) } },
-    ],
-    ...(item.collapsed !== undefined ? { collapsed: item.collapsed } : {}),
-    ...(item.version !== undefined ? { version: item.version } : {}),
+    annotations: [{ lineNumber: 1, metadata }],
   };
+  if (item.collapsed !== undefined) made.collapsed = item.collapsed;
+  if (item.version !== undefined) made.version = item.version;
   previewItems.set(item, made);
   return made;
 }
@@ -94,14 +96,14 @@ export function InlinePreview({
   label: DiffViewerLabelResolver;
 }) {
   const { preview, path, previousPath } = annotation.metadata;
-  const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const [loaded, setLoaded] = useState<Loaded>(INITIAL_LOADED);
   useEffect(() => {
     let current = true;
     const encoding = previewEncodingOf(preview);
     const key = `${path}\u0000${previousPath ?? ""}\u0000${encoding}`;
     let request = cache.get(key);
     if (!request) {
-      request = load({ path, ...(previousPath ? { previousPath } : {}), encoding });
+      request = load(previousPath ? { path, previousPath, encoding } : { path, encoding });
       cache.set(key, request);
       // A failed read is asked again next time.
       request.catch(() => cache.delete(key));
