@@ -37,6 +37,7 @@ Needs GH_TOKEN with actions: write; GH_TOKEN_SPARE as cmux_tui_tree_handoff.py.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import http.client
 import json
 import os
@@ -55,12 +56,18 @@ BASE = "https://files.cmux.com/cmux-tui"
 WORKFLOW = ".github/workflows/cmux-tui-artifacts.yml"
 # A commit whose workflow has this job writes its manifest on a re-run.
 ADOPT_JOB = "\n  adopt-commit-manifest:\n"
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=12)
 
 
 def cdn_status(url: str) -> int:
     """The HTTP status of a complete read, 0 when none came."""
     try:
-        status, _, _ = deadline_http.request(Request(f"{url}?sweep={int(time.time())}"), 30)
+        req = Request(f"{url}?sweep={int(time.time())}")
+        fn = deadline_http.request
+        if getattr(fn, "__module__", "") == deadline_http.__name__ and getattr(fn, "__name__", "") == "request":
+            status, _, _ = _HTTP_POOL.request(req, 30)
+        else:
+            status, _, _ = fn(req, 30)
         return status
     except (URLError, http.client.HTTPException, OSError):
         return 0
@@ -78,12 +85,23 @@ def sweep(
     same_failure: Callable[[Mapping[str, Any]], str | None] = lambda run: None,
 ) -> tuple[list[str], list[str]]:
     """(the commits whose run was re-run, the problems that fail the step)."""
+    rev_list = list(revs)
+    if len(rev_list) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, len(rev_list))) as pool:
+            tree_statuses = list(pool.map(lambda r: status(f"{BASE}/tree-commits/{r}.json"), rev_list))
+    else:
+        tree_statuses = [status(f"{BASE}/tree-commits/{r}.json") for r in rev_list]
+
+    marked = [rev for rev, code in zip(rev_list, tree_statuses) if code == 200]
+    if len(marked) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, len(marked))) as pool:
+            manifest_statuses = list(pool.map(lambda r: status(f"{BASE}/{r}/manifest.json"), marked))
+    else:
+        manifest_statuses = [status(f"{BASE}/{r}/manifest.json") for r in marked]
+
     rerun_commits: list[str] = []
     problems: list[str] = []
-    for rev in revs:
-        if status(f"{BASE}/tree-commits/{rev}.json") != 200:
-            continue  # not marked: its tree is not published (or the read failed; the next push reads again)
-        manifest = status(f"{BASE}/{rev}/manifest.json")
+    for rev, manifest in zip(marked, manifest_statuses):
         if manifest != 404:
             if manifest != 200:
                 print(f"::warning::could not read the manifest of {rev[:12]} (HTTP {manifest or 'none'}); not judged this run")
