@@ -9,9 +9,13 @@ ci-stable overlay replaces.)
 
 from __future__ import annotations
 
+import io
 import os
 import sys
+import threading
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "ci"))
 import cmux_tui_channel_heal as heal  # noqa: E402
@@ -62,6 +66,63 @@ class LagAlarm(unittest.TestCase):
         finally:
             sys.argv, heal.lag_alarm_main, heal.gh = argv, orig_alarm, orig_gh
         self.assertEqual(called, ["alarm"])
+
+    def test_lag_alarm_main_probes_both_channels_in_parallel(self):
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_commit(url: str) -> str:
+            barrier.wait()
+            return "a" * 40 if "cloud-machine" in url else "b" * 40
+
+        def fake_lag(commit: str, branch: str, now: float, paths: tuple[str, ...] = ()) -> float:
+            return 10.0 if commit == "a" * 40 else 20.0
+
+        buf = io.StringIO()
+        with mock.patch.object(heal, "channel_commit", side_effect=fake_commit), \
+                mock.patch.object(heal, "lag_minutes", side_effect=fake_lag), \
+                redirect_stdout(buf):
+            rc = heal.lag_alarm_main()
+        self.assertEqual(rc, 0)
+        out = buf.getvalue().splitlines()
+        self.assertIn("channel-lag-alarm: Cloud machine lag 10 min (alarm 90)", out[0])
+        self.assertIn("channel-lag-alarm: acpmux lag 20 min (alarm 180)", out[1])
+
+    def test_main_and_cloud_main_overlap_channel_reads_with_runs_fetch(self):
+        main_barrier = threading.Barrier(3, timeout=5.0)
+        cloud_barrier = threading.Barrier(2, timeout=5.0)
+
+        def main_commit(url: str) -> str:
+            main_barrier.wait()
+            return "a" * 40
+
+        def main_gh(method: str, path: str, body=None) -> dict:
+            main_barrier.wait()
+            return {"workflow_runs": []}
+
+        buf = io.StringIO()
+        with mock.patch.object(heal, "channel_commit", side_effect=main_commit), \
+                mock.patch.object(heal, "lag_minutes", return_value=5.0), \
+                mock.patch.object(heal, "gh", side_effect=main_gh), \
+                mock.patch.object(sys, "argv", ["x", "--dry-run"]), \
+                redirect_stdout(buf):
+            self.assertEqual(heal.main(), 0)
+        self.assertIn("action=fresh", buf.getvalue())
+
+        def cloud_commit(url: str) -> str:
+            cloud_barrier.wait()
+            return "c" * 40
+
+        def cloud_gh(method: str, path: str, body=None) -> dict:
+            cloud_barrier.wait()
+            return {"workflow_runs": []}
+
+        buf2 = io.StringIO()
+        with mock.patch.object(heal, "channel_commit", side_effect=cloud_commit), \
+                mock.patch.object(heal, "lag_minutes", return_value=3.0), \
+                mock.patch.object(heal, "gh", side_effect=cloud_gh), \
+                redirect_stdout(buf2):
+            self.assertEqual(heal.cloud_main(dry=True), 0)
+        self.assertIn("action=fresh", buf2.getvalue())
 
 
 if __name__ == "__main__":

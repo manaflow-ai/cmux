@@ -427,7 +427,7 @@ class _FakePrismdShellServer:
             allow_reuse_address = True
 
         self._srv = _UnixHTTPServer(str(sock_path), _Handler)
-        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
+        self._thread = threading.Thread(target=self._srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self._thread.start()
 
     def close(self) -> None:

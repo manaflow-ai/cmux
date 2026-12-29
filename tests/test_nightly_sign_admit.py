@@ -511,6 +511,95 @@ class AdmitCase(unittest.TestCase):
         data = scenario("main", ())
         self.assert_skipped(self.run_tool(data), "prepared no app")
 
+    def test_admit_overlaps_identity_ref_digests_and_variant_downloads(self) -> None:
+        data = scenario("main", ("universal", "arm64"))
+        identity_barrier = threading.Barrier(3, timeout=5.0)
+        ref_jobs_barrier = threading.Barrier(2, timeout=5.0)
+        digest_barrier = threading.Barrier(2, timeout=5.0)
+        blob_barrier = threading.Barrier(2, timeout=5.0)
+
+        fake = FakeGitHub(data)
+        self.addCleanup(fake.close)
+        orig_route = fake.route
+
+        def gated_route(path: str, query: dict) -> tuple[int, object, dict]:
+            repo_prefix = f"/repos/{REPO}"
+            rest = path[len(repo_prefix):] if path.startswith(f"{repo_prefix}/") else ""
+            if rest in (
+                f"/actions/runs/{RUN_ID}/attempts/{ATTEMPT}",
+                "/actions/workflows/nightly.yml",
+                f"/actions/runs/{RUN_ID}",
+            ) and data.get("run_reads", 0) == 0:
+                identity_barrier.wait()
+            elif rest.startswith("/compare/") or rest == f"/actions/runs/{RUN_ID}/jobs":
+                ref_jobs_barrier.wait()
+            elif rest.startswith("/check-runs/") and rest.endswith("/annotations"):
+                digest_barrier.wait()
+            elif path.startswith("/blob/"):
+                blob_barrier.wait()
+            return orig_route(path, query)
+
+        fake.route = gated_route
+        tmp = Path(tempfile.mkdtemp(prefix="nightly-sign-admit-parallel-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with mock.patch.object(nightly_sign_admit, "API", fake.base.rstrip("/")):
+            result = nightly_sign_admit.admit(
+                nightly_sign_admit.GitHub("fake-token"), REPO, str(RUN_ID), str(ATTEMPT), tmp / "out"
+            )
+        self.assertTrue(result["admitted"])
+        self.assertEqual([v["variant"] for v in result["variants"]], ["universal", "arm64"])
+        for variant, tarball in data["tarballs"].items():
+            self.assertEqual((tmp / "out" / variant / "cmux-prepared-app.tar.gz").read_bytes(), tarball)
+
+    def test_github_get_and_blob_url_reuse_keepalive_socket(self) -> None:
+        accepts = 0
+        requests = 0
+        lock = threading.Lock()
+
+        class KeepAliveHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args) -> None:  # noqa: D102
+                pass
+
+            def do_GET(self) -> None:  # noqa: N802
+                nonlocal requests
+                with lock:
+                    requests += 1
+                if self.path == "/blob-redir":
+                    self.send_response(302)
+                    self.send_header("Location", "https://blob.example/file.zip")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                body = json.dumps({"ok": True, "path": self.path}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        class CountingServer(ThreadingHTTPServer):
+            def get_request(self):  # noqa: D102
+                nonlocal accepts
+                with lock:
+                    accepts += 1
+                return super().get_request()
+
+        server = CountingServer(("127.0.0.1", 0), KeepAliveHandler)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        gh = nightly_sign_admit.GitHub("fake-token")
+        self.addCleanup(gh._pool.close)
+        with mock.patch.object(nightly_sign_admit, "API", base):
+            for i in range(4):
+                self.assertEqual(gh.get(f"/item/{i}"), {"ok": True, "path": f"/item/{i}"})
+            self.assertEqual(gh.blob_url(f"{base}/blob-redir"), "https://blob.example/file.zip")
+        self.assertEqual(requests, 5)
+        self.assertEqual(accepts, 1)
+
 
 
 

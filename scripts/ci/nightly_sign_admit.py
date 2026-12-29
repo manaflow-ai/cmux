@@ -36,6 +36,7 @@ Needs GH_TOKEN with actions:read and checks:read. Runs nothing it downloads.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -105,6 +106,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 class GitHub:
     def __init__(self, token: str) -> None:
         self.token = token
+        self._pool = deadline_http.ConnectionPool(max_per_host=8)
 
     def _request(self, url: str) -> urllib.request.Request:
         request = urllib.request.Request(
@@ -116,13 +118,17 @@ class GitHub:
         return request
 
     def get(self, path: str) -> object:
-        opener = urllib.request.build_opener(NoRedirect)
         try:
-            with opener.open(self._request(f"{API}{path}"), timeout=60) as resp:
-                return json.load(resp)
-        except urllib.error.HTTPError as error:
-            raise Refused(f"GitHub API {path} answered HTTP {error.code}") from error
-        except (OSError, ValueError) as error:
+            status, body, _ = self._pool.request(
+                self._request(f"{API}{path}"), 60, follow_redirects=False, raise_errors=False
+            )
+        except OSError as error:
+            raise Refused(f"GitHub API {path} failed: {error}") from error
+        if status < 200 or status >= 300:
+            raise Refused(f"GitHub API {path} answered HTTP {status}")
+        try:
+            return json.loads(body)
+        except ValueError as error:
             raise Refused(f"GitHub API {path} failed: {error}") from error
 
     def pages(self, path: str, key: str | None) -> list:
@@ -142,15 +148,16 @@ class GitHub:
         """The signed blob location. The token never goes to the blob host."""
         if not archive_url.startswith(f"{API}/"):
             raise Refused("artifact download URL is not on the GitHub API host")
-        opener = urllib.request.build_opener(NoRedirect)
         try:
-            opener.open(self._request(archive_url), timeout=60)
-        except urllib.error.HTTPError as error:
-            if error.code in (301, 302, 303, 307, 308) and error.headers.get("Location"):
-                return error.headers["Location"]
-            raise Refused(f"artifact download answered HTTP {error.code}") from error
+            status, _, headers = self._pool.request(
+                self._request(archive_url), 60, follow_redirects=False, raise_errors=False
+            )
         except OSError as error:
             raise Refused(f"artifact download failed: {error}") from error
+        if status in (301, 302, 303, 307, 308) and headers.get("location"):
+            return headers["location"]
+        if status >= 300:
+            raise Refused(f"artifact download answered HTTP {status}")
         raise Refused("artifact download did not redirect to a blob")
 
 
@@ -171,31 +178,35 @@ def channel_for(branch: str) -> tuple[str, str]:
 
 
 def check_identity(gh: GitHub, repo: str, run_id: str, attempt: str) -> dict:
-    run = gh.get(f"/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}")
-    if not isinstance(run, dict):
-        fail("source run attempt record is not an object")
-    if str(run.get("id")) != run_id or str(run.get("run_attempt")) != attempt:
-        fail(f"source run record is run {run.get('id')} attempt {run.get('run_attempt')}, not {run_id} attempt {attempt}")
-    if run.get("path") != SOURCE_WORKFLOW_PATH:
-        fail(f"source run workflow is {run.get('path')!r}, not {SOURCE_WORKFLOW_PATH}")
-    workflow = gh.get(f"/repos/{repo}/actions/workflows/{SOURCE_WORKFLOW_FILE}")
-    if not isinstance(workflow, dict) or workflow.get("path") != SOURCE_WORKFLOW_PATH:
-        fail(f"{SOURCE_WORKFLOW_PATH} is not a workflow of {repo}")
-    if run.get("workflow_id") != workflow.get("id"):
-        fail(f"source run workflow id {run.get('workflow_id')} is not {SOURCE_WORKFLOW_PATH} ({workflow.get('id')})")
-    if (run.get("repository") or {}).get("full_name") != repo:
-        fail("source run belongs to another repository")
-    if (run.get("head_repository") or {}).get("full_name") != repo:
-        fail("source run head is in another repository")
-    if run.get("event") not in PUBLISHING_EVENTS:
-        fail(f"source run event {run.get('event')!r} cannot publish")
-    head_sha = str(run.get("head_sha") or "")
-    if not SHA40.match(head_sha):
-        fail("source run has no head SHA")
-    if run.get("status") != "completed":
-        fail(f"source run attempt is {run.get('status')!r}, not completed")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        run_fut = pool.submit(gh.get, f"/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}")
+        workflow_fut = pool.submit(gh.get, f"/repos/{repo}/actions/workflows/{SOURCE_WORKFLOW_FILE}")
+        latest_fut = pool.submit(gh.get, f"/repos/{repo}/actions/runs/{run_id}")
+        run = run_fut.result()
+        if not isinstance(run, dict):
+            fail("source run attempt record is not an object")
+        if str(run.get("id")) != run_id or str(run.get("run_attempt")) != attempt:
+            fail(f"source run record is run {run.get('id')} attempt {run.get('run_attempt')}, not {run_id} attempt {attempt}")
+        if run.get("path") != SOURCE_WORKFLOW_PATH:
+            fail(f"source run workflow is {run.get('path')!r}, not {SOURCE_WORKFLOW_PATH}")
+        workflow = workflow_fut.result()
+        if not isinstance(workflow, dict) or workflow.get("path") != SOURCE_WORKFLOW_PATH:
+            fail(f"{SOURCE_WORKFLOW_PATH} is not a workflow of {repo}")
+        if run.get("workflow_id") != workflow.get("id"):
+            fail(f"source run workflow id {run.get('workflow_id')} is not {SOURCE_WORKFLOW_PATH} ({workflow.get('id')})")
+        if (run.get("repository") or {}).get("full_name") != repo:
+            fail("source run belongs to another repository")
+        if (run.get("head_repository") or {}).get("full_name") != repo:
+            fail("source run head is in another repository")
+        if run.get("event") not in PUBLISHING_EVENTS:
+            fail(f"source run event {run.get('event')!r} cannot publish")
+        head_sha = str(run.get("head_sha") or "")
+        if not SHA40.match(head_sha):
+            fail("source run has no head SHA")
+        if run.get("status") != "completed":
+            fail(f"source run attempt is {run.get('status')!r}, not completed")
 
-    latest = gh.get(f"/repos/{repo}/actions/runs/{run_id}")
+        latest = latest_fut.result()
     if str((latest or {}).get("run_attempt")) != attempt:
         raise Skipped(f"source run has a newer attempt ({latest.get('run_attempt')}); that attempt is checked on its own")
     if run.get("conclusion") != "success":
@@ -363,11 +374,23 @@ def fetch_tarball(gh: GitHub, artifact: dict, expected_tarball: str, dest: Path)
 def admit(gh: GitHub, repo: str, run_id: str, attempt: str, out: Path,
           trusted_labels: frozenset[str] = frozenset()) -> dict:
     run = check_identity(gh, repo, run_id, attempt)
-    branch, channel, track, ahead_by = check_ref(gh, repo, run)
-    jobs, primaries = prepare_jobs(gh, repo, run)
-    records = {}
-    for variant in VARIANTS:
-        if variant in jobs:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        ref_fut = pool.submit(check_ref, gh, repo, run)
+        jobs_fut = pool.submit(prepare_jobs, gh, repo, run)
+        branch, channel, track, ahead_by = ref_fut.result()
+        jobs, primaries = jobs_fut.result()
+    active_variants = [variant for variant in VARIANTS if variant in jobs]
+    records: dict[str, tuple[str, str, bool, dict]] = {}
+    if len(active_variants) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(active_variants)) as pool:
+            digest_futs = {
+                variant: pool.submit(producer_digest, gh, repo, jobs[variant], variant, channel, primaries.get(variant))
+                for variant in active_variants
+            }
+            for variant in active_variants:
+                records[variant] = digest_futs[variant].result()
+    else:
+        for variant in active_variants:
             records[variant] = producer_digest(gh, repo, jobs[variant], variant, channel, primaries.get(variant))
     for _, _, _, producer in records.values():
         check_runner_pool(producer, trusted_labels)
@@ -376,11 +399,29 @@ def admit(gh: GitHub, repo: str, run_id: str, attempt: str, out: Path,
         if publishes == {False}:
             raise Skipped("source run does not publish (should_publish is false or it is a fast build)")
         fail("prepare jobs of one run disagree on whether the run publishes")
-    variants = []
-    for variant, (artifact_name, sha256, _, producer) in records.items():
+
+    def _fetch_variant(variant: str, artifact_name: str, sha256: str, producer: dict) -> dict:
         artifact = find_artifact(gh, repo, run, artifact_name)
         fetch_tarball(gh, artifact, sha256, out / variant / TARBALL)
-        variants.append({"variant": variant, "artifact": artifact_name, "sha256": sha256, "job_id": producer["id"]})
+        return {"variant": variant, "artifact": artifact_name, "sha256": sha256, "job_id": producer["id"]}
+
+    variants: list[dict] = []
+    try:
+        if len(records) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(records)) as pool:
+                fetch_futs = {
+                    variant: pool.submit(_fetch_variant, variant, artifact_name, sha256, producer)
+                    for variant, (artifact_name, sha256, _, producer) in records.items()
+                }
+                for variant in records:
+                    variants.append(fetch_futs[variant].result())
+        else:
+            for variant, (artifact_name, sha256, _, producer) in records.items():
+                variants.append(_fetch_variant(variant, artifact_name, sha256, producer))
+    except BaseException:
+        for variant in records:
+            (out / variant / TARBALL).unlink(missing_ok=True)
+        raise
     # The attempt must still be the latest after the downloads.
     latest = gh.get(f"/repos/{repo}/actions/runs/{run_id}")
     if str((latest or {}).get("run_attempt")) != attempt:
