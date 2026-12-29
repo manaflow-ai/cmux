@@ -125,17 +125,22 @@ export function useRenderFrame(
       if (message.type === "cmux-render-ready") {
         if (sent) return;
         sent = true;
-        target.postMessage(
-          {
-            type: "cmux-render",
-            html,
-            css: renderFrameCSS(),
-            actionsEnabled,
-            ...(actionToken ? { actionToken } : {}),
-            ...(measureHeight ? {} : { measureHeight: false }),
-          },
-          "*",
-        );
+        const payload: {
+          type: "cmux-render";
+          html: string;
+          css: string;
+          actionsEnabled: boolean;
+          actionToken?: string;
+          measureHeight?: false;
+        } = {
+          type: "cmux-render",
+          html,
+          css: renderFrameCSS(),
+          actionsEnabled,
+        };
+        if (actionToken) payload.actionToken = actionToken;
+        if (!measureHeight) payload.measureHeight = false;
+        target.postMessage(payload, "*");
       } else if (
         measureHeight &&
         message.type === "cmux-render-size" &&

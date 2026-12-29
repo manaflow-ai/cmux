@@ -123,14 +123,10 @@ export function reviewTarget(value: unknown): DiffReviewTarget | undefined {
   const { url, repo, number, title, head, base } = value as Record<string, unknown>;
   if (typeof url !== "string" || typeof repo !== "string" || typeof head !== "string") return undefined;
   if (typeof number !== "number" || !Number.isInteger(number) || number <= 0) return undefined;
-  return {
-    url,
-    repo,
-    number,
-    head,
-    ...(typeof title === "string" && title !== "" ? { title } : {}),
-    ...(typeof base === "string" && base !== "" ? { base } : {}),
-  };
+  const target: DiffReviewTarget = { url, repo, number, head };
+  if (typeof title === "string" && title !== "") target.title = title;
+  if (typeof base === "string" && base !== "") target.base = base;
+  return target;
 }
 
 /** `opid` names the save's intent: the host stores a repeat of it (a double click, a retry) once. */
