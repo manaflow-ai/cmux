@@ -4,6 +4,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import {
   axisLabelIndexes,
@@ -40,17 +41,42 @@ function useWidth(fallback = 640) {
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    let lastWidth = Math.round(node.clientWidth);
+    const doc = node.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    let lastWidth = pending ? 0 : Math.round(node.clientWidth);
     if (lastWidth > 0) setWidth(lastWidth);
-    return observeElementResize(node, (entry) => {
+    let observing = false;
+    const stopResize = observeElementResize(node, (entry) => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const raw = entry?.contentRect?.width;
       const next = Math.round(raw && raw > 0 ? raw : node.clientWidth);
       if (next <= 0 || next === lastWidth) return;
       lastWidth = next;
-      return () => {
-        flushSync(() => setWidth(next));
+      const apply = () => {
+        if (active) setWidth(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const next = Math.round(node.clientWidth);
+      if (next > 0 && next !== lastWidth) {
+        lastWidth = next;
+        flushSync(() => setWidth(next));
+      }
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, []);
   return { ref, width };
 }

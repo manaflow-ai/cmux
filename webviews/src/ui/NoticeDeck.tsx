@@ -29,6 +29,7 @@
 // spreads the deck. Tab leaving the deck goes to the nearest control on screen that way
 // (tabReach.ts), never to one with no box or to a transcript row drawn past the viewport's edge.
 import { observeElementResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -265,8 +266,17 @@ export function NoticeDeck({
     return () => live.forEach((stop) => stop());
   }, []);
 
+  const [revealTick, setRevealTick] = useState(0);
+  const pendingMeasure = useRef(false);
+
   // Natural heights, read once per change of the cards or of the deck's width.
   useLayoutEffect(() => {
+    const doc = deck.current?.ownerDocument;
+    if (doc && isPageHidden(doc)) {
+      pendingMeasure.current = true;
+      return;
+    }
+    pendingMeasure.current = false;
     // Every card at its natural height first, then every read, then every restore: one layout for
     // the deck, not one per card.
     const open: [string, HTMLElement][] = [];
@@ -286,22 +296,58 @@ export function NoticeDeck({
         return current;
       return measured;
     });
-  }, [shown, width]);
+  }, [shown, width, revealTick]);
 
   useLayoutEffect(() => {
     const element = deck.current;
     if (!element) return;
-    let lastWidth = Math.round(element.clientWidth);
+    const doc = element.ownerDocument;
+    let active = true;
+    let pendingWidth = false;
+    let lastWidth = isPageHidden(doc) ? 0 : Math.round(element.clientWidth);
     if (lastWidth > 0) setWidth(lastWidth);
-    return observeElementResize(element, (entry) => {
+    let observing = false;
+    const stopResize = observeElementResize(element, (entry) => {
+      if (isPageHidden(doc)) {
+        pendingWidth = true;
+        return;
+      }
+      pendingWidth = false;
       const raw = entry?.contentRect?.width;
       const next = Math.round(raw && raw > 0 ? raw : element.clientWidth);
       if (next <= 0 || next === lastWidth) return;
       lastWidth = next;
-      return () => {
-        flushSync(() => setWidth(next));
+      const apply = () => {
+        if (active) setWidth(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !active) return;
+      let nextWidth: number | undefined;
+      if (pendingWidth) {
+        pendingWidth = false;
+        const next = Math.round(element.clientWidth);
+        if (next > 0 && next !== lastWidth) {
+          lastWidth = next;
+          nextWidth = next;
+        }
+      }
+      const needsMeasure = pendingMeasure.current;
+      if (needsMeasure) pendingMeasure.current = false;
+      if (nextWidth !== undefined || needsMeasure) {
+        flushSync(() => {
+          if (nextWidth !== undefined) setWidth(nextWidth);
+          if (needsMeasure) setRevealTick((n) => n + 1);
+        });
+      }
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, []);
 
   // A new card's start must be drawn before it moves to its place, or no transition runs. A card
