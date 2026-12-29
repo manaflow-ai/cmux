@@ -1,6 +1,5 @@
 public import AppKit
 public import CmuxNextHostPressure
-public import CmuxNextHostPressureTunables
 
 /// The host's pressure gauges (RFD 0182 B10), one component for every pressure the verdict carries:
 /// CPU, memory, and tokens, cache and Mac slots where acpmux has a reading. Rust computes each gauge

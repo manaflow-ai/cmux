@@ -56,7 +56,6 @@
         "CmuxNextActions",
         "CmuxNextAgentPane",
         "CmuxNextBrowser",
-        "CmuxNextBrowserImport",
         "CmuxNextCloud",
         "CmuxNextCodeRouter",
         "CmuxNextCompat",
@@ -814,9 +813,7 @@
         "CmuxNextSidebar",
         "CmuxNextTabs"
       ],
-      "packages": [
-        "CmuxAgentBrands"
-      ]
+      "packages": []
     },
     "CmuxNextBridgeTests": {
       "kind": "test",
@@ -899,7 +896,6 @@
       "targets": [
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
-        "CmuxNextDaemon",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -1393,7 +1389,6 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonRecovery",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextWakeups"
       ],
@@ -1618,7 +1613,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextFavicons",
       "targets": [
-        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextWakeups"
       ],
@@ -2070,8 +2064,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHostPressureUI",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextHostPressure",
-        "CmuxNextHostPressureTunables"
+        "CmuxNextHostPressure"
       ],
       "packages": []
     },
@@ -2108,8 +2101,8 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextImportSuggestions",
+        "CmuxNextPageContract",
         "CmuxNextProcessEnvironment",
-        "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -2249,7 +2242,6 @@
         "CCmuxAppFFI",
         "CmuxNextActions",
         "CmuxNextAgentActivity",
-        "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextComputerUse",
         "CmuxNextControl",
@@ -2402,7 +2394,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextNowPlaying",
       "targets": [
-        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextWakeups"
       ],
@@ -2695,7 +2686,6 @@
         "CmuxNextDesign",
         "CmuxNextDevices",
         "CmuxNextRemoteLayer",
-        "CmuxNextScreenshots",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
