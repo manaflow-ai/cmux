@@ -22,7 +22,7 @@ extension ChiefComputerControlClient {
         let rawArgs = invocation["args"]?.stringValue.map { Data($0.utf8) }
         return .applied(result: {
             do {
-                let args = if let rawArgs { await JSONCoders.decodeObjectOffMain(rawArgs) ?? [:] } else { [:] }
+                let args: [String: Any] = if let rawArgs { await JSONCoders.decodeObjectOffMain(rawArgs) ?? [:] } else { [:] }
                 let value = try await act(agent: key, args.merging(["op": op]) { _, new in new })
                 return .success(value.compactMapValues(Self.resultValue))
             } catch let failure as Failure {
