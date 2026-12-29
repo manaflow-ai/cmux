@@ -43,83 +43,89 @@ export function sourcesSection(
 ): NativeInfoSection | undefined {
   const { sources, cwd, onOpenFile, onOpenBeside, expanded, onExpandedChange, onRemoveFolder } = input;
   const openUrl = nativeExternalUrl(onOpenBeside);
-  const folders = input.folders ?? [];
-  if (sources.length + folders.length === 0) return undefined;
+  const folders = input.folders;
+  const folderCount = folders?.length ?? 0;
+  if (sources.length + folderCount === 0) return undefined;
   const folds = sources.length > SOURCES_SHOWN;
-  const shown = folds && !expanded ? sources.slice(0, SOURCES_SHOWN) : sources;
-  const folderRows = folders.map((folder): NativeInfoRow => {
-    const name = extraFolderName(folder);
-    return {
-      id: `folder:${folder}`,
-      symbol: "folder",
-      title: name,
-      help: folder,
-      ...(onRemoveFolder
-        ? {
-            buttons: [
-              {
-                label: t("composer.removeFolder", { name }),
-                symbol: "xmark",
-                action: actions.add(`sources.removeFolder:${folder}`, () => onRemoveFolder(folder)),
-              },
-            ],
-          }
-        : {}),
-    };
-  });
+  const shownCount = folds && !expanded ? SOURCES_SHOWN : sources.length;
+  const rows: NativeInfoRow[] = [];
+  if (folders) {
+    for (let i = 0; i < folders.length; i += 1) {
+      const folder = folders[i]!;
+      const name = extraFolderName(folder);
+      const row: NativeInfoRow = {
+        id: `folder:${folder}`,
+        symbol: "folder",
+        title: name,
+        help: folder,
+      };
+      if (onRemoveFolder) {
+        row.buttons = [
+          {
+            label: t("composer.removeFolder", { name }),
+            symbol: "xmark",
+            action: actions.add(`sources.removeFolder:${folder}`, () => onRemoveFolder(folder)),
+          },
+        ];
+      }
+      rows.push(row);
+    }
+  }
   const labels = sourceLabels(t, sources);
-  const sourceRows = shown.map((source, index): NativeInfoRow => {
+  for (let index = 0; index < shownCount; index += 1) {
+    const source = sources[index]!;
     const path = source.kind === "file" ? sourcePath(source.label, cwd) : undefined;
     const failure = path ? input.failures?.[path] : undefined;
     const row: NativeInfoRow = {
       id: source.image ? `image:${source.image.id}` : `${source.kind}:${source.url ?? source.label}`,
       symbol: SYMBOLS[source.kind ?? "url"],
       title: labels[index] || t("image.viewer"),
-      ...(failure ? { subtitle: failure, tone: "failed" as const, help: failure } : {}),
     };
-    if (path && onOpenFile && !failure)
-      return {
-        ...row,
-        ...(failure ? {} : { help: path }),
-        action: actions.add(`sources.openFile:${path}`, () => onOpenFile(path)),
-      };
+    if (failure) {
+      row.subtitle = failure;
+      row.tone = "failed";
+      row.help = failure;
+      rows.push(row);
+      continue;
+    }
+    if (path && onOpenFile) {
+      row.help = path;
+      row.action = actions.add(`sources.openFile:${path}`, () => onOpenFile(path));
+      rows.push(row);
+      continue;
+    }
     const url = source.url;
-    const diffUrl = source.kind === "pullRequest" ? pullRequestDiffUrl(url) : undefined;
-    if (source.kind !== "file" && url && safeExternalUrl(url))
-      return {
-        ...row,
-        help: url,
-        action: actions.add(`sources.open:${url}`, () => openUrl(url)),
-        ...(diffUrl
-          ? {
-              menu: [
-                {
-                  label: t("sessionInfo.changes.viewDiff"),
-                  action: actions.add(`sources.viewDiff:${url}`, () => openPullRequestDiff(diffUrl)),
-                },
-              ],
-              menuLabel: t("sessionInfo.changes.more", { reference: source.label }),
-            }
-          : {}),
-      };
-    return row;
-  });
-  return {
+    if (source.kind !== "file" && url && safeExternalUrl(url)) {
+      row.help = url;
+      row.action = actions.add(`sources.open:${url}`, () => openUrl(url));
+      const diffUrl = source.kind === "pullRequest" ? pullRequestDiffUrl(url) : undefined;
+      if (diffUrl) {
+        row.menu = [
+          {
+            label: t("sessionInfo.changes.viewDiff"),
+            action: actions.add(`sources.viewDiff:${url}`, () => openPullRequestDiff(diffUrl)),
+          },
+        ];
+        row.menuLabel = t("sessionInfo.changes.more", { reference: source.label });
+      }
+    }
+    rows.push(row);
+  }
+  const section: NativeInfoSection = {
     id: "sources",
     group: "made",
     title: t("summary.sources"),
-    meta: String(sources.length + folders.length),
+    meta: String(sources.length + folderCount),
     open: input.open,
     foldable: true,
     reorderable: true,
-    rows: [...folderRows, ...sourceRows],
-    ...(folds
-      ? {
-          more: {
-            label: expanded ? t("summary.showFewer") : t("summary.viewAll", { n: sources.length }),
-            action: actions.add("sources.more", () => onExpandedChange(!expanded)),
-          },
-        }
-      : {}),
+    rows,
   };
+  if (folds) {
+    section.more = {
+      label: expanded ? t("summary.showFewer") : t("summary.viewAll", { n: sources.length }),
+      action: actions.add("sources.more", () => onExpandedChange(!expanded)),
+    };
+  }
+  return section;
 }

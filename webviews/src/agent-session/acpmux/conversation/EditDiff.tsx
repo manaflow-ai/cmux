@@ -37,6 +37,7 @@ import { loadEditDiffHunks } from "./editDiffModel";
 import { useFold } from "./fold";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { foldPlays } from "./transcriptView";
 const EditDiffHunks = lazy(() => loadEditDiffHunks().then((module) => ({ default: module.EditDiffHunks })));
 
@@ -134,19 +135,26 @@ export function EditDiffFrame({
   const mounted = useRef(true);
   const copyGeneration = useRef(0);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const copyTimerToken = useRef(0);
+  const stopCopyVisibility = useRef<(() => void) | undefined>(undefined);
+  const clearCopyReset = () => {
+    copyTimerToken.current += 1;
+    clearTimeout(copyTimer.current);
+    copyTimer.current = undefined;
+    stopCopyVisibility.current?.();
+    stopCopyVisibility.current = undefined;
+  };
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       copyGeneration.current += 1;
-      clearTimeout(copyTimer.current);
-      copyTimer.current = undefined;
+      clearCopyReset();
     };
   }, []);
   useEffect(() => {
     copyGeneration.current += 1;
-    clearTimeout(copyTimer.current);
-    copyTimer.current = undefined;
+    clearCopyReset();
   }, [file.path, patchText]);
   const slash = label ? -1 : file.path.lastIndexOf("/");
   const name = label || (slash >= 0 ? file.path.slice(slash + 1) : file.path) || file.path;
@@ -209,6 +217,43 @@ export function EditDiffFrame({
       {name}
     </span>
   );
+  const scheduleCopyReset = () => {
+    const token = copyTimerToken.current;
+    const doc = card.current?.ownerDocument;
+    const nowAt = Date.now();
+    const dueAt = nowAt + COPIED_MS;
+    const finish = () => {
+      if (copyTimerToken.current !== token) return;
+      clearCopyReset();
+      if (mounted.current) setCopied(false);
+    };
+    const arm = (delayMs: number) => {
+      // timeout: reset copied badge after feedback duration
+      const handle = setTimeout(() => {
+        if (copyTimer.current !== handle || copyTimerToken.current !== token) return;
+        finish();
+      }, delayMs);
+      copyTimer.current = handle;
+    };
+    stopCopyVisibility.current = onPageVisibilityChange((hidden) => {
+      if (!mounted.current || copyTimerToken.current !== token) {
+        if (copyTimerToken.current === token) clearCopyReset();
+        return;
+      }
+      if (hidden) {
+        clearTimeout(copyTimer.current);
+        copyTimer.current = undefined;
+        return;
+      }
+      const remaining = dueAt - Date.now();
+      if (remaining > 0) {
+        if (copyTimer.current === undefined) arm(remaining);
+      } else {
+        finish();
+      }
+    }, doc);
+    if (!isPageHidden(doc)) arm(COPIED_MS);
+  };
   return (
     <div
       ref={card}
@@ -224,7 +269,7 @@ export function EditDiffFrame({
         // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
         <div
           className="cv-edit-diff__header"
-          {...(collapsible ? { [HEADER_TOGGLE_ATTRIBUTE]: "" } : {})}
+          {...(collapsible ? { [HEADER_TOGGLE_ATTRIBUTE]: "" } : undefined)}
           onClick={collapsible ? (event) => headerToggleClick(toggleFold)(event) : undefined}
         >
           {collapsible ? (
@@ -254,17 +299,9 @@ export function EditDiffFrame({
                 const id = ++copyGeneration.current;
                 void runCopyDiff(patchText).then((accepted) => {
                   if (!mounted.current || copyGeneration.current !== id) return;
-                  clearTimeout(copyTimer.current);
-                  copyTimer.current = undefined;
+                  clearCopyReset();
                   setCopied(accepted);
-                  if (accepted) {
-                    const handle = setTimeout(() => {
-                      if (copyTimer.current !== handle) return;
-                      copyTimer.current = undefined;
-                      if (mounted.current) setCopied(false);
-                    }, COPIED_MS);
-                    copyTimer.current = handle;
-                  }
+                  if (accepted) scheduleCopyReset();
                 });
               }}
             >

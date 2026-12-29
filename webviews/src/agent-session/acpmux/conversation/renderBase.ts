@@ -10,6 +10,7 @@
 import { getMediaQuery } from "../../../ui/mediaQuery";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// The variables a page can use, each read from the pane's theme (or the pane's fixed scale) with
 /// a fallback for a pane that has not themed yet.
@@ -40,6 +41,7 @@ export const RENDER_TOKENS: ReadonlyArray<readonly [name: string, source: string
 ];
 
 const FRAME_THEME_ATTRS = ["class", "style", "data-theme", "data-cmux-theme"] as const;
+const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)";
 const frameCssCache = new WeakMap<Document, { epoch: number; sig: string; css: string }>();
 const frameCssEpochs = new WeakMap<Document, { epoch: number }>();
 
@@ -48,14 +50,39 @@ function frameThemeEpoch(doc: Document): number {
   if (state) return state.epoch;
   state = { epoch: 0 };
   frameCssEpochs.set(doc, state);
+  const current = state;
   const bump = () => {
-    state!.epoch += 1;
+    current.epoch += 1;
   };
-  observeRootAttributes(doc, FRAME_THEME_ATTRS, bump);
   const view = doc.defaultView;
-  view?.addEventListener("cmux-theme", bump);
-  getMediaQuery("(prefers-color-scheme: dark)", view)?.addEventListener?.("change", bump);
-  return state.epoch;
+  const media = getMediaQuery(DARK_SCHEME_QUERY, view);
+  let stopRoot: (() => void) | undefined;
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    stopRoot = observeRootAttributes(doc, FRAME_THEME_ATTRS, bump);
+    view?.addEventListener("cmux-theme", bump);
+    media?.addEventListener?.("change", bump);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    stopRoot?.();
+    stopRoot = undefined;
+    view?.removeEventListener("cmux-theme", bump);
+    media?.removeEventListener?.("change", bump);
+  };
+  onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+    } else {
+      attach();
+      bump();
+    }
+  }, doc);
+  if (!isPageHidden(doc)) attach();
+  return current.epoch;
 }
 
 /// The pane's theme as variables, then the base stylesheet. Cached per document & theme epoch so
@@ -64,13 +91,17 @@ export function renderFrameCSS(): string {
   const doc = document;
   const root = doc.documentElement;
   const epoch = frameThemeEpoch(doc);
-  const sig = `${root?.className ?? ""}${root?.getAttribute("data-theme") ?? ""} ${root?.getAttribute("data-cmux-theme") ?? ""}${root?.getAttribute("style") ?? ""}${doc.body?.getAttribute("style") ?? ""}`;
+  const sig = `${root?.className ?? ""} ${root?.getAttribute("data-theme") ?? ""} ${root?.getAttribute("data-cmux-theme") ?? ""} ${root?.getAttribute("style") ?? ""} ${doc.body?.getAttribute("style") ?? ""}`;
   const cached = frameCssCache.get(doc);
   if (cached && cached.epoch === epoch && cached.sig === sig) return cached.css;
   const style = getComputedStyle(doc.body);
-  const read = (name: string | null, fallback: string) => (name && style.getPropertyValue(name).trim()) || fallback;
   const scheme = style.colorScheme.includes("dark") ? "dark" : "light";
-  const tokens = RENDER_TOKENS.map(([name, source, fallback]) => `${name}:${read(source, fallback)}`);
+  const tokens: string[] = [];
+  for (let i = 0; i < RENDER_TOKENS.length; i += 1) {
+    const [name, source, fallback] = RENDER_TOKENS[i]!;
+    const val = (source && style.getPropertyValue(source).trim()) || fallback;
+    tokens.push(`${name}:${val}`);
+  }
   const css = `:where(:root){color-scheme:${scheme};${tokens.join(";")}}${BASE}`;
   frameCssCache.set(doc, { epoch, sig, css });
   return css;

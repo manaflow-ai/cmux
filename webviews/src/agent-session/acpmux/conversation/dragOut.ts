@@ -5,6 +5,7 @@
 // image as a `data:` URL and its name (`image.drag`), which the host saves as a named copy; a file
 // by its path (`file.drag`), which the host drags only from inside the chat's folders. A drag on
 // anything else (text, a link) stays the page's.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { postNative } from "../native";
 import { dataUrl } from "./imageViewerModel";
 
@@ -35,6 +36,24 @@ export function installDragOut(doc: Document, post: Post = postNative): () => vo
     // The host refuses a drag the person no longer holds; nothing to show for it.
     void send.catch(() => {});
   };
-  doc.addEventListener("dragstart", start, true);
-  return () => doc.removeEventListener("dragstart", start, true);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    doc.addEventListener("dragstart", start, true);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    doc.removeEventListener("dragstart", start, true);
+  };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  if (!isPageHidden(doc)) attach();
+  return () => {
+    stopVisibility();
+    detach();
+  };
 }

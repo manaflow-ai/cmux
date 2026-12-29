@@ -77,6 +77,7 @@ export type WorktreeSetupRead = {
   run: WorktreeSetupRun;
 };
 
+const RECIPE_KEYS = ["setup", "run", "teardown"] as const;
 const STATES = new Set<WorktreeSetupState>([
   "none",
   "awaiting_approval",
@@ -107,8 +108,15 @@ const count = (value: unknown): number | undefined => {
   const number = typeof value === "string" && value !== "" ? Number(value) : value;
   return typeof number === "number" && Number.isFinite(number) ? number : undefined;
 };
-const lines = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((line): line is string => typeof line === "string") : [];
+function lines(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (typeof item === "string") out.push(item);
+  }
+  return out;
+}
 
 export function setupState(value: unknown): WorktreeSetupState {
   return typeof value === "string" && STATES.has(value as WorktreeSetupState) ? (value as WorktreeSetupState) : "none";
@@ -116,9 +124,11 @@ export function setupState(value: unknown): WorktreeSetupState {
 
 /** A recipe from the wire, keeping only the fields it names. */
 export function readRecipe(value: unknown): WorktreeRecipe {
-  const source = record(value) ?? {};
+  const source = record(value);
+  if (!source) return {};
   const recipe: WorktreeRecipe = {};
-  for (const key of ["setup", "run", "teardown"] as const) {
+  for (let i = 0; i < RECIPE_KEYS.length; i += 1) {
+    const key = RECIPE_KEYS[i]!;
     const command = text(source[key]);
     if (command !== undefined) recipe[key] = command;
   }
@@ -129,53 +139,53 @@ export function readRecipe(value: unknown): WorktreeRecipe {
 export function readResolvedRecipe(value: unknown): ResolvedWorktreeRecipe | undefined {
   const source = record(value);
   if (!source) return undefined;
-  const nullable = (field: unknown) => text(field) ?? null;
-  const saved = record(source.saved);
-  const problems = lines(source.problems);
-  const approval = record(source.approval);
-  const fingerprint = text(approval?.fingerprint);
-  return {
-    setup: nullable(source.setup),
-    run: nullable(source.run),
-    teardown: nullable(source.teardown),
+  const out: ResolvedWorktreeRecipe = {
+    setup: text(source.setup) ?? null,
+    run: text(source.run) ?? null,
+    teardown: text(source.teardown) ?? null,
     include: lines(source.include),
     repository: readRecipe(source.repository),
-    ...(saved ? { saved: readRecipe(saved) } : {}),
     files: lines(source.files),
-    ...(problems.length > 0 ? { problems } : {}),
-    ...(fingerprint ? { approval: { fingerprint, approved: approval?.approved === true } } : {}),
   };
+  const saved = record(source.saved);
+  if (saved) out.saved = readRecipe(saved);
+  const problems = lines(source.problems);
+  if (problems.length > 0) out.problems = problems;
+  const approval = record(source.approval);
+  const fingerprint = text(approval?.fingerprint);
+  if (fingerprint) out.approval = { fingerprint, approved: approval?.approved === true };
+  return out;
 }
 
 export function readSetupRun(value: unknown): WorktreeSetupRun {
-  const source = record(value) ?? {};
-  const include = record(source.include);
-  const port = count(source.port);
-  const exitCode = count(source.exit_code);
-  const startedMs = count(source.started_ms);
-  const finishedMs = count(source.finished_ms);
-  const setup = text(source.setup);
-  return {
+  const source = record(value);
+  if (!source) return { state: "none", output: "", outputStart: "0", outputEnd: "0" };
+  const out: WorktreeSetupRun = {
     state: setupState(source.state),
-    ...(port !== undefined ? { port } : {}),
-    ...(setup ? { setup } : {}),
-    ...(exitCode !== undefined ? { exitCode } : {}),
-    ...(include
-      ? {
-          include: {
-            copied: count(include.copied) ?? 0,
-            kept: count(include.kept) ?? 0,
-            outside: lines(include.outside),
-            problems: lines(include.problems),
-          },
-        }
-      : {}),
-    ...(startedMs !== undefined ? { startedMs } : {}),
-    ...(finishedMs !== undefined ? { finishedMs } : {}),
     output: text(source.output) ?? "",
     outputStart: text(source.output_start) ?? "0",
     outputEnd: text(source.output_end) ?? "0",
   };
+  const port = count(source.port);
+  if (port !== undefined) out.port = port;
+  const setup = text(source.setup);
+  if (setup) out.setup = setup;
+  const exitCode = count(source.exit_code);
+  if (exitCode !== undefined) out.exitCode = exitCode;
+  const include = record(source.include);
+  if (include) {
+    out.include = {
+      copied: count(include.copied) ?? 0,
+      kept: count(include.kept) ?? 0,
+      outside: lines(include.outside),
+      problems: lines(include.problems),
+    };
+  }
+  const startedMs = count(source.started_ms);
+  if (startedMs !== undefined) out.startedMs = startedMs;
+  const finishedMs = count(source.finished_ms);
+  if (finishedMs !== undefined) out.finishedMs = finishedMs;
+  return out;
 }
 
 /** A `git.worktree.setup` reply (its `value`, or the result itself). */
@@ -184,14 +194,15 @@ export function readSetupReply(reply: unknown): WorktreeSetupRead | undefined {
   const source = record(outer?.value) ?? outer;
   const root = text(source?.root);
   if (!source || !root) return undefined;
-  const mainRoot = text(source.main_root);
-  const recipe = readResolvedRecipe(source.recipe);
-  return {
+  const out: WorktreeSetupRead = {
     root,
-    ...(mainRoot ? { mainRoot } : {}),
-    ...(recipe ? { recipe } : {}),
     run: readSetupRun(source.run),
   };
+  const mainRoot = text(source.main_root);
+  if (mainRoot) out.mainRoot = mainRoot;
+  const recipe = readResolvedRecipe(source.recipe);
+  if (recipe) out.recipe = recipe;
+  return out;
 }
 
 /** The output so far after one more read: a read that starts past what was kept (the host dropped
@@ -232,8 +243,24 @@ export function lastOutputLine(output: string): string {
 /** The saved override a project would hold after an edit, or null for none (clears it). */
 export function savedRecipe(edit: WorktreeRecipe): WorktreeRecipe | null {
   const out: WorktreeRecipe = {};
-  for (const key of ["setup", "run", "teardown"] as const) if (edit[key] !== undefined) out[key] = edit[key];
-  const include = (edit.include ?? []).map((line) => line.trim()).filter(Boolean);
-  if (include.length > 0) out.include = include;
-  return Object.keys(out).length > 0 ? out : null;
+  let hasField = false;
+  for (let i = 0; i < RECIPE_KEYS.length; i += 1) {
+    const key = RECIPE_KEYS[i]!;
+    if (edit[key] !== undefined) {
+      out[key] = edit[key];
+      hasField = true;
+    }
+  }
+  if (edit.include && edit.include.length > 0) {
+    const include: string[] = [];
+    for (let i = 0; i < edit.include.length; i += 1) {
+      const trimmed = edit.include[i]!.trim();
+      if (trimmed) include.push(trimmed);
+    }
+    if (include.length > 0) {
+      out.include = include;
+      hasField = true;
+    }
+  }
+  return hasField ? out : null;
 }

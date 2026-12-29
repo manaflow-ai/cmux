@@ -59,7 +59,12 @@ const SIZE_CPU: Record<CloudSize, number> = { sm: 2, md: 4, lg: 8, xl: 16, "2xl"
 
 /// The smallest plan the pricing card offers whose largest machine holds `size`; none when no plan does.
 export function upgradePlanFor(size: CloudSize): CloudPlanId | undefined {
-  return CLOUD_PLAN_IDS.find((plan) => CLOUD_PLANS[plan].cpu >= SIZE_CPU[size]);
+  const needed = SIZE_CPU[size];
+  for (let i = 0; i < CLOUD_PLAN_IDS.length; i += 1) {
+    const plan = CLOUD_PLAN_IDS[i]!;
+    if (CLOUD_PLANS[plan].cpu >= needed) return plan;
+  }
+  return undefined;
 }
 
 /// One size row: locked when the plan's largest is smaller (the server's `max_size`; a plan that names none
@@ -70,11 +75,19 @@ export function cloudSizeRows(plan: CloudPlanView): CloudSizeRow[] {
   const maxSize = plan.state === "active" ? plan.maxSize : null;
   // No Cloud plan (an explicit `none`): every size is locked and names the smallest plan that includes it.
   const none = plan.state === "none";
-  return CLOUD_SIZES.map((size) => {
-    if (!none && sizeFits(size, maxSize)) return { size, locked: false };
+  const rows: CloudSizeRow[] = [];
+  for (let i = 0; i < CLOUD_SIZES.length; i += 1) {
+    const size = CLOUD_SIZES[i]!;
+    if (!none && sizeFits(size, maxSize)) {
+      rows.push({ size, locked: false });
+      continue;
+    }
+    const row: CloudSizeRow = { size, locked: true };
     const upgradePlan = upgradePlanFor(size);
-    return { size, locked: true, ...(upgradePlan ? { upgradePlan } : {}) };
-  });
+    if (upgradePlan) row.upgradePlan = upgradePlan;
+    rows.push(row);
+  }
+  return rows;
 }
 
 /// The picked size if the plan still allows it; a size the plan no longer includes (a downgrade, another team)
@@ -145,29 +158,26 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /// folder entry holds never leaves the page. A key-shaped folder name goes too: the app sends its value through the
 /// vault, pinned to its host, never as plaintext on the machine (CmuxNextAccounts CloudChatEnv.swift `plan`).
 export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): CloudEnvVar[] {
+  if (!vars || vars.length === 0) return [];
   const kept = new Map<string, CloudEnvVar>();
-  for (const entry of vars ?? []) {
+  for (let i = 0; i < vars.length; i += 1) {
+    const entry = vars[i]!;
     const name = entry.name.trim();
     if (!ENV_NAME.test(name)) continue;
     if (entry.scope === "dependency") {
       if (entry.value === undefined && !entry.secretRef) continue;
-      kept.set(`dependency:${name}`, {
-        name,
-        scope: "dependency",
-        ...(entry.value !== undefined ? { value: entry.value } : {}),
-        ...(entry.secretRef ? { secretRef: entry.secretRef } : {}),
-      });
+      const next: CloudEnvVar = { name, scope: "dependency" };
+      if (entry.value !== undefined) next.value = entry.value;
+      if (entry.secretRef) next.secretRef = entry.secretRef;
+      kept.set(`dependency:${name}`, next);
     } else {
       if (!entry.secretRef) continue;
-      kept.set(`folder:${name}`, {
-        name,
-        scope: "folder",
-        secretRef: entry.secretRef,
-        ...(entry.secret ? { secret: true as const } : {}),
-      });
+      const next: CloudEnvVar = { name, scope: "folder", secretRef: entry.secretRef };
+      if (entry.secret) next.secret = true;
+      kept.set(`folder:${name}`, next);
     }
   }
-  return [...kept.values()];
+  return Array.from(kept.values());
 }
 
 /// What a Cloud send names from the options: the team only when it is not the active one (the host switches
@@ -193,17 +203,29 @@ export function cloudOptionsForSend(
     if (!listed && row.id === value.team) listed = true;
   }
   // A team the account no longer lists (a project's remembered pick, chatCloudOptions.ts) goes as none: the active team.
-  const team = value.team && value.team !== activeTeam && listed ? value.team : undefined;
+  const out: {
+    team?: string;
+    size?: CloudSize;
+    snapshot?: string;
+    environment?: string;
+    envVars?: CloudEnvVar[];
+    mcpServers?: string[];
+  } = {};
+  if (value.team && value.team !== activeTeam && listed) out.team = value.team;
   const size = allowedSize(value.size, plan);
+  if (size) out.size = size;
+  if (value.snapshot) out.snapshot = value.snapshot;
   const environment = environmentForStart(value.environment);
+  if (environment) out.environment = environment;
   const envVars = sendableEnvVars(value.envVars);
-  const mcpServers = value.mcpServers?.filter((id) => typeof id === "string" && id.length > 0);
-  return {
-    ...(team ? { team } : {}),
-    ...(size ? { size } : {}),
-    ...(value.snapshot ? { snapshot: value.snapshot } : {}),
-    ...(environment ? { environment } : {}),
-    ...(envVars.length > 0 ? { envVars } : {}),
-    ...(mcpServers !== undefined ? { mcpServers } : {}),
-  };
+  if (envVars.length > 0) out.envVars = envVars;
+  if (value.mcpServers !== undefined) {
+    const servers: string[] = [];
+    for (let i = 0; i < value.mcpServers.length; i += 1) {
+      const id = value.mcpServers[i];
+      if (typeof id === "string" && id.length > 0) servers.push(id);
+    }
+    out.mcpServers = servers;
+  }
+  return out;
 }
