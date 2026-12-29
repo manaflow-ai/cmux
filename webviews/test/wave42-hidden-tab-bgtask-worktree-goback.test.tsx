@@ -160,6 +160,9 @@ describe("Wave 42: hidden-tab streaming scroll and overflow-flash guards", () =>
       run: {
         state: "running",
         startedMs: Date.now() - 1000,
+        output,
+        outputStart: 0,
+        outputEnd: output.length,
       },
       output,
       truncated: false,
