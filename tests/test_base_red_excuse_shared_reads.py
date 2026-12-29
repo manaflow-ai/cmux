@@ -194,6 +194,28 @@ class SharedReads(unittest.TestCase):
         self.assertIsNone(bre.COMMIT_STATUS.fullmatch(f"repos/{REPO}/commits/{SHA}/statuses?per_page=100&page=1"))
         self.assertIsNone(bre.COMMIT_STATUS.fullmatch(f"repos/{REPO}/commits/main/status?per_page=100"))
 
+    def test_http_pool_used_for_controller_and_range_reads_with_monkeypatch_fallback(self):
+        payload = json.dumps({
+            "status_complete": True,
+            "sha": SHA,
+            "repo": REPO,
+            "status": {"sha": SHA, "state": "success", "total_count": 0, "statuses": []},
+        }).encode()
+        pool = unittest.mock.MagicMock()
+        pool.request.return_value = (200, payload, {})
+        with unittest.mock.patch.dict(os.environ, {bre.STATUS_CONTROLLER_ENV: "http://127.0.0.1:9999"}), \
+                unittest.mock.patch.object(bre, "_receipt_http_pool", return_value=pool):
+            got = bre.controller_status(REPO, SHA)
+        self.assertEqual(got, {"sha": SHA, "state": "success", "total_count": 0, "statuses": []})
+        self.assertEqual(pool.request.call_count, 1)
+
+        patched = unittest.mock.MagicMock(return_value=(200, payload, {}))
+        with unittest.mock.patch.dict(os.environ, {bre.STATUS_CONTROLLER_ENV: "http://127.0.0.1:9999"}), \
+                unittest.mock.patch.object(bre.deadline_http, "request", patched):
+            got2 = bre.controller_status(REPO, SHA)
+        self.assertEqual(got2, {"sha": SHA, "state": "success", "total_count": 0, "statuses": []})
+        self.assertEqual(patched.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

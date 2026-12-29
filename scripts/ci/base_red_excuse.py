@@ -115,14 +115,18 @@ from typing import Callable, NamedTuple
 _http_spec = importlib.util.spec_from_file_location("deadline_http", Path(__file__).with_name("deadline_http.py"))
 deadline_http = importlib.util.module_from_spec(_http_spec)
 _http_spec.loader.exec_module(deadline_http)
+_ORIG_DEADLINE_REQUEST = deadline_http.request
 _STDLIB_URLOPEN = urllib.request.urlopen
 _RECEIPT_POOL = None
+_RECEIPT_POOL_LOCK = threading.Lock()
 
 
 def _receipt_http_pool():
     global _RECEIPT_POOL
     if _RECEIPT_POOL is None:
-        _RECEIPT_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        with _RECEIPT_POOL_LOCK:
+            if _RECEIPT_POOL is None:
+                _RECEIPT_POOL = deadline_http.ConnectionPool(max_per_host=8)
     return _RECEIPT_POOL
 
 try:  # a failed job's log as this host's glaeda-gh kept it (no API call); absent, every log is read from GitHub
@@ -6154,7 +6158,10 @@ def controller_status(repo: str, sha: str) -> dict | None:
     url = f"{base}/v1/github/commits/{sha}/rollup?repo={urllib.parse.quote(repo, safe='')}"
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "base-red-excuse", "Accept": "application/json"})
-        code, body, _ = deadline_http.request(request, STATUS_CONTROLLER_S, follow_redirects=False)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            code, body, _ = _receipt_http_pool().request(request, STATUS_CONTROLLER_S, follow_redirects=False)
+        else:
+            code, body, _ = deadline_http.request(request, STATUS_CONTROLLER_S, follow_redirects=False)
         if code != 200:
             return None
         doc = json.loads(body)
@@ -10603,8 +10610,12 @@ def artifact_blob_url(repo: str, artifact: int, deadline) -> str:
     request.add_unredirected_header("Authorization", f"Bearer {token}")
     request.add_unredirected_header("Accept", "application/vnd.github+json")
     try:
-        status, _, headers = deadline_http.request(request, deadline=deadline, follow_redirects=False,
-                                                   max_bytes=1 << 16)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            status, _, headers = _receipt_http_pool().request(request, deadline=deadline, follow_redirects=False,
+                                                              max_bytes=1 << 16)
+        else:
+            status, _, headers = deadline_http.request(request, deadline=deadline, follow_redirects=False,
+                                                       max_bytes=1 << 16)
     except (OSError, ValueError, deadline_http.RequestTimeout) as error:
         raise RangeUnavailable(f"artifact redirect: {error}") from None
     location = headers.get("Location") or ""
@@ -10635,8 +10646,12 @@ class RangeFile(io.RawIOBase):
     def _fetch(self, spec: str) -> tuple[int, bytes]:
         request = urllib.request.Request(self.url, headers={"Range": spec})
         try:
-            status, body, headers = deadline_http.request(request, deadline=self.deadline,
-                                                          max_bytes=RANGE_BLOCK + ZIP_TAIL_BYTES)
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                status, body, headers = _receipt_http_pool().request(request, deadline=self.deadline,
+                                                                     max_bytes=RANGE_BLOCK + ZIP_TAIL_BYTES)
+            else:
+                status, body, headers = deadline_http.request(request, deadline=self.deadline,
+                                                              max_bytes=RANGE_BLOCK + ZIP_TAIL_BYTES)
         except deadline_http.AnswerTooLarge:
             raise RangeUnavailable(f"artifact {self.artifact}: the blob answered a range whole") from None
         except deadline_http.RequestTimeout:
