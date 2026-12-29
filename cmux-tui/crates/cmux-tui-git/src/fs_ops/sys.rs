@@ -11,11 +11,13 @@ use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Most names one directory read collects before it stops.
 pub(super) const MAX_DIRECTORY_NAMES: usize = 100_000;
 const STACK_C_NAME_BUF: usize = 256;
 const USER_NAME_CACHE_CAP: usize = 64;
+const USER_NAME_TTL: Duration = Duration::from_secs(60);
 
 /// Invokes `f` with a NUL-terminated single path component, using a 256-byte
 /// stack buffer for normal `<= 255`-byte names and spilling to `CString` only
@@ -189,7 +191,7 @@ pub(super) fn rename_no_replace(dir: BorrowedFd<'_>, from: &str, to: &str) -> io
             #[cfg(target_os = "macos")]
             {
                 // SAFETY: valid descriptor and NUL-terminated names.
-                let rc = unsafe { libc::renamex_np(fd, from_ptr, fd, to_ptr, libc::RENAME_EXCL) };
+                let rc = unsafe { libc::renameatx_np(fd, from_ptr, fd, to_ptr, libc::RENAME_EXCL) };
                 if rc == 0 {
                     return Ok(());
                 }
@@ -284,21 +286,27 @@ impl Drop for CloseDir {
     }
 }
 
-/// The login name of `uid`, cached per-process so repeated `fs.stat` calls avoid
-/// re-reading `/etc/passwd` via `getpwuid_r`.
+/// The login name of `uid`, cached with a short TTL so repeated `fs.stat` calls
+/// avoid re-reading `/etc/passwd` via `getpwuid_r`; lookup failures are not cached.
 pub(super) fn user_name(uid: u32) -> Option<String> {
-    static CACHE: OnceLock<Mutex<HashMap<u32, Option<String>>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<u32, (String, Instant)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(hit) = cache.lock().unwrap_or_else(PoisonError::into_inner).get(&uid) {
-        return hit.clone();
+    let now = Instant::now();
+    if let Some((name, cached_at)) = cache.lock().unwrap_or_else(PoisonError::into_inner).get(&uid)
+        && now.saturating_duration_since(*cached_at) < USER_NAME_TTL
+    {
+        return Some(name.clone());
     }
-    let resolved = lookup_user_name(uid);
+    let resolved = lookup_user_name(uid)?;
     let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
     if guard.len() >= USER_NAME_CACHE_CAP {
-        guard.clear();
+        guard.retain(|_, (_, cached_at)| now.saturating_duration_since(*cached_at) < USER_NAME_TTL);
+        if guard.len() >= USER_NAME_CACHE_CAP {
+            guard.clear();
+        }
     }
-    guard.insert(uid, resolved.clone());
-    resolved
+    guard.insert(uid, (resolved.clone(), now));
+    Some(resolved)
 }
 
 fn lookup_user_name(uid: u32) -> Option<String> {
