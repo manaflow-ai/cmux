@@ -1442,19 +1442,36 @@ export function playTurnEnd(
   /// rest of its path. A copy's final state is gone, and a reader scrolling to its place must find the
   /// swap there, not a removed row fading in from full ink.
   const unseen = new Set<HTMLElement>();
+  const coverKey = (frames: readonly Keyframe[]): string => {
+    let key = "";
+    for (let i = 0; i < frames.length; i += 1) {
+      const frame = frames[i]!;
+      if (i > 0) key += "|";
+      key += `${frame.clipPath ?? ""}@${frame.offset ?? ""}`;
+    }
+    return key;
+  };
   // `anchored`: the kept row the reader is on, drawn nearest the view's center before the swap.
   const anchor =
     look === "anchored" && scroller
       ? (() => {
           const view = scroller.getBoundingClientRect();
           const center = view.top + scroller.clientHeight / 2;
-          const away = (row: Drawn) => {
+          let best: Drawn | undefined;
+          let bestDist = Infinity;
+          for (const row of was.values()) {
             const bottom = row.top + (row.height ?? 0);
-            return row.top <= center && center <= bottom
-              ? 0
-              : Math.min(Math.abs(row.top - center), Math.abs(bottom - center));
-          };
-          return [...was.values()].sort((a, b) => away(a) - away(b))[0];
+            const dist =
+              row.top <= center && center <= bottom
+                ? 0
+                : Math.min(Math.abs(row.top - center), Math.abs(bottom - center));
+            if (dist < bestDist) {
+              bestDist = dist;
+              best = row;
+              if (dist === 0) break;
+            }
+          }
+          return best;
         })()
       : undefined;
   /// The subagent block's snapshots (`swap`), by row pictured; in before the rows, like the copies.
@@ -1701,18 +1718,25 @@ export function playTurnEnd(
         // never read back from what is drawn: that moved the reply's clip 8 px on the second frame and split
         // the fold around the lead (fade seed 74 on cmux#50751).
         const moveRuns = movesAt !== undefined && now() >= movesAt;
-        const drawn = [...moving.keys(), ...copyMoves.keys()].flatMap((node) => {
+        const win = View ?? window;
+        const recordDrawn = (node: HTMLElement) => {
           const top = laid.get(node);
-          if (top === undefined) return [];
-          const style = (View ?? window).getComputedStyle(node);
-          const y = style.translate === "none" ? 0 : Number.parseFloat(style.translate.split(" ")[1] ?? "") || 0;
+          if (top === undefined) return;
+          const style = win.getComputedStyle(node);
+          const tr = style.translate;
+          let y = 0;
+          if (tr && tr !== "none") {
+            const sp = tr.indexOf(" ");
+            if (sp !== -1) y = Number.parseFloat(tr.slice(sp + 1)) || 0;
+          }
           const captured = moving.get(node)?.clip;
           const clip = captured ? (moveRuns ? clippedBottom(node) : captured) : 0;
           const shown = clip > 0 ? top + y + node.offsetHeight - clip : undefined;
-          return [{ node, top: top + y, opacity: Number.parseFloat(style.opacity), shown }];
-        });
-        for (const { node, top, opacity, shown } of drawn)
-          starts.set(node, { top, opacity: Number.isFinite(opacity) ? opacity : undefined, shown });
+          const opacity = Number.parseFloat(style.opacity);
+          starts.set(node, { top: top + y, opacity: Number.isFinite(opacity) ? opacity : undefined, shown });
+        };
+        for (const node of moving.keys()) recordDrawn(node);
+        for (const node of copyMoves.keys()) recordDrawn(node);
         // The move's clock restarts from this pass, or where the exit ends if later.
         movesAt = Math.max(now(), movesAt ?? 0);
       }
@@ -1751,11 +1775,14 @@ export function playTurnEnd(
       joined.has(node) ? startSeen(from, height) : startsAndDrawnInView(node, from, height);
     // Rows excluded from motion are already at their final places. Moving rows must stay outside those
     // boxes, as ghosts do; captured positions no longer bound them.
-    const atRest = nodes.flatMap((node, index) => {
+    const atRest: { from: number; to: number; height: number; padTop: number; padBottom: number }[] = [];
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index]!;
       const before = was.get(node.dataset.rowId!);
-      if (!before || moving.has(node) || startsInView(node, startTop(node, before.top), heights[index]!)) return [];
-      return [{ from: tops[index]!, to: tops[index]!, height: heights[index]!, padTop: 0, padBottom: 0 }];
-    });
+      if (!before || moving.has(node) || startsInView(node, startTop(node, before.top), heights[index]!)) continue;
+      const top = tops[index]!;
+      atRest.push({ from: top, to: top, height: heights[index]!, padTop: 0, padBottom: 0 });
+    }
     // Record what each retained row really plays, each half of a swap included. Clearance runs after
     // motion selection; a new clip must not turn dip/swap into slide.
     const retainedGroups: RetainedFoldPath[][] = nodes.map((node, index) =>
@@ -1859,7 +1886,7 @@ export function playTurnEnd(
         endpoints && coverMotion === "jump"
           ? [endpoints[0], { ...endpoints[0], offset: 0.35 }, { ...endpoints[1], offset: 0.35 }, endpoints[1]]
           : endpoints;
-      next.covered = cover ? JSON.stringify(cover) : undefined;
+      next.covered = cover ? coverKey(cover) : undefined;
       const frames = keyframes();
       // One clip combines the bottom reveal with the stationary row cover: separate clip
       // animations replace each other and would reopen the bottom mid-move.
@@ -1935,11 +1962,20 @@ export function playTurnEnd(
     // at 6000 rows this cost ~32 ms of the turn end's long task (composer-typing.bench busy-run;
     // Leo, c-1105ee4cc6: "especially the typing-related speed ones"). Steps scan from the
     // last, so the first overlap is the answer.
-    const crossers = progressAt ? nodes.flatMap((other, k) => (drift[k] === 0 || arrives(other, k) ? [] : [k])) : [];
-    const samples =
-      progressAt && crossers.length ? Array.from({ length: 201 }, (_, step) => 1 - progressAt(step / 200)) : [];
+    const crossers: number[] = [];
+    if (progressAt) {
+      for (let k = 0; k < nodes.length; k += 1) {
+        if (drift[k] !== 0 && !arrives(nodes[k]!, k)) crossers.push(k);
+      }
+    }
+    let samples: Float64Array | undefined;
+    if (progressAt && crossers.length > 0) {
+      samples = new Float64Array(201);
+      for (let step = 0; step < 201; step += 1) samples[step] = 1 - progressAt(step / 200);
+    }
     const clearFraction = (index: number) => {
       if (!progressAt) return 1;
+      if (!samples) return 0;
       const top = tops[index]!;
       const bottom = top + heights[index]!;
       for (let step = samples.length - 1; step >= 0; step--) {
@@ -1960,13 +1996,17 @@ export function playTurnEnd(
     const seam = line ?? tops[0] ?? 0;
     const viscousDelay = new Map<HTMLElement, number>();
     if (look === "viscous") {
-      const movers = nodes
-        .map((node, index) => ({ node, index }))
-        .filter(({ index }) => Math.abs(drift[index]!) >= 0.5)
-        .sort((a, b) => Math.abs(tops[a.index]! - seam) - Math.abs(tops[b.index]! - seam));
-      const step = Math.min(FRAME_MS, MOTION_MS.quick / Math.max(1, movers.length - 1));
-      movers.forEach(({ node }, rank) => viscousDelay.set(node, rank * step));
-      holds = Math.max(holds, ...viscousDelay.values());
+      const movers: { node: HTMLElement; dist: number }[] = [];
+      for (let i = 0; i < nodes.length; i += 1) {
+        if (Math.abs(drift[i]!) >= 0.5) movers.push({ node: nodes[i]!, dist: Math.abs(tops[i]! - seam) });
+      }
+      movers.sort((a, b) => a.dist - b.dist);
+      if (movers.length > 0) {
+        const step = Math.min(FRAME_MS, MOTION_MS.quick / Math.max(1, movers.length - 1));
+        for (let rank = 0; rank < movers.length; rank += 1) viscousDelay.set(movers[rank]!.node, rank * step);
+        const maxDelay = (movers.length - 1) * step;
+        if (maxDelay > holds) holds = maxDelay;
+      }
     }
     /// `swap`'s snapshot places, written once every row is read (one layout per pass).
     const snapshotPlaces: [HTMLElement, number][] = [];
@@ -2181,7 +2221,11 @@ export function playTurnEnd(
       retainedCovers.set(node, { cover, animation });
     }
     for (const [snapshot, offset] of snapshotPlaces) snapshot.style.translate = `0 ${offset}px`;
-    const placedById = new Map(nodes.map((node, index) => [node.dataset.rowId!, { node, index }]));
+    const placedById = new Map<string, { node: HTMLElement; index: number }>();
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index]!;
+      placedById.set(node.dataset.rowId!, { node, index });
+    }
     // A snapshot whose row did not move (or is not drawn) pictures nothing that changes: drop it.
     for (const [id, snapshot] of snapshots) {
       const row = placedById.get(id)?.node;
@@ -2252,7 +2296,7 @@ export function playTurnEnd(
         : undefined;
       const box = boxes[nodes.length + order]!;
       const cover = coverClip({ from, to: copyTops[order]! + end, ...box }, paths, clippedBottomOf(copy));
-      const covered = cover ? JSON.stringify(cover) : undefined;
+      const covered = cover ? coverKey(cover) : undefined;
       // A copy drawn outside the view where its animation would start takes its final state at once: no ink,
       // no exit fade and no move. The row it pictures is gone from the new frame, so there is no other
       // place it could be drawn -- but neither place is in the view, and the "drawn in at least one

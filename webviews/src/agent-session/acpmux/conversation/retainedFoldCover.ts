@@ -267,19 +267,48 @@ export function retainedFoldCover(
 ): Map<HTMLElement, RetainedFoldEnvelope> {
   const output = new Map<HTMLElement, RetainedFoldEnvelope>();
   const paths = groups.flat();
-  const movers = paths.filter((path) => path.movable);
-  const first = movers[0];
+  let first: RetainedFoldPath | undefined;
+  let allMoversCompatible = true;
+  for (let i = 0; i < paths.length; i += 1) {
+    const path = paths[i]!;
+    if (!path.movable) continue;
+    if (!first) first = path;
+    if (allMoversCompatible) {
+      if (
+        path.mode !== "move" ||
+        path.delay !== first.delay ||
+        path.ms !== first.ms ||
+        path.easing !== first.easing ||
+        path.clip.length > 2
+      ) {
+        allMoversCompatible = false;
+      } else {
+        for (let j = 0; j < path.clip.length; j += 1) {
+          const easing = path.clip[j]!.easing;
+          if (easing && easing !== "linear") {
+            allMoversCompatible = false;
+            break;
+          }
+        }
+      }
+    }
+  }
   if (!first) return output;
   // A visible row that does not move is still an obstacle, even when DOM order
   // temporarily puts a moving row on its other side. Keep the static text whole
   // and clip the mover against its nearest stationary neighbours at the landing.
-  const statics = groups.flatMap((group, owner) =>
-    group.flatMap((path) =>
-      !path.movable && path.height > 0 ? [{ owner, top: path.to, bottom: path.to + path.height }] : [],
-    ),
-  );
-  const above = [...statics].sort((a, b) => a.bottom - b.bottom);
-  const below = [...statics].sort((a, b) => a.top - b.top);
+  const statics: { owner: number; top: number; bottom: number }[] = [];
+  for (let owner = 0; owner < groups.length; owner += 1) {
+    const group = groups[owner]!;
+    for (let j = 0; j < group.length; j += 1) {
+      const path = group[j]!;
+      if (!path.movable && path.height > 0) {
+        statics.push({ owner, top: path.to, bottom: path.to + path.height });
+      }
+    }
+  }
+  const above = statics.length > 1 ? statics.slice().sort((a, b) => a.bottom - b.bottom) : statics;
+  const below = statics.length > 1 ? statics.slice().sort((a, b) => a.top - b.top) : statics;
   const staticBounds = new Map<RetainedFoldPath, { above: number; below: number }>();
   groups.forEach((group, owner) =>
     group.forEach((path) => {
@@ -310,16 +339,7 @@ export function retainedFoldCover(
 
   // A common monotone clock has an exact endpoint proof: each box and its clip use
   // the same progress. Keep the existing curve and fractional clip in that case.
-  const shared =
-    movers.every(
-      (path) =>
-        path.mode === "move" &&
-        path.delay === first.delay &&
-        path.ms === first.ms &&
-        path.easing === first.easing &&
-        path.clip.length <= 2 &&
-        path.clip.every((frame) => !frame.easing || frame.easing === "linear"),
-    ) && curve(first.easing).monotone;
+  const shared = allMoversCompatible && curve(first.easing).monotone;
   if (shared) {
     let lowerFrom = Infinity;
     let lowerTo = Infinity;
@@ -349,47 +369,85 @@ export function retainedFoldCover(
     }
     return output;
   }
-  const duration = Math.max(...paths.map((path) => path.delay + path.ms));
+  let duration = 0;
+  for (let i = 0; i < paths.length; i += 1) {
+    const end = paths[i]!.delay + paths[i]!.ms;
+    if (end > duration) duration = end;
+  }
   if (duration <= 0) return output;
   // Fixed subdivision only tightens the bounds. Each interval uses all extrema,
   // not samples, so adding rows/delays cannot increase the number of intervals.
   const steps = 32;
-  const bands = paths.map(() => [] as { top: number; bottom: number }[]);
-  const needed = paths.map(() => false);
-  const index = new Map(paths.map((path, i) => [path, i]));
+  const pathCount = paths.length;
+  const bands: { top: number; bottom: number }[][] = [];
+  const index = new Map<RetainedFoldPath, number>();
+  for (let i = 0; i < pathCount; i += 1) {
+    bands.push([]);
+    index.set(paths[i]!, i);
+  }
+  const needed = new Uint8Array(pathCount);
+  const boxes: {
+    top: ReturnType<typeof topRange>;
+    clip: ReturnType<typeof clipRange>;
+    active: boolean;
+  }[] = [];
+  const bottoms: number[] = [];
+  const ranks = new Map<number, number>();
+  const tree = new Float64Array(pathCount + 1);
   for (let step = 0; step < steps; step += 1) {
     const from = (duration * step) / steps;
     const to = (duration * (step + 1)) / steps;
-    const boxes = paths.map((path) => {
-      const low = (from - path.delay) / Math.max(1, path.ms);
-      const high = (to - path.delay) / Math.max(1, path.ms);
+    boxes.length = 0;
+    bottoms.length = 0;
+    for (let i = 0; i < pathCount; i += 1) {
+      const path = paths[i]!;
+      const denom = path.ms > 1 ? path.ms : 1;
+      const low = (from - path.delay) / denom;
+      const high = (to - path.delay) / denom;
       const top = topRange(path, low, high);
-      return { top, clip: clipRange(path, low, high), active: !(path.snapshot && from >= path.delay + path.ms) };
-    });
+      const active = !(path.snapshot && from >= path.delay + path.ms);
+      boxes.push({ top, clip: clipRange(path, low, high), active });
+      if (active) bottoms.push(top.high + path.height);
+    }
     // Descending bottom coordinates let a prefix-min Fenwick tree answer:
     // nearest lower top among boxes whose bottom can reach this row's top.
-    const bottoms = [...new Set(boxes.flatMap((box, i) => (box.active ? [box.top.high + paths[i]!.height] : [])))].sort(
-      (a, b) => b - a,
-    );
-    const ranks = new Map(bottoms.map((bottom, i) => [bottom, i + 1]));
-    const tree = Array.from({ length: bottoms.length + 1 }, () => Infinity);
+    bottoms.sort((a, b) => b - a);
+    let uniqueCount = 0;
+    ranks.clear();
+    for (let i = 0; i < bottoms.length; i += 1) {
+      const value = bottoms[i]!;
+      if (uniqueCount === 0 || bottoms[uniqueCount - 1] !== value) {
+        bottoms[uniqueCount] = value;
+        uniqueCount += 1;
+        ranks.set(value, uniqueCount);
+      }
+    }
+    bottoms.length = uniqueCount;
+    const treeLen = uniqueCount + 1;
+    tree.fill(Infinity, 0, treeLen);
     const add = (bottom: number, top: number) => {
-      for (let i = ranks.get(bottom)!; i < tree.length; i += i & -i) tree[i] = Math.min(tree[i]!, top);
+      for (let i = ranks.get(bottom)!; i < treeLen; i += i & -i) {
+        if (top < tree[i]!) tree[i] = top;
+      }
     };
     const nearest = (top: number) => {
       let low = 0;
-      let high = bottoms.length;
+      let high = uniqueCount;
       while (low < high) {
         const middle = (low + high) >>> 1;
         if (bottoms[middle]! > top) low = middle + 1;
         else high = middle;
       }
       let value = Infinity;
-      for (let i = low; i > 0; i -= i & -i) value = Math.min(value, tree[i]!);
+      for (let i = low; i > 0; i -= i & -i) {
+        if (tree[i]! < value) value = tree[i]!;
+      }
       return value;
     };
     for (let group = groups.length - 1; group >= 0; group -= 1) {
-      for (const path of groups[group]!) {
+      const members = groups[group]!;
+      for (let m = 0; m < members.length; m += 1) {
+        const path = members[m]!;
         const i = index.get(path)!;
         const box = boxes[i]!;
         const stationary = staticBounds.get(path);
@@ -400,13 +458,14 @@ export function retainedFoldCover(
           box.active &&
           (clearance > box.clip.minBottom + 0.001 || topClearance > box.clip.minTop + 0.001)
         )
-          needed[i] = true;
+          needed[i] = 1;
         bands[i]!.push({
           top: Math.max(box.clip.top, box.active ? topClearance : 0, 0),
           bottom: Math.max(box.clip.bottom, box.active ? clearance : 0, 0),
         });
       }
-      for (const path of groups[group]!) {
+      for (let m = 0; m < members.length; m += 1) {
+        const path = members[m]!;
         const box = boxes[index.get(path)!]!;
         if (path.movable && box.active) add(box.top.high + path.height, box.top.low);
       }

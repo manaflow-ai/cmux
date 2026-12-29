@@ -289,8 +289,11 @@ export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
     const value = args[key];
     if (typeof value === "string" && value.trim() && value.length <= 200) return value.trim();
   }
-  for (const [key, value] of Object.entries(args))
+  for (const key in args) {
+    if (!Object.hasOwn(args, key)) continue;
+    const value = args[key];
     if (ID_KEY.test(key) && typeof value === "string" && names.has(value)) return names.get(value);
+  }
   return undefined;
 }
 
@@ -409,8 +412,15 @@ export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpName
   const first = calls[0]!;
   const plain = mcpPlainLine(t, calls, names, running);
   if (plain) return plain;
-  const targets = new Set(calls.map((call) => mcpTarget(call, names)));
-  const target = targets.size === 1 ? [...targets][0] : undefined;
+  let target: string | undefined;
+  if (calls.length > 0) {
+    const firstTarget = mcpTarget(calls[0]!, names);
+    let sameTarget = firstTarget !== undefined;
+    for (let i = 1; i < calls.length && sameTarget; i += 1) {
+      if (mcpTarget(calls[i]!, names) !== firstTarget) sameTarget = false;
+    }
+    if (sameTarget) target = firstTarget;
+  }
   const n = calls.length;
   const action = mcpAction(first);
   if (action === "message") {
