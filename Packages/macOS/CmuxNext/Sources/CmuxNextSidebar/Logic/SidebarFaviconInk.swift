@@ -37,9 +37,11 @@ nonisolated struct SidebarFaviconInk: Equatable, Sendable {
     private static let opaqueColouredDelta: UInt8 = 45
 
     /// Measures `image`, or nil when it has no opaque pixel.
+    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     static func measure(_ image: CGImage) -> SidebarFaviconInk? {
         let side = sampleSide
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = Self.srgbSpace,
               let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }

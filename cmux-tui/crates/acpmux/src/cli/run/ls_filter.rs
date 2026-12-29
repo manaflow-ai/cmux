@@ -133,9 +133,13 @@ pub struct LsArgs {
     #[arg(long, short)]
     pub(super) wide: bool,
     /// Print only one exact session id per line (`sessionId`, or `peer/sessionId` for remote rows)
-    /// for unambiguous scripting/piping into `acpmux last`, `acpmux info`, or `acpmux search -s`.
-    #[arg(long, short = 'q', conflicts_with_all = ["fields", "wide", "leads", "archived"])]
+    /// for unambiguous scripting/piping into `acpmux last`, `acpmux info`, `acpmux search -s`,
+    /// `acpmux archive`, or `acpmux unarchive`.
+    #[arg(long, short = 'q', conflicts_with_all = ["fields", "wide", "leads"])]
     pub(super) quiet: bool,
+    /// Print only the count of matching sessions (`<N>` in text mode, `{"count": N}` with `--json`).
+    #[arg(long, conflicts_with_all = ["fields", "wide", "quiet", "leads"])]
+    pub(super) count: bool,
     /// Sort listed sessions by `updated` (default, newest first), `name` (A-Z), `status`, or
     /// `turns` (most first).
     #[arg(

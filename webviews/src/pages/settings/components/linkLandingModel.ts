@@ -3,6 +3,7 @@
 // spotlight (surrounding groups and sibling rows softly dim while the target stays crisp and warm)
 // and dissolves cleanly on auto-timeout, outside click, wheel scroll, or Escape.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useRef, useState } from "react";
 
 /** How long the page waits for a target that draws after its reads arrive. */
@@ -95,23 +96,37 @@ export function useLinkLanding(
     // until the person wheels, clicks or presses a key, or LINK_HOLD_MS passes.
     const hold = (element: HTMLElement) => {
       if (!(root instanceof Element)) return;
+      const doc = root.ownerDocument;
       const block: ScrollLogicalPosition = scroll || !element.hasAttribute("data-row-key") ? "start" : "center";
       let sawVisibleSize = root.clientWidth > 0 || root.clientHeight > 0;
+      let pendingScroll = false;
       const stopResize = observeElementResize(root, () => {
         if (!element.isConnected) return;
+        if (isPageHidden(doc)) {
+          pendingScroll = true;
+          return;
+        }
         const rect = root.getBoundingClientRect();
         const hasSize = rect.width > 0 || rect.height > 0 || root.clientWidth > 0 || root.clientHeight > 0;
         if (hasSize) sawVisibleSize = true;
         else if (sawVisibleSize) return;
+        pendingScroll = false;
         return () => {
           if (element.isConnected) element.scrollIntoView?.({ block });
         };
       });
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden && pendingScroll) {
+          pendingScroll = false;
+          if (element.isConnected) element.scrollIntoView?.({ block });
+        }
+      }, doc);
       const release = () => stopHold();
       const until = setTimeout(release, LINK_HOLD_MS);
       for (const type of HOLD_RELEASES) document.addEventListener(type, release, { capture: true, passive: true });
       stopHold = () => {
         stopResize();
+        stopVisibility();
         clearTimeout(until);
         for (const type of HOLD_RELEASES) document.removeEventListener(type, release, true);
         stopHold = () => {};

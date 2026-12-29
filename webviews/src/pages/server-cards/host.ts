@@ -2,6 +2,7 @@
 // (`#/server-panel`). The page measures its route and the popover takes that size in the same frame.
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { PageClient } from "../shared/pageClient";
 
 export const CardOps = {
@@ -9,9 +10,11 @@ export const CardOps = {
   resize: "cmux.card.resize",
 } as const;
 
+const CARD_HASH_RE = /^#\/([a-z0-9-]+)/;
+
 /** The route a hash names (`#/server-panel` → `server-panel`), or null. */
 export function cardOfHash(hash: string): string | null {
-  const match = /^#\/([a-z0-9-]+)/.exec(hash);
+  const match = CARD_HASH_RE.exec(hash);
   return match ? match[1]! : null;
 }
 
@@ -34,6 +37,25 @@ export function useCardSize(client: PageClient | null, card: string, ref: RefObj
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    return observeElementResize(element, () => latest.current());
+    const doc = element.ownerDocument;
+    let pending = false;
+    const stopResize = observeElementResize(element, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      latest.current();
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        latest.current();
+      }
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisibility();
+    };
   }, [ref]);
 }

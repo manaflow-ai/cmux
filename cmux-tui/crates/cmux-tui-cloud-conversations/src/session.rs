@@ -118,9 +118,7 @@ fn visible_ascii(value: &str) -> bool {
     value.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-/// The normalized origin of `raw`: `https://host[:port]`, or `http://` with a
-/// loopback host. No path, query, fragment or user info.
-pub(crate) fn validate_api_base_url(raw: &str) -> Result<String, CloudError> {
+fn validate_api_base_url_inner(raw: &str) -> Result<(String, bool), CloudError> {
     let bad = |detail: &str| CloudError::BadRequest(format!("api_base_url {detail}"));
     let url = url::Url::parse(raw).map_err(|_| bad("is not a URL"))?;
     url.host_str().ok_or_else(|| bad("has no host"))?;
@@ -135,7 +133,13 @@ pub(crate) fn validate_api_base_url(raw: &str) -> Result<String, CloudError> {
         "http" if loopback => {}
         _ => return Err(bad("must be https (http only for a loopback host)")),
     }
-    origin_of(&url)
+    Ok((origin_of(&url)?, loopback))
+}
+
+/// The normalized origin of `raw`: `https://host[:port]`, or `http://` with a
+/// loopback host. No path, query, fragment or user info.
+pub(crate) fn validate_api_base_url(raw: &str) -> Result<String, CloudError> {
+    validate_api_base_url_inner(raw).map(|(origin, _)| origin)
 }
 
 /// Whether `host` is on a tailnet: a MagicDNS `*.ts.net` name, or a
@@ -143,10 +147,18 @@ pub(crate) fn validate_api_base_url(raw: &str) -> Result<String, CloudError> {
 fn is_tailnet_host(host: &url::Host<&str>) -> bool {
     match host {
         url::Host::Domain(domain) => {
-            let domain = domain.trim_end_matches('.').to_ascii_lowercase();
-            domain.strip_suffix(".ts.net").is_some_and(|name| {
-                !name.is_empty() && name.split('.').all(|label| !label.is_empty())
-            })
+            let trimmed = domain.trim_end_matches('.');
+            let suffix_len = ".ts.net".len();
+            if trimmed.len() <= suffix_len {
+                return false;
+            }
+            let split_at = trimmed.len().saturating_sub(suffix_len);
+            let Some((name, suffix)) = trimmed.get(..split_at).zip(trimmed.get(split_at..)) else {
+                return false;
+            };
+            suffix.eq_ignore_ascii_case(".ts.net")
+                && !name.is_empty()
+                && name.split('.').all(|label| !label.is_empty())
         }
         url::Host::Ipv4(address) => {
             let [first, second, ..] = address.octets();
@@ -184,6 +196,7 @@ pub(crate) fn validate_tailnet_origin(raw: &str) -> Result<String, CloudError> {
 
 /// `scheme://host[:port]` of `url`, refusing user info, a path, a query or a fragment.
 fn origin_of(url: &url::Url) -> Result<String, CloudError> {
+    use std::fmt::Write as _;
     let bad = |detail: &str| CloudError::BadRequest(format!("api_base_url {detail}"));
     let host = url.host_str().ok_or_else(|| bad("has no host"))?;
     if !url.username().is_empty() || url.password().is_some() {
@@ -195,40 +208,42 @@ fn origin_of(url: &url::Url) -> Result<String, CloudError> {
     if url.fragment().is_some() {
         return Err(bad("must not carry a fragment"));
     }
-    let host = if matches!(url.host(), Some(url::Host::Ipv6(_))) && !host.starts_with('[') {
-        format!("[{host}]")
+    let scheme = url.scheme();
+    let bracket_ipv6 = matches!(url.host(), Some(url::Host::Ipv6(_))) && !host.starts_with('[');
+    let mut out = String::with_capacity(
+        scheme.len().saturating_add(3).saturating_add(host.len()).saturating_add(8),
+    );
+    out.push_str(scheme);
+    out.push_str("://");
+    if bracket_ipv6 {
+        out.push('[');
+        out.push_str(host);
+        out.push(']');
     } else {
-        host.to_string()
-    };
-    Ok(match url.port() {
-        Some(port) => format!("{}://{host}:{port}", url.scheme()),
-        None => format!("{}://{host}", url.scheme()),
-    })
+        out.push_str(host);
+    }
+    if let Some(port) = url.port() {
+        out.push(':');
+        let _ = write!(out, "{port}");
+    }
+    Ok(out)
 }
 
-/// The cmux Cloud API origins a lease from a connection that is not the
-/// verified cmux app may name (cmux#13742 review P2-2): production, staging,
-/// the development and staging Workers, loopback, and the origins an
-/// operator lists in `CMUX_CLOUD_API_ORIGINS` (comma separated) for the
-/// daemon (`ServiceOptions::api_origins`). The app chooses its own origin (a
-/// debug build may override it).
-const KNOWN_API_ORIGINS: &[&str] = &[
-    "https://cloud-api.cmux.dev",
-    "https://cloud-api-staging.cmux.dev",
-    "https://cmux-api-development.debussy.workers.dev",
-    "https://cmux-api-staging.debussy.workers.dev",
-];
+#[inline]
+fn is_known_api_origin(origin: &str) -> bool {
+    matches!(
+        origin,
+        "https://cloud-api.cmux.dev"
+            | "https://cloud-api-staging.cmux.dev"
+            | "https://cmux-api-development.debussy.workers.dev"
+            | "https://cmux-api-staging.debussy.workers.dev"
+    )
+}
 
 pub(crate) fn check_known_origin(raw: &str, extra: &[String]) -> Result<(), CloudError> {
-    let origin = validate_api_base_url(raw)?;
-    let loopback = url::Url::parse(&origin).ok().is_some_and(|url| match url.host() {
-        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(address)) => address.is_loopback(),
-        Some(url::Host::Ipv6(address)) => address.is_loopback(),
-        None => false,
-    });
+    let (origin, loopback) = validate_api_base_url_inner(raw)?;
     if loopback
-        || KNOWN_API_ORIGINS.contains(&origin.as_str())
+        || is_known_api_origin(&origin)
         || extra
             .iter()
             .filter_map(|entry| validate_api_base_url(entry).ok())
@@ -243,22 +258,114 @@ pub(crate) fn check_known_origin(raw: &str, extra: &[String]) -> Result<(), Clou
     })
 }
 
-/// The `agt` claim (a chief id, `agent_...`) of a JWT-shaped token; `None`
-/// for a person's session token. Like `sub`, unverified here.
-pub(crate) fn token_agent(token: &str) -> Option<String> {
-    token_claim(token, "agt").filter(|agent| super::contract::valid_agent_id(agent))
+/// Deserializes any JSON value into `Some(String)` if it is a JSON string, or
+/// `None` (without failing) for any other JSON type (e.g. RFC 7519 array `aud`).
+fn deserialize_opt_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct OptStringVisitor;
+    impl<'de> serde::de::Visitor<'de> for OptStringVisitor {
+        type Value = Option<String>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("any JSON value")
+        }
+
+        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(v.to_owned()))
+        }
+
+        fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(OptStringVisitor)
 }
 
-pub(crate) fn token_claim(token: &str, name: &str) -> Option<String> {
+#[derive(Default, Deserialize)]
+struct JwtClaims {
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    sub: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    agt: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    aud: Option<String>,
+}
+
+fn decode_jwt_payload(token: &str) -> Option<Vec<u8>> {
     use base64::Engine;
     let mut parts = token.split('.');
     let (_header, payload, _signature) = (parts.next()?, parts.next()?, parts.next()?);
     if parts.next().is_some() {
         return None;
     }
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).ok()?;
-    let claims: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    claims.get(name)?.as_str().map(str::to_string)
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).ok()
+}
+
+fn decode_jwt_claims(token: &str) -> Option<JwtClaims> {
+    let bytes = decode_jwt_payload(token)?;
+    serde_json::from_slice::<JwtClaims>(&bytes).ok()
+}
+
+/// The `agt` claim (a chief id, `agent_...`) of a JWT-shaped token; `None`
+/// for a person's session token. Like `sub`, unverified here.
+pub(crate) fn token_agent(token: &str) -> Option<String> {
+    decode_jwt_claims(token)?.agt.filter(|agent| super::contract::valid_agent_id(agent))
+}
+
+#[allow(dead_code)]
+pub(crate) fn token_claim(token: &str, name: &str) -> Option<String> {
+    match name {
+        "sub" => decode_jwt_claims(token)?.sub,
+        "agt" => decode_jwt_claims(token)?.agt,
+        "aud" => decode_jwt_claims(token)?.aud,
+        _ => {
+            let bytes = decode_jwt_payload(token)?;
+            let claims: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+            claims.get(name)?.as_str().map(str::to_string)
+        }
+    }
 }
 
 /// The `sub` claim of a JWT-shaped token (`header.payload.signature`, each
@@ -266,17 +373,8 @@ pub(crate) fn token_claim(token: &str, name: &str) -> Option<String> {
 /// only tags events with an account (home-cloud-proxy.md section 5), never
 /// authorizes anything.
 pub(crate) fn token_account(token: &str) -> Option<String> {
-    use base64::Engine;
-    let mut parts = token.split('.');
-    let (_header, payload, _signature) = (parts.next()?, parts.next()?, parts.next()?);
-    if parts.next().is_some() {
-        return None;
-    }
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).ok()?;
-    let claims: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let sub = claims.get("sub")?.as_str()?;
-    (!sub.is_empty() && sub.len() <= MAX_ACCOUNT_CHARS && visible_ascii(sub))
-        .then(|| sub.to_string())
+    let sub = decode_jwt_claims(token)?.sub?;
+    (!sub.is_empty() && sub.len() <= MAX_ACCOUNT_CHARS && visible_ascii(&sub)).then_some(sub)
 }
 
 impl CloudSession {
@@ -328,10 +426,15 @@ impl CloudSession {
                 "client_version must be 1-{MAX_VERSION_CHARS} visible ASCII characters"
             )));
         }
-        let account = token_account(&token);
-        let agent = token_agent(&token);
-        let audience = token_claim(&token, "aud")
-            .filter(|aud| !aud.is_empty() && aud.len() <= MAX_ACCOUNT_CHARS && visible_ascii(aud));
+        let claims = decode_jwt_claims(&token);
+        let (account, agent, audience) = match claims {
+            Some(c) => (
+                c.sub.filter(|s| !s.is_empty() && s.len() <= MAX_ACCOUNT_CHARS && visible_ascii(s)),
+                c.agt.filter(|a| super::contract::valid_agent_id(a)),
+                c.aud.filter(|a| !a.is_empty() && a.len() <= MAX_ACCOUNT_CHARS && visible_ascii(a)),
+            ),
+            None => (None, None, None),
+        };
         Ok(Self {
             origin,
             auth,
@@ -382,13 +485,51 @@ impl CloudSession {
     }
 
     pub(crate) fn ws_url(&self, path: &str) -> String {
-        let origin = if let Some(rest) = self.origin.strip_prefix("https://") {
-            format!("wss://{rest}")
+        let mut out = String::with_capacity(self.origin.len().saturating_add(path.len()));
+        if let Some(rest) = self.origin.strip_prefix("https://") {
+            out.push_str("wss://");
+            out.push_str(rest);
         } else if let Some(rest) = self.origin.strip_prefix("http://") {
-            format!("ws://{rest}")
+            out.push_str("ws://");
+            out.push_str(rest);
         } else {
-            self.origin.clone()
-        };
-        format!("{origin}{path}")
+            out.push_str(&self.origin);
+        }
+        out.push_str(path);
+        out
+    }
+}
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::*;
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    #[test]
+    fn jwt_claims_tolerate_non_string_fields_and_tailnet_suffix_is_case_insensitive() {
+        let payload =
+            URL_SAFE_NO_PAD.encode(r#"{"sub":"usr_abc","agt":12345,"aud":["proj_a","proj_b"]}"#);
+        let token = format!("hdr.{payload}.sig");
+        let sess = CloudSession::new(
+            SessionParams {
+                api_base_url: "https://cloud-api.cmux.dev".into(),
+                auth: None,
+                access_token: token,
+                expires_at: 1_900_000_000_000,
+                client_version: None,
+            },
+            1,
+        )
+        .expect("session");
+        assert_eq!(sess.account.as_deref(), Some("usr_abc"));
+        assert_eq!(sess.agent, None);
+        assert_eq!(sess.audience, None);
+        assert_eq!(sess.ws_url("/v1/wire/user"), "wss://cloud-api.cmux.dev/v1/wire/user");
+        assert_eq!(
+            validate_tailnet_origin("https://box.tail1234.TS.NET.").expect("tailnet"),
+            "https://box.tail1234.ts.net."
+        );
+        assert!(validate_tailnet_origin("https://.ts.net").is_err());
     }
 }
