@@ -36,13 +36,13 @@ static TYPE_PREFIX_FINDER: LazyLock<memmem::Finder<'static>> =
 fn is_user_or_assistant(line: &[u8]) -> bool {
     let mut pos = 0usize;
     while let Some(rel) = TYPE_PREFIX_FINDER.find(line.get(pos..).unwrap_or_default()) {
-        let after = pos + rel + 8;
+        let after = pos.saturating_add(rel).saturating_add(8);
         let rest = line.get(after..).unwrap_or_default();
         if rest.starts_with(b"user\"") || rest.starts_with(b"assistant\"") {
             return true;
         }
         // Advance to the trailing `"` of `"type":"` so overlapping `"type":"type":"user"` matches.
-        pos = pos + rel + 7;
+        pos = pos.saturating_add(rel).saturating_add(7);
     }
     false
 }
@@ -182,7 +182,7 @@ pub(super) fn read(
             let line = trim_padding(rest.get(..nl).unwrap_or_default());
             pos = pos.saturating_add(nl).saturating_add(1);
             if is_user_or_assistant(line) {
-                tally.messages += 1;
+                tally.messages = tally.messages.saturating_add(1);
             }
             if !line.is_empty() && !line.iter().all(u8::is_ascii_whitespace) {
                 titles.add_line(line);
@@ -199,7 +199,7 @@ pub(super) fn read(
     } else {
         let offset = session.fold_from(from, |line| {
             if is_user_or_assistant(line) {
-                tally.messages += 1;
+                tally.messages = tally.messages.saturating_add(1);
             }
         })?;
         session.for_each_window_line(|line| {
