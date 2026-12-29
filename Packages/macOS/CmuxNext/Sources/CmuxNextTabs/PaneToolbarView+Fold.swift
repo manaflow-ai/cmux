@@ -58,4 +58,44 @@ extension PaneToolbarView {
         return IconPack.bundled.drawing(for: icon) != nil ? NSImage.icon(icon, size: Metrics.smallIconSize)
             : NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
+
+    /// The plan for buttons that must fit `room` points (the bar's width less its trailing gap).
+    func foldPlan(room: CGFloat) -> FoldPlan {
+        let layout = changesSlot.layout(items: items, nativeItems: nativeItems, buttons: buttons,
+                                        nativeButtons: nativeButtons, nativeGlassSurfaces: nativeGlassSurfaces, gap: Self.toolGap)
+        let fixed = PaneToolbarChangesSlot.fixedWidth(layout: layout, zoomed: zoomed, side: Metrics.tabBarControlSide, gap: Self.toolGap)
+        return Self.foldPlan(widths: layout.widths, slotGaps: layout.slotGaps, order: layout.order,
+                             gap: Self.toolGap, fixed: fixed, room: room)
+    }
+
+    /// `widths` laid from the trailing end with `gap` between, after `fixed` points (Exit Zoom's slot): while they pass
+    /// `room`, whole buttons fold in `order`, and the next one narrows by what is still over, so the row is exactly
+    /// `room` wide at every width (header/headerOverflow.ts `headerFoldPlan`, the web row's same plan).
+    static func foldPlan(widths: [CGFloat], order: [Int], gap: CGFloat, fixed: CGFloat, room: CGFloat) -> FoldPlan {
+        foldPlan(widths: widths, slotGaps: Array(repeating: gap, count: widths.count), order: order, gap: gap, fixed: fixed, room: room)
+    }
+
+    static func foldPlan(widths: [CGFloat], slotGaps: [CGFloat], order: [Int], gap: CGFloat, fixed: CGFloat, room: CGFloat) -> FoldPlan {
+        let totalGaps: CGFloat = widths.count > 1 ? slotGaps.reduce(0, +) - gap : 0
+        let natural = fixed + widths.reduce(0, +) + totalGaps
+        var plan = FoldPlan(drawnWidth: natural)
+        var over = natural - max(0, room)
+        guard over > 0 else { return plan }
+        let includesGap = widths.count > 1 || fixed > 0
+        for index in order {
+            let step = widths[index] + (includesGap ? slotGaps[index] : 0)
+            if over >= step {
+                plan.folded.insert(index)
+                plan.drawnWidth -= step
+                over -= step
+                continue
+            }
+            // Quarter points: a sub-pixel step of a divider lays nothing out again.
+            plan.shrink = (over * 4).rounded(.up) / 4
+            plan.shrinking = index
+            plan.drawnWidth -= plan.shrink
+            return plan
+        }
+        return plan // nothing left to fold: layout() hides what still has no slot
+    }
 }
