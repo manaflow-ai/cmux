@@ -6,17 +6,50 @@ import CmuxNextDesignTokens
 /// drawing the live indicator layer and the image export both use. Vector
 /// paths in unflipped space, sized from the slot so they stay crisp from
 /// 10 to 32 points; badges cut their figure out of the container.
+private nonisolated final class StatusMarkMaskKey: NSObject {
+    let mark: StatusMark
+    let pixels: Int
+
+    init(mark: StatusMark, pixels: Int) {
+        self.mark = mark
+        self.pixels = pixels
+    }
+
+    override var hash: Int {
+        var hasher = Hasher()
+        hasher.combine(mark)
+        hasher.combine(pixels)
+        return hasher.finalize()
+    }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? StatusMarkMaskKey else { return false }
+        return pixels == other.pixels && mark == other.mark
+    }
+}
+
 @MainActor
 enum StatusMarkArt {
     private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
+    private static let maskCache: NSCache<StatusMarkMaskKey, CGImage> = {
+        let cache = NSCache<StatusMarkMaskKey, CGImage>()
+        cache.countLimit = 256
+        return cache
+    }()
+
     /// The mark in a square of `pixels`, as an alpha-only image.
     static func mask(_ mark: StatusMark, pixels: Int) -> CGImage? {
-        guard pixels > 0, let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels,
-                                                  space: deviceGraySpace,
-                                                  bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+        guard pixels > 0 else { return nil }
+        let key = StatusMarkMaskKey(mark: mark, pixels: pixels)
+        if let cached = maskCache.object(forKey: key) { return cached }
+        guard let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels,
+                                      space: deviceGraySpace,
+                                      bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
         context.setShouldAntialias(true)
         draw(mark, in: context, rect: CGRect(x: 0, y: 0, width: pixels, height: pixels))
-        return context.makeImage()
+        guard let image = context.makeImage() else { return nil }
+        maskCache.setObject(image, forKey: key)
+        return image
     }
 
     /// Draws `mark` opaque into `rect` of `context` (the caller tints).

@@ -16,6 +16,19 @@ struct MacScreenPickerMenu {
     let registry: ActionRegistry
 
     static let action: ActionID = "macScreen.open"
+    private static let symbolCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    private static func cachedSymbol(_ name: String) -> NSImage? {
+        let key = name as NSString
+        if let cached = symbolCache.object(forKey: key) { return cached }
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        symbolCache.setObject(image, forKey: key)
+        return image
+    }
 
     /// The submenu for a Screen Sharing row on `target`: This Mac first (one of its own windows in a pane, the
     /// app pane: no hub or sign-in needed), then the machines this Mac can view, then All Devices…; nil in a menu
@@ -50,7 +63,7 @@ struct MacScreenPickerMenu {
     /// This Mac ▸ its windows (the app pane).
     private func thisMacItem(target: ActionTargetRef?) -> NSMenuItem {
         let item = NSMenuItem(title: MacScreenPages.thisMacTitle, action: nil, keyEquivalent: "")
-        item.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
+        item.image = Self.cachedSymbol("macwindow")
         item.setAccessibilityIdentifier("macScreen.picker.thisMac")
         item.submenu = Self.thisMacWindowsMenu(registry: registry, target: target)
         return item
@@ -84,7 +97,7 @@ struct MacScreenPickerMenu {
     }
 
     private func item(for row: ScreenPicker.Row, target: ActionTargetRef?, thisMac: MacScreenHostSetupGuide.ThisMac) -> NSMenuItem {
-        let image = NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil)
+        let image = Self.cachedSymbol(row.symbol)
         if row.opens, let item = registry.makeArgumentMenuItem(for: Self.action, target: target,
                                                                arguments: ["device": .string(row.id)], title: row.name) {
             item.image = image

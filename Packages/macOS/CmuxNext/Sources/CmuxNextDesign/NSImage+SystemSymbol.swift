@@ -1,13 +1,24 @@
 public import AppKit
+import CmuxNextCompat
 
 extension NSImage {
     /// Drawn for a symbol name this Mac's public SF Symbols catalog lacks (``systemSymbol(_:fallback:accessibilityDescription:)``).
     public nonisolated static let fallbackSymbolName = "questionmark.square.dashed"
 
+    private nonisolated static let symbolAvailabilityCache = Mutex<[String: Bool]>([:])
+    private nonisolated static let maxSymbolAvailabilityEntries = 512
+
     /// Whether `name` is in this Mac's public SF Symbols catalog: `NSImage(systemSymbolName:)` resolves it.
     /// - Parameter name: An SF Symbol name (`hammer.fill`).
     public nonisolated static func isSystemSymbol(_ name: String) -> Bool {
-        !name.isEmpty && NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+        guard !name.isEmpty else { return false }
+        if let cached = symbolAvailabilityCache.withLock({ $0[name] }) { return cached }
+        let exists = NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+        symbolAvailabilityCache.withLock { cache in
+            if cache.count >= maxSymbolAvailabilityEntries { cache.removeAll(keepingCapacity: true) }
+            cache[name] = exists
+        }
+        return exists
     }
 
     /// The public SF Symbol `name`, else `fallback`'s symbol, else nil.
@@ -23,8 +34,20 @@ extension NSImage {
     ///   - accessibilityDescription: The image's VoiceOver description.
     public nonisolated static func systemSymbol(_ name: String, fallback: String? = fallbackSymbolName,
                                                 accessibilityDescription: String? = nil) -> NSImage? {
-        if !name.isEmpty, let image = NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription) {
-            return image
+        if !name.isEmpty, symbolAvailabilityCache.withLock({ $0[name] }) != false {
+            if let image = NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription) {
+                symbolAvailabilityCache.withLock { cache in
+                    if cache[name] == nil {
+                        if cache.count >= maxSymbolAvailabilityEntries { cache.removeAll(keepingCapacity: true) }
+                        cache[name] = true
+                    }
+                }
+                return image
+            }
+            symbolAvailabilityCache.withLock { cache in
+                if cache.count >= maxSymbolAvailabilityEntries { cache.removeAll(keepingCapacity: true) }
+                cache[name] = false
+            }
         }
         guard let fallback, fallback != name, !fallback.isEmpty else { return nil }
         return NSImage(systemSymbolName: fallback, accessibilityDescription: accessibilityDescription)
