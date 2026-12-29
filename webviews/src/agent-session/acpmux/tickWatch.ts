@@ -109,14 +109,20 @@ export function tickWatch(options: { stop?: boolean; nominal_ms?: number } = {})
   };
   watch = current;
   stopVisibility = onPageVisibilityChange((hidden) => {
-    if (hidden && watch === current) finish();
+    if (hidden && watch === current) abortWatch();
   }, doc);
   if (isPageHidden(doc)) {
-    finish();
+    abortWatch();
     return { error: "page hidden" };
   }
   frame = requestAnimationFrame(tick);
   return { started: true };
+}
+
+function abortWatch(): void {
+  const done = watch;
+  watch = undefined;
+  done?.stop();
 }
 
 function finish(nominal?: number): Record<string, unknown> {

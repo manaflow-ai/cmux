@@ -1,5 +1,7 @@
 // l10n-allow-file: test fixtures.
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { installDom } from "../src/pages/settings/testDom";
 
 const restore = installDom();
@@ -9,6 +11,11 @@ const { thoughtLayout } = await import("../src/agent-session/acpmux/conversation
 const { hoverCardSide } = await import("../src/agent-session/acpmux/started/sessionHoverCardModel");
 const { hunkAnchorRow } = await import("../src/diff-viewer/revert");
 const { tickWatch } = await import("../src/agent-session/acpmux/tickWatch");
+const { ThoughtRow } = await import("../src/agent-session/acpmux/conversation/ThoughtRow");
+const { SessionHoverStore } = await import("../src/agent-session/acpmux/started/sessionHover");
+const { SessionHoverContext } = await import("../src/agent-session/acpmux/started/sessionHoverCardModel");
+const { useSessionHover } = await import("../src/agent-session/acpmux/started/useSessionHover");
+const { UiProvider } = await import("../src/ui/UiProvider");
 
 function setHidden(doc: Document, hidden: boolean) {
   Object.defineProperty(doc, "visibilityState", {
@@ -180,9 +187,17 @@ describe("Wave 79 hidden-tab layout-read and rAF loop guards", () => {
     expect(reads).toBe(2);
   });
 
-  test("tickWatch refuses to start while hidden and stops its rAF loop automatically when the page hides", () => {
+  test("tickWatch refuses to start while hidden and stops its rAF loop on hide without reading scrollHeight", () => {
     const scroller = document.createElement("div");
     scroller.className = "acpmux-scroll";
+    let scrollHeightReads = 0;
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      get: () => {
+        scrollHeightReads += 1;
+        return 1200;
+      },
+    });
     document.body.appendChild(scroller);
 
     const frames = new Map<number, FrameRequestCallback>();
@@ -209,10 +224,151 @@ describe("Wave 79 hidden-tab layout-read and rAF loop guards", () => {
 
       dispatchVisibility(document, true);
       expect(frames.size).toBe(0);
+      expect(scrollHeightReads).toBe(0);
       expect(tickWatch({ stop: true })).toEqual({ error: "no watch" });
     } finally {
       globalThis.requestAnimationFrame = origRaf;
       globalThis.cancelAnimationFrame = origCancel;
+    }
+  });
+
+  test("ThoughtRow defers long/tall height measurement while hidden and folds cleanly on visible return", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root: Root = createRoot(host);
+    const origHeight = thoughtLayout.height;
+    const origContentHeight = thoughtLayout.contentHeight;
+    let measureCalls = 0;
+    thoughtLayout.height = (node) => {
+      measureCalls += 1;
+      return origHeight(node) || 420;
+    };
+    thoughtLayout.contentHeight = (node) => {
+      measureCalls += 1;
+      return origContentHeight(node) || 420;
+    };
+
+    try {
+      dispatchVisibility(document, true);
+      await act(async () => {
+        root.render(
+          <ThoughtRow
+            item={{ id: "t-hidden", kind: "thought", text: "A very long background reasoning block", durationMs: 2000 }}
+            streaming
+          />,
+        );
+      });
+      expect(measureCalls).toBe(0);
+      expect(host.querySelector(".cv-thought.is-live")).toBeNull();
+
+      await act(async () => {
+        dispatchVisibility(document, false);
+      });
+      expect(measureCalls).toBeGreaterThan(0);
+      expect(host.querySelector(".cv-thought.is-live")).not.toBeNull();
+    } finally {
+      thoughtLayout.height = origHeight;
+      thoughtLayout.contentHeight = origContentHeight;
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+    }
+  });
+
+  test("useSessionHover defers hover card side placement while hidden and computes side on visible return", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root: Root = createRoot(host);
+    const store = new SessionHoverStore();
+    store.set([
+      {
+        sessionId: "s-hover",
+        title: "Background session",
+        status: "done",
+      } as unknown as Parameters<SessionHoverStore["set"]>[0][number],
+    ]);
+
+    let rectReads = 0;
+    function Harness() {
+      const { trigger, card } = useSessionHover("s-hover");
+      return (
+        <p
+          ref={(el) => {
+            if (!el) return;
+            el.getBoundingClientRect = () => {
+              rectReads += 1;
+              return {
+                top: 0,
+                bottom: 120,
+                left: 0,
+                right: 200,
+                width: 200,
+                height: 120,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+              } as DOMRect;
+            };
+          }}
+        >
+          <button
+            type="button"
+            className="hover-ref"
+            ref={(el) => {
+              if (!el) return;
+              el.getBoundingClientRect = () => {
+                rectReads += 1;
+                return {
+                  top: 10,
+                  bottom: 30,
+                  left: 0,
+                  right: 80,
+                  width: 80,
+                  height: 20,
+                  x: 0,
+                  y: 10,
+                  toJSON: () => ({}),
+                } as DOMRect;
+              };
+            }}
+            {...trigger}
+          >
+            Session
+          </button>
+          {card}
+        </p>
+      );
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <UiProvider container={document.body}>
+            <SessionHoverContext.Provider value={{ store, open: () => {} }}>
+              <Harness />
+            </SessionHoverContext.Provider>
+          </UiProvider>,
+        );
+      });
+      const btn = host.querySelector<HTMLButtonElement>(".hover-ref")!;
+      await act(async () => {
+        dispatchVisibility(document, true);
+        btn.focus();
+      });
+      expect(rectReads).toBe(0);
+      expect(document.querySelector(".acpmux-session-hover-card")).toBeNull();
+
+      await act(async () => {
+        dispatchVisibility(document, false);
+      });
+      expect(rectReads).toBeGreaterThan(0);
+      expect(document.querySelector(".acpmux-session-hover-card")).not.toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
     }
   });
 });
