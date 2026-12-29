@@ -1,9 +1,4 @@
-import CmuxEgress; import CmuxNextDaemon
-import Foundation
-import CoreGraphics
-import ImageIO
-import UniformTypeIdentifiers
-import CmuxNextIcons
+import CmuxEgress; import CmuxNextDaemon; import CmuxNextIcons; import CoreGraphics; import Foundation; import ImageIO; import UniformTypeIdentifiers
 
 /// Where an icon picker session stores an Image or SVG asset: the picked object's owner, its
 /// daemon's blob store (`icon-assets-v1`). The daemon sanitizes and validates an SVG again and
@@ -25,8 +20,7 @@ struct IconAssetStore {
 /// The asset kinds of the picker page (`AssetKind` in webviews/src/icon-picker/AssetTab.tsx):
 /// what bytes each takes and how a downloaded file becomes one.
 nonisolated enum IconAssetKind: String {
-    case image
-    case svg
+    case image, svg
 
     /// Longest side of a stored raster icon, as the page scales them (`MAX_IMAGE_SIDE`).
     static let maxImageSide = 256
@@ -37,12 +31,7 @@ nonisolated enum IconAssetKind: String {
     static let maxRasterBytes = 256 * 1024
 
     /// Largest download of this kind: an SVG over the owner's limit is refused before it is read.
-    var maxDownloadBytes: Int {
-        switch self {
-        case .svg: Self.maxSVGBytes
-        case .image: Self.maxImageDownloadBytes
-        }
-    }
+    var maxDownloadBytes: Int { self == .svg ? Self.maxSVGBytes : Self.maxImageDownloadBytes }
 
     /// The media type of `data` as this kind, or nil when the bytes are not one: an SVG is text
     /// starting with `<` (the owner checks the rest); an image is PNG, JPEG or WebP by its signature.
@@ -51,13 +40,13 @@ nonisolated enum IconAssetKind: String {
         case .svg:
             return IconAssetDecode.isSVGText(data) ? "image/svg+xml" : nil
         case .image:
-            let bytes = [UInt8](data.prefix(12))
-            if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) { return "image/png" }
-            if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return "image/jpeg" }
-            if bytes.count == 12, bytes.starts(with: Array("RIFF".utf8)), Array(bytes[8..<12]) == Array("WEBP".utf8) {
-                return "image/webp"
+            return data.withUnsafeBytes { r -> String? in
+                let n = r.count
+                if n >= 8, r[0] == 0x89, r[1] == 0x50, r[2] == 0x4E, r[3] == 0x47, r[4] == 0x0D, r[5] == 0x0A, r[6] == 0x1A, r[7] == 0x0A { return "image/png" }
+                if n >= 3, r[0] == 0xFF, r[1] == 0xD8, r[2] == 0xFF { return "image/jpeg" }
+                if n >= 12, r[0] == 0x52, r[1] == 0x49, r[2] == 0x46, r[3] == 0x46, r[8] == 0x57, r[9] == 0x45, r[10] == 0x42, r[11] == 0x50 { return "image/webp" }
+                return nil
             }
-            return nil
         }
     }
 
@@ -65,18 +54,12 @@ nonisolated enum IconAssetKind: String {
     /// down to ``maxImageSide`` as PNG (what the page sends for a chosen file), smaller when that
     /// PNG would not fit the owner's limit.
     func prepare(downloaded data: Data) -> (mediaType: String, data: Data)? {
-        switch self {
-        case .svg:
-            guard data.count <= Self.maxSVGBytes else { return nil }
-            return mediaType(of: data).map { ($0, data) }
-        case .image:
-            for side in [Self.maxImageSide, Self.maxImageSide / 2, Self.maxImageSide / 4] {
-                guard let image = IconAssetDecode.thumbnail(data, types: IconAssetDecode.pickerTypes, maxPixelSize: side),
-                      let png = Self.png(image) else { return nil }
-                if png.count <= Self.maxRasterBytes { return ("image/png", png) }
-            }
-            return nil
+        if self == .svg { return data.count <= Self.maxSVGBytes ? mediaType(of: data).map { ($0, data) } : nil }
+        for side in [Self.maxImageSide, Self.maxImageSide / 2, Self.maxImageSide / 4] {
+            guard let image = IconAssetDecode.thumbnail(data, types: IconAssetDecode.pickerTypes, maxPixelSize: side), let png = Self.png(image) else { return nil }
+            if png.count <= Self.maxRasterBytes { return ("image/png", png) }
         }
+        return nil
     }
 
     private static func png(_ image: CGImage) -> Data? {
@@ -93,23 +76,17 @@ nonisolated enum IconAssetKind: String {
     @concurrent func download(_ url: URL) async throws -> (mediaType: String, data: Data) {
         guard url.scheme?.lowercased() == "https" else { throw IconAssetDownloadError.notHTTPS }; CmuxEgress.allowNamed(url)  // an icon the person's own project or page names
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 30
+        configuration.timeoutIntervalForRequest = 15; configuration.timeoutIntervalForResource = 30
         let session = CmuxEgress.session(site: "CmuxNextApp.IconAssetStore", configuration: configuration, delegate: HTTPSOnlyRedirects(), delegateQueue: nil)
         // Cancels a body still arriving when the read stops early (too large, cancelled).
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(from: url)
-        guard (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else {
-            throw IconAssetDownloadError.failed
-        }
+        guard (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { throw IconAssetDownloadError.failed }
         let limit = maxDownloadBytes
         guard response.expectedContentLength <= limit else { throw IconAssetDownloadError.tooLarge }
         // Read up to the limit only: a server that sends more is refused, not buffered.
         var data = Data()
-        for try await byte in bytes {
-            data.append(byte)
-            guard data.count <= limit else { throw IconAssetDownloadError.tooLarge }
-        }
+        for try await byte in bytes { data.append(byte); guard data.count <= limit else { throw IconAssetDownloadError.tooLarge } }
         guard let prepared = prepare(downloaded: data) else { throw IconAssetDownloadError.notThisKind }
         return prepared
     }
@@ -124,9 +101,4 @@ private nonisolated final class HTTPSOnlyRedirects: NSObject, URLSessionTaskDele
     }
 }
 
-nonisolated enum IconAssetDownloadError: Error {
-    case notHTTPS
-    case failed
-    case tooLarge
-    case notThisKind
-}
+nonisolated enum IconAssetDownloadError: Error { case notHTTPS, failed, tooLarge, notThisKind }

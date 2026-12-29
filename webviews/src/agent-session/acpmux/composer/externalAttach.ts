@@ -13,19 +13,21 @@ type Call = (method: string, params?: Record<string, unknown>) => Promise<unknow
 /// One without a name, or whose data is not base64, is left out.
 export function externalFiles(value: unknown): File[] {
   const files = (value as { files?: unknown } | null | undefined)?.files;
-  if (!Array.isArray(files)) return [];
-  return files.flatMap((entry: unknown) => {
-    const { name, type, data } = (entry ?? {}) as { name?: unknown; type?: unknown; data?: unknown };
-    if (typeof name !== "string" || !name || typeof data !== "string") return [];
+  if (!Array.isArray(files) || files.length === 0) return [];
+  const out: File[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const { name, type, data } = (files[i] ?? {}) as { name?: unknown; type?: unknown; data?: unknown };
+    if (typeof name !== "string" || !name || typeof data !== "string") continue;
     try {
       const binary = atob(data);
       const bytes = new Uint8Array(binary.length);
-      for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-      return [new File([bytes], name, typeof type === "string" && type ? { type } : {})];
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+      out.push(new File([bytes], name, typeof type === "string" && type ? { type } : undefined));
     } catch {
-      return [];
+      // Skip invalid base64 entries.
     }
-  });
+  }
+  return out;
 }
 
 /// The files the host holds for this chat, once (`chat.attach.external`); none from an older host.
@@ -73,15 +75,25 @@ let lastStartRefusal: { error: string; at: number } | null = null;
 export function startRefusalText(error: unknown): string {
   const fields = error as { code?: unknown; reason?: unknown; detail?: unknown } | null;
   const code = fields?.code;
-  const message = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error);
-  let text =
-    (typeof code === "string" || typeof code === "number") && !String(message).includes(String(code))
-      ? `${code}: ${message}`
-      : String(message);
-  for (const extra of [fields?.reason, fields?.detail]) {
-    if (typeof extra === "string" && extra !== "" && !text.includes(extra)) text += ` (${extra})`;
+  let message: string;
+  if (error instanceof Error) {
+    message = error.message;
+  } else if (typeof error === "string") {
+    message = error;
+  } else {
+    try {
+      message = JSON.stringify(error) ?? String(error);
+    } catch {
+      message = String(error);
+    }
   }
-  return text.slice(0, 300);
+  const codeStr = typeof code === "string" || typeof code === "number" ? String(code) : undefined;
+  let text = codeStr !== undefined && !message.includes(codeStr) ? `${codeStr}: ${message}` : message;
+  const reason = fields?.reason;
+  if (typeof reason === "string" && reason !== "" && !text.includes(reason)) text += ` (${reason})`;
+  const detail = fields?.detail;
+  if (typeof detail === "string" && detail !== "" && !text.includes(detail)) text += ` (${detail})`;
+  return text.length > 300 ? text.slice(0, 300) : text;
 }
 
 /// Notes a start whose prompt went back to the composer, for `chat.composer.get`.
@@ -98,14 +110,19 @@ export function composerReadback(draft: {
   text: string;
   attachments: readonly ComposerAttachment[];
 }): ComposerReadback {
-  return {
-    text: withoutInlineTokens(draft.text),
-    attachments: draft.attachments.map((chip) => ({
+  const attachments: ComposerReadback["attachments"] = [];
+  for (let i = 0; i < draft.attachments.length; i += 1) {
+    const chip = draft.attachments[i]!;
+    attachments.push({
       name: chip.name,
       mimeType: chip.mimeType,
       bytes: chip.size,
       source: chip.source?.name ?? "",
-    })),
+    });
+  }
+  return {
+    text: withoutInlineTokens(draft.text),
+    attachments,
     start_refused: lastStartRefusal,
   };
 }

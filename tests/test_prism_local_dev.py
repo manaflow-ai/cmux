@@ -1302,6 +1302,7 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 'if [ "$1" = "workspace" ]; then\n'
                 '  if [ "${FAIL_SYNC:-0}" = "1" ]; then exit 2; fi\n'
                 '  git -C "$4" checkout -q --detach "$3"\n'
+                '  if [ -f "$4/.prism-workspace-tree" ]; then echo "' + ("b" * 64) + '" > "$4/.prism-workspace-tree"; fi\n'
                 "  exit 0\n"
                 "fi\n"
                 "exit 1\n",
@@ -1309,6 +1310,8 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
             )
             os.chmod(fake_bench, 0o755)
 
+            (store / "trees-by-commit").mkdir(parents=True, exist_ok=True)
+            (store / "trees-by-commit" / sha1).write_text("a" * 64 + "\n", encoding="utf-8")
             dest = root / "wt-sync"
             subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(dest), sha1], check=True, capture_output=True)
             (dest / "target").mkdir()
@@ -1317,6 +1320,11 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
             rep = wt_mod.sync_worktree(repo, dest, sha2, preserve=["target"], store=store, prism_bench=str(fake_bench))
             self.assertTrue(rep["ok"])
             self.assertEqual(rep["method"], "prism")
+            self.assertEqual(rep.get("index_method"), "prism-workspace-sync+git-index")
+            self.assertFalse((dest / ".prism-workspace-tree").exists())
+            sync_log = log_file.read_text(encoding="utf-8")
+            self.assertIn("--sync --preserve .git --preserve target", sync_log)
+            self.assertNotIn("--git --sync", sync_log)
             self.assertEqual((dest / "f.txt").read_text(encoding="utf-8"), "v2\n")
             self.assertEqual((dest / "target" / "a.o").read_text(encoding="utf-8"), "keep\n")
 
@@ -1353,6 +1361,180 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 self.assertIn("git-index ", delta)
                 self.assertEqual(subprocess.check_output(["git", "-C", str(wt_b), "status", "--porcelain"], text=True).strip(), "")
 
+    def test_wave9_partial_pass_verify_cache_and_preemptive_apfs_warm(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            # 1. verify-local caches passing checks even when sibling check fails
+            repo = root / "repo"
+            (repo / "scripts").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "scripts/lint-pbxproj-test-wiring.sh").write_text("# stub\n", encoding="utf-8")
+
+            c1 = root / "c1.txt"
+            c2 = root / "c2.txt"
+            fail_flag = root / "fail-c2.flag"
+            fail_flag.write_text("1\n", encoding="utf-8")
+            s1 = repo / "tests/test_ci_pbxproj_test_wiring.sh"
+            s1.write_text(f"#!/bin/sh\necho x >> '{c1}'\necho wiring ok\n", encoding="utf-8")
+            os.chmod(s1, 0o755)
+            s2 = repo / "scripts/lint-feature-flags.py"
+            s2.write_text(
+                f"import os, sys\nwith open({str(c2)!r}, 'a') as f: f.write('x\\n')\n"
+                f"if os.path.exists({str(fail_flag)!r}): print('fail', file=sys.stderr); sys.exit(1)\n"
+                "print('flags ok')\n",
+                encoding="utf-8",
+            )
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                check=True, timeout=10,
+            )
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                }
+                p1 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--only", "feature-flags", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertNotEqual(p1.returncode, 0)
+                self.assertEqual(len(srv.ac_store), 1)
+
+                fail_flag.unlink()
+                p2 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--only", "feature-flags", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p2.returncode, 0, p2.stderr)
+                execs = {e["id"]: e for e in json.loads(p2.stdout)["evidence"]["executions"]}
+                self.assertEqual(execs["test-wiring"].get("cache"), "prismd")
+                self.assertEqual(len(c1.read_text().splitlines()), 1)
+                self.assertEqual(len(c2.read_text().splitlines()), 2)
+            finally:
+                srv.close()
+
+            # 2. cmux_worktree._prism_warm_commit pre-warms apfs-trees/<tree_hash>
+            wt_py = REPO_ROOT / "scripts" / "cmux_worktree.py"
+            if wt_py.is_file():
+                spec = importlib.util.spec_from_file_location("cmux_worktree_w9_mod", wt_py)
+                assert spec and spec.loader
+                wt_mod = importlib.util.module_from_spec(spec)
+                sys.modules[spec.name] = wt_mod
+                spec.loader.exec_module(wt_mod)
+
+                tree_hex = "9" * 64
+                store = root / "store"
+                fake_bench = root / "fake-bench"
+                fake_bench.write_text(
+                    "#!/bin/sh\n"
+                    'if [ "$1" = "ingest-commit" ]; then\n'
+                    f'  echo \'{{"tree":"{tree_hex}"}}\'\n'
+                    "  exit 0\n"
+                    "fi\n"
+                    'if [ "$1" = "materialize" ]; then\n'
+                    '  mkdir -p "$4" && echo "warmed" > "$4/f.txt"\n'
+                    "  exit 0\n"
+                    "fi\n"
+                    'if [ "$1" = "gc" ]; then echo \'{"ok":true}\'; exit 0; fi\n'
+                    "exit 2\n",
+                    encoding="utf-8",
+                )
+                os.chmod(fake_bench, 0o755)
+                with mock.patch.object(wt_mod, "_prism_apfs_tree_cache_enabled", return_value=True):
+                    # P1 regression: a markerless partial directory (e.g. interrupted gc) must be
+                    # replaced by the freshly materialized tree, never trusted with a new marker.
+                    partial_dir = store / "apfs-trees" / tree_hex
+                    partial_dir.mkdir(parents=True, exist_ok=True)
+                    (partial_dir / "partial-stale.txt").write_text("incomplete\n", encoding="utf-8")
+
+                    rep = wt_mod._prism_warm_commit(repo, "HEAD", store, str(fake_bench), run_gc=False)
+                    self.assertTrue(rep["ok"], rep)
+                    self.assertEqual(rep["apfs_tree"], "warmed")
+                    marker = store / "apfs-trees" / f"{tree_hex}.complete"
+                    self.assertTrue(marker.is_file())
+                    self.assertTrue((partial_dir / "f.txt").is_file())
+                    self.assertFalse((partial_dir / "partial-stale.txt").exists())
+
+                    # P2 regression: a cached warm hit must refresh the marker mtime so LRU
+                    # keeps the re-warmed tree ahead of an older sibling.
+                    stale_ts = 1_700_000_000
+                    os.utime(marker, (stale_ts, stale_ts))
+                    rep2 = wt_mod._prism_warm_commit(repo, "HEAD", store, str(fake_bench), run_gc=False)
+                    self.assertTrue(rep2["ok"], rep2)
+                    self.assertTrue(rep2["cached"])
+                    self.assertEqual(rep2["apfs_tree"], "cached")
+                    self.assertGreater(marker.stat().st_mtime, stale_ts)
+
+
+    def test_wave10_prism_ac_run_and_bench_l1_probe(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                for tool in ("prism-bench", "prism-attach", "prismd", "prism-artifact"):
+                    tpath = bin_dir / tool
+                    tpath.write_text(f"#!/bin/sh\necho '{tool} 0.1.0 test'\n", encoding="utf-8")
+                    os.chmod(tpath, 0o755)
+                store = root / "store"
+                store.mkdir()
+                pb = subprocess.run(
+                    ["bash", str(SETUP_SH), "bench", "--bin-dir", str(bin_dir), "--store", str(store), "--socket", sock],
+                    capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(pb.returncode, 0, pb.stderr)
+                bdata = json.loads(pb.stdout)
+                self.assertTrue(bdata["ok"], bdata)
+                self.assertIsNotNone(bdata["daemon"].get("ac_l1_put_ms"), bdata)
+                self.assertIsNotNone(bdata["daemon"].get("ac_l1_hit_ms"), bdata)
+
+                repo = root / "ac-repo"
+                repo.mkdir()
+                (repo / "src.txt").write_text("clean\n", encoding="utf-8")
+                subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+                subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"],
+                    check=True, timeout=10,
+                )
+                runs_log = root / "ac_runs.log"
+                check_sh = root / "check.sh"
+                check_sh.write_text(f"#!/bin/sh\necho x >> {str(runs_log)!r}\necho 'check ok'\n", encoding="utf-8")
+                os.chmod(check_sh, 0o755)
+
+                env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(root), "PRISM_DAEMON_SOCKET": sock}
+                cmd_str = f'set -euo pipefail; source "{PRISM_ENV_SH}"; cmux_prism_ac_run --scope test-w10-next --repo "{repo}" -- "{check_sh}"'
+
+                r1 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r1.returncode, 0, r1.stderr)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 1)
+
+                r2 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r2.returncode, 0, r2.stderr)
+                self.assertIn("[prismd-cache hit]", r2.stderr)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 1)
+
+                r3 = subprocess.run(["bash", "-c", cmd_str], env=dict(env, CMUX_PRISM_AC_RUN="0"), capture_output=True, text=True, timeout=15)
+                self.assertEqual(r3.returncode, 0, r3.stderr)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 2)
+
+                (repo / "dirty.txt").write_text("untracked\n", encoding="utf-8")
+                r4 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r4.returncode, 0, r4.stderr)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 3)
+            finally:
+                srv.close()
+
 
 if __name__ == "__main__":
     unittest.main()
+

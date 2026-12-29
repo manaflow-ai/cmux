@@ -128,23 +128,52 @@ public nonisolated struct ColorTransition: Sendable, Hashable {
     /// `progress(at:)` at `count` evenly spaced time fractions, ending on exactly 1.
     func progressSamples(count: Int) -> [Double] {
         guard count > 1 else { return [1] }
-        return (0..<count).map { $0 == count - 1 ? 1 : progress(at: Double($0) / Double(count - 1)) }
+        let last = count - 1
+        let denom = Double(last)
+        return Array<Double>(unsafeUninitializedCapacity: count) { buffer, initializedCount in
+            switch curve {
+            case .easeOut:
+                for i in 0..<last { buffer[i] = cmux_motion_ease(1, Double(i) / denom) }
+            case .easeInOut:
+                for i in 0..<last { buffer[i] = cmux_motion_ease(2, Double(i) / denom) }
+            case .linear:
+                for i in 0..<last { buffer[i] = cmux_motion_ease(3, Double(i) / denom) }
+            case .cubicBezier(let x1, let y1, let x2, let y2):
+                for i in 0..<last { buffer[i] = cmux_motion_cubic_bezier(x1, y1, x2, y2, Double(i) / denom) }
+            case .spring(let spring):
+                let totalSeconds = seconds
+                let parameters = CmuxMotionSpring(response: spring.response, damping_fraction: spring.dampingFraction)
+                for i in 0..<last {
+                    buffer[i] = cmux_motion_spring_progress_monotone(parameters, (Double(i) / denom) * totalSeconds)
+                }
+            }
+            buffer[last] = 1
+            initializedCount = count
+        }
     }
 
     /// The color `fraction` of the way from `from` to `to` in ``space`` (cmux-motion
     /// `cmux_motion_mix_rgba`: straight RGBA in and out, mixed premultiplied).
     public func mix(_ from: ThemeRGB, _ to: ThemeRGB, fraction: Double) -> ThemeRGB {
-        var out = [0.0, 0.0, 0.0, 0.0]
-        let a = [from.red, from.green, from.blue, from.alpha], b = [to.red, to.green, to.blue, to.alpha]
-        let mixed = a.withUnsafeBufferPointer { pa in
-            b.withUnsafeBufferPointer { pb in
-                out.withUnsafeMutableBufferPointer { po in
-                    cmux_motion_mix_rgba(pa.baseAddress, pb.baseAddress, fraction, space == .srgb ? 1 : 0, po.baseAddress)
+        var a = (from.red, from.green, from.blue, from.alpha)
+        var b = (to.red, to.green, to.blue, to.alpha)
+        var out = (0.0, 0.0, 0.0, 0.0)
+        let mode: UInt8 = space == .srgb ? 1 : 0
+        let mixed = withUnsafePointer(to: &a) { pa in
+            withUnsafePointer(to: &b) { pb in
+                withUnsafeMutablePointer(to: &out) { po in
+                    pa.withMemoryRebound(to: Double.self, capacity: 4) { da in
+                        pb.withMemoryRebound(to: Double.self, capacity: 4) { db in
+                            po.withMemoryRebound(to: Double.self, capacity: 4) { dout in
+                                cmux_motion_mix_rgba(da, db, fraction, mode, dout)
+                            }
+                        }
+                    }
                 }
             }
         }
         guard mixed else { return fraction < 0.5 ? from : to }
-        return ThemeRGB(red: out[0], green: out[1], blue: out[2], alpha: out[3])
+        return ThemeRGB(red: out.0, green: out.1, blue: out.2, alpha: out.3)
     }
 
     // MARK: Layers

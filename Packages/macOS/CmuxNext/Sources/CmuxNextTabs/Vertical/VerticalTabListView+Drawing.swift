@@ -272,11 +272,10 @@ extension VerticalTabListView {
                 tokens.separator.nsColor.setFill()
                 ring.fill()
             } else {
-                let rim = GroupChipGlass.rim(isDark: tokens.isDark)
                 NSGraphicsContext.saveGraphicsState()
                 ring.addClip()
                 // The list is flipped: 90 degrees runs from its top edge down.
-                NSGradient(starting: rim.top, ending: rim.bottom)?.draw(in: pill, angle: isFlipped ? 90 : -90)
+                glassGradientCache.groupRimGradient(isDark: tokens.isDark)?.draw(in: pill, angle: isFlipped ? 90 : -90)
                 NSGraphicsContext.restoreGraphicsState()
             }
         }

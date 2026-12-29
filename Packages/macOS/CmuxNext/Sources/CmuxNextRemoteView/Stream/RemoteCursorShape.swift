@@ -23,7 +23,7 @@ public nonisolated final class RemoteCursorShape: Sendable, Hashable {
         guard (1...Self.maxSide).contains(width), (1...Self.maxSide).contains(height),
               rgba.count == width * height * 4,
               let provider = CGDataProvider(data: rgba as CFData),
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let space = Self.srgbSpace,
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                                   space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
@@ -33,6 +33,7 @@ public nonisolated final class RemoteCursorShape: Sendable, Hashable {
     }
 
     /// cmux-rd-proto `MAX_CURSOR_SIDE`.
+    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
     public static let maxSide = 256
 
     public static func == (lhs: RemoteCursorShape, rhs: RemoteCursorShape) -> Bool { lhs.id == rhs.id }

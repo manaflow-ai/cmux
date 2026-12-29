@@ -105,71 +105,88 @@ pub(super) fn graphemes(s: &str) -> Vec<&str> {
 /// Home refuses, too long or too wide or with no body row, joins the text again). A table inside
 /// a ```` ``` ```` or `~~~` fence is code and stays text.
 pub fn segments(text: &str) -> Vec<Segment> {
-    if !text.contains('|') {
+    if !text.as_bytes().contains(&b'|') {
         return vec![Segment::Text(text.to_owned())];
     }
-    let lines: Vec<&str> = text.split('\n').collect();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut pos = 0usize;
+    for line in text.split('\n') {
+        let end = pos.saturating_add(line.len());
+        spans.push((pos, end));
+        pos = end.saturating_add(1);
+    }
+    let line_at = |idx: usize| -> Option<&str> {
+        let &(start, end) = spans.get(idx)?;
+        text.get(start..end)
+    };
     let mut out = Vec::new();
-    let mut pending: Vec<&str> = Vec::new();
+    let mut pending_start: Option<usize> = None;
     let mut fence = None;
-    let flush = |pending: &mut Vec<&str>, out: &mut Vec<Segment>| {
-        if !pending.is_empty() {
-            out.push(Segment::Text(pending.join("\n")));
-            pending.clear();
+    let flush = |pending_start: &mut Option<usize>, end_idx: usize, out: &mut Vec<Segment>| {
+        if let Some(start_idx) = pending_start.take()
+            && let (Some(&(s, _)), Some(&(_, e))) =
+                (spans.get(start_idx), spans.get(end_idx.saturating_sub(1)))
+            && let Some(slice) = text.get(s..e)
+        {
+            out.push(Segment::Text(slice.to_owned()));
         }
     };
-    let mut i = 0;
-    while let Some(&line) = lines.get(i) {
+    let mut i = 0usize;
+    while let Some(line) = line_at(i) {
         let trimmed = trim_ws(line);
         if let Some(open) = fence {
-            pending.push(line);
+            pending_start.get_or_insert(i);
             if trimmed.starts_with(open) {
                 fence = None;
             }
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         }
         if let Some(marker) = ["```", "~~~"].into_iter().find(|marker| trimmed.starts_with(*marker))
         {
             fence = Some(marker);
-            pending.push(line);
-            i += 1;
+            pending_start.get_or_insert(i);
+            i = i.saturating_add(1);
             continue;
         }
-        if line.contains('|')
-            && let Some(&next) = lines.get(i + 1)
-            && next.contains('|')
-            && next.contains('-')
+        if line.as_bytes().contains(&b'|')
+            && let Some(next) = line_at(i.saturating_add(1))
+            && next.as_bytes().contains(&b'|')
+            && next.as_bytes().contains(&b'-')
             && let Some(header) = cells(line)
             && header.len() >= 2
             && let Some(alignments) = delimiter(next, header.len())
         {
             let mut rows = Vec::new();
-            let mut j = i + 2;
-            while let Some(&row) = lines.get(j) {
-                if trim_ws(row).is_empty() || !row.contains('|') {
+            let mut j = i.saturating_add(2);
+            while let Some(row) = line_at(j) {
+                if !row.as_bytes().contains(&b'|') || trim_ws(row).is_empty() {
                     break;
                 }
                 let Some(row_cells) = cells(row) else { break };
                 rows.push(fit(row_cells, header.len()));
-                j += 1;
+                j = j.saturating_add(1);
             }
             if !rows.is_empty()
                 && rows.len() <= MAX_ROWS
                 && header.len() <= MAX_COLUMNS
-                && let Some(raw_lines) = lines.get(i..j)
+                && let (Some(&(s, _)), Some(&(_, e))) =
+                    (spans.get(i), spans.get(j.saturating_sub(1)))
+                && let Some(raw_slice) = text.get(s..e)
             {
-                flush(&mut pending, &mut out);
-                let raw = raw_lines.join("\n");
-                out.push(Segment::Table { table: Table { header, alignments, rows }, raw });
+                flush(&mut pending_start, i, &mut out);
+                out.push(Segment::Table {
+                    table: Table { header, alignments, rows },
+                    raw: raw_slice.to_owned(),
+                });
                 i = j;
                 continue;
             }
         }
-        pending.push(line);
-        i += 1;
+        pending_start.get_or_insert(i);
+        i = i.saturating_add(1);
     }
-    flush(&mut pending, &mut out);
+    flush(&mut pending_start, spans.len(), &mut out);
     out
 }
 
@@ -240,7 +257,7 @@ fn cells_ascii(trimmed: &str) -> Option<Vec<String>> {
         s = rest;
     }
     let bytes = s.as_bytes();
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(6);
     if !bytes.contains(&b'\\') && !bytes.contains(&b'`') {
         for part in s.split('|') {
             out.push(part.trim_matches([' ', '\t']).to_owned());
@@ -250,27 +267,41 @@ fn cells_ascii(trimmed: &str) -> Option<Vec<String>> {
     let mut cell = String::new();
     let mut code = false;
     let mut escaped = false;
-    for &b in bytes {
+    let mut run_start = 0usize;
+    for (idx, &b) in bytes.iter().enumerate() {
         if escaped {
             if b != b'|' {
                 cell.push('\\');
             }
             cell.push(b as char);
             escaped = false;
+            run_start = idx.saturating_add(1);
             continue;
         }
         match b {
-            b'\\' => escaped = true,
+            b'\\' => {
+                if let Some(plain) = s.get(run_start..idx) {
+                    cell.push_str(plain);
+                }
+                escaped = true;
+                run_start = idx.saturating_add(1);
+            }
             b'`' => {
                 code = !code;
-                cell.push('`');
             }
             b'|' if !code => {
+                if let Some(plain) = s.get(run_start..idx) {
+                    cell.push_str(plain);
+                }
                 out.push(cell.trim_matches([' ', '\t']).to_owned());
                 cell.clear();
+                run_start = idx.saturating_add(1);
             }
-            _ => cell.push(b as char),
+            _ => {}
         }
+    }
+    if let Some(plain) = s.get(run_start..) {
+        cell.push_str(plain);
     }
     if escaped {
         cell.push('\\');
@@ -281,8 +312,37 @@ fn cells_ascii(trimmed: &str) -> Option<Vec<String>> {
 
 /// The delimiter row (`|---|:---:|--:|`) for `columns` columns: each column's alignment.
 pub fn delimiter(line: &str, columns: usize) -> Option<Vec<Alignment>> {
-    if !line.contains('|') || !line.contains('-') {
+    if !line.as_bytes().contains(&b'|') || !line.as_bytes().contains(&b'-') {
         return None;
+    }
+    let trimmed = trim_ws(line);
+    if is_ascii_single_graphemes(trimmed)
+        && !trimmed.as_bytes().contains(&b'\\')
+        && !trimmed.as_bytes().contains(&b'`')
+    {
+        let mut s = trimmed;
+        if let Some(rest) = s.strip_prefix('|') {
+            s = rest;
+        }
+        if let Some(rest) = s.strip_suffix('|') {
+            s = rest;
+        }
+        let mut out = Vec::with_capacity(columns);
+        for part in s.split('|') {
+            let cell = part.trim_matches([' ', '\t']);
+            let left = cell.starts_with(':');
+            let right = cell.ends_with(':');
+            let dashes = cell.trim_matches(':');
+            if dashes.is_empty() || !dashes.bytes().all(|b| b == b'-') {
+                return None;
+            }
+            out.push(match (left, right) {
+                (true, true) => Alignment::Center,
+                (_, true) => Alignment::Trailing,
+                _ => Alignment::Leading,
+            });
+        }
+        return (out.len() == columns && columns >= 2).then_some(out);
     }
     let cells = cells(line)?;
     if cells.len() != columns {
@@ -464,46 +524,48 @@ fn cell_ascii(markdown: &str) -> Cell {
     while let Some(&b) = bytes.get(i) {
         if !matches!(b, b'*' | b'_' | b'`' | b'!' | b'[') {
             let start = i;
-            i += 1;
+            i = i.saturating_add(1);
             while let Some(&nb) = bytes.get(i) {
                 if matches!(nb, b'*' | b'_' | b'`' | b'!' | b'[') {
                     break;
                 }
-                i += 1;
+                i = i.saturating_add(1);
             }
             if let Some(plain) = markdown.get(start..i) {
                 text.push_str(plain);
             }
             continue;
         }
-        if (b == b'*' || b == b'_') && bytes.get(i + 1) == Some(&b) {
+        if (b == b'*' || b == b'_') && bytes.get(i.saturating_add(1)) == Some(&b) {
             let len16 = text.len();
             match bold_start.take() {
-                Some(start) => bold.push((start, len16 - start)),
+                Some(start) => bold.push((start, len16.saturating_sub(start))),
                 None => bold_start = Some(len16),
             }
-            i += 2;
+            i = i.saturating_add(2);
             continue;
         }
         if b == b'`' {
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         }
-        if b == b'!' && bytes.get(i + 1) == Some(&b'[') && !no_rbracket && !no_rparen {
-            match find_byte(bytes, i + 2, b']') {
+        if b == b'!' && bytes.get(i.saturating_add(1)) == Some(&b'[') && !no_rbracket && !no_rparen
+        {
+            match find_byte(bytes, i.saturating_add(2), b']') {
                 None => no_rbracket = true,
-                Some(close) if bytes.get(close + 1) == Some(&b'(') => {
-                    match find_byte(bytes, close + 2, b')') {
+                Some(close) if bytes.get(close.saturating_add(1)) == Some(&b'(') => {
+                    match find_byte(bytes, close.saturating_add(2), b')') {
                         None => no_rparen = true,
                         Some(end) => {
-                            if let (Some(alt), Some(source)) =
-                                (markdown.get(i + 2..close), markdown.get(close + 2..end))
-                            {
+                            if let (Some(alt), Some(source)) = (
+                                markdown.get(i.saturating_add(2)..close),
+                                markdown.get(close.saturating_add(2)..end),
+                            ) {
                                 images.push(Image {
                                     alt: alt.to_owned(),
                                     source: source.trim_matches([' ', '<', '>']).to_owned(),
                                 });
-                                i = end + 1;
+                                i = end.saturating_add(1);
                                 continue;
                             }
                         }
@@ -513,19 +575,20 @@ fn cell_ascii(markdown: &str) -> Cell {
             }
         }
         if b == b'[' && !no_rbracket && !no_rparen {
-            match find_byte(bytes, i + 1, b']') {
+            match find_byte(bytes, i.saturating_add(1), b']') {
                 None => no_rbracket = true,
-                Some(close) if bytes.get(close + 1) == Some(&b'(') => {
-                    match find_byte(bytes, close + 2, b')') {
+                Some(close) if bytes.get(close.saturating_add(1)) == Some(&b'(') => {
+                    match find_byte(bytes, close.saturating_add(2), b')') {
                         None => no_rparen = true,
                         Some(end) => {
-                            if let (Some(title), Some(target)) =
-                                (markdown.get(i + 1..close), markdown.get(close + 2..end))
-                                && let Some(url) = url_with_scheme(target)
+                            if let (Some(title), Some(target)) = (
+                                markdown.get(i.saturating_add(1)..close),
+                                markdown.get(close.saturating_add(2)..end),
+                            ) && let Some(url) = url_with_scheme(target)
                             {
                                 text.push_str(title);
                                 links.push(url);
-                                i = end + 1;
+                                i = end.saturating_add(1);
                                 continue;
                             }
                         }
@@ -535,7 +598,7 @@ fn cell_ascii(markdown: &str) -> Cell {
             }
         }
         text.push(b as char);
-        i += 1;
+        i = i.saturating_add(1);
     }
     if text.contains("https://") {
         collect_bare_links_ascii(&text, &mut links);
@@ -543,6 +606,105 @@ fn cell_ascii(markdown: &str) -> Cell {
     let trimmed = text.trim_matches([' ', '\t']);
     let final_text = if trimmed.len() == text.len() { text } else { trimmed.to_owned() };
     Cell { text: final_text, bold, links, images }
+}
+
+/// Lightweight cell parse for [`plan_card`]: extracts only plain text and
+/// links without allocating bold ranges or image records.
+pub(super) struct PlanCell {
+    pub(super) text: String,
+    pub(super) links: Vec<String>,
+}
+
+pub(super) fn cell_for_plan(markdown: &str) -> PlanCell {
+    if !is_ascii_single_graphemes(markdown) {
+        let parsed = cell(markdown);
+        return PlanCell { text: parsed.text, links: parsed.links };
+    }
+    let bytes = markdown.as_bytes();
+    let has_syntax = bytes.iter().any(|&b| matches!(b, b'*' | b'_' | b'`' | b'!' | b'['));
+    if !has_syntax {
+        let mut links = Vec::new();
+        if markdown.contains("https://") {
+            collect_bare_links_ascii(markdown, &mut links);
+        }
+        return PlanCell { text: markdown.trim_matches([' ', '\t']).to_owned(), links };
+    }
+    let mut text = String::with_capacity(markdown.len());
+    let mut links: Vec<String> = Vec::new();
+    let mut no_rbracket = false;
+    let mut no_rparen = false;
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if !matches!(b, b'*' | b'_' | b'`' | b'!' | b'[') {
+            let start = i;
+            i = i.saturating_add(1);
+            while let Some(&nb) = bytes.get(i) {
+                if matches!(nb, b'*' | b'_' | b'`' | b'!' | b'[') {
+                    break;
+                }
+                i = i.saturating_add(1);
+            }
+            if let Some(plain) = markdown.get(start..i) {
+                text.push_str(plain);
+            }
+            continue;
+        }
+        if (b == b'*' || b == b'_') && bytes.get(i.saturating_add(1)) == Some(&b) {
+            i = i.saturating_add(2);
+            continue;
+        }
+        if b == b'`' {
+            i = i.saturating_add(1);
+            continue;
+        }
+        if b == b'!' && bytes.get(i.saturating_add(1)) == Some(&b'[') && !no_rbracket && !no_rparen
+        {
+            match find_byte(bytes, i.saturating_add(2), b']') {
+                None => no_rbracket = true,
+                Some(close) if bytes.get(close.saturating_add(1)) == Some(&b'(') => {
+                    match find_byte(bytes, close.saturating_add(2), b')') {
+                        None => no_rparen = true,
+                        Some(end) => {
+                            i = end.saturating_add(1);
+                            continue;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if b == b'[' && !no_rbracket && !no_rparen {
+            match find_byte(bytes, i.saturating_add(1), b']') {
+                None => no_rbracket = true,
+                Some(close) if bytes.get(close.saturating_add(1)) == Some(&b'(') => {
+                    match find_byte(bytes, close.saturating_add(2), b')') {
+                        None => no_rparen = true,
+                        Some(end) => {
+                            if let (Some(title), Some(target)) = (
+                                markdown.get(i.saturating_add(1)..close),
+                                markdown.get(close.saturating_add(2)..end),
+                            ) && let Some(url) = url_with_scheme(target)
+                            {
+                                text.push_str(title);
+                                links.push(url);
+                                i = end.saturating_add(1);
+                                continue;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        text.push(b as char);
+        i = i.saturating_add(1);
+    }
+    if text.contains("https://") {
+        collect_bare_links_ascii(&text, &mut links);
+    }
+    let trimmed = text.trim_matches([' ', '\t']);
+    let final_text = if trimmed.len() == text.len() { text } else { trimmed.to_owned() };
+    PlanCell { text: final_text, links }
 }
 
 fn collect_bare_links_ascii(text: &str, links: &mut Vec<String>) {
@@ -603,36 +765,23 @@ const fn hex_upper(nibble: u8) -> char {
     if n < 10 { (b'0' + n) as char } else { (b'A' + (n - 10)) as char }
 }
 
+const URL_KEEP_LUT: [u8; 256] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1,
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
 #[inline]
 fn is_url_keep_byte(raw: &[u8], i: usize, b: u8) -> bool {
-    b.is_ascii_alphanumeric()
-        || matches!(
-            b,
-            b'-' | b'.'
-                | b'_'
-                | b'~'
-                | b':'
-                | b'/'
-                | b'?'
-                | b'#'
-                | b'['
-                | b']'
-                | b'@'
-                | b'!'
-                | b'$'
-                | b'&'
-                | b'\''
-                | b'('
-                | b')'
-                | b'*'
-                | b'+'
-                | b','
-                | b';'
-                | b'='
-        )
+    URL_KEEP_LUT.get(usize::from(b)).copied().unwrap_or(0) != 0
         || (b == b'%'
-            && raw.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
-            && raw.get(i + 2).is_some_and(u8::is_ascii_hexdigit))
+            && raw.get(i.saturating_add(1)).is_some_and(u8::is_ascii_hexdigit)
+            && raw.get(i.saturating_add(2)).is_some_and(u8::is_ascii_hexdigit))
 }
 
 /// `target` as Foundation's `URL(string:)` (macOS 14 and later, which percent-encodes characters a

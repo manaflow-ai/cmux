@@ -367,11 +367,21 @@ export function installGutterSelect(
     const anchorRow = held?.row;
     if (current?.selecting && anchorRow?.isConnected && selection && !selection.isCollapsed) {
       const focusRow = rowOf(selection.focusNode);
-      const rows = [anchorRow, ...(focusRow && focusRow !== anchorRow ? [focusRow] : [])];
+      const distinctFocus = focusRow && focusRow !== anchorRow ? focusRow : undefined;
       held = { row: anchorRow, focus: focusRow };
-      hold(rows.map(heldRow).filter((row): row is HeldRow => row !== undefined));
+      const heldRows: HeldRow[] = [];
+      const heldAnchor = heldRow(anchorRow);
+      if (heldAnchor) heldRows.push(heldAnchor);
+      if (distinctFocus) {
+        const heldFocus = heldRow(distinctFocus);
+        if (heldFocus) heldRows.push(heldFocus);
+      }
+      hold(heldRows);
       doc.addEventListener("selectionchange", onSelectionChange);
-      for (const row of rows) if (row.parentNode) rowsGone.observe(row.parentNode, { childList: true });
+      if (anchorRow.parentNode) rowsGone.observe(anchorRow.parentNode, { childList: true });
+      if (distinctFocus?.parentNode && distinctFocus.parentNode !== anchorRow.parentNode) {
+        rowsGone.observe(distinctFocus.parentNode, { childList: true });
+      }
     } else release();
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;

@@ -101,8 +101,15 @@ export function composerDifference(): string | undefined {
     while (at < a.length && a[at] === b[at]) at += 1;
     return `${part} at ${at}, ${a.length}/${b.length} chars`;
   };
-  const parts = COMPOSER_PARTS.flatMap((part, at) => (copy[at] === live[at] ? [] : [told(part, copy[at]!, live[at]!)]));
-  return parts.length ? parts.join("; ") : undefined;
+  let result = "";
+  for (let at = 0; at < COMPOSER_PARTS.length; at += 1) {
+    const a = copy[at]!;
+    const b = live[at]!;
+    if (a === b) continue;
+    const diff = told(COMPOSER_PARTS[at]!, a, b);
+    result = result ? `${result}; ${diff}` : diff;
+  }
+  return result || undefined;
 }
 
 /// Whether the live page's composer shows what the copy over it shows.
@@ -159,10 +166,10 @@ function recordWriteSize(entry: string): void {
 
 function orderedWriteSizes(): string[] {
   if (writeSizesCount === 0) return [];
-  const out = new Array<string>(writeSizesCount);
+  const out: string[] = [];
   const start = (writeSizesHead - writeSizesCount + WRITE_SIZES_KEPT) % WRITE_SIZES_KEPT;
   for (let i = 0; i < writeSizesCount; i += 1) {
-    out[i] = writeSizes[(start + i) % WRITE_SIZES_KEPT]!;
+    out.push(writeSizes[(start + i) % WRITE_SIZES_KEPT]!);
   }
   return out;
 }
@@ -454,8 +461,9 @@ export function bandAboveRows(scope: ParentNode): number | undefined {
   if (!scroller || scroller.clientHeight === 0) return undefined;
   const view = scroller.getBoundingClientRect();
   let top = Infinity;
-  for (const row of Array.from(scroller.querySelectorAll(ROW_SELECTOR))) {
-    const box = row.getBoundingClientRect();
+  const rows = scroller.querySelectorAll(ROW_SELECTOR);
+  for (let i = 0; i < rows.length; i += 1) {
+    const box = rows[i]!.getBoundingClientRect();
     if (box.height > 0 && box.top < top) top = box.top;
   }
   if (top === Infinity) return view.height;
@@ -659,7 +667,10 @@ function carryCopyScroll(host: Element, root: HTMLElement): void {
   const liveView = liveScroller.getBoundingClientRect();
   if (copyView.height > 0 && liveView.height > 0) {
     let anchor: { id: string; offset: number; top: number } | undefined;
-    for (const row of Array.from(copyScroller.querySelectorAll<HTMLElement>(`${ROW_SELECTOR}[data-row-id]`))) {
+    const rowSelector = `${ROW_SELECTOR}[data-row-id]`;
+    const copyRows = copyScroller.querySelectorAll<HTMLElement>(rowSelector);
+    for (let i = 0; i < copyRows.length; i += 1) {
+      const row = copyRows[i]!;
       const id = row.dataset.rowId;
       if (!id) continue;
       const box = row.getBoundingClientRect();
@@ -673,9 +684,15 @@ function carryCopyScroll(host: Element, root: HTMLElement): void {
       }
     }
     if (anchor) {
-      const liveRow = Array.from(liveScroller.querySelectorAll<HTMLElement>(`${ROW_SELECTOR}[data-row-id]`)).find(
-        (row) => row.dataset.rowId === anchor.id,
-      );
+      let liveRow: HTMLElement | undefined;
+      const liveRows = liveScroller.querySelectorAll<HTMLElement>(rowSelector);
+      for (let i = 0; i < liveRows.length; i += 1) {
+        const candidate = liveRows[i]!;
+        if (candidate.dataset.rowId === anchor.id) {
+          liveRow = candidate;
+          break;
+        }
+      }
       const liveBox = liveRow?.getBoundingClientRect();
       if (liveBox && liveBox.height > 0) {
         const next = liveScroller.scrollTop + (liveBox.top - liveView.top - anchor.offset);

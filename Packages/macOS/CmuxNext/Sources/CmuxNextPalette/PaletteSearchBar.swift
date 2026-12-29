@@ -37,12 +37,21 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     private var placeholder = ""
     /// The text width the placeholder was last fitted to.
     private var placeholderWidth: CGFloat = 0
-    private var cachedMagnifierSize: CGFloat?
-    private var cachedPlaceholder: (text: String, width: CGFloat, font: NSFont, ink: NSColor)?
-    var fitPlaceholder: @MainActor (String, CGFloat, [NSAttributedString.Key: Any]) -> String = PaletteSearchBar.fitted
+    private struct PlaceholderKey: Equatable {
+        let text: String, width: CGFloat, font: NSFont, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat
+    }
+    private struct ChromeState: Equatable {
+        let scopeChips: [PaletteScopeChip], rootTitle: String, style: PaletteScopeChipStyle
+        let hint: String?, isLoading: Bool, showsEscChip: Bool, placeholder: String, font: NSFont, magnifierSize: CGFloat
+        let tokenTitles: [String], tokenSymbols: [String]
+    }
     private var style: PaletteScopeChipStyle = .token
     private var depth = 0
     private var isLoading = false
+    private var cachedMagnifierSize: CGFloat?
+    private var renderedPlaceholderKey: PlaceholderKey?
+    private var chromeState: ChromeState?
+    var fitPlaceholder: @MainActor (String, CGFloat, [NSAttributedString.Key: Any]) -> String = PaletteSearchBar.fitted
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -81,24 +90,29 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     func update(query: String, placeholder: String, chips scopeChips: [PaletteScopeChip], rootTitle: String,
                 style: PaletteScopeChipStyle, keywordHint hint: String?, isLoading: Bool,
                 tokens chosen: [(title: String, symbol: String)] = [], showsEscChip: Bool = false) {
-        tokens.update(chips: chosen)
-        if escChip.isHidden == showsEscChip {
-            escChip.isHidden = !showsEscChip
-            needsLayout = true
-        }
         if field.stringValue != query {
             field.stringValue = query
             // Keep a caret at the end instead of a selection.
             field.currentEditor()?.selectedRange = NSRange(location: query.utf16.count, length: 0)
         }
+        let fieldFont = PaletteLayout.fieldFont
+        let nextChrome = ChromeState(
+            scopeChips: scopeChips, rootTitle: rootTitle, style: style, hint: hint, isLoading: isLoading,
+            showsEscChip: showsEscChip, placeholder: placeholder, font: fieldFont, magnifierSize: PaletteLayout.magnifierPointSize,
+            tokenTitles: chosen.map(\.title), tokenSymbols: chosen.map(\.symbol)
+        )
+        if chromeState == nextChrome, field.placeholderAttributedString != nil { return }
+        let previousMagnifierSize = chromeState?.magnifierSize
+        chromeState = nextChrome
+        tokens.update(chips: chosen)
+        if escChip.isHidden == showsEscChip { escChip.isHidden = !showsEscChip }
         // The placeholder carries its own font, so a text size change redraws it too (#26606).
-        if placeholder != self.placeholder || field.placeholderAttributedString == nil || field.font != PaletteLayout.fieldFont {
+        if placeholder != self.placeholder || field.placeholderAttributedString == nil || field.font != fieldFont || previousMagnifierSize != nextChrome.magnifierSize {
             self.placeholder = placeholder
-            field.font = PaletteLayout.fieldFont
-            let magnifierSize = PaletteLayout.magnifierPointSize
-            if cachedMagnifierSize != magnifierSize {
-                magnifier.image = PaletteText.symbol("magnifyingglass", size: magnifierSize)
-                cachedMagnifierSize = magnifierSize
+            field.font = fieldFont
+            if cachedMagnifierSize != nextChrome.magnifierSize || magnifier.image == nil {
+                magnifier.image = PaletteText.symbol("magnifyingglass", size: nextChrome.magnifierSize)
+                cachedMagnifierSize = nextChrome.magnifierSize
             }
             applyColors()
         }
@@ -130,30 +144,29 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     private static let placeholderParagraphStyle: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
-        return style
+        return (style.copy() as? NSParagraphStyle) ?? style
     }()
 
     private func applyColors() {
         performWithTheme {
-            let ink = Palette.textSecondary
-            let font = PaletteLayout.fieldFont
             // Yab's muted ink.
+            let ink = Palette.textSecondary
             magnifier.contentTintColor = ink
-            if let cached = cachedPlaceholder, cached.text == placeholder, cached.width == placeholderWidth,
-               cached.font == font, cached.ink == ink {
-                return
+            let font = PaletteLayout.fieldFont
+            var resolved: NSColor?
+            effectiveAppearance.performAsCurrentDrawingAppearance { resolved = ink.usingColorSpace(.extendedSRGB) }
+            let key = resolved.map {
+                PlaceholderKey(text: placeholder, width: placeholderWidth, font: font,
+                               red: $0.redComponent, green: $0.greenComponent, blue: $0.blueComponent, alpha: $0.alphaComponent)
             }
-            // The field scrolls its text, and a scrolling cell clips a placeholder wider than the
-            // field mid-glyph whatever its line break mode, so it is cut to fit here, with an
-            // ellipsis (#26606).
-            // The secondary ink, not Yab's ink at 0.3: a placeholder names what the field takes, so it holds 4.5:1.
+            if let key, renderedPlaceholderKey == key, field.placeholderAttributedString != nil { return }
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink,
                                                              .paragraphStyle: Self.placeholderParagraphStyle]
             field.placeholderAttributedString = NSAttributedString(
                 string: fitPlaceholder(placeholder, placeholderWidth, attributes),
                 attributes: attributes
             )
-            cachedPlaceholder = (placeholder, placeholderWidth, font, ink)
+            renderedPlaceholderKey = key
         }
     }
 
