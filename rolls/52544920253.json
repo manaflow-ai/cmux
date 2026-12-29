@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52544920253",
+  "recorded_at": "2026-12-29T15:02:05Z",
+  "reason": "cmux-tui 84b23d26bbce changes the image's cmux-tui (pinned 5bbcfb4e07c3)",
+  "dry_run": false,
+  "cmux_tui": "84b23d26bbce26e95214708afa18de48fec9a6e2",
+  "fixes": [
+    {
+      "sha": "84b23d26bbce26e95214708afa18de48fec9a6e2",
+      "mergedAt": "2026-12-29T13:43:06Z",
+      "subject": "perf(cmux-voice): single-buffer VoiceSession unread tracking, const catalog match, and single-alloc keychain_account (#91165)"
+    },
+    {
+      "sha": "fe9619e5e2e8663e9f205b60f242fe4627fc24a6",
+      "mergedAt": "2026-12-29T13:37:02Z",
+      "subject": "perf(cmux-tui-link-sync): reusable read_into & word-chunked headers in project_sort, PeekMut K-way merge, streaming overflow skip, and zero-alloc pass-2 (#91141)"
+    },
+    {
+      "sha": "e8bdbdcc2e0615ece3d20ea80d42a86665243eba",
+      "mergedAt": "2026-12-29T13:27:32Z",
+      "subject": "perf(cmux-install-check): reverse-scan due/passed, single-pass decide_parts borrowing saved record, and zero-DOM due JSON (#91160)"
+    },
+    {
+      "sha": "e62e0c9d3948b7ed12f76d2c09e05505fddde05d",
+      "mergedAt": "2026-12-29T13:26:05Z",
+      "subject": "perf(rust): optimize hot paths in cmux-duress, cmux-mock-codex, and cmux-pool-pod (Wave 49B) (#91159)"
+    },
+    {
+      "sha": "2adfce6faeae6a5837fed879bf5bf3507860daf3",
+      "mergedAt": "2026-12-29T13:24:39Z",
+      "subject": "perf(cmux-device-kind): O(1) parse/mac-model dispatch, zero-alloc OS/screen offer & DMI/procfs scans, bitmask chassis lookup, and single-alloc glyph JSON (#91127)"
+    },
+    {
+      "sha": "54c0773d970ee8e4ddd79adffacfbd8b8bb4930e",
+      "mergedAt": "2026-12-29T13:24:19Z",
+      "subject": "perf(cmux-launch-preread): single-alloc LUT Report::to_json with bulk-slice escaping, zero-alloc bundle_of, and pre-sized plan (#91156)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T15:02:05Z",
+    "snapshot_id": "sh-15d3c2edaaa34fb39d619ab543f07f3e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52544920253): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ff00f6f4ef29fb1fcaf37a0e5a15e29a9b0eb4dd",
+    "image": "cloud-native-auto-84b23d26-52544920253-1",
+    "revision": "ci-52544920253-1",
+    "at": "2026-12-29T15:02:05Z"
+  },
+  "rolled_back": false
+}
