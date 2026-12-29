@@ -230,6 +230,7 @@ const FEATURES: &[&str] = &[
     crate::hub::file_uploads::RESUME_FEATURE,
     crate::hub::file_uploads::window::FEATURE,
     crate::hub::fork_subagent::FEATURE,
+    crate::hub::in_cloud::FEATURE,
     crate::hub::journal_restore::PAGES_FEATURE,
     crate::hub::pause::FEATURE,
     crate::hub::presence::PEER_FEATURE,

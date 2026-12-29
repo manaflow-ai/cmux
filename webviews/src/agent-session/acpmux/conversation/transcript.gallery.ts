@@ -3340,6 +3340,36 @@ export default agentPaneEntry({
       ]),
     },
     ...promptPendingLooks(),
+    "failed-in-cloud": {
+      note: "A message sent while its chat moved to Cloud, and one to the copy here once it runs there: where it is and what to do (PromptDelivery.test.tsx pins the words).",
+      snapshot: chat([
+        user(prompt, 6),
+        assistant("Added retries with backoff.", 5.5),
+        summary(5.5, { status: "completed" }),
+        ...[
+          ["chat.moving_to_cloud", "Not sent: This chat is moving to Cloud. Try again in a moment."],
+          [
+            "chat.in_cloud",
+            "Not sent: This chat runs in Cloud now. Go on in its Cloud chat, or bring it back from there.",
+          ],
+        ].map(([reason, error], at) =>
+          user(at ? "Then open a PR" : "Add a test for the backoff", 3 - at, {
+            failed: true,
+            error,
+            delivery: {
+              state: "failed",
+              promptId: `c${at}`,
+              sessionId: "s",
+              sentAt: 0,
+              failedAt: 40,
+              hop: "acpmux",
+              reason,
+              error,
+            },
+          }),
+        ),
+      ]),
+    },
     "failed-sends-grouped": {
       note: 'Three prompts acpmux held behind the folder\'s trust question (Leo 2026-10-21): one short line under the last of them with Trust folder, once for the three, and no Retry, Edit, Remove or Details (Leo, 2026-11-24: "these 4 buttons are really bad tho"); a Trust answer sends them.',
       snapshot: chat([

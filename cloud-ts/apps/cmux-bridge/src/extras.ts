@@ -10,7 +10,7 @@ import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } 
 import { type GithubPicker, GithubLogin, ghAccountsSoon, githubPicker, useMyGitHubLogin } from "./github.ts";
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
-import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
+import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, holdMoved, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
 import { PREWARM_ASK_WAIT_MS, Prewarmer, prewarmTarget } from "./prewarm.ts";
 import type { SessionRecord, SessionStore } from "./state.ts";
 
@@ -137,6 +137,7 @@ export class Extras {
     };
     this.auto = new AutoCloud(this.deps, { lockPath: paths.lock, renewMs: Number(env.CMUX_CLOUD_V2_AUTO_RENEW_MS) || undefined });
     if (env.CMUX_CLOUD_V2_AUTO !== "off") this.auto.run();
+    if (this.registry.all().length) void holdMoved(this.deps);
   }
 
   private localChats(): LocalChats {
