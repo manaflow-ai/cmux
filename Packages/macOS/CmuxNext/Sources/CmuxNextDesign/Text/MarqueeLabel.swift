@@ -9,9 +9,37 @@ import CmuxNextDesignTokens
 /// `leadingPadding` points left of it, which the owner keeps free (its
 /// padding), so the view draws outside its bounds there.
 public final class MarqueeLabel: NSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let text: String
+        let font: NSFont
+        let leadingPadding: CGFloat
+        let fadeWidth: CGFloat
+        let trailingOcclusion: CGFloat
+    }
+
     private let text = ChromeTextLayer()
     private let gate: MotionGate
     private lazy var fade = TitleFade(textLayer: text, gate: gate)
+    private var appliedTextColor: ColorKey?
+    private var appliedLayoutKey: LayoutKey?
+    var layoutApplyCount = 0
+    var textColorApplyCount = 0
 
     public var stringValue: String {
         get { text.string }
@@ -35,7 +63,13 @@ public final class MarqueeLabel: NSView {
     /// Set inside the owner's `performWithTheme`, so it resolves against
     /// the owner's theme scope.
     public var textColor: NSColor = .labelColor {
-        didSet { text.foregroundColor = textColor.cgColor }
+        didSet {
+            let key = ColorKey(textColor)
+            guard appliedTextColor != key else { return }
+            appliedTextColor = key
+            textColorApplyCount += 1
+            text.foregroundColor = textColor.cgColor
+        }
     }
 
     public var leadingPadding: CGFloat = 0 { didSet { if oldValue != leadingPadding { needsLayout = true } } }
@@ -99,18 +133,37 @@ public final class MarqueeLabel: NSView {
     /// Rolls from `old` to the string just set, as the agent chat's live line rolls a new tool
     /// call (`MotionGate.rollTitle`). Call before the next layout. False when it does not animate.
     @discardableResult
-    public func rollText(from old: String) -> Bool { gate.rollTitle(text, from: old, flipped: isFlipped, in: self) }
+    public func rollText(from old: String) -> Bool {
+        appliedLayoutKey = nil
+        return gate.rollTitle(text, from: old, flipped: isFlipped, in: self)
+    }
 
     /// Ends a running roll at once (`MotionGate.cancelTitleRoll`).
-    public func cancelRoll() { gate.cancelTitleRoll(text) }
+    public func cancelRoll() {
+        appliedLayoutKey = nil
+        gate.cancelTitleRoll(text)
+    }
 
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        text.contentsScale = window?.backingScaleFactor ?? 2
+        let nextScale = window?.backingScaleFactor ?? 2
+        if text.contentsScale != nextScale { text.contentsScale = nextScale }
     }
 
     public override func layout() {
         super.layout()
+        let key = LayoutKey(
+            bounds: bounds,
+            text: text.string,
+            font: text.font,
+            leadingPadding: leadingPadding,
+            fadeWidth: fadeWidth,
+            trailingOcclusion: trailingOcclusion
+        )
+        guard fadesOcclusion || appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
         let geometry = TitleFadeGeometry(
             textWidth: text.textWidth, span: bounds.width, visibleWidth: max(0, bounds.width - trailingOcclusion),
             leadingPadding: leadingPadding, trailingPadding: 0, fadeWidth: fadeWidth, wordStarts: text.wordStarts

@@ -8,6 +8,31 @@ import Observation
 /// the multi-line editor with its placeholder, and Add Files. It grows with its lines up to
 /// ``maxLines``, then scrolls. Shows what its ``TextBoxModel`` holds.
 package final class TextBoxView: NSView, NSTextViewDelegate {
+    private struct ActionKey: Equatable {
+        let symbol: String
+        let title: String
+    }
+
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let lineHeight: CGFloat
+    }
+
     package static let maxLines = 10
     private static let inset: CGFloat = 8
     private static let buttonSide: CGFloat = 24
@@ -19,6 +44,13 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
     private let actionButton = NSButton()
     private let attachButton = NSButton()
     private let separator = NSBox()
+    private var appliedActionKey: ActionKey?
+    private var cachedLineHeight: (font: NSFont, height: CGFloat)?
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedBackgroundColor: ColorKey?
+    package var actionIconApplyCount = 0
+    package var layoutApplyCount = 0
+    package var layerPaintCount = 0
     /// Runs a registry action through the App (the cycle and attach buttons).
     package var perform: @MainActor (TextBoxCommand) -> Void = { _ in }
 
@@ -64,6 +96,9 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
             addSubview(button)
         }
         actionButton.action = #selector(cycle(_:))
+        // Shift-Tab picks the next action: the tooltip shows it as the action's shortcut.
+        actionButton.themedToolTipShortcut = "⇧⇥"
+        actionButton.setAccessibilityHelp(TextBoxStrings.cycleHelp)
         attachButton.action = #selector(attach(_:))
         attachButton.image = NSImage.icon(.composerAttach, size: 14)
         attachButton.setAccessibilityLabel(TextBoxStrings.addFiles)
@@ -75,7 +110,6 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
 
     /// The armed tracking of the model: one at a time, cancelled when the view is released.
     private var modelTracking: CancellableTracking.Held?
-    private var shownAction: (symbol: String, title: String)?
 
     /// Shows the model's text, action and visibility now and on every change.
     private func follow() {
@@ -86,15 +120,14 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
         }
         modelTracking = registration.held
         if textView.string != text { textView.replaceText(text) }
-        if shownAction?.symbol != action.symbol || shownAction?.title != action.title {
-            shownAction = (action.symbol, action.title)
+        let nextActionKey = ActionKey(symbol: action.symbol, title: action.title)
+        if appliedActionKey != nextActionKey {
+            appliedActionKey = nextActionKey
+            actionIconApplyCount += 1
             actionButton.image = NSImage.icon(symbol: action.symbol, size: 14)
             actionButton.setAccessibilityLabel(action.title)
             // The tooltip names the action (a1315: a name and a shortcut, one line); VoiceOver hears how to change it.
             actionButton.themedToolTip = action.title
-            // Shift-Tab picks the next action: the tooltip shows it as the action's shortcut.
-            actionButton.themedToolTipShortcut = "⇧⇥"
-            actionButton.setAccessibilityHelp(TextBoxStrings.cycleHelp)
         }
         if isHidden == visible { isHidden = !visible }
         refreshHeight()
@@ -119,17 +152,21 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
 
     private var lineHeight: CGFloat {
         let font = textView.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        return ceil(textView.layoutManager?.defaultLineHeight(for: font) ?? font.pointSize * 1.2)
+        if let cached = cachedLineHeight, cached.font == font { return cached.height }
+        let height = ceil(textView.layoutManager?.defaultLineHeight(for: font) ?? font.pointSize * 1.2)
+        cachedLineHeight = (font, height)
+        return height
     }
 
     /// The editor's height: its lines, at least one and at most ``maxLines``.
     private var editorHeight: CGFloat {
-        var used = lineHeight
+        let line = lineHeight
+        var used = line
         if let manager = textView.layoutManager, let container = textView.textContainer {
             manager.ensureLayout(for: container)
             used = manager.usedRect(for: container).height
         }
-        return min(max(lineHeight, ceil(used)), lineHeight * CGFloat(Self.maxLines))
+        return min(max(line, ceil(used)), line * CGFloat(Self.maxLines))
     }
 
     package override var fittingSize: NSSize {
@@ -140,11 +177,19 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
 
     package override func layout() {
         super.layout()
-        let side = Self.buttonSide, inset = Self.inset, lh = lineHeight
+        let line = lineHeight
+        let key = LayoutKey(bounds: bounds, lineHeight: line)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
+        let side = Self.buttonSide, inset = Self.inset
         place(separator, CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1))
-        place(actionButton, CGRect(x: inset, y: inset + (lh - side) / 2, width: side, height: side).integral)
-        place(attachButton, CGRect(x: bounds.width - inset - side, y: actionButton.frame.minY, width: side, height: side))
-        let editor = CGRect(x: actionButton.frame.maxX + 6, y: inset, width: max(0, attachButton.frame.minX - 6 - actionButton.frame.maxX - 6),
+        let actionFrame = CGRect(x: inset, y: inset + (line - side) / 2, width: side, height: side).integral
+        place(actionButton, actionFrame)
+        let attachFrame = CGRect(x: bounds.width - inset - side, y: actionFrame.minY, width: side, height: side)
+        place(attachButton, attachFrame)
+        let editor = CGRect(x: actionFrame.maxX + 6, y: inset, width: max(0, attachFrame.minX - 6 - actionFrame.maxX - 6),
                             height: max(0, bounds.height - inset * 2))
         place(scroll, editor)
         let minSize = NSSize(width: 0, height: editor.height)
@@ -152,13 +197,23 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
         let maxSize = NSSize(width: editor.width, height: .greatestFiniteMagnitude)
         if textView.maxSize != maxSize { textView.maxSize = maxSize }
         if textView.frame.width != editor.width { textView.setFrameSize(NSSize(width: editor.width, height: max(editor.height, textView.frame.height))) }
-        if !placeholder.isHidden {
-            place(placeholder, CGRect(x: editor.minX, y: editor.maxY - lh, width: editor.width, height: lh))
-        }
+        place(placeholder, CGRect(x: editor.minX, y: editor.maxY - line, width: editor.width, height: line))
+    }
+
+    package override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 
     package override func updateLayer() {
-        layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.85).cgColor  // glass-opaque-allow: an editable text box's field fill (85%)
+        performWithTheme {
+            let background = NSColor.controlBackgroundColor.withAlphaComponent(0.85)  // glass-opaque-allow: an editable text box's field fill (85%)
+            let key = ColorKey(background)
+            guard appliedBackgroundColor != key else { return }
+            appliedBackgroundColor = key
+            layerPaintCount += 1
+            layer?.backgroundColor = background.cgColor
+        }
     }
 
     package override var wantsUpdateLayer: Bool { true }
