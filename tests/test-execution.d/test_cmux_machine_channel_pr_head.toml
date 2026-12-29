@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_cmux_machine_channel_pr_head.py"
+lane = "linux-guard"
