@@ -23,7 +23,24 @@ final class MacScreenButton: NSButton, MacScreenInked {
     private var colors = MacScreenColors()
     private var hovering = false { didSet { if hovering != oldValue { refresh() } } }
     private var tracking: NSTrackingArea?
+    struct TitleKey: Equatable {
+        let font: NSFont
+        let captionFont: NSFont?
+        let color: NSColor
+        let space2: CGFloat
+    }
+    struct IntrinsicKey: Equatable {
+        let isSymbol: Bool
+        let imageSize: NSSize
+        let font: NSFont
+        let captionFont: NSFont?
+        let space2: CGFloat
+        let horizontalPadding: CGFloat
+        let minHeight: CGFloat
+    }
     private var cachedSymbolPointSize: CGFloat?
+    private(set) var cachedTitleKey: TitleKey?
+    private(set) var cachedIntrinsicSize: (key: IntrinsicKey, size: NSSize)?
     private var cachedSpaceWidth: (font: NSFont, width: CGFloat)?
     var measureSpaceWidth: @MainActor (NSFont) -> CGFloat = { font in
         (" " as NSString).size(withAttributes: [.font: font]).width
@@ -86,8 +103,14 @@ final class MacScreenButton: NSButton, MacScreenInked {
     override var focusRingMaskBounds: NSRect { bounds }
 
     override func drawFocusRingMask() {
-        let radius = layer?.cornerRadius ?? 0
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let radius = max(0, min(layer?.cornerRadius ?? 0, min(bounds.width, bounds.height) / 2))
+        if radius > 0 {
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
+        } else {
+            ctx.fill(bounds)
+        }
     }
 
     /// An accessibility press (VoiceOver, an automation client) runs the button's action directly.
@@ -133,15 +156,24 @@ final class MacScreenButton: NSButton, MacScreenInked {
     private var minHeight: CGFloat { role == .icon ? 24 : (compact ? 26 : 30) }
 
     override var intrinsicContentSize: NSSize {
-        let content: NSSize
-        if let image {
-            content = image.size
-        } else {
-            content = attributedTitle.size()
-        }
-        var width = ceil(content.width) + horizontalPadding * 2
+        let padding = horizontalPadding
+        let minH = minHeight
+        let key = IntrinsicKey(
+            isSymbol: symbol != nil,
+            imageSize: image?.size ?? .zero,
+            font: labelFont,
+            captionFont: hint == nil ? nil : MacScreenType.caption,
+            space2: Metrics.space2,
+            horizontalPadding: padding,
+            minHeight: minH
+        )
+        if let cached = cachedIntrinsicSize, cached.key == key { return cached.size }
+        let content = image?.size ?? attributedTitle.size()
+        var width = ceil(content.width) + padding * 2
         if role == .icon { width = max(width, Metrics.space6) }
-        return NSSize(width: width, height: max(minHeight, ceil(content.height)))
+        let result = NSSize(width: width, height: max(minH, ceil(content.height)))
+        cachedIntrinsicSize = (key, result)
+        return result
     }
 
     override func updateTrackingAreas() {
@@ -182,17 +214,31 @@ final class MacScreenButton: NSButton, MacScreenInked {
         layer?.borderColor = colors.separator.cgColor
         alphaValue = isEnabled ? 1 : 0.45
         let color = foreground
+        let sizeChanged: Bool
         if symbol != nil {
             let pointSize = labelFont.pointSize
-            if cachedSymbolPointSize != pointSize {
+            sizeChanged = cachedSymbolPointSize != pointSize
+            if sizeChanged {
                 symbolConfiguration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
                 cachedSymbolPointSize = pointSize
             }
-            contentTintColor = color
+            if contentTintColor != color { contentTintColor = color }
         } else {
-            attributedTitle = title(color: color)
+            let font = labelFont
+            let captionFont: NSFont? = hint == nil ? nil : MacScreenType.caption
+            let space2 = Metrics.space2
+            let nextKey = TitleKey(font: font, captionFont: captionFont, color: color, space2: space2)
+            sizeChanged = cachedTitleKey == nil || cachedTitleKey?.font != font
+                || cachedTitleKey?.captionFont != captionFont || cachedTitleKey?.space2 != space2
+            if cachedTitleKey != nextKey {
+                cachedTitleKey = nextKey
+                attributedTitle = title(color: color)
+            }
         }
-        invalidateIntrinsicContentSize()
+        if sizeChanged {
+            cachedIntrinsicSize = nil
+            invalidateIntrinsicContentSize()
+        }
     }
 
     /// The title, then the key that presses it, smaller and fainter (SwiftUI's `.secondary` of the label's ink).

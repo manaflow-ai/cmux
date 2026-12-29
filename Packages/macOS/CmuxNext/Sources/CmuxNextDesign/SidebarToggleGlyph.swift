@@ -45,27 +45,45 @@ public nonisolated enum SidebarToggleGlyph: String, Sendable, CaseIterable {
 
     /// Draws the glyph in black (the template's mask), y down.
     func draw(hidden: Bool, progress: Double, in canvas: CGRect, pointSize: CGFloat) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         // A regular SF Symbol's stroke at toolbar sizes (about 1.1 pt at 13 pt).
         let line = max(1, pointSize * 0.085)
         let outer = canvas.insetBy(dx: line / 2 + pointSize * 0.03, dy: line / 2 + pointSize * 0.03)
+        guard outer.width > 0, outer.height > 0 else { return }
         let radius = outer.height * 0.22
         let railWidth = (outer.width * 0.34).rounded()
         let dividerX = outer.minX + railWidth
-        NSColor.black.setStroke()
-        NSColor.black.setFill()
 
-        func stroke(_ path: NSBezierPath) {
-            path.lineWidth = line
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
-            path.stroke()
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setStrokeColor(CGColor.black)
+        ctx.setFillColor(CGColor.black)
+        ctx.setLineWidth(line)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        func addRoundedRect(_ rect: CGRect, radius: CGFloat) {
+            guard rect.width > 0, rect.height > 0 else { return }
+            let clamped = max(0, min(radius, min(rect.width, rect.height) / 2))
+            if clamped > 0 {
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: clamped, cornerHeight: clamped, transform: nil))
+            } else {
+                ctx.addRect(rect)
+            }
         }
-        func outline() { stroke(NSBezierPath(roundedRect: outer, xRadius: radius, yRadius: radius)) }
+        func strokeRoundedRect(_ rect: CGRect, radius: CGFloat) {
+            addRoundedRect(rect, radius: radius)
+            ctx.strokePath()
+        }
+        func fillRoundedRect(_ rect: CGRect, radius: CGFloat) {
+            addRoundedRect(rect, radius: radius)
+            ctx.fillPath()
+        }
+        func outline() { strokeRoundedRect(outer, radius: radius) }
         func divider() {
-            let path = NSBezierPath()
-            path.move(to: CGPoint(x: dividerX, y: outer.minY))
-            path.line(to: CGPoint(x: dividerX, y: outer.maxY))
-            stroke(path)
+            ctx.move(to: CGPoint(x: dividerX, y: outer.minY))
+            ctx.addLine(to: CGPoint(x: dividerX, y: outer.maxY))
+            ctx.strokePath()
         }
 
         switch self {
@@ -75,10 +93,9 @@ public nonisolated enum SidebarToggleGlyph: String, Sendable, CaseIterable {
             let t = CGFloat(progress)
             let x = dividerX + (outer.minX + line * 2.5 - dividerX) * t
             let inset = outer.height * 0.27 * t
-            let bar = NSBezierPath()
-            bar.move(to: CGPoint(x: x, y: outer.minY + inset))
-            bar.line(to: CGPoint(x: x, y: outer.maxY - inset))
-            stroke(bar)
+            ctx.move(to: CGPoint(x: x, y: outer.minY + inset))
+            ctx.addLine(to: CGPoint(x: x, y: outer.maxY - inset))
+            ctx.strokePath()
         case .railFilled:
             outline()
             if hidden {
@@ -86,68 +103,62 @@ public nonisolated enum SidebarToggleGlyph: String, Sendable, CaseIterable {
             } else {
                 let rail = CGRect(x: outer.minX + line * 1.5, y: outer.minY + line * 1.5,
                                   width: railWidth - line * 2, height: outer.height - line * 3)
-                NSBezierPath(roundedRect: rail, xRadius: radius * 0.55, yRadius: radius * 0.55).fill()
+                fillRoundedRect(rail, radius: radius * 0.55)
             }
         case .railOnly:
             let width = (canvas.width * 0.3).rounded()
             let bar = CGRect(x: canvas.minX + canvas.width * 0.18, y: outer.minY, width: width, height: outer.height)
-            let path = NSBezierPath(roundedRect: bar, xRadius: width * 0.42, yRadius: width * 0.42)
-            if hidden { stroke(path) } else { path.fill() }
+            if hidden { strokeRoundedRect(bar, radius: width * 0.42) } else { fillRoundedRect(bar, radius: width * 0.42) }
             // A short stub for the content beside it, so the bar reads as a rail.
-            let stub = NSBezierPath()
             let x = bar.maxX + line * 2.2
-            stub.move(to: CGPoint(x: x, y: outer.minY + outer.height * 0.3))
-            stub.line(to: CGPoint(x: outer.maxX - line, y: outer.minY + outer.height * 0.3))
-            stub.move(to: CGPoint(x: x, y: outer.minY + outer.height * 0.7))
-            stub.line(to: CGPoint(x: outer.maxX - line * 3, y: outer.minY + outer.height * 0.7))
-            stroke(stub)
+            ctx.move(to: CGPoint(x: x, y: outer.minY + outer.height * 0.3))
+            ctx.addLine(to: CGPoint(x: outer.maxX - line, y: outer.minY + outer.height * 0.3))
+            ctx.move(to: CGPoint(x: x, y: outer.minY + outer.height * 0.7))
+            ctx.addLine(to: CGPoint(x: outer.maxX - line * 3, y: outer.minY + outer.height * 0.7))
+            ctx.strokePath()
         case .chevronPanel:
             outline()
             divider()
             let content = CGRect(x: dividerX, y: outer.minY, width: outer.maxX - dividerX, height: outer.height)
             let half = outer.height * 0.2
-            let path = NSBezierPath()
             let tipX = content.midX + (hidden ? half / 2 : -half / 2)
             let backX = content.midX + (hidden ? -half / 2 : half / 2)
-            path.move(to: CGPoint(x: backX, y: content.midY - half))
-            path.line(to: CGPoint(x: tipX, y: content.midY))
-            path.line(to: CGPoint(x: backX, y: content.midY + half))
-            stroke(path)
+            ctx.move(to: CGPoint(x: backX, y: content.midY - half))
+            ctx.addLine(to: CGPoint(x: tipX, y: content.midY))
+            ctx.addLine(to: CGPoint(x: backX, y: content.midY + half))
+            ctx.strokePath()
         case .twoColumn:
             let gap = line * 1.8
             let left = CGRect(x: outer.minX, y: outer.minY, width: railWidth - gap / 2, height: outer.height)
             let right = CGRect(x: outer.minX + railWidth + gap / 2, y: outer.minY,
                                width: outer.maxX - outer.minX - railWidth - gap / 2, height: outer.height)
             let small = radius * 0.8
-            let leftPath = NSBezierPath(roundedRect: left, xRadius: small, yRadius: small)
-            if hidden { stroke(leftPath) } else { leftPath.fill() }
-            stroke(NSBezierPath(roundedRect: right, xRadius: small, yRadius: small))
+            if hidden { strokeRoundedRect(left, radius: small) } else { fillRoundedRect(left, radius: small) }
+            strokeRoundedRect(right, radius: small)
         case .listRail:
             outline()
             divider()
-            let rows = NSBezierPath()
-            for fraction in [0.3, 0.5, 0.7] {
+            for fraction: CGFloat in [0.3, 0.5, 0.7] {
                 let y = outer.minY + outer.height * fraction
-                rows.move(to: CGPoint(x: outer.minX + line * 2.2, y: y))
-                rows.line(to: CGPoint(x: dividerX - line * 2.2, y: y))
+                ctx.move(to: CGPoint(x: outer.minX + line * 2.2, y: y))
+                ctx.addLine(to: CGPoint(x: dividerX - line * 2.2, y: y))
             }
-            NSColor.black.withAlphaComponent(hidden ? 0.4 : 1).setStroke()
-            stroke(rows)
+            if hidden { ctx.setAlpha(0.4) }
+            ctx.strokePath()
         case .thickEdge:
             outline()
             if hidden {
-                let path = NSBezierPath()
                 let x = outer.minX + outer.width * 0.2
-                path.move(to: CGPoint(x: x, y: outer.minY))
-                path.line(to: CGPoint(x: x, y: outer.maxY))
-                stroke(path)
+                ctx.move(to: CGPoint(x: x, y: outer.minY))
+                ctx.addLine(to: CGPoint(x: x, y: outer.maxY))
+                ctx.strokePath()
             } else {
                 let bar = CGRect(x: outer.minX, y: outer.minY, width: outer.width * 0.2, height: outer.height)
-                let clip = NSBezierPath(roundedRect: outer, xRadius: radius, yRadius: radius)
-                NSGraphicsContext.saveGraphicsState()
-                clip.addClip()
-                NSBezierPath(rect: bar).fill()
-                NSGraphicsContext.restoreGraphicsState()
+                ctx.saveGState()
+                addRoundedRect(outer, radius: radius)
+                ctx.clip()
+                ctx.fill(bar)
+                ctx.restoreGState()
             }
         }
     }
