@@ -27,13 +27,24 @@ export function AccountSignInSection({ signIn }: { signIn: SettingsSignIn }) {
   const start = (family: AccountFamily, account: string | null) =>
     signIn.begin(family, account, () => void store.runHarnesses(terminalSignIn(family, account)));
 
-  const accounts = Array.isArray(listed) ? listed.flatMap((raw) => parseAccountRow(raw) ?? []) : [];
+  const accounts: NonNullable<ReturnType<typeof parseAccountRow>>[] = [];
+  if (Array.isArray(listed)) {
+    for (let i = 0; i < listed.length; i += 1) {
+      const parsed = parseAccountRow(listed[i]);
+      if (parsed) accounts.push(parsed);
+    }
+  }
   useEffect(() => {
     const discovered: Record<string, string> = {};
-    for (const account of accounts) {
-      if (account.email) discovered[account.id] = account.email;
+    let hasDiscovered = false;
+    for (let i = 0; i < accounts.length; i += 1) {
+      const account = accounts[i]!;
+      if (account.email) {
+        discovered[account.id] = account.email;
+        hasDiscovered = true;
+      }
     }
-    if (Object.keys(discovered).length > 0) rememberAccountEmails(discovered);
+    if (hasDiscovered) rememberAccountEmails(discovered);
   }, [listed]);
   if (!Array.isArray(listed)) return null;
   return (

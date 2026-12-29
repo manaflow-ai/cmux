@@ -61,4 +61,15 @@ import SwiftUI
         if !panel.setFrameUsingName("cmux.tuningPanel.\(title)") { panel.center() }
         return panel
     }
+
+    /// Reusable factory for the Debug: Sidebar Row Tuner floating panel.
+    public static func makeSidebarRowTuner(descriptors: [TunableDescriptor]) -> @MainActor () -> Void {
+        let tuner = TuningPanelWindow(
+            title: TuningPanelStrings.sidebarRows,
+            descriptors: descriptors,
+            export: TuningPanelExport(choiceType: { $0.key.hasSuffix("Weight") ? "NSFont.Weight" : nil }),
+            activeLook: nil
+        )
+        return { tuner.show() }
+    }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::{MemoryStore, Store};
+use crate::store::{MemoryStore, Store, StoreOps};
 
 #[derive(Default)]
 struct Faults {
@@ -13,6 +13,7 @@ struct FaultStore {
     faults: Arc<Faults>,
 }
 
+impl StoreOps for FaultStore {}
 impl Store for FaultStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         self.inner.list()

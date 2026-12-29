@@ -12,6 +12,7 @@ import {
 import { Dialog } from "../../../ui/Dialog";
 import { Tooltip } from "../../../ui/Tooltip";
 import { watchPress } from "../../../ui/pressRelease";
+import { isPageHidden } from "../../../ui/visibleInterval";
 
 import { belowTabRowStyle, useTabRow } from "../header/tabRow";
 import { useT } from "../i18n";
@@ -176,6 +177,10 @@ export function ImageViewer({
     if (!element) return;
     let pinchFrom: View | undefined;
     const onGesture = (event: Event) => {
+      if (isPageHidden(element.ownerDocument)) {
+        pinchFrom = undefined;
+        return;
+      }
       event.preventDefault();
       const gesture = event as Event & { scale?: number; clientX?: number; clientY?: number };
       if (event.type === "gesturestart") pinchFrom = viewRef.current;
@@ -187,6 +192,7 @@ export function ImageViewer({
     };
     for (const type of ["gesturestart", "gesturechange", "gestureend"]) element.addEventListener(type, onGesture);
     const onWheel = (event: WheelEvent) => {
+      if (isPageHidden(element.ownerDocument)) return;
       event.preventDefault();
       if (event.ctrlKey || event.metaKey) {
         const point = fromCenter(event.clientX, event.clientY);
@@ -222,7 +228,7 @@ export function ImageViewer({
   };
 
   const onPointerDown = (event: ReactPointerEvent) => {
-    if (view.scale === MIN_SCALE || event.button !== 0) return;
+    if (view.scale === MIN_SCALE || event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
     // The pan ends on its release, also one the page never hears (over another window, or after the
@@ -233,6 +239,11 @@ export function ImageViewer({
   const onPointerMove = (event: ReactPointerEvent) => {
     const from = drag.current;
     if (!from || from.id !== event.pointerId) return;
+    if (isPageHidden(event.currentTarget.ownerDocument)) {
+      stopPress.current?.();
+      endDrag();
+      return;
+    }
     drag.current = { ...from, x: event.clientX, y: event.clientY };
     setView((current) => ({
       ...current,

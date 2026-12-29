@@ -15,7 +15,11 @@ type Native = (method: string, params?: Record<string, unknown>) => Promise<unkn
 /// Where a pick opens: in this page's tab (`inPlace`: never the pane on the right or a new split,
 /// Lucas 2026-11-18), or where links go for a browser pick the person asked to open as a new tab
 /// (Option-Return, `beside`).
-const placeParam = (how?: NewTabOpenHow) => (how?.beside ? { beside: true } : { inPlace: true });
+function assignPlace(params: Record<string, unknown>, how?: NewTabOpenHow): Record<string, unknown> {
+  if (how?.beside) params.beside = true;
+  else params.inPlace = true;
+  return params;
+}
 
 export function newTabScreenActions(deps: {
   callNative: Native;
@@ -50,8 +54,11 @@ export function newTabScreenActions(deps: {
   const ignore = (result: Promise<unknown>) => void result.catch(() => undefined);
   // The agent a chat starts on is the pick the next New Tab starts on (lastPick.ts): the app's copy
   // and this page's, so an older harness and model picked elsewhere no longer win over it.
-  const remember = (agent: string, model: string | undefined, folder: string | undefined) =>
-    rememberPick({ harness: agent, ...(model ? { model } : {}) }, folder, callNative);
+  const remember = (agent: string, model: string | undefined, folder: string | undefined) => {
+    const pick: { harness: string; model?: string } = { harness: agent };
+    if (model) pick.model = model;
+    return rememberPick(pick, folder, callNative);
+  };
   return {
     async onAsk(harness, text, picked, model, noProject, attachments, saved) {
       const peer = saved?.peer;
@@ -97,14 +104,15 @@ export function newTabScreenActions(deps: {
           if (!peer) remember(harness, model, folder);
           // The screen owns its draft and machine pick until the start succeeds. A rejected start
           // must not unmount it; its caller displays the refusal beside the unchanged field.
-          const opened = callNative("chat.new", {
-            harness,
-            ...(folder ? { cwd: folder } : noProject ? { noProject: true } : {}),
-            ...(model ? { model } : {}),
-            ...(peer ? { peer } : {}),
-            ...(cloudRegistryId ? { cloudRegistryId } : {}),
-          });
-          const message = { text, ...(attachments?.length ? { attachments } : {}) };
+          const newParams: Record<string, unknown> = { harness };
+          if (folder) newParams.cwd = folder;
+          else if (noProject) newParams.noProject = true;
+          if (model) newParams.model = model;
+          if (peer) newParams.peer = peer;
+          if (cloudRegistryId) newParams.cloudRegistryId = cloudRegistryId;
+          const opened = callNative("chat.new", newParams);
+          const message: Record<string, unknown> = { text };
+          if (attachments?.length) message.attachments = attachments;
           const asks = !!text || !!attachments?.length;
           if (!queuedStart) {
             opened
@@ -165,37 +173,31 @@ export function newTabScreenActions(deps: {
       if (url.startsWith("file://"))
         return ignore(callNative("file.open", { path: decodeURIComponent(new URL(url).pathname), where: "tab" }));
       // `inPlace`: the host navigates this page's tab (NewTabPage.replace); `beside` opens where links go; `pick`: from a Cloud tab, binds to its machine.
-      ignore(callNative("tab.open", { kind: "browser", text: url, pick: true, ...placeParam(how) }));
+      ignore(callNative("tab.open", assignPlace({ kind: "browser", text: url, pick: true }, how)));
     },
     // Open in Profile… and Open in New Profile: the same browser open, in the profile the row names.
     onOpenInProfile: (url, id, how) =>
-      ignore(callNative("tab.open", { kind: "browser", text: url, profile: id, ...placeParam(how) })),
-    onOpenInNewProfile: (url, name) =>
-      ignore(
-        callNative("tab.open", {
-          kind: "browser",
-          text: url,
-          newProfile: true,
-          inPlace: true,
-          ...(name ? { profileName: name } : {}),
-        }),
-      ),
+      ignore(callNative("tab.open", assignPlace({ kind: "browser", text: url, profile: id }, how))),
+    onOpenInNewProfile: (url, name) => {
+      const params: Record<string, unknown> = { kind: "browser", text: url, newProfile: true, inPlace: true };
+      if (name) params.profileName = name;
+      ignore(callNative("tab.open", params));
+    },
     onSearch: (text, how) =>
-      ignore(callNative("tab.open", { kind: "browser", text, search: true, pick: true, ...placeParam(how) })),
+      ignore(callNative("tab.open", assignPlace({ kind: "browser", text, search: true, pick: true }, how))),
     // A typed command (the Run row): a terminal in the tab's folder runs it, in this page's tab. The
     // page stays until the host closes it under the terminal, so a refused open keeps the typed text.
     // `pick`: the page's own pick, so a page opened from a Cloud chat runs it on the chat's machine (cmux#57249).
     onShell(command) {
-      ignore(
-        callNative("tab.open", {
-          kind: "terminal",
-          text: command,
-          run: true,
-          inPlace: true,
-          pick: true,
-          ...(cwd ? { cwd } : {}),
-        }),
-      );
+      const params: Record<string, unknown> = {
+        kind: "terminal",
+        text: command,
+        run: true,
+        inPlace: true,
+        pick: true,
+      };
+      if (cwd) params.cwd = cwd;
+      ignore(callNative("tab.open", params));
     },
     onJump: (target, id) => ignore(callNative("tab.jump", { target, id })),
     onAction: (id) => ignore(callNative("app.action", { id })),
@@ -219,15 +221,15 @@ export function newTabScreenActions(deps: {
     onNowPlaying: (command) => ignore(callNative("nowPlaying.command", { command })),
     // A blank terminal in the tab's folder (nothing typed), or a browser tab on the new tab page.
     // `inPlace`: it takes this page's tab, never a split, as every pick does; `pick`: from a Cloud chat, on its machine.
-    onCreate: (kind) =>
-      ignore(
-        callNative(
-          "tab.open",
-          kind === "terminal"
-            ? { kind, text: "", run: false, inPlace: true, pick: true, ...(cwd ? { cwd } : {}) }
-            : { kind, text: "", inPlace: true, pick: true },
-        ),
-      ),
+    onCreate: (kind) => {
+      if (kind === "terminal") {
+        const params: Record<string, unknown> = { kind, text: "", run: false, inPlace: true, pick: true };
+        if (cwd) params.cwd = cwd;
+        ignore(callNative("tab.open", params));
+      } else {
+        ignore(callNative("tab.open", { kind, text: "", inPlace: true, pick: true }));
+      }
+    },
     onInputReady: (token) => ignore(callNative("newTab.inputReady", { token })),
   };
 }

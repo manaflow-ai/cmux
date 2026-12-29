@@ -26,7 +26,8 @@ function fold(text: string): string {
 
 /** Folded tokens of a query; every token must match. */
 export function tokens(text: string): string[] {
-  return fold(text).split(WS_SPLIT_RE).filter(Boolean);
+  const folded = fold(text).trim();
+  return folded ? folded.split(WS_SPLIT_RE) : [];
 }
 
 function haystackMatches(haystack: string, query: readonly string[]): boolean {
@@ -265,11 +266,14 @@ export function neighbourStop<T>(list: Windowed<T>, from: number, step: 1 | -1):
 export function loginList(groups: readonly SiteGroup[]): Windowed<LoginItem> {
   const items: LoginItem[] = [];
   let position = 0;
-  for (const group of groups) {
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
     items.push({ kind: "site", site: group.site });
-    group.rows.forEach((row, index) =>
-      items.push({ kind: "login", site: group.site, row, last: index === group.rows.length - 1, position: ++position }),
-    );
+    const rows = group.rows;
+    const lastIndex = rows.length - 1;
+    for (let j = 0; j < rows.length; j += 1) {
+      items.push({ kind: "login", site: group.site, row: rows[j]!, last: j === lastIndex, position: ++position });
+    }
   }
   return windowed(
     items,

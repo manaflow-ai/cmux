@@ -45,14 +45,15 @@ function step(value: unknown, index: number): WalkthroughStep | undefined {
   if (!raw || !line) return undefined;
   const shot = typeof raw.screenshot === "string" ? IMAGE.exec(raw.screenshot)?.[1] : undefined;
   const error = text(raw.error, MAX_ERROR);
-  return {
+  const out: WalkthroughStep = {
     n: typeof raw.n === "number" ? raw.n : index + 1,
     line,
     ok: raw.ok === true,
     skipped: raw.skipped === true,
-    ...(error && { error }),
-    ...(shot && { image: shot }),
   };
+  if (error) out.error = error;
+  if (shot) out.image = shot;
+  return out;
 }
 
 /// The walkthrough a `cmux.walkthrough` line holds, or undefined when it holds none.
@@ -65,19 +66,26 @@ export function parseWalkthrough(json: string): Walkthrough | undefined {
   }
   const raw = record(value);
   if (!raw || raw.walkthrough !== 1 || !Array.isArray(raw.steps)) return undefined;
-  const steps = raw.steps
-    .slice(0, MAX_STEPS)
-    .map(step)
-    .filter((s): s is WalkthroughStep => s !== undefined);
-  if (!steps.length) return undefined;
+  const rawSteps = raw.steps;
+  const limit = rawSteps.length < MAX_STEPS ? rawSteps.length : MAX_STEPS;
+  const steps: WalkthroughStep[] = [];
+  let allOk = true;
+  for (let i = 0; i < limit; i += 1) {
+    const parsed = step(rawSteps[i], i);
+    if (!parsed) continue;
+    if (!parsed.ok) allOk = false;
+    steps.push(parsed);
+  }
+  if (steps.length === 0) return undefined;
   const error = text(raw.error, MAX_ERROR);
-  return {
+  const result: Walkthrough = {
     url: text(raw.url, 2048) ?? "",
     // Passed only when every step it shows did: a forged `passed` never draws green over a red step.
-    passed: raw.passed === true && steps.every((s) => s.ok),
-    ...(error && { error }),
+    passed: raw.passed === true && allOk,
     steps,
   };
+  if (error) result.error = error;
+  return result;
 }
 
 /// The last walkthrough line in some text: a line that starts with the mark. The report's own notes
@@ -112,18 +120,21 @@ function fromEnvelope(root: unknown): Walkthrough | undefined {
       if (read) return read;
       continue;
     }
-    const children = Array.isArray(value)
-      ? value
-      : value && typeof value === "object"
-        ? Object.values(value as Record<string, unknown>)
-        : [];
-    for (const child of children) stack.push({ value: child, depth: depth + 1 });
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) stack.push({ value: value[i], depth: depth + 1 });
+    } else if (value && typeof value === "object") {
+      const obj = value as Record<string, unknown>;
+      for (const key in obj) {
+        if (Object.prototype.hasOwnProperty.call(obj, key)) stack.push({ value: obj[key], depth: depth + 1 });
+      }
+    }
   }
   return undefined;
 
   function decoded(text: string, depth: number): Walkthrough | undefined {
     const trimmed = text.trim();
-    if (!/^[[{"]/.test(trimmed)) return undefined;
+    const first = trimmed.charCodeAt(0);
+    if (first !== 91 && first !== 123 && first !== 34) return undefined;
     try {
       stack.push({ value: JSON.parse(trimmed), depth: depth + 1 });
     } catch {
@@ -152,7 +163,8 @@ export function toolWalkthrough(tool: Tool | undefined): Walkthrough | undefined
     if (direct) result = direct;
     else {
       const trimmed = output.trim();
-      result = /^[[{]/.test(trimmed) ? fromEnvelope(JSON.parse(trimmed)) : undefined;
+      const first = trimmed.charCodeAt(0);
+      result = first === 91 || first === 123 ? fromEnvelope(JSON.parse(trimmed)) : undefined;
     }
   } catch {
     result = undefined;
@@ -166,7 +178,8 @@ export function lastWalkthrough(rows: readonly AcpmuxRow[]): Walkthrough | undef
   for (let at = rows.length - 1; at >= 0; at -= 1) {
     const row = rows[at]!;
     if (row.kind !== "activity") continue;
-    const items = row.items ?? [];
+    const items = row.items;
+    if (!items) continue;
     for (let index = items.length - 1; index >= 0; index -= 1) {
       const found = toolWalkthrough(items[index]!.tool);
       if (found) return found;

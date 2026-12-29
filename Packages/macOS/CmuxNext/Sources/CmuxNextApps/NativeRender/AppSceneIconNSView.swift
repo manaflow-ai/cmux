@@ -8,14 +8,40 @@ import CmuxNextIcons
 /// the tone, palette in `symbolColors` (1 to 3 tones or hex), multicolor in the symbol's own colors
 /// with the tone where it has none); a name that is not a system symbol, and `monochrome`, draw as before.
 final class AppSceneIconNSView: AppSceneNodeNSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct SymbolKey: Equatable {
+        let name: String
+        let mode: String
+        let side: CGFloat
+        let colors: [ColorKey]
+    }
+
     private let image = NSImageView()
     private var side: CGFloat { node.number("size").map { CGFloat($0) } ?? Metrics.smallIconSize }
     /// What the drawn system symbol was made from, so a repaint or scene diff with the same inputs keeps the image.
-    private var drawnSymbol: (name: String, mode: String, side: CGFloat, colors: [NSColor])?
+    private var drawnSymbol: SymbolKey?
     /// What the drawn template icon was made from, so repeat scene diffs skip `NSImage.icon(symbol:size:)`.
     private var drawnTemplate: (symbol: String, side: CGFloat)?
     /// The last resolved unconfigured system symbol, shared between `configure` and `paint` to avoid double CoreUI lookups.
     private var cachedSystemSymbol: (name: String, image: NSImage)?
+    private var appliedTemplateTint: ColorKey?
+    var templateTintApplyCount = 0
+    var symbolBuildCount = 0
+    var layoutFrameApplyCount = 0
     var resolveSystemSymbol: @MainActor (String) -> NSImage? = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
     var resolveTemplateIcon: @MainActor (String, CGFloat) -> NSImage = { NSImage.icon(symbol: $0, size: $1) }
 
@@ -56,36 +82,50 @@ final class AppSceneIconNSView: AppSceneNodeNSView {
             }
         } else {
             drawnTemplate = nil
+            appliedTemplateTint = nil
         }
     }
 
     override func paint() {
-        let tint = node.props["color"]?.sceneColor ?? Palette.textSecondary
-        guard let mode = colorMode, let name = node.string("symbol") else {
-            image.contentTintColor = tint
-            return
+        performWithTheme {
+            let tint = node.props["color"]?.sceneColor ?? Palette.textSecondary
+            guard let mode = colorMode, let name = node.string("symbol") else {
+                let tintKey = ColorKey(tint)
+                guard appliedTemplateTint != tintKey else { return }
+                appliedTemplateTint = tintKey
+                templateTintApplyCount += 1
+                image.contentTintColor = tint
+                return
+            }
+            // 1 to 3 colors, all valid, else none (the tint), as the web renderer and the builder refuse.
+            let given = node.props["symbolColors"]?.arrayValue ?? []
+            let parsed = given.compactMap(\.sceneColor)
+            let palette = (1...3).contains(given.count) && parsed.count == given.count ? parsed : []
+            let colors = mode == "palette" && !palette.isEmpty ? palette : [tint]
+            appliedTemplateTint = nil
+            if image.contentTintColor != nil { image.contentTintColor = nil }
+            let symbolKey = SymbolKey(name: name, mode: mode, side: side, colors: colors.map(ColorKey.init))
+            if drawnSymbol == symbolKey { return }
+            var config = NSImage.SymbolConfiguration(pointSize: side, weight: .regular)
+            switch mode {
+            case "hierarchical": config = config.applying(NSImage.SymbolConfiguration(hierarchicalColor: tint))
+            case "palette": config = config.applying(NSImage.SymbolConfiguration(paletteColors: colors))
+            // The tone first, so a layer the symbol leaves uncolored (a cloud) takes it, not black.
+            default: config = config.applying(NSImage.SymbolConfiguration(paletteColors: colors)).applying(.preferringMulticolor())
+            }
+            image.image = systemSymbol(named: name)?.withSymbolConfiguration(config)
+            drawnSymbol = symbolKey
+            symbolBuildCount += 1
         }
-        // 1 to 3 colors, all valid, else none (the tint), as the web renderer and the builder refuse.
-        let given = node.props["symbolColors"]?.arrayValue ?? []
-        let parsed = given.compactMap(\.sceneColor)
-        let palette = (1...3).contains(given.count) && parsed.count == given.count ? parsed : []
-        let colors = mode == "palette" && !palette.isEmpty ? palette : [tint]
-        image.contentTintColor = nil
-        if let drawn = drawnSymbol, drawn.name == name, drawn.mode == mode, drawn.side == side, drawn.colors == colors { return }
-        var config = NSImage.SymbolConfiguration(pointSize: side, weight: .regular)
-        switch mode {
-        case "hierarchical": config = config.applying(NSImage.SymbolConfiguration(hierarchicalColor: tint))
-        case "palette": config = config.applying(NSImage.SymbolConfiguration(paletteColors: colors))
-        // The tone first, so a layer the symbol leaves uncolored (a cloud) takes it, not black.
-        default: config = config.applying(NSImage.SymbolConfiguration(paletteColors: colors)).applying(.preferringMulticolor())
-        }
-        image.image = systemSymbol(named: name)?.withSymbolConfiguration(config)
-        drawnSymbol = (name, mode, side, colors)
     }
 
     override var contentNaturalWidth: CGFloat? { side }
     override func contentHeight(width: CGFloat) -> CGFloat { side }
     override func layoutContent(in rect: CGRect) {
-        image.frame = CGRect(x: rect.minX, y: rect.midY - side / 2, width: side, height: side).integral
+        let targetFrame = CGRect(x: rect.minX, y: rect.midY - side / 2, width: side, height: side).integral
+        if image.frame != targetFrame {
+            image.frame = targetFrame
+            layoutFrameApplyCount += 1
+        }
     }
 }

@@ -1,11 +1,10 @@
 //! The reducer: [`Coordinator::reduce`] takes an [`Event`] (a request, or the
 //! result of I/O the caller ran) and returns the [`Effect`]s to run, in order.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use crate::event::{
-    AfterTeams, AuthFailure, Effect, Event, Persisted, RestoreTicket, SignInFlow, TokenReadKind,
+    AfterTeams, AuthFailure, Effect, Event, Persisted, RestoreTicket, TokenReadKind,
 };
 use crate::machine::Refusal;
 use crate::model::{
@@ -17,10 +16,12 @@ use crate::phase::team_scope_recovery_delay;
 mod restore;
 mod session;
 mod sign_in;
+mod small_tickets;
 pub(crate) mod state;
 pub(crate) mod table;
 mod teams;
 
+use small_tickets::{SmallFlowMap, SmallU64Set};
 use state::{
     Backoff, DebugCredentials, Generations, Loading, PendingCode, RecoveryLoop, Restore, Session,
     Teams, TokenCache,
@@ -45,12 +46,12 @@ pub struct Coordinator {
     last_sign_out_reason: Option<String>,
     generations: Generations,
     /// The sign-in flows begun and not yet finished, by attempt.
-    active_sign_in_flows: BTreeMap<u64, SignInFlow>,
+    active_sign_in_flows: SmallFlowMap,
     /// The sign-out epochs whose credential capture has not answered yet.
-    pending_sign_out_captures: BTreeSet<u64>,
+    pending_sign_out_captures: SmallU64Set,
     last_published_team_scope: Option<TeamScope>,
     /// The team reads issued and not yet answered, by id.
-    pending_team_reads: BTreeSet<u64>,
+    pending_team_reads: SmallU64Set,
     backoff: Backoff,
     recovery: RecoveryLoop,
     rng: u64,
@@ -77,10 +78,10 @@ impl Coordinator {
             debug_credentials: DebugCredentials::None,
             last_sign_out_reason: None,
             generations: Generations::default(),
-            active_sign_in_flows: BTreeMap::new(),
-            pending_sign_out_captures: BTreeSet::new(),
+            active_sign_in_flows: SmallFlowMap::new(),
+            pending_sign_out_captures: SmallU64Set::new(),
             last_published_team_scope: None,
-            pending_team_reads: BTreeSet::new(),
+            pending_team_reads: SmallU64Set::new(),
             backoff: Backoff::Clear,
             recovery: RecoveryLoop::Idle,
             rng: jitter_seed | 1,
@@ -154,7 +155,7 @@ impl Coordinator {
     /// possibly empty token store: a reader's empty read is then transient.
     pub fn session_token_transition_is_active(&self) -> bool {
         let sign_in_owns_store =
-            self.active_sign_in_flows.values().any(|flow| self.flow_is_current(*flow));
+            self.active_sign_in_flows.any_value(|flow| self.flow_is_current(*flow));
         let validation_owns_store = match self.restore {
             Restore::Idle => false,
             Restore::Running { .. } => self.session.is_restoring() || self.is_authenticated(),
@@ -278,7 +279,7 @@ impl Coordinator {
                     self.finish_restore(&mut fx);
                 } else {
                     fx.push(Effect::ProbeStoredTokens(RestoreTicket {
-                        failed_read_retries: ticket.failed_read_retries + 1,
+                        failed_read_retries: ticket.failed_read_retries.saturating_add(1),
                         ..ticket
                     }));
                 }

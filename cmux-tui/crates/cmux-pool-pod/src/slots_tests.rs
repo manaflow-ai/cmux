@@ -328,3 +328,50 @@ fn another_pods_dirs_slots_are_not_ours() {
     assert_eq!(two.state(&slot("a")).unwrap(), None);
     assert_eq!(one.list().unwrap(), vec![(slot("a"), SlotState::Running)]);
 }
+
+#[test]
+fn sanitize_and_slot_from_unit_differential_parity() {
+    fn ref_sanitize(name: &str) -> String {
+        let mut out: String = name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+            .collect();
+        out.truncate(40);
+        let out = out.trim_matches('-').to_owned();
+        if out.is_empty() { "pod".to_owned() } else { out }
+    }
+
+    let names = [
+        "",
+        "---",
+        "///...///",
+        "Hello_World-42",
+        "lane/perf-rust-wave49b-very-long-branch-name-exceeding-forty-characters",
+        "---leading-and-trailing---",
+        "日本語/branch/名前",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbb",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ];
+    for name in names {
+        assert_eq!(crate::sanitize(name), ref_sanitize(name), "name={name:?}");
+    }
+
+    let units = [
+        "cmux_pod_a_b_1.slice",
+        "cmux_pod_a-b.slice",
+        "cmux_pod_.slice",
+        "cmux_pod__bad.slice",
+        "cmux_pod_-bad.slice",
+        "cmux_pod_UPPER.slice",
+        "other_a.slice",
+        "cmux_pod_a.service",
+        "cmux_pod_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.slice",
+    ];
+    for unit in units {
+        let ref_parsed = unit
+            .strip_prefix(UNIT_PREFIX)
+            .and_then(|s| s.strip_suffix(".slice"))
+            .and_then(|t| Slot::parse(&t.replace('_', "-")).ok());
+        assert_eq!(Slot::from_unit(unit), ref_parsed, "unit={unit:?}");
+    }
+}

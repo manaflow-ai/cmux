@@ -51,6 +51,7 @@ async fn initialize_sent(dir: &Path, session: &str, managed: Option<bool>) -> Va
 
 #[tokio::test]
 async fn a_host_started_after_a_forced_off_asks_claude_for_no_suggestions() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("managed-suggestions");
     // Nothing forced and no settings file: suggestions are on, so the request asks for them.
     let unforced = initialize_sent(&dir, "s-unforced", None).await;

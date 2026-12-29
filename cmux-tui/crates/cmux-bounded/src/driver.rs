@@ -1,7 +1,7 @@
 //! The [`Driver`]: arms each state's bound on entry, fires its recovery edge when it passes.
 
-use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use cmux_deadline::{Clock, Deadline};
@@ -133,16 +133,16 @@ impl<M: BoundedMachine, I: Clock> Driver<M, I> {
             return None;
         }
         let (bound, why) = (armed.bound, armed.why);
-        let waited = now.saturating_duration_since(self.entered);
-        let state = M::label(self.machine.state());
-        let before = self.machine.state().clone();
         // `wait` is a pure function of the state, so the event is read again rather than kept
         // (an event need not be Clone).
-        let Wait::Bounded { on_expiry, .. } = M::wait(&before) else {
+        let Wait::Bounded { on_expiry, .. } = M::wait(self.machine.state()) else {
             // The state changed under the driver without a step; take its own wait from now.
             self.enter(now);
             return None;
         };
+        let waited = now.saturating_duration_since(self.entered);
+        let state = M::label(self.machine.state());
+        let before = self.machine.state().clone();
         self.machine.step(on_expiry);
         let stayed = *self.machine.state() == before;
         if stayed {
@@ -155,14 +155,8 @@ impl<M: BoundedMachine, I: Clock> Driver<M, I> {
         }
         // Re-arm even when it stayed, so a broken edge waits its bound again instead of spinning.
         self.enter(now);
-        let overran = WaitOverran {
-            machine: M::NAME,
-            state,
-            bound,
-            waited,
-            why,
-            to: M::label(self.machine.state()),
-        };
+        let to = if stayed { state.clone() } else { M::label(self.machine.state()) };
+        let overran = WaitOverran { machine: M::NAME, state, bound, waited, why, to };
         record(&overran);
         self.overruns.push(overran.clone());
         Some(overran)
@@ -210,7 +204,8 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-static OVERRUNS: Mutex<BTreeMap<&'static str, u64>> = Mutex::new(BTreeMap::new());
+static OVERRUN_TOTAL: AtomicU64 = AtomicU64::new(0);
+static OVERRUNS: Mutex<Vec<(&'static str, u64)>> = Mutex::new(Vec::new());
 
 fn record(overran: &WaitOverran) {
     tracing::warn!(
@@ -223,20 +218,30 @@ fn record(overran: &WaitOverran) {
         to = %overran.to,
         "wait overran its bound; recovery edge fired"
     );
+    let _ = OVERRUN_TOTAL
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(n.saturating_add(1)));
     let mut counts = OVERRUNS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let count = counts.entry(overran.machine).or_default();
-    *count = count.saturating_add(1);
+    if let Some((_, count)) = counts
+        .iter_mut()
+        .find(|(name, _)| std::ptr::eq(*name, overran.machine) || *name == overran.machine)
+    {
+        *count = count.saturating_add(1);
+    } else {
+        counts.push((overran.machine, 1));
+    }
 }
 
 /// How many waits of `machine` overran their bound in this process (a chaos harness or test
 /// reads it before and after a fault).
 pub fn overrun_count(machine: &str) -> u64 {
     let counts = OVERRUNS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    counts.get(machine).copied().unwrap_or(0)
+    counts
+        .iter()
+        .find(|(name, _)| std::ptr::eq(*name, machine) || *name == machine)
+        .map_or(0, |(_, count)| *count)
 }
 
 /// Every machine's overruns in this process.
 pub fn overrun_total() -> u64 {
-    let counts = OVERRUNS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    counts.values().sum()
+    OVERRUN_TOTAL.load(Ordering::Relaxed)
 }

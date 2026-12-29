@@ -9,30 +9,51 @@ pub fn is_bidi_control(c: char) -> bool {
     )
 }
 
+#[inline]
+fn is_printable_ascii(b: u8) -> bool {
+    (0x20..=0x7e).contains(&b)
+}
+
 /// Text from the hub or a viewer, safe to print to a terminal or the journal: C0 and C1
 /// controls, whole ANSI escape sequences (CSI, OSC and the like) and bidi controls removed.
 pub fn printable(text: &str) -> String {
+    let bytes = text.as_bytes();
+    if bytes.iter().all(|&b| is_printable_ascii(b)) {
+        return text.to_owned();
+    }
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let start = pos;
+        while bytes.get(pos).is_some_and(|&b| is_printable_ascii(b)) {
+            pos = pos.saturating_add(1);
+        }
+        if pos > start
+            && let Some(run) = text.get(start..pos)
+        {
+            out.push_str(run);
+        }
+        let Some(rest) = text.get(pos..) else { break };
+        let mut chars = rest.chars();
+        let Some(c) = chars.next() else { break };
         match c {
             '\u{1b}' => match chars.next() {
                 // CSI: parameters and intermediates, then one final character in @..~.
                 Some('[') => {
-                    for c in chars.by_ref() {
-                        if ('@'..='~').contains(&c) {
+                    for ch in chars.by_ref() {
+                        if ('@'..='~').contains(&ch) {
                             break;
                         }
                     }
                 }
                 // OSC, DCS, SOS, PM, APC: a string ended by BEL or ESC \.
                 Some(']' | 'P' | 'X' | '^' | '_') => {
-                    while let Some(c) = chars.next() {
-                        if c == '\u{7}' {
+                    while let Some(ch) = chars.next() {
+                        if ch == '\u{7}' {
                             break;
                         }
-                        if c == '\u{1b}' {
-                            if chars.peek() == Some(&'\\') {
+                        if ch == '\u{1b}' {
+                            if chars.as_str().starts_with('\\') {
                                 chars.next();
                             }
                             break;
@@ -45,6 +66,11 @@ pub fn printable(text: &str) -> String {
             c if c.is_control() || is_bidi_control(c) => {}
             c => out.push(c),
         }
+        let consumed = rest.len().saturating_sub(chars.as_str().len());
+        if consumed == 0 {
+            break;
+        }
+        pos = pos.saturating_add(consumed);
     }
     out
 }

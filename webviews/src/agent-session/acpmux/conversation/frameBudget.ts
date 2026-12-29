@@ -87,7 +87,7 @@ export class FrameBudgetState {
     if (!(gap > 0) || gap >= AWAY_GAP) return false;
     const over = gap - 2 * FRAME;
     if (over > 0) this.miss(over, now);
-    else this.healthySince ??= now;
+    else if (this.healthySince === undefined) this.healthySince = now;
     return this.decide(now);
   }
 

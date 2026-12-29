@@ -102,11 +102,11 @@ export function HistoryScreen({
         </Tabs>
       )}
       {shown === "queue" && queue ? (
-        <QueueScreen {...queue} cache={queueCache} {...(now !== undefined ? { now } : {})} />
+        <QueueScreen {...queue} cache={queueCache} now={now ?? queue.now} />
       ) : shown === "ledger" && ledger ? (
-        <LedgerScreen {...ledger} cache={ledgerCache} {...(now !== undefined ? { now } : {})} />
+        <LedgerScreen {...ledger} cache={ledgerCache} now={now ?? ledger.now} />
       ) : shown === "team" && team ? (
-        <TeamAuditScreen {...team} {...(now !== undefined ? { now } : {})} />
+        <TeamAuditScreen {...team} now={now ?? team.now} />
       ) : shown === "people" && directory ? (
         <TeamDirectoryScreen {...directory} />
       ) : (
@@ -115,9 +115,9 @@ export function HistoryScreen({
           onOpen={onOpen}
           // Each chat opens through Open Chat, as a click does: in a new workspace of this space.
           onBring={(keys) => Promise.all(keys.map((key) => Promise.resolve(onOpen(key)))).then(() => undefined)}
-          {...(onOpenInTerminal ? { onOpenInTerminal } : {})}
-          {...(onViewOnly ? { onViewOnly } : {})}
-          {...(now !== undefined ? { now } : {})}
+          onOpenInTerminal={onOpenInTerminal}
+          onViewOnly={onViewOnly}
+          now={now}
         />
       )}
     </div>

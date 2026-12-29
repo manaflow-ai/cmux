@@ -200,7 +200,8 @@ pub fn model_name(id: &str) -> String {
     if base.ends_with(']')
         && let Some(open) = base.rfind('[')
     {
-        context = base.get(open + 1..base.len() - 1).map(str::to_uppercase);
+        context =
+            base.get(open.saturating_add(1)..base.len().saturating_sub(1)).map(str::to_uppercase);
         base.truncate(open);
     }
     let mut parts = tokens(&base);
@@ -219,7 +220,7 @@ pub fn model_name(id: &str) -> String {
         && let [.., year, month, day] = parts.as_slice()
         && is_date([*year, *month, *day])
     {
-        parts.truncate(parts.len() - 3);
+        parts.truncate(parts.len().saturating_sub(3));
     }
     if parts.is_empty() {
         return id.to_owned();

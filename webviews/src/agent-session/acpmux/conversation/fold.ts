@@ -4,8 +4,9 @@
 // Reduce Motion, host animation switches (`data-agent-motion="off"`, `data-cmux-motion` off or reduced, a 0 ms token) and pages without Web Animations skip the fade.
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { motionToken } from "../../../ui/motion/motionTokens";
-import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 import { isAgentMotionOff } from "../../shared/motion";
 import { EXIT_EASING, exitLeadMs } from "./exitLead";
@@ -76,13 +77,16 @@ export const foldMotion = {
 
 /// Whether a fold may move now: the pane's switch, Reduce Motion, and the app's motion gate (`data-cmux-motion`, as ui/motion/motionMode.ts reads it).
 function motionAllowed(): boolean {
-  const gate = typeof document === "undefined" ? undefined : document.documentElement.dataset.cmuxMotion;
-  return !isAgentMotionOff() && gate !== "off" && gate !== "reduced" && !foldMotion.reducedMotion();
+  const doc = typeof document === "undefined" ? undefined : document;
+  const gate = doc?.documentElement.dataset.cmuxMotion;
+  return (
+    !isPageHidden(doc) && !isAgentMotionOff() && gate !== "off" && gate !== "reduced" && !foldMotion.reducedMotion()
+  );
 }
 
 /// How long a fold on `node` plays; 0 means it applies at once.
 export function foldMs(node: HTMLElement | null): number {
-  if (!node || typeof node.animate !== "function" || !motionAllowed()) return 0;
+  if (!node || typeof node.animate !== "function" || isPageHidden(node.ownerDocument) || !motionAllowed()) return 0;
   return foldMotion.duration(node);
 }
 
@@ -250,13 +254,21 @@ export function useFold(open: boolean, animates: () => boolean = always, fadeIn 
     animation.oncancel = land;
     settling.set(node, land);
     // Reduce Motion can leave fade tokens nonzero while the move token is zero: the fade lands at once.
-    stopMotionWatch.current = observeRootAttributes(
-      node.ownerDocument,
-      ["style", "data-agent-motion", "data-cmux-motion"],
-      () => {
-        if (running.current === animation && foldMs(node) <= 0) land();
-      },
-    );
+    // Parking/hiding the tab mid-fold also lands it immediately so no animation or observer lingers.
+    const doc = node.ownerDocument;
+    const stopPolicy = observeRootAttributes(doc, ["style", "data-agent-motion", "data-cmux-motion"], () => {
+      if (running.current === animation && foldMs(node) <= 0) land();
+    });
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden && running.current === animation) land();
+          }, doc)
+        : undefined;
+    stopMotionWatch.current = () => {
+      stopPolicy();
+      stopVisibility?.();
+    };
   }, [open]);
   useLayoutEffect(
     () => () => {

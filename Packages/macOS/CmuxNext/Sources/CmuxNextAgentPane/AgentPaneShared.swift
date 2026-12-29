@@ -1,4 +1,5 @@
 public import CmuxNextPages; public import CmuxNextSettings
+public import CmuxNextCompat
 public import CmuxNextDesign
 
 /// The app-wide objects every agent pane view shares, built once in the composition root and handed to each
@@ -37,6 +38,7 @@ public struct AgentPaneShared {
     /// Takes each chat's viewer annotations after each change (`annotations.changed`) and serves the
     /// viewers their lists (``ViewerAnnotationRelay``); nil (tests): no viewer annotations.
     public let viewerAnnotations: ViewerAnnotationRelay?
+    public let makeChatRowsHost: (@MainActor (String, @escaping @Sendable (String) -> Void) -> any ChatRowsHosting)?
 
     /// The defaults (tests): no open panel, a posting-process table of the pane's own, no apps, no grant, no flicker log, no focus log,
     /// a New Tab text of this value's own and no host marks.
@@ -44,9 +46,11 @@ public struct AgentPaneShared {
                 actAsMe: AgentPaneActAsMe? = nil, flickerLog: AgentPageFlickerLog? = nil, focusLoss: AgentPaneView.PageFocusLoss? = nil,
                 newTabText: AgentPaneNewTabText = AgentPaneNewTabText(), hostMarks: AgentPaneHostMarks? = nil,
                 computerUseState: (@MainActor () -> AgentPaneComputerUseState?)? = nil,
-                wireProjectPalette: (@MainActor (AgentPaneView) -> Void)? = nil, viewerAnnotations: ViewerAnnotationRelay? = nil) {
+                wireProjectPalette: (@MainActor (AgentPaneView) -> Void)? = nil, viewerAnnotations: ViewerAnnotationRelay? = nil,
+                makeChatRowsHost: (@MainActor (String, @escaping @Sendable (String) -> Void) -> any ChatRowsHosting)? = nil) {
         self.hostMarks = hostMarks
         self.viewerAnnotations = viewerAnnotations
+        self.makeChatRowsHost = makeChatRowsHost
         self.wireProjectPalette = wireProjectPalette
         self.openPanel = openPanel
         self.eventSources = eventSources
@@ -62,6 +66,9 @@ public struct AgentPaneShared {
 
     /// Hooks `view` to the shared objects that answer its page: the command palette and the viewer annotations.
     @MainActor func wire(_ view: AgentPaneView) {
+        if let makeChatRowsHost {
+            view.pageResources?.chatRows?.makeHost = { path, deliver in makeChatRowsHost(path, deliver) }
+        }
         wireProjectPalette?(view)
         if let relay = viewerAnnotations {
             view.pageEvents?.onViewerAnnotationsChanged = { [weak relay, weak view] value in

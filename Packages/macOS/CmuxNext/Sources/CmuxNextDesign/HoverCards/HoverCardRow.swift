@@ -117,6 +117,37 @@ extension HoverCardAccessory {
 /// text wraps keeps them on its first line (Lawrence 2026-10-21).
 @MainActor
 public final class HoverCardRowView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ConfigureKey: Equatable {
+        let content: HoverCardRowContent
+        let imageID: ObjectIdentifier?
+        let font: NSFont
+        let wrapWidth: CGFloat
+        let truncation: NSLineBreakMode
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let iconTint: ColorKey
+        let statusColor: ColorKey
+        let textColor: ColorKey
+        let additionsColor: ColorKey
+        let deletionsColor: ColorKey
+    }
+
     /// The default icon column: 13 pt, a step above the 10.5 pt caption.
     public static var iconSize: CGFloat { 13 }
     /// The gap from the icon column to the text: `Metrics.space2` in whole points. A density scale (#44449) can make
@@ -145,6 +176,10 @@ public final class HoverCardRowView: NSView {
     public let accessoryView = HoverCardAccessoryView()
     private let stack = NSStackView()
     public private(set) var content = HoverCardRowContent(text: "")
+    private var appliedConfigureKey: ConfigureKey?
+    private var appliedColorKey: AppliedColorKey?
+    var onConfigure: (@MainActor () -> Void)?
+    var onApplyColors: (@MainActor () -> Void)?
 
     public init() {
         icon = iconView
@@ -192,23 +227,29 @@ public final class HoverCardRowView: NSView {
     /// sizes in one pass); `font` the text's (a running time takes digits of one width).
     public func configure(_ content: HoverCardRowContent, image: NSImage?, font: NSFont = Typography.body,
                           wrapWidth: CGFloat = 0, truncation: NSLineBreakMode = .byTruncatingTail) {
-        self.content = content
-        icon.image = image
-        icon.isHidden = image == nil
-        statusLabel.stringValue = content.status ?? ""
-        statusLabel.isHidden = (content.status ?? "").isEmpty
-        textLabel.stringValue = content.text
-        textLabel.font = font
-        textLabel.maximumNumberOfLines = content.lines
-        textLabel.truncatesLastVisibleLine = true
-        textLabel.lineBreakMode = content.lines > 1 ? .byWordWrapping : truncation
-        textLabel.preferredMaxLayoutWidth = content.lines > 1 ? wrapWidth : 0
-        additionsLabel.stringValue = content.additionsText ?? ""
-        additionsLabel.isHidden = content.additions == nil
-        deletionsLabel.stringValue = content.deletionsText ?? ""
-        deletionsLabel.isHidden = content.deletions == nil
-        accessoryView.accessory = content.accessory
-        accessoryView.isHidden = content.accessory == nil
+        let key = ConfigureKey(content: content, imageID: image.map(ObjectIdentifier.init), font: font,
+                               wrapWidth: wrapWidth, truncation: truncation)
+        if appliedConfigureKey != key {
+            appliedConfigureKey = key
+            self.content = content
+            icon.image = image
+            icon.isHidden = image == nil
+            statusLabel.stringValue = content.status ?? ""
+            statusLabel.isHidden = (content.status ?? "").isEmpty
+            textLabel.stringValue = content.text
+            textLabel.font = font
+            textLabel.maximumNumberOfLines = content.lines
+            textLabel.truncatesLastVisibleLine = true
+            textLabel.lineBreakMode = content.lines > 1 ? .byWordWrapping : truncation
+            textLabel.preferredMaxLayoutWidth = content.lines > 1 ? wrapWidth : 0
+            additionsLabel.stringValue = content.additionsText ?? ""
+            additionsLabel.isHidden = content.additions == nil
+            deletionsLabel.stringValue = content.deletionsText ?? ""
+            deletionsLabel.isHidden = content.deletions == nil
+            accessoryView.accessory = content.accessory
+            accessoryView.isHidden = content.accessory == nil
+            onConfigure?()
+        }
         applyColors()
     }
 
@@ -223,12 +264,27 @@ public final class HoverCardRowView: NSView {
     /// Recolors the row in its theme scope; the card runs it on adopt and on every theme change.
     public func applyColors() {
         performWithTheme {
-            icon.contentTintColor = content.iconTone?.color
+            let iconTint = content.iconTone?.color
                 ?? content.iconMachine.flatMap { MachineColor(name: $0).pickedColor } ?? Palette.textSecondary
-            statusLabel.textColor = content.statusTone.color
-            textLabel.textColor = content.ink.color
-            additionsLabel.textColor = HoverCardTone.success.color
-            deletionsLabel.textColor = HoverCardTone.danger.color
+            let statusColor = content.statusTone.color
+            let textColor = content.ink.color
+            let additionsColor = HoverCardTone.success.color
+            let deletionsColor = HoverCardTone.danger.color
+            let key = AppliedColorKey(
+                iconTint: ColorKey(iconTint),
+                statusColor: ColorKey(statusColor),
+                textColor: ColorKey(textColor),
+                additionsColor: ColorKey(additionsColor),
+                deletionsColor: ColorKey(deletionsColor)
+            )
+            guard appliedColorKey != key else { return }
+            appliedColorKey = key
+            icon.contentTintColor = iconTint
+            statusLabel.textColor = statusColor
+            textLabel.textColor = textColor
+            additionsLabel.textColor = additionsColor
+            deletionsLabel.textColor = deletionsColor
+            onApplyColors?()
         }
         accessoryView.applyColors()
     }

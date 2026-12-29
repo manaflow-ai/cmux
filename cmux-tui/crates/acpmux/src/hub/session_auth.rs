@@ -98,8 +98,8 @@ pub(crate) fn turn_evidence(last: &Value) -> Option<TurnEvidence> {
 fn session_evidence(meta: &SessionMeta) -> Option<TurnEvidence> {
     let last = meta.last_turn.as_ref();
     if let Some(change) = &meta.auth_change
-        && last.and_then(|v| v.get("turnId")).and_then(Value::as_str) == change.turn_id.as_deref()
-        && last.and_then(|v| v.get("endedAt")).and_then(Value::as_u64) == change.ended_at
+        && last.and_then(|v| v.get_str("turnId")) == change.turn_id
+        && last.and_then(|v| v.get_u64("endedAt")) == change.ended_at
     {
         return Some(TurnEvidence {
             state: State::Unknown,
@@ -108,7 +108,7 @@ fn session_evidence(meta: &SessionMeta) -> Option<TurnEvidence> {
             credential: None,
         });
     }
-    last.and_then(turn_evidence)
+    last.map(crate::store::CompactJson::to_value).as_ref().and_then(turn_evidence)
 }
 
 impl Hub {
@@ -367,8 +367,8 @@ fn mark_credentials_changed(meta: &mut SessionMeta, at: u64) {
     let last = meta.last_turn.as_ref();
     meta.auth_change = Some(crate::store::AuthChange {
         at,
-        turn_id: last.and_then(|v| v.get("turnId")).and_then(Value::as_str).map(str::to_owned),
-        ended_at: last.and_then(|v| v.get("endedAt")).and_then(Value::as_u64),
+        turn_id: last.and_then(|v| v.get_str("turnId")),
+        ended_at: last.and_then(|v| v.get_u64("endedAt")),
     });
 }
 
@@ -786,11 +786,9 @@ impl Hub {
             .await
             .unwrap_or(None);
             if let (Some(at), Some((id, evidence))) = (changed, facts.turn.as_mut()) {
-                let source_turn_id = self
-                    .resolve(id)
-                    .ok()
-                    .and_then(|s| s.read_meta(|m| m.last_turn.clone()))
-                    .and_then(|v| v.get("turnId").and_then(Value::as_str).map(str::to_owned));
+                let source_turn_id = self.resolve(id).ok().and_then(|s| {
+                    s.read_meta(|m| m.last_turn.as_ref().and_then(|v| v.get_str("turnId")))
+                });
                 if let Ok(changed_session) = self.resolve(id) {
                     let current = {
                         let mut meta =
@@ -800,14 +798,12 @@ impl Hub {
                         if meta
                             .last_turn
                             .as_ref()
+                            .map(crate::store::CompactJson::to_value)
+                            .as_ref()
                             .and_then(turn_evidence)
                             .is_some_and(|t| t.at == after)
-                            && meta
-                                .last_turn
-                                .as_ref()
-                                .and_then(|v| v.get("turnId"))
-                                .and_then(Value::as_str)
-                                == source_turn_id.as_deref()
+                            && meta.last_turn.as_ref().and_then(|v| v.get_str("turnId"))
+                                == source_turn_id
                         {
                             mark_credentials_changed(&mut meta, at);
                         }

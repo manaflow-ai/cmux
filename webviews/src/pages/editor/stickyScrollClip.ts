@@ -93,22 +93,30 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
     if (linesContent) scrollObserver.observe(linesContent, { attributes: true, attributeFilter: ["style"] });
   };
 
-  const measureStickyHeight = (): number => {
+  const measureStickyHeight = (fromObserver = false): number | undefined => {
     if (!stickyWidget || !stickyWidget.isConnected || stickyWidget.style.display === "none") return 0;
     const styleHeight = parsePx(stickyWidget.style.height);
     if (styleHeight <= 0) return 0;
     const rectHeight = stickyWidget.getBoundingClientRect().height;
+    // Ignore hidden-tab 0x0 collapse so --cmux-sticky-height does not flash to 0px across tab switches.
+    if (fromObserver && rectHeight <= 0 && hostDom.clientWidth <= 0 && hostDom.clientHeight <= 0 && stickyHeight > 0) {
+      return undefined;
+    }
     return rectHeight > 0 ? Math.ceil(rectHeight) : styleHeight;
   };
 
-  const syncStickyHeight = () => {
-    const nextHeight = measureStickyHeight();
+  const applyStickyHeight = (nextHeight: number | undefined) => {
+    if (nextHeight === undefined) return;
     if (nextHeight !== stickyHeight) {
       stickyHeight = nextHeight;
       editorEl?.style.setProperty("--cmux-sticky-height", `${stickyHeight}px`);
       setScrollObserved(stickyHeight > 0 && !isPageHidden(doc));
     }
     applyClips();
+  };
+
+  const syncStickyHeight = () => {
+    applyStickyHeight(measureStickyHeight(false));
   };
 
   const onStickyChange = () => {
@@ -119,8 +127,18 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
     syncStickyHeight();
   };
 
+  const onStickyResize = (): (() => void) | undefined => {
+    if (isPageHidden(doc)) {
+      pendingSync = true;
+      return undefined;
+    }
+    const nextHeight = measureStickyHeight(true);
+    if (nextHeight === undefined) return undefined;
+    return () => applyStickyHeight(nextHeight);
+  };
+
   const stickyStyleObserver = typeof MutationObserver === "function" ? new MutationObserver(onStickyChange) : null;
-  const stickyResizeObserver = createSharedResizeObserver(onStickyChange);
+  const stickyResizeObserver = createSharedResizeObserver(onStickyResize);
 
   const bindStickyWidget = () => {
     const found =

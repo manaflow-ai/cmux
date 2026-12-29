@@ -37,17 +37,24 @@ export function cloudPickerState(served: CloudServed | undefined, harness: strin
   return ready === undefined ? undefined : ready ? "ready" : "disconnected";
 }
 
-/// The picker's note for a locked Cloud family, drawn beside its Connect action (ModelPicker `signInActionFor`). The
-/// labels live here, not in a module map, so the connection check follows them one hop to that drawing.
+const CLOUD_REASON_LABELS = {
+  none: "composer.envNotConnected",
+  signedOut: "turn.signInAgain",
+  off: "picker.cloud.connectionOff",
+  cloudOff: "picker.cloud.connectionOff",
+} as const satisfies Record<CloudConnectionReason, string>;
+
+const EMPTY_CLOUD_SERVED_OPTS: {
+  watchKey?: typeof watchPageKey;
+  isKey?: typeof pageIsKey;
+  readMachine?(): string | null | undefined;
+  environment?: string;
+} = {};
+
+/// The picker's note for a locked Cloud family, drawn beside its Connect action (ModelPicker `signInActionFor`).
 export function cloudPickerReason(served: CloudServed | undefined, harness: string) {
-  const reasonLabels = {
-    none: "composer.envNotConnected",
-    signedOut: "turn.signInAgain",
-    off: "picker.cloud.connectionOff",
-    cloudOff: "picker.cloud.connectionOff",
-  } as const satisfies Record<CloudConnectionReason, string>;
   const family = cloudPickerFamily(served, harness);
-  return reasonLabels[(family && served?.reasons?.[family]) || "none"];
+  return CLOUD_REASON_LABELS[(family && served?.reasons?.[family]) || "none"];
 }
 
 /// No readiness answer (including a host that predates runnableFamilies) leaves the local picker.
@@ -158,7 +165,7 @@ export function useCloudServed(
     isKey?: typeof pageIsKey;
     readMachine?(): string | null | undefined;
     environment?: string;
-  } = {},
+  } = EMPTY_CLOUD_SERVED_OPTS,
 ) {
   const [served, setServed] = useState<CloudServed>();
   const reads = useRef(0);
@@ -177,27 +184,25 @@ export function useCloudServed(
       setServed(undefined);
     }
     if (machine === null) return;
-    void callRef
-      .current("cloud.setup.state", {
-        ...(machine ? { machine } : {}),
-        ...(environment ? { environment } : {}),
-      })
-      .then(
-        (reply) => {
-          if (id !== reads.current || readMachine?.() !== machine) return;
-          const next = readCloudServed(reply);
-          setServed(next);
-          const wanted = returned.current;
-          returned.current = undefined;
-          const state = wanted && cloudPickerState(next, wanted.family);
-          if (wanted && wanted.machine === machine && (state === "ready" || state === "pending")) wanted.onReady();
-        },
-        () => {
-          if (id !== reads.current) return;
-          returned.current = undefined;
-          setServed(undefined);
-        },
-      );
+    const stateParams: Record<string, unknown> = {};
+    if (machine) stateParams.machine = machine;
+    if (environment) stateParams.environment = environment;
+    void callRef.current("cloud.setup.state", stateParams).then(
+      (reply) => {
+        if (id !== reads.current || readMachine?.() !== machine) return;
+        const next = readCloudServed(reply);
+        setServed(next);
+        const wanted = returned.current;
+        returned.current = undefined;
+        const state = wanted && cloudPickerState(next, wanted.family);
+        if (wanted && wanted.machine === machine && (state === "ready" || state === "pending")) wanted.onReady();
+      },
+      () => {
+        if (id !== reads.current) return;
+        returned.current = undefined;
+        setServed(undefined);
+      },
+    );
   }, [environment, readMachine]);
   const disarm = useCallback(() => {
     pendingReturn.current?.unwatch();
@@ -238,20 +243,17 @@ export function useCloudServed(
         }),
       };
       pendingReturn.current = wanted;
-      void callRef
-        .current("cloud.connect", {
-          family,
-          ...(machine ? { machine } : {}),
-          ...(environment ? { environment } : {}),
-        })
-        .catch(() => {
-          if (pendingReturn.current === wanted) disarm();
-        });
+      const connectParams: Record<string, unknown> = { family };
+      if (machine) connectParams.machine = machine;
+      if (environment) connectParams.environment = environment;
+      void callRef.current("cloud.connect", connectParams).catch(() => {
+        if (pendingReturn.current === wanted) disarm();
+      });
     },
     [active, disarm, environment, isKey, read, readMachine, watchKey],
   );
   return useMemo(
-    () => ({ ...(active && served ? { served } : {}), refresh, openSettings }),
+    () => (active && served ? { served, refresh, openSettings } : { refresh, openSettings }),
     [active, served, refresh, openSettings],
   );
 }

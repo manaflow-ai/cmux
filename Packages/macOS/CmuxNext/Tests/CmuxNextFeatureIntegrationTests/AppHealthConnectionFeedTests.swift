@@ -1,5 +1,4 @@
 @testable import CmuxNextAppHealth
-import CmuxNextControl
 import CmuxNextWakeupsTestSupport
 import Testing
 

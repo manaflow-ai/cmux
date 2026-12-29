@@ -10,6 +10,36 @@ import CmuxNextDesign
 /// disconnected mount's reason is already plain words (the supervisor is unreachable): it draws as the
 /// one line, with no buttons.
 final class AppFailureNSView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let secondary: ColorKey
+        let tertiary: ColorKey
+        let accent: ColorKey
+        let font: NSFont
+        let scale: CGFloat
+    }
+
+    private struct MeasuredHeight {
+        let text: String
+        let font: NSFont?
+        let width: CGFloat
+        let height: CGFloat
+    }
+
     private let title = ChromeLabel(wrappingLabelWithString: "")
     private let location = ChromeLabel(wrappingLabelWithString: "")
     private let raw = ChromeLabel(wrappingLabelWithString: "")
@@ -21,7 +51,16 @@ final class AppFailureNSView: NSView {
     /// What Copy Error does with the raw reason: the general pasteboard; tests pass a recorder.
     private let copyText: @MainActor (String) -> Void
     private var shown: AppFailureCopy?
+    private var appliedDisconnectedReason: String?
     private var detailsOpen = false
+    private(set) var cachedButtonTitles: [ObjectIdentifier: (text: String, font: NSFont, color: NSColor)] = [:]
+    private var cachedTitleHeight: MeasuredHeight?
+    private var cachedLocationHeight: MeasuredHeight?
+    private var cachedRawHeight: MeasuredHeight?
+    private var appliedThemeKey: ThemeKey?
+    var measureWrappedHeight: @MainActor (ChromeLabel, CGFloat) -> CGFloat = { ceil($0.size(forWidth: $1).height) }
+    var onShowWrite: (@MainActor () -> Void)?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     init(copyText: @escaping @MainActor (String) -> Void = AppFailureNSView.copyToPasteboard) {
         self.copyText = copyText
@@ -54,34 +93,70 @@ final class AppFailureNSView: NSView {
 
     /// Shows `failure`'s words, or `disconnected`'s one plain line when the supervisor is unreachable.
     func show(failure: AppFailureCopy) {
-        guard failure != shown else { return }
+        guard failure != shown
+                || detailsOpen
+                || copyButton.title != AppsStrings.failureCopy
+                || reloadButton.isHidden != (onReload == nil) else { return }
         shown = failure
+        appliedDisconnectedReason = nil
         detailsOpen = false
-        title.stringValue = failure.title
-        location.stringValue = failure.location ?? ""
-        raw.stringValue = failure.detail
-        setTitle(reloadButton, AppsStrings.reload)
-        setTitle(copyButton, AppsStrings.failureCopy)
+        if title.stringValue != failure.title {
+            title.stringValue = failure.title
+            cachedTitleHeight = nil
+        }
+        let nextLocation = failure.location ?? ""
+        if location.stringValue != nextLocation {
+            location.stringValue = nextLocation
+            cachedLocationHeight = nil
+        }
+        if raw.stringValue != failure.detail {
+            raw.stringValue = failure.detail
+            cachedRawHeight = nil
+        }
+        performWithTheme {
+            let accent = Palette.accent
+            setTitle(reloadButton, AppsStrings.reload, color: accent)
+            setTitle(copyButton, AppsStrings.failureCopy, color: accent)
+        }
         refreshVisibility(buttons: true)
+        onShowWrite?()
     }
 
     /// The disconnected line: the reason alone, no buttons.
     func show(disconnected reason: String) {
+        guard shown != nil || appliedDisconnectedReason != reason || detailsOpen else { return }
         shown = nil
+        appliedDisconnectedReason = reason
         detailsOpen = false
-        title.stringValue = reason
-        location.stringValue = ""
-        raw.stringValue = ""
+        if title.stringValue != reason {
+            title.stringValue = reason
+            cachedTitleHeight = nil
+        }
+        if !location.stringValue.isEmpty {
+            location.stringValue = ""
+            cachedLocationHeight = nil
+        }
+        if !raw.stringValue.isEmpty {
+            raw.stringValue = ""
+            cachedRawHeight = nil
+        }
         refreshVisibility(buttons: false)
+        onShowWrite?()
     }
 
     private func refreshVisibility(buttons: Bool) {
-        location.isHidden = location.stringValue.isEmpty
-        reloadButton.isHidden = !(buttons && onReload != nil)
-        copyButton.isHidden = !buttons
-        detailsButton.isHidden = !buttons
-        raw.isHidden = !(buttons && detailsOpen)
-        setTitle(detailsButton, detailsOpen ? AppsStrings.failureHideDetails : AppsStrings.failureDetails)
+        let locationHidden = location.stringValue.isEmpty
+        if location.isHidden != locationHidden { location.isHidden = locationHidden }
+        let reloadHidden = !(buttons && onReload != nil)
+        if reloadButton.isHidden != reloadHidden { reloadButton.isHidden = reloadHidden }
+        if copyButton.isHidden != !buttons { copyButton.isHidden = !buttons }
+        if detailsButton.isHidden != !buttons { detailsButton.isHidden = !buttons }
+        let rawHidden = !(buttons && detailsOpen)
+        if raw.isHidden != rawHidden { raw.isHidden = rawHidden }
+        let detailsTitle = detailsOpen ? AppsStrings.failureHideDetails : AppsStrings.failureDetails
+        if detailsButton.title != detailsTitle {
+            performWithTheme { setTitle(detailsButton, detailsTitle, color: Palette.accent) }
+        }
         needsLayout = true
     }
 
@@ -90,7 +165,7 @@ final class AppFailureNSView: NSView {
     @objc private func copyError() {
         guard let detail = shown?.detail else { return }
         copyText(detail)
-        setTitle(copyButton, AppsStrings.failureCopied)
+        performWithTheme { setTitle(copyButton, AppsStrings.failureCopied, color: Palette.accent) }
     }
 
     @objc private func toggleDetails() {
@@ -110,13 +185,24 @@ final class AppFailureNSView: NSView {
     private var inset: CGFloat { Metrics.space4 }
     private var gap: CGFloat { Metrics.space1 }
 
+    private func resolvedHeight(for label: ChromeLabel, width: CGFloat, cache: inout MeasuredHeight?) -> CGFloat {
+        let text = label.stringValue
+        let font = label.font
+        if let cached = cache, cached.text == text, cached.font == font, cached.width == width {
+            return cached.height
+        }
+        let height = measureWrappedHeight(label, width)
+        cache = MeasuredHeight(text: text, font: font, width: width, height: height)
+        return height
+    }
+
     /// The row's height `width` points wide.
     func height(width: CGFloat) -> CGFloat {
         let inner = max(0, width - 2 * inset)
-        var height = Metrics.space2 + ceil(title.size(forWidth: inner).height)
-        if !location.isHidden { height += gap + ceil(location.size(forWidth: inner).height) }
+        var height = Metrics.space2 + resolvedHeight(for: title, width: inner, cache: &cachedTitleHeight)
+        if !location.isHidden { height += gap + resolvedHeight(for: location, width: inner, cache: &cachedLocationHeight) }
         if !copyButton.isHidden { height += gap + ceil(copyButton.fittingSize.height) }
-        if !raw.isHidden { height += gap + ceil(raw.size(forWidth: inner).height) }
+        if !raw.isHidden { height += gap + resolvedHeight(for: raw, width: inner, cache: &cachedRawHeight) }
         return height + Metrics.space2
     }
 
@@ -124,25 +210,27 @@ final class AppFailureNSView: NSView {
         super.layout()
         let inner = max(0, bounds.width - 2 * inset)
         var y = Metrics.space2
-        func place(_ label: ChromeLabel) {
-            let height = ceil(label.size(forWidth: inner).height)
-            label.frame = CGRect(x: inset, y: y, width: inner, height: height)
+        func place(_ label: ChromeLabel, cache: inout MeasuredHeight?) {
+            let height = resolvedHeight(for: label, width: inner, cache: &cache)
+            let nextFrame = CGRect(x: inset, y: y, width: inner, height: height)
+            if label.frame != nextFrame { label.frame = nextFrame }
             y += height + gap
         }
-        place(title)
-        if !location.isHidden { place(location) }
+        place(title, cache: &cachedTitleHeight)
+        if !location.isHidden { place(location, cache: &cachedLocationHeight) }
         if !copyButton.isHidden {
             var x = inset
             var rowHeight: CGFloat = 0
             for button in [reloadButton, copyButton, detailsButton] where !button.isHidden {
                 let size = button.fittingSize
-                button.frame = CGRect(x: x, y: y, width: ceil(size.width), height: ceil(size.height))
-                x = button.frame.maxX + Metrics.space3
+                let nextFrame = CGRect(x: x, y: y, width: ceil(size.width), height: ceil(size.height))
+                if button.frame != nextFrame { button.frame = nextFrame }
+                x = nextFrame.maxX + Metrics.space3
                 rowHeight = max(rowHeight, ceil(size.height))
             }
             y += rowHeight + gap
         }
-        if !raw.isHidden { place(raw) }
+        if !raw.isHidden { place(raw, cache: &cachedRawHeight) }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -156,12 +244,30 @@ final class AppFailureNSView: NSView {
     }
 
     private func applyTheme() {
+        let scale = window?.backingScaleFactor ?? 2
+        let font = Typography.caption
         performWithTheme {
-            title.textColor = Palette.textSecondary
-            location.textColor = Palette.textTertiary
-            raw.textColor = Palette.textTertiary
+            let secondary = Palette.textSecondary
+            let tertiary = Palette.textTertiary
+            let accent = Palette.accent
+            let key: ThemeKey?
+            if let secondaryKey = ColorKey(secondary),
+               let tertiaryKey = ColorKey(tertiary),
+               let accentKey = ColorKey(accent) {
+                key = ThemeKey(secondary: secondaryKey, tertiary: tertiaryKey, accent: accentKey, font: font, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            title.textColor = secondary
+            location.textColor = tertiary
+            raw.textColor = tertiary
+            for button in [reloadButton, copyButton, detailsButton] {
+                setTitle(button, button.title, color: accent)
+            }
+            appliedThemeKey = key
+            onApplyTheme?()
         }
-        for button in [reloadButton, copyButton, detailsButton] { setTitle(button, button.title) }
     }
 
     /// Copy Error's default: the raw reason on the general pasteboard, as plain text.
@@ -180,10 +286,22 @@ final class AppFailureNSView: NSView {
         return button
     }
 
-    private func setTitle(_ button: NSButton, _ text: String) {
-        let color = performWithTheme { Palette.accent }
-        button.title = text
-        button.attributedTitle = NSAttributedString(string: text, attributes: [.font: Typography.caption, .foregroundColor: color])
-        button.setAccessibilityLabel(text)
+    private func setTitle(_ button: NSButton, _ text: String, color: NSColor? = nil) {
+        let accent = color ?? performWithTheme { Palette.accent }
+        let font = Typography.caption
+        let id = ObjectIdentifier(button)
+        if let cached = cachedButtonTitles[id],
+           cached.text == text,
+           cached.font == font,
+           cached.color == accent,
+           button.attributedTitle.string == text {
+            return
+        }
+        cachedButtonTitles[id] = (text, font, accent)
+        if button.title != text {
+            button.title = text
+            button.setAccessibilityLabel(text)
+        }
+        button.attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: accent])
     }
 }

@@ -26,9 +26,27 @@ export function includedZdrHintTimes(facts: IncludedZdrHintFacts): number | unde
   const view = consentView(tiers);
   if (!view.show || !view.canAgree || view.multiplier === null) return undefined;
   // Any model the plan includes, not only the one the picker lists first.
-  const included = (tiers.offer ?? []).some(
-    (entry) => entry.agent && entry.model && facts.model === `${entry.agent}/${entry.model}`,
-  );
+  const model = facts.model;
+  const offer = tiers.offer;
+  if (!model || !offer || offer.length === 0) return undefined;
+  const modelLen = model.length;
+  let included = false;
+  for (let i = 0; i < offer.length; i += 1) {
+    const entry = offer[i]!;
+    const agent = entry.agent;
+    const entryModel = entry.model;
+    if (
+      agent &&
+      entryModel &&
+      agent.length + 1 + entryModel.length === modelLen &&
+      model.charCodeAt(agent.length) === 47 &&
+      model.startsWith(agent) &&
+      model.endsWith(entryModel)
+    ) {
+      included = true;
+      break;
+    }
+  }
   if (!included) return undefined;
   return view.multiplier;
 }
@@ -36,7 +54,18 @@ export function includedZdrHintTimes(facts: IncludedZdrHintFacts): number | unde
 /// The install's record that the hint was closed: one key in the page's storage, read by every pane.
 const KEY = "cmux.cloudIncluded.zdrHint.closed";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 let closedHere = false;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
+
 function closed(): boolean {
   if (closedHere) return true;
   try {
@@ -56,11 +85,15 @@ export const includedZdrHint = {
     } catch {
       // The page keeps `closedHere`.
     }
-    for (const listener of listeners) listener();
+    notifyListeners();
   },
   subscribe(listener: () => void) {
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    listenersSnapshot = null;
+    return () => {
+      listeners.delete(listener);
+      listenersSnapshot = null;
+    };
   },
   /// A test's clean slate.
   reset() {
@@ -70,7 +103,7 @@ export const includedZdrHint = {
     } catch {
       // Nothing was kept.
     }
-    for (const listener of listeners) listener();
+    notifyListeners();
   },
 };
 export function useIncludedZdrHintClosed(): boolean {

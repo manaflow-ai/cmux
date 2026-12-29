@@ -3,6 +3,11 @@
 //! Compiling one binary instead of one per `tests/*.rs` file avoids
 //! repeated rustc invocations and link steps for each test file.
 
+#[path = "../support/mod.rs"]
+mod support;
+
+#[path = "../acpmux_records.rs"]
+mod acpmux_records;
 #[path = "../approval_withdrawn.rs"]
 mod approval_withdrawn;
 #[path = "../exec.rs"]
@@ -13,6 +18,8 @@ mod no_credentials;
 mod serve_ends;
 #[path = "../shared_server.rs"]
 mod shared_server;
+#[path = "../through_bridge.rs"]
+mod through_bridge;
 
 #[test]
 fn every_test_file_in_tests_is_registered() {

@@ -4,6 +4,37 @@ public import AppKit
 /// theme: an 8 pt dot, a 13 pt ring with its percentage, or up to 12 bars 11 pt high.
 @MainActor
 public final class HoverCardAccessoryView: NSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let accessory: HoverCardAccessory?
+        let percentText: String
+        let percentFont: NSFont?
+        let space1: CGFloat
+    }
+
+    private struct ColorsKey: Equatable {
+        let mode: UInt8
+        let markFill: ColorKey?
+        let markStroke: ColorKey?
+        let trackStroke: ColorKey?
+        let labelColor: ColorKey
+    }
+
     public static let maxBars = 12
     public static let dotSize: CGFloat = 8
     private static let ringSize: CGFloat = 13
@@ -15,6 +46,11 @@ public final class HoverCardAccessoryView: NSView {
     private let track = CAShapeLayer()
     private let mark = CAShapeLayer()
     public let percentLabel = ChromeLabel(labelWithString: "")
+    private(set) var cachedPercentSize: (text: String, font: NSFont?, size: NSSize)?
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedColorsKey: ColorsKey?
+    var layoutApplyCount = 0
+    var colorsApplyCount = 0
     /// The row's text: on a first-baseline row the mark centers on its first line's capitals.
     public weak var line: (any ShownText)?
 
@@ -23,8 +59,10 @@ public final class HoverCardAccessoryView: NSView {
             guard accessory != oldValue else { return }
             invalidateIntrinsicContentSize()
             needsLayout = true
-            percentLabel.stringValue = accessory?.label ?? ""
-            percentLabel.isHidden = accessory?.label == nil
+            let nextText = accessory?.label ?? ""
+            if percentLabel.stringValue != nextText { percentLabel.stringValue = nextText }
+            let hidePercent = accessory?.label == nil
+            if percentLabel.isHidden != hidePercent { percentLabel.isHidden = hidePercent }
             applyColors()
         }
     }
@@ -33,12 +71,8 @@ public final class HoverCardAccessoryView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         let noActions: [String: any CAAction] = [
-            "bounds": NSNull(),
-            "position": NSNull(),
-            "path": NSNull(),
-            "fillColor": NSNull(),
-            "strokeColor": NSNull(),
-            "lineWidth": NSNull(),
+            "bounds": NSNull(), "position": NSNull(), "path": NSNull(),
+            "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(),
         ]
         for shape in [track, mark] {
             shape.fillColor = nil
@@ -72,12 +106,30 @@ public final class HoverCardAccessoryView: NSView {
 
     /// The percentage's natural size, rounded up so its last digit is never clipped.
     private var percentSize: NSSize {
+        let text = percentLabel.stringValue
+        let font = percentLabel.font
+        if let cached = cachedPercentSize, cached.text == text, cached.font == font {
+            return cached.size
+        }
         let size = percentLabel.attributedStringValue.size()
-        return NSSize(width: ceil(size.width) + 2, height: ceil(size.height))
+        let rounded = NSSize(width: ceil(size.width) + 2, height: ceil(size.height))
+        cachedPercentSize = (text, font, rounded)
+        return rounded
     }
 
     public override func layout() {
         super.layout()
+        let key = LayoutKey(
+            bounds: bounds,
+            accessory: accessory,
+            percentText: percentLabel.stringValue,
+            percentFont: percentLabel.font,
+            space1: Metrics.space1
+        )
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -100,7 +152,8 @@ public final class HoverCardAccessoryView: NSView {
                        endAngle: start - 2 * .pi * CGFloat(min(max(fraction, 0), 1)), clockwise: true)
             mark.path = arc
             let size = percentSize
-            percentLabel.frame = CGRect(x: Self.ringSize + Metrics.space1, y: midY - size.height / 2, width: size.width, height: size.height)
+            let labelFrame = CGRect(x: Self.ringSize + Metrics.space1, y: midY - size.height / 2, width: size.width, height: size.height)
+            if percentLabel.frame != labelFrame { percentLabel.frame = labelFrame }
         case .bars(let samples, _)?:
             // Bars stand on one baseline (the view is not flipped: y grows up), newest on the right.
             let path = CGMutablePath()
@@ -117,27 +170,62 @@ public final class HoverCardAccessoryView: NSView {
     }
 
     public func applyColors() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        var didApply = false
         performWithTheme {
             let tone = accessory?.tone.color ?? Palette.textSecondary
+            let labelColor = Palette.textSecondary
+            let mode: UInt8
+            let markFill: NSColor?
+            let markStroke: NSColor?
+            let trackStroke: NSColor?
             switch accessory {
             case .dot?, .bars?:
-                mark.fillColor = tone.cgColor
+                mode = 1
+                markFill = tone
+                markStroke = nil
+                trackStroke = nil
+            case .ring?:
+                mode = 2
+                markFill = nil
+                markStroke = tone
+                trackStroke = Palette.textTertiary.withAlphaComponent(0.35)
+            case nil:
+                mode = 0
+                markFill = nil
+                markStroke = nil
+                trackStroke = nil
+            }
+            let key = ColorsKey(
+                mode: mode,
+                markFill: markFill.map(ColorKey.init),
+                markStroke: markStroke.map(ColorKey.init),
+                trackStroke: trackStroke.map(ColorKey.init),
+                labelColor: ColorKey(labelColor)
+            )
+            guard appliedColorsKey != key else { return }
+            appliedColorsKey = key
+            colorsApplyCount += 1
+            didApply = true
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            switch accessory {
+            case .dot?, .bars?:
+                mark.fillColor = markFill?.cgColor
                 mark.strokeColor = nil
                 track.strokeColor = nil
             case .ring?:
                 mark.fillColor = nil
-                mark.strokeColor = tone.cgColor
+                mark.strokeColor = markStroke?.cgColor
                 mark.lineWidth = Self.ringWidth
-                track.strokeColor = Palette.textTertiary.withAlphaComponent(0.35).cgColor
+                track.strokeColor = trackStroke?.cgColor
                 track.lineWidth = Self.ringWidth
             case nil:
                 break
             }
-            percentLabel.textColor = Palette.textSecondary
+            CATransaction.commit()
+            percentLabel.textColor = labelColor
         }
-        needsLayout = true
+        if didApply { needsLayout = true }
     }
 }

@@ -6,8 +6,19 @@
 // The mark is the listed chat's harness, else the message's `fromHarness`, else a small bot, never guessed from the name (a Codex lane called `claude-…` drew Claude's; cmux#30247).
 // Reply, at the line's end, answers in place via AcpmuxDirectClient.reply in the message's thread; an open reply and its draft last while the page does, and closing keeps the draft.
 // Text cleanup (Leo 2026-10-21: "just... idk make it all look nicer"): signature ("[lane] …") dropped, a PR written twice shows once (messageRefs.ts), commit SHAs in quiet monospace, another machine's files drawn with its name and a lock (chips/messageScope.ts).
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useHoverMarquee } from "../../../ui/hoverMarquee";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT, type StringKey, usePaneLanguage } from "../i18n";
 import { intl } from "../../../ui/intl";
 import type { PromptImage } from "../model";
@@ -536,12 +547,36 @@ export function IncomingMessageLine({
     setReplyState(next);
   };
   const replyButton = useRef<HTMLButtonElement>(null);
+  const replyFocusFrame = useRef<number | null>(null);
+  const replyFocusStopVis = useRef<(() => void) | null>(null);
+  const cancelReplyFocus = useCallback(() => {
+    if (replyFocusFrame.current !== null) {
+      cancelAnimationFrame(replyFocusFrame.current);
+      replyFocusFrame.current = null;
+    }
+    replyFocusStopVis.current?.();
+    replyFocusStopVis.current = null;
+  }, []);
+  useEffect(() => cancelReplyFocus, [cancelReplyFocus]);
   // Focus the editor when opened, not on re-render.
   const [focusEditor, setFocusEditor] = useState(false);
   const closeReply = (next: "closed" | "sent") => {
     setReply(next);
+    cancelReplyFocus();
+    const doc = replyButton.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    if (isPageHidden(doc)) return;
+    if (doc && typeof doc.addEventListener === "function") {
+      replyFocusStopVis.current = onPageVisibilityChange((hidden) => {
+        if (hidden) cancelReplyFocus();
+      }, doc);
+    }
     // The editor unmounts holding focus; return it to Reply.
-    requestAnimationFrame(() => replyButton.current?.focus());
+    replyFocusFrame.current = requestAnimationFrame(() => {
+      replyFocusFrame.current = null;
+      replyFocusStopVis.current?.();
+      replyFocusStopVis.current = null;
+      if (!isPageHidden(doc)) replyButton.current?.focus();
+    });
   };
   const editing = reply === "open" || reply === "failed";
   // Reply opens the message too, so the editor sits under what it answers.

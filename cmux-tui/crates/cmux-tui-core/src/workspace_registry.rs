@@ -100,7 +100,7 @@ pub(crate) mod personal_mutations;
 mod personal_session_icon;
 pub(crate) mod personal_store;
 pub(crate) mod premigrate;
-mod projection_schema;
+use cmux_tui_runtime::registry_leaf::projection_schema;
 mod projection_size;
 use projection_size::{
     MAX_PROJECTION_BYTES, MAX_RESOURCE_API_PROJECTION_BYTES, note_projection_size,

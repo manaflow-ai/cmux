@@ -16,7 +16,9 @@ impl Hub {
         session: &Session,
         rules: Option<Value>,
     ) -> Result<(), RpcError> {
-        self.permission_policy_changed(session, |m| m.permission_rules = rules.clone());
+        self.permission_policy_changed(session, |m| {
+            m.permission_rules = rules.as_ref().map(crate::store::CompactJson::intern_meta_value)
+        });
         // The line first, then the metadata (R-DURABILITY S3b, as `set_tags_answered`).
         self.append(session, "mux", "rules", json!({"rules": rules}));
         self.save_meta_answered(session)

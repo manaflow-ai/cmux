@@ -8,7 +8,11 @@ set -euo pipefail
 { set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 : "${TOOLS:?}" "${SIGNER_WORK:?}" "${CHANNEL_APP_NAME:?}" "${NIGHTLY_BUILD:?}" "${NIGHTLY_MARKETING_VERSION:?}"
 mkdir -p "$SIGNER_WORK"
-tar -C "$SIGNER_WORK" -xzf prepared-app/cmux-prepared-app.tar.gz
+if command -v pigz >/dev/null 2>&1; then
+  pigz -dc prepared-app/cmux-prepared-app.tar.gz | tar -C "$SIGNER_WORK" -xf -
+else
+  tar -C "$SIGNER_WORK" -xzf prepared-app/cmux-prepared-app.tar.gz
+fi
 [[ -d "$SIGNER_WORK/cmux.app/Contents" ]] || { echo "the prepared app has no cmux.app" >&2; exit 1; }
 # A macOS tar stores extended attributes as ._ entries; a Mac folds them back,
 # so they are no bundle files.

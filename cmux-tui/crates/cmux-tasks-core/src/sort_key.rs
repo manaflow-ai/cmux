@@ -15,27 +15,42 @@ const SMALLEST_INTEGER: &str = "A00000000000000000000000000";
 /// Longest key the owner commits.
 pub const MAX_LEN: usize = 128;
 
+const DIGIT_VALUES: [u8; 256] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+    0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32,
+    0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+];
+
 #[inline]
-const fn digit(byte: u8) -> Option<usize> {
-    match byte {
-        b'0'..=b'9' => Some((byte - b'0') as usize),
-        b'A'..=b'Z' => Some((byte - b'A') as usize + 10),
-        b'a'..=b'z' => Some((byte - b'a') as usize + 36),
-        _ => None,
-    }
+fn digit(byte: u8) -> Option<usize> {
+    let val = DIGIT_VALUES.get(usize::from(byte)).copied().unwrap_or(0xff);
+    (val != 0xff).then_some(usize::from(val))
 }
 
 fn integer_length(head: u8) -> Option<usize> {
     match head {
-        b'a'..=b'z' => Some(usize::from(head - b'a') + 2),
-        b'A'..=b'Z' => Some(usize::from(b'Z' - head) + 2),
+        b'a'..=b'z' => Some(usize::from(head.saturating_sub(b'a')).saturating_add(2)),
+        b'A'..=b'Z' => Some(usize::from(b'Z'.saturating_sub(head)).saturating_add(2)),
         _ => None,
     }
 }
 
 fn integer_part(key: &[u8]) -> Option<&[u8]> {
     let n = integer_length(*key.first()?)?;
-    (n <= key.len()).then(|| &key[..n])
+    key.get(..n)
 }
 
 /// Whether `key` is a valid sort key.
@@ -49,7 +64,7 @@ pub fn is_valid(key: &str) -> bool {
         return false;
     }
     match integer_part(bytes) {
-        Some(int) => !bytes[int.len()..].ends_with(b"0"),
+        Some(int) => bytes.get(int.len()..).is_some_and(|frac| !frac.ends_with(b"0")),
         None => false,
     }
 }
@@ -148,26 +163,35 @@ fn decrement_integer(x: &[u8]) -> Option<Vec<u8>> {
 /// A fraction strictly between `a` and `b` (`None` = open end).
 fn midpoint(a: &[u8], b: Option<&[u8]>, out: &mut Vec<u8>) {
     if let Some(b) = b {
-        let mut n = 0;
-        while n < b.len() && a.get(n).copied().unwrap_or(ZERO) == b[n] {
-            n += 1;
+        let mut n = 0usize;
+        while let Some(&bn) = b.get(n)
+            && a.get(n).copied().unwrap_or(ZERO) == bn
+        {
+            n = n.saturating_add(1);
         }
         if n > 0 {
-            out.extend_from_slice(&b[..n]);
-            let rest_a = if n <= a.len() { &a[n..] } else { &[] };
-            midpoint(rest_a, Some(&b[n..]), out);
+            if let Some(prefix) = b.get(..n) {
+                out.extend_from_slice(prefix);
+            }
+            let rest_a = a.get(n..).unwrap_or(&[]);
+            midpoint(rest_a, Some(b.get(n..).unwrap_or(&[])), out);
             return;
         }
     }
     let digit_a = a.first().and_then(|d| digit(*d)).unwrap_or(0);
     let digit_b = b.and_then(|b| b.first()).and_then(|d| digit(*d)).unwrap_or(DIGITS.len());
-    if digit_b - digit_a > 1 {
-        out.push(DIGITS[(digit_a + digit_b).div_ceil(2)]);
-    } else if let Some(b) = b.filter(|b| b.len() > 1) {
-        out.push(b[0]);
+    if digit_b.saturating_sub(digit_a) > 1 {
+        let mid = digit_a.saturating_add(digit_b).div_ceil(2);
+        if let Some(&ch) = DIGITS.get(mid) {
+            out.push(ch);
+        }
+    } else if let Some(first) = b.filter(|b| b.len() > 1).and_then(|b| b.first().copied()) {
+        out.push(first);
     } else {
-        out.push(DIGITS[digit_a]);
-        let rest = if a.is_empty() { &[][..] } else { &a[1..] };
+        if let Some(&ch) = DIGITS.get(digit_a) {
+            out.push(ch);
+        }
+        let rest = a.get(1..).unwrap_or(&[]);
         midpoint(rest, None, out);
     }
 }
@@ -195,7 +219,7 @@ pub fn between(a: Option<&str>, b: Option<&str>) -> Option<String> {
         (None, Some(b)) => {
             let ib = integer_part(b)?;
             if ib == SMALLEST_INTEGER.as_bytes() {
-                with_fraction(ib, b"", Some(&b[ib.len()..]))
+                with_fraction(ib, b"", Some(b.get(ib.len()..).unwrap_or(&[])))
             } else if ib.len() < b.len() {
                 ib.to_vec()
             } else {
@@ -206,17 +230,25 @@ pub fn between(a: Option<&str>, b: Option<&str>) -> Option<String> {
             let ia = integer_part(a)?;
             match increment_integer(ia) {
                 Some(i) => i,
-                None => with_fraction(ia, &a[ia.len()..], None),
+                None => with_fraction(ia, a.get(ia.len()..).unwrap_or(&[]), None),
             }
         }
         (Some(a), Some(b)) => {
             let ia = integer_part(a)?;
             let ib = integer_part(b)?;
             if ia == ib {
-                with_fraction(ia, &a[ia.len()..], Some(&b[ib.len()..]))
+                with_fraction(
+                    ia,
+                    a.get(ia.len()..).unwrap_or(&[]),
+                    Some(b.get(ib.len()..).unwrap_or(&[])),
+                )
             } else {
                 let i = increment_integer(ia)?;
-                if i.as_slice() < b { i } else { with_fraction(ia, &a[ia.len()..], None) }
+                if i.as_slice() < b {
+                    i
+                } else {
+                    with_fraction(ia, a.get(ia.len()..).unwrap_or(&[]), None)
+                }
             }
         }
     };

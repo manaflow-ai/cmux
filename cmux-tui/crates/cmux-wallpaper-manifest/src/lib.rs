@@ -19,7 +19,11 @@
     )
 )]
 
-use serde_json::{Map, Value, json};
+mod fast_parse;
+
+#[cfg(test)]
+use serde_json::json;
+use serde_json::{Map, Number, Value};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -157,12 +161,36 @@ pub type Result<T> = std::result::Result<T, ManifestError>;
 
 #[doc(hidden)]
 pub fn escape(key: &str) -> String {
-    key.replace('~', "~0").replace('/', "~1")
+    if !key.as_bytes().iter().any(|&b| b == b'~' || b == b'/') {
+        return key.to_owned();
+    }
+    let mut out = String::with_capacity(key.len() + 4);
+    let mut chunk_start = 0;
+    for (i, &b) in key.as_bytes().iter().enumerate() {
+        let replacement = match b {
+            b'~' => "~0",
+            b'/' => "~1",
+            _ => continue,
+        };
+        if let Some(chunk) = key.get(chunk_start..i) {
+            out.push_str(chunk);
+        }
+        out.push_str(replacement);
+        chunk_start = i + 1;
+    }
+    if let Some(tail) = key.get(chunk_start..) {
+        out.push_str(tail);
+    }
+    out
 }
 
 #[doc(hidden)]
 pub fn object<'a>(v: &'a Value, at: &str) -> Result<&'a Map<String, Value>> {
     v.as_object().ok_or_else(|| err(ManifestErrorKind::WrongType, at, "must be an object"))
+}
+
+fn object_lazy(v: &Value, at: impl FnOnce() -> String) -> Result<&Map<String, Value>> {
+    v.as_object().ok_or_else(|| err(ManifestErrorKind::WrongType, at(), "must be an object"))
 }
 
 #[doc(hidden)]
@@ -177,31 +205,103 @@ pub fn only_keys(o: &Map<String, Value>, at: &str, allowed: &[&str]) -> Result<(
     }
 }
 
+fn only_keys_lazy(
+    o: &Map<String, Value>,
+    at: impl FnOnce() -> String,
+    allowed: &[&str],
+) -> Result<()> {
+    match o.keys().find(|k| !allowed.contains(&k.as_str())) {
+        Some(k) => Err(err(
+            ManifestErrorKind::UnknownKey,
+            format!("{}/{}", at(), escape(k)),
+            format!("unknown key {k:?}"),
+        )),
+        None => Ok(()),
+    }
+}
+
 #[doc(hidden)]
 pub fn required<'a>(o: &'a Map<String, Value>, at: &str, key: &str) -> Result<&'a Value> {
     o.get(key).ok_or_else(|| err(ManifestErrorKind::Missing, at, format!("{key} is required")))
 }
 
-#[doc(hidden)]
-pub fn string(v: &Value, at: &str, max_chars: usize) -> Result<String> {
-    let s = v.as_str().ok_or_else(|| err(ManifestErrorKind::WrongType, at, "must be a string"))?;
-    let n = s.chars().count();
+fn required_lazy<'a>(
+    o: &'a Map<String, Value>,
+    at: impl FnOnce() -> String,
+    key: &str,
+) -> Result<&'a Value> {
+    o.get(key).ok_or_else(|| err(ManifestErrorKind::Missing, at(), format!("{key} is required")))
+}
+
+pub(crate) fn validate_string_text(s: &str, max_chars: usize) -> bool {
+    if s.is_ascii() {
+        let len = s.len();
+        len > 0 && len <= max_chars && !s.as_bytes().iter().any(u8::is_ascii_control)
+    } else {
+        let mut count = 0usize;
+        for c in s.chars() {
+            if c.is_control() {
+                return false;
+            }
+            count += 1;
+            if count > max_chars {
+                return false;
+            }
+        }
+        count > 0
+    }
+}
+
+fn string_lazy(v: &Value, at: impl FnOnce() -> String, max_chars: usize) -> Result<String> {
+    let Some(s) = v.as_str() else {
+        return Err(err(ManifestErrorKind::WrongType, at(), "must be a string"));
+    };
+    if s.is_ascii() {
+        let len = s.len();
+        if len == 0 || len > max_chars {
+            return Err(err(
+                ManifestErrorKind::OutOfRange,
+                at(),
+                format!("must be 1 to {max_chars} characters"),
+            ));
+        }
+        if s.as_bytes().iter().any(u8::is_ascii_control) {
+            return Err(err(
+                ManifestErrorKind::BadFormat,
+                at(),
+                "must not contain control characters",
+            ));
+        }
+        return Ok(s.to_owned());
+    }
+    let mut n = 0usize;
+    let mut has_control = false;
+    for c in s.chars() {
+        n += 1;
+        has_control |= c.is_control();
+    }
     if n == 0 || n > max_chars {
         return Err(err(
             ManifestErrorKind::OutOfRange,
-            at,
+            at(),
             format!("must be 1 to {max_chars} characters"),
         ));
     }
-    if s.chars().any(char::is_control) {
-        return Err(err(ManifestErrorKind::BadFormat, at, "must not contain control characters"));
+    if has_control {
+        return Err(err(ManifestErrorKind::BadFormat, at(), "must not contain control characters"));
     }
-    Ok(s.to_string())
+    Ok(s.to_owned())
 }
 
 #[doc(hidden)]
-pub fn number(v: &Value, at: &str, min: f64, max: f64) -> Result<f32> {
-    let n = v.as_f64().ok_or_else(|| err(ManifestErrorKind::WrongType, at, "must be a number"))?;
+pub fn string(v: &Value, at: &str, max_chars: usize) -> Result<String> {
+    string_lazy(v, || at.to_owned(), max_chars)
+}
+
+fn number_lazy(v: &Value, at: impl FnOnce() -> String, min: f64, max: f64) -> Result<f32> {
+    let Some(n) = v.as_f64() else {
+        return Err(err(ManifestErrorKind::WrongType, at(), "must be a number"));
+    };
     // Compare at the precision the value is stored in: a param's `min` of 0.1 is kept as
     // 0.1f32 (0.10000000149...), so a `default` or variant value of 0.1 must compare as
     // 0.1f32 too, or a valid endpoint reads as out of range.
@@ -214,41 +314,97 @@ pub fn number(v: &Value, at: &str, min: f64, max: f64) -> Result<f32> {
     if !n.is_finite() || !stored.is_finite() || at_f32 < min || at_f32 > max {
         return Err(err(
             ManifestErrorKind::OutOfRange,
-            at,
+            at(),
             format!("must be within {min} to {max}"),
         ));
     }
     Ok(stored)
 }
 
-fn is_slug(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= MAX_ID_LEN
-        && s.split('-').all(|part| {
-            !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        })
-        && s.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+#[doc(hidden)]
+pub fn number(v: &Value, at: &str, min: f64, max: f64) -> Result<f32> {
+    number_lazy(v, || at.to_owned(), min, max)
 }
 
-fn is_param_name(s: &str) -> bool {
-    s.len() <= 32
-        && s.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+pub(crate) fn is_slug(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if bytes.len() > MAX_ID_LEN || !first.is_ascii_lowercase() {
+        return false;
+    }
+    let mut prev_dash = false;
+    for &b in bytes.get(1..).unwrap_or_default() {
+        if b == b'-' {
+            if prev_dash {
+                return false;
+            }
+            prev_dash = true;
+        } else if b.is_ascii_lowercase() || b.is_ascii_digit() {
+            prev_dash = false;
+        } else {
+            return false;
+        }
+    }
+    !prev_dash
+}
+
+pub(crate) fn is_param_name(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() <= 32
+        && bytes.first().is_some_and(u8::is_ascii_lowercase)
+        && bytes
+            .get(1..)
+            .unwrap_or_default()
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
 /// A relative path inside the folder: no leading `/`, no `..`, no backslash.
 #[doc(hidden)]
 pub fn is_relative_path(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 256
-        && !s.starts_with('/')
-        && s.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != "..")
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/' | b'@'))
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() > 256 || bytes.first() == Some(&b'/') {
+        return false;
+    }
+    let mut seg_start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'/' {
+            let seg = bytes.get(seg_start..i).unwrap_or_default();
+            if seg.is_empty() || seg == b"." || seg == b".." {
+                return false;
+            }
+            seg_start = i + 1;
+        } else if !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@')) {
+            return false;
+        }
+    }
+    let tail = bytes.get(seg_start..).unwrap_or_default();
+    !tail.is_empty() && tail != b"." && tail != b".."
 }
 
-fn is_hex_color(s: &str) -> bool {
-    s.len() == 7 && s.starts_with('#') && s.bytes().skip(1).all(|b| b.is_ascii_hexdigit())
+pub(crate) fn is_hex_color(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() == 7
+        && bytes.first() == Some(&b'#')
+        && bytes.get(1..).unwrap_or_default().iter().all(u8::is_ascii_hexdigit)
+}
+
+#[inline]
+fn f32_to_value(v: f32) -> Value {
+    Number::from_f64(f64::from(v)).map_or(Value::Null, Value::Number)
+}
+
+#[inline]
+fn still_to_value(s: Still) -> Value {
+    let mut m = Map::new();
+    m.insert("time".to_owned(), f32_to_value(s.time));
+    m.insert(
+        "pointer".to_owned(),
+        Value::Array(vec![f32_to_value(s.pointer[0]), f32_to_value(s.pointer[1])]),
+    );
+    Value::Object(m)
 }
 
 impl Manifest {
@@ -260,6 +416,9 @@ impl Manifest {
                 "",
                 format!("wallpaper.json is larger than {} KiB", MAX_MANIFEST_BYTES / 1024),
             ));
+        }
+        if let Some(manifest) = fast_parse::try_parse(json) {
+            return Ok(manifest);
         }
         let v: Value = serde_json::from_slice(json)
             .map_err(|e| err(ManifestErrorKind::NotJson, "", format!("not JSON: {e}")))?;
@@ -305,12 +464,11 @@ impl Manifest {
         }
         let name = string(required(o, "", "name")?, "/name", 60)?;
         let description = string(required(o, "", "description")?, "/description", 300)?;
-        let source_path = |key: &str, ext: &str| -> Result<Option<String>> {
+        let source_path = |key: &str, at: &str, ext: &str| -> Result<Option<String>> {
             let Some(v) = o.get(key) else { return Ok(None) };
-            let at = format!("/{key}");
-            let path = v.as_str().ok_or_else(|| {
-                err(ManifestErrorKind::WrongType, at.as_str(), "must be a string")
-            })?;
+            let path = v
+                .as_str()
+                .ok_or_else(|| err(ManifestErrorKind::WrongType, at, "must be a string"))?;
             if !is_relative_path(path) || !path.ends_with(ext) {
                 return Err(err(
                     ManifestErrorKind::BadFormat,
@@ -318,12 +476,15 @@ impl Manifest {
                     format!("{path:?} must be a {ext} file inside the wallpaper's folder"),
                 ));
             }
-            Ok(Some(path.to_string()))
+            Ok(Some(path.to_owned()))
         };
-        let shader = source_path("shader", ".wgsl")?;
-        let scene = source_path("scene", ".json")?;
-        let lottie = source_path("lottie", ".json")?;
-        match [&shader, &scene, &lottie].iter().filter(|s| s.is_some()).count() {
+        let shader = source_path("shader", "/shader", ".wgsl")?;
+        let scene = source_path("scene", "/scene", ".json")?;
+        let lottie = source_path("lottie", "/lottie", ".json")?;
+        match usize::from(shader.is_some())
+            + usize::from(scene.is_some())
+            + usize::from(lottie.is_some())
+        {
             0 => {
                 return Err(err(
                     ManifestErrorKind::Missing,
@@ -374,13 +535,13 @@ impl Manifest {
             None => Vec::new(),
             Some(p) => parse_params(p)?,
         };
-        let still = parse_still(required(o, "", "still")?, "/still")?;
+        let still = parse_still_lazy(required(o, "", "still")?, || "/still".to_owned())?;
         let variants = match o.get("variants") {
             None => Vec::new(),
             Some(p) => parse_variants(p, &params)?,
         };
         Ok(Self {
-            id: id.to_string(),
+            id: id.to_owned(),
             name,
             description,
             shader: shader.unwrap_or_default(),
@@ -413,56 +574,73 @@ impl Manifest {
     /// The manifest as JSON with every optional key filled in: the shape the
     /// app reads (`cmux_wallpaper_validate_manifest`).
     pub fn to_json(&self) -> Value {
-        let mut v = self.to_json_common();
+        let mut o = self.to_json_common();
         // Only the source that applies, and no null: the parser refuses both.
-        if let Some(o) = v.as_object_mut() {
-            let source = match (&self.scene, &self.lottie) {
-                (Some(s), _) => ("scene", s.clone()),
-                (None, Some(l)) => ("lottie", l.clone()),
-                (None, None) => ("shader", self.shader.clone()),
-            };
-            o.insert(source.0.into(), json!(source.1));
-            if let Some(p) = &self.pack {
-                o.insert("pack".into(), json!(p));
-            }
+        let (src_key, src_val) = match (&self.scene, &self.lottie) {
+            (Some(s), _) => ("scene", s.as_str()),
+            (None, Some(l)) => ("lottie", l.as_str()),
+            (None, None) => ("shader", self.shader.as_str()),
+        };
+        o.insert(src_key.to_owned(), Value::String(src_val.to_owned()));
+        if let Some(p) = &self.pack {
+            o.insert("pack".to_owned(), Value::String(p.clone()));
         }
-        v
+        Value::Object(o)
     }
 
-    fn to_json_common(&self) -> Value {
-        json!({
-            "id": self.id,
-            "name": self.name,
-            "description": self.description,
-            "fps": self.fps,
-            "scale": self.scale,
-            "interactive": self.interactive,
-            "agents": self.agents,
-            "idle_after": self.idle_after,
-            "params": self.params.iter().map(|p| json!({
-                "name": p.name,
-                "title": p.title.clone().unwrap_or_else(|| p.name.clone()),
-                "default": p.default,
-                "min": p.min,
-                "max": p.max,
-            })).collect::<Vec<_>>(),
-            "still": { "time": self.still.time, "pointer": self.still.pointer },
-            "variants": self.variants.iter().map(|v| {
-                let mut out = Map::new();
-                out.insert("name".into(), json!(v.name));
-                out.insert("params".into(), json!(v.params));
-                let themes = if v.themes.is_empty() { vec!["dark".to_string(), "light".to_string()] } else { v.themes.clone() };
-                out.insert("themes".into(), json!(themes));
-                // An absent key, not null: the parser refuses null.
-                if let Some(a) = &v.accent {
-                    out.insert("accent".into(), json!(a));
-                }
-                if let Some(s) = v.still {
-                    out.insert("still".into(), json!({ "time": s.time, "pointer": s.pointer }));
-                }
-                Value::Object(out)
-            }).collect::<Vec<_>>(),
-        })
+    fn to_json_common(&self) -> Map<String, Value> {
+        let mut o = Map::new();
+        o.insert("id".to_owned(), Value::String(self.id.clone()));
+        o.insert("name".to_owned(), Value::String(self.name.clone()));
+        o.insert("description".to_owned(), Value::String(self.description.clone()));
+        o.insert("fps".to_owned(), Value::Number(Number::from(self.fps)));
+        o.insert("scale".to_owned(), f32_to_value(self.scale));
+        o.insert("interactive".to_owned(), Value::Bool(self.interactive));
+        o.insert("agents".to_owned(), Value::Bool(self.agents));
+        o.insert("idle_after".to_owned(), f32_to_value(self.idle_after));
+
+        let mut params = Vec::with_capacity(self.params.len());
+        for p in &self.params {
+            let mut pm = Map::new();
+            pm.insert("name".to_owned(), Value::String(p.name.clone()));
+            pm.insert(
+                "title".to_owned(),
+                Value::String(p.title.as_deref().unwrap_or(&p.name).to_owned()),
+            );
+            pm.insert("default".to_owned(), f32_to_value(p.default));
+            pm.insert("min".to_owned(), f32_to_value(p.min));
+            pm.insert("max".to_owned(), f32_to_value(p.max));
+            params.push(Value::Object(pm));
+        }
+        o.insert("params".to_owned(), Value::Array(params));
+        o.insert("still".to_owned(), still_to_value(self.still));
+
+        let mut variants = Vec::with_capacity(self.variants.len());
+        for v in &self.variants {
+            let mut out = Map::new();
+            out.insert("name".to_owned(), Value::String(v.name.clone()));
+            let mut vp = Map::new();
+            for (k, &val) in &v.params {
+                vp.insert(k.clone(), f32_to_value(val));
+            }
+            out.insert("params".to_owned(), Value::Object(vp));
+            let themes = if v.themes.is_empty() {
+                vec![Value::String("dark".to_owned()), Value::String("light".to_owned())]
+            } else {
+                v.themes.iter().map(|t| Value::String(t.clone())).collect()
+            };
+            out.insert("themes".to_owned(), Value::Array(themes));
+            // An absent key, not null: the parser refuses null.
+            if let Some(a) = &v.accent {
+                out.insert("accent".to_owned(), Value::String(a.clone()));
+            }
+            if let Some(s) = v.still {
+                out.insert("still".to_owned(), still_to_value(s));
+            }
+            variants.push(Value::Object(out));
+        }
+        o.insert("variants".to_owned(), Value::Array(variants));
+        o
     }
 }
 
@@ -479,17 +657,16 @@ fn parse_params(v: &Value) -> Result<Vec<Param>> {
     }
     let mut out: Vec<Param> = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
-        let at = format!("/params/{i}");
-        let o = object(item, &at)?;
-        only_keys(o, &at, &["name", "title", "default", "min", "max"])?;
-        let name_at = format!("{at}/name");
-        let name = required(o, &at, "name")?
-            .as_str()
-            .ok_or_else(|| err(ManifestErrorKind::WrongType, &name_at, "must be a string"))?;
+        let o = object_lazy(item, || format!("/params/{i}"))?;
+        only_keys_lazy(o, || format!("/params/{i}"), &["name", "title", "default", "min", "max"])?;
+        let name =
+            required_lazy(o, || format!("/params/{i}"), "name")?.as_str().ok_or_else(|| {
+                err(ManifestErrorKind::WrongType, format!("/params/{i}/name"), "must be a string")
+            })?;
         if !is_param_name(name) {
             return Err(err(
                 ManifestErrorKind::BadFormat,
-                name_at,
+                format!("/params/{i}/name"),
                 format!(
                     "{name:?} must start with a lowercase letter and use letters, digits and _ (at most 32)"
                 ),
@@ -498,41 +675,55 @@ fn parse_params(v: &Value) -> Result<Vec<Param>> {
         if out.iter().any(|p| p.name == name) {
             return Err(err(
                 ManifestErrorKind::Duplicate,
-                name_at,
+                format!("/params/{i}/name"),
                 format!("{name} is declared twice"),
             ));
         }
         let title = match o.get("title") {
             None => None,
-            Some(t) => Some(string(t, &format!("{at}/title"), 60)?),
+            Some(t) => Some(string_lazy(t, || format!("/params/{i}/title"), 60)?),
         };
         let wide = f64::from(f32::MAX);
-        let min = number(required(o, &at, "min")?, &format!("{at}/min"), -wide, wide)?;
-        let max = number(required(o, &at, "max")?, &format!("{at}/max"), f64::from(min), wide)?;
-        let default = number(
-            required(o, &at, "default")?,
-            &format!("{at}/default"),
+        let min = number_lazy(
+            required_lazy(o, || format!("/params/{i}"), "min")?,
+            || format!("/params/{i}/min"),
+            -wide,
+            wide,
+        )?;
+        let max = number_lazy(
+            required_lazy(o, || format!("/params/{i}"), "max")?,
+            || format!("/params/{i}/max"),
+            f64::from(min),
+            wide,
+        )?;
+        let default = number_lazy(
+            required_lazy(o, || format!("/params/{i}"), "default")?,
+            || format!("/params/{i}/default"),
             f64::from(min),
             f64::from(max),
         )?;
-        out.push(Param { name: name.to_string(), title, default, min, max });
+        out.push(Param { name: name.to_owned(), title, default, min, max });
     }
     Ok(out)
 }
 
-fn parse_still(v: &Value, at: &str) -> Result<Still> {
-    let o = object(v, at)?;
-    only_keys(o, at, &["time", "pointer"])?;
-    let time = number(required(o, at, "time")?, &format!("{at}/time"), 0.0, 1.0e6)?;
-    let p_at = format!("{at}/pointer");
-    let p = required(o, at, "pointer")?
-        .as_array()
-        .ok_or_else(|| err(ManifestErrorKind::WrongType, &p_at, "must be [x, y]"))?;
+fn parse_still_lazy(v: &Value, at: impl Fn() -> String) -> Result<Still> {
+    let o = object_lazy(v, &at)?;
+    only_keys_lazy(o, &at, &["time", "pointer"])?;
+    let time =
+        number_lazy(required_lazy(o, &at, "time")?, || format!("{}/time", at()), 0.0, 1.0e6)?;
+    let p = required_lazy(o, &at, "pointer")?.as_array().ok_or_else(|| {
+        err(ManifestErrorKind::WrongType, format!("{}/pointer", at()), "must be [x, y]")
+    })?;
     let [x, y] = p.as_slice() else {
-        return Err(err(ManifestErrorKind::OutOfRange, p_at, "must be [x, y]"));
+        return Err(err(
+            ManifestErrorKind::OutOfRange,
+            format!("{}/pointer", at()),
+            "must be [x, y]",
+        ));
     };
-    let x = number(x, &format!("{p_at}/0"), 0.0, 1.0)?;
-    let y = number(y, &format!("{p_at}/1"), 0.0, 1.0)?;
+    let x = number_lazy(x, || format!("{}/pointer/0", at()), 0.0, 1.0)?;
+    let y = number_lazy(y, || format!("{}/pointer/1", at()), 0.0, 1.0)?;
     Ok(Still { time, pointer: [x, y] })
 }
 
@@ -549,14 +740,21 @@ fn parse_variants(v: &Value, params: &[Param]) -> Result<Vec<Variant>> {
     }
     let mut out: Vec<Variant> = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
-        let at = format!("/variants/{i}");
-        let o = object(item, &at)?;
-        only_keys(o, &at, &["name", "accent", "params", "themes", "still"])?;
-        let name = string(required(o, &at, "name")?, &format!("{at}/name"), 60)?;
+        let o = object_lazy(item, || format!("/variants/{i}"))?;
+        only_keys_lazy(
+            o,
+            || format!("/variants/{i}"),
+            &["name", "accent", "params", "themes", "still"],
+        )?;
+        let name = string_lazy(
+            required_lazy(o, || format!("/variants/{i}"), "name")?,
+            || format!("/variants/{i}/name"),
+            60,
+        )?;
         if out.iter().any(|v| v.name == name) {
             return Err(err(
                 ManifestErrorKind::Duplicate,
-                format!("{at}/name"),
+                format!("/variants/{i}/name"),
                 format!("{name} is declared twice"),
             ));
         }
@@ -564,59 +762,73 @@ fn parse_variants(v: &Value, params: &[Param]) -> Result<Vec<Variant>> {
             None => None,
             Some(a) => {
                 let s = a.as_str().filter(|s| is_hex_color(s)).ok_or_else(|| {
-                    err(ManifestErrorKind::BadFormat, format!("{at}/accent"), "must be #RRGGBB")
+                    err(
+                        ManifestErrorKind::BadFormat,
+                        format!("/variants/{i}/accent"),
+                        "must be #RRGGBB",
+                    )
                 })?;
-                Some(s.to_string())
+                Some(s.to_owned())
             }
         };
         let mut values = BTreeMap::new();
         if let Some(p) = o.get("params") {
-            let p_at = format!("{at}/params");
-            for (key, value) in object(p, &p_at)? {
-                let v_at = format!("{p_at}/{}", escape(key));
+            for (key, value) in object_lazy(p, || format!("/variants/{i}/params"))? {
                 let Some(param) = params.iter().find(|p| &p.name == key) else {
                     return Err(err(
                         ManifestErrorKind::UnknownKey,
-                        v_at,
+                        format!("/variants/{i}/params/{}", escape(key)),
                         format!("{key} is not a declared param"),
                     ));
                 };
-                let n = number(value, &v_at, f64::from(param.min), f64::from(param.max))?;
+                let n = number_lazy(
+                    value,
+                    || format!("/variants/{i}/params/{}", escape(key)),
+                    f64::from(param.min),
+                    f64::from(param.max),
+                )?;
                 values.insert(key.clone(), n);
             }
         }
         let mut themes: Vec<String> = Vec::new();
         if let Some(t) = o.get("themes") {
-            let t_at = format!("{at}/themes");
-            let list = t
-                .as_array()
-                .ok_or_else(|| err(ManifestErrorKind::WrongType, &t_at, "must be an array"))?;
+            let list = t.as_array().ok_or_else(|| {
+                err(
+                    ManifestErrorKind::WrongType,
+                    format!("/variants/{i}/themes"),
+                    "must be an array",
+                )
+            })?;
             if list.is_empty() {
                 return Err(err(
                     ManifestErrorKind::OutOfRange,
-                    t_at,
+                    format!("/variants/{i}/themes"),
                     "must name dark, light or both",
                 ));
             }
+            themes.reserve(list.len());
             for (j, theme) in list.iter().enumerate() {
-                let th_at = format!("{t_at}/{j}");
                 let theme =
                     theme.as_str().filter(|s| matches!(*s, "dark" | "light")).ok_or_else(|| {
-                        err(ManifestErrorKind::BadFormat, &th_at, "must be \"dark\" or \"light\"")
+                        err(
+                            ManifestErrorKind::BadFormat,
+                            format!("/variants/{i}/themes/{j}"),
+                            "must be \"dark\" or \"light\"",
+                        )
                     })?;
                 if themes.iter().any(|t| t == theme) {
                     return Err(err(
                         ManifestErrorKind::Duplicate,
-                        th_at,
+                        format!("/variants/{i}/themes/{j}"),
                         format!("{theme} is listed twice"),
                     ));
                 }
-                themes.push(theme.to_string());
+                themes.push(theme.to_owned());
             }
         }
         let still = match o.get("still") {
             None => None,
-            Some(s) => Some(parse_still(s, &format!("{at}/still"))?),
+            Some(s) => Some(parse_still_lazy(s, || format!("/variants/{i}/still"))?),
         };
         out.push(Variant { name, accent, params: values, themes, still });
     }

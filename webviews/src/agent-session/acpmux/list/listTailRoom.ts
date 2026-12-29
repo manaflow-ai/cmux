@@ -50,42 +50,67 @@ export function isBox(row: AcpmuxRow): boolean {
   return row.kind === "turnSummary" && (row.status === "failed" || row.status === "error");
 }
 
+const placedScratch = new Map<string, number>();
+
+// The room a row takes: its height and the gap it keeps. For any row after `from`, its share of
+// `end - topAt(from)` is `foot(index) - foot(index - 1)` (the gap above it plus its height), which
+// handles both interior boxes and boxes at the very end (such as `queuedPrompts`) when they shrink
+// or leave.
+function rowSpan(rows: TailRows, index: number, from: number, count: number): number {
+  if (index > from) {
+    const aboveFoot = rows.geometry.topAt(index - 1) + rows.geometry.heightAt(index - 1);
+    const foot = rows.geometry.topAt(index) + rows.geometry.heightAt(index);
+    return Math.max(0, foot - aboveFoot);
+  }
+  return index + 1 < count
+    ? rows.geometry.topAt(index + 1) - rows.geometry.topAt(index)
+    : rows.geometry.heightAt(index);
+}
+
 /// The px boxes among the rows from `beforeFrom` (in `before`) to the end gave since `before`: each box
 /// that drew shorter, and each one that left, with the gap it kept. Read from the end, at most
 /// `BOX_REACH` rows.
 function boxesGave(before: TailRows, beforeFrom: number, now: TailRows, nowFrom: number): number {
   const beforeCount = Math.min(before.rows.length, before.geometry.count);
-  const nowCount = Math.min(now.rows.length, now.geometry.count);
   const start = Math.max(beforeFrom, beforeCount - BOX_REACH);
-  let boxes = false;
-  for (let index = start; index < beforeCount && !boxes; index += 1) boxes = isBox(before.rows[index]!);
-  if (!boxes) return 0;
-  const placed = new Map<string, number>();
-  for (let index = Math.max(nowFrom, nowCount - BOX_REACH - REACH); index < nowCount; index += 1)
-    placed.set(now.rows[index]!.id, index);
-  // The room a row takes: its height and the gap it keeps. For any row after `from`, its share of
-  // `end - topAt(from)` is `foot(index) - foot(index - 1)` (the gap above it plus its height), which
-  // handles both interior boxes and boxes at the very end (such as `queuedPrompts`) when they shrink
-  // or leave.
-  const span = (rows: TailRows, index: number, from: number, count: number) => {
-    if (index > from) {
-      const aboveFoot = rows.geometry.topAt(index - 1) + rows.geometry.heightAt(index - 1);
-      const foot = rows.geometry.topAt(index) + rows.geometry.heightAt(index);
-      return Math.max(0, foot - aboveFoot);
-    }
-    return index + 1 < count
-      ? rows.geometry.topAt(index + 1) - rows.geometry.topAt(index)
-      : rows.geometry.heightAt(index);
-  };
-  let gave = 0;
+  let firstBox = -1;
+  let secondBox = -1;
   for (let index = start; index < beforeCount; index += 1) {
+    if (!isBox(before.rows[index]!)) continue;
+    if (firstBox < 0) firstBox = index;
+    else {
+      secondBox = index;
+      break;
+    }
+  }
+  if (firstBox < 0) return 0;
+  const nowCount = Math.min(now.rows.length, now.geometry.count);
+  const nowStart = Math.max(nowFrom, nowCount - BOX_REACH - REACH);
+  if (secondBox < 0) {
+    const boxId = before.rows[firstBox]!.id;
+    let at = -1;
+    for (let index = nowCount - 1; index >= nowStart; index -= 1) {
+      if (now.rows[index]!.id === boxId) {
+        at = index;
+        break;
+      }
+    }
+    const was = rowSpan(before, firstBox, beforeFrom, beforeCount);
+    const is = at < 0 ? 0 : rowSpan(now, at, nowFrom, nowCount);
+    return is < was ? was - is : 0;
+  }
+  placedScratch.clear();
+  for (let index = nowStart; index < nowCount; index += 1) placedScratch.set(now.rows[index]!.id, index);
+  let gave = 0;
+  for (let index = firstBox; index < beforeCount; index += 1) {
     const row = before.rows[index]!;
     if (!isBox(row)) continue;
-    const was = span(before, index, beforeFrom, beforeCount);
-    const at = placed.get(row.id);
-    const is = at === undefined ? 0 : span(now, at, nowFrom, nowCount);
+    const was = rowSpan(before, index, beforeFrom, beforeCount);
+    const at = placedScratch.get(row.id);
+    const is = at === undefined ? 0 : rowSpan(now, at, nowFrom, nowCount);
     if (is < was) gave += was - is;
   }
+  placedScratch.clear();
   return gave;
 }
 
@@ -123,7 +148,8 @@ export function tailRoomFor(
   let to = at;
   // The prompt lies over the view: the first row in view that stayed is read from instead.
   const inView = firstUnder(before.geometry, count, before.viewTop);
-  for (let index = inView; index > was && index < Math.min(count, inView + REACH); index += 1) {
+  const limit = Math.min(count, inView + REACH);
+  for (let index = inView; index > was && index < limit; index += 1) {
     const stayed = near(now.rows, before.rows[index]!.id, index + at - was);
     if (stayed < 0 || stayed >= now.geometry.count) continue;
     from = index;

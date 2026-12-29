@@ -61,8 +61,9 @@ pub(super) fn transcript_rows_range(
             let Some(it) = t.items.get(i) else { return false };
             if let Item::Permission { title, decided: Some(d), .. } = it {
                 // "✓ Allowed  Write x" right under "✎ Write x" repeats the row.
-                let echoes_tool =
-                    i > 0 && matches!(t.items.get(i - 1), Some(Item::Tool { title: tt, .. }) if tt == title);
+                let echoes_tool = i.checked_sub(1).is_some_and(
+                    |p| matches!(t.items.get(p), Some(Item::Tool { title: tt, .. }) if tt == title),
+                );
                 if d.starts_with("allow") && echoes_tool {
                     return false;
                 }
@@ -111,19 +112,26 @@ pub(super) fn transcript_rows_range(
                 let open = !detail.is_empty() && is_open(Toggle::Item(i), false);
                 // A diff names its files better than the harness's generic
                 // "Editing files": "Edited calc.py".
-                let files: Vec<String> = detail
-                    .lines()
-                    .filter_map(|l| l.strip_prefix("@@ "))
-                    .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
-                    .collect();
-                let shown = if !files.is_empty()
-                    && (kind == "edit" || title.to_lowercase().contains("edit"))
-                {
-                    format!(
-                        "{} {}",
-                        if status == "completed" { "Edited" } else { "Editing" },
-                        files.join(", ")
-                    )
+                let is_edit = kind == "edit"
+                    || title.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"edit"));
+                let shown = if is_edit && !detail.is_empty() {
+                    let mut buf = String::new();
+                    for l in detail.lines() {
+                        if let Some(p) = l.strip_prefix("@@ ") {
+                            let base = p.rsplit('/').next().unwrap_or(p);
+                            if buf.is_empty() {
+                                buf.push_str(if status == "completed" {
+                                    "Edited "
+                                } else {
+                                    "Editing "
+                                });
+                            } else {
+                                buf.push_str(", ");
+                            }
+                            buf.push_str(base);
+                        }
+                    }
+                    if buf.is_empty() { shorten_tool_title(title) } else { buf }
                 } else {
                     shorten_tool_title(title)
                 };
@@ -214,12 +222,12 @@ pub(super) fn transcript_rows_range(
             reopen_at = None;
         }
         let Some(item) = t.items.get(i) else {
-            k += 1;
+            k = k.saturating_add(1);
             continue;
         };
         match item {
             Item::User { text, steer, queued } => {
-                k += 1;
+                k = k.saturating_add(1);
                 turn_open = true;
                 reopen_at = None;
                 spacer(&mut rows, i, false);
@@ -247,7 +255,11 @@ pub(super) fn transcript_rows_range(
                     "❯ "
                 };
                 let marker_style = bg.fg(c.status_dim_fg).add_modifier(Modifier::BOLD);
-                let bubble_w = if width < 50 { width } else { (width * 7 / 10).max(40).min(width) };
+                let bubble_w = if width < 50 {
+                    width
+                } else {
+                    (width.saturating_mul(7) / 10).max(40).min(width)
+                };
                 let inner_w = bubble_w.saturating_sub(4);
                 let mut body: Vec<Row> = Vec::new();
                 wrap(text, inner_w, style, "", i, &mut body);
@@ -264,7 +276,7 @@ pub(super) fn transcript_rows_range(
                 for (n, r) in body.into_iter().enumerate() {
                     let m = if n == 0 { marker } else { "  " };
                     let content = r.text.clone();
-                    let used = 2 + content.width();
+                    let used = 2usize.saturating_add(content.width());
                     let spans = vec![
                         Span::styled(m.to_owned(), if n == 0 { marker_style } else { bg }),
                         Span::styled(
@@ -289,11 +301,11 @@ pub(super) fn transcript_rows_range(
                 // that collapses them all; one block collapses on its own.
                 let next_user = t
                     .items
-                    .get(i + 1..)
+                    .get(i.saturating_add(1)..)
                     .unwrap_or_default()
                     .iter()
                     .position(|x| matches!(x, Item::User { queued: false, .. }))
-                    .map(|p| i + 1 + p)
+                    .map(|p| i.saturating_add(1).saturating_add(p))
                     .unwrap_or(t.items.len());
                 let turn_live = running && next_user == t.items.len();
                 // Positions in drawing order (`vis`), which `late_steers_last` may have reordered.
@@ -323,7 +335,7 @@ pub(super) fn transcript_rows_range(
                 // Read off the items, not `vis`: a card a later turn cleared still failed.
                 let failed = !turn_live
                     && t.items
-                        .get(i + 1..next_user)
+                        .get(i.saturating_add(1)..next_user)
                         .unwrap_or_default()
                         .iter()
                         .rev()
@@ -347,42 +359,42 @@ pub(super) fn transcript_rows_range(
                 for &j in &work {
                     match t.items.get(j) {
                         Some(Item::Tool { title, kind, status, .. }) => {
-                            tools += 1;
+                            tools = tools.saturating_add(1);
                             if matches!(kind.as_str(), "execute" | "terminal" | "shell")
                                 || title.to_ascii_lowercase().contains("command")
                                 || title.to_ascii_lowercase().contains("bash")
                                 || title.to_ascii_lowercase().contains("shell")
                             {
-                                commands += 1;
+                                commands = commands.saturating_add(1);
                             }
                             if status == "failed" {
-                                failed_tools += 1;
+                                failed_tools = failed_tools.saturating_add(1);
                             }
                             if !prev_group {
-                                blocks += 1;
+                                blocks = blocks.saturating_add(1);
                             }
                             prev_group = true;
                         }
                         Some(Item::Permission { .. }) => {
                             if !prev_group {
-                                blocks += 1;
+                                blocks = blocks.saturating_add(1);
                             }
                             prev_group = true;
                         }
                         Some(Item::Thought { .. }) => {
-                            thoughts += 1;
-                            blocks += 1;
+                            thoughts = thoughts.saturating_add(1);
+                            blocks = blocks.saturating_add(1);
                             prev_group = false;
                         }
                         Some(Item::Assistant { .. }) => {
-                            blocks += 1;
+                            blocks = blocks.saturating_add(1);
                             prev_group = false;
                         }
                         // Keep a failed turn's notice visible after the work
                         // summary folds; the error is the useful result.
                         Some(Item::Error { .. }) => {}
                         _ => {
-                            blocks += 1;
+                            blocks = blocks.saturating_add(1);
                             prev_group = false;
                         }
                     }
@@ -482,8 +494,8 @@ pub(super) fn transcript_rows_range(
                         if let Some(Item::Tool { detail, .. }) = t.items.get(j)
                             && let Some((p, m)) = acpmux::transcript::diff_counts(detail)
                         {
-                            plus += p;
-                            minus += m;
+                            plus = plus.saturating_add(p);
+                            minus = minus.saturating_add(m);
                             for f in detail
                                 .lines()
                                 .filter_map(|l| l.strip_prefix("@@ "))
@@ -501,8 +513,10 @@ pub(super) fn transcript_rows_range(
                             files.len(),
                             if files.len() == 1 { "" } else { "s" }
                         );
-                        let names =
-                            truncate(&files.join(", "), w.saturating_sub(label.width() + 14));
+                        let names = truncate(
+                            &files.join(", "),
+                            w.saturating_sub(label.width().saturating_add(14)),
+                        );
                         let text = format!("{label}{names}  +{plus} -{minus}");
                         rows.push(Row {
                             line: Line::from(vec![
@@ -538,7 +552,7 @@ pub(super) fn transcript_rows_range(
                             .collect();
                         trailing = final_reply
                             .map(|f| {
-                                vis.get(f + 1..next_pos)
+                                vis.get(f.saturating_add(1)..next_pos)
                                     .unwrap_or_default()
                                     .iter()
                                     .copied()
@@ -565,7 +579,7 @@ pub(super) fn transcript_rows_range(
                     && t.items.get(j).is_some_and(&group)
                     && trailing.contains(&j) == trailing.contains(&i)
                 {
-                    k += 1;
+                    k = k.saturating_add(1);
                 }
                 if !turn_open || trailing.contains(&i) {
                     continue;
@@ -628,7 +642,7 @@ pub(super) fn transcript_rows_range(
                 }
             }
             _ => {
-                k += 1;
+                k = k.saturating_add(1);
                 if (!turn_open && !kept.contains(&i)) || trailing.contains(&i) {
                     continue;
                 }
@@ -665,10 +679,8 @@ pub(super) fn transcript_rows_range(
                     Item::Thought { text } => {
                         let live = running && i == last;
                         let open = live || is_open(Toggle::Item(i), show_thoughts);
-                        let n = text.chars().count();
                         let first_line =
                             text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
-                        let _ = n;
                         let summary = first_line.trim_matches('*').trim();
                         if live {
                             // Codex app: one shimmering line with the latest
@@ -761,7 +773,7 @@ pub(super) fn transcript_rows_range(
                         }
                         rows.push(Row {
                             line: Line::from(Span::styled(
-                                format!("╭{}╮", "─".repeat(cw - 2)),
+                                format!("╭{}╮", "─".repeat(cw.saturating_sub(2))),
                                 border,
                             )),
                             text: String::new(),
@@ -800,7 +812,7 @@ pub(super) fn transcript_rows_range(
                         }
                         rows.push(Row {
                             line: Line::from(Span::styled(
-                                format!("╰{}╯", "─".repeat(cw - 2)),
+                                format!("╰{}╯", "─".repeat(cw.saturating_sub(2))),
                                 border,
                             )),
                             text: String::new(),
@@ -830,7 +842,8 @@ pub(super) fn transcript_rows_range(
             spacer(&mut rows, i, false);
             let bg = Style::default().bg(c.user_bg);
             let style = c.dim().bg(c.user_bg);
-            let bubble_w = if width < 50 { width } else { (width * 7 / 10).max(40).min(width) };
+            let bubble_w =
+                if width < 50 { width } else { (width.saturating_mul(7) / 10).max(40).min(width) };
             let inner_w = bubble_w.saturating_sub(4);
             let mut body: Vec<Row> = Vec::new();
             wrap(text, inner_w, style, "", i, &mut body);
@@ -845,7 +858,7 @@ pub(super) fn transcript_rows_range(
             for (n, r) in body.into_iter().enumerate() {
                 let m = if n == 0 { "⋯ " } else { "  " };
                 let content = r.text.clone();
-                let used = 2 + content.width();
+                let used = 2usize.saturating_add(content.width());
                 rows.push(bubble_row(
                     vec![
                         Span::styled(
@@ -889,7 +902,7 @@ pub(super) fn late_steers_last(
     let text = |i: usize| matches!(t.items.get(i), Some(Item::Assistant { .. }));
     let mut start = 0usize;
     while start < vis.len() {
-        let stop = (start + 1..vis.len())
+        let stop = (start.saturating_add(1)..vis.len())
             .find(|&p| vis.get(p).copied().is_some_and(&prompt))
             .unwrap_or(vis.len());
         let turn = start;
@@ -901,7 +914,7 @@ pub(super) fn late_steers_last(
         let live = running
             && !t
                 .items
-                .get(turn_item + 1..)
+                .get(turn_item.saturating_add(1)..)
                 .unwrap_or_default()
                 .iter()
                 .any(|x| matches!(x, Item::User { queued: false, steer: false, .. }));
@@ -909,7 +922,7 @@ pub(super) fn late_steers_last(
             continue;
         }
         // The turn's end: its footer (a stop the turn shows) or a queued message waiting under it.
-        let end = (turn + 1..stop)
+        let end = (turn.saturating_add(1)..stop)
             .find(|&p| {
                 matches!(
                     vis.get(p).and_then(|&i| t.items.get(i)),
@@ -918,7 +931,7 @@ pub(super) fn late_steers_last(
             })
             .unwrap_or(stop);
         let mut first = None;
-        for p in (turn + 1..end).rev() {
+        for p in (turn.saturating_add(1)..end).rev() {
             let Some(&item) = vis.get(p) else { continue };
             match t.items.get(item) {
                 Some(Item::Tool { .. }) => break,
@@ -928,10 +941,13 @@ pub(super) fn late_steers_last(
         }
         let Some(first) = first else { continue };
         let mut from = first;
-        while from > turn + 1 && vis.get(from - 1).copied().is_some_and(text) {
-            from -= 1;
+        while from > turn.saturating_add(1)
+            && vis.get(from.saturating_sub(1)).copied().is_some_and(text)
+        {
+            from = from.saturating_sub(1);
         }
-        let Some(answer) = (turn + 1..end).rev().find(|&p| vis.get(p).copied().is_some_and(&text))
+        let Some(answer) =
+            (turn.saturating_add(1)..end).rev().find(|&p| vis.get(p).copied().is_some_and(&text))
         else {
             continue;
         };
@@ -950,67 +966,6 @@ pub(super) fn late_steers_last(
         }
     }
     (vis, late)
-}
-
-/// The footer while acpmux waits out a capacity cut: the GUI's calm line, counting down.
-pub(super) fn capacity_row(wait: &serde_json::Value, c: &Chrome) -> Row {
-    let label = crate::capacity_wait::line(wait, now_ms());
-    let line = Line::from(vec![
-        Span::styled("◷ ".to_owned(), Style::default().fg(c.attention_fg)),
-        Span::styled(label.clone(), c.muted()),
-    ]);
-    Row { line, text: format!("◷ {label}"), item: usize::MAX, toggle: None }
-}
-
-pub(super) fn working_row(t: &Transcript, c: &Chrome) -> Row {
-    // Codex-style persistent footer: it remains visible while a tool or
-    // thought streams, and carries the normalized activity plus the
-    // interrupt affordance so the user never has to infer whether work
-    // is still live from the last transcript row.
-    let elapsed = match t.turn_times.last() {
-        Some((_, start, None)) => duration_label(now_ms().saturating_sub(*start)).to_string(),
-        _ => "…".to_owned(),
-    };
-    // A /compact reads as one from its first frame (cmux#55784).
-    let verb = if crate::live_line::compacting(t) { "Compacting conversation" } else { "Working" };
-    let mut label = format!("{verb} ({elapsed} · Esc to interrupt)");
-    // Silent and idle, it names what it waits on (cmux#50146).
-    if let Some(wait) = crate::live_line::waiting(t, now_ms()) {
-        label.push_str(" · ");
-        label.push_str(&wait);
-    }
-    if let Some(activity) = t.activity.as_deref().filter(|s| !s.is_empty()) {
-        label.push_str(" · ");
-        label.push_str(activity);
-    }
-    if t.active_terminals > 0 {
-        label.push_str(&format!(
-            " · {} background terminal{}",
-            t.active_terminals,
-            if t.active_terminals == 1 { "" } else { "s" }
-        ));
-    } else if t.active_tools > 0 {
-        label.push_str(&format!(
-            " · {} active tool{}",
-            t.active_tools,
-            if t.active_tools == 1 { "" } else { "s" }
-        ));
-    }
-    if let Some(wait) = t.subagent_wait(now_ms()) {
-        label.push_str(" · ");
-        label.push_str(&wait);
-    }
-    let queued = t.queue.len();
-    if queued > 0 {
-        label.push_str(&format!(" · {} queued", queued));
-    }
-    let mut spans = vec![Span::raw("")];
-    spans.extend(super::super::shimmer::spans(&label, c.shimmer_base, c.shimmer_bright));
-    let note = t.note.as_deref().map(|n| format!("  {n}")).unwrap_or_default();
-    if !note.is_empty() {
-        spans.push(Span::styled(note.clone(), c.dim()));
-    }
-    Row { line: Line::from(spans), text: format!("{label}{note}"), item: usize::MAX, toggle: None }
 }
 
 #[cfg(test)]

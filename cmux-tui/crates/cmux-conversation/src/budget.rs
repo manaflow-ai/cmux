@@ -57,7 +57,7 @@ pub fn thread_agent_streak(
     thread_root: Option<&str>,
 ) -> usize {
     let kind = |id: &str| participants.iter().find(|p| p.id == id).map(|p| p.kind);
-    let mut count = 0;
+    let mut count = 0usize;
     for m in messages
         .iter()
         .filter(|m| in_thread(m, thread_root) && m.parts.iter().any(Part::counts_as_turn))
@@ -67,7 +67,7 @@ pub fn thread_agent_streak(
         // short).
         match kind(&m.author) {
             Some(ParticipantKind::Human) => break,
-            Some(ParticipantKind::Agent) => count += 1,
+            Some(ParticipantKind::Agent) => count = count.saturating_add(1),
             _ => {}
         }
     }
@@ -211,16 +211,27 @@ pub fn parse_rfc3339_millis(text: &str) -> Option<u64> {
         return None;
     }
     let days = days_from_civil(year, month, day)?;
-    Some(((days * 86_400 + hour * 3600 + minute * 60 + second) * 1000) + millis)
+    let secs = days
+        .saturating_mul(86_400)
+        .saturating_add(hour.saturating_mul(3600))
+        .saturating_add(minute.saturating_mul(60))
+        .saturating_add(second);
+    Some(secs.saturating_mul(1000).saturating_add(millis))
 }
 
 /// Howard Hinnant's `days_from_civil` for dates on or after 1970-01-01.
 fn days_from_civil(year: u64, month: u64, day: u64) -> Option<u64> {
     let year = if month <= 2 { year.checked_sub(1)? } else { year };
     let era = year / 400;
-    let year_of_era = year - era * 400;
-    let month_index = if month > 2 { month - 3 } else { month + 9 };
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    (era * 146_097 + day_of_era).checked_sub(719_468)
+    let year_of_era = year.saturating_sub(era.saturating_mul(400));
+    let month_index = if month > 2 { month.saturating_sub(3) } else { month.saturating_add(9) };
+    let day_of_year = (153u64.saturating_mul(month_index).saturating_add(2) / 5)
+        .saturating_add(day)
+        .saturating_sub(1);
+    let day_of_era = year_of_era
+        .saturating_mul(365)
+        .saturating_add(year_of_era / 4)
+        .saturating_sub(year_of_era / 100)
+        .saturating_add(day_of_year);
+    era.saturating_mul(146_097).saturating_add(day_of_era).checked_sub(719_468)
 }

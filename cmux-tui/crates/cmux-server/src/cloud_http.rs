@@ -87,20 +87,20 @@ impl Gate {
     pub fn pausing(&self, network: &watch::Sender<u64>, bound: Duration) -> usize {
         *self.quiet_until.lock().unwrap_or_else(PoisonError::into_inner) =
             SystemTime::now().checked_add(bound);
-        network.send_modify(|changes| *changes += 1);
+        network.send_modify(|changes| *changes = changes.wrapping_add(1));
         let pools: Vec<_> = {
             let mut pools = self.pools.lock().unwrap_or_else(PoisonError::into_inner);
             pools.retain(|pool| pool.strong_count() > 0);
             pools.iter().filter_map(Weak::upgrade).collect()
         };
-        let mut closed = 0;
+        let mut closed: usize = 0;
         for slot in pools {
             // A pool in use belongs to a request in flight: the bump above fails it, and it stops its own transport.
             if let Ok(mut slot) = slot.try_lock()
                 && let Some(transport) = slot.take()
             {
                 transport.stop();
-                closed += 1;
+                closed = closed.saturating_add(1);
             }
         }
         closed
@@ -162,7 +162,7 @@ static NETWORK: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::Sender::n
 /// can be dead with nothing saying so, and a request on it hangs to its 20 s bound. Every poster's request in flight
 /// fails at once, so its caller retries, and every pooled connection is dropped before its next request.
 pub fn network_changed() {
-    NETWORK.send_modify(|changes| *changes += 1);
+    NETWORK.send_modify(|changes| *changes = changes.wrapping_add(1));
 }
 
 /// How many times the addresses changed so far: an attempt that failed after the count moved failed on the change,
@@ -260,8 +260,10 @@ impl JsonPoster {
         check_url(url, self.allow_http).map_err(|e| e.to_string())?;
         let verb = reqwest::Method::from_bytes(method.as_bytes())
             .map_err(|_| format!("bad method {method}"))?;
-        let deadline = RequestDeadline::from_active(Instant::now() + Duration::from_secs(20))
+        let until = Instant::now()
+            .checked_add(Duration::from_secs(20))
             .ok_or("Cloud request unavailable")?;
+        let deadline = RequestDeadline::from_active(until).ok_or("Cloud request unavailable")?;
         let Response { status, bytes, .. } =
             self.transport_request(verb, url, Shape::json(body), bearer, headers, &deadline)?;
         let parsed =
@@ -292,8 +294,10 @@ impl JsonPoster {
         body: &Value,
         bearer: Option<&str>,
     ) -> Result<(u16, Value), String> {
-        let (status, bytes) =
-            self.request_until(url, Some(body), bearer, Instant::now() + Duration::from_secs(20))?;
+        let until = Instant::now()
+            .checked_add(Duration::from_secs(20))
+            .ok_or("Cloud request unavailable")?;
+        let (status, bytes) = self.request_until(url, Some(body), bearer, until)?;
         let parsed =
             serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::Object(Default::default()));
         Ok((status, parsed))

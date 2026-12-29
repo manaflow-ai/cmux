@@ -53,81 +53,74 @@ export function replacedLive(
   return at;
 }
 
-/// The ids chats fold under (`withoutChildren` of the listed chats).
-function parentsOf(sessions: readonly AcpmuxSessionEntry[]): Set<string> {
-  const parents = new Set<string>();
-  for (const entry of sessions) if (listed(entry) && !entry.spawnedBy) parents.add(entry.sessionId);
-  return parents;
-}
-
-type Row = { entry: AcpmuxSessionEntry; at: number; key: number };
+type Row<B extends string = string> = { entry: AcpmuxSessionEntry; at: number; key: number; bucket: B };
 
 /// Rows in one order: `key` ascending (equal keys, one of them infinite, are equal), then list position.
-class Bucket {
-  readonly rows: Row[] = [];
-
-  private before(left: Row, right: Row): boolean {
-    if (left.key !== right.key) return left.key < right.key;
-    return left.at < right.at;
-  }
+class Bucket<B extends string = string> {
+  readonly rows: Row<B>[] = [];
 
   /// The first place not before `row`.
-  private place(row: Row): number {
+  private place(row: Row<B>): number {
+    const rows = this.rows;
+    const rowKey = row.key;
+    const rowAt = row.at;
     let low = 0;
-    let high = this.rows.length;
+    let high = rows.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
-      if (this.before(this.rows[mid]!, row)) low = mid + 1;
+      const candidate = rows[mid]!;
+      if (candidate.key !== rowKey ? candidate.key < rowKey : candidate.at < rowAt) low = mid + 1;
       else high = mid;
     }
     return low;
   }
 
-  insert(row: Row): void {
+  insert(row: Row<B>): void {
     this.rows.splice(this.place(row), 0, row);
   }
 
-  remove(row: Row): void {
+  remove(row: Row<B>): void {
     const at = this.place(row);
     if (this.rows[at] === row) this.rows.splice(at, 1);
   }
 
   /// Rows built in list order, sorted once.
   sortAll(): void {
-    this.rows.sort((left, right) => (left.key === right.key ? left.at - right.at : left.key < right.key ? -1 : 1));
+    if (this.rows.length > 1) {
+      this.rows.sort((left, right) => (left.key === right.key ? left.at - right.at : left.key < right.key ? -1 : 1));
+    }
   }
 
   /// The first place whose key is above `key`.
   after(key: number): number {
+    const rows = this.rows;
     let low = 0;
-    let high = this.rows.length;
+    let high = rows.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
-      if (this.rows[mid]!.key <= key) low = mid + 1;
+      if (rows[mid]!.key <= key) low = mid + 1;
       else high = mid;
     }
     return low;
   }
 }
 
-/// Live chats (listed, not folded) kept in buckets as the list changes; `bucketOf` names a chat's bucket and key.
+/// Live chats (listed, not folded) kept in buckets as the list changes; `makeRow` names a chat's bucket and key.
 abstract class LiveBuckets<B extends string> {
   private last: readonly AcpmuxSessionEntry[] | undefined;
-  private parents = new Set<string>();
-  private readonly byPosition = new Map<number, { bucket: B; row: Row }>();
+  private readonly parents = new Set<string>();
+  private readonly byPosition = new Map<number, Row<B>>();
   /// The live rows of each id (one, unless an id is listed twice).
-  protected readonly byId = new Map<string, Row[]>();
-  protected buckets: Record<B, Bucket>;
+  protected readonly byId = new Map<string, Row<B> | Row<B>[]>();
+  protected readonly buckets: Record<B, Bucket<B>>;
 
   constructor(private readonly names: readonly B[]) {
-    this.buckets = this.empty();
+    const buckets = {} as Record<B, Bucket<B>>;
+    for (let i = 0; i < names.length; i++) buckets[names[i]!] = new Bucket<B>();
+    this.buckets = buckets;
   }
 
-  protected abstract bucketOf(entry: AcpmuxSessionEntry): { bucket: B; key: number } | undefined;
-
-  private empty(): Record<B, Bucket> {
-    return Object.fromEntries(this.names.map((name) => [name, new Bucket()])) as Record<B, Bucket>;
-  }
+  protected abstract makeRow(entry: AcpmuxSessionEntry, at: number): Row<B> | undefined;
 
   protected sync(sessions: readonly AcpmuxSessionEntry[]): void {
     if (sessions === this.last) return;
@@ -137,14 +130,22 @@ abstract class LiveBuckets<B extends string> {
       this.build(sessions);
       return;
     }
-    for (const at of replaced) {
+    for (let i = 0; i < replaced.length; i++) {
+      const at = replaced[i]!;
       const kept = this.byPosition.get(at);
-      if (kept) {
-        this.buckets[kept.bucket].remove(kept.row);
+      if (kept !== undefined) {
+        this.buckets[kept.bucket].remove(kept);
         this.byPosition.delete(at);
-        const rows = this.byId.get(kept.row.entry.sessionId)!.filter((row) => row !== kept.row);
-        if (rows.length) this.byId.set(kept.row.entry.sessionId, rows);
-        else this.byId.delete(kept.row.entry.sessionId);
+        const id = kept.entry.sessionId;
+        const existing = this.byId.get(id);
+        if (existing === kept) {
+          this.byId.delete(id);
+        } else if (Array.isArray(existing)) {
+          const idx = existing.indexOf(kept);
+          if (idx >= 0) existing.splice(idx, 1);
+          if (existing.length === 0) this.byId.delete(id);
+          else if (existing.length === 1) this.byId.set(id, existing[0]!);
+        }
       }
       this.add(sessions[at]!, at, true);
     }
@@ -153,24 +154,58 @@ abstract class LiveBuckets<B extends string> {
   private add(entry: AcpmuxSessionEntry, at: number, sorted: boolean): void {
     readerReads.count += 1;
     if (!listed(entry) || folded(entry, this.parents)) return;
-    const place = this.bucketOf(entry);
-    if (!place) return;
-    const row = { entry, at, key: place.key };
-    if (sorted) this.buckets[place.bucket].insert(row);
-    else this.buckets[place.bucket].rows.push(row);
-    this.byPosition.set(at, { bucket: place.bucket, row });
-    const rows = this.byId.get(entry.sessionId);
-    if (rows) rows.push(row);
-    else this.byId.set(entry.sessionId, [row]);
+    const row = this.makeRow(entry, at);
+    if (row === undefined) return;
+    if (sorted) this.buckets[row.bucket].insert(row);
+    else this.buckets[row.bucket].rows.push(row);
+    this.byPosition.set(at, row);
+    const id = entry.sessionId;
+    const existing = this.byId.get(id);
+    if (existing === undefined) this.byId.set(id, row);
+    else if (Array.isArray(existing)) existing.push(row);
+    else this.byId.set(id, [existing, row]);
   }
 
   private build(sessions: readonly AcpmuxSessionEntry[]): void {
-    this.parents = parentsOf(sessions);
+    const parents = this.parents;
+    parents.clear();
+    const len = sessions.length;
+    for (let i = 0; i < len; i++) {
+      const entry = sessions[i]!;
+      if (listed(entry) && !entry.spawnedBy) parents.add(entry.sessionId);
+    }
     this.byPosition.clear();
     this.byId.clear();
-    this.buckets = this.empty();
-    sessions.forEach((entry, at) => this.add(entry, at, false));
-    for (const name of this.names) this.buckets[name].sortAll();
+    for (let i = 0; i < this.names.length; i++) this.buckets[this.names[i]!].rows.length = 0;
+    for (let at = 0; at < len; at++) this.add(sessions[at]!, at, false);
+    for (let i = 0; i < this.names.length; i++) this.buckets[this.names[i]!].sortAll();
+  }
+}
+
+function collectRange(
+  rows: readonly Row<SteerBase>[],
+  from: number,
+  to: number,
+  reason: SteerReason,
+  entries: AcpmuxSessionEntry[],
+  reasons: SteerReason[],
+): void {
+  for (let i = from; i < to && entries.length < STEER_QUEUE_LIMIT; i++) {
+    entries.push(rows[i]!.entry);
+    reasons.push(reason);
+  }
+}
+
+function emitRangeNoLog(
+  rows: readonly Row<SteerBase>[],
+  from: number,
+  to: number,
+  reason: SteerReason,
+  out: SteerItem[],
+): void {
+  for (let i = from; i < to && out.length < STEER_QUEUE_LIMIT; i++) {
+    readerReads.count += 1;
+    out.push(steerItem(rows[i]!.entry, reason, undefined));
   }
 }
 
@@ -182,36 +217,58 @@ export class SteerQueueReader extends LiveBuckets<SteerBase> {
     super(["ask", "failed", "working", "review"]);
   }
 
-  protected bucketOf(entry: AcpmuxSessionEntry): { bucket: SteerBase; key: number } | undefined {
+  protected makeRow(entry: AcpmuxSessionEntry, at: number): Row<SteerBase> | undefined {
     if (entry.unsent) return undefined;
     const base = steerBase(entry);
     if (!base) return undefined;
     // `review` newest first, the others the longest wait first (an unknown time last).
-    const at = activityTime(entry);
-    return { bucket: base, key: base === "review" ? -(at ?? 0) : (at ?? Infinity) };
+    const activity = activityTime(entry);
+    return { entry, at, key: base === "review" ? -(activity ?? 0) : (activity ?? Infinity), bucket: base };
   }
 
   read({ sessions, now, log = [] }: SteerQueueInput): SteerItem[] {
     this.sync(sessions);
     const { ask, failed, working, review } = this.buckets;
     const stalledEnd = working.after(now - STALLED_MS);
-    const order: [Row[], number, number, SteerReason][] = [
-      [ask.rows, 0, ask.rows.length, "ask"],
-      [failed.rows, 0, failed.rows.length, "failed"],
-      [working.rows, 0, stalledEnd, "stalled"],
-      [review.rows, 0, review.rows.length, "review"],
-      [working.rows, stalledEnd, working.rows.length, "running"],
-    ];
-    const picked: [AcpmuxSessionEntry, SteerReason][] = [];
-    for (const [rows, from, to, reason] of order)
-      for (let i = from; i < to && picked.length < STEER_QUEUE_LIMIT; i++) picked.push([rows[i]!.entry, reason]);
-    if (picked.length === 0) return [];
-    const lastAct = new Map<string, SteerAct>();
-    for (const act of log) lastAct.set(act.sessionId, act);
-    return picked.map(([entry, reason]) => {
+    if (log.length === 0) {
+      const out: SteerItem[] = [];
+      emitRangeNoLog(ask.rows, 0, ask.rows.length, "ask", out);
+      if (out.length < STEER_QUEUE_LIMIT) emitRangeNoLog(failed.rows, 0, failed.rows.length, "failed", out);
+      if (out.length < STEER_QUEUE_LIMIT) emitRangeNoLog(working.rows, 0, stalledEnd, "stalled", out);
+      if (out.length < STEER_QUEUE_LIMIT) emitRangeNoLog(review.rows, 0, review.rows.length, "review", out);
+      if (out.length < STEER_QUEUE_LIMIT) emitRangeNoLog(working.rows, stalledEnd, working.rows.length, "running", out);
+      return out;
+    }
+    const pickedEntries: AcpmuxSessionEntry[] = [];
+    const pickedReasons: SteerReason[] = [];
+    collectRange(ask.rows, 0, ask.rows.length, "ask", pickedEntries, pickedReasons);
+    if (pickedEntries.length < STEER_QUEUE_LIMIT)
+      collectRange(failed.rows, 0, failed.rows.length, "failed", pickedEntries, pickedReasons);
+    if (pickedEntries.length < STEER_QUEUE_LIMIT)
+      collectRange(working.rows, 0, stalledEnd, "stalled", pickedEntries, pickedReasons);
+    if (pickedEntries.length < STEER_QUEUE_LIMIT)
+      collectRange(review.rows, 0, review.rows.length, "review", pickedEntries, pickedReasons);
+    if (pickedEntries.length < STEER_QUEUE_LIMIT)
+      collectRange(working.rows, stalledEnd, working.rows.length, "running", pickedEntries, pickedReasons);
+    const pickedLen = pickedEntries.length;
+    if (pickedLen === 0) return [];
+    const lastAct = new Map<string, SteerAct | undefined>();
+    for (let i = 0; i < pickedLen; i++) lastAct.set(pickedEntries[i]!.sessionId, undefined);
+    let remaining = lastAct.size;
+    for (let i = log.length - 1; i >= 0 && remaining > 0; i--) {
+      const act = log[i]!;
+      if (lastAct.has(act.sessionId) && lastAct.get(act.sessionId) === undefined) {
+        lastAct.set(act.sessionId, act);
+        remaining -= 1;
+      }
+    }
+    const out: SteerItem[] = [];
+    for (let i = 0; i < pickedLen; i++) {
+      const entry = pickedEntries[i]!;
       readerReads.count += 1;
-      return steerItem(entry, reason, lastAct.get(entry.sessionId));
-    });
+      out.push(steerItem(entry, pickedReasons[i]!, lastAct.get(entry.sessionId)));
+    }
+    return out;
   }
 }
 
@@ -253,6 +310,8 @@ export function chiefRankedBySort(
 
 type Urgency = "u5" | "u4" | "u3" | "u2" | "u1";
 const URGENCIES: readonly Urgency[] = ["u5", "u4", "u3", "u2", "u1"];
+const URGENCY_BY_RANK: readonly Urgency[] = ["u1", "u1", "u2", "u3", "u4", "u5"];
+const RANK_OF_URGENCY: Readonly<Record<Urgency, number>> = { u5: 5, u4: 4, u3: 3, u2: 2, u1: 1 };
 
 /// The Chief dock's first cards and its count of chats that wait, read through urgency buckets sorted by activity:
 /// a change moves the replaced chats only, and a read takes the first cards without a sort. Being the open chat only
@@ -263,8 +322,8 @@ export class ChiefRanking extends LiveBuckets<Urgency> {
     super(URGENCIES);
   }
 
-  protected bucketOf(entry: AcpmuxSessionEntry): { bucket: Urgency; key: number } {
-    return { bucket: `u${chiefUrgency(entry, false)}` as Urgency, key: -(activityTime(entry) ?? 0) };
+  protected makeRow(entry: AcpmuxSessionEntry, at: number): Row<Urgency> {
+    return { entry, at, key: -(activityTime(entry) ?? 0), bucket: URGENCY_BY_RANK[chiefUrgency(entry, false)]! };
   }
 
   read(
@@ -275,21 +334,48 @@ export class ChiefRanking extends LiveBuckets<Urgency> {
     this.sync(sessions);
     // Selection never changes urgency 4 or 5.
     const attention = this.buckets.u5.rows.length + this.buckets.u4.rows.length;
-    const candidates: { row: Row; urgency: number }[] = [];
+    if (cards <= 0) return { cards: [], attention };
+    const current = currentId !== undefined ? this.byId.get(currentId) : undefined;
+    // Fast path: when no open chat changes urgency under selection, buckets are already in exact order.
+    if (
+      current === undefined ||
+      (!Array.isArray(current) && chiefUrgency(current.entry, true) === RANK_OF_URGENCY[current.bucket])
+    ) {
+      const out: AcpmuxSessionEntry[] = [];
+      for (let rank = 0; rank < URGENCIES.length && out.length < cards; rank++) {
+        const rows = this.buckets[URGENCIES[rank]!].rows;
+        for (let i = 0; i < rows.length && out.length < cards; i++) {
+          out.push(rows[i]!.entry);
+        }
+      }
+      readerReads.count += out.length;
+      return { cards: out, attention };
+    }
+    const candidates: { row: Row<Urgency>; urgency: number }[] = [];
     // The first cards but the open chat, then the open chat at its own urgency, as selected.
-    for (const [rank, name] of URGENCIES.entries()) {
-      for (const row of this.buckets[name].rows) {
-        if (candidates.length >= cards) break;
-        if (row.entry.sessionId !== currentId) candidates.push({ row, urgency: 5 - rank });
+    for (let rank = 0; rank < URGENCIES.length && candidates.length < cards; rank++) {
+      const rows = this.buckets[URGENCIES[rank]!].rows;
+      const urgency = 5 - rank;
+      for (let i = 0; i < rows.length && candidates.length < cards; i++) {
+        const row = rows[i]!;
+        if (row.entry.sessionId !== currentId) candidates.push({ row, urgency });
       }
     }
-    if (currentId !== undefined)
-      for (const row of this.byId.get(currentId) ?? [])
+    if (Array.isArray(current)) {
+      for (let i = 0; i < current.length; i++) {
+        const row = current[i]!;
         candidates.push({ row, urgency: chiefUrgency(row.entry, true) });
+      }
+    } else {
+      candidates.push({ row: current, urgency: chiefUrgency(current.entry, true) });
+    }
     readerReads.count += candidates.length;
     candidates.sort(
       (left, right) => right.urgency - left.urgency || left.row.key - right.row.key || left.row.at - right.row.at,
     );
-    return { cards: candidates.slice(0, cards).map((candidate) => candidate.row.entry), attention };
+    const take = Math.min(cards, candidates.length);
+    const out: AcpmuxSessionEntry[] = [];
+    for (let i = 0; i < take; i++) out.push(candidates[i]!.row.entry);
+    return { cards: out, attention };
   }
 }

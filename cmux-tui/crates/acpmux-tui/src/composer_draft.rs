@@ -346,7 +346,7 @@ impl App {
             // reconnect writes or reads again.
             if self.draft_sync.bound.as_deref() == Some(id.as_str()) {
                 self.draft_sync.reading = false;
-                self.draft_sync.retry_at = Some(Instant::now() + RETRY);
+                self.draft_sync.retry_at = Instant::now().checked_add(RETRY);
             }
             return;
         };
@@ -386,6 +386,8 @@ impl App {
         if !pending {
             s.edited = false;
             s.sent = false;
+            s.dirty_since = None;
+            s.last_edit = None;
             match draft.as_deref() {
                 Some(d) if !d.is_empty() => s.held.insert(id.clone(), d.to_owned()),
                 _ => s.held.remove(&id),
@@ -454,7 +456,7 @@ impl App {
                     .any(|r| session_route_id(r).as_deref() == Some(id.as_str()));
                 if listed {
                     self.draft_sync.pending.entry(id).or_insert(text);
-                    self.draft_sync.retry_at = Some(Instant::now() + RETRY);
+                    self.draft_sync.retry_at = Instant::now().checked_add(RETRY);
                 }
                 self.status = format!("draft not saved yet: {e}");
             }

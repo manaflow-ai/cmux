@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextWakeups
 
 /// Launch work that waits until the first window's first frame is committed,

@@ -192,7 +192,12 @@ impl Hub {
                 Self::correct_last_turn(&mut meta, newest);
             }
             for record in results.into_iter().rev() {
-                meta.harness_failures.observe(&record.msg, record.seq, record.at);
+                crate::session_liveness::observe_failures(
+                    &mut meta.harness_failures,
+                    &record.msg,
+                    record.seq,
+                    record.at,
+                );
             }
         }
         let last_seq = session.meta.lock().unwrap().last_seq;

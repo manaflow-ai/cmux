@@ -3,7 +3,7 @@
 //! Bookmarks Bar, replaced in place on a re-import; an HTML file is one
 //! "Imported" folder there.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -121,6 +121,7 @@ pub fn html(
 #[derive(Default)]
 struct Builder {
     entries: Vec<Entry>,
+    folder_index: HashMap<String, usize>,
     urls: HashSet<String>,
 }
 
@@ -133,23 +134,24 @@ impl Builder {
     /// False when the folder already holds this URL (the node is skipped).
     fn add(&mut self, node: BookmarkImportNode, path: &[String]) -> bool {
         let Some((name, rest)) = path.split_first() else {
-            if let Some(url) = &node.url
-                && !self.urls.insert(url.clone())
-            {
-                return false;
+            if let Some(url) = &node.url {
+                if self.urls.contains(url.as_str()) {
+                    return false;
+                }
+                self.urls.insert(url.clone());
             }
             self.entries.push(Entry::Leaf(node));
             return true;
         };
-        for entry in &mut self.entries {
-            if let Entry::Folder(title, child) = entry
-                && title == name
-            {
-                return child.add(node, rest);
-            }
+        if let Some(&idx) = self.folder_index.get(name.as_str())
+            && let Some(Entry::Folder(_, child)) = self.entries.get_mut(idx)
+        {
+            return child.add(node, rest);
         }
         let mut child = Builder::default();
         let added = child.add(node, rest);
+        let idx = self.entries.len();
+        self.folder_index.insert(name.clone(), idx);
         self.entries.push(Entry::Folder(name.clone(), child));
         added
     }

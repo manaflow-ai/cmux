@@ -826,7 +826,8 @@ impl Hub {
         let stall_after = self.config.try_read().ok().and_then(|c| c.stalled_turn());
         let heard_at = session.last_model_at.load(Ordering::Relaxed);
         // After `turn`: a retry's turn that started since is seen there (`retry_row`).
-        let (retry, retry_deciding) = self.retry_row(session, m.last_turn.as_ref());
+        let last_turn = m.last_turn.as_ref().map(crate::store::CompactJson::to_value);
+        let (retry, retry_deciding) = self.retry_row(session, last_turn.as_ref());
         // The running turn's model answered (`TurnActivity::answered`; its harness's own API
         // error is no answer): whatever cut the turn before it (capacity, a rate limit) is gone.
         let answered = turn.as_ref().is_some_and(|t| t.doing.answered);
@@ -937,7 +938,7 @@ impl Hub {
             // Being moved to another daemon (`transfer_out.rs`): it takes no prompt meanwhile.
             moving: session.moving().is_some() && m.moved_to.is_none(),
             // Moved away for good (`transfer_out.rs` commit): where it runs now.
-            moved_to: m.moved_to.clone(),
+            moved_to: m.moved_to.as_ref().map(crate::store::CompactJson::to_value),
             // Shows a conversation another app runs (`watch.rs`): it takes no prompt until taken over.
             watching: m.watching.as_ref().map(|w| w.family.clone()),
             // The agent takes a prompt mid-turn (`_meta.acpmux.steer`); else a steer waits, or
@@ -1054,13 +1055,12 @@ impl Hub {
             last_return: m.last_return,
             // A turn acpmux waits out a capacity error for reads `capacity` (`auto_resume.rs`).
             last_turn: super::auto_resume::row_last_turn(
-                m.last_turn.as_ref(),
+                last_turn.as_ref(),
                 retry.as_ref(),
                 retry_deciding,
             ),
-            // One calm capacity wait for every client to draw (`capacity_wait.rs`).
             capacity_wait: super::capacity_wait::of(
-                m.last_turn.as_ref(),
+                last_turn.as_ref(),
                 retry.as_ref(),
                 retry_deciding,
                 session.rate_hold.until(),
@@ -1126,7 +1126,7 @@ impl Hub {
         // rate_limit_event, Codex's rateLimits; `{windows: [{id, usedPercent, resetsAt?}], plan?,
         // credits?}`), null before one: the daemon's chat list and the extensions' usage meter
         // read them from the list, without a detail read per chat. No credential or email.
-        extras.push(("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null)));
+        extras.push(("usageLimits", crate::store::CompactJson::opt(m.usage_limits.as_ref())));
         // A cold-archived chat's preview (`cold_archive.rs`): the list draws it without its log.
         if let Some(cold) = &m.cold {
             extras.push(("coldArchive", json!(cold)));
@@ -1225,12 +1225,12 @@ impl Hub {
         v.set("models", m.models.as_deref().cloned().unwrap_or(Value::Null));
         v.set("agentInfo", m.agent_info.as_deref().cloned().unwrap_or(Value::Null));
         v.set("agentCapabilities", m.agent_capabilities.as_deref().cloned().unwrap_or(Value::Null));
-        v.set("usage", m.usage.clone().unwrap_or(Value::Null));
+        v.set("usage", crate::store::CompactJson::opt(m.usage.as_ref()));
         v.set("goal", m.goal.as_ref().map(crate::goal::GoalState::to_value).unwrap_or(Value::Null));
         // What the context holds by category, as Claude Code's /context says after each turn.
         v.set("contextBreakdown", crate::store::CompactJson::opt(m.context_breakdown.as_ref()));
         // The account's plan usage limits, as Claude Code's rate_limit_event last said them.
-        v.set("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null));
+        v.set("usageLimits", crate::store::CompactJson::opt(m.usage_limits.as_ref()));
         // The `/status` card's machine, sign-in, route and settings (`session_status.rs`): this
         // daemon's, so a peer's chat names the peer's own. `machine`, never `host`: a client
         // reads `host` as "runs on another machine".
@@ -1262,7 +1262,7 @@ impl Hub {
         if let Some(of) = &m.fork_of_subagent {
             v.set("forkOf", json!(of));
         }
-        v.set("rulesJson", m.permission_rules.clone().unwrap_or(Value::Null));
+        v.set("rulesJson", crate::store::CompactJson::opt(m.permission_rules.as_ref()));
         // The folder's HEAD when the session started (`git_state.rs`); its
         // `gitBranch` is the summary's, the branch checked out now.
         v.set("gitHead", json!(m.git_head));

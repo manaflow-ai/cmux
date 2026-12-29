@@ -66,7 +66,8 @@ impl InstallKey {
     pub fn public_jwk(&self) -> Value {
         let point = self.pair.public_key().as_ref();
         // An uncompressed SEC1 point: 0x04 || x (32) || y (32).
-        let (x, y) = point[1..].split_at(32);
+        let x = point.get(1..33).unwrap_or_default();
+        let y = point.get(33..65).unwrap_or_default();
         json!({
             "kty": "EC",
             "crv": "P-256",
@@ -78,11 +79,14 @@ impl InstallKey {
     /// DER SubjectPublicKeyInfo (id-ecPublicKey, prime256v1, uncompressed point).
     /// This public encoding is stable across PKCS#8 serialization and restarts.
     pub fn public_spki(&self) -> Vec<u8> {
-        let mut der = vec![
+        const PREFIX: [u8; 26] = [
             0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06,
             0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
         ];
-        der.extend_from_slice(self.pair.public_key().as_ref());
+        let pk = self.pair.public_key().as_ref();
+        let mut der = Vec::with_capacity(PREFIX.len().saturating_add(pk.len()));
+        der.extend_from_slice(&PREFIX);
+        der.extend_from_slice(pk);
         der
     }
 
@@ -96,15 +100,65 @@ impl InstallKey {
 /// Whether `signature` (base64url `r || s`) is an ES256 signature of
 /// `message` by the public JWK `jwk` (what the server checks).
 pub fn verify(jwk: &Value, message: &[u8], signature: &str) -> bool {
-    let coord = |name: &str| jwk[name].as_str().and_then(|s| URL_SAFE_NO_PAD.decode(s).ok());
-    let (Some(x), Some(y)) = (coord("x"), coord("y")) else { return false };
-    if jwk["kty"] != "EC" || jwk["crv"] != "P-256" || x.len() != 32 || y.len() != 32 {
+    if jwk.get("kty").and_then(Value::as_str) != Some("EC")
+        || jwk.get("crv").and_then(Value::as_str) != Some("P-256")
+        || signature.len() != 86
+    {
         return false;
     }
-    let Ok(sig) = URL_SAFE_NO_PAD.decode(signature) else { return false };
-    let mut point = Vec::with_capacity(65);
-    point.push(4);
-    point.extend_from_slice(&x);
-    point.extend_from_slice(&y);
-    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, point).verify(message, &sig).is_ok()
+    let Some(x_str) = jwk.get("x").and_then(Value::as_str) else { return false };
+    let Some(y_str) = jwk.get("y").and_then(Value::as_str) else { return false };
+    if x_str.len() != 43 || y_str.len() != 43 {
+        return false;
+    }
+    let mut point = [0u8; 65];
+    if let Some(first) = point.first_mut() {
+        *first = 4;
+    }
+    let mut coord = [0u8; 34];
+    if URL_SAFE_NO_PAD.decode_slice(x_str, &mut coord).ok() != Some(32) {
+        return false;
+    }
+    if let (Some(dst), Some(src)) = (point.get_mut(1..33), coord.get(..32)) {
+        dst.copy_from_slice(src);
+    } else {
+        return false;
+    }
+    if URL_SAFE_NO_PAD.decode_slice(y_str, &mut coord).ok() != Some(32) {
+        return false;
+    }
+    if let (Some(dst), Some(src)) = (point.get_mut(33..65), coord.get(..32)) {
+        dst.copy_from_slice(src);
+    } else {
+        return false;
+    }
+    let mut sig_buf = [0u8; 68];
+    if URL_SAFE_NO_PAD.decode_slice(signature, &mut sig_buf).ok() != Some(64) {
+        return false;
+    }
+    let Some(sig) = sig_buf.get(..64) else {
+        return false;
+    };
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, point).verify(message, sig).is_ok()
+}
+
+#[cfg(test)]
+mod perf_parity_tests {
+    use super::*;
+
+    #[test]
+    fn verify_and_public_spki_round_trip_and_reject_bad_shapes() {
+        let rng = SystemRandom::new();
+        let key = InstallKey::generate(&rng).expect("generate key");
+        let jwk = key.public_jwk();
+        let msg = b"cmux-server-core-verify-parity";
+        let sig = key.sign(msg, &rng).expect("sign");
+        assert!(verify(&jwk, msg, &sig));
+        assert!(!verify(&jwk, b"wrong", &sig));
+        assert!(!verify(&jwk, msg, "short"));
+        assert!(!verify(&json!({"kty": "RSA"}), msg, &sig));
+        let spki = key.public_spki();
+        assert_eq!(spki.len(), 91);
+        assert_eq!(&spki[26..], key.pair.public_key().as_ref());
+    }
 }

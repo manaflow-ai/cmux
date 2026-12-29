@@ -231,7 +231,7 @@ impl Hub {
         let Some(transfer_id) = session
             .moving()
             .filter(|m| super::names_a_move(m))
-            .filter(|_| session.read_meta(|m| m.moved_to.clone()).is_none())
+            .filter(|_| session.read_meta(|m| m.moved_to.is_none()))
         else {
             return Err(transfer_error("not_moving", "this chat is in no move to end"));
         };

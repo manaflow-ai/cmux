@@ -149,8 +149,9 @@ impl DirRules {
             .cloned()
             .collect();
         for r in &fresh {
-            s.counters.files_injected += 1;
-            s.counters.bytes_injected += r.text.len() as u64;
+            s.counters.files_injected = s.counters.files_injected.saturating_add(1);
+            s.counters.bytes_injected =
+                s.counters.bytes_injected.saturating_add(r.text.len() as u64);
         }
         fresh
     }
@@ -204,7 +205,7 @@ pub(super) fn rules_for(path: &Path, seen: &HashSet<PathBuf>) -> Vec<Rule> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    let mut total = 0;
+    let mut total: usize = 0;
     for dir in dirs.into_iter().rev() {
         if seen.contains(&dir) {
             continue;
@@ -215,10 +216,10 @@ pub(super) fn rules_for(path: &Path, seen: &HashSet<PathBuf>) -> Vec<Rule> {
             continue;
         }
         let text = cut(&text, &file);
-        if total + text.len() > MAX_CALL_BYTES {
+        if total.saturating_add(text.len()) > MAX_CALL_BYTES {
             break;
         }
-        total += text.len();
+        total = total.saturating_add(text.len());
         out.push(Rule { dir, file, text });
     }
     out
@@ -227,9 +228,10 @@ pub(super) fn rules_for(path: &Path, seen: &HashSet<PathBuf>) -> Vec<Rule> {
 /// Whether the directory's `CLAUDE.md` already brings its `AGENTS.md` into the context.
 fn claude_loads_it(dir: &Path, agents: &Path) -> bool {
     let claude = dir.join("CLAUDE.md");
-    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&claude), std::fs::canonicalize(agents))
-        && a == b
-    {
+    let Ok(claude_canon) = std::fs::canonicalize(&claude) else {
+        return false;
+    };
+    if std::fs::canonicalize(agents).is_ok_and(|agents_canon| claude_canon == agents_canon) {
         return true;
     }
     std::fs::read_to_string(&claude)
@@ -246,14 +248,18 @@ fn cut(text: &str, file: &Path) -> String {
 
 /// The text added to the call's result.
 pub(super) fn context_text(rules: &[Rule]) -> String {
-    let mut s = String::new();
+    use std::fmt::Write as _;
+    let cap: usize =
+        rules.iter().fold(0usize, |acc, r| acc.saturating_add(r.text.len()).saturating_add(160));
+    let mut s = String::with_capacity(cap);
     for r in rules {
-        s.push_str(&format!(
-            "<directory-rules path=\"{}\">\nThe rules for files under {} (shown once; follow them for this work):\n{}\n</directory-rules>\n",
+        let _ = writeln!(
+            s,
+            "<directory-rules path=\"{}\">\nThe rules for files under {} (shown once; follow them for this work):\n{}\n</directory-rules>",
             r.file.display(),
             r.dir.display(),
             r.text.trim_end()
-        ));
+        );
     }
     s
 }

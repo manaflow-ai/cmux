@@ -1,4 +1,5 @@
 import { signInURL, type LoginAgent, type LoginStart } from "../agent-session/acpmux/cloudAgentLogin";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { ExpiredSession } from "./wire";
 
 export type MachineLoginStatus =
@@ -23,22 +24,26 @@ export class MachineLoginError extends Error {
 }
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
+const RUN_ID_RE = /^run_[0-9]{1,15}$/;
 const invalid = () => new MachineLoginError(502);
 function loginOf(value: unknown): LoginStart {
   if (!object(value)) throw invalid();
   const url = signInURL(value.url);
+  const loginId = value.loginId;
   if (
     !url ||
-    typeof value.loginId !== "string" ||
-    !value.loginId.trim() ||
-    ["\r", "\n", "\0"].some((character) => (value.loginId as string).includes(character)) ||
+    typeof loginId !== "string" ||
+    !loginId.trim() ||
+    loginId.includes("\r") ||
+    loginId.includes("\n") ||
+    loginId.includes("\0") ||
     typeof value.needsCode !== "boolean" ||
     (value.userCode !== undefined && typeof value.userCode !== "string") ||
     (value.expiresAtMs !== undefined && (typeof value.expiresAtMs !== "number" || !Number.isFinite(value.expiresAtMs)))
   )
     throw invalid();
   return {
-    loginId: value.loginId,
+    loginId,
     url,
     needsCode: value.needsCode,
     ...(typeof value.userCode === "string" ? { userCode: value.userCode } : {}),
@@ -46,10 +51,47 @@ function loginOf(value: unknown): LoginStart {
   };
 }
 async function request(run: string, signal: AbortSignal, body?: Record<string, unknown>): Promise<unknown> {
-  if (!/^run_[0-9]{1,15}$/.test(run)) throw new MachineLoginError(400, "validation.invalid");
+  if (!RUN_ID_RE.test(run)) throw new MachineLoginError(400, "validation.invalid");
   const controller = new AbortController();
   // Codex device approval may legitimately take sixteen minutes. Other calls remain short.
-  const timer = setTimeout(() => controller.abort(), body?.action === "finish" ? 17 * 60_000 : 30_000);
+  const timeoutMs = body?.action === "finish" ? 17 * 60_000 : 30_000;
+  const start = Date.now();
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe = () => {};
+  const finish = () => {
+    if (done) return;
+    done = true;
+    timer = undefined;
+    unsubscribe();
+    controller.abort();
+  };
+  const arm = (now = Date.now()) => {
+    if (done || timer !== undefined || isPageHidden()) return;
+    const remaining = Math.max(0, timeoutMs - Math.max(0, now - start));
+    if (remaining === 0) {
+      finish();
+      return;
+    }
+    // timeout: abort stalled machine-login request after deadline while visible (hibernates while hidden)
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!done && !isPageHidden()) finish();
+    }, remaining);
+  };
+  arm(start);
+  if (!done) {
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      arm();
+    });
+  }
   try {
     const response = await fetch(`/v1/chief/machine-login/${run}`, {
       method: body ? "POST" : "GET",
@@ -70,7 +112,12 @@ async function request(run: string, signal: AbortSignal, body?: Record<string, u
     }
     return envelope.value;
   } finally {
-    clearTimeout(timer);
+    done = true;
+    unsubscribe();
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
   }
 }
 export const machineLoginApi: MachineLoginApi = {

@@ -73,12 +73,12 @@ pub fn observe(
     for record in records(&listing) {
         // `<tag> <mode> <oid> <stage>\t<path>`
         let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
-        let header = String::from_utf8_lossy(&record[..tab]).into_owned();
+        let header = String::from_utf8_lossy(record.get(..tab).unwrap_or_default()).into_owned();
         let fields = header.split(' ').collect::<Vec<_>>();
         let [tag, mode, oid, stage] = fields.as_slice() else {
             return Err(failed(operation, "git_failed", "unexpected ls-files output"));
         };
-        let path = record[tab + 1..].to_vec();
+        let path = record.get(tab.saturating_add(1)..).unwrap_or_default().to_vec();
         let mode_name = if *stage != "0" {
             Some("unresolved stages")
         } else if *tag == "S" {
@@ -260,10 +260,12 @@ pub fn inspect(root: &Path, relative: &[u8]) -> io::Result<Option<Kind>> {
 /// file or nothing): git then treats the path as deleted. `folders` caches
 /// the folders already seen to be real.
 pub fn behind_a_link(root: &Path, relative: &[u8], folders: &mut HashSet<Vec<u8>>) -> bool {
-    let mut end = 0;
-    while let Some(offset) = relative[end..].iter().position(|byte| *byte == b'/') {
-        end += offset;
-        let prefix = &relative[..end];
+    let mut end = 0usize;
+    while let Some(offset) =
+        relative.get(end..).and_then(|rest| rest.iter().position(|byte| *byte == b'/'))
+    {
+        end = end.saturating_add(offset);
+        let prefix = relative.get(..end).unwrap_or_default();
         if !folders.contains(prefix) {
             let real = fs::symlink_metadata(join(root, prefix))
                 .is_ok_and(|metadata| metadata.file_type().is_dir());
@@ -272,7 +274,7 @@ pub fn behind_a_link(root: &Path, relative: &[u8], folders: &mut HashSet<Vec<u8>
             }
             folders.insert(prefix.to_vec());
         }
-        end += 1;
+        end = end.saturating_add(1);
     }
     false
 }
@@ -292,15 +294,43 @@ const CREDENTIAL_NAMES: [&str; 8] = [
 const KEY_PREFIXES: [&str; 4] = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
 const CREDENTIAL_SUFFIXES: [&str; 6] = [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"];
 
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &[u8], prefix: &[u8]) -> bool {
+    haystack.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+#[inline]
+fn ends_with_ignore_ascii_case(haystack: &[u8], suffix: &[u8]) -> bool {
+    haystack
+        .len()
+        .checked_sub(suffix.len())
+        .and_then(|start| haystack.get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+}
+
 /// Whether an untracked path is a credential file that is never stored.
 pub fn credential(path: &[u8]) -> bool {
-    let name = path.rsplit(|byte| *byte == b'/').next().unwrap_or(path);
-    let name = String::from_utf8_lossy(name).to_ascii_lowercase();
-    let template = [".example", ".sample", ".template"].iter().any(|end| name.ends_with(end));
-    CREDENTIAL_NAMES.contains(&name.as_str())
-        || (name.starts_with(".env.") && !template)
-        || (KEY_PREFIXES.iter().any(|prefix| name.starts_with(prefix)) && !name.ends_with(".pub"))
-        || CREDENTIAL_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+    let name = match path.iter().rposition(|&b| b == b'/') {
+        Some(pos) => path.get(pos.saturating_add(1)..).unwrap_or_default(),
+        None => path,
+    };
+    if CREDENTIAL_NAMES.iter().any(|exact| name.eq_ignore_ascii_case(exact.as_bytes())) {
+        return true;
+    }
+    if starts_with_ignore_ascii_case(name, b".env.") {
+        let template = [".example", ".sample", ".template"]
+            .iter()
+            .any(|end| ends_with_ignore_ascii_case(name, end.as_bytes()));
+        if !template {
+            return true;
+        }
+    }
+    if KEY_PREFIXES.iter().any(|prefix| starts_with_ignore_ascii_case(name, prefix.as_bytes()))
+        && !ends_with_ignore_ascii_case(name, b".pub")
+    {
+        return true;
+    }
+    CREDENTIAL_SUFFIXES.iter().any(|suffix| ends_with_ignore_ascii_case(name, suffix.as_bytes()))
 }
 
 pub fn join(root: &Path, relative: &[u8]) -> PathBuf {

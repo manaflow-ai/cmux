@@ -249,7 +249,7 @@ pub fn placement_key(picture_id: &str) -> Option<&str> {
     {
         let frame = moment.strip_suffix("|light").or_else(|| moment.strip_suffix("|dark"));
         if frame.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
-            return id.get(.."system:".len() + file.len());
+            return id.get(.."system:".len().saturating_add(file.len()));
         }
     }
     Some(id)

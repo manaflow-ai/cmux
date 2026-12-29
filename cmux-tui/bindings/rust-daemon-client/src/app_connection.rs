@@ -68,7 +68,7 @@ impl AppConnection {
             }
         }
         let id = format!("cmux-app-{}", self.next_id);
-        self.next_id += 1;
+        self.next_id = self.next_id.saturating_add(1);
         let mut envelope = Map::from_iter([
             ("protocol".to_string(), json!("cmux.protocol/2")),
             ("type".to_string(), json!("request")),

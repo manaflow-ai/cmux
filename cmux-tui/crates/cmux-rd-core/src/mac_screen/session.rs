@@ -112,10 +112,13 @@ pub enum HostEnd {
 
 pub fn host_end(reason: &str) -> HostEnd {
     let text = reason.trim();
-    if text != "failed" && !text.starts_with("failed:") {
+    let Some(rest) = text.strip_prefix("failed") else {
+        return HostEnd::HostStoppedSharing;
+    };
+    if !rest.is_empty() && !rest.starts_with(':') {
         return HostEnd::HostStoppedSharing;
     }
-    HostEnd::HostFailed(text["failed".len()..].trim_start_matches([':', ' ']).to_owned())
+    HostEnd::HostFailed(rest.trim_start_matches([':', ' ']).to_owned())
 }
 
 /// What `cmux rd connect`'s `ended` line says about who failed (cmux-rd-host `connect.rs`):

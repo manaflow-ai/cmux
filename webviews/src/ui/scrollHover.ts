@@ -13,28 +13,44 @@
 
 export type PointerPlace = { x: number; y: number };
 
-let last: PointerPlace | undefined;
+let hasLast = false;
+let lastX = 0;
+let lastY = 0;
 let installedOn: Document | undefined;
 const wheelListeners = new Set<(target: EventTarget | null) => void>();
+let wheelSnapshot: ((target: EventTarget | null) => void)[] | null = null;
 
 function install(doc: Document) {
   if (installedOn === doc) return;
   installedOn = doc;
-  last = undefined;
+  hasLast = false;
   // Capture, so the place is current before any element's own handler reads it.
   doc.addEventListener(
     "pointermove",
     (event) => {
       if (event.pointerType === "touch") return;
-      last = { x: event.clientX, y: event.clientY };
+      hasLast = true;
+      lastX = event.clientX;
+      lastY = event.clientY;
     },
     true,
   );
   doc.addEventListener(
     "wheel",
     (event) => {
-      // A copy: a card's listener may unsubscribe (unmount) while the wheel is handled.
-      for (const listener of Array.from(wheelListeners)) listener(event.target);
+      const size = wheelListeners.size;
+      if (size === 0) return;
+      if (size === 1) {
+        wheelListeners.values().next().value!(event.target);
+        return;
+      }
+      // Cached snapshot: a card's listener may unsubscribe (unmount) while the wheel is handled.
+      if (wheelSnapshot === null) {
+        wheelSnapshot = [];
+        for (const listener of wheelListeners) wheelSnapshot.push(listener);
+      }
+      const snapshot = wheelSnapshot;
+      for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!(event.target);
     },
     { capture: true, passive: true },
   );
@@ -51,13 +67,13 @@ export function trackPointerRest(doc: Document | undefined = typeof document ===
  * before its move, so a real enter is at a new place.
  */
 export function slidUnderStillPointer(event: { clientX: number; clientY: number; pointerType?: string }): boolean {
-  if (event.pointerType === "touch" || !last) return false;
-  return event.clientX === last.x && event.clientY === last.y;
+  if (event.pointerType === "touch" || !hasLast) return false;
+  return event.clientX === lastX && event.clientY === lastY;
 }
 
 /** The pointer's place now (the last real pointermove), for a parked hover to compare against. */
 export function pointerPlace(): PointerPlace | undefined {
-  return last;
+  return hasLast ? { x: lastX, y: lastY } : undefined;
 }
 
 /** Whether a pointer event is at a place other than `from`: the pointer itself moved. */
@@ -69,12 +85,16 @@ export function movedFrom(from: PointerPlace | undefined, event: { clientX: numb
 export function onWheel(listener: (target: EventTarget | null) => void): () => void {
   trackPointerRest();
   wheelListeners.add(listener);
-  return () => wheelListeners.delete(listener);
+  wheelSnapshot = null;
+  return () => {
+    if (wheelListeners.delete(listener)) wheelSnapshot = null;
+  };
 }
 
 /** @internal Tests: forget the pointer and the document. */
 export function resetPointerRestForTests() {
-  last = undefined;
+  hasLast = false;
   installedOn = undefined;
   wheelListeners.clear();
+  wheelSnapshot = null;
 }

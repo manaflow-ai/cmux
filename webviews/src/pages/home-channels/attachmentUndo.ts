@@ -68,12 +68,16 @@ export class AttachmentUndo<T> {
   /// Files the composer's owner took out itself (a card's files it replaced): no step brings them back,
   /// and a step left with none goes.
   forget(gone: (item: T) => boolean): void {
-    const keep = (edits: AttachmentEdit<T>[]) =>
-      edits.flatMap((edit) => {
+    const keep = (edits: AttachmentEdit<T>[]) => {
+      const out: AttachmentEdit<T>[] = [];
+      for (let i = 0; i < edits.length; i += 1) {
+        const edit = edits[i]!;
         const items = edit.items.filter((item) => !gone(item));
-        if (items.length === edit.items.length) return [edit];
-        return items.length ? [{ ...edit, items }] : [];
-      });
+        if (items.length === edit.items.length) out.push(edit);
+        else if (items.length > 0) out.push({ ...edit, items });
+      }
+      return out;
+    };
     this.undos = keep(this.undos);
     this.redos = keep(this.redos);
   }

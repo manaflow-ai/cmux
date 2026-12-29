@@ -128,15 +128,15 @@ impl SpringParameters {
             if valid_dt {
                 step.step_value(&mut s);
             }
-            frame += 1;
+            frame = frame.saturating_add(1);
             if (1. - s.value).abs() > 0.005 {
                 last_outside = frame;
             }
-            if (frame - last_outside) as f64 * dt > 0.25 {
+            if f64::from(frame.saturating_sub(last_outside)) * dt > 0.25 {
                 break;
             }
         }
-        (last_outside + 1) as f64 * dt
+        f64::from(last_outside.saturating_add(1)) * dt
     }
 
     /// Seconds until a `travel` pt move stops at `hz` frames per second

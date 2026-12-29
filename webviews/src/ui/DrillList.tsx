@@ -14,6 +14,7 @@
 // DrillRow with stable handlers: a highlight change re-renders the two rows it moved between.
 import { flushSync } from "react-dom";
 import { observeElementResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   useCallback,
   useId,
@@ -200,6 +201,7 @@ export function DrillList<T>(props: DrillListProps<T>) {
     segmentsBySection: readonly ({ start: number; end: number; before: number }[] | null)[];
   } | null>(null);
   const scrollFrame = useRef(0);
+  const hiddenScrollDirtyRef = useRef(false);
   const lastViewRef = useRef({ top: 0, height: 0 });
   const applyView = useCallback((top: number, height: number) => {
     lastViewRef.current = { top, height };
@@ -241,12 +243,20 @@ export function DrillList<T>(props: DrillListProps<T>) {
   }, []);
   const readView = useCallback(() => {
     const node = scroller.current;
-    if (!node) return;
-    applyView(node.scrollTop, node.clientHeight);
+    if (!node || isPageHidden(node.ownerDocument)) return;
+    const height = node.clientHeight;
+    if (height <= 0 && lastViewRef.current.height > 0) return;
+    applyView(node.scrollTop, height);
   }, [applyView]);
   const scheduleReadView = useCallback(() => {
+    const node = scroller.current;
+    if (!node) return;
+    if (isPageHidden(node.ownerDocument)) {
+      hiddenScrollDirtyRef.current = true;
+      return;
+    }
     if (scrollFrame.current) return;
-    const win = scroller.current?.ownerDocument.defaultView;
+    const win = node.ownerDocument.defaultView;
     if (win?.requestAnimationFrame) {
       scrollFrame.current = win.requestAnimationFrame(() => {
         scrollFrame.current = 0;
@@ -265,38 +275,90 @@ export function DrillList<T>(props: DrillListProps<T>) {
   );
   useLayoutEffect(() => {
     if (!windowed) return;
-    readView();
     const node = scroller.current;
     if (!node) return;
+    const doc = node.ownerDocument;
+    let active = true;
+    let pending = false;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      readView();
+    }
     let observing = false;
     const stopResize = observeElementResize(node, () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       const height = node.clientHeight;
       if (height <= 0) return;
       const top = node.scrollTop;
       if (top === lastViewRef.current.top && height === lastViewRef.current.height) return;
-      const commit = () => applyView(top, height);
+      const commit = () => {
+        if (!active) return;
+        applyView(top, height);
+      };
       return observing ? () => flushSync(commit) : commit;
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) {
+        if (scrollFrame.current) {
+          doc.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
+          scrollFrame.current = 0;
+          pending = true;
+        }
+        return;
+      }
+      if (!pending && !hiddenScrollDirtyRef.current) return;
+      pending = false;
+      hiddenScrollDirtyRef.current = false;
+      const height = node.clientHeight;
+      if (height <= 0) return;
+      const top = node.scrollTop;
+      if (top === lastViewRef.current.top && height === lastViewRef.current.height) return;
+      flushSync(() => applyView(top, height));
+    }, doc);
     observing = true;
     return () => {
+      active = false;
+      stopVisibility();
       stopResize();
       if (scrollFrame.current) {
-        node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
+        doc.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
         scrollFrame.current = 0;
       }
     };
   }, [windowed, readView, applyView]);
   useLayoutEffect(() => {
-    if (!windowed) return;
+    if (!windowed || (rowPx > 0 && headingPx > 0)) return;
     const node = scroller.current;
-    if (rowPx === 0) {
-      const row = node?.querySelector<HTMLElement>("[role='option']");
-      if (row && row.offsetHeight > 0) setRowPx(row.offsetHeight);
-    }
-    if (headingPx === 0) {
-      const heading = node?.querySelector<HTMLElement>(".ui-drill-section");
-      if (heading && heading.offsetHeight > 0) setHeadingPx(heading.offsetHeight);
-    }
+    if (!node) return;
+    const doc = node.ownerDocument;
+    let active = true;
+    const measurePitch = () => {
+      if (!active || isPageHidden(doc)) return false;
+      if (rowPx === 0) {
+        const row = node.querySelector<HTMLElement>("[role='option']");
+        if (row && row.offsetHeight > 0) setRowPx(row.offsetHeight);
+      }
+      if (headingPx === 0) {
+        const heading = node.querySelector<HTMLElement>(".ui-drill-section");
+        if (heading && heading.offsetHeight > 0) setHeadingPx(heading.offsetHeight);
+      }
+      return true;
+    };
+    if (measurePitch()) return;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      if (measurePitch()) stopVisibility();
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+    };
   }, [windowed, rowPx, headingPx, sections]);
   // The highlighted row is always mounted; it is brought into view when it moves, and when the
   // same index names a new result set (a filter that keeps the first row first).
@@ -398,31 +460,34 @@ export function DrillList<T>(props: DrillListProps<T>) {
         const { start } = places[place]!;
         const rest = windowed ? (section.items.length - (segments.at(-1)?.end ?? 0)) * rowPitch : 0;
         // One flat keyed array: a row that moves between segments keeps its element.
-        const items = [
-          ...segments.flatMap((segment, at) => [
-            segment.before > 0 && <div key={`\0space-${at}`} aria-hidden="true" style={{ height: segment.before }} />,
-            ...section.items.slice(segment.start, segment.end).map((item, step) => {
-              const index = start + segment.start + step;
-              return (
-                <DrillRow
-                  key={getKey(item)}
-                  item={item}
-                  index={index}
-                  id={optionId(index)}
-                  className={rowClassName}
-                  selected={index === current}
-                  setSize={windowed ? total : undefined}
-                  renderItem={renderItem}
-                  itemAttributes={itemAttributes}
-                  onPress={pressRow}
-                  onHover={hoverRow}
-                  onActivate={activateRow}
-                />
-              );
-            }),
-          ]),
-          rest > 0 && <div key="\0space-rest" aria-hidden="true" style={{ height: rest }} />,
-        ];
+        const items: ReactNode[] = [];
+        for (let at = 0; at < segments.length; at += 1) {
+          const segment = segments[at]!;
+          if (segment.before > 0) {
+            items.push(<div key={`\0space-${at}`} aria-hidden="true" style={{ height: segment.before }} />);
+          }
+          for (let offset = segment.start; offset < segment.end; offset += 1) {
+            const item = section.items[offset]!;
+            const index = start + offset;
+            items.push(
+              <DrillRow
+                key={getKey(item)}
+                item={item}
+                index={index}
+                id={optionId(index)}
+                className={rowClassName}
+                selected={index === current}
+                setSize={windowed ? total : undefined}
+                renderItem={renderItem}
+                itemAttributes={itemAttributes}
+                onPress={pressRow}
+                onHover={hoverRow}
+                onActivate={activateRow}
+              />,
+            );
+          }
+        }
+        if (rest > 0) items.push(<div key="\0space-rest" aria-hidden="true" style={{ height: rest }} />);
         if (!section.label) return items;
         const labelId = `${id}-section-${section.id}`;
         return (

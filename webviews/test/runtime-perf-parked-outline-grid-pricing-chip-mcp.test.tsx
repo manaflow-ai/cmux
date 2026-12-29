@@ -373,7 +373,7 @@ describe("PR #2as parked-tab rAF, ResizeObserver, and scroll deferral", () => {
     });
   });
 
-  test("CloudPricingSheetPage cancels queued reportSize rAF on hide and catches up on reveal", async () => {
+  test("CloudPricingSheetPage defers parked reportSize without rAF and catches up on reveal", async () => {
     const calls: Array<{ op: string; params: unknown }> = [];
     const client = {
       call: async (op: string, params: unknown) => {
@@ -383,6 +383,8 @@ describe("PR #2as parked-tab rAF, ResizeObserver, and scroll deferral", () => {
       on: () => () => {},
     };
 
+    // Start parked: mount and resize while hidden must not report height or queue rAF work.
+    dom.window.document.documentElement.setAttribute(PAGE_HIDDEN_ATTRIBUTE, "1");
     const host = dom.window.document.createElement("div");
     dom.window.document.body.append(host);
     const root = createRoot(host);
@@ -394,23 +396,16 @@ describe("PR #2as parked-tab rAF, ResizeObserver, and scroll deferral", () => {
     const card = host.firstElementChild as HTMLElement | null;
     if (card) {
       card.getBoundingClientRect = () => ({ height: 420 }) as DOMRect;
+      fireResize(card);
     }
 
-    // Mount queued one rAF to report height.
-    expect(queuedFrames.size).toBe(1);
-
-    // Hide before the frame runs: frame must be cancelled.
-    dom.window.document.documentElement.setAttribute(PAGE_HIDDEN_ATTRIBUTE, "1");
-    await flushObservers();
     expect(queuedFrames.size).toBe(0);
-    expect(cancelledIds.length).toBe(1);
     expect(calls.filter((c) => c.op === "cmux.cloudPricing.ready").length).toBe(0);
 
-    // Reveal reschedules and reports once the frame fires.
+    // Reveal catches up synchronously without waiting for an extra rAF frame.
     dom.window.document.documentElement.removeAttribute(PAGE_HIDDEN_ATTRIBUTE);
     await flushObservers();
-    expect(queuedFrames.size).toBe(1);
-    runQueuedFrames();
+    expect(queuedFrames.size).toBe(0);
     if (card) {
       expect(calls.some((c) => c.op === "cmux.cloudPricing.ready")).toBe(true);
     }

@@ -1,5 +1,5 @@
+import CmuxNextCompat
 public import AppKit
-import CmuxNextWakeups
 import WebKit
 
 /// What an agent's or a script's capture of a window (`cmux window|pane|tab screenshot` over the

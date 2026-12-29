@@ -1,8 +1,9 @@
+public import CmuxNextCompat
 public import CmuxNextWakeups
 
-public typealias BrowserTabID = CmuxNextWakeups.BrowserTabID
-public typealias BrowserProfileID = CmuxNextWakeups.BrowserProfileID
-public typealias BrowserPaneID = CmuxNextWakeups.BrowserPaneID
+public typealias BrowserTabID = CmuxNextCompat.BrowserTabID
+public typealias BrowserProfileID = CmuxNextCompat.BrowserProfileID
+public typealias BrowserPaneID = CmuxNextCompat.BrowserPaneID
 public typealias BrowserContentVisibility = CmuxNextWakeups.BrowserContentVisibility
 public typealias BrowserContentVisibilityReporting = CmuxNextWakeups.BrowserContentVisibilityReporting
 public typealias BrowserLifecycleTrace = CmuxNextWakeups.BrowserLifecycleTrace

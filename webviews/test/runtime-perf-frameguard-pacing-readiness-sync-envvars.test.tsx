@@ -283,7 +283,8 @@ describe("github readiness and conversationFilter single-pass optimizations", ()
     try {
       const sorted = filterConversation(entries, "all", "newest", "alice");
       expect(sorted.length).toBe(12);
-      expect(parseCalls).toBe(12);
+      // 9 distinct timestamps across 12 entries are each parsed at most once and cached.
+      expect(parseCalls).toBeLessThanOrEqual(9);
       expect(sorted[0]!.at >= sorted[11]!.at).toBe(true);
     } finally {
       Date.parse = realParse;

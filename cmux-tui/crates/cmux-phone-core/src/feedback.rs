@@ -41,16 +41,54 @@ pub struct Clip {
     pub attachments: Vec<String>,
 }
 
+fn push_i64(out: &mut String, n: i64) {
+    let mut buf = [0u8; 20];
+    let neg = n < 0;
+    let mut v = n.unsigned_abs();
+    let mut idx = buf.len();
+    loop {
+        idx -= 1;
+        if let Some(slot) = buf.get_mut(idx) {
+            *slot = b'0' + (v % 10) as u8;
+        }
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    if neg {
+        out.push('-');
+    }
+    if let Some(slice) = buf.get(idx..).and_then(|b| std::str::from_utf8(b).ok()) {
+        out.push_str(slice);
+    }
+}
+
+fn push_clock(out: &mut String, seconds: f64) {
+    let tenths = (seconds * 10.0).round() as i64;
+    let mins = tenths / 600;
+    let secs = (tenths / 10) % 60;
+    let frac = tenths % 10;
+    push_i64(out, mins);
+    out.push(':');
+    if (0..10).contains(&secs) {
+        out.push('0');
+    }
+    push_i64(out, secs);
+    out.push('.');
+    push_i64(out, frac);
+}
+
 /// `0:07.4`: minutes, seconds and tenths.
 pub fn clock(seconds: f64) -> String {
-    let tenths = (seconds * 10.0).round() as i64;
-    format!("{}:{:02}.{}", tenths / 600, (tenths / 10) % 60, tenths % 10)
+    let mut out = String::with_capacity(8);
+    push_clock(&mut out, seconds);
+    out
 }
 
 /// `String(format:)` with integer arguments: `%lld`/`%d` in turn, `%N$lld`
 /// by position, `%%` as a percent sign.
-fn format_integers(format: &str, values: &[i64]) -> String {
-    let mut out = String::new();
+fn push_format_integers(out: &mut String, format: &str, values: &[i64]) {
     let mut next = 0;
     let mut rest = format;
     while let Some((before, spec)) = rest.split_once('%') {
@@ -80,24 +118,42 @@ fn format_integers(format: &str, values: &[i64]) -> String {
             },
             |position| position.saturating_sub(1),
         );
-        out.push_str(&values.get(index).copied().unwrap_or(0).to_string());
+        push_i64(out, values.get(index).copied().unwrap_or(0));
         rest = after;
     }
     out.push_str(rest);
-    out
 }
 
-fn point(point: Option<PhonePoint>) -> String {
-    point.map(|p| format!("({}, {})", p.x as i64, p.y as i64)).unwrap_or_default()
+fn push_point(out: &mut String, point: Option<PhonePoint>) {
+    if let Some(p) = point {
+        out.push('(');
+        push_i64(out, p.x as i64);
+        out.push_str(", ");
+        push_i64(out, p.y as i64);
+        out.push(')');
+    }
 }
 
-fn describe(event: &RecordingEvent) -> String {
+fn push_describe(out: &mut String, event: &RecordingEvent) {
     match event.kind.as_str() {
-        "tap" => format!("tap {}", point(event.point)),
-        "swipe" => format!("swipe {} → {}", point(event.point), point(event.to)),
+        "tap" => {
+            out.push_str("tap ");
+            push_point(out, event.point);
+        }
+        "swipe" => {
+            out.push_str("swipe ");
+            push_point(out, event.point);
+            out.push_str(" → ");
+            push_point(out, event.to);
+        }
         _ => match &event.detail {
-            Some(detail) => format!("{} `{detail}`", event.kind),
-            None => event.kind.clone(),
+            Some(detail) => {
+                out.push_str(&event.kind);
+                out.push_str(" `");
+                out.push_str(detail);
+                out.push('`');
+            }
+            None => out.push_str(&event.kind),
         },
     }
 }
@@ -107,43 +163,73 @@ fn describe(event: &RecordingEvent) -> String {
 pub fn clip(recording: &Recording, log: &[LogLine], folder_url: &str, strings: &Strings) -> Clip {
     let device = &recording.device;
     let taps = recording.events.iter().filter(|event| event.kind == "tap").count();
-    let mut lines: Vec<String> = Vec::new();
-    lines.push(format!(
-        "**{}**: {} ({}, {}) · {} · {}",
-        strings.title,
-        device.name,
-        device.model,
-        device.os_version,
-        clock(recording.duration),
-        format_integers(&strings.inputs, &[recording.events.len() as i64, taps as i64])
-    ));
+    let shown_events = recording.events.len().min(STEP_LIMIT);
+    let est = 128
+        + strings.title.len()
+        + device.name.len()
+        + device.model.len()
+        + device.os_version.len()
+        + recording.notes.len()
+        + shown_events * 32
+        + log.len() * 64
+        + folder_url.len()
+        + recording.id.len();
+    let mut out = String::with_capacity(est);
+    out.push_str("**");
+    out.push_str(&strings.title);
+    out.push_str("**: ");
+    out.push_str(&device.name);
+    out.push_str(" (");
+    out.push_str(&device.model);
+    out.push_str(", ");
+    out.push_str(&device.os_version);
+    out.push_str(") · ");
+    push_clock(&mut out, recording.duration);
+    out.push_str(" · ");
+    push_format_integers(&mut out, &strings.inputs, &[recording.events.len() as i64, taps as i64]);
     let notes = recording.notes.trim();
     if !notes.is_empty() {
-        lines.push(String::new());
-        lines.push(notes.to_owned());
+        out.push_str("\n\n");
+        out.push_str(notes);
     }
     if !recording.events.is_empty() {
-        lines.push(String::new());
-        lines.push(strings.steps.clone());
+        out.push_str("\n\n");
+        out.push_str(&strings.steps);
         for event in recording.events.iter().take(STEP_LIMIT) {
-            lines.push(format!("- {} {}", clock(event.at), describe(event)));
+            out.push_str("\n- ");
+            push_clock(&mut out, event.at);
+            out.push(' ');
+            push_describe(&mut out, event);
         }
         if recording.events.len() > STEP_LIMIT {
-            lines.push("- …".into());
+            out.push_str("\n- …");
         }
     }
     if !log.is_empty() {
-        lines.push(String::new());
-        lines.push(strings.log_errors.clone());
-        lines.push("```".into());
+        out.push_str("\n\n");
+        out.push_str(&strings.log_errors);
+        out.push_str("\n```");
         for line in log {
-            lines.push(format!("[{}] {}: {}", line.level, line.process, line.message));
+            out.push_str("\n[");
+            out.push_str(&line.level);
+            out.push_str("] ");
+            out.push_str(&line.process);
+            out.push_str(": ");
+            out.push_str(&line.message);
         }
-        lines.push("```".into());
+        out.push_str("\n```");
     }
-    lines.push(String::new());
-    lines.push(format!("{} [{}]({folder_url})", strings.folder, recording.id));
-    let mut attachments = vec![recording.video.clone()];
-    attachments.extend(recording.poster.clone());
-    Clip { markdown: lines.join("\n"), attachments }
+    out.push_str("\n\n");
+    out.push_str(&strings.folder);
+    out.push_str(" [");
+    out.push_str(&recording.id);
+    out.push_str("](");
+    out.push_str(folder_url);
+    out.push(')');
+    let mut attachments = Vec::with_capacity(1 + usize::from(recording.poster.is_some()));
+    attachments.push(recording.video.clone());
+    if let Some(poster) = &recording.poster {
+        attachments.push(poster.clone());
+    }
+    Clip { markdown: out, attachments }
 }

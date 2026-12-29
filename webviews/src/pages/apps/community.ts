@@ -92,10 +92,33 @@ interface WireCommunityPage {
   on_other_devices?: unknown[];
 }
 
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+function text(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed !== "" ? trimmed : undefined;
+}
 const count = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+
+function collectStrings(value: unknown, nonEmpty: boolean): string[] {
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const entry = value[i];
+    if (typeof entry === "string" && (!nonEmpty || entry !== "")) out.push(entry);
+  }
+  return out;
+}
+
+function collectReleases(value: unknown): CommunityRelease[] {
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const out: CommunityRelease[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const release = releaseFrom(value[i]);
+    if (release) out.push(release);
+  }
+  return out;
+}
 
 function releaseFrom(value: unknown): CommunityRelease | undefined {
   const item = value as Record<string, unknown> | null;
@@ -132,7 +155,7 @@ export function communityRow(value: unknown): CommunityRow | undefined {
     repository: text(item.repository) ?? "",
     page_url: text(item.page_url),
     icon_url: text(item.icon_url),
-    categories: Array.isArray(item.categories) ? item.categories.filter((c): c is string => typeof c === "string") : [],
+    categories: collectStrings(item.categories, false),
     downloads: count(item.downloads),
     stars: count(item.stars),
     updated_at: text(item.updated_at),
@@ -153,13 +176,9 @@ export function communityDetail(value: unknown): CommunityDetail | undefined {
     ...row,
     readme: typeof item.readme === "string" ? item.readme : "",
     changelog: text(item.changelog),
-    screenshots: Array.isArray(item.screenshots)
-      ? item.screenshots.filter((s): s is string => typeof s === "string" && s !== "")
-      : [],
+    screenshots: collectStrings(item.screenshots, true),
     license: text(item.license),
-    versions: Array.isArray(item.versions)
-      ? item.versions.map(releaseFrom).filter((r): r is CommunityRelease => !!r)
-      : [],
+    versions: collectReleases(item.versions),
   };
 }
 
@@ -216,16 +235,25 @@ const PAGE = 100;
 const MAX_PAGES = 10;
 
 export function parseCommunityRoute(hash: string): { active: boolean; ref?: string } {
-  const raw = hash.replace(/^#/, "");
-  const [path, search = ""] = raw.split("?");
-  const active = path?.replace(/^\/+/, "").split("/")[0] === "community";
-  const ref = active ? (new URLSearchParams(search).get("ref") ?? undefined) : undefined;
-  return { active, ref: ref || undefined };
+  let start = hash.startsWith("#") ? 1 : 0;
+  const q = hash.indexOf("?", start);
+  const pathEnd = q === -1 ? hash.length : q;
+  while (start < pathEnd && hash.charCodeAt(start) === 47) start += 1;
+  const slash = hash.indexOf("/", start);
+  const segEnd = slash === -1 || slash > pathEnd ? pathEnd : slash;
+  const active = segEnd - start === 9 && hash.slice(start, segEnd) === "community";
+  if (!active || q === -1) return { active, ref: undefined };
+  const q2 = hash.indexOf("?", q + 1);
+  const search = q2 === -1 ? hash.slice(q + 1) : hash.slice(q + 1, q2);
+  if (!search) return { active: true, ref: undefined };
+  const ref = new URLSearchParams(search).get("ref") ?? undefined;
+  return { active: true, ref: ref || undefined };
 }
 
 export class CommunityStore {
   private snapshot: CommunitySnapshot;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private unwatch?: () => void;
   private watching = false;
   private generation = 0;
@@ -262,9 +290,11 @@ export class CommunityStore {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     if (this.listeners.size === 1) void this.start();
     return () => {
       this.listeners.delete(listener);
+      this.listenersSnapshot = null;
       if (this.listeners.size === 0) this.stop();
     };
   };
@@ -344,24 +374,33 @@ export class CommunityStore {
     let refreshing = false;
     let error: string | undefined;
     let community = false;
+    const trimmedQuery = query.trim();
     try {
       let cursor: string | null | undefined;
       for (let page = 0; page < MAX_PAGES; page += 1) {
         const params: Record<string, unknown> = { source: "community", sort, limit: PAGE };
-        if (query.trim()) params.query = query.trim();
+        if (trimmedQuery) params.query = trimmedQuery;
         if (kind) params.kind = kind;
         if (cursor) params.cursor = cursor;
         const answer = await this.client.call<WireCommunityPage>(AppsOps.catalogList, params);
         if (generation !== this.generation) return;
         community = community || answer?.source === "community";
-        for (const value of answer?.listings ?? []) {
-          const row = communityRow(value);
-          if (row) rows.push(row);
+        const listings = answer?.listings;
+        if (listings) {
+          for (let i = 0; i < listings.length; i += 1) {
+            const row = communityRow(listings[i]);
+            if (row) rows.push(row);
+          }
         }
         if (page === 0) {
-          elsewhere = (answer?.on_other_devices ?? [])
-            .map(elsewhereRow)
-            .filter((row): row is CommunityElsewhere => !!row);
+          const otherDevices = answer?.on_other_devices;
+          if (otherDevices && otherDevices.length > 0) {
+            elsewhere = [];
+            for (let i = 0; i < otherDevices.length; i += 1) {
+              const row = elsewhereRow(otherDevices[i]);
+              if (row) elsewhere.push(row);
+            }
+          }
           refreshing = answer?.refreshing === true;
           error = text(answer?.error);
         }
@@ -382,13 +421,20 @@ export class CommunityStore {
       if (isPageError(failure) && failure.retryable) this.dirty = true;
       return;
     }
-    if (!kind) for (const row of rows) this.seenKinds.add(row.kind);
+    if (!kind) {
+      for (let i = 0; i < rows.length; i += 1) this.seenKinds.add(rows[i]!.kind);
+    }
+    const offeredKinds: CommunityKind[] = [];
+    for (let i = 0; i < COMMUNITY_KINDS.length; i += 1) {
+      const offered = COMMUNITY_KINDS[i]!;
+      if (offered === "extension" || offered === "setup" || offered === kind || this.seenKinds.has(offered)) {
+        offeredKinds.push(offered);
+      }
+    }
     this.set({
       status: "ready",
       rows,
-      kinds: COMMUNITY_KINDS.filter(
-        (offered) => ALWAYS_OFFERED.includes(offered) || offered === kind || this.seenKinds.has(offered),
-      ),
+      kinds: offeredKinds,
       elsewhere,
       refreshing,
       unavailable: !community || (rows.length === 0 && !!error),
@@ -430,13 +476,24 @@ export class CommunityStore {
     try {
       await this.installApp(installApp);
     } finally {
-      this.set({ installing: this.snapshot.installing.filter((app) => app !== installApp) });
+      const prev = this.snapshot.installing;
+      const next: string[] = [];
+      for (let i = 0; i < prev.length; i += 1) {
+        const app = prev[i]!;
+        if (app !== installApp) next.push(app);
+      }
+      this.set({ installing: next });
     }
     await this.reload();
   }
 
   private set(patch: Partial<CommunitySnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    if (this.listenersSnapshot === null) {
+      this.listenersSnapshot = Array.from(this.listeners);
+    }
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }

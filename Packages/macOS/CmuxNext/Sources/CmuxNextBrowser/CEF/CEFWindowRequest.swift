@@ -1,3 +1,4 @@
+public import CmuxNextBrowserCore
 import CoreGraphics
 import Foundation
 

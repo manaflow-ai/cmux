@@ -17,9 +17,18 @@ export function unseenHatQuestions(
   questions: readonly HatQuestion[],
   dismissed: ReadonlySet<string>,
 ): readonly HatQuestion[] {
-  if (!dismissed.size) return questions;
-  const kept = questions.filter((question) => !dismissed.has(hatSeenKey(question)));
-  return kept.length === questions.length ? questions : kept;
+  const len = questions.length;
+  if (!dismissed.size || len === 0) return questions;
+  let kept: HatQuestion[] | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const question = questions[i]!;
+    if (dismissed.has(hatSeenKey(question))) {
+      if (kept === undefined) kept = questions.slice(0, i);
+    } else if (kept !== undefined) {
+      kept.push(question);
+    }
+  }
+  return kept ?? questions;
 }
 
 /// The keys of the questions a card in the asks stack over the composer already shows, as the hat
@@ -27,8 +36,10 @@ export function unseenHatQuestions(
 /// waitingAskStore.ts `askKey`) and the sub-session's ask its card shows (subagents/ChildAsk.tsx, by
 /// the Needs you id of its permission, needsYou/model.ts `askItemId`).
 export function stackCardKeys(pinned: readonly AcpmuxRow[], childAsk: ChildAsk | undefined): ReadonlySet<string> {
-  if (!pinned.length && !childAsk) return NO_KEYS;
-  const keys = new Set(pinned.map(askKey));
+  const len = pinned.length;
+  if (len === 0 && !childAsk) return NO_KEYS;
+  const keys = new Set<string>();
+  for (let i = 0; i < len; i += 1) keys.add(askKey(pinned[i]!));
   if (childAsk) keys.add(askItemId(childAsk.ask.permission.permissionId));
   return keys;
 }
@@ -48,8 +59,18 @@ export function hatQuestionsShown(
   dismissed: ReadonlySet<string>,
   onStack: ReadonlySet<string>,
 ): readonly HatQuestion[] {
-  const unseen = unseenHatQuestions(questions, dismissed);
-  if (!onStack.size) return unseen;
-  const kept = unseen.filter((question) => !onStack.has(hatCardKey(question)));
-  return kept.length === unseen.length ? unseen : kept;
+  const len = questions.length;
+  const hasDismissed = dismissed.size > 0;
+  const hasOnStack = onStack.size > 0;
+  if (len === 0 || (!hasDismissed && !hasOnStack)) return questions;
+  let kept: HatQuestion[] | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const question = questions[i]!;
+    if ((hasDismissed && dismissed.has(hatSeenKey(question))) || (hasOnStack && onStack.has(hatCardKey(question)))) {
+      if (kept === undefined) kept = questions.slice(0, i);
+    } else if (kept !== undefined) {
+      kept.push(question);
+    }
+  }
+  return kept ?? questions;
 }

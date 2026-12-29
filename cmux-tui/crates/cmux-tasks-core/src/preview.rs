@@ -146,7 +146,7 @@ impl Mirror {
     fn state(&self) -> State {
         let me = self.me.principal();
         let defaults = TeamSettings::defaults(&self.settings.team, &self.settings.key_prefix);
-        let after_last = self.tasks.iter().map(|t| t.number + 1).max().unwrap_or(1);
+        let after_last = self.tasks.iter().map(|t| t.number.saturating_add(1)).max().unwrap_or(1);
         let given = &self.settings;
         let settings = TeamSettings {
             team: given.team.clone(),

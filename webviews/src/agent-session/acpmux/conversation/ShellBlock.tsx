@@ -356,6 +356,7 @@ function useFollowEnd(
   following: boolean,
 ) {
   const away = useRef(false);
+  const pendingFollow = useRef(false);
   const watch = useRef<{
     onResize: () => (() => void) | undefined;
     stopBox: () => void;
@@ -364,18 +365,40 @@ function useFollowEnd(
   } | null>(null);
   useLayoutEffect(() => {
     const box = ref.current;
+    if (!box) return;
+    const doc = box.ownerDocument;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pendingFollow.current) {
+        pendingFollow.current = false;
+        if (!away.current && box.isConnected) box.scrollTop = box.scrollHeight;
+      }
+    }, doc);
+    return () => {
+      stopVisibility();
+      pendingFollow.current = false;
+    };
+  }, [ref]);
+  useLayoutEffect(() => {
+    const box = ref.current;
     if (!box || !following) return;
+    const doc = box.ownerDocument;
     const onScroll = () => {
       away.current = moreBelow(box);
+      if (away.current) pendingFollow.current = false;
     };
     box.addEventListener("scroll", onScroll, { passive: true });
-    const view = box.ownerDocument.defaultView;
+    const view = doc.defaultView;
     if (view?.ResizeObserver) {
       const onResize = () => {
         if (away.current) return undefined;
+        if (isPageHidden(doc)) {
+          pendingFollow.current = true;
+          return undefined;
+        }
+        pendingFollow.current = false;
         const nextTop = box.scrollHeight;
         return () => {
-          if (!away.current) box.scrollTop = nextTop;
+          if (!away.current && !isPageHidden(doc)) box.scrollTop = nextTop;
         };
       };
       watch.current = {
@@ -404,6 +427,13 @@ function useFollowEnd(
       current.stopOutput = output ? observeElementResize(output, current.onResize) : null;
       current.output = output;
     }
-    if (!away.current) box.scrollTop = box.scrollHeight;
+    if (!away.current) {
+      if (isPageHidden(box.ownerDocument)) {
+        pendingFollow.current = true;
+      } else {
+        pendingFollow.current = false;
+        box.scrollTop = box.scrollHeight;
+      }
+    }
   }, [ref, outputRef, content, following]);
 }

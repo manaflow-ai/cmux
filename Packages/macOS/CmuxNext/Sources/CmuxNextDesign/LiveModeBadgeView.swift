@@ -8,7 +8,30 @@ public import AppKit
 /// A DEV build's mark (`DevBuildMark`: its commit, slot, build time and branch) is the same quiet text in the same
 /// places, through ``init(title:help:identifier:)``; in live mode the two read as one line.
 public final class LiveModeBadgeView: NSView, TitlebarPressDeciding {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let ink: ColorKey
+        let fill: ColorKey
+        let scale: CGFloat
+    }
+
     private let label: ChromeLabel
+    private var appliedColorKey: AppliedColorKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     public static var title: String {
         String(localized: "liveMode.badge", defaultValue: "Live mode", bundle: .localizedModule)
@@ -78,7 +101,13 @@ public final class LiveModeBadgeView: NSView, TitlebarPressDeciding {
 
     override public func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.chipCornerRadius(height: bounds.height)
+        let radius = Metrics.chipCornerRadius(height: bounds.height)
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+    }
+
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
     }
 
     override public func viewDidChangeEffectiveAppearance() {
@@ -87,10 +116,22 @@ public final class LiveModeBadgeView: NSView, TitlebarPressDeciding {
     }
 
     /// Theme tokens only: secondary text on the hover gray, as the incognito badge.
-    private func applyColors() {
+    func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            label.textColor = Palette.textSecondary
-            layer?.backgroundColor = Palette.hoverFill.cgColor
+            let ink = Palette.textSecondary
+            let fill = Palette.hoverFill
+            let key: AppliedColorKey?
+            if let inkKey = ColorKey(ink), let fillKey = ColorKey(fill) {
+                key = AppliedColorKey(ink: inkKey, fill: fillKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedColorKey == key { return }
+            label.textColor = ink
+            layer?.backgroundColor = fill.cgColor
+            appliedColorKey = key
+            onApplyColors?()
         }
     }
 

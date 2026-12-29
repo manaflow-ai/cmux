@@ -2,6 +2,7 @@
 /// Images go as a metadata-free ACP image block preview plus their original session path.
 /// Older persisted drafts' document/text chips stay readable.
 import { latin1Decoder, utf8FatalDecoder } from "../../ui/utf8";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { base64 } from "./composer/imageWork";
 import type { localDraftShape, LocalDraftShape } from "./composer/draftMediaShape";
 import type { DictationRecording } from "./dictationText";
@@ -939,10 +940,13 @@ export function installFileDropLifecycle(
   // staying now"). So a drag that goes quiet for two checks in a row ends: two, so a check that
   // runs right after a long task, ahead of the dragovers queued behind it, never ends a live drag.
   let watch: number | undefined;
+  let stopVisibility: (() => void) | undefined;
   let quiet = 0;
   const stopWatch = () => {
     if (watch !== undefined) view.clearInterval(watch);
     watch = undefined;
+    stopVisibility?.();
+    stopVisibility = undefined;
   };
   const reset = () => {
     depth = 0;
@@ -950,14 +954,33 @@ export function installFileDropLifecycle(
     onActiveChange(false);
   };
   const beat = () => {
+    if (isPageHidden(target)) {
+      reset();
+      return;
+    }
     quiet = 0;
-    watch ??= view.setInterval(() => {
-      quiet += 1;
-      if (quiet >= 2) reset();
-    }, STALE_DRAG_CHECK_MS);
+    if (watch === undefined) {
+      if (typeof target.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (hidden) reset();
+        }, target);
+      }
+      watch = view.setInterval(() => {
+        if (isPageHidden(target)) {
+          reset();
+          return;
+        }
+        quiet += 1;
+        if (quiet >= 2) reset();
+      }, STALE_DRAG_CHECK_MS);
+    }
   };
   const enter = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
+    if (isPageHidden(target)) {
+      if (depth > 0 || watch !== undefined) reset();
+      return;
+    }
     event.preventDefault();
     depth += 1;
     beat();
@@ -965,6 +988,10 @@ export function installFileDropLifecycle(
   };
   const over = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
+    if (isPageHidden(target)) {
+      if (depth > 0 || watch !== undefined) reset();
+      return;
+    }
     event.preventDefault();
     beat();
     onActiveChange(true, event);

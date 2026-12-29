@@ -175,11 +175,14 @@ struct Driver {
 
 impl Driver {
     fn run(&mut self) {
+        const POLL_FDS: libc::nfds_t = 3;
         loop {
             if self.shared.stop.load(Ordering::Acquire) {
                 return;
             }
-            if self.shared.network_changed.swap(false, Ordering::AcqRel) {
+            if self.shared.network_changed.load(Ordering::Acquire)
+                && self.shared.network_changed.swap(false, Ordering::AcqRel)
+            {
                 self.rebind();
             }
             let mut fds = [
@@ -188,34 +191,37 @@ impl Driver {
                 libc::pollfd { fd: self.wake.as_raw_fd(), events: libc::POLLIN, revents: 0 },
             ];
             let timeout = self.poll_timeout();
-            // SAFETY: `fds` is a live array of three pollfd entries.
-            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+            // SAFETY: `fds` is a live array of `POLL_FDS` (3) pollfd entries.
+            let ready = unsafe { libc::poll(fds.as_mut_ptr(), POLL_FDS, timeout) };
             if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
                 return;
             }
-            if fds[2].revents != 0 {
+            let [tun_poll, sock_poll, wake_poll] = fds;
+            if wake_poll.revents != 0 {
                 self.drain_wake();
             }
-            if fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+            if tun_poll.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
                 // NetworkExtension closed the utun fd: the tunnel is gone.
                 return;
             }
-            if fds[0].revents & libc::POLLIN != 0 {
+            if tun_poll.revents & libc::POLLIN != 0 {
                 self.drain_tun();
             }
-            if fds[1].revents & libc::POLLIN != 0 {
+            if sock_poll.revents & libc::POLLIN != 0 {
                 self.drain_socket();
             }
-            let now = Instant::now();
-            if self.schedule.due(now) {
-                if let TunnResult::WriteToNetwork(packet) =
-                    self.tunn.update_timers(&mut self.scratch)
-                    && send_on(&self.socket, packet)
-                {
-                    self.rebind();
+            if self.schedule.next_tick().is_some() {
+                let now = Instant::now();
+                if self.schedule.due(now) {
+                    if let TunnResult::WriteToNetwork(packet) =
+                        self.tunn.update_timers(&mut self.scratch)
+                        && send_on(&self.socket, packet)
+                    {
+                        self.rebind();
+                    }
+                    self.schedule.on_tick(now);
+                    self.publish_handshake();
                 }
-                self.schedule.on_tick(now);
-                self.publish_handshake();
             }
         }
     }
@@ -224,11 +230,7 @@ impl Driver {
     fn poll_timeout(&self) -> libc::c_int {
         match self.schedule.next_tick() {
             None => -1,
-            Some(tick) => {
-                let wait = tick.saturating_duration_since(Instant::now());
-                // Round up so a wake never lands just before the tick is due.
-                wait.as_millis().saturating_add(1).min(i32::MAX as u128) as libc::c_int
-            }
+            Some(tick) => poll_timeout_from_wait(tick.saturating_duration_since(Instant::now())),
         }
     }
 
@@ -242,6 +244,7 @@ impl Driver {
 
     fn drain_tun(&mut self) {
         let mut rebind = false;
+        let mut tx_bytes = 0_u64;
         for _ in 0..BURST {
             let range = match utun::read_packet(self.tun_fd, &mut self.frame) {
                 Ok(Some(range)) => range,
@@ -250,12 +253,15 @@ impl Driver {
             let Some(packet) = self.frame.get(range).filter(|packet| !packet.is_empty()) else {
                 continue;
             };
-            self.shared.tx_bytes.fetch_add(packet.len() as u64, Ordering::Relaxed);
+            tx_bytes = tx_bytes.saturating_add(packet.len() as u64);
             if let TunnResult::WriteToNetwork(datagram) =
                 self.tunn.encapsulate(packet, &mut self.scratch)
             {
                 rebind |= send_on(&self.socket, datagram);
             }
+        }
+        if tx_bytes > 0 {
+            self.shared.tx_bytes.fetch_add(tx_bytes, Ordering::Relaxed);
             self.schedule.on_activity(Instant::now());
         }
         if rebind {
@@ -265,35 +271,56 @@ impl Driver {
 
     fn drain_socket(&mut self) {
         let mut rebind = false;
+        let mut rx_bytes = 0_u64;
+        let mut had_activity = false;
+        let mut received_any = false;
         for _ in 0..BURST {
             let Ok(length) = self.socket.recv(&mut self.datagram) else { break };
-            let now = Instant::now();
+            received_any = true;
             let mut source = Some(self.endpoint.ip());
             let Some(mut input) = self.datagram.get(..length) else { break };
             loop {
                 match self.tunn.decapsulate(source, input, &mut self.scratch) {
                     TunnResult::WriteToNetwork(reply) => {
                         rebind |= send_on(&self.socket, reply);
-                        self.schedule.on_activity(now);
+                        had_activity = true;
                         // Flush the packets queued behind the handshake.
                         input = &[];
                         source = None;
                         continue;
                     }
                     TunnResult::WriteToTunnelV4(packet, from) => {
-                        self.schedule.on_activity(now);
-                        deliver(&self.config, self.tun_fd, &self.shared, packet, IpAddr::V4(from));
+                        had_activity = true;
+                        rx_bytes = rx_bytes.saturating_add(deliver(
+                            &self.config,
+                            self.tun_fd,
+                            packet,
+                            IpAddr::V4(from),
+                        ));
                     }
                     TunnResult::WriteToTunnelV6(packet, from) => {
-                        self.schedule.on_activity(now);
-                        deliver(&self.config, self.tun_fd, &self.shared, packet, IpAddr::V6(from));
+                        had_activity = true;
+                        rx_bytes = rx_bytes.saturating_add(deliver(
+                            &self.config,
+                            self.tun_fd,
+                            packet,
+                            IpAddr::V6(from),
+                        ));
                     }
                     TunnResult::Done | TunnResult::Err(_) => {}
                 }
                 break;
             }
         }
-        self.publish_handshake();
+        if rx_bytes > 0 {
+            self.shared.rx_bytes.fetch_add(rx_bytes, Ordering::Relaxed);
+        }
+        if had_activity {
+            self.schedule.on_activity(Instant::now());
+        }
+        if received_any {
+            self.publish_handshake();
+        }
         if rebind {
             self.rebind();
         }
@@ -344,30 +371,49 @@ fn send_on(socket: &UdpSocket, datagram: &[u8]) -> bool {
     }
 }
 
+/// Converts a remaining timer duration into a rounded-up `poll(2)` millisecond timeout.
+#[inline]
+fn poll_timeout_from_wait(wait: std::time::Duration) -> libc::c_int {
+    const MAX_TIMEOUT_MS: u128 = 2_147_483_647;
+    // Round up so a wake never lands just before the tick is due.
+    libc::c_int::try_from(wait.as_millis().saturating_add(1).min(MAX_TIMEOUT_MS))
+        .unwrap_or(libc::c_int::MAX)
+}
+
 /// Writes a decrypted packet to utun when its source is one the peer may
 /// send from (WireGuard's crypto-key routing); drops it otherwise.
-fn deliver(config: &WgConfig, tun_fd: RawFd, shared: &Shared, packet: &[u8], from: IpAddr) {
+/// Returns the byte count delivered (0 if dropped or write failed).
+#[inline]
+fn deliver(config: &WgConfig, tun_fd: RawFd, packet: &[u8], from: IpAddr) -> u64 {
     if packet.is_empty() || !config.routes_contain(from) {
-        return;
+        return 0;
     }
-    if utun::write_packet(tun_fd, packet).is_ok() {
-        shared.rx_bytes.fetch_add(packet.len() as u64, Ordering::Relaxed);
+    if utun::write_packet(tun_fd, packet).is_ok() { packet.len() as u64 } else { 0 }
+}
+
+/// Picks the first IPv4 address from `addresses`, falling back to the first address of any family.
+#[inline]
+fn pick_preferred_addr(addresses: impl IntoIterator<Item = SocketAddr>) -> Option<SocketAddr> {
+    let mut first = None;
+    for address in addresses {
+        if address.is_ipv4() {
+            return Some(address);
+        }
+        if first.is_none() {
+            first = Some(address);
+        }
     }
+    first
 }
 
 /// The endpoint's address, IPv4 first: the Cloud gateway is reached over v4.
 fn resolve(config: &WgConfig) -> Result<SocketAddr, StartError> {
     let endpoint =
         config.endpoint.as_ref().ok_or_else(|| StartError::Endpoint("missing Endpoint".into()))?;
-    let addresses: Vec<SocketAddr> = (endpoint.host.as_str(), endpoint.port)
+    let resolved = (endpoint.host.as_str(), endpoint.port)
         .to_socket_addrs()
-        .map_err(|error| StartError::Endpoint(format!("{}: {error}", endpoint.host)))?
-        .collect();
-    addresses
-        .iter()
-        .find(|address| address.is_ipv4())
-        .or_else(|| addresses.first())
-        .copied()
+        .map_err(|error| StartError::Endpoint(format!("{}: {error}", endpoint.host)))?;
+    pick_preferred_addr(resolved)
         .ok_or_else(|| StartError::Endpoint(format!("{} has no address", endpoint.host)))
 }
 
@@ -388,8 +434,9 @@ fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    let [read_fd, write_fd] = fds;
     // SAFETY: pipe(2) returned two fresh fds that nothing else owns.
-    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let (read, write) = unsafe { (OwnedFd::from_raw_fd(read_fd), OwnedFd::from_raw_fd(write_fd)) };
     utun::set_nonblocking(read.as_raw_fd())?;
     utun::set_nonblocking(write.as_raw_fd())?;
     Ok((read, write))

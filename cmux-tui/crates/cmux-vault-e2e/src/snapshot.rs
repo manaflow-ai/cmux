@@ -182,7 +182,11 @@ impl Ledger {
 
     /// The owner's grants are revoked: the epoch moves on and every pending capture of theirs is quarantined.
     pub fn revoke(&mut self, owner: &str) {
-        *self.epochs.entry(owner.into()).or_insert(0) += 1;
+        if let Some(epoch) = self.epochs.get_mut(owner) {
+            *epoch = epoch.saturating_add(1);
+        } else {
+            self.epochs.insert(owner.into(), 1);
+        }
         for intent in self.intents.values_mut().filter(|i| i.owner == owner) {
             intent.quarantined = true;
         }
@@ -234,7 +238,7 @@ impl Ledger {
         kind: Boot,
         containment: Containment,
     ) -> Admission {
-        let Some(s) = self.snapshots.get(&snapshot).cloned() else {
+        let Some(s) = self.snapshots.get(&snapshot) else {
             return Admission::Refused(Refusal::NoSuchSnapshot);
         };
         if s.state != State::Published {

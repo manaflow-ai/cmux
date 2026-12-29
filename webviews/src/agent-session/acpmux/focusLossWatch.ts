@@ -15,6 +15,10 @@
 // the document and a wrapper on `focus` and `blur` that stores the last call's target and time.
 
 import { lastFocusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
+const NON_TEXT_INPUT_TYPES = new Set(["button", "checkbox", "radio", "submit", "reset", "range", "color", "file"]);
+const INPUT_WATCH_EVENTS = ["pointerdown", "keydown"] as const;
 
 export type FocusLossRecord = (fields: Record<string, string | number | boolean>) => void;
 
@@ -41,10 +45,7 @@ export function isTextInput(element: EventTarget | null): element is HTMLElement
   if (!el || el.nodeType !== 1) return false;
   const tag = el.tagName.toLowerCase();
   if (tag === "textarea") return true;
-  if (tag === "input")
-    return !["button", "checkbox", "radio", "submit", "reset", "range", "color", "file"].includes(
-      (el as HTMLInputElement).type,
-    );
+  if (tag === "input") return !NON_TEXT_INPUT_TYPES.has((el as HTMLInputElement).type);
   return el.isContentEditable === true;
 }
 
@@ -118,11 +119,32 @@ export function watchFocusLoss(
       record(fields);
     });
   };
-  for (const type of ["pointerdown", "keydown"]) win.addEventListener(type, noteInput, true);
-  doc.addEventListener("focusout", onFocusOut, true);
-  return () => {
-    for (const type of ["pointerdown", "keydown"]) win.removeEventListener(type, noteInput, true);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    for (let i = 0; i < INPUT_WATCH_EVENTS.length; i += 1) {
+      win.addEventListener(INPUT_WATCH_EVENTS[i]!, noteInput, true);
+    }
+    doc.addEventListener("focusout", onFocusOut, true);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    for (let i = 0; i < INPUT_WATCH_EVENTS.length; i += 1) {
+      win.removeEventListener(INPUT_WATCH_EVENTS[i]!, noteInput, true);
+    }
     doc.removeEventListener("focusout", onFocusOut, true);
+    lastInput = Number.NEGATIVE_INFINITY;
+  };
+  if (!isPageHidden(doc)) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return () => {
+    stopVisibility();
+    detach();
     proto.focus = originalFocus;
     proto.blur = originalBlur;
   };

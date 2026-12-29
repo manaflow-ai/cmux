@@ -92,7 +92,7 @@ pub fn age_once() -> Option<cmux_projection::hold::Held> {
             .map(|(name, projected)| (name.clone(), projected.clone()))
             .collect();
         let log = |name: &str, how: &str, report: &cmux_projection::overlay::content::AgeReport| {
-            if report.went_cold_blobs + report.deleted_blobs > 0 {
+            if report.went_cold_blobs.saturating_add(report.deleted_blobs) > 0 {
                 eprintln!(
                     "cmux projection aging: {name}{how}: {} blobs cold ({} bytes, {} saved), {} \
                      deleted ({} bytes freed); holds {} bytes",

@@ -162,7 +162,7 @@ fn is_untrusted(e: &RpcError) -> bool {
 /// prompt yet) is not one, nor are the turns of a conversation it adopted (replayed, not run, so
 /// no `last_turn`) or a fork's copy of its parent's: the pane's first prompt still waits.
 fn running(session: &crate::hub::Session) -> bool {
-    session.read_meta(|m| m.last_turn.clone()).is_some() || session.turn().is_some()
+    session.read_meta(|m| m.last_turn.is_some()) || session.turn().is_some()
 }
 
 /// A chat whose agent already runs is never held up by an open trust question (a lane a

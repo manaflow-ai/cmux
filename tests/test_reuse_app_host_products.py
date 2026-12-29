@@ -13,6 +13,9 @@ import tarfile
 import tempfile
 import subprocess
 import unittest
+import multiprocessing
+import threading
+import time
 import zipfile
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -906,6 +909,69 @@ class ReuseProducts(TestProductHandoff):
                 self.assertFalse(self.restore_reuse())
                 self.assertFalse(self.consumer.exists())
 
+    def test_unpack_streams_without_writing_intermediate_tarball(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            staging = Path(tmp)
+            reuse.unpack(self.api.archive, staging, self.api.artifact["digest"])
+            self.assertFalse((staging / "app-host-products.tar.gz").exists())
+            self.assertTrue((staging / "Build/Products" / reuse.RECEIPT).is_file())
+        with tempfile.TemporaryDirectory() as tmp:
+            staging = Path(tmp)
+            # Tightening MAX_ARCHIVE_BYTES below the zip entry's size still rejects it.
+            with mock.patch.object(reuse, "MAX_ARCHIVE_BYTES", 1):
+                with self.assertRaises(ValueError):
+                    reuse.unpack(self.api.archive, staging, self.api.artifact["digest"])
+
+    def test_contract_probes_run_in_parallel(self):
+        barrier = threading.Barrier(3)
+
+        def fake_identity():
+            barrier.wait(timeout=5.0)
+            return {"source": "s"}
+
+        def fake_read(*args):
+            if args == ("xcodebuild", "-version"):
+                barrier.wait(timeout=5.0)
+                return "Xcode 27.2"
+            if args == ("xcrun", "--sdk", "macosx", "--show-sdk-build-version"):
+                barrier.wait(timeout=5.0)
+                return "27B52"
+            if args == ("sw_vers", "-productVersion"):
+                return "27.2"
+            if args == ("/bin/rustc", "--version"):
+                return "rustc 1.95.0"
+            raise AssertionError(args)
+
+        with mock.patch.dict(os.environ, {"CMUX_SKIP_ZIG_BUILD": "1"}, clear=True), \
+                mock.patch.object(reuse, "read", side_effect=fake_read), \
+                mock.patch.object(reuse.shutil, "which", side_effect=lambda cmd: "/bin/rustc" if cmd == "rustc" else None), \
+                mock.patch.object(reuse.product_inputs, "local_identity", side_effect=fake_identity):
+            got = reuse.contract(reuse.CANONICAL_DERIVED_DATA)
+        self.assertEqual(got["xcode"], "Xcode 27.2")
+        self.assertEqual(got["sdk"], "27B52")
+        self.assertEqual(got["macos"], "27")
+        self.assertEqual(got["tools"]["rustc"], "rustc 1.95.0")
+        self.assertEqual(got["tools"]["cargo"], "absent")
+
+    def test_candidates_github_transport_queries_attempts_in_parallel(self):
+        barrier = threading.Barrier(reuse.LOOKUP_ATTEMPTS)
+        n1 = reuse.artifact_name(self.contract, 1)
+        n2 = reuse.artifact_name(self.contract, 2)
+
+        class ParallelGitHub(reuse.GitHub):
+            def get(self, path):
+                barrier.wait(timeout=5.0)
+                if f"name={n1}&" in path:
+                    return {"artifacts": [{"id": 1, "name": n1, "created_at": "2026-12-29T10:00:00Z"}]}
+                if f"name={n2}&" in path:
+                    return {"artifacts": [{"id": 2, "name": n2, "created_at": "2026-12-29T11:00:00Z"}]}
+                raise OSError("transient attempt-3 error")
+
+        reasons = []
+        found = reuse.candidates(ParallelGitHub("manaflow-ai/cmux"), self.contract, reasons)
+        self.assertEqual([(att, item["id"]) for att, item in found], [(2, 2), (1, 1)])
+        self.assertEqual(reasons, ["artifact_listing_unavailable"])
+
     def test_unrelated_producer_inputs_rejected_before_download(self):
         # A merge group producer compiled its head, so its head decides.
         for run in (self.api.run, self.api.consumer_run):
@@ -996,7 +1062,7 @@ class ReuseProducts(TestProductHandoff):
         # invisibly, because a miss looks exactly like a normal build.
         target = self.producer.parent / "probe.zip"
         with mock.patch.object(reuse.parallel, "download_zip") as download_zip, \
-                mock.patch.object(reuse.subprocess, "run") as run:
+                mock.patch.object(reuse, "run_bounded") as run:
             reuse.GitHub("manaflow-ai/cmux").download(42, target, 979844748)
         download_zip.assert_called_once_with("manaflow-ai/cmux", 42, target, 979844748)
         run.assert_not_called()
@@ -1820,7 +1886,7 @@ class ContractParity(unittest.TestCase):
         env_file.write_text("")
         done = subprocess.CompletedProcess([], 0, "", "")
         with mock.patch.dict(os.environ, {"GITHUB_ENV": str(env_file)}), \
-                mock.patch.object(reuse.subprocess, "run", return_value=done), \
+                mock.patch.object(reuse, "run_bounded", return_value=done), \
                 mock.patch.object(Path, "mkdir", side_effect=OSError("read-only")), \
                 mock.patch("sys.stdout", io.StringIO()):
             self.assertEqual(reuse.switch_root(root), root / "derived-data-compile-admission")
@@ -1847,7 +1913,7 @@ class ContractParity(unittest.TestCase):
             return subprocess.CompletedProcess(args, returncode, "", "still in use")
 
         with mock.patch.dict(os.environ, {"GITHUB_ENV": str(env_file)}), \
-                mock.patch.object(reuse.subprocess, "run", side_effect=run):
+                mock.patch.object(reuse, "run_bounded", side_effect=run):
             returncode = 1
             self.assertIsNone(reuse.switch_root(root))
             self.assertEqual(env_file.read_text(), "")
@@ -2002,5 +2068,139 @@ class FakeGitHub:
         shutil.copyfile(self.archive, target)
 
 
-if __name__ == '__main__':
+def _available_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_parallel_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TestResult()
+    suite.run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main(priority_classes=()):
+    t0 = time.monotonic()
+    loader = unittest.defaultTestLoader
+    work = []
+    seen = set()
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and globals().get(obj.__name__) is obj
+            and obj not in seen
+        ):
+            seen.add(obj)
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    prio = set(priority_classes)
+    work.sort(key=lambda item: (0 if item[0] in prio else 1, item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+    if workers < 2:
+        unittest.main()
+        return 0
+
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_parallel_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: fork workers run finite test methods
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: fork workers run finite test methods
+
+    elapsed = time.monotonic() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    if (
+        unittest.main is unittest.TestProgram
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and os.environ.get("TEST_REUSE_APP_HOST_PRODUCTS_SERIAL") != "1"
+        and _available_cpus() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and "fork" in multiprocessing.get_all_start_methods()
+    ):
+        sys.exit(_run_parallel_main(('ReuseProducts', 'ContractParity')))
     unittest.main()

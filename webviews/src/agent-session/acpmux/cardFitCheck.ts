@@ -70,12 +70,30 @@ export function cardFitProblems(doc: Document): string[] {
         control.className.toString() ||
         control.tagName.toLowerCase(),
     );
+  const CARD_CLASSES = [
+    "acpmux-edited",
+    "acpmux-permission-card",
+    "ui-notice",
+    "acpmux-agent-line",
+    "acpmux-bg__command",
+    "acpmux-trust-ask",
+  ];
   const name = (card: Element) => {
-    const known = CARDS.split(", ")
-      .map((selector) => selector.slice(1))
-      .filter((cls) => card.classList.contains(cls) && cls !== "cv-fit");
-    const first = known[0] ?? [...card.classList].find((cls) => cls !== "cv-fit") ?? card.tagName.toLowerCase();
-    return card.classList.contains("cv-fit") && known.length === 0 ? `${first}.cv-fit` : first;
+    const classList = card.classList;
+    for (let i = 0; i < CARD_CLASSES.length; i += 1) {
+      const cls = CARD_CLASSES[i]!;
+      if (classList.contains(cls)) return cls;
+    }
+    let first: string | undefined;
+    for (let i = 0; i < classList.length; i += 1) {
+      const cls = classList[i]!;
+      if (cls !== "cv-fit") {
+        first = cls;
+        break;
+      }
+    }
+    const base = first ?? card.tagName.toLowerCase();
+    return classList.contains("cv-fit") ? `${base}.cv-fit` : base;
   };
   const px = (value: number) => Math.round(value);
 

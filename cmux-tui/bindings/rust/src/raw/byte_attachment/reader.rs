@@ -43,7 +43,10 @@ impl ByteAttachmentReader {
     /// Like [`Self::recv`], but returns `Err(Timeout)` when no item arrives
     /// within `timeout`. A partially received frame is kept for the next call.
     pub fn recv_timeout(&mut self, timeout: Duration) -> Result<AttachmentItem> {
-        self.next_item(Some(Instant::now() + timeout))
+        let deadline = Instant::now().checked_add(timeout).ok_or_else(|| {
+            CmuxError::InvalidArgument("recv timeout exceeds supported range".into())
+        })?;
+        self.next_item(Some(deadline))
     }
 
     /// A handle that ends the stream from another thread and unblocks `recv`,
@@ -113,32 +116,49 @@ impl ByteAttachmentReader {
     }
 
     fn decode(&mut self, value: Value) -> Result<Option<AttachmentItem>> {
-        let Some(event) = value.get("event").and_then(Value::as_str).map(str::to_string) else {
+        let Some(event) = value.get("event").and_then(Value::as_str) else {
             return Ok(self.reply(&value));
         };
         let surface = value.get("surface").and_then(Value::as_u64);
         if surface.is_some_and(|surface| surface != self.shared.surface) {
             return Ok(None);
         }
-        let decoded = match event.as_str() {
-            "vt-state" => AttachmentItem::VtState(replay(&event, value)?),
-            "resized" => AttachmentItem::Resized(replay(&event, value)?),
+        let decoded = match event {
             "output" => {
-                let output: OutputWire = parse(&event, value)?;
-                AttachmentItem::Output { data: bytes(&event, &output.data)?, colors: output.colors }
+                let encoded = value
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| CmuxError::Decode("output: missing field `data`".to_string()))?;
+                let data = bytes("output", encoded)?;
+                let colors = match value.get("colors") {
+                    None | Some(Value::Null) => None,
+                    Some(raw_colors) => Some(
+                        serde_json::from_value::<TerminalColors>(raw_colors.clone())
+                            .map_err(|error| CmuxError::Decode(format!("output: {error}")))?,
+                    ),
+                };
+                AttachmentItem::Output { data, colors }
             }
-            "colors-changed" => AttachmentItem::ColorsChanged(parse(&event, value)?),
             "scroll-changed" => {
-                let scroll: ScrollWire = parse(&event, value)?;
-                AttachmentItem::ScrollChanged { offset: scroll.offset, at_bottom: scroll.at_bottom }
+                let offset = value.get("offset").and_then(Value::as_u64).ok_or_else(|| {
+                    CmuxError::Decode("scroll-changed: missing field `offset`".to_string())
+                })?;
+                let at_bottom =
+                    value.get("at_bottom").and_then(Value::as_bool).ok_or_else(|| {
+                        CmuxError::Decode("scroll-changed: missing field `at_bottom`".to_string())
+                    })?;
+                AttachmentItem::ScrollChanged { offset, at_bottom }
             }
+            "vt-state" => AttachmentItem::VtState(replay("vt-state", value)?),
+            "resized" => AttachmentItem::Resized(replay("resized", value)?),
+            "colors-changed" => AttachmentItem::ColorsChanged(parse("colors-changed", value)?),
             "size-state" => {
-                let state: SizeStateWire = parse(&event, value)?;
+                let state: SizeStateWire = parse("size-state", value)?;
                 AttachmentItem::SizeState(state.state)
             }
             "detached" => return self.detached(value).map(Some),
             "overflow" => self.end(EndReason::Overflow),
-            _ => AttachmentItem::Other { event, raw: value },
+            other => AttachmentItem::Other { event: other.to_owned(), raw: value },
         };
         Ok(Some(decoded))
     }
@@ -204,19 +224,6 @@ struct ReplayWire {
     kitty_image_aliases: Option<Vec<KittyImageAlias>>,
     #[serde(default)]
     kitty_graphics_state: Option<KittyGraphicsState>,
-}
-
-#[derive(Deserialize)]
-struct OutputWire {
-    data: String,
-    #[serde(default)]
-    colors: Option<TerminalColors>,
-}
-
-#[derive(Deserialize)]
-struct ScrollWire {
-    offset: u64,
-    at_bottom: bool,
 }
 
 #[derive(Deserialize)]

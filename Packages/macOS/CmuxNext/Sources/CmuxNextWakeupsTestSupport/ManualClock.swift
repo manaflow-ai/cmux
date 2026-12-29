@@ -1,5 +1,4 @@
 public import CmuxNextCompat
-import CmuxNextWakeups
 
 /// A clock that moves only when the test advances it: the one test clock of the CmuxNext test
 /// targets (debounces, dwell and hover delays, ``DemandTimer`` deadlines, publish pacing).

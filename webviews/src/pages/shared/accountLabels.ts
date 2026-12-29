@@ -10,12 +10,21 @@ const EMPTY_LABELS: Record<string, string> = Object.freeze({});
 let cachedRaw: string | null | undefined;
 let cachedSnapshot: Record<string, string> = EMPTY_LABELS;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 let dispatchingLabels = false;
 
 const EMPTY_EMAILS: Record<string, string> = Object.freeze({});
 let cachedEmailsRaw: string | null | undefined;
 let cachedEmailsSnapshot: Record<string, string> = EMPTY_EMAILS;
 const emailListeners = new Set<() => void>();
+let emailListenersSnapshot: (() => void)[] | null = null;
+
+function hasOwnKeys(record: Record<string, string>): boolean {
+  for (const key in record) {
+    if (Object.hasOwn(record, key)) return true;
+  }
+  return false;
+}
 let dispatchingEmails = false;
 
 const GENERIC_ACCOUNT_LABELS = new Set([
@@ -97,11 +106,25 @@ function parseMap(raw: string | null | undefined, empty: Record<string, string>)
 }
 
 function notify() {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 function notifyEmails() {
-  for (const listener of emailListeners) listener();
+  if (emailListeners.size === 0) return;
+  if (emailListenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of emailListeners) snap.push(listener);
+    emailListenersSnapshot = snap;
+  }
+  const snap = emailListenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 export function getAccountLabels(): Record<string, string> {
@@ -128,7 +151,7 @@ export function setAccountLabel(id: string, label: string | null): void {
   const next: Record<string, string> = { ...current };
   if (trimmed) next[key] = trimmed;
   else delete next[key];
-  const frozen = Object.keys(next).length > 0 ? Object.freeze(next) : EMPTY_LABELS;
+  const frozen = hasOwnKeys(next) ? Object.freeze(next) : EMPTY_LABELS;
   const serialized = frozen === EMPTY_LABELS ? null : JSON.stringify(frozen);
   cachedSnapshot = frozen;
   cachedRaw = serialized;
@@ -190,7 +213,7 @@ export function rememberAccountEmails(entries: Readonly<Record<string, string | 
     }
   }
   if (!next) return;
-  const frozen = Object.keys(next).length > 0 ? Object.freeze(next) : EMPTY_EMAILS;
+  const frozen = hasOwnKeys(next) ? Object.freeze(next) : EMPTY_EMAILS;
   const serialized = frozen === EMPTY_EMAILS ? null : JSON.stringify(frozen);
   cachedEmailsSnapshot = frozen;
   cachedEmailsRaw = serialized;
@@ -230,13 +253,14 @@ const onLabelsLocalEvent = () => {
 
 function subscribeAccountLabels(onStoreChange: () => void): () => void {
   listeners.add(onStoreChange);
+  listenersSnapshot = null;
   if (!labelsWindow && typeof window !== "undefined") {
     labelsWindow = window;
     labelsWindow.addEventListener("storage", onLabelsStorage);
     labelsWindow.addEventListener(ACCOUNT_LABELS_EVENT, onLabelsLocalEvent);
   }
   return () => {
-    listeners.delete(onStoreChange);
+    if (listeners.delete(onStoreChange)) listenersSnapshot = null;
     if (listeners.size === 0 && labelsWindow) {
       labelsWindow.removeEventListener("storage", onLabelsStorage);
       labelsWindow.removeEventListener(ACCOUNT_LABELS_EVENT, onLabelsLocalEvent);
@@ -257,13 +281,14 @@ const onEmailsLocalEvent = () => {
 
 function subscribeAccountEmails(onStoreChange: () => void): () => void {
   emailListeners.add(onStoreChange);
+  emailListenersSnapshot = null;
   if (!emailsWindow && typeof window !== "undefined") {
     emailsWindow = window;
     emailsWindow.addEventListener("storage", onEmailsStorage);
     emailsWindow.addEventListener(ACCOUNT_EMAILS_EVENT, onEmailsLocalEvent);
   }
   return () => {
-    emailListeners.delete(onStoreChange);
+    if (emailListeners.delete(onStoreChange)) emailListenersSnapshot = null;
     if (emailListeners.size === 0 && emailsWindow) {
       emailsWindow.removeEventListener("storage", onEmailsStorage);
       emailsWindow.removeEventListener(ACCOUNT_EMAILS_EVENT, onEmailsLocalEvent);

@@ -1,0 +1,10 @@
+public import CmuxNextHostedChief
+
+public typealias HomeChiefComputer = CmuxNextHostedChief.HomeChiefComputer
+public typealias HomeChiefComputerHolder = CmuxNextHostedChief.HomeChiefComputerHolder
+public typealias HomeChiefComputerControlState = CmuxNextHostedChief.HomeChiefComputerControlState
+public typealias HomeChiefComputerInput = CmuxNextHostedChief.HomeChiefComputerInput
+public typealias HomeChiefComputerControlSource = CmuxNextHostedChief.HomeChiefComputerControlSource
+public typealias HomeChiefComputerRoute = CmuxNextHostedChief.HomeChiefComputerRoute
+public typealias ChiefMemoryTool = CmuxNextHostedChief.ChiefMemoryTool
+public typealias BundledChiefMemoryTool = CmuxNextHostedChief.BundledChiefMemoryTool

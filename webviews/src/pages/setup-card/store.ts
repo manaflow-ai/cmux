@@ -4,9 +4,13 @@ import type { SetupState } from "./setupModel";
 import type { PageClient } from "../shared/pageClient";
 import { SETUP_OPS } from "./ops";
 
+const EMPTY_PARAMS = {};
+const NOOP = () => {};
+
 export class SetupCardStore {
   private state: SetupState | null = null;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private unsubscribe: (() => void) | null = null;
   private stopped = false;
 
@@ -14,7 +18,11 @@ export class SetupCardStore {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      this.listeners.delete(listener);
+      this.listenersSnapshot = null;
+    };
   };
 
   getSnapshot = (): SetupState | null => this.state;
@@ -31,7 +39,7 @@ export class SetupCardStore {
     if (this.stopped) return unsubscribe();
     this.unsubscribe = unsubscribe;
     try {
-      const first = await client.call<SetupState>(SETUP_OPS.state, {});
+      const first = await client.call<SetupState>(SETUP_OPS.state, EMPTY_PARAMS);
       if (!changed) this.set(first);
     } catch {
       // The host pushes the state on its next change.
@@ -46,11 +54,16 @@ export class SetupCardStore {
 
   /** A call the host answers on the stream; a refusal (no gesture) changes nothing. */
   send(op: string, params: unknown): void {
-    void this.client?.call(op, params).catch(() => {});
+    void this.client?.call(op, params).catch(NOOP);
   }
 
   private set(next: SetupState): void {
     this.state = next;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    if (this.listenersSnapshot === null) {
+      this.listenersSnapshot = Array.from(this.listeners);
+    }
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }

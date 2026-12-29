@@ -273,7 +273,11 @@ const clamp = (value: number, range: { min: number; max: number }) => Math.min(M
 
 const SLUG_BAD_RE = /[^a-z0-9]+/g;
 const SLUG_TRIM_RE = /^-+|-+$/g;
-const PRESET_IDS: ReadonlySet<string> = new Set(PRESETS.map((entry) => entry.id));
+const PRESET_IDS: ReadonlySet<string> = (() => {
+  const ids = new Set<string>();
+  for (let i = 0; i < PRESETS.length; i += 1) ids.add(PRESETS[i]!.id);
+  return ids;
+})();
 
 /** The custom densities stored in `value` (a cmux.json list); anything else is none. */
 export function customDensities(value: unknown): Density[] {
@@ -303,7 +307,14 @@ export function toJSON(density: Density): Record<string, unknown> {
   if (density.basedOn) out.basedOn = density.basedOn;
   if (density.spacing !== undefined && density.spacing !== 1) out.spacing = clamp(density.spacing, SPACING_RANGE);
   if (density.fontSize !== undefined) out.fontSize = clamp(density.fontSize, FONT_RANGE);
-  if (density.tokens && Object.keys(density.tokens).length > 0) out.tokens = density.tokens;
+  if (density.tokens) {
+    for (const key in density.tokens) {
+      if (Object.hasOwn(density.tokens, key)) {
+        out.tokens = density.tokens;
+        break;
+      }
+    }
+  }
   return out;
 }
 

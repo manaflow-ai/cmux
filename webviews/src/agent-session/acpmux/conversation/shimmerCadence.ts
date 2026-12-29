@@ -153,9 +153,11 @@ export function startShimmerCadence(element: HTMLElement, cadence = DEFAULT_SHIM
     }, sweepMs);
   };
   const update = () => {
+    if (!visible || document.hidden || root.hasAttribute("data-cmux-page-hidden")) {
+      if (running) stop();
+      return;
+    }
     const blocked =
-      document.hidden ||
-      root.hasAttribute("data-cmux-page-hidden") ||
       reducedMotion?.matches ||
       root.dataset.reducedMotion === "true" ||
       root.dataset.statusIndicators === "static" ||
@@ -163,11 +165,13 @@ export function startShimmerCadence(element: HTMLElement, cadence = DEFAULT_SHIM
       root.dataset.cmuxMotion === "reduced" ||
       root.dataset.agentMotion === "off" ||
       root.dataset.agentMotion === "reduced";
-    const next = visible && !blocked;
+    if (blocked) {
+      if (running) stop();
+      return;
+    }
     const period = continuousPeriod(root);
-    if (next === running && period === runningPeriod) return;
+    if (running && period === runningPeriod) return;
     stop();
-    if (!next) return;
     running = true;
     runningPeriod = period;
     if (period !== undefined) {

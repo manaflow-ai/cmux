@@ -183,7 +183,7 @@ pub fn cut(text: &str, limit: usize) -> String {
     let keep = limit.saturating_sub(1);
     if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
         let head = text.get(..keep).unwrap_or(text);
-        let mut out = String::with_capacity(head.len() + '…'.len_utf8());
+        let mut out = String::with_capacity(head.len().saturating_add('…'.len_utf8()));
         out.push_str(head);
         out.push('…');
         return out;
@@ -193,7 +193,7 @@ pub fn cut(text: &str, limit: usize) -> String {
     // If there is a cluster past `limit` (i.e. at least `limit + 1` clusters), truncate.
     if cut_at.is_some() && indices.next().is_some() {
         let head = cut_at.and_then(|end| text.get(..end)).unwrap_or(text);
-        let mut out = String::with_capacity(head.len() + '…'.len_utf8());
+        let mut out = String::with_capacity(head.len().saturating_add('…'.len_utf8()));
         out.push_str(head);
         out.push('…');
         out

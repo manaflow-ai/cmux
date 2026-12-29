@@ -60,6 +60,7 @@ async fn pid_in(file: &Path) -> u32 {
 /// reparented away from it; a process that is not the session's runs on.
 #[tokio::test]
 async fn a_stop_ends_what_an_mcp_server_daemonized_and_nothing_else() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("mcp-left");
     let server = dir.join("server.py");
     std::fs::write(&server, SERVER).unwrap();

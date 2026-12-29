@@ -96,9 +96,11 @@ import Observation
         }.registration.held
     }
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     private static func context(pixels: Int) -> CGContext? {
         CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                  space: srgbSpace,
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 

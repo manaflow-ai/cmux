@@ -4,6 +4,7 @@
 // the picture cropper). Each is its own chunk, fetched once the page is idle after its first
 // frame (`preloadSheets`), so the first open normally finds it already loaded.
 import { lazy } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 const palette = () => import("./Palette");
 const routeSheets = () => import("./RouteSheets");
@@ -19,15 +20,59 @@ export const lazySheets = {
   ChiefWorkPane: lazy(() => chiefWorkPane().then((module) => ({ default: module.ChiefWorkPane }))),
 };
 
-let preloaded = false;
+const SHEET_CHUNKS = [palette, routeSheets, runSheet, chiefWorkPane] as const;
 
-/** Fetches every chunk above once, when the page is next idle (at most 2 s after the call). */
-export function preloadSheets(): void {
-  if (preloaded) return;
-  preloaded = true;
-  const load = () => {
-    for (const chunk of [palette, routeSheets, runSheet, chiefWorkPane]) void chunk().catch(() => undefined);
+let preloaded = false;
+let stopDeferredPreload: (() => void) | undefined;
+let deferredDoc: Document | undefined;
+
+/** Fetches every chunk above once, when the page is next idle and visible (at most 2 s after reveal). */
+export function preloadSheets(): (() => void) | undefined {
+  if (preloaded) return undefined;
+  const doc = typeof document === "undefined" ? undefined : document;
+  if (stopDeferredPreload) {
+    if (deferredDoc === doc) return undefined;
+    stopDeferredPreload();
+  }
+  let idleHandle: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let active = true;
+  const clearPending = () => {
+    if (idleHandle !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idleHandle);
+    if (timer !== undefined) clearTimeout(timer);
+    idleHandle = undefined;
+    timer = undefined;
   };
-  if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 2000 });
-  else setTimeout(load, 0);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (!active || preloaded) return;
+    if (hidden) clearPending();
+    else arm();
+  });
+  const cancel = () => {
+    if (!active) return;
+    active = false;
+    clearPending();
+    stopVisibility();
+    if (stopDeferredPreload === cancel) {
+      stopDeferredPreload = undefined;
+      deferredDoc = undefined;
+    }
+  };
+  const load = () => {
+    idleHandle = undefined;
+    timer = undefined;
+    if (!active || preloaded || isPageHidden()) return;
+    preloaded = true;
+    cancel();
+    for (let i = 0; i < SHEET_CHUNKS.length; i += 1) void SHEET_CHUNKS[i]!().catch(() => undefined);
+  };
+  const arm = () => {
+    if (!active || preloaded || idleHandle !== undefined || timer !== undefined || isPageHidden()) return;
+    if (typeof requestIdleCallback === "function") idleHandle = requestIdleCallback(load, { timeout: 2000 });
+    else timer = setTimeout(load, 0);
+  };
+  stopDeferredPreload = cancel;
+  deferredDoc = doc;
+  arm();
+  return cancel;
 }

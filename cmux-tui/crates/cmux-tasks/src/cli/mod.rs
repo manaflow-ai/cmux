@@ -19,6 +19,7 @@
 mod args;
 mod render;
 
+use std::fmt::Write as _;
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -41,10 +42,10 @@ fn fail_body(err: &ErrorBody) -> ExitCode {
 }
 
 fn help() -> String {
-    let mut out =
-        String::from("cmux task: the team's tasks\n\n  serve | catalog | mine | start KEY\n");
+    let mut out = String::with_capacity(1024);
+    out.push_str("cmux task: the team's tasks\n\n  serve | catalog | mine | start KEY\n");
     for entry in catalog::all() {
-        out.push_str(&format!("  {:24} {}\n", entry.cli.trim_start_matches("task "), entry.docs));
+        let _ = writeln!(out, "  {:24} {}", entry.cli.trim_start_matches("task "), entry.docs);
     }
     out.push_str("\nGlobal flags: --json --team T --data DIR --idempotency-key K\n");
     out
@@ -60,10 +61,10 @@ pub fn run(args: &[String]) -> ExitCode {
         Some((first, rest)) if first == "task" => rest,
         _ => raw_words.as_slice(),
     });
-    if words.is_empty() {
+    let Some((first_word, rest_words)) = words.split_first() else {
         print!("{}", help());
         return if global.help { ExitCode::SUCCESS } else { ExitCode::from(2) };
-    }
+    };
     let owner = match owner::resolve(global.team.as_deref(), global.data.clone()) {
         Ok(Owner::Local(local)) => local,
         Ok(Owner::TeamVm { team }) => {
@@ -75,22 +76,22 @@ pub fn run(args: &[String]) -> ExitCode {
         Err(e) => return fail(2, &e),
     };
     let prefix = global.key_prefix.clone().unwrap_or_else(|| DEFAULT_PREFIX.to_owned());
-    match words[0].as_str() {
+    match first_word.as_str() {
         "serve" => return serve(&owner, &prefix),
-        "catalog" => return print_catalog(&words[1..]),
+        "catalog" => return print_catalog(rest_words),
         "mine" => {
-            words = std::borrow::Cow::Owned(
-                [
-                    vec!["list".to_owned(), "--mine".to_owned(), "--open".to_owned()],
-                    words[1..].to_vec(),
-                ]
-                .concat(),
-            );
+            let mut expanded = Vec::with_capacity(rest_words.len().saturating_add(3));
+            expanded.push("list".to_owned());
+            expanded.push("--mine".to_owned());
+            expanded.push("--open".to_owned());
+            expanded.extend_from_slice(rest_words);
+            words = std::borrow::Cow::Owned(expanded);
         }
-        "start" => return start(&owner, &prefix, &global, &words[1..]),
+        "start" => return start(&owner, &prefix, &global, rest_words),
         _ => {}
     }
-    let mut path: Vec<&str> = vec!["task"];
+    let mut path: Vec<&str> = Vec::with_capacity(words.len().saturating_add(1));
+    path.push("task");
     path.extend(words.iter().map(String::as_str));
     let Some((entry, used)) = catalog::find_cli(&path) else {
         return fail(
@@ -102,7 +103,8 @@ pub fn run(args: &[String]) -> ExitCode {
         print!("{}", args::usage(entry));
         return ExitCode::SUCCESS;
     }
-    let params = match args::params(entry, &words[used - 1..]) {
+    let arg_words = words.get(used.saturating_sub(1)..).unwrap_or_default();
+    let params = match args::params(entry, arg_words) {
         Ok(p) => p,
         Err(e) => return fail(2, &format!("{e}\n\n{}", args::usage(entry))),
     };
@@ -158,13 +160,13 @@ fn current_task() -> Option<String> {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
     branch.and_then(|b| {
-        let name = b.rsplit('/').next()?.to_owned();
+        let name = b.rsplit('/').next()?;
         let mut parts = name.splitn(3, '-');
         let prefix = parts.next()?;
         let number = parts.next()?;
-        (prefix.chars().all(|c| c.is_ascii_alphabetic())
+        (prefix.bytes().all(|c| c.is_ascii_alphabetic())
             && !prefix.is_empty()
-            && number.chars().all(|c| c.is_ascii_digit())
+            && number.bytes().all(|c| c.is_ascii_digit())
             && !number.is_empty())
         .then(|| format!("{}-{number}", prefix.to_ascii_uppercase()))
     })
@@ -186,7 +188,7 @@ fn print_catalog(words: &[String]) -> ExitCode {
     let format = words
         .iter()
         .position(|w| w == "--format")
-        .and_then(|i| words.get(i + 1))
+        .and_then(|i| words.get(i.saturating_add(1)))
         .map_or("json", String::as_str);
     let text = match format {
         "json" => serde_json::to_string_pretty(&catalog::export_json()).unwrap_or_default(),
@@ -243,7 +245,8 @@ fn watch(
         return fail(5, "watch needs a running owner (`cmux task serve`)");
     }
     // `--timeout` bounds the whole watch, not the gap between events.
-    let deadline = timeout.map(|s| std::time::Instant::now() + std::time::Duration::from_secs(s));
+    let deadline = timeout
+        .and_then(|s| std::time::Instant::now().checked_add(std::time::Duration::from_secs(s)));
     let mut seen = 0u64;
     if let Err(e) = conn.call("task.subscribe", params, None) {
         return fail_body(&e);
@@ -267,7 +270,7 @@ fn watch(
                 if writeln!(stdout, "{text}").and_then(|()| stdout.flush()).is_err() {
                     return ExitCode::SUCCESS;
                 }
-                seen += 1;
+                seen = seen.saturating_add(1);
                 if count.is_some_and(|n| seen >= n) {
                     return ExitCode::SUCCESS;
                 }
@@ -284,18 +287,26 @@ fn watch(
 }
 
 fn slug(title: &str) -> String {
-    let mut out = String::new();
-    for c in title.to_lowercase().chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.ends_with('-') && !out.is_empty() {
-            out.push('-');
+    let mut out = String::with_capacity(title.len().min(40));
+    for c in title.chars() {
+        for lc in c.to_lowercase() {
+            if lc.is_ascii_alphanumeric() {
+                out.push(lc);
+            } else if !out.ends_with('-') && !out.is_empty() {
+                out.push('-');
+            }
+            if out.len() >= 40 {
+                break;
+            }
         }
         if out.len() >= 40 {
             break;
         }
     }
-    out.trim_end_matches('-').to_owned()
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
 }
 
 fn start(owner: &LocalOwner, prefix: &str, global: &args::Global, words: &[String]) -> ExitCode {

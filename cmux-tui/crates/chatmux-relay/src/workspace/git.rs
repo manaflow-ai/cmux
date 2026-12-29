@@ -104,8 +104,11 @@ fn retain_git_diff_prefix(
 ) {
     let available = GIT_DIFF_PREFIX_BYTES.saturating_sub(*length);
     let take = available.min(bytes.len());
-    prefix[*length..*length + take].copy_from_slice(&bytes[..take]);
-    *length += take;
+    let end = (*length).saturating_add(take);
+    if let (Some(dst), Some(src)) = (prefix.get_mut(*length..end), bytes.get(..take)) {
+        dst.copy_from_slice(src);
+        *length = end;
+    }
 }
 
 /// Read one diff line without allowing a missing newline to grow the buffer
@@ -132,7 +135,7 @@ where
             if too_long {
                 return Ok(Some(BoundedGitDiffLine::TooLong {
                     prefix,
-                    length: prefix_length as u8,
+                    length: u8::try_from(prefix_length).unwrap_or(u8::MAX),
                 }));
             }
             return if line.is_empty() {
@@ -141,27 +144,31 @@ where
                 decode_git_diff_line(line).map(|line| Some(BoundedGitDiffLine::Complete(line)))
             };
         }
-        let newline = buffer.iter().position(|byte| *byte == b'\n');
-        let take = newline.map_or(buffer.len(), |index| index + 1);
+        let newline = crate::perf_util::find_byte(buffer, b'\n');
+        let take = newline.map_or(buffer.len(), |index| index.saturating_add(1));
+        let slice = buffer.get(..take).unwrap_or_default();
         if too_long {
-            retain_git_diff_prefix(&mut prefix, &mut prefix_length, &buffer[..take]);
+            retain_git_diff_prefix(&mut prefix, &mut prefix_length, slice);
             reader.consume(take);
         } else if line.len().saturating_add(take) > maximum {
             // Consume this chunk, including a possible newline, and then
             // report a marker instead of returning an error. This keeps the
             // stream aligned for later lines and bounds retained memory.
-            retain_git_diff_prefix(&mut prefix, &mut prefix_length, &buffer[..take]);
+            retain_git_diff_prefix(&mut prefix, &mut prefix_length, slice);
             reader.consume(take);
             line.clear();
             too_long = true;
         } else {
-            retain_git_diff_prefix(&mut prefix, &mut prefix_length, &buffer[..take]);
-            line.extend_from_slice(&buffer[..take]);
+            retain_git_diff_prefix(&mut prefix, &mut prefix_length, slice);
+            line.extend_from_slice(slice);
             reader.consume(take);
         }
         if newline.is_some() {
             return if too_long {
-                Ok(Some(BoundedGitDiffLine::TooLong { prefix, length: prefix_length as u8 }))
+                Ok(Some(BoundedGitDiffLine::TooLong {
+                    prefix,
+                    length: u8::try_from(prefix_length).unwrap_or(u8::MAX),
+                }))
             } else {
                 decode_git_diff_line(line).map(|line| Some(BoundedGitDiffLine::Complete(line)))
             };
@@ -216,8 +223,10 @@ impl GitStderrDrain {
                 if let Ok(mut retained) = task_retained.lock()
                     && retained.len() < GIT_STDERR_MAX_BYTES
                 {
-                    let keep = (GIT_STDERR_MAX_BYTES - retained.len()).min(read);
-                    retained.extend_from_slice(&buffer[..keep]);
+                    let keep = GIT_STDERR_MAX_BYTES.saturating_sub(retained.len()).min(read);
+                    if let Some(slice) = buffer.get(..keep) {
+                        retained.extend_from_slice(slice);
+                    }
                 }
             }
             Ok(())
@@ -265,7 +274,9 @@ impl GitProcessGuard {
         if let Some(pid) = self.0 {
             // SAFETY: `pid` is the process-group leader we just spawned.
             unsafe {
-                let _ = libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+                if let Ok(pgid) = libc::pid_t::try_from(pid) {
+                    let _ = libc::kill(pgid.saturating_neg(), libc::SIGKILL);
+                }
             }
         }
     }
@@ -298,7 +309,9 @@ async fn stop_git(child: &mut tokio::process::Child) {
     if let Some(pid) = child.id() {
         // SAFETY: the child was spawned with `process_group(0)`.
         unsafe {
-            let _ = libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+            if let Ok(pgid) = libc::pid_t::try_from(pid) {
+                let _ = libc::kill(pgid.saturating_neg(), libc::SIGKILL);
+            }
         }
     }
     let _ = child.start_kill();
@@ -673,36 +686,36 @@ pub(super) async fn run_git_diff_with_cancel_until(
                 }
             },
         };
-        if let BoundedGitDiffLine::TooLong { prefix, length } = line {
-            let prefix = &prefix[..usize::from(length)];
-            match classify_git_diff_line(prefix) {
-                GitDiffLineKind::File => files += 1,
-                GitDiffLineKind::Addition => additions += 1,
-                GitDiffLineKind::Deletion => deletions += 1,
-                GitDiffLineKind::Other => {}
+        let line = match line {
+            BoundedGitDiffLine::TooLong { prefix, length } => {
+                let prefix = prefix.get(..usize::from(length)).unwrap_or(prefix.as_slice());
+                match classify_git_diff_line(prefix) {
+                    GitDiffLineKind::File => files = files.saturating_add(1),
+                    GitDiffLineKind::Addition => additions = additions.saturating_add(1),
+                    GitDiffLineKind::Deletion => deletions = deletions.saturating_add(1),
+                    GitDiffLineKind::Other => {}
+                }
+                if !capped {
+                    // Drop the partial file: a caller must never see half a
+                    // file's hunks (parsePatchFiles input). Continue reading so
+                    // stats cover the complete Git output.
+                    patch.truncate(current_file_start);
+                    capped = true;
+                    truncated = true;
+                }
+                continue;
             }
-            if !capped {
-                // Drop the partial file: a caller must never see half a
-                // file's hunks (parsePatchFiles input). Continue reading so
-                // stats cover the complete Git output.
-                patch.truncate(current_file_start);
-                capped = true;
-                truncated = true;
-            }
-            continue;
-        }
-        let BoundedGitDiffLine::Complete(line) = line else {
-            unreachable!("handled all bounded diff line variants");
+            BoundedGitDiffLine::Complete(line) => line,
         };
         match classify_git_diff_line(line.as_bytes()) {
             GitDiffLineKind::File => {
-                files += 1;
+                files = files.saturating_add(1);
                 if !capped {
                     current_file_start = patch.len();
                 }
             }
-            GitDiffLineKind::Addition => additions += 1,
-            GitDiffLineKind::Deletion => deletions += 1,
+            GitDiffLineKind::Addition => additions = additions.saturating_add(1),
+            GitDiffLineKind::Deletion => deletions = deletions.saturating_add(1),
             GitDiffLineKind::Other => {}
         }
         if !capped {

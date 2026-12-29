@@ -36,48 +36,68 @@ export function turnCopyParts(rows: readonly AcpmuxRow[]): TurnCopyPart[] | unde
       run = undefined;
     } else if (row.kind === "activity") {
       // A draft call the transcript hides (turns.ts withoutDrafts) is not copied either.
-      const tools = (row.items ?? []).filter((item) => item.tool && !isDraftCall(item.tool));
-      if (!tools.length) continue;
-      if (!run) parts.push({ tools: (run = []) });
-      run.push(...tools);
-      ran = true;
+      const items = row.items;
+      if (!items || items.length === 0) continue;
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i]!;
+        if (!item.tool || isDraftCall(item.tool)) continue;
+        if (!run) parts.push({ tools: (run = []) });
+        run.push(item);
+        ran = true;
+      }
     }
   }
   return said || ran ? parts : undefined;
 }
 
 /// Whether the agent said anything in `parts` (a reply's text), not only ran calls.
-export const turnCopySaid = (parts: readonly TurnCopyPart[] | undefined): boolean =>
-  parts?.some((part) => "text" in part) ?? false;
+export function turnCopySaid(parts: readonly TurnCopyPart[] | undefined): boolean {
+  if (!parts) return false;
+  for (let i = 0; i < parts.length; i += 1) {
+    if ("text" in parts[i]!) return true;
+  }
+  return false;
+}
 
 /// The calls of a turn that ran calls and said nothing, as its pieces (a run of calls between
 /// replies, as `turnCopyParts` gives them), or undefined when it ran none: what the row of a turn the
 /// agent ran on its own copies when it ended on its calls (turns.ts `backgroundFooters`).
 export function turnCallParts(rows: readonly AcpmuxRow[]): TurnCopyPart[] | undefined {
-  const tools = rows.flatMap((row) =>
-    row.kind === "activity" ? (row.items ?? []).filter((item) => item.tool && !isDraftCall(item.tool)) : [],
-  );
-  return tools.length ? [{ tools }] : undefined;
+  let tools: AcpmuxActivity[] | undefined;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind !== "activity" || !row.items) continue;
+    for (let j = 0; j < row.items.length; j += 1) {
+      const item = row.items[j]!;
+      if (item.tool && !isDraftCall(item.tool)) {
+        (tools ??= []).push(item);
+      }
+    }
+  }
+  return tools ? [{ tools }] : undefined;
 }
 
 /// The text the footer's Copy puts on the clipboard: the pieces as blocks, a run as its row's title
 /// (a lone call's own label, else the run's summary line, as the transcript draws them). A turn of
 /// calls alone adds the last call's output (trimmed) after its lines: the result the turn ended on.
 export function turnCopyText(t: Translate, parts: readonly TurnCopyPart[]): string {
-  const lines = parts
-    .map((part) => {
-      if ("text" in part) return part.text;
-      if (part.tools.length > 1) return toolRunSummary(t, part.tools);
-      const item = part.tools[0]!;
-      return toolLabel(
-        item.tool!,
-        item.text,
-        (command) => t("tools.ranCommand", { command }),
-        undefined,
-        t("tools.ranUnnamed"),
-      );
-    })
-    .filter(Boolean);
+  const lines: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    const line =
+      "text" in part
+        ? part.text
+        : part.tools.length > 1
+          ? toolRunSummary(t, part.tools)
+          : toolLabel(
+              part.tools[0]!.tool!,
+              part.tools[0]!.text,
+              (command) => t("tools.ranCommand", { command }),
+              undefined,
+              t("tools.ranUnnamed"),
+            );
+    if (line) lines.push(line);
+  }
   if (!turnCopySaid(parts)) {
     const last = parts.at(-1);
     const output = last && "tools" in last ? last.tools.at(-1)?.tool?.output?.trim() : undefined;

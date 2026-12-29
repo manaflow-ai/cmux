@@ -87,9 +87,9 @@ impl WriteBudget {
             *window = Window { start_ms: now_ms, last: window.last, ..Window::default() };
         }
         window.bytes = window.bytes.saturating_add(bytes as u64);
-        window.records += 1;
+        window.records = window.records.saturating_add(1);
         if window.last.contains(&Some(hash)) {
-            window.repeats += 1;
+            window.repeats = window.repeats.saturating_add(1);
         }
         let [_, prev] = window.last;
         window.last = [prev, Some(hash)];
@@ -100,7 +100,8 @@ impl WriteBudget {
         let over_bytes = window.bytes > limits.bytes;
         let over_records = window.records > limits.records;
         let repeating = window.records >= limits.repeat_floor
-            && window.repeats * 100 >= window.records * limits.repeat_percent;
+            && window.repeats.saturating_mul(100)
+                >= window.records.saturating_mul(limits.repeat_percent);
         if !(over_bytes || over_records || repeating) {
             return None;
         }
@@ -152,7 +153,7 @@ fn fingerprint(value: &serde_json::Value, hasher: &mut DefaultHasher) {
                         break;
                     }
                     prev = Some(key.as_str());
-                    count += 1;
+                    count = count.saturating_add(1);
                 }
             }
             if sorted {

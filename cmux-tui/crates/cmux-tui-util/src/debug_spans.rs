@@ -139,7 +139,7 @@ pub fn mark_with(name: impl FnOnce() -> Cow<'static, str>) {
         if let Ok(mut current) = current.try_borrow_mut()
             && let Some(trace) = current.as_mut()
         {
-            let elapsed = trace.start.elapsed().as_micros() as u64;
+            let elapsed = u64::try_from(trace.start.elapsed().as_micros()).unwrap_or(u64::MAX);
             trace.marks.push((name(), elapsed));
         }
     });
@@ -226,7 +226,8 @@ pub fn terminal_mark(terminal: &str, name: &'static str) {
             return;
         };
         entry.left_bits &= !bit;
-        let found = (entry.label, entry.start.elapsed().as_micros() as u64);
+        let found =
+            (entry.label, u64::try_from(entry.start.elapsed().as_micros()).unwrap_or(u64::MAX));
         if entry.left_bits == 0 {
             owed.remove(index);
         }
@@ -288,7 +289,11 @@ pub fn output_marks(terminal: &str, output: &[u8]) {
             return;
         }
         entry.left_bits &= !actual;
-        let result = (entry.label, entry.start.elapsed().as_micros() as u64, actual);
+        let result = (
+            entry.label,
+            u64::try_from(entry.start.elapsed().as_micros()).unwrap_or(u64::MAX),
+            actual,
+        );
         if entry.left_bits == 0 {
             owed.remove(index);
         }
@@ -365,7 +370,7 @@ fn has_printable_text(output: &[u8]) -> bool {
 /// Append `trace` to the marks file.
 pub fn finish(trace: Option<Trace>) {
     let Some(trace) = trace else { return };
-    let total_us = trace.start.elapsed().as_micros() as u64;
+    let total_us = u64::try_from(trace.start.elapsed().as_micros()).unwrap_or(u64::MAX);
     let mut buf = Vec::with_capacity(96usize.saturating_add(trace.marks.len().saturating_mul(32)));
     buf.extend_from_slice(b"{\"label\":");
     let _ = serde_json::to_writer(&mut buf, trace.label);

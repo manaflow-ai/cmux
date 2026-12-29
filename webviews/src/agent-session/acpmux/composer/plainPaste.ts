@@ -15,6 +15,7 @@
 // with its own rules (pictures, files, Markdown) takes `plainPasteWords(event)` instead when it has some.
 import { pasteIsOnlyFileNames } from "../attachments";
 import { htmlText } from "../pasteText";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// How long after the key or the menu its paste still counts as plain: the menu's goes through the
 /// host (`pane.edit`), which runs the web view's own paste.
@@ -30,10 +31,12 @@ export function isPasteAsPlainTextKey(
   return isVKey(event) && event.metaKey && event.shiftKey && !event.ctrlKey;
 }
 
+const LATIN_LETTER_RE = /^[a-z]$/;
+
 /// The V key: its letter, else its position when the layout types no Latin letter there.
 function isVKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
   const key = event.key.toLowerCase();
-  return key === "v" || (event.code === "KeyV" && !/^[a-z]$/.test(key));
+  return key === "v" || (event.code === "KeyV" && !LATIN_LETTER_RE.test(key));
 }
 
 /// ⌘V alone: an ordinary paste, which ends a plain one still armed.
@@ -57,34 +60,54 @@ export function installPlainPaste(doc: Document = document): void {
   states.set(doc, state);
   const view = doc.defaultView;
   if (!view) return;
-  view.addEventListener(
-    "keydown",
-    (event) => {
-      if (event.isComposing) return;
-      if (isPasteAsPlainTextKey(event)) state.armedAt = performance.now();
-      else if (isPlainPasteKeyOff(event)) state.armedAt = -Infinity;
-    },
-    true,
-  );
-  view.addEventListener(
-    "paste",
-    (event) => {
-      // A paste a page hands on (pasteAnywhere.ts) keeps what the one it came from was.
-      const plain = plainEvents.has(event) || performance.now() - state.armedAt < PLAIN_PASTE_MS;
-      state.armedAt = -Infinity;
-      if (!plain) {
-        state.running = undefined;
-        return;
-      }
-      plainEvents.add(event);
-      state.running = event;
-      // A paste is dispatched in one task: the next one ends it.
-      view.setTimeout(() => {
-        if (state.running === event) state.running = undefined;
-      }, 0);
-    },
-    true,
-  );
+  let attached = false;
+  let clearTimer: number | undefined;
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing) return;
+    if (isPasteAsPlainTextKey(event)) state.armedAt = performance.now();
+    else if (isPlainPasteKeyOff(event)) state.armedAt = -Infinity;
+  };
+  const onPaste = (event: Event) => {
+    // A paste a page hands on (pasteAnywhere.ts) keeps what the one it came from was.
+    const plain = plainEvents.has(event) || performance.now() - state.armedAt < PLAIN_PASTE_MS;
+    state.armedAt = -Infinity;
+    if (!plain) {
+      state.running = undefined;
+      return;
+    }
+    plainEvents.add(event);
+    state.running = event;
+    if (clearTimer !== undefined) view.clearTimeout(clearTimer);
+    // A paste is dispatched in one task: the next one ends it.
+    // timeout: clear plainPasteRunning flag on the next macrotask after paste dispatch
+    clearTimer = view.setTimeout(() => {
+      clearTimer = undefined;
+      if (state.running === event) state.running = undefined;
+    }, 0);
+  };
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    view.addEventListener("keydown", onKeyDown, true);
+    view.addEventListener("paste", onPaste, true);
+  };
+  const detach = () => {
+    state.armedAt = -Infinity;
+    state.running = undefined;
+    if (clearTimer !== undefined) {
+      view.clearTimeout(clearTimer);
+      clearTimer = undefined;
+    }
+    if (!attached) return;
+    attached = false;
+    view.removeEventListener("keydown", onKeyDown, true);
+    view.removeEventListener("paste", onPaste, true);
+  };
+  if (!isPageHidden(doc)) attach();
+  onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
 }
 
 /// The prompt menu's Paste as Plain Text is starting: the next paste in `doc` is plain.

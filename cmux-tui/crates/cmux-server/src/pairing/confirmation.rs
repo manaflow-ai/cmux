@@ -19,8 +19,9 @@ pub(super) fn token(
 ) -> Result<Zeroizing<String>> {
     let paired = record.paired.as_ref().ok_or_else(invalid)?;
     let health = transport.health(&record.api)?;
-    let environment = health["environment"]
-        .as_str()
+    let environment = health
+        .get("environment")
+        .and_then(Value::as_str)
         .filter(|s| {
             !s.is_empty()
                 && s.len() <= 32
@@ -30,15 +31,19 @@ pub(super) fn token(
     let ids = json!({"user": paired.user, "install": paired.install});
     let challenge = transport.backend_post(&record.api, "/v1/auth/challenge", &ids, None)?;
     let expected = format!("cmux-auth-v1\n{environment}\n{}\n", paired.install);
-    let nonce = challenge["nonce"]
-        .as_str()
+    let nonce = challenge
+        .get("nonce")
+        .and_then(Value::as_str)
         .filter(|s| {
             s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         })
         .ok_or_else(invalid)?;
-    if challenge["install"] != paired.install
-        || challenge["message_prefix"] != expected
-        || challenge["expires_at"].as_u64().is_none_or(|at| at <= transport.now_ms())
+    if challenge.get("install").and_then(Value::as_str) != Some(paired.install.as_str())
+        || challenge.get("message_prefix").and_then(Value::as_str) != Some(expected.as_str())
+        || challenge
+            .get("expires_at")
+            .and_then(Value::as_u64)
+            .is_none_or(|at| at <= transport.now_ms())
     {
         return Err(invalid());
     }
@@ -54,16 +59,20 @@ pub(super) fn token(
         }),
         None,
     )?;
-    if answer["token_type"] != "Bearer"
-        || answer["user"] != paired.user
-        || answer["install"] != paired.install
-        || answer["team"] != paired.team
-        || answer["expires_at"].as_u64().is_none_or(|at| at <= transport.now_ms())
+    if answer.get("token_type").and_then(Value::as_str) != Some("Bearer")
+        || answer.get("user").and_then(Value::as_str) != Some(paired.user.as_str())
+        || answer.get("install").and_then(Value::as_str) != Some(paired.install.as_str())
+        || answer.get("team").and_then(Value::as_str) != Some(paired.team.as_str())
+        || answer
+            .get("expires_at")
+            .and_then(Value::as_u64)
+            .is_none_or(|at| at <= transport.now_ms())
     {
         return Err(invalid());
     }
-    let access = answer["access_token"]
-        .as_str()
+    let access = answer
+        .get("access_token")
+        .and_then(Value::as_str)
         .filter(|s| !s.is_empty() && s.len() <= 16_384 && s.bytes().all(|b| b.is_ascii_graphic()))
         .ok_or_else(invalid)?;
     Ok(Zeroizing::new(access.to_owned()))
@@ -96,31 +105,36 @@ pub(super) fn finish(
         "op": "server.network.confirm", "idempotency_key": operation_key,
         "params": {"host": paired.host, "mesh": registration.mesh, "device": registration.device, "proof": proof}
     }), Some(bearer.as_str()))?;
-    if answer["ok"] == false {
-        return Err(if answer["error"]["retryable"] == true {
-            Error::unreachable("server.pair.backend_confirmation_pending")
-        } else {
-            Error::rejected("server.pair.backend_confirmation_refused")
-        });
+    if answer.get("ok").and_then(Value::as_bool) == Some(false) {
+        return Err(
+            if answer.get("error").and_then(|e| e.get("retryable")).and_then(Value::as_bool)
+                == Some(true)
+            {
+                Error::unreachable("server.pair.backend_confirmation_pending")
+            } else {
+                Error::rejected("server.pair.backend_confirmation_refused")
+            },
+        );
     }
-    let value = &answer["value"];
-    let network = &value["network"];
-    let at = network["confirmed_at"]
-        .as_u64()
+    let value = answer.get("value").ok_or_else(invalid)?;
+    let network = value.get("network").ok_or_else(invalid)?;
+    let at = network
+        .get("confirmed_at")
+        .and_then(Value::as_u64)
         .filter(|at| {
             *at > 0
                 && *at <= 9_007_199_254_740_991
                 && *at <= transport.now_ms().saturating_add(120_000)
         })
         .ok_or_else(invalid)?;
-    if answer["ok"] != true
-        || answer["op"] != "server.network.confirm"
-        || answer["idempotency_key"] != operation_key
-        || value["host"] != paired.host
-        || network["state"] != "confirmed"
-        || network["tenant"] != registration.tenant
-        || network["mesh"] != registration.mesh
-        || network["device"] != registration.device
+    if answer.get("ok").and_then(Value::as_bool) != Some(true)
+        || answer.get("op").and_then(Value::as_str) != Some("server.network.confirm")
+        || answer.get("idempotency_key").and_then(Value::as_str) != Some(operation_key.as_str())
+        || value.get("host").and_then(Value::as_str) != Some(paired.host.as_str())
+        || network.get("state").and_then(Value::as_str) != Some("confirmed")
+        || network.get("tenant").and_then(Value::as_str) != Some(registration.tenant.as_str())
+        || network.get("mesh").and_then(Value::as_str) != Some(registration.mesh.as_str())
+        || network.get("device").and_then(Value::as_str) != Some(registration.device.as_str())
     {
         return Err(invalid());
     }

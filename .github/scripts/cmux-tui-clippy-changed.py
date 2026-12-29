@@ -353,6 +353,24 @@ def workspace_of(repo: Path) -> tuple[dict[str, str], dict[str, set[str]], set[s
 _WORKSPACE_FEATURE_META: dict[Path, tuple[dict[str, dict], dict[Path, str]]] = {}
 
 
+def _target_matches_host(target: str | None) -> bool:
+    """Whether a Cargo dependency `target` cfg applies on the current host (conservative on complex expressions)."""
+    if not target:
+        return True
+    norm = "".join(target.split())
+    if norm == "cfg(unix)":
+        return os.name == "posix"
+    if norm == "cfg(windows)":
+        return os.name == "nt"
+    if norm == 'cfg(target_os="linux")':
+        return sys.platform.startswith("linux")
+    if norm == 'cfg(target_os="macos")':
+        return sys.platform == "darwin"
+    if norm == 'cfg(target_os="windows")':
+        return os.name == "nt"
+    return False
+
+
 def _compute_ws_features(selected_names: list[str], by_name: dict[str, dict], by_dir: dict[Path, str],
                          *, include_dev_when_example: bool, include_all_dev: bool) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """Fixed-point propagation of workspace-member features for SELECTED_NAMES from cargo metadata --no-deps."""
@@ -369,7 +387,7 @@ def _compute_ws_features(selected_names: list[str], by_name: dict[str, dict], by
         aliases = {}
         for dep in pkg.get("dependencies", []):
             dep_path = dep.get("path")
-            if not dep_path or dep.get("target"):
+            if not dep_path or not _target_matches_host(dep.get("target")):
                 continue
             target = by_dir.get(Path(dep_path).resolve())
             if not target or target not in by_name:
@@ -384,7 +402,10 @@ def _compute_ws_features(selected_names: list[str], by_name: dict[str, dict], by
                 "optional": bool(dep.get("optional", False)),
             }
             deps.append(entry)
-            aliases[alias] = entry
+            # Cargo [features] can only reference normal/build dependencies, never dev-dependencies.
+            # Letting a dev-dependency overwrite aliases[alias] leaks dev-only features into Part 0.
+            if entry["kind"] != "dev":
+                aliases[alias] = entry
         ws_deps[name] = deps
         ws_dep_by_alias[name] = aliases
 
@@ -482,6 +503,52 @@ def _compute_ws_features(selected_names: list[str], by_name: dict[str, dict], by
     return active, enabled_opt
 
 
+def _extra_features_for(target_pkgs: list[str], src_feats: dict[str, set[str]], src_opt: dict[str, set[str]],
+                        dst_feats: dict[str, set[str]], by_name: dict[str, dict], by_dir: dict[Path, str]) -> list[str]:
+    """Workspace-member `--features` flags in SRC_FEATS - DST_FEATS reachable from TARGET_PKGS or their direct
+    workspace deps on the current host."""
+    extra: set[str] = set()
+    for pkg_name in target_pkgs:
+        pkg = by_name.get(pkg_name)
+        if not pkg:
+            continue
+        p_feats = pkg.get("features", {})
+        for feat in sorted(src_feats.get(pkg_name, set()) - dst_feats.get(pkg_name, set())):
+            if feat in p_feats:
+                extra.add(f"{pkg_name}/{feat}")
+        for dep in pkg.get("dependencies", []):
+            dep_path = dep.get("path")
+            if not dep_path or not _target_matches_host(dep.get("target")):
+                continue
+            target = by_dir.get(Path(dep_path).resolve())
+            if not target or target not in src_feats:
+                continue
+            alias = dep.get("rename") or dep["name"]
+            if dep.get("optional") and alias not in src_opt[pkg_name]:
+                continue
+            t_feats = by_name[target].get("features", {})
+            for feat in sorted(src_feats.get(target, set()) - dst_feats.get(target, set())):
+                if feat in t_feats:
+                    extra.add(f"{alias}/{feat}")
+    return sorted(extra)
+
+
+def part0_extra_features(own_names: list[str], all_names: list[str], repo: Path | None) -> list[str]:
+    """Workspace-member `--features` flags that Part 1 (OWN_NAMES, --tests --benches) enables via dev-dependencies
+    of crates without example targets (e.g. cmux-tui, cmux-tui-lib) that Part 0 (ALL_NAMES, --lib --bins --examples)
+    would otherwise drop, preventing Part 0 from missing the --all-targets warm seed and preventing Part 1 from
+    re-checking production libs under a second feature hash."""
+    if repo is None or os.environ.get("CMUX_CLIPPY_UNIFY_SPLIT_FEATURES", "1") == "0":
+        return []
+    cached = _WORKSPACE_FEATURE_META.get(repo.resolve())
+    if cached is None:
+        return []
+    by_name, by_dir = cached
+    f0, _ = _compute_ws_features(all_names, by_name, by_dir, include_dev_when_example=True, include_all_dev=False)
+    f1, opt1 = _compute_ws_features(own_names, by_name, by_dir, include_dev_when_example=False, include_all_dev=True)
+    return _extra_features_for(all_names, f1, opt1, f0, by_name, by_dir)
+
+
 def part1_extra_features(own_names: list[str], all_names: list[str], repo: Path | None) -> list[str]:
     """Workspace-member `--features` flags that Part 0 (all selected packages, --lib --bins --examples) enabled on
     OWN_NAMES or their direct workspace deps that Part 1 (OWN_NAMES only, --tests --benches) would otherwise drop,
@@ -494,30 +561,7 @@ def part1_extra_features(own_names: list[str], all_names: list[str], repo: Path 
     by_name, by_dir = cached
     f0, opt0 = _compute_ws_features(all_names, by_name, by_dir, include_dev_when_example=True, include_all_dev=False)
     f1, _ = _compute_ws_features(own_names, by_name, by_dir, include_dev_when_example=False, include_all_dev=True)
-    extra: set[str] = set()
-    for pkg_name in own_names:
-        pkg = by_name.get(pkg_name)
-        if not pkg:
-            continue
-        p_feats = pkg.get("features", {})
-        for feat in sorted(f0.get(pkg_name, set()) - f1.get(pkg_name, set())):
-            if feat in p_feats:
-                extra.add(f"{pkg_name}/{feat}")
-        for dep in pkg.get("dependencies", []):
-            dep_path = dep.get("path")
-            if not dep_path or dep.get("target"):
-                continue
-            target = by_dir.get(Path(dep_path).resolve())
-            if not target or target not in f0:
-                continue
-            alias = dep.get("rename") or dep["name"]
-            if dep.get("optional") and alias not in opt0[pkg_name]:
-                continue
-            t_feats = by_name[target].get("features", {})
-            for feat in sorted(f0.get(target, set()) - f1.get(target, set())):
-                if feat in t_feats:
-                    extra.add(f"{alias}/{feat}")
-    return sorted(extra)
+    return _extra_features_for(own_names, f0, opt0, f1, by_name, by_dir)
 
 
 def baseline_change(before: str, after: str, members: set[str]) -> set[str] | None:
@@ -806,7 +850,21 @@ def prod_handoff_spec(command: list[str], flags: list[str]) -> tuple[list[str], 
         return None
     if first_target <= first_pkg or command[first_target:first_target + len(targets)] != targets:
         return None
-    return command[first_pkg:first_target], targets
+    pkg_slice = command[first_pkg:first_target]
+    packages: list[str] = []
+    idx = 0
+    while idx < len(pkg_slice):
+        if pkg_slice[idx] == "--features" and idx + 1 < len(pkg_slice):
+            idx += 2
+            continue
+        if pkg_slice[idx].startswith("--features="):
+            idx += 1
+            continue
+        packages.append(pkg_slice[idx])
+        idx += 1
+    if not packages:
+        return None
+    return packages, targets
 
 
 def jsonl_build_finished_ok(path: Path) -> bool:
@@ -891,11 +949,13 @@ def split_targets(command: list[str], changed: set[str], *, repo: Path | None = 
     own_non_hack = [name for name in own if name != HACK]
     if not users and not (fuse_ratchet and own_non_hack):
         return [command]
-    prod = [*head, *[arg for name in names for arg in ("-p", name)],
+    own_pkgs = [*own, *([] if HACK in own else [HACK])] if own else []
+    extra0 = part0_extra_features(own_pkgs, names, repo) if own_pkgs else []
+    feat0_args = ["--features", ",".join(extra0)] if extra0 else []
+    prod = [*head, *[arg for name in names for arg in ("-p", name)], *feat0_args,
             *[arg for part in tail for arg in (DEPENDENT_TARGETS if part == "--all-targets" else [part])]]
     if not own:
         return [prod]
-    own_pkgs = [*own, *([] if HACK in own else [HACK])]
     own_args = [arg for name in own_pkgs for arg in ("-p", name)]
     extra = part1_extra_features(own_pkgs, names, repo) if users else []
     feat_args = ["--features", ",".join(extra)] if extra else []
@@ -1189,6 +1249,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lints-on-changed-lines", action="store_true",
                         help="fail on a lint whose primary span is on a line the change adds or edits (git diff "
                              "--base..HEAD); lints on lines it does not touch stay warnings (cmux-next fast gates)")
+    parser.add_argument("--report-changed-lines-verdict", action="store_true",
+                        help="also print a single changed-lines-verdict line (pass/fail) without changing exit status, "
+                             "so fast-gates compile-rust can reuse this clippy-changed run (also via "
+                             "CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT=1)")
     parser.add_argument("--seed-members", default="", metavar="NAME,...",
                         help="cmux-tui-clippy-seed.yml: lint these members and their dependents as a pull request "
                              "touching them would, to put that selection's dependency units in the seed (never fails)")
@@ -1334,14 +1398,25 @@ def main(argv: list[str] | None = None) -> int:
         clear_ratchet_handoff(handoff_dir)
         if autofixed(repo, command, paths, workspace, args.autofixed_ok, touched_members):
             return 0
+    report_verdict = (
+        (args.report_changed_lines_verdict or os.environ.get("CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT") == "1")
+        and not args.lints_on_changed_lines
+        and not args.panic_ratchet
+        and paths is not None
+        and bool(base)
+    )
     if result.rc and result.lock:
         print(stale_lock_error("cmux-tui clippy", result.lock))
+        if report_verdict:
+            print("cmux-tui-clippy-changed: changed-lines-verdict: fail (stale lock)")
         return 1
     if result.rc and not result.compile_errors and result.lint_errors:
         # Cargo stopped only on lints (a level --cap-lints did not reach): a lint is never a stop.
         if args.lints_on_changed_lines and changed_line_lints(repo, base if paths is not None else "", result.lints,
                                                               scope):
             return 1
+        if report_verdict:
+            report_changed_lines_verdict(repo, base, result.lints)
         print(f"::warning title=cmux-tui clippy::cargo exited {result.rc} on lints only for {scope}; "
               f"lints never fail this check, so it passes (fix them forward)")
         return 0
@@ -1372,7 +1447,11 @@ def main(argv: list[str] | None = None) -> int:
               f"cmux-tui and fix each error"
               f"{'' if args.lints_on_changed_lines else ' (lints alone never fail this check)'}")
         name_base_reds(repo, base if paths is not None else "", red_files)
+        if report_verdict:
+            print("cmux-tui-clippy-changed: changed-lines-verdict: fail (compile errors)")
         return 1
+    if report_verdict:
+        report_changed_lines_verdict(repo, base, result.lints)
     return 1 if own_lints else 0
 
 
@@ -1454,23 +1533,14 @@ def orphaned(lint: dict, orphans: dict[str, set[str]]) -> bool:
     return lint["code"] in ORPHAN_LINTS and bool(lint_names(lint["message"]) & names)
 
 
-def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
-    """Fail-level report of LINTS on lines the change adds or edits; return how many.
-
-    Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
-    is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
-    and the clippy job skipped on feat-cmux-next pull requests (Tier B), eight pull requests on 11-28..30 merged lints
-    in their own new lines (#65983, #66818, #68807, #68452, #68993, #68105, #68642, #68475) and `lint (linux)` went
-    red on the base. A lint on a line the change does not touch is the base's (the base still carries hundreds), so
-    it stays a warning and never blocks: only the change's own lines are held to `-D warnings`."""
+def _find_own_lints(repo: Path, base: str, lints: list[dict]) -> tuple[list[dict], list[str]] | None:
+    """Return (own_lints, reasons) on lines BASE..HEAD adds/edits or orphans, or None if diff is unavailable."""
     if not base:
-        print("cmux-tui-clippy-changed: no base, so no changed lines: lints stay warnings")
-        return 0
+        return None
     try:
         touched = changed_lines(repo, base)
     except subprocess.CalledProcessError:
-        print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
-        return 0
+        return None
     try:
         orphans = orphan_names(repo, base) if any(lint["code"] in ORPHAN_LINTS for lint in lints) else {}
     except subprocess.CalledProcessError:
@@ -1485,6 +1555,38 @@ def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> 
         elif orphaned(lint, orphans):
             own.append(lint)
             why.append("this change deletes its last use")
+    return own, why
+
+
+def report_changed_lines_verdict(repo: Path, base: str, lints: list[dict]) -> None:
+    """Emit a single machine-readable changed-lines verdict line without annotations or failing the run."""
+    found = _find_own_lints(repo, base, lints)
+    if found is None:
+        return
+    own, _ = found
+    if own:
+        print(f"cmux-tui-clippy-changed: changed-lines-verdict: fail ({len(own)} own lint(s))")
+    else:
+        print(f"cmux-tui-clippy-changed: changed-lines-verdict: pass (0 own lint(s), {len(lints)} elsewhere)")
+
+
+def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
+    """Fail-level report of LINTS on lines the change adds or edits; return how many.
+
+    Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
+    is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
+    and the clippy job skipped on feat-cmux-next pull requests (Tier B), eight pull requests on 11-28..30 merged lints
+    in their own new lines (#65983, #66818, #68807, #68452, #68993, #68105, #68642, #68475) and `lint (linux)` went
+    red on the base. A lint on a line the change does not touch is the base's (the base still carries hundreds), so
+    it stays a warning and never blocks: only the change's own lines are held to `-D warnings`."""
+    if not base:
+        print("cmux-tui-clippy-changed: no base, so no changed lines: lints stay warnings")
+        return 0
+    found = _find_own_lints(repo, base, lints)
+    if found is None:
+        print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
+        return 0
+    own, why = found
     for lint, reason in list(zip(own, why))[:MAX_ANNOTATIONS]:
         print(f"::error file={escape_property(f'{ROOT}/' + lint['file'])},line={lint['line']},col={lint['column']},"
               f"title={escape_property('clippy ' + lint['code'] + ' (' + reason + ')')}::"

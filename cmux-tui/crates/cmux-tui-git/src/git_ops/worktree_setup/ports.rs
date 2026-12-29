@@ -249,12 +249,16 @@ fn free_block(
     let taken: std::collections::BTreeSet<u16> = ports.values().copied().collect();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     folder.path().join(PORTS_FILE).hash(&mut hasher);
-    let first = u16::try_from(hasher.finish() % u64::from(PORT_BLOCKS)).unwrap_or(0);
+    let first = u16::try_from(hasher.finish().checked_rem(u64::from(PORT_BLOCKS)).unwrap_or(0))
+        .unwrap_or(0);
     let port = (0..PORT_BLOCKS)
-        .map(|step| FIRST_PORT + ((first + step) % PORT_BLOCKS) * PORT_BLOCK)
+        .map(|step| {
+            let block = first.saturating_add(step).checked_rem(PORT_BLOCKS).unwrap_or(0);
+            FIRST_PORT.saturating_add(block.saturating_mul(PORT_BLOCK))
+        })
         .find(|port| {
             !taken.contains(port)
-                && (*port..*port + PORT_BLOCK)
+                && (*port..port.saturating_add(PORT_BLOCK))
                     .all(|port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok())
         });
     let Some(port) = port else { return Ok(None) };

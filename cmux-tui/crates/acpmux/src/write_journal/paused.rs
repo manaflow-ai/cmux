@@ -113,7 +113,7 @@ impl PausedFs {
     }
 
     fn replica_dir(&self, machine: &str, generation: u64) -> PathBuf {
-        let name: String = machine.bytes().map(|b| format!("{b:02x}")).collect();
+        let name = crate::sha256::hex_lower(machine.as_bytes());
         self.replicas.join(name).join(generation.to_string())
     }
 

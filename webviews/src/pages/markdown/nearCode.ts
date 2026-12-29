@@ -4,6 +4,7 @@
 // coloring code nobody has scrolled to, and a block is colored a screen before it scrolls in.
 
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /** The nearest ancestor that scrolls vertically, or null for the page itself. */
 function scrollParent(element: Element): Element | null {
@@ -24,6 +25,8 @@ export class NearCodeBlocks {
   private root: Element | null = null;
   private readonly positions = new Map<Element, () => number | undefined>();
   private readonly stops = new Map<Element, () => void>();
+  private readonly deferred = new Set<Element>();
+  private stopVisibility: (() => void) | undefined;
   private readonly pendingNear: number[] = [];
   private flushing = false;
   private disposed = false;
@@ -61,29 +64,65 @@ export class NearCodeBlocks {
     });
   }
 
+  private deferUntilVisible(element: Element): void {
+    const stop = this.stops.get(element);
+    if (stop) {
+      this.stops.delete(element);
+      stop();
+    }
+    this.deferred.add(element);
+    if (this.stopVisibility) return;
+    const doc = element.ownerDocument ?? this.editor.ownerDocument;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      this.stopVisibility?.();
+      this.stopVisibility = undefined;
+      if (this.disposed || this.deferred.size === 0) {
+        this.deferred.clear();
+        return;
+      }
+      const ready = Array.from(this.deferred);
+      this.deferred.clear();
+      for (let i = 0; i < ready.length; i += 1) {
+        const el = ready[i]!;
+        const pos = this.positions.get(el)?.();
+        this.forget(el);
+        if (pos !== undefined) this.queueNear(pos);
+      }
+    }, doc);
+  }
+
   watch(element: Element, position: () => number | undefined): void {
     if (!hasIntersectionObserver(element)) return;
     this.disposed = false;
     // Observing anew delivers the element's current state, so a re-armed block in view reports.
-    this.stops.get(element)?.();
-    this.stops.delete(element);
+    this.forget(element);
     this.positions.set(element, position);
     const stop = observeElementIntersection(
       element,
       (entry) => {
         if (!entry.isIntersecting) return;
+        if (isPageHidden(element.ownerDocument)) {
+          this.deferUntilVisible(element);
+          return;
+        }
         const pos = this.positions.get(element)?.();
         this.forget(element);
         if (pos !== undefined) this.queueNear(pos);
       },
       { root: this.resolveRoot(), rootMargin: "100% 0px" },
     );
-    if (this.positions.has(element)) this.stops.set(element, stop);
+    if (this.positions.has(element) && !this.deferred.has(element)) this.stops.set(element, stop);
     else stop();
   }
 
   forget(element: Element): void {
     this.positions.delete(element);
+    this.deferred.delete(element);
+    if (this.deferred.size === 0 && this.stopVisibility) {
+      this.stopVisibility();
+      this.stopVisibility = undefined;
+    }
     const stop = this.stops.get(element);
     if (stop) {
       this.stops.delete(element);
@@ -93,6 +132,9 @@ export class NearCodeBlocks {
 
   disconnect(): void {
     this.disposed = true;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.deferred.clear();
     this.pendingNear.length = 0;
     this.flushing = false;
     for (const stop of this.stops.values()) stop();

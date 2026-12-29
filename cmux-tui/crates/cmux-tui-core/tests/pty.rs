@@ -1,14 +1,14 @@
+use crate::support;
+use base64::Engine;
+use cmux_tui_core::platform::transport;
+use cmux_tui_core::{AttachFrame, CursorShape, DefaultColors, Mux, MuxEvent, Rgb, SurfaceOptions};
+use ghostty_vt::RenderState;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
-mod support;
-use base64::Engine;
-use cmux_tui_core::platform::transport;
-use cmux_tui_core::{AttachFrame, CursorShape, DefaultColors, Mux, MuxEvent, Rgb, SurfaceOptions};
-use ghostty_vt::RenderState;
 use support::{DaemonMuxOps, wait_for};
 
 /// A test shell runs `script`. A shell kept alive for the test ends with `sleep 600`, not a

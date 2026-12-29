@@ -55,7 +55,7 @@ impl Tx<'_> {
 
     pub(super) fn task_delegate(&mut self, p: &TaskDelegate) -> Result<OpResult, Reject> {
         let task_id = self.task_id(&p.task)?;
-        if self.state.tasks[&task_id].archived {
+        if self.state.tasks.get(&task_id).is_some_and(|task| task.archived) {
             return Err(invalid("archived tasks cannot be delegated"));
         }
         if !is_valid_id(&p.session, prefix::SESSION) {
@@ -309,7 +309,7 @@ impl Tx<'_> {
     /// Status follows agent activity. Monotonic: never lowers the category
     /// rank, never overrides an explicit change made after the session began.
     fn flow_after(&mut self, session_id: &str, status: SessionStatus) {
-        let session = self.state.sessions[session_id].clone();
+        let Some(session) = self.state.sessions.get(session_id).cloned() else { return };
         let Some(task) = self.state.tasks.get(&session.task).cloned() else { return };
         if task.deleted {
             return;
@@ -368,7 +368,7 @@ impl Tx<'_> {
         };
         let Some(target) = target.filter(|t| self.state.statuses.contains_key(t)) else { return };
         let Some(current) = self.state.category_of(&task) else { return };
-        let to = self.state.statuses[&target].category;
+        let Some(to) = self.state.statuses.get(&target).map(|s| s.category) else { return };
         let forward = to.rank() > current.rank()
             || (status == SessionStatus::Done
                 && to == Category::Started

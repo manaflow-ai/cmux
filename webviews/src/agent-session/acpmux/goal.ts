@@ -49,6 +49,8 @@ const STATES = new Set([
   "complete",
 ]);
 
+const PROVIDERS = new Set(["codex", "claude", "generic"]);
+
 const STATUS: Record<string, TaskGoal["status"]> = {
   active: "running",
   running: "running",
@@ -61,6 +63,25 @@ const STATUS: Record<string, TaskGoal["status"]> = {
   paused: "paused",
 };
 
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function readNonNegativeNumber(goal: Record<string, unknown>, key: string): number | undefined {
+  const value = goal[key];
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function readTimestamp(goal: Record<string, unknown>, key: string, alias?: string): number | undefined {
+  const value = readNonNegativeNumber(goal, key) ?? (alias ? readNonNegativeNumber(goal, alias) : undefined);
+  if (value === undefined) return undefined;
+  return value < 1_000_000_000_000 ? value * 1000 : value;
+}
+
+function isNonEmptyText(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
 export function taskGoal(value: unknown): TaskGoal | undefined {
   if (!value || typeof value !== "object") return undefined;
   const goal = value as Record<string, unknown>;
@@ -72,52 +93,57 @@ export function taskGoal(value: unknown): TaskGoal | undefined {
     loop && (goal.autonomous === true || (typeof goal.objective === "string" && SENTINEL.test(goal.objective.trim())));
   if (typeof goal.objective !== "string" || !STATES.has(String(goal.status))) return undefined;
   if (!goal.objective.trim() && !autonomous) return undefined;
-  const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-  const number = (key: string) =>
-    typeof goal[key] === "number" && Number.isFinite(goal[key]) && goal[key] >= 0 ? (goal[key] as number) : undefined;
-  const timestamp = (key: string, alias?: string) => {
-    const value = number(key) ?? (alias ? number(alias) : undefined);
-    if (value === undefined) return undefined;
-    return value < 1_000_000_000_000 ? value * 1000 : value;
-  };
-  const startedAt = timestamp("startedAt", "createdAt");
-  const updatedAt = timestamp("updatedAt");
-  const endedAt = timestamp("endedAt");
-  const elapsedMs =
-    number("elapsedMs") ?? (number("timeUsedSeconds") !== undefined ? number("timeUsedSeconds")! * 1000 : undefined);
-  const steps = Array.isArray(goal.steps)
-    ? goal.steps.flatMap((step) => {
-        if (typeof step === "string" && step.trim()) return [{ label: step }];
-        if (!step || typeof step !== "object") return [];
-        const value = step as Record<string, unknown>;
-        const label =
-          typeof value.label === "string" ? value.label : typeof value.content === "string" ? value.content : undefined;
-        return label?.trim() ? [{ label, ...(typeof value.status === "string" ? { status: value.status } : {}) }] : [];
-      })
-    : undefined;
-  const text = (value: unknown) => typeof value === "string" && value.trim() !== "";
-  return {
-    ...(loop ? { kind: "loop" as const } : {}),
+  const startedAt = readTimestamp(goal, "startedAt", "createdAt");
+  const updatedAt = readTimestamp(goal, "updatedAt");
+  const endedAt = readTimestamp(goal, "endedAt");
+  const rawElapsed = readNonNegativeNumber(goal, "elapsedMs");
+  const rawSeconds = rawElapsed === undefined ? readNonNegativeNumber(goal, "timeUsedSeconds") : undefined;
+  const elapsedMs = rawElapsed ?? (rawSeconds !== undefined ? rawSeconds * 1000 : undefined);
+  let steps: { label: string; status?: string }[] | undefined;
+  if (Array.isArray(goal.steps)) {
+    const rawSteps = goal.steps;
+    for (let i = 0; i < rawSteps.length; i += 1) {
+      const step = rawSteps[i];
+      if (typeof step === "string") {
+        if (step.trim()) {
+          if (!steps) steps = [];
+          steps.push({ label: step });
+        }
+        continue;
+      }
+      if (!step || typeof step !== "object") continue;
+      const entry = step as Record<string, unknown>;
+      const label =
+        typeof entry.label === "string" ? entry.label : typeof entry.content === "string" ? entry.content : undefined;
+      if (!label || !label.trim()) continue;
+      if (!steps) steps = [];
+      if (typeof entry.status === "string") steps.push({ label, status: entry.status });
+      else steps.push({ label });
+    }
+  }
+  const result: TaskGoal = {
     objective: autonomous ? "" : goal.objective,
     // Claude loops retain their scheduling status (`active`) for the loop strip;
     // provider-owned goals use the shared running/stalled/done vocabulary.
     status: loop
       ? (goal.status as TaskGoal["status"])
       : (STATUS[String(goal.status)] ?? (goal.status as TaskGoal["status"])),
-    ...(typeof goal.provider === "string" && ["codex", "claude", "generic"].includes(goal.provider)
-      ? { provider: goal.provider as TaskGoal["provider"] }
-      : {}),
-    ...(startedAt !== undefined ? { startedAt } : {}),
-    ...(updatedAt !== undefined ? { updatedAt } : {}),
-    ...(endedAt !== undefined ? { endedAt } : {}),
-    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-    ...(typeof goal.detail === "string" && goal.detail.trim() ? { detail: goal.detail } : {}),
-    ...(steps?.length ? { steps } : {}),
-    ...(count(goal.tokenBudget) ? { tokenBudget: goal.tokenBudget as number } : {}),
-    ...(count(goal.tokensUsed) ? { tokensUsed: goal.tokensUsed as number } : {}),
-    ...(autonomous ? { autonomous: true as const } : {}),
-    ...(loop && text(goal.reason) ? { reason: goal.reason as string } : {}),
-    ...(loop && count(goal.nextRunAt) ? { nextRunAt: goal.nextRunAt as number } : {}),
-    ...(loop && text(goal.schedule) ? { schedule: goal.schedule as string } : {}),
   };
+  if (loop) result.kind = "loop";
+  if (typeof goal.provider === "string" && PROVIDERS.has(goal.provider)) {
+    result.provider = goal.provider as TaskGoal["provider"];
+  }
+  if (startedAt !== undefined) result.startedAt = startedAt;
+  if (updatedAt !== undefined) result.updatedAt = updatedAt;
+  if (endedAt !== undefined) result.endedAt = endedAt;
+  if (elapsedMs !== undefined) result.elapsedMs = elapsedMs;
+  if (isNonEmptyText(goal.detail)) result.detail = goal.detail;
+  if (steps && steps.length > 0) result.steps = steps;
+  if (isNonNegativeSafeInt(goal.tokenBudget)) result.tokenBudget = goal.tokenBudget;
+  if (isNonNegativeSafeInt(goal.tokensUsed)) result.tokensUsed = goal.tokensUsed;
+  if (autonomous) result.autonomous = true;
+  if (loop && isNonEmptyText(goal.reason)) result.reason = goal.reason;
+  if (loop && isNonNegativeSafeInt(goal.nextRunAt)) result.nextRunAt = goal.nextRunAt;
+  if (loop && isNonEmptyText(goal.schedule)) result.schedule = goal.schedule;
+  return result;
 }

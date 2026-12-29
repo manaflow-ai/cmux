@@ -18,6 +18,23 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote
 
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
+
 
 class TagUpdateError(RuntimeError):
     def __init__(self, status: int, message: str) -> None:
@@ -69,8 +86,13 @@ def api_request(method: str, path: str, *, payload: dict | None = None) -> dict:
         try:
             # Without a timeout a stalled connection blocks until the job
             # ceiling and the retry loop never runs; TimeoutError is an OSError.
-            with urllib.request.urlopen(request, timeout=30) as response:
-                raw = response.read()
+            opener = urllib.request.urlopen
+            pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+            if pool is not None:
+                _, raw, _ = pool.request(request, 30, raise_errors=True)
+            else:
+                with opener(request, timeout=30) as response:
+                    raw = response.read()
             return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as error:
             # A stalled or proxied failure can arrive without a body.

@@ -41,31 +41,70 @@ export type PaneFolds = {
   viewToggles: ReadonlyMap<TranscriptView, ReadonlySet<string>>;
 };
 
-const newest = (ids: Iterable<string>): string[] => {
-  const all = [...ids];
-  return all.length > WAKE_FOLD_LIMIT ? all.slice(all.length - WAKE_FOLD_LIMIT) : all;
-};
+function newestFromSet(ids: ReadonlySet<string>): string[] {
+  const size = ids.size;
+  if (size === 0) return [];
+  const out: string[] = [];
+  let skip = size > WAKE_FOLD_LIMIT ? size - WAKE_FOLD_LIMIT : 0;
+  for (const id of ids) {
+    if (skip > 0) {
+      skip -= 1;
+      continue;
+    }
+    out.push(id);
+  }
+  return out;
+}
 
 /// Chat `session`'s open folds for the wake state, bounded; undefined when nothing is open or toggled.
 export function wakeFolds(session: string | undefined, folds: PaneFolds, now = Date.now()): WakeFolds | undefined {
   if (!session) return undefined;
-  const expanded = newest(folds.expanded);
-  const opened = newest(folds.opened);
-  const toggles: Partial<Record<TranscriptView, string[]>> = {};
-  for (const [view, toggled] of folds.viewToggles) if (toggled.size > 0) toggles[view] = newest(toggled);
-  const hasToggles = Object.keys(toggles).length > 0;
-  if (!expanded.length && !opened.length && !hasToggles) return undefined;
-  return {
-    session,
-    ...(expanded.length ? { expanded } : {}),
-    ...(opened.length ? { opened } : {}),
-    ...(hasToggles ? { viewToggles: toggles } : {}),
-    savedAt: now,
-  };
+  let toggles: Partial<Record<TranscriptView, string[]>> | undefined;
+  for (const [view, toggled] of folds.viewToggles) {
+    if (toggled.size > 0) {
+      if (toggles === undefined) toggles = {};
+      toggles[view] = newestFromSet(toggled);
+    }
+  }
+  const hasExpanded = folds.expanded.size > 0;
+  const hasOpened = folds.opened.size > 0;
+  if (!hasExpanded && !hasOpened && toggles === undefined) return undefined;
+  const out: WakeFolds = { session, savedAt: now };
+  if (hasExpanded) out.expanded = newestFromSet(folds.expanded);
+  if (hasOpened) out.opened = newestFromSet(folds.opened);
+  if (toggles !== undefined) out.viewToggles = toggles;
+  return out;
 }
 
-const ids = (value: unknown): string[] =>
-  Array.isArray(value) ? newest(value.filter((id): id is string => typeof id === "string")) : [];
+function readIdSet(value: unknown): Set<string> {
+  const out = new Set<string>();
+  if (!Array.isArray(value) || value.length === 0) return out;
+  const len = value.length;
+  if (len <= WAKE_FOLD_LIMIT) {
+    for (let i = 0; i < len; i += 1) {
+      const item = value[i];
+      if (typeof item === "string") out.add(item);
+    }
+    return out;
+  }
+  // Find the earliest index of the newest WAKE_FOLD_LIMIT string items without allocating a copy.
+  let seen = 0;
+  let start = 0;
+  for (let i = len - 1; i >= 0; i -= 1) {
+    if (typeof value[i] === "string") {
+      seen += 1;
+      if (seen === WAKE_FOLD_LIMIT) {
+        start = i;
+        break;
+      }
+    }
+  }
+  for (let i = start; i < len; i += 1) {
+    const item = value[i];
+    if (typeof item === "string") out.add(item);
+  }
+  return out;
+}
 
 /// The handshake's `wake.folds` for chat `session`; undefined when absent, malformed or another chat's.
 export function readWakeFolds(value: unknown, session: string | undefined, now = Date.now()): PaneFolds | undefined {
@@ -79,23 +118,18 @@ export function readWakeFolds(value: unknown, session: string | undefined, now =
   };
   if (folds.session !== session) return undefined;
   const viewToggles = new Map<TranscriptView, ReadonlySet<string>>();
-  if (folds.viewToggles && typeof folds.viewToggles === "object")
-    for (const [view, list] of Object.entries(folds.viewToggles as Record<string, unknown>)) {
-      const toggled = ids(list);
-      if (isTranscriptView(view) && toggled.length) viewToggles.set(view, new Set(toggled));
+  if (folds.viewToggles && typeof folds.viewToggles === "object") {
+    const rawToggles = folds.viewToggles as Record<string, unknown>;
+    for (const view in rawToggles) {
+      if (!Object.hasOwn(rawToggles, view) || !isTranscriptView(view)) continue;
+      const toggled = readIdSet(rawToggles[view]);
+      if (toggled.size > 0) viewToggles.set(view, toggled);
     }
+  }
   const savedAt = typeof folds.savedAt === "number" && Number.isFinite(folds.savedAt) ? folds.savedAt : undefined;
-  const restored = foldsAfterTimeAway(
-    { expanded: new Set(ids(folds.expanded)), opened: new Set(ids(folds.opened)), viewToggles },
-    savedAt,
-    now,
-  );
-  if (
-    savedAt !== undefined &&
-    restored.expanded.size === 0 &&
-    restored.opened.size === 0 &&
-    restored.viewToggles.size === 0
-  )
-    return undefined;
-  return restored;
+  const expired = savedAt !== undefined && now - savedAt >= FOLD_AWAY_RESET_MS;
+  const expanded = expired ? new Set<string>() : readIdSet(folds.expanded);
+  const opened = readIdSet(folds.opened);
+  if (savedAt !== undefined && expanded.size === 0 && opened.size === 0 && viewToggles.size === 0) return undefined;
+  return { expanded, opened, viewToggles };
 }

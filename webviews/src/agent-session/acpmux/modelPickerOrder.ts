@@ -7,6 +7,7 @@
 // this launch's copy: the agent pages' store ends with the launch. Until the host's value comes,
 // the launch's copy shows; once it came, it wins.
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   changeChatDisplay,
   MODEL_PICKER_ORDER_KEY,
@@ -19,10 +20,36 @@ const STORAGE_KEY = "cmux.acpmux.modelPickerOrder";
 const EMPTY: readonly string[] = [];
 
 function readList(value: unknown): readonly string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item !== "") : EMPTY;
+  if (!Array.isArray(value) || value.length === 0) return EMPTY;
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (typeof item === "string" && item !== "") out.push(item);
+  }
+  return out.length === 0 ? EMPTY : out;
+}
+
+function matchesFiltered(raw: readonly unknown[], target: readonly string[]): boolean {
+  let idx = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (typeof item === "string" && item !== "") {
+      if (idx >= target.length || target[idx] !== item) return false;
+      idx += 1;
+    }
+  }
+  return idx === target.length;
 }
 
 let cachedStored: { raw: string | null; list: readonly string[] } | undefined;
+
+function readRaw(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /// This launch's copy in storage.
 function stored(): readonly string[] {
@@ -51,16 +78,49 @@ let local = stored();
 /// The last answer, by content: `useSyncExternalStore` needs the same array while nothing changed.
 let shown: readonly string[] = EMPTY;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
+let storageAttached = false;
+let stopVisibility: (() => void) | undefined;
+let hiddenRaw: string | null | undefined;
 
 function same(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((item, index) => item === b[index]);
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 /** The tab keys in the person's order, first to last: the host's value once it came, else this launch's. */
 export function modelPickerOrder(): readonly string[] {
   const kept = pickedDisplayValue(MODEL_PICKER_ORDER_KEY);
-  const next = kept === undefined ? local : readList(kept);
-  if (!same(next, shown)) shown = next;
+  if (kept === undefined) {
+    if (!same(local, shown)) shown = local;
+    return shown;
+  }
+  if (!Array.isArray(kept)) {
+    if (shown.length !== 0) shown = EMPTY;
+    return shown;
+  }
+  if (!matchesFiltered(kept, shown)) shown = readList(kept);
   return shown;
 }
 
@@ -75,10 +135,12 @@ export function setModelPickerOrder(order: readonly string[]) {
       if (next.length === 0) {
         storage.removeItem(STORAGE_KEY);
         cachedStored = { raw: null, list: EMPTY };
+        if (hiddenRaw !== undefined) hiddenRaw = null;
       } else {
         const serialized = JSON.stringify(next);
         storage.setItem(STORAGE_KEY, serialized);
         cachedStored = { raw: serialized, list: next };
+        if (hiddenRaw !== undefined) hiddenRaw = serialized;
       }
     }
   } catch {
@@ -86,7 +148,7 @@ export function setModelPickerOrder(order: readonly string[]) {
   }
   // The default order is empty: the file keeps only a person's order.
   changeChatDisplay(MODEL_PICKER_ORDER_KEY, next.length === 0 ? null : [...next]);
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 // One shared storage listener across all mounted subscribers so cross-tab changes parse JSON once.
@@ -95,20 +157,59 @@ function onStorage(event: StorageEvent) {
   local = stored();
   // Another page's order is the newest: it stands over the host's last value until the host's push.
   if (event.key === STORAGE_KEY) notePickedElsewhere(MODEL_PICKER_ORDER_KEY, local.length ? [...local] : null);
-  for (const listener of listeners) listener();
+  notifyListeners();
+}
+
+function attachStorage() {
+  if (storageAttached) return;
+  globalThis.addEventListener?.("storage", onStorage);
+  storageAttached = true;
+}
+
+function detachStorage() {
+  if (!storageAttached) return;
+  globalThis.removeEventListener?.("storage", onStorage);
+  storageAttached = false;
 }
 
 function subscribe(listener: () => void) {
   if (listeners.size === 0) {
-    globalThis.addEventListener?.("storage", onStorage);
+    const doc = typeof document === "undefined" ? undefined : document;
+    if (isPageHidden(doc)) {
+      hiddenRaw = readRaw();
+    } else {
+      attachStorage();
+    }
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        detachStorage();
+        hiddenRaw = readRaw();
+      } else {
+        attachStorage();
+        const nextRaw = readRaw();
+        if (nextRaw !== hiddenRaw) {
+          hiddenRaw = undefined;
+          cachedStored = undefined;
+          local = stored();
+          notePickedElsewhere(MODEL_PICKER_ORDER_KEY, local.length ? [...local] : null);
+          notifyListeners();
+        } else {
+          hiddenRaw = undefined;
+        }
+      }
+    }, doc);
   }
   listeners.add(listener);
+  listenersSnapshot = null;
   // The host's value came or changed.
   const unfollow = subscribeChatDisplay(listener);
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) {
-      globalThis.removeEventListener?.("storage", onStorage);
+      detachStorage();
+      stopVisibility?.();
+      stopVisibility = undefined;
+      hiddenRaw = undefined;
     }
     unfollow();
   };

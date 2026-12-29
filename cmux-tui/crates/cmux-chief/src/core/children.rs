@@ -255,11 +255,11 @@ impl Core {
         permission_id: &str,
         request: &Value,
     ) {
-        let Some(session) = session.filter(|s| self.is_child(s)).cloned() else { return };
+        let Some(session) = session.filter(|s| self.is_child(s)) else { return };
         let known = self.state.children.contains_key(session_id);
         // A child first seen waiting already got a waiting card: no second,
         // identical edit.
-        if known || self.child(&session).status != WorkStatus::Waiting {
+        if known || self.child(session).status != WorkStatus::Waiting {
             self.edit_work(
                 session_id,
                 &session.name,
@@ -269,7 +269,7 @@ impl Core {
         }
         let prompt_id = format!("perm:{session_id}:{permission_id}");
         let conversation = self.child_conversation(session_id);
-        let text = child_permission_prompt(&session, request);
+        let text = child_permission_prompt(session, request);
         self.record_prompt(prompt_id.clone(), conversation, text, None);
         self.dirty = true;
         self.flush_outbox();
@@ -306,5 +306,5 @@ impl Core {
 /// id is after the last ':'.
 pub fn permission_session(prompt_id: &str) -> Option<&str> {
     let rest = prompt_id.strip_prefix("perm:")?;
-    rest.rfind(':').map(|last| &rest[..last])
+    rest.rsplit_once(':').map(|(prefix, _)| prefix)
 }

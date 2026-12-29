@@ -156,9 +156,7 @@ impl std::error::Error for RpcError {}
 
 impl Message {
     pub fn parse(line: &str) -> Result<Self, RpcError> {
-        let value: Value = serde_json::from_str(line)
-            .map_err(|e| RpcError::new(-32700, format!("Parse error: {e}")))?;
-        Self::from_value(value)
+        parse::parse_line(line)
     }
 
     /// Moves the fields out of `value`: no part of it is copied (perf100: the copy of
@@ -181,10 +179,7 @@ impl Message {
             }
             (None, Some(id)) => {
                 let error = match obj.remove("error") {
-                    Some(e) if !e.is_null() => Some(
-                        serde_json::from_value::<RpcError>(e.clone())
-                            .unwrap_or_else(|_| RpcError::internal(e.to_string())),
-                    ),
+                    Some(e) if !e.is_null() => Some(parse::rpc_error_from_value(e)),
                     _ => None,
                 };
                 Ok(Message::Response { id, result: obj.remove("result"), error })
@@ -256,9 +251,80 @@ impl Message {
     /// The fields are in the sorted key order `to_value().to_string()` writes, so
     /// the bytes are the same as before: `server/list_reply.rs` writes reply lines
     /// itself and relies on that.
+    /// Fast O(1)-per-node lower bound on this message's compact wire byte length (including `\n`),
+    /// returning `None` when the unescaped lower bound alone exceeds `cap`. Never scans string bytes.
+    fn min_line_bytes_within(&self, cap: usize) -> Option<usize> {
+        // `{` + `"jsonrpc":"2.0"` + `}\n` = 18 bytes.
+        let mut total = 18usize;
+        if total > cap {
+            return None;
+        }
+        let add_val = |total: &mut usize, prefix: usize, v: &Value| -> Option<()> {
+            *total = total.checked_add(prefix)?;
+            if *total > cap {
+                return None;
+            }
+            let len = crate::json_bytes::min_json_bytes_within(v, cap.saturating_sub(*total))?;
+            *total = total.checked_add(len)?;
+            (*total <= cap).then_some(())
+        };
+        let add_str = |total: &mut usize, prefix: usize, s: &str| -> Option<()> {
+            *total = total.checked_add(prefix)?.checked_add(s.len())?.checked_add(2)?;
+            (*total <= cap).then_some(())
+        };
+        match self {
+            Message::Request { id, method, params } => {
+                add_val(&mut total, 6, id)?;
+                add_str(&mut total, 10, method)?;
+                if let Some(p) = params {
+                    add_val(&mut total, 10, p)?;
+                }
+            }
+            Message::Notification { method, params } => {
+                add_str(&mut total, 10, method)?;
+                if let Some(p) = params {
+                    add_val(&mut total, 10, p)?;
+                }
+            }
+            Message::Response { id, result, error } => {
+                add_val(&mut total, 6, id)?;
+                if let Some(err) = error {
+                    total = total
+                        .checked_add(29)?
+                        .checked_add(crate::json_bytes::i64_decimal_len(err.code))?
+                        .checked_add(err.message.len())?
+                        .checked_add(2)?;
+                    if total > cap {
+                        return None;
+                    }
+                    if let Some(data) = &err.data {
+                        add_val(&mut total, 8, data)?;
+                    }
+                } else if let Some(res) = result {
+                    add_val(&mut total, 10, res)?;
+                } else {
+                    total = total.checked_add(14)?;
+                    if total > cap {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(total)
+    }
+
     pub fn to_line(&self) -> String {
-        let mut s =
-            serde_json::to_string(&self.line()).unwrap_or_else(|_| self.to_value().to_string());
+        let initial_cap = self
+            .min_line_bytes_within(usize::MAX)
+            .map_or(128, |min_len| min_len.saturating_add((min_len >> 4).min(4096)));
+        let mut buf = Vec::with_capacity(initial_cap);
+        if serde_json::to_writer(&mut buf, &self.line()).is_ok() {
+            buf.push(b'\n');
+            if let Ok(s) = String::from_utf8(buf) {
+                return s;
+            }
+        }
+        let mut s = self.to_value().to_string();
         s.push('\n');
         s
     }
@@ -267,12 +333,14 @@ impl Message {
     /// than `cap` bytes of it: a message too large to send is never serialized whole (a 34 MB
     /// `_acpmux/process/list` reply was, only to be refused, 2026-11-11).
     pub fn line_within(&self, cap: usize) -> Option<String> {
+        let min_len = self.min_line_bytes_within(cap)?;
         /// A writer that refuses the write that would take it past `cap`.
         struct Capped {
             buf: Vec<u8>,
             cap: usize,
         }
         impl std::io::Write for Capped {
+            #[inline]
             fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
                 if self.buf.len().saturating_add(data.len()) > self.cap {
                     return Err(std::io::Error::other("past the cap"));
@@ -280,20 +348,23 @@ impl Message {
                 self.buf.extend_from_slice(data);
                 Ok(data.len())
             }
+            #[inline]
             fn flush(&mut self) -> std::io::Result<()> {
                 Ok(())
             }
         }
-        // One byte of the cap is the newline.
-        let mut out = Capped { buf: Vec::new(), cap: cap.saturating_sub(1) };
+        // Pre-allocate with tight headroom for JSON escapes (up to 4 KiB, clamped to `cap`) in
+        // one shot: eliminates doubling reallocs, rejects over-cap messages above with 0 bytes
+        // allocated, and avoids post-hoc `shrink_to_fit` copies.
+        let initial_cap = min_len.saturating_add((min_len >> 4).min(4096)).min(cap);
+        let mut out = Capped { buf: Vec::with_capacity(initial_cap), cap: cap.saturating_sub(1) };
         match serde_json::to_writer(&mut out, &self.line()) {
             Ok(()) => {
                 out.buf.push(b'\n');
-                // The buffer grew by doubling, so a big line holds up to twice its length, and the
-                // outbound queue counts its length while it waits for a slow reader: 100 stalled
-                // readers of a big chat held their 1 MB pages in 2 MiB blocks (the bigchat duress
-                // leg's heap profile). Give the slack back before it is queued.
-                if out.buf.capacity() - out.buf.len() > out.buf.len() / 8 {
+                // Only shrink when slack is both > 1/8 of the line and > 4 KiB (avoids a wasteful
+                // realloc on small messages while keeping stalled big-line queues tight).
+                let slack = out.buf.capacity().saturating_sub(out.buf.len());
+                if slack > 4096 && slack > out.buf.len() / 8 {
                     out.buf.shrink_to_fit();
                 }
                 // serde_json writes UTF-8 only; a failure here would be a serde_json bug.
@@ -406,6 +477,7 @@ impl Message {
 pub const LIST_COUNTS: &str = "listCounts";
 
 pub mod method;
+mod parse;
 
 /// `_meta.acpmux` key: this call waits for the reply and gives it to its caller, so a lane's
 /// report of the turn does not reach the same session again.

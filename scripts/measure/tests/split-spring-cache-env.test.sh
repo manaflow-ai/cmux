@@ -15,7 +15,9 @@ grep -q '^split_spring_configure_build_caches()' "$work/helpers.sh" || { echo "F
 # 1. Account home host cache + shared cargo dirs + default dsymutil skip
 (
   unset CMUX_HOST_HELPER_CACHE_ROOT CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR CMUX_NEXT_MOBILE_HOST_TARGET_DIR \
-    CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR CMUX_RELOAD_XCODEBUILD_SETTINGS CMUX_CI_STEP_CLASS
+    CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR CMUX_NEXT_ACPMUX_TARGET_DIR \
+    CMUX_RELOAD_XCODEBUILD_SETTINGS CMUX_RELOAD_COMPILATION_CACHE CARGO_PROFILE_RELEASE_LTO \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS CMUX_CI_STEP_CLASS
   export HOME="$work/ephemeral-home"
   export SPLIT_SPRING_ACCOUNT_HOME="$work/account-home"
   export CI_SHARED_CACHE_DIR="$work/shared-cache"
@@ -31,8 +33,11 @@ grep -q '^split_spring_configure_build_caches()' "$work/helpers.sh" || { echo "F
     echo "FAIL: unexpected mobile target dir" >&2; exit 1; }
   [[ "$CMUX_NEXT_SCREEN_HELPER_TARGET_DIR" == "$work/shared-cache/split-spring-cargo/screen-sharing-helper" ]] || {
     echo "FAIL: unexpected screen target dir" >&2; exit 1; }
-  [[ "$CMUX_TUI_CLIENT_TARGET_DIR" == "$work/shared-cache/split-spring-cargo/cmux-tui" ]] || {
-    echo "FAIL: unexpected tui target dir" >&2; exit 1; }
+  [[ "$CMUX_TUI_CLIENT_TARGET_DIR" == "$work/shared-cache/cmux-tui-client-target" ]] || {
+    echo "FAIL: unexpected tui target dir: $CMUX_TUI_CLIENT_TARGET_DIR" >&2; exit 1; }
+  [[ "$CMUX_RELOAD_COMPILATION_CACHE" == "1" ]] || { echo "FAIL: missing CAS enable" >&2; exit 1; }
+  [[ "$CARGO_PROFILE_RELEASE_LTO" == "thin" ]] || { echo "FAIL: missing thin LTO" >&2; exit 1; }
+  [[ "$CARGO_PROFILE_RELEASE_CODEGEN_UNITS" == "16" ]] || { echo "FAIL: missing 16 CGUs" >&2; exit 1; }
   [[ "$CMUX_RELOAD_XCODEBUILD_SETTINGS" == *"DEBUG_INFORMATION_FORMAT=dwarf"* ]] || {
     echo "FAIL: missing DEBUG_INFORMATION_FORMAT=dwarf" >&2; exit 1; }
   [[ "$CMUX_RELOAD_XCODEBUILD_SETTINGS" == *"DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO"* ]] || {
@@ -43,11 +48,15 @@ grep -q '^split_spring_configure_build_caches()' "$work/helpers.sh" || { echo "F
 (
   export CMUX_HOST_HELPER_CACHE_ROOT="$work/custom-helper"
   export CMUX_RELOAD_XCODEBUILD_SETTINGS="DEBUG_INFORMATION_FORMAT=dwarf-with-dsym OTHER_FLAG=1"
+  export CMUX_RELOAD_COMPILATION_CACHE="0"
+  export CARGO_PROFILE_RELEASE_LTO="fat"
   export CI_SHARED_CACHE_DIR="$work/shared-cache"
   # shellcheck disable=SC1091
   source "$work/helpers.sh"
   split_spring_configure_build_caches
   [[ "$CMUX_HOST_HELPER_CACHE_ROOT" == "$work/custom-helper" ]] || { echo "FAIL: overrode helper cache"; exit 1; }
+  [[ "$CMUX_RELOAD_COMPILATION_CACHE" == "0" ]] || { echo "FAIL: overrode CAS setting"; exit 1; }
+  [[ "$CARGO_PROFILE_RELEASE_LTO" == "fat" ]] || { echo "FAIL: overrode LTO setting"; exit 1; }
   [[ "$CMUX_RELOAD_XCODEBUILD_SETTINGS" == "DEBUG_INFORMATION_FORMAT=dwarf-with-dsym OTHER_FLAG=1" ]] || {
     echo "FAIL: overrode caller DEBUG_INFORMATION_FORMAT: $CMUX_RELOAD_XCODEBUILD_SETTINGS" >&2; exit 1; }
 )

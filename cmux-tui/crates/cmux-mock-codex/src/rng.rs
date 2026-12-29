@@ -11,10 +11,17 @@ impl Rng {
 
     /// A seed from text (a thread id and a turn count): FNV-1a.
     pub fn from_text(text: &str) -> Self {
+        Self::from_parts(&[text.as_bytes()])
+    }
+
+    /// Streaming FNV-1a across multiple byte slices (identical to concatenating them).
+    pub(crate) fn from_parts(parts: &[&[u8]]) -> Self {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in text.bytes() {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
+        for part in parts {
+            for &b in *part {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
         }
         Self::new(h)
     }

@@ -74,7 +74,7 @@ pub fn upstream_tls_from_os() -> io::Result<Arc<rustls::ClientConfig>> {
 pub fn upstream_tls_with_roots(
     roots: rustls::RootCertStore,
 ) -> io::Result<Arc<rustls::ClientConfig>> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crate::ca::crypto_provider();
     let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(io::Error::other)?
@@ -171,8 +171,9 @@ async fn connect(
     // the placeholder on every request for the connection's life, each answered 503 "sent the
     // call without its machine credential" (fs-agent-lane-10, 2026-11-29: 23 503s in 4
     // sessions, retried every 5-6 min for 40 min, after one daemon restart).
-    let held = dns_name(&host) && config.holds(&host, port);
-    let served = dns_name(&host) && (config.policy)().intercepts(&host, port);
+    let is_dns = dns_name(&host);
+    let held = is_dns && config.holds(&host, port);
+    let served = is_dns && (config.policy)().intercepts(&host, port);
     if held && !served {
         tracing::warn!(host = %host, port, code = "vault.egress_hub_not_served", "vault egress: hub CONNECT intercepted before its credential is served");
     }
@@ -278,16 +279,15 @@ async fn open(
                     .await
                     .map_err(|_| Refused::Unreachable)?
                     .map_err(|_| Refused::Unreachable)?;
-            let all: Vec<SocketAddr> = found.collect();
+            let mut all: Vec<SocketAddr> = found.collect();
             if all.is_empty() {
                 return Err(Refused::Unreachable);
             }
-            let allowed: Vec<SocketAddr> =
-                all.into_iter().filter(|a| reachable(a, intercept)).collect();
-            if allowed.is_empty() {
+            all.retain(|a| reachable(a, intercept));
+            if all.is_empty() {
                 return Err(Refused::Denied);
             }
-            allowed
+            all
         }
     };
     // IPv6 first and raced (crate::happy): the resolver's order is musl's, IPv4 first on a
@@ -460,6 +460,35 @@ fn same_authority(text: &str, host: &str, port: u16) -> bool {
     if text.contains('@') {
         return false;
     }
+    // Zero-alloc fast path for standard ASCII DNS `host` or `host:port` authorities
+    // (avoiding `http::uri::Authority::from_str` heap-allocating `Bytes` per request).
+    if !text.as_bytes().contains(&b'[') {
+        let (h, p_opt) = match text.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (text, None),
+        };
+        if !h.is_empty() && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') {
+            match p_opt {
+                None => return port == 443 && h.eq_ignore_ascii_case(host),
+                Some(p) if !p.is_empty() && p.len() <= 5 && !p.starts_with('0') => {
+                    let mut parsed: u32 = 0;
+                    let mut digits_ok = true;
+                    for b in p.bytes() {
+                        if !b.is_ascii_digit() {
+                            digits_ok = false;
+                            break;
+                        }
+                        parsed =
+                            parsed.wrapping_mul(10).wrapping_add(u32::from(b.wrapping_sub(b'0')));
+                    }
+                    if digits_ok && let Ok(parsed_port) = u16::try_from(parsed) {
+                        return parsed_port == port && h.eq_ignore_ascii_case(host);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     let Ok(authority) = text.parse::<http::uri::Authority>() else { return false };
     authority.host().eq_ignore_ascii_case(host) && authority.port_u16().unwrap_or(443) == port
 }
@@ -582,8 +611,8 @@ fn fill(
     port: u16,
 ) -> Result<Vec<String>, Box<Response<Body>>> {
     let mut used: Vec<String> = Vec::new();
-    let mut rewritten = Vec::new();
-    for (name, value) in headers.iter() {
+    // Headers can repeat: replace each rewritten value in place.
+    for (name, value) in headers.iter_mut() {
         if name == header::HOST {
             continue;
         }
@@ -596,20 +625,10 @@ fn fill(
                 )));
             };
             new.set_sensitive(true);
-            rewritten.push((name.clone(), value.clone(), new));
+            *value = new;
             for n in names {
                 if !used.contains(&n) {
                     used.push(n);
-                }
-            }
-        }
-    }
-    // Headers can repeat: replace each rewritten value in place.
-    for (name, old, new) in rewritten {
-        if let header::Entry::Occupied(mut entry) = headers.entry(&name) {
-            for value in entry.iter_mut() {
-                if *value == old {
-                    *value = new.clone();
                 }
             }
         }

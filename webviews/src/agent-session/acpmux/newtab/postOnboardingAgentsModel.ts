@@ -135,15 +135,16 @@ export function selectPostOnboardingRows(
   if (!hasAntigravity) {
     const agyHealth = health?.antigravity;
     const agyLogin = agyHealth?.login?.trim();
-    curated.push({
+    const fallbackRow: { -readonly [K in keyof HarnessRow]: HarnessRow[K] } = {
       harness: "antigravity",
       // l10n-allow: product name
       name: "Antigravity",
       mark: "gemini",
       status: fallbackAntigravityStatus(agyHealth, checking),
-      ...(agyLogin ? { login: agyLogin } : {}),
-      ...(INSTALL_COMMANDS.antigravity ? { install: INSTALL_COMMANDS.antigravity } : {}),
-    });
+    };
+    if (agyLogin) fallbackRow.login = agyLogin;
+    if (INSTALL_COMMANDS.antigravity) fallbackRow.install = INSTALL_COMMANDS.antigravity;
+    curated.push(fallbackRow);
     canonByHarness.set("antigravity", "antigravity");
     rankByHarness.set("antigravity", PRIMARY_ORDER.antigravity!);
   }

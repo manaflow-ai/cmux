@@ -7,8 +7,14 @@ import CmuxNextDesign
 final class BrowserToolbarZoneDividers {
     private let leadingDivider = NSView()
     private let trailingDivider = NSView()
+    struct PaintKey: Equatable {
+        let divider: CGColor
+        let bottom: CGColor
+    }
+
     private let bottomHairline = NSView()
     private var installed = false
+    private(set) var appliedPaintKey: PaintKey?
 
     func install(in chrome: BrowserChromeView) {
         guard !installed else { return }
@@ -52,15 +58,27 @@ final class BrowserToolbarZoneDividers {
     func refresh(for chrome: BrowserChromeView) {
         guard installed else { return }
         let active = OmnibarStyle.isDividedBare(chrome: chrome) && !chrome.isToolbarHidden
-        leadingDivider.isHidden = !(active && chrome.showsNavigation)
-        trailingDivider.isHidden = !(active && !chrome.hosted.rowField.fieldOnly)
-        bottomHairline.isHidden = !(active && !chrome.hosted.rowField.isNewTabRow)
+        let hideLeading = !(active && chrome.showsNavigation)
+        if leadingDivider.isHidden != hideLeading { leadingDivider.isHidden = hideLeading }
+        let hideTrailing = !(active && !chrome.hosted.rowField.fieldOnly)
+        if trailingDivider.isHidden != hideTrailing { trailingDivider.isHidden = hideTrailing }
+        let hideBottom = !(active && !chrome.hosted.rowField.isNewTabRow)
+        if bottomHairline.isHidden != hideBottom { bottomHairline.isHidden = hideBottom }
         chrome.toolbar.performWithTheme {
             let ink = chrome.toolbar.themeTokens.textPrimary
             let dividerColor = ink.withAlpha(0.14).cgColor
-            leadingDivider.layer?.backgroundColor = dividerColor
-            trailingDivider.layer?.backgroundColor = dividerColor
-            bottomHairline.layer?.backgroundColor = ink.withAlpha(0.10).cgColor
+            let bottomColor = ink.withAlpha(0.10).cgColor
+            let key = PaintKey(divider: dividerColor, bottom: bottomColor)
+            if appliedPaintKey == key,
+               leadingDivider.layer?.backgroundColor == dividerColor,
+               trailingDivider.layer?.backgroundColor == dividerColor,
+               bottomHairline.layer?.backgroundColor == bottomColor {
+                return
+            }
+            if leadingDivider.layer?.backgroundColor != dividerColor { leadingDivider.layer?.backgroundColor = dividerColor }
+            if trailingDivider.layer?.backgroundColor != dividerColor { trailingDivider.layer?.backgroundColor = dividerColor }
+            if bottomHairline.layer?.backgroundColor != bottomColor { bottomHairline.layer?.backgroundColor = bottomColor }
+            appliedPaintKey = key
         }
     }
 }

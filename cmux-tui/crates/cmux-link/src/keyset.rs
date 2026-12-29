@@ -160,7 +160,9 @@ pub fn daily_jitter(host: &str) -> Duration {
     use sha2::Digest as _;
     let digest = sha2::Sha256::digest(host.as_bytes());
     let first = digest.split_first_chunk::<8>().map_or([0u8; 8], |(head, _)| *head);
-    Duration::from_secs(u64::from_be_bytes(first) % REFRESH_PERIOD.as_secs())
+    Duration::from_secs(
+        u64::from_be_bytes(first).checked_rem(REFRESH_PERIOD.as_secs()).unwrap_or(0),
+    )
 }
 
 /// The held keyset and the fetch schedule of one Cloud host.
@@ -181,7 +183,7 @@ impl KeysetRefresh {
     pub fn at_bind(bind_keyset: Keyset, now: Instant, jitter: Duration) -> Self {
         Self {
             held: bind_keyset,
-            next_daily: now + jitter.min(REFRESH_PERIOD),
+            next_daily: now.checked_add(jitter.min(REFRESH_PERIOD)).unwrap_or(now),
             hold_until: None,
             last_unknown_kid_fetch: None,
         }
@@ -211,7 +213,10 @@ impl KeysetRefresh {
             return false;
         }
         while self.next_daily <= now {
-            self.next_daily += REFRESH_PERIOD;
+            let Some(next) = self.next_daily.checked_add(REFRESH_PERIOD) else {
+                break;
+            };
+            self.next_daily = next;
         }
         true
     }
@@ -242,7 +247,7 @@ impl KeysetRefresh {
                 self.hold_until = None;
             }
             Err(KeysetRefused::RateLimited { retry_after }) => {
-                self.hold_until = Some(now + retry_after);
+                self.hold_until = Some(now.checked_add(retry_after).unwrap_or(now));
             }
             Err(_) => {}
         }

@@ -363,11 +363,42 @@ def card_text(pr: int, title: str) -> str:
     return f"#{pr}  {text}" if text else f"#{pr}"
 
 
-def normalize_filter() -> str:
-    return f"{publish.fit_filter(*publish.VIDEO_SIZE)},fps={publish.VIDEO_FPS},format=yuv420p"
+def probe_size(clip: Path) -> tuple[int, int] | None:
+    """Return (width, height) of the primary video stream, or None if unavailable."""
+    if not shutil.which("ffprobe"):
+        return None
+    try:
+        done = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(clip)],
+            capture_output=True, text=True, timeout=15, env=pr_media.tool_env(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    parts = done.stdout.strip().splitlines()[:1]
+    if not parts or "x" not in parts[0]:
+        return None
+    try:
+        w, h = (int(v) for v in parts[0].split("x", 1))
+    except ValueError:
+        return None
+    return (w, h) if w > 0 and h > 0 else None
 
 
-ENCODE = ["-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(publish.VIDEO_FPS),
+def normalize_filter(source_size: tuple[int, int] | None = None) -> str:
+    width, height = publish.VIDEO_SIZE
+    if source_size is not None:
+        sw, sh = source_size
+        # When the source already matches the canvas aspect ratio (e.g. 16:10 Retina captures),
+        # the foreground covers 100% of the canvas so the blurred background is completely hidden.
+        if sw > 0 and sh > 0 and abs(sw * height - sh * width) <= max(width, height):
+            return f"scale={width}:{height}:flags=lanczos,setsar=1,fps={publish.VIDEO_FPS},format=yuv420p"
+    return f"{publish.fit_filter(width, height)},fps={publish.VIDEO_FPS},format=yuv420p"
+
+
+ENCODE = ["-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-r", str(publish.VIDEO_FPS),
           "-video_track_timescale", "12800"]
 
 
@@ -411,7 +442,7 @@ def make_segment(pr: int, clip: Path, work: Path) -> Path:
     out = work / f"clip-{pr}.mp4"
     # The clip is untrusted: read it only as a local mp4/mov file, at most CLIP_SECONDS.
     ffmpeg(["-protocol_whitelist", "file", "-f", "mov", "-t", str(CLIP_SECONDS), "-i", str(clip),
-            "-vf", normalize_filter(), *ENCODE, out.name], work)
+            "-vf", normalize_filter(probe_size(clip)), *ENCODE, out.name], work)
     return out
 
 
@@ -424,23 +455,41 @@ def concat(segments: list[Path], out: Path, work: Path) -> None:
 
 def build_reel(entries: list[dict[str, Any]], out: Path, repo: str) -> bool:
     """reel.mp4 from every entry with a clip; an entry whose clip fails gets "error"."""
-    segments = []
+    segments: list[Path] = []
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)
-        kept = 0
-        for entry in entries:
-            if entry["clip"] == NO_CLIP:
-                continue
-            if kept >= MAX_REEL_CLIPS:
-                entry["omitted"] = OVER_CAP
-                continue
-            try:
-                clip = make_segment(entry["pr"], local_clip(entry["pr"], entry["clip"], work, repo), work)
-                segments += [make_card(entry["pr"], entry["title"], work), clip]
-                kept += 1
-            except (OSError, ValueError, RuntimeError) as error:
-                print(f"warning: #{entry['pr']}: {error}", file=sys.stderr)
-                entry["error"] = str(error)[:300]
+        # Prefetch remote clips and pre-render title cards concurrently while make_segment runs in PR order.
+        initial_candidates = [e for e in entries if e["clip"] != NO_CLIP][:MAX_REEL_CLIPS]
+        remote_candidates = [e for e in initial_candidates if e["clip"].startswith(("http://", "https://"))]
+        prefetched: dict[int, concurrent.futures.Future[Path]] = {}
+        card_futures: dict[int, concurrent.futures.Future[Path]] = {}
+        workers = min(6, max(2, len(initial_candidates) + len(remote_candidates)))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for entry in remote_candidates:
+                prefetched[entry["pr"]] = pool.submit(local_clip, entry["pr"], entry["clip"], work, repo)
+            for entry in initial_candidates:
+                card_futures[entry["pr"]] = pool.submit(make_card, entry["pr"], entry["title"], work)
+            kept = 0
+            for entry in entries:
+                if entry["clip"] == NO_CLIP:
+                    continue
+                if kept >= MAX_REEL_CLIPS:
+                    entry["omitted"] = OVER_CAP
+                    continue
+                try:
+                    future = prefetched.get(entry["pr"])
+                    src = future.result() if future is not None else local_clip(entry["pr"], entry["clip"], work, repo)
+                    clip = make_segment(entry["pr"], src, work)
+                    card_fut = card_futures.get(entry["pr"])
+                    card = card_fut.result() if card_fut is not None else make_card(entry["pr"], entry["title"], work)
+                    segments += [card, clip]
+                    kept += 1
+                except (OSError, ValueError, RuntimeError) as error:
+                    card_fut = card_futures.get(entry["pr"])
+                    if card_fut is not None:
+                        card_fut.cancel()
+                    print(f"warning: #{entry['pr']}: {error}", file=sys.stderr)
+                    entry["error"] = str(error)[:300]
         omitted = sum(1 for entry in entries if entry.get("omitted"))
         if omitted:
             print(f"reel: {omitted} more clips are not in the reel (cap {MAX_REEL_CLIPS}); "

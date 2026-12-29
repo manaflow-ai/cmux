@@ -25,10 +25,14 @@
 //! Only web code moves this way: a piece is HTML, JavaScript and CSS a web view loads. The
 //! file names no URL and no native code, on any platform.
 
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
+use std::borrow::Cow;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// The payload schema [`open`] reads.
 pub const SCHEMA: u64 = 1;
@@ -58,16 +62,23 @@ pub const PIECES: &[(&str, &str)] = &[
 pub const KEYS: &[(&str, &str)] =
     &[("e5d7bbcacc70703d", "uroy2ajE6JWnMjkx3FNdn88SJN4DCMfLpqZjkwx45WY=")];
 
+fn cached_trusted_keys() -> &'static [cmux_signed_envelope::Key] {
+    static TRUSTED: OnceLock<Vec<cmux_signed_envelope::Key>> = OnceLock::new();
+    TRUSTED.get_or_init(|| {
+        use base64::Engine as _;
+        KEYS.iter()
+            .filter_map(|(id, b64)| {
+                let raw = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+                let raw: [u8; 32] = raw.try_into().ok()?;
+                Some(((*id).to_owned(), raw))
+            })
+            .collect()
+    })
+}
+
 /// The trusted keys of [`KEYS`], decoded.
 pub fn trusted_keys() -> Vec<cmux_signed_envelope::Key> {
-    use base64::Engine as _;
-    KEYS.iter()
-        .filter_map(|(id, b64)| {
-            let raw = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-            let raw: [u8; 32] = raw.try_into().ok()?;
-            Some(((*id).to_owned(), raw))
-        })
-        .collect()
+    cached_trusted_keys().to_vec()
 }
 
 /// What a switched piece serves instead of the newest update.
@@ -89,6 +100,208 @@ pub struct Switch {
     pub reason: String,
 }
 
+enum RawSwitch {
+    Valid(Switch),
+    Invalid,
+}
+
+struct MaybeServe(Option<Serve>);
+
+impl<'de> Deserialize<'de> for MaybeServe {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ServeOrInvalid;
+
+        impl<'de> Visitor<'de> for ServeOrInvalid {
+            type Value = MaybeServe;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a serve value")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                let parsed = match v {
+                    "bundled" => Some(Serve::Bundled),
+                    "last-good" => Some(Serve::LastGood),
+                    _ => None,
+                };
+                Ok(MaybeServe(parsed))
+            }
+
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(MaybeServe(None))
+            }
+
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(MaybeServe(None))
+            }
+
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(MaybeServe(None))
+            }
+
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(MaybeServe(None))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeServe(None))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeServe(None))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(MaybeServe(None))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(MaybeServe(None))
+            }
+        }
+
+        deserializer.deserialize_any(ServeOrInvalid)
+    }
+}
+
+struct MaybeReason(Option<String>);
+
+impl<'de> Deserialize<'de> for MaybeReason {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ReasonOrInvalid;
+
+        impl<'de> Visitor<'de> for ReasonOrInvalid {
+            type Value = MaybeReason;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a reason string")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(MaybeReason(Some(v.to_owned())))
+            }
+
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(MaybeReason(Some(v)))
+            }
+
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(MaybeReason(None))
+            }
+
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(MaybeReason(None))
+            }
+
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(MaybeReason(None))
+            }
+
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(MaybeReason(None))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeReason(None))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeReason(None))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(MaybeReason(None))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(MaybeReason(None))
+            }
+        }
+
+        deserializer.deserialize_any(ReasonOrInvalid)
+    }
+}
+
+impl<'de> Deserialize<'de> for RawSwitch {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RawSwitchVisitor;
+
+        impl<'de> Visitor<'de> for RawSwitchVisitor {
+            type Value = RawSwitch;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a switch object")
+            }
+
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(RawSwitch::Invalid)
+            }
+
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(RawSwitch::Invalid)
+            }
+
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(RawSwitch::Invalid)
+            }
+
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(RawSwitch::Invalid)
+            }
+
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(RawSwitch::Invalid)
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(RawSwitch::Invalid)
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(RawSwitch::Invalid)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(RawSwitch::Invalid)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut serve: Option<Option<Serve>> = None;
+                let mut reason: Option<Option<String>> = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "serve" => {
+                            serve = Some(map.next_value::<MaybeServe>()?.0);
+                        }
+                        "reason" => {
+                            reason = Some(map.next_value::<MaybeReason>()?.0);
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                let Some(Some(serve)) = serve else {
+                    return Ok(RawSwitch::Invalid);
+                };
+                let reason = match reason {
+                    None => String::new(),
+                    Some(Some(text)) => text,
+                    Some(None) => return Ok(RawSwitch::Invalid),
+                };
+                Ok(RawSwitch::Valid(Switch { serve, reason }))
+            }
+        }
+
+        deserializer.deserialize_any(RawSwitchVisitor)
+    }
+}
+
 #[derive(Deserialize)]
 struct Payload {
     schema: u64,
@@ -101,7 +314,7 @@ struct Payload {
     #[serde(default)]
     expires_at: Option<u64>,
     #[serde(default)]
-    pieces: BTreeMap<String, Value>,
+    pieces: BTreeMap<String, RawSwitch>,
     #[serde(default)]
     refuse: Vec<String>,
 }
@@ -173,8 +386,32 @@ impl std::fmt::Display for Refusal {
     }
 }
 
+const LOWER_HEX: [bool; 256] = [
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, true, true, true, true, true,
+    true, true, true, true, true, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, true, true, true, true, true, true, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false,
+];
+
 fn is_key(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    text.len() == 64
+        && text.bytes().all(|b| LOWER_HEX.get(usize::from(b)).copied().unwrap_or(false))
 }
 
 /// The switches of the envelope `body` when a `keys` signature covers it, it is `channel`'s
@@ -244,20 +481,24 @@ pub fn open_at_with_ratchet(
     }
     let mut pieces = BTreeMap::new();
     let mut unknown = Vec::new();
-    for (name, value) in payload.pieces {
-        match (piece_of(&name), serde_json::from_value::<Switch>(value)) {
+    for (name, raw_switch) in payload.pieces {
+        match (piece_of(&name), raw_switch) {
             // A finer id (`pages/settings`) switches its whole piece in this build; of several
             // switches on one piece the bundle wins over the last good update.
-            (Some(piece), Ok(switch)) => {
-                let weaker =
-                    matches!(pieces.get(piece), Some(Switch { serve: Serve::Bundled, .. }))
-                        || (pieces.contains_key(piece) && matches!(switch.serve, Serve::LastGood));
-                if !weaker {
-                    pieces.insert(piece.to_owned(), switch);
+            (Some(piece), RawSwitch::Valid(switch)) => match pieces.entry(piece.to_owned()) {
+                Entry::Vacant(slot) => {
+                    slot.insert(switch);
                 }
-            }
+                Entry::Occupied(mut slot) => {
+                    if !matches!(slot.get().serve, Serve::Bundled)
+                        && matches!(switch.serve, Serve::Bundled)
+                    {
+                        slot.insert(switch);
+                    }
+                }
+            },
             // A switch this build cannot read, on a piece it knows: the whole piece.
-            (Some(piece), Err(_)) => unknown.push(piece.to_owned()),
+            (Some(piece), RawSwitch::Invalid) => unknown.push(piece.to_owned()),
             (None, _) => unknown.push(name),
         }
     }
@@ -276,11 +517,46 @@ pub fn open_at_with_ratchet(
 /// The piece a switch name is about: the piece itself (`pages`) or a finer id under it
 /// (`pages/settings`, `agent-pane/pr-49884`), which a build that cannot switch that finely
 /// takes as the whole piece. None for a name of no piece this build knows.
+fn matches_piece(name: &str, piece: &'static str) -> Option<&'static str> {
+    name.strip_prefix(piece).filter(|rest| rest.is_empty() || rest.starts_with('/')).map(|_| piece)
+}
+
 #[must_use]
 pub fn piece_of(name: &str) -> Option<&'static str> {
-    PIECES.iter().map(|(piece, _)| *piece).find(|piece| {
-        name.strip_prefix(piece).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    })
+    match name.as_bytes().first().copied()? {
+        b'a' => matches_piece(name, "agent-pane").or_else(|| matches_piece(name, "agent-activity")),
+        b'p' => matches_piece(name, "pages"),
+        b'w' => matches_piece(name, "webviews-app"),
+        b'i' => matches_piece(name, "inspector"),
+        _ => None,
+    }
+}
+
+fn piece_index(name: &str) -> Option<usize> {
+    match name.as_bytes().first().copied()? {
+        b'a' => match name {
+            "agent-pane" => Some(0),
+            "agent-activity" => Some(2),
+            _ => None,
+        },
+        b'p' if name == "pages" => Some(1),
+        b'w' if name == "webviews-app" => Some(3),
+        b'i' if name == "inspector" => Some(4),
+        _ => None,
+    }
+}
+
+fn known_unknown_mask(unknown: &[String]) -> u8 {
+    if unknown.is_empty() {
+        return 0;
+    }
+    let mut mask = 0u8;
+    for entry in unknown {
+        if let Some(idx) = piece_index(entry) {
+            mask |= 1u8 << idx;
+        }
+    }
+    mask
 }
 
 /// Where a piece is served from.
@@ -293,10 +569,10 @@ pub enum Source {
 }
 
 impl Source {
-    fn json(&self) -> Value {
+    fn into_json(self) -> Value {
         match self {
             Self::Bundled => Value::Null,
-            Self::Update(key) => json!(key),
+            Self::Update(key) => Value::String(key),
         }
     }
 }
@@ -331,29 +607,28 @@ pub fn plan(switches: Option<&Switches>, active: Option<&str>, kept: &[&str]) ->
     let refused = |key: &str| switches.is_some_and(|s| s.refuse.contains(key));
     let last_good = kept
         .iter()
-        .find(|key| !refused(key) && Some(**key) != active)
+        .find(|key| Some(**key) != active && !refused(key))
         .map(|key| Source::Update((*key).to_owned()));
     let refused_active = active.is_some_and(refused);
     let normal = match active {
-        Some(key) if !refused(key) => Source::Update(key.to_owned()),
+        Some(key) if !refused_active => Source::Update(key.to_owned()),
         Some(_) => last_good.clone().unwrap_or(Source::Bundled),
         None => Source::Bundled,
     };
-    let pieces = PIECES
-        .iter()
-        .map(|(name, _)| {
-            let source = match switches {
-                Some(s) if s.unknown.iter().any(|unknown| unknown == name) => Source::Bundled,
-                Some(s) => match s.pieces.get(*name).map(|switch| switch.serve) {
-                    Some(Serve::Bundled) => Source::Bundled,
-                    Some(Serve::LastGood) => last_good.clone().unwrap_or(Source::Bundled),
-                    None => normal.clone(),
-                },
+    let unknown_mask = switches.map_or(0, |s| known_unknown_mask(&s.unknown));
+    let mut pieces = Vec::with_capacity(PIECES.len());
+    for (idx, (name, _)) in PIECES.iter().enumerate() {
+        let source = match switches {
+            Some(_) if (unknown_mask & (1u8 << idx)) != 0 => Source::Bundled,
+            Some(s) => match s.pieces.get(*name).map(|switch| switch.serve) {
+                Some(Serve::Bundled) => Source::Bundled,
+                Some(Serve::LastGood) => last_good.clone().unwrap_or(Source::Bundled),
                 None => normal.clone(),
-            };
-            (*name, source)
-        })
-        .collect();
+            },
+            None => normal.clone(),
+        };
+        pieces.push((*name, source));
+    }
     Plan { pieces, refused_active }
 }
 
@@ -372,7 +647,7 @@ pub fn plan(switches: Option<&Switches>, active: Option<&str>, kept: &[&str]) ->
 /// bool, "refuse": [...], "log": {one line for the host's log}}`. The host stores `serial`
 /// as its next `floor` and `switches` as its next `last` only when `taken`.
 pub fn evaluate(input: &Value) -> Value {
-    evaluate_with(input, &trusted_keys())
+    evaluate_with(input, cached_trusted_keys())
 }
 
 /// [`evaluate`] against `keys` (the tests' own).
@@ -395,7 +670,6 @@ pub fn evaluate_with_ratchet(
         .map(|keys| keys.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     let now = input.get("now").and_then(Value::as_u64).unwrap_or(0);
-    let last = input.get("last").and_then(switches_from_json).filter(|s| s.channel == channel);
     let (taken, refusal) = match input.get("envelope").and_then(Value::as_str) {
         None => (None, None),
         Some(text) => {
@@ -406,68 +680,136 @@ pub fn evaluate_with_ratchet(
         }
     };
     let is_taken = taken.is_some();
-    let switches = taken.or(last);
+    let switches = taken.or_else(|| {
+        input.get("last").and_then(switches_from_json).filter(|s| s.channel == channel)
+    });
     let plan = plan(switches.as_ref(), active, &kept);
-    let mut pieces = serde_json::Map::new();
-    for ((name, output), (_, source)) in PIECES.iter().zip(&plan.pieces) {
+    let unknown_mask = switches.as_ref().map_or(0, |s| known_unknown_mask(&s.unknown));
+    let mut pieces = Map::with_capacity(PIECES.len());
+    let mut switched_pairs: [Option<(&str, &str)>; 5] = [None; 5];
+    let mut switched_len = 0usize;
+    for (idx, ((name, output), (_, source))) in PIECES.iter().zip(plan.pieces).enumerate() {
         let switch = switches.as_ref().and_then(|s| s.pieces.get(*name));
-        let unknown = switches.as_ref().is_some_and(|s| s.unknown.iter().any(|u| u == name));
+        let unknown = (unknown_mask & (1u8 << idx)) != 0;
         let serve = match switch.map(|s| s.serve) {
             Some(Serve::Bundled) => "bundled",
             Some(Serve::LastGood) => "last-good",
             None if unknown => "bundled",
             None => "live",
         };
-        pieces.insert(
-            (*name).to_owned(),
-            json!({"output": output, "update": source.json(), "serve": serve,
-                   "reason": switch.map(|s| s.reason.as_str()).unwrap_or_default()}),
+        if serve != "live"
+            && let Some(slot) = switched_pairs.get_mut(switched_len)
+        {
+            *slot = Some((*name, serve));
+            switched_len += 1;
+        }
+        let mut entry = Map::with_capacity(4);
+        entry.insert("output".to_owned(), Value::String((*output).to_owned()));
+        entry.insert("update".to_owned(), source.into_json());
+        entry.insert("serve".to_owned(), Value::String(serve.to_owned()));
+        entry.insert(
+            "reason".to_owned(),
+            Value::String(switch.map(|s| s.reason.as_str()).unwrap_or_default().to_owned()),
         );
+        pieces.insert((*name).to_owned(), Value::Object(entry));
     }
     let serial = switches.as_ref().map_or(floor, |s| s.serial.max(floor));
-    let refusal_json = refusal
-        .as_ref()
-        .map_or(Value::Null, |r| json!({"code": r.code(), "message": r.to_string()}));
-    let switched: Vec<String> = pieces
-        .iter()
-        .filter(|(_, piece)| piece["serve"] != "live")
-        .map(|(name, piece)| format!("{name}={}", piece["serve"].as_str().unwrap_or_default()))
-        .collect();
-    let log = json!({
-        "at": now, "event": "web-pieces", "channel": channel,
-        "verdict": match (&refusal, is_taken) {
-            (Some(refusal), _) => refusal.code(),
-            (None, true) => "taken",
-            (None, false) => "no_file",
-        },
-        "serial": serial, "floor": floor, "active": active,
-        "switched": switched, "refused_active": plan.refused_active,
+    let refusal_json = refusal.as_ref().map_or(Value::Null, |r| {
+        let mut map = Map::with_capacity(2);
+        map.insert("code".to_owned(), Value::String(r.code().to_owned()));
+        map.insert("message".to_owned(), Value::String(r.to_string()));
+        Value::Object(map)
     });
-    json!({
-        "taken": is_taken, "refusal": refusal_json, "serial": serial,
-        "switches": switches.as_ref().map_or(Value::Null, switches_json),
-        "pieces": pieces, "refused_active": plan.refused_active,
-        "refuse": switches.as_ref().map_or_else(Vec::new, |s| s.refuse.iter().cloned().collect()),
-        "log": log,
-    })
+    // Preserve BTreeMap key order (`pieces.iter()`) for `switched`.
+    let mut switched_sorted = switched_pairs;
+    if let Some(used) = switched_sorted.get_mut(..switched_len) {
+        used.sort_unstable_by_key(|pair| pair.map(|(n, _)| n));
+    }
+    let mut switched = Vec::with_capacity(switched_len);
+    for (name, serve) in switched_sorted.into_iter().take(switched_len).flatten() {
+        let mut tag = String::with_capacity(name.len() + 1 + serve.len());
+        tag.push_str(name);
+        tag.push('=');
+        tag.push_str(serve);
+        switched.push(Value::String(tag));
+    }
+    let mut log = Map::with_capacity(9);
+    log.insert("at".to_owned(), Value::from(now));
+    log.insert("event".to_owned(), Value::String("web-pieces".to_owned()));
+    log.insert("channel".to_owned(), Value::String(channel.to_owned()));
+    log.insert(
+        "verdict".to_owned(),
+        Value::String(
+            match (&refusal, is_taken) {
+                (Some(refusal), _) => refusal.code(),
+                (None, true) => "taken",
+                (None, false) => "no_file",
+            }
+            .to_owned(),
+        ),
+    );
+    log.insert("serial".to_owned(), Value::from(serial));
+    log.insert("floor".to_owned(), Value::from(floor));
+    log.insert("active".to_owned(), active.map_or(Value::Null, |a| Value::String(a.to_owned())));
+    log.insert("switched".to_owned(), Value::Array(switched));
+    log.insert("refused_active".to_owned(), Value::Bool(plan.refused_active));
+
+    let refuse_values = switches
+        .as_ref()
+        .map_or_else(Vec::new, |s| s.refuse.iter().map(|k| Value::String(k.clone())).collect());
+    let mut out = Map::with_capacity(8);
+    out.insert("taken".to_owned(), Value::Bool(is_taken));
+    out.insert("refusal".to_owned(), refusal_json);
+    out.insert("serial".to_owned(), Value::from(serial));
+    out.insert("switches".to_owned(), switches.as_ref().map_or(Value::Null, switches_json));
+    out.insert("pieces".to_owned(), Value::Object(pieces));
+    out.insert("refused_active".to_owned(), Value::Bool(plan.refused_active));
+    out.insert("refuse".to_owned(), Value::Array(refuse_values));
+    out.insert("log".to_owned(), Value::Object(log));
+    Value::Object(out)
 }
 
 /// A verified file's switches as the JSON a host keeps between reads (`last`).
 fn switches_json(switches: &Switches) -> Value {
-    let pieces: serde_json::Map<String, Value> = switches
-        .pieces
-        .iter()
-        .map(|(name, switch)| {
-            let serve = match switch.serve {
-                Serve::Bundled => "bundled",
-                Serve::LastGood => "last-good",
-            };
-            (name.clone(), json!({"serve": serve, "reason": switch.reason}))
-        })
-        .collect();
-    json!({"channel": switches.channel, "serial": switches.serial,
-           "published_at": switches.published_at, "pieces": pieces,
-           "refuse": switches.refuse.iter().collect::<Vec<_>>(), "unknown": switches.unknown})
+    let mut pieces = Map::with_capacity(switches.pieces.len());
+    for (name, switch) in &switches.pieces {
+        let serve = match switch.serve {
+            Serve::Bundled => "bundled",
+            Serve::LastGood => "last-good",
+        };
+        let mut entry = Map::with_capacity(2);
+        entry.insert("serve".to_owned(), Value::String(serve.to_owned()));
+        entry.insert("reason".to_owned(), Value::String(switch.reason.clone()));
+        pieces.insert(name.clone(), Value::Object(entry));
+    }
+    let mut out = Map::with_capacity(6);
+    out.insert("channel".to_owned(), Value::String(switches.channel.clone()));
+    out.insert("serial".to_owned(), Value::from(switches.serial));
+    out.insert("published_at".to_owned(), Value::from(switches.published_at));
+    out.insert("pieces".to_owned(), Value::Object(pieces));
+    out.insert(
+        "refuse".to_owned(),
+        Value::Array(switches.refuse.iter().map(|k| Value::String(k.clone())).collect()),
+    );
+    out.insert(
+        "unknown".to_owned(),
+        Value::Array(switches.unknown.iter().map(|u| Value::String(u.clone())).collect()),
+    );
+    Value::Object(out)
+}
+
+fn switch_from_value(value: &Value) -> Option<Switch> {
+    let obj = value.as_object()?;
+    let serve = match obj.get("serve")?.as_str()? {
+        "bundled" => Serve::Bundled,
+        "last-good" => Serve::LastGood,
+        _ => return None,
+    };
+    let reason = match obj.get("reason") {
+        None => String::new(),
+        Some(v) => v.as_str()?.to_owned(),
+    };
+    Some(Switch { serve, reason })
 }
 
 /// The switches a host kept ([`switches_json`]). The host's own file, read back: it was
@@ -477,25 +819,28 @@ fn switches_from_json(value: &Value) -> Option<Switches> {
         .get("pieces")?
         .as_object()?
         .iter()
-        .filter_map(|(name, switch)| {
-            Some((name.clone(), serde_json::from_value::<Switch>(switch.clone()).ok()?))
-        })
+        .filter_map(|(name, switch)| Some((name.clone(), switch_from_value(switch)?)))
         .collect();
-    let strings = |field: &str| -> Vec<String> {
-        value
-            .get(field)
-            .and_then(Value::as_array)
-            .map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-            .unwrap_or_default()
-    };
-    Some(Switches {
-        channel: value.get("channel")?.as_str()?.to_owned(),
-        serial: value.get("serial")?.as_u64()?,
-        published_at: value.get("published_at").and_then(Value::as_u64).unwrap_or(0),
-        pieces,
-        refuse: strings("refuse").into_iter().filter(|key| is_key(key)).collect(),
-        unknown: strings("unknown"),
-    })
+    let channel = value.get("channel")?.as_str()?.to_owned();
+    let serial = value.get("serial")?.as_u64()?;
+    let published_at = value.get("published_at").and_then(Value::as_u64).unwrap_or(0);
+    let refuse = value
+        .get("refuse")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .filter(|key| is_key(key))
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let unknown = value
+        .get("unknown")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    Some(Switches { channel, serial, published_at, pieces, refuse, unknown })
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent 
 import type { Strings } from "../shared/i18n";
 import { PageMenu, pageMenuKey, type PageMenuItem } from "../shared/PageMenu";
 import { UiProvider, usePopupHost, useUiDirection } from "../../ui/UiProvider";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { HistorySnapshot, HistoryStore } from "./store";
 import { intl } from "../../ui/intl";
 
@@ -76,9 +77,25 @@ export function CookieBackupsPanel({
       const isModified = event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
       suppressCancel.current = event.defaultPrevented || isIme || isModified;
     };
-    doc.addEventListener("keydown", onDocKeyDown);
-    return () => {
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      doc.addEventListener("keydown", onDocKeyDown);
+      attached = true;
+    };
+    const detach = () => {
+      if (!attached) return;
       doc.removeEventListener("keydown", onDocKeyDown);
+      attached = false;
+    };
+    if (!isPageHidden(doc)) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, doc);
+    return () => {
+      stopVisibility();
+      detach();
       if (element.open) element.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };

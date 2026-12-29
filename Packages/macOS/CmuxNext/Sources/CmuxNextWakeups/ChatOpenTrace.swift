@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
 

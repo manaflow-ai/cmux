@@ -12,6 +12,7 @@ import { encodeIcon, type IconValue } from "../../icon-picker/iconValue";
 import { IconPicker } from "../../icon-picker/IconPicker";
 import { PickerStore } from "../../icon-picker/store";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { SymbolMode } from "../../icon-picker/symbols";
 import table from "./generated/strings.json";
 import { CLIPBOARD_WRITE, hostAssets, hostPrefs, IconPickerOps, sessionCatalog, type PickerSession } from "./host";
@@ -135,8 +136,38 @@ export function mountIconPicker(
     });
   }
   // The search text is built after the first frame, so it is ready before the first keystroke
-  // without slowing the page's first paint.
-  if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(() => warmSearch(emoji), 0));
+  // without slowing the page's first paint. Defer while parked so hidden pages hold no stalled rAF.
+  if (typeof requestAnimationFrame === "function") {
+    const doc = root.ownerDocument;
+    let warmed = false;
+    let warmFrame = 0;
+    let stopWarmVisibility: (() => void) | undefined;
+    const scheduleWarm = () => {
+      if (warmed || warmFrame || isPageHidden(doc)) return;
+      warmFrame = requestAnimationFrame(() => {
+        warmFrame = 0;
+        if (warmed) return;
+        warmed = true;
+        stopWarmVisibility?.();
+        stopWarmVisibility = undefined;
+        setTimeout(() => warmSearch(emoji), 0);
+      });
+    };
+    scheduleWarm();
+    if (!warmed && doc && typeof doc.addEventListener === "function") {
+      stopWarmVisibility = onPageVisibilityChange((hidden) => {
+        if (warmed) return;
+        if (hidden) {
+          if (warmFrame && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(warmFrame);
+            warmFrame = 0;
+          }
+        } else {
+          scheduleWarm();
+        }
+      }, doc);
+    }
+  }
   if (client) void client.subscribe<PickerSession>(IconPickerOps.session, (data) => open(data)).catch(() => undefined);
   return { store, open };
 }

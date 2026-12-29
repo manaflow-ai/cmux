@@ -24,16 +24,6 @@ path = "tests/it/main.rs"
 
 # referenced by --test in CI/scripts
 [[test]]
-name = "frame_build_bench"
-path = "tests/frame_build_bench.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "resize_reflow_bench"
-path = "tests/resize_reflow_bench.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
 name = "terminal"
 path = "tests/terminal.rs"
 

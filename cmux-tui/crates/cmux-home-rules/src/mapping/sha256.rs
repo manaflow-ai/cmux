@@ -17,11 +17,11 @@ fn compress_block(h: &mut [u32; 8], block: &[u8]) {
     for (slot, word) in w.iter_mut().zip(block.chunks_exact(4)) {
         *slot = <[u8; 4]>::try_from(word).map_or(0, u32::from_be_bytes);
     }
-    for i in 16..64 {
-        let w15 = w.get(i - 15).copied().unwrap_or(0);
-        let w2 = w.get(i - 2).copied().unwrap_or(0);
-        let w16 = w.get(i - 16).copied().unwrap_or(0);
-        let w7 = w.get(i - 7).copied().unwrap_or(0);
+    for i in 16usize..64 {
+        let w15 = w.get(i.saturating_sub(15)).copied().unwrap_or(0);
+        let w2 = w.get(i.saturating_sub(2)).copied().unwrap_or(0);
+        let w16 = w.get(i.saturating_sub(16)).copied().unwrap_or(0);
+        let w7 = w.get(i.saturating_sub(7)).copied().unwrap_or(0);
         let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
         let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
         if let Some(slot) = w.get_mut(i) {
@@ -68,9 +68,9 @@ pub fn digest(data: &[u8]) -> [u8; 32] {
     if let Some(slot) = tail.get_mut(rem.len()) {
         *slot = 0x80;
     }
-    let padded_len = if rem.len() < 56 { 64 } else { 128 };
+    let padded_len: usize = if rem.len() < 56 { 64 } else { 128 };
     let bit_len = (data.len() as u64).wrapping_mul(8).to_be_bytes();
-    if let Some(dst) = tail.get_mut(padded_len - 8..padded_len) {
+    if let Some(dst) = tail.get_mut(padded_len.saturating_sub(8)..padded_len) {
         dst.copy_from_slice(&bit_len);
     }
     if let Some(padded) = tail.get(..padded_len) {

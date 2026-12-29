@@ -264,39 +264,43 @@ pub fn format(template: &str, args: &[&str]) -> String {
     let mut i = 0usize;
     while let Some(&b) = bytes.get(i) {
         if b != b'%' {
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         }
         if let Some(chunk) = template.get(chunk_start..i) {
             out.push_str(chunk);
         }
-        if bytes.get(i + 1) == Some(&b'%') {
+        let next_i = i.saturating_add(1);
+        if bytes.get(next_i) == Some(&b'%') {
             out.push('%');
-            i += 2;
+            i = i.saturating_add(2);
             chunk_start = i;
             continue;
         }
-        if bytes.get(i + 1) == Some(&b'@') {
+        if bytes.get(next_i) == Some(&b'@') {
             out.push_str(args.get(next).copied().unwrap_or(""));
-            next += 1;
-            i += 2;
+            next = next.saturating_add(1);
+            i = i.saturating_add(2);
             chunk_start = i;
             continue;
         }
         // %N$@
-        let mut j = i + 1;
+        let mut j = next_i;
         while bytes.get(j).is_some_and(u8::is_ascii_digit) {
-            j += 1;
+            j = j.saturating_add(1);
         }
-        if j > i + 1 && bytes.get(j) == Some(&b'$') && bytes.get(j + 1) == Some(&b'@') {
-            let index = template.get(i + 1..j).and_then(|d| d.parse::<usize>().ok()).unwrap_or(0);
+        if j > next_i
+            && bytes.get(j) == Some(&b'$')
+            && bytes.get(j.saturating_add(1)) == Some(&b'@')
+        {
+            let index = template.get(next_i..j).and_then(|d| d.parse::<usize>().ok()).unwrap_or(0);
             out.push_str(index.checked_sub(1).and_then(|n| args.get(n)).copied().unwrap_or(""));
-            i = j + 2;
+            i = j.saturating_add(2);
             chunk_start = i;
             continue;
         }
         out.push('%');
-        i += 1;
+        i = next_i;
         chunk_start = i;
     }
     if let Some(tail) = template.get(chunk_start..) {

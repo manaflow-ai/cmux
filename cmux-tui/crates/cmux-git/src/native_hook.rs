@@ -16,33 +16,28 @@ pub fn wait(source: &str, event: &str, native: &Value, timeout: Duration) -> io:
         return Ok(());
     }
     let (paths, read_only, shallow_listing) = tool_paths(native)?;
-    let deadline = std::time::Instant::now() + timeout;
+    let deadline = std::time::Instant::now().checked_add(timeout);
+    let remaining = || {
+        deadline
+            .map_or(Duration::MAX, |end| end.saturating_duration_since(std::time::Instant::now()))
+    };
     if shallow_listing {
         let targets =
             if paths.len() > 1 { paths.get(1..).unwrap_or(&[]) } else { paths.as_slice() };
         for path in targets {
-            crate::sync_barrier::wait_filled_shallow(
-                path,
-                deadline.saturating_duration_since(std::time::Instant::now()),
-            )?;
+            crate::sync_barrier::wait_filled_shallow(path, remaining())?;
         }
         return Ok(());
     }
     if read_only && paths.len() > 1 {
         // The working folder is where the paths resolve, not something the tool reads.
         for path in paths.iter().skip(1) {
-            crate::sync_barrier::wait_filled(
-                path,
-                deadline.saturating_duration_since(std::time::Instant::now()),
-            )?;
+            crate::sync_barrier::wait_filled(path, remaining())?;
         }
         return Ok(());
     }
     for path in paths {
-        crate::sync_barrier::wait_ready(
-            &path,
-            deadline.saturating_duration_since(std::time::Instant::now()),
-        )?;
+        crate::sync_barrier::wait_ready(&path, remaining())?;
     }
     Ok(())
 }

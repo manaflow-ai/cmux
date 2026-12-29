@@ -55,24 +55,48 @@ function firstNonBlank(text: string, at: number): number {
   const start = lineStart(text, at);
   const end = lineEnd(text, at);
   let i = start;
-  while (i < end && (text[i] === " " || text[i] === "\t")) i += 1;
+  while (i < end) {
+    const code = text.charCodeAt(i);
+    if (code !== 32 && code !== 9) break;
+    i += 1;
+  }
   return i < end ? i : start;
 }
 
+const NON_ASCII_SPACE = /\s/;
+const NON_ASCII_WORD = /[\p{L}\p{N}_]/u;
+/// 0 space, 1 word character, 2 other punctuation, precomputed for ASCII code units.
+const ASCII_CLASS = new Uint8Array(128);
+ASCII_CLASS.fill(2);
+ASCII_CLASS[9] = 0; // \t
+ASCII_CLASS[10] = 0; // \n
+ASCII_CLASS[11] = 0; // \v
+ASCII_CLASS[12] = 0; // \f
+ASCII_CLASS[13] = 0; // \r
+ASCII_CLASS[32] = 0; // space
+for (let c = 48; c <= 57; c += 1) ASCII_CLASS[c] = 1; // 0-9
+for (let c = 65; c <= 90; c += 1) ASCII_CLASS[c] = 1; // A-Z
+ASCII_CLASS[95] = 1; // _
+for (let c = 97; c <= 122; c += 1) ASCII_CLASS[c] = 1; // a-z
+
 /// 0 space, 1 word character, 2 other punctuation. A line break is space, as `w` crosses it.
-function charClass(ch: string): 0 | 1 | 2 {
-  if (/\s/.test(ch)) return 0;
-  return /[\p{L}\p{N}_]/u.test(ch) ? 1 : 2;
+function charClassAt(text: string, index: number): 0 | 1 | 2 {
+  const code = text.charCodeAt(index);
+  if (code < 128) return ASCII_CLASS[code] as 0 | 1 | 2;
+  const ch = text[index]!;
+  if (NON_ASCII_SPACE.test(ch)) return 0;
+  return NON_ASCII_WORD.test(ch) ? 1 : 2;
 }
 
 export function wordForward(text: string, at: number): number {
-  const last = Math.max(0, text.length - 1);
+  const len = text.length;
+  const last = Math.max(0, len - 1);
   let i = at;
-  const cls = i < text.length ? charClass(text[i]!) : 0;
-  if (cls !== 0) while (i < text.length && charClass(text[i]!) === cls) i += 1;
-  while (i < text.length && charClass(text[i]!) === 0) {
+  const cls = i < len ? charClassAt(text, i) : 0;
+  if (cls !== 0) while (i < len && charClassAt(text, i) === cls) i += 1;
+  while (i < len && charClassAt(text, i) === 0) {
     // An empty line is a word of its own.
-    if (text[i] === "\n" && i > at && text[i + 1] === "\n") return i + 1;
+    if (text.charCodeAt(i) === 10 && i > at && i + 1 < len && text.charCodeAt(i + 1) === 10) return i + 1;
     i += 1;
   }
   return Math.min(i, last);
@@ -80,20 +104,21 @@ export function wordForward(text: string, at: number): number {
 
 export function wordBack(text: string, at: number): number {
   let i = at - 1;
-  while (i > 0 && charClass(text[i]!) === 0) i -= 1;
+  while (i > 0 && charClassAt(text, i) === 0) i -= 1;
   if (i <= 0) return 0;
-  const cls = charClass(text[i]!);
-  while (i > 0 && charClass(text[i - 1]!) === cls) i -= 1;
+  const cls = charClassAt(text, i);
+  while (i > 0 && charClassAt(text, i - 1) === cls) i -= 1;
   return i;
 }
 
 export function wordEnd(text: string, at: number): number {
-  const last = Math.max(0, text.length - 1);
+  const len = text.length;
+  const last = Math.max(0, len - 1);
   let i = at + 1;
-  while (i < text.length && charClass(text[i]!) === 0) i += 1;
-  if (i >= text.length) return last;
-  const cls = charClass(text[i]!);
-  while (i + 1 < text.length && charClass(text[i + 1]!) === cls) i += 1;
+  while (i < len && charClassAt(text, i) === 0) i += 1;
+  if (i >= len) return last;
+  const cls = charClassAt(text, i);
+  while (i + 1 < len && charClassAt(text, i + 1) === cls) i += 1;
   return i;
 }
 

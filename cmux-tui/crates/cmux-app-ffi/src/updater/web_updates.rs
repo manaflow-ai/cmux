@@ -208,8 +208,26 @@ fn is_hex(text: &str, count: usize) -> bool {
     text.len() == count && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+const HEX_DIGITS: [u8; 16] = *b"0123456789abcdef";
+
+fn hex_32(digest: &[u8; 32]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for (&byte, pair) in digest.iter().zip(out.chunks_exact_mut(2)) {
+        if let [hi, lo] = pair {
+            *hi = HEX_DIGITS.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            *lo = HEX_DIGITS.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+        }
+    }
+    out
+}
+
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        out.push(char::from(HEX_DIGITS.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+        out.push(char::from(HEX_DIGITS.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
+    }
+    out
 }
 
 enum Kind {
@@ -263,24 +281,43 @@ fn walk(directory: &Path, relative: &str, files: &mut Vec<String>) -> Result<(),
 /// non-regular file, which an archive never holds.
 pub fn tree_digest(root: &Path) -> Result<String, Refusal> {
     let mut hash = Sha256::new();
+    let mut path_buf = PathBuf::with_capacity(root.as_os_str().len().saturating_add(128));
+    let mut data_buf = Vec::new();
     for top in OUTPUTS {
-        let base = root.join(top);
+        path_buf.clear();
+        path_buf.push(root);
+        path_buf.push(top);
         let mut files = Vec::new();
-        match kind(&base)? {
+        match kind(&path_buf)? {
             Kind::File => files.push(top.to_owned()),
-            Kind::Directory => walk(&base, top, &mut files)?,
+            Kind::Directory => walk(&path_buf, top, &mut files)?,
             Kind::Missing => {
-                hash.update(format!("missing {top}\n"));
+                hash.update(b"missing ");
+                hash.update(top.as_bytes());
+                hash.update(b"\n");
                 continue;
             }
         }
         if files.is_empty() {
-            hash.update(format!("empty {top}\n"));
+            hash.update(b"empty ");
+            hash.update(top.as_bytes());
+            hash.update(b"\n");
         }
         for rel in files {
-            let data = fs::read(root.join(&rel))
+            path_buf.clear();
+            path_buf.push(root);
+            path_buf.push(&rel);
+            data_buf.clear();
+            let mut file = fs::File::open(&path_buf)
                 .map_err(|_| Refusal::Integrity(format!("unreadable {rel}")))?;
-            hash.update(format!("{rel}\0{}\n", hex(&Sha256::digest(&data))));
+            file.read_to_end(&mut data_buf)
+                .map_err(|_| Refusal::Integrity(format!("unreadable {rel}")))?;
+            let digest: [u8; 32] = Sha256::digest(&data_buf).into();
+            let hex_digest = hex_32(&digest);
+            hash.update(rel.as_bytes());
+            hash.update(b"\0");
+            hash.update(hex_digest);
+            hash.update(b"\n");
         }
     }
     Ok(hex(&hash.finalize()))
@@ -298,11 +335,13 @@ pub fn archive_digest(file: &Path) -> Result<(i64, String), Refusal> {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
-        size += n as i64;
+        size = size.saturating_add(i64::try_from(n).unwrap_or(i64::MAX));
         if size > MAXIMUM_SIZE {
             return Err(Refusal::Integrity("archive too large".to_owned()));
         }
-        hash.update(&chunk[..n]);
+        if let Some(slice) = chunk.get(..n) {
+            hash.update(slice);
+        }
     }
     Ok((size, hex(&hash.finalize())))
 }

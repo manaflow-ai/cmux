@@ -9,7 +9,6 @@
 // a NIGHTLY (CMUX_LIVE_CODE), which loads only patches its own team signed (PatchSignature.swift).
 import AppKit
 import CmuxLiveCode
-import CmuxNextCompat
 import Foundation
 
 extension LiveFolder {
@@ -101,7 +100,6 @@ public final class LiveCode {
     /// and every view draws and lays out again: its next `updateLayer`, `draw` and `layout` run the
     /// new code. Logs when, so a harness can time a change to the redraw.
     func redraw(generation: Int, folder: LiveFolder) {
-        LiveCodeTick.shared.advance()
         afterRedraw?()
         for window in NSApp.windows where window.isVisible {
             if let content = window.contentView { Self.invalidate(content) }

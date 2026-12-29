@@ -173,5 +173,64 @@ class SparkleSuppressionTest(unittest.TestCase):
         self._assert_suppressed(values, cmd)
 
 
+class DetachMountTest(unittest.TestCase):
+    """DMG detach must retry transient macOS Resource busy errors and fall back to -force."""
+
+    def test_detach_retries_busy_then_succeeds(self) -> None:
+        calls: list[list[str]] = []
+        sleeps: list[float] = []
+        rcs = [16, 16, 0]
+
+        def fake_run(cmd, capture_output=True, timeout=30):
+            calls.append(list(cmd))
+            return type("P", (), {"returncode": rcs[len(calls) - 1]})()
+
+        ok = replay.detach_mount(Path("/tmp/m"), attempts=5, base_delay=0.5, runner=fake_run, sleeper=sleeps.append)
+        self.assertTrue(ok)
+        self.assertEqual(calls, [
+            ["hdiutil", "detach", "/tmp/m"],
+            ["hdiutil", "detach", "/tmp/m"],
+            ["hdiutil", "detach", "/tmp/m"],
+        ])
+        self.assertEqual(sleeps, [0.5, 1.0])
+
+    def test_detach_uses_force_on_final_attempt(self) -> None:
+        calls: list[list[str]] = []
+        sleeps: list[float] = []
+        rcs = [16, 16, 0]
+
+        def fake_run(cmd, capture_output=True, timeout=30):
+            calls.append(list(cmd))
+            return type("P", (), {"returncode": rcs[len(calls) - 1]})()
+
+        ok = replay.detach_mount(Path("/tmp/m"), attempts=3, base_delay=0.25, runner=fake_run, sleeper=sleeps.append)
+        self.assertTrue(ok)
+        self.assertEqual(calls[-1], ["hdiutil", "detach", "-force", "/tmp/m"])
+        self.assertEqual(sleeps, [0.25, 0.5])
+
+    def test_detach_returns_false_when_all_attempts_fail(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, capture_output=True, timeout=30):
+            calls.append(list(cmd))
+            return type("P", (), {"returncode": 16})()
+
+        ok = replay.detach_mount(Path("/tmp/m"), attempts=3, base_delay=0.1, runner=fake_run, sleeper=lambda _: None)
+        self.assertFalse(ok)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[-1], ["hdiutil", "detach", "-force", "/tmp/m"])
+
+    def test_accounts_nightly_launch_exposes_detach_mount(self) -> None:
+        mod = SparkleSuppressionTest._load("accounts_nightly_launch_detach", "scripts/measure/accounts-nightly-launch.py")
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, capture_output=True, timeout=30):
+            calls.append(list(cmd))
+            return type("P", (), {"returncode": 0})()
+
+        self.assertTrue(mod.detach_mount(Path("/tmp/m"), runner=fake_run, sleeper=lambda _: None))
+        self.assertEqual(calls, [["hdiutil", "detach", "/tmp/m"]])
+
+
 if __name__ == "__main__":
     unittest.main()

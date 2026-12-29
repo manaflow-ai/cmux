@@ -334,7 +334,10 @@ fn idle_since(touched: u64, now: u64, idle: Duration) -> bool {
 /// a file open or its working directory inside, and the thread tries again later.
 fn unmount_when_idle(at: &Path, idle: Duration, touched: Arc<AtomicU64>) {
     let at = at.to_owned();
-    let look = (idle / 4).clamp(Duration::from_secs(1), Duration::from_secs(60));
+    let look = idle
+        .checked_div(4)
+        .unwrap_or_default()
+        .clamp(Duration::from_secs(1), Duration::from_secs(60));
     let _ = std::thread::Builder::new().name("projection-idle-exit".into()).spawn(move || {
         loop {
             std::thread::sleep(look);
@@ -435,9 +438,8 @@ fn set_time(value: TimeOrNow) -> SetTime {
         TimeOrNow::SpecificTime(at) => {
             SetTime::At(match at.duration_since(SystemTime::UNIX_EPOCH) {
                 Ok(since) => i64::try_from(since.as_nanos()).unwrap_or(i64::MAX),
-                Err(before) => {
-                    i64::try_from(before.duration().as_nanos()).map_or(i64::MIN, |ns| -ns)
-                }
+                Err(before) => i64::try_from(before.duration().as_nanos())
+                    .map_or(i64::MIN, i64::saturating_neg),
             })
         }
     }
@@ -451,7 +453,7 @@ impl Fs {
     /// Folder `ino`'s listing as `readdir` pages it: `.`, `..`, then its names.
     fn listing(&self, ino: u64) -> Result<Vec<Listed>, i32> {
         let entries = self.overlay.readdir_plus(ino)?;
-        let mut listing = Vec::with_capacity(entries.len() + 2);
+        let mut listing = Vec::with_capacity(entries.len().saturating_add(2));
         listing.push((ino, FileType::Directory, ".".to_owned(), None));
         listing.push((ino, FileType::Directory, "..".to_owned(), None));
         listing.extend(
@@ -871,7 +873,7 @@ impl Filesystem for Fs {
         };
         let start = usize::try_from(offset).unwrap_or(0);
         for (at, (ino, kind, name, _)) in listing.iter().enumerate().skip(start) {
-            let next = i64::try_from(at + 1).unwrap_or(i64::MAX);
+            let next = i64::try_from(at.saturating_add(1)).unwrap_or(i64::MAX);
             if reply.add(*ino, next, *kind, name) {
                 break;
             }
@@ -900,7 +902,7 @@ impl Filesystem for Fs {
         };
         let start = usize::try_from(offset).unwrap_or(0);
         for (at, (child, _, name, listed)) in listing.iter().enumerate().skip(start) {
-            let next = i64::try_from(at + 1).unwrap_or(i64::MAX);
+            let next = i64::try_from(at.saturating_add(1)).unwrap_or(i64::MAX);
             // `.` and `..` are never linked by the kernel (it takes no lookup for them), so their
             // attributes are the folder's own. A name the listing had no attributes for (an upper
             // folder's) is looked up.

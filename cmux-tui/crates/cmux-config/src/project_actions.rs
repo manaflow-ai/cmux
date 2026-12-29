@@ -174,7 +174,7 @@ pub fn resolve(start: &Path, home: Option<&Path>, global: Option<&Value>) -> Res
 /// Project actions first, by name; then the global ones whose name no
 /// project action takes.
 pub fn merge(project: BTreeMap<String, Action>, global: BTreeMap<String, Action>) -> Vec<Action> {
-    let mut actions: Vec<Action> = Vec::with_capacity(project.len() + global.len());
+    let mut actions: Vec<Action> = Vec::with_capacity(project.len().saturating_add(global.len()));
     for (name, mut action) in project {
         action.shadows = global.contains_key(&name);
         actions.push(action);

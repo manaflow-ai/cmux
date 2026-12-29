@@ -40,6 +40,8 @@ def image_digest(path: str) -> str:
         data_offset, data_length, rsrc_offset, rsrc_length = struct.unpack(">QQQQ", koly[24:56])
         xml_offset, xml_length = struct.unpack(">QQ", koly[216:232])
         digest = hashlib.sha256()
+        buf = bytearray(1 << 20)
+        mv = memoryview(buf)
         for name, offset, length in (("data", data_offset, data_length), ("rsrc", rsrc_offset, rsrc_length),
                                      ("xml", xml_offset, xml_length)):
             if offset + length > size - TRAILER:
@@ -48,11 +50,11 @@ def image_digest(path: str) -> str:
             handle.seek(offset)
             left = length
             while left:
-                chunk = handle.read(min(left, 1 << 20))
-                if not chunk:
+                n = handle.readinto(mv[:min(left, 1 << 20)])
+                if not n:
                     raise ValueError(f"{path}: the {name} fork is truncated")
-                digest.update(chunk)
-                left -= len(chunk)
+                digest.update(mv[:n])
+                left -= n
         if not data_length or not xml_length:
             raise ValueError(f"{path}: no data fork or no block map")
         return digest.hexdigest()

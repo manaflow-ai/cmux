@@ -19,8 +19,8 @@
 //! child.
 
 use cmux_process::{Child, Command, Stdio};
-use serde::Deserialize;
 use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::io::{BufRead, BufReader, Write};
@@ -95,6 +95,14 @@ struct Wire {
     error: Option<IgnoredAny>,
 }
 
+/// One request line serialized directly into a `Vec<u8>` without an intermediate `Value` DOM.
+#[derive(Serialize)]
+struct RequestLine<'a> {
+    id: u64,
+    op: &'a str,
+    path: &'a str,
+}
+
 impl Inner {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -109,10 +117,10 @@ impl Inner {
         if state.running.is_none() && !self.start(&mut state) {
             return Err(waiter);
         }
-        state.next_id += 1;
+        state.next_id = state.next_id.wrapping_add(1);
         let id = state.next_id;
-        let mut line = serde_json::to_vec(&serde_json::json!({ "id": id, "op": op, "path": path }))
-            .unwrap_or_default();
+        let mut line = Vec::with_capacity(op.len().saturating_add(path.len()).saturating_add(48));
+        let _ = serde_json::to_writer(&mut line, &RequestLine { id, op, path });
         line.push(b'\n');
         let sent = state.running.as_ref().is_some_and(|r| r.feed.send(line).is_ok());
         if !sent {
@@ -125,7 +133,7 @@ impl Inner {
     /// Starts the child; false (one failure more) when it cannot.
     fn start(self: &Arc<Self>, state: &mut State) -> bool {
         let Some((program, args)) = self.argv.split_first() else {
-            state.failures += 1;
+            state.failures = state.failures.saturating_add(1);
             return false;
         };
         let spawned = Command::new(program)
@@ -137,17 +145,17 @@ impl Inner {
         let mut child = match spawned {
             Ok(child) => child,
             Err(_) => {
-                state.failures += 1;
+                state.failures = state.failures.saturating_add(1);
                 return false;
             }
         };
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
             let _ = child.wait();
-            state.failures += 1;
+            state.failures = state.failures.saturating_add(1);
             return false;
         };
-        state.generation += 1;
+        state.generation = state.generation.wrapping_add(1);
         let generation = state.generation;
         let (feed, lines) = channel::<Vec<u8>>();
         // The writer ends when the lister drops its feed (or the child stops
@@ -165,7 +173,7 @@ impl Inner {
             .name("cmux-files-lister-read".into())
             .spawn(move || reader_inner.read(stdout, child, generation));
         if writer.is_err() || reader.is_err() {
-            state.failures += 1;
+            state.failures = state.failures.saturating_add(1);
             return false;
         }
         state.running = Some(Running { feed, generation });
@@ -199,7 +207,7 @@ impl Inner {
             if wire.error.is_none() {
                 state.failures = 0;
             } else {
-                state.failures += 1;
+                state.failures = state.failures.saturating_add(1);
             }
             waiter
         };
@@ -215,7 +223,7 @@ impl Inner {
             }
             state.running = None;
             if !state.pending.is_empty() {
-                state.failures += 1;
+                state.failures = state.failures.saturating_add(1);
             }
             state.pending.drain().map(|(_, w)| w).collect()
         };
@@ -262,11 +270,11 @@ fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::Result<L
             return Ok(Line::End);
         }
         let (chunk, done) = match available.iter().position(|&b| b == b'\n') {
-            Some(at) => (&available[..at], Some(at + 1)),
+            Some(at) => (available.get(..at).unwrap_or_default(), Some(at.saturating_add(1))),
             None => (available, None),
         };
         if !too_long {
-            if line.len() + chunk.len() > MAX_REPLY_BYTES {
+            if line.len().saturating_add(chunk.len()) > MAX_REPLY_BYTES {
                 too_long = true;
                 line.clear();
             } else {

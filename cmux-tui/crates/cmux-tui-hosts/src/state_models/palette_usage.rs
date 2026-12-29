@@ -79,17 +79,23 @@ pub struct Picks {
     pub last: String,
 }
 
+#[inline]
 fn decay(entry: &Entry, now_ms: u64, half_life_ms: u64) -> f64 {
-    let elapsed = now_ms.saturating_sub(entry.last_used_ms) as f64;
-    entry.score * (-elapsed / half_life_ms as f64).exp2()
+    let elapsed = now_ms.saturating_sub(entry.last_used_ms);
+    if elapsed == 0 {
+        return entry.score;
+    }
+    entry.score * (-(elapsed as f64) / half_life_ms as f64).exp2()
 }
 
 /// A row's score decayed from `entry.last_used_ms` to `now_ms`.
+#[inline]
 pub fn decayed(entry: &Entry, now_ms: u64) -> f64 {
     decay(entry, now_ms, HALF_LIFE_MS)
 }
 
 /// A learned pick decayed to `now_ms`.
+#[inline]
 pub fn decayed_pick(entry: &Entry, now_ms: u64) -> f64 {
     decay(entry, now_ms, PICK_HALF_LIFE_MS)
 }
@@ -97,20 +103,47 @@ pub fn decayed_pick(entry: &Entry, now_ms: u64) -> f64 {
 /// The query as learned picks key it: trimmed, lowercased, inner runs of
 /// white space as one space.
 pub fn normalized_query(query: &str) -> String {
-    query.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    let trimmed = query.trim();
+    if trimmed.is_ascii() {
+        let mut buf = Vec::with_capacity(trimmed.len());
+        let mut pending_space = false;
+        for &b in trimmed.as_bytes() {
+            if b.is_ascii_whitespace() {
+                pending_space = true;
+                continue;
+            }
+            if pending_space {
+                buf.push(b' ');
+                pending_space = false;
+            }
+            buf.push(b.to_ascii_lowercase());
+        }
+        return String::from_utf8(buf).unwrap_or_default();
+    }
+    let lowered = trimmed.to_lowercase();
+    let mut out = String::with_capacity(lowered.len());
+    for (idx, part) in lowered.split_whitespace().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 /// The query starts a pick is recorded under: 1 to
 /// [`MAX_PICK_PREFIX_CHARS`] characters of the normalized query.
 pub fn pick_prefixes(query: &str) -> Vec<String> {
     let normalized = normalized_query(query);
-    let chars: Vec<char> = normalized.chars().collect();
-    (1..=chars.len().min(MAX_PICK_PREFIX_CHARS))
-        .map(|length| chars[..length].iter().collect::<String>().trim_end().to_string())
-        .filter(|prefix| !prefix.is_empty())
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect()
+    let mut out = Vec::with_capacity(MAX_PICK_PREFIX_CHARS);
+    for (idx, ch) in normalized.char_indices().take(MAX_PICK_PREFIX_CHARS) {
+        let end = idx.saturating_add(ch.len_utf8());
+        let prefix = normalized.get(..end).unwrap_or("").trim_end();
+        if !prefix.is_empty() && out.last().map(String::as_str) != Some(prefix) {
+            out.push(prefix.to_owned());
+        }
+    }
+    out
 }
 
 fn bump(map: &mut BTreeMap<String, Entry>, key: &str, now_ms: u64, half_life_ms: u64) {
@@ -297,3 +330,47 @@ pub fn import(
 #[cfg(test)]
 #[path = "palette_usage_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::*;
+
+    fn reference_pick_prefixes(query: &str) -> Vec<String> {
+        let normalized = query.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let chars: Vec<char> = normalized.chars().collect();
+        (1..=chars.len().min(MAX_PICK_PREFIX_CHARS))
+            .map(|length| chars[..length].iter().collect::<String>().trim_end().to_string())
+            .filter(|prefix| !prefix.is_empty())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    fn normalized_query_and_pick_prefixes_match_reference() {
+        let queries = [
+            "",
+            "   \t\n  ",
+            "Open   Terminal\tSplit",
+            "a b c d e f g",
+            "  Éclair   Café  ",
+            "İstanbul\u{00A0}Split",
+            "git-status",
+        ];
+        for q in queries {
+            let expected_norm = q.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+            assert_eq!(normalized_query(q), expected_norm, "norm mismatch for {q:?}");
+            assert_eq!(pick_prefixes(q), reference_pick_prefixes(q), "prefixes mismatch for {q:?}");
+        }
+    }
+}
+#[cfg(test)]
+mod final_sigma_tests {
+    use super::*;
+
+    #[test]
+    fn normalized_query_preserves_greek_final_sigma() {
+        assert_eq!(normalized_query("  ΟΣ  "), "ος");
+        assert_eq!(pick_prefixes("ΟΣ"), vec!["ο".to_owned(), "ος".to_owned()]);
+    }
+}

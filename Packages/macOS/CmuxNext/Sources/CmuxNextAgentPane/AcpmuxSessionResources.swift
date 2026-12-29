@@ -1,6 +1,5 @@
 import CmuxNextDaemon
-public import CmuxNextResources
-import Foundation
+public import Foundation
 
 /// One chat's agent processes, as its acpmux daemon measures them (`_acpmux/session_resources`,
 /// acpmux `server/requests/session_resources.rs`): the agent host and everything under it, or the
@@ -56,27 +55,44 @@ public nonisolated struct AcpmuxSessionResources: Sendable, Equatable {
         }
     }
 
+    /// One sampled process row for a tab, decoupled from `CmuxNextResources.ProcessSample`.
+    public struct Sample: Sendable, Equatable {
+        public var host: String
+        public var pid: Int32
+        public var name: String
+        public var cpuNanos: UInt64
+        public var memoryBytes: UInt64
+        public var sampledAtNanos: UInt64
+
+        public init(host: String, pid: Int32, name: String, cpuNanos: UInt64, memoryBytes: UInt64, sampledAtNanos: UInt64) {
+            self.host = host
+            self.pid = pid
+            self.name = name
+            self.cpuNanos = cpuNanos
+            self.memoryBytes = memoryBytes
+            self.sampledAtNanos = sampledAtNanos
+        }
+    }
+
     /// Every chat's agent processes, keyed by tab, asked all at once, each within its deadline. A chat on
     /// this install (`localInstallID`) is this Mac's processes; a peer's chat keys them by its host, so
-    /// the hover cards never fold them into a local pid. Leo 2026-11-27: "the memory line... it should
-    /// be the ram usage. why dont we have ram usage?" The chat page alone was often unmatched
-    /// ("Memory –") and never held the agent, which runs in acpmux.
+    /// the hover cards never fold them into a local pid.
     @concurrent public static func samples(of queries: [Query], socketPath: String?,
-                                           localInstallID: String?) async -> [String: [ProcessSample]] {
+                                           localInstallID: String?, localHostTag: String = "local") async -> [String: [Sample]] {
         guard let socketPath, !queries.isEmpty else { return [:] }
         let localHost = localInstallID.map(AgentSessionRef.host(installID:))
         return await withTaskGroup(of: (Query, AcpmuxSessionResources?).self) { group in
             for query in queries {
                 group.addTask { (query, await sample(socketPath: socketPath, sessionId: query.session)) }
             }
-            var byTab: [String: [ProcessSample]] = [:]
+            var byTab: [String: [Sample]] = [:]
             for await (query, reply) in group {
                 guard let reply, !reply.processes.isEmpty else { continue }
-                let host = query.host == localHost ? ProcessKey.localHost : query.host
+                let host = query.host == localHost ? localHostTag : query.host
                 byTab[query.tabID, default: []] += reply.processes.map { process in
-                    ProcessSample(key: ProcessKey(host: host, pid: process.pid), name: process.name,
-                                  cpuNanos: process.cpuNanos, memoryBytes: process.memoryBytes,
-                                  sampledAtNanos: reply.sampledAtNanos)
+                    Sample(host: host, pid: process.pid, name: process.name,
+                           cpuNanos: process.cpuNanos, memoryBytes: process.memoryBytes,
+                           sampledAtNanos: reply.sampledAtNanos)
                 }
             }
             return byTab

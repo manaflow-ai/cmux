@@ -18,11 +18,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { motionTokens } from "../../../ui/motion/motionTokens";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// Whether a fold moves: full motion, and the host's move duration not 0 (Reduce Motion zeroes only
 /// that one, theme.ts `data-agent-move`), as the transcript's fold reads it (conversation/fold.ts).
 function foldMoves(doc: Document | undefined = typeof document === "undefined" ? undefined : document): boolean {
-  return motionMode(doc) === "full" && doc?.documentElement.dataset.agentMove !== "instant";
+  return !isPageHidden(doc) && motionMode(doc) === "full" && doc?.documentElement.dataset.agentMove !== "instant";
 }
 
 /// How long a fold moves: the settle's measured length (--cmux-motion-settle, schemas/motion-scale).
@@ -32,10 +33,13 @@ export const FOLD_MS = MOTION_SETTLE_MS;
 /// be the key"). Read from the box's --cmux-ease-settle when it has one, so the token is the one place
 /// to change it (and a gallery comparison can swap it), else the generated copy.
 /// Reads both `--cmux-motion-settle` and `--cmux-ease-settle` in one `getComputedStyle(box)` call.
+const FOLD_TOKENS = ["--cmux-ease-settle", "--cmux-motion-settle"] as const;
+const DURATION_RE = /^(\d+(?:\.\d+)?)(ms|s)$/;
+
 function foldTiming(box: HTMLElement): { duration: number; easing: string } {
-  const [rawEase, rawDuration] = motionTokens(box, ["--cmux-ease-settle", "--cmux-motion-settle"]);
+  const [rawEase, rawDuration] = motionTokens(box, FOLD_TOKENS);
   const easing = rawEase || MOTION_SETTLE;
-  const match = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(rawDuration);
+  const match = DURATION_RE.exec(rawDuration);
   const duration = match ? Number(match[1]) * (match[2] === "s" ? 1000 : 1) : FOLD_MS;
   return { duration, easing };
 }
@@ -44,7 +48,11 @@ function foldTiming(box: HTMLElement): { duration: number; easing: string } {
 /// edge box), scrolled down now. O(the box's children).
 function scrolledList(box: HTMLElement): HTMLElement | undefined {
   if (box.scrollTop > 0) return box;
-  for (const child of box.children) if (child instanceof HTMLElement && child.scrollTop > 0) return child;
+  const children = box.children;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    if (child instanceof HTMLElement && child.scrollTop > 0) return child;
+  }
   return undefined;
 }
 
@@ -106,7 +114,12 @@ export function useFoldMotion<E extends HTMLElement>(
   const run = useRef<Animation | undefined>(undefined);
   /// A close's scroll back to the list's top (`scrollBack`), which ends with the fold.
   const back = useRef<ScrollBack | undefined>(undefined);
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
   const [held, setHeld] = useState(false);
+  const clearVisibility = () => {
+    stopVisibility.current?.();
+    stopVisibility.current = undefined;
+  };
   const measureClosed = useRef(closedHeight);
   useLayoutEffect(() => {
     measureClosed.current = closedHeight;
@@ -130,15 +143,17 @@ export function useFoldMotion<E extends HTMLElement>(
     const box = ref.current;
     const start = from.current;
     from.current = undefined;
+    clearVisibility();
     const before = run.current;
     run.current = undefined;
     before?.cancel();
     endScrollBack(back.current);
     back.current = undefined;
     if (!box) return;
-    if (start === undefined) {
-      // Opened or closed from outside (a reveal that sets the owner's state, not toggle): no motion,
-      // and none left running from before, so a close it interrupted never holds its clip.
+    const doc = box.ownerDocument;
+    if (start === undefined || isPageHidden(doc)) {
+      // Opened or closed from outside (a reveal that sets the owner's state, not toggle), or the page
+      // hid before commit: no motion, and none left running from before, so a close never holds its clip.
       delete box.dataset.folding;
       setHeld(false);
       return;
@@ -162,8 +177,11 @@ export function useFoldMotion<E extends HTMLElement>(
     // Finished, or cancelled from outside (the pane's animations turned off cancel every animation in
     // the page): either way the fold lands on its end state, the closing rows gone and the box unclipped.
     // A fold this hook replaced or stopped itself is no longer `run.current` and settles nothing.
+    let settled = false;
     const settle = () => {
-      if (run.current !== fold) return;
+      if (settled || run.current !== fold) return;
+      settled = true;
+      clearVisibility();
       if (open) {
         run.current = undefined;
         delete box.dataset.folding;
@@ -173,12 +191,25 @@ export function useFoldMotion<E extends HTMLElement>(
     };
     fold.onfinish = settle;
     fold.oncancel = settle;
+    if (typeof doc?.addEventListener === "function") {
+      stopVisibility.current = onPageVisibilityChange((hidden) => {
+        if (!hidden || run.current !== fold) return;
+        clearVisibility();
+        // Drop scrollBack directly so a hidden close settles at scrollTop = 0 without reading computed style.
+        const pendingBack = back.current;
+        back.current = undefined;
+        pendingBack?.animation.cancel();
+        fold.cancel();
+        if (!settled) settle();
+      }, doc);
+    }
   }, [open, ref]);
 
   // A close ended and its rows are gone: the box's own height is the end height now, so the held one
   // goes in the same commit, before the frame draws.
   useLayoutEffect(() => {
     if (held || open) return;
+    clearVisibility();
     const fold = run.current;
     run.current = undefined;
     fold?.cancel();
@@ -190,10 +221,13 @@ export function useFoldMotion<E extends HTMLElement>(
 
   useEffect(
     () => () => {
+      clearVisibility();
       const fold = run.current;
       run.current = undefined;
       fold?.cancel();
-      back.current?.animation.cancel();
+      const pendingBack = back.current;
+      back.current = undefined;
+      pendingBack?.animation.cancel();
     },
     [],
   );

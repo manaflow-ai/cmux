@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 type HostThemeWindow = Window & {
   cmuxTheme?: {
@@ -18,8 +19,32 @@ function readShellCardHeaderHeight(): number {
 
 function subscribe(onChange: () => void): () => void {
   if (typeof window === "undefined") return () => {};
-  window.addEventListener("cmux-theme", onChange);
-  return () => window.removeEventListener("cmux-theme", onChange);
+  const win = window;
+  const doc = win.document;
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    win.addEventListener("cmux-theme", onChange);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    win.removeEventListener("cmux-theme", onChange);
+  };
+  if (!isPageHidden(doc)) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+    } else {
+      attach();
+      onChange();
+    }
+  }, doc);
+  return () => {
+    stopVisibility();
+    detach();
+  };
 }
 
 /**

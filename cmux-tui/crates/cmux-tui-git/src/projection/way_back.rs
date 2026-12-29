@@ -193,7 +193,9 @@ pub(super) fn unsynced(state: &Path, prune: bool) -> anyhow::Result<Value> {
         .upper
         .iter()
         .filter(|entry| entry.kind != cmux_projection::manifest::Kind::Dir)
-        .fold((0u64, 0u64), |(files, bytes), entry| (files + 1, bytes + entry.size));
+        .fold((0u64, 0u64), |(files, bytes), entry| {
+            (files.saturating_add(1), bytes.saturating_add(entry.size))
+        });
     Ok(if prune {
         json!({"files": files, "bytes": bytes, "deleted": layer.whiteouts.len(),
         "kept_on_machine": {

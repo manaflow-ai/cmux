@@ -14,6 +14,7 @@
 // past ``LIVE_LINK_DEADLINE_MS``, says it cannot reach the machine, why, and when the app tries again
 // on its own (AgentPaneMachineLink.swift `EndedLinkRetry`): never a Retry the person must click.
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useLinkDownSaid } from "../afterDelay";
 import { reconnectingWordsKey } from "../composerStatusModel";
 import { PEER_LINK_DEADLINE_MS } from "../hostLine";
@@ -198,14 +199,53 @@ function usePast(start: number | undefined, ms: number): boolean {
       setPast(false);
       return;
     }
-    const left = start + ms - Date.now();
-    if (left <= 0) {
+    const now = Date.now();
+    const dueAt = start + ms;
+    if (dueAt <= now) {
       setPast(true);
       return;
     }
     setPast(false);
-    const timer = setTimeout(() => setPast(true), left);
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let done = false;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      done = true;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const finish = () => {
+      timer = undefined;
+      if (done) return;
+      stop();
+      setPast(true);
+    };
+    const arm = (at: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      // timeout: link-down elapsed deadline timer; hibernates while hidden.
+      timer = setTimeout(finish, left);
+    };
+    if (!isPageHidden()) arm(now);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [start, ms]);
   return start !== undefined && past;
 }

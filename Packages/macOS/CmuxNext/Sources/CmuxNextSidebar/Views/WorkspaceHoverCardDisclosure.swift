@@ -10,6 +10,45 @@ import CmuxNextIcons
 /// `WorkspaceTabHoverCardRow.fillOutset` past both edges, as a tab row's does.
 @MainActor
 final class WorkspaceHoverCardDisclosure: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct SizesKey: Equatable {
+        let captionSize: CGFloat
+        let disclosureHeight: CGFloat
+        let iconSize: CGFloat
+        let textInset: CGFloat
+        let smallIconSize: CGFloat
+        let isExpanded: Bool
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let fillOutset: CGFloat
+    }
+
+    private struct ColorsKey: Equatable {
+        let secondary: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct PaintKey: Equatable {
+        let fill: ColorKey?
+        let scale: CGFloat
+    }
+
     /// A row plus `space1` at the sidebar's density and text size (``SidebarHoverCardMetrics/disclosureHeight``).
     static var height: CGFloat { SidebarRowTokens.current.hoverCard.disclosureHeight }
     private var heightConstraint: NSLayoutConstraint?
@@ -20,8 +59,16 @@ final class WorkspaceHoverCardDisclosure: NSView {
     /// The hover and pressed fill, wider than the view by the rows' outset.
     let fillLayer = CALayer()
     private var tracking: NSTrackingArea?
-    private var isHovered = false { didSet { paint() } }
-    private var pressed = false { didSet { paint() } }
+    private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
+    private var pressed = false { didSet { if pressed != oldValue { paint() } } }
+    private var appliedSizesKey: SizesKey?
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedColorsKey: ColorsKey?
+    private var appliedPaintKey: PaintKey?
+    var onApplySizes: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onPaint: (@MainActor () -> Void)?
     var onPress: (() -> Void)?
 
     override var isFlipped: Bool { true }
@@ -29,13 +76,18 @@ final class WorkspaceHoverCardDisclosure: NSView {
     var title: String {
         get { label.stringValue }
         set {
+            guard label.stringValue != newValue else { return }
             label.stringValue = newValue
             setAccessibilityLabel(newValue)
         }
     }
 
     var isExpanded = false {
-        didSet { if isExpanded != oldValue { chevron.image = chevronImage(expanded: isExpanded) } }
+        didSet {
+            guard isExpanded != oldValue else { return }
+            chevron.image = chevronImage(expanded: isExpanded)
+            appliedSizesKey = nil
+        }
     }
     /// The chevron's image now (tests).
     var shownChevron: NSImage? { chevron.image }
@@ -93,12 +145,28 @@ final class WorkspaceHoverCardDisclosure: NSView {
     /// Takes the card's sizes at the sidebar's density and text size now; the card runs it on every configure.
     func applySizes() {
         let card = SidebarRowTokens.current.hoverCard
-        label.font = Typography.system(.default, size: card.captionSize, weight: .regular)
-        heightConstraint?.constant = card.disclosureHeight
-        chevronX?.constant = WorkspaceHoverCardView.iconSize / 2
-        labelX?.constant = WorkspaceHoverCardView.textInset
+        let iconSize = WorkspaceHoverCardView.iconSize
+        let textInset = WorkspaceHoverCardView.textInset
+        let smallIconSize = Metrics.smallIconSize
+        let key = SizesKey(
+            captionSize: card.captionSize,
+            disclosureHeight: card.disclosureHeight,
+            iconSize: iconSize,
+            textInset: textInset,
+            smallIconSize: smallIconSize,
+            isExpanded: isExpanded
+        )
+        if appliedSizesKey == key { return }
+        let font = Typography.system(.default, size: card.captionSize, weight: .regular)
+        if label.font != font { label.font = font }
+        if heightConstraint?.constant != card.disclosureHeight { heightConstraint?.constant = card.disclosureHeight }
+        if chevronX?.constant != iconSize / 2 { chevronX?.constant = iconSize / 2 }
+        if labelX?.constant != textInset { labelX?.constant = textInset }
         // The icon size is a tunable: a new one makes the chevron's images again.
-        chevron.image = chevronImage(expanded: isExpanded)
+        let image = chevronImage(expanded: isExpanded)
+        if chevron.image !== image { chevron.image = image }
+        appliedSizesKey = key
+        onApplySizes?()
     }
 
     /// A click from code (tests, the gallery, VoiceOver).
@@ -106,16 +174,44 @@ final class WorkspaceHoverCardDisclosure: NSView {
 
     override func layout() {
         super.layout()
+        let outset = WorkspaceTabHoverCardRow.fillOutset
+        let key = LayoutKey(bounds: bounds, fillOutset: outset)
+        if appliedLayoutKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fillLayer.frame = bounds.insetBy(dx: -WorkspaceTabHoverCardRow.fillOutset, dy: 0)
+        let frame = bounds.insetBy(dx: -outset, dy: 0)
+        if fillLayer.frame != frame { fillLayer.frame = frame }
         CATransaction.commit()
+        appliedLayoutKey = key
+        onLayoutPass?()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyColors()
     }
 
     func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            label.textColor = Palette.textSecondary
-            chevron.contentTintColor = Palette.textSecondary
+            let secondary = Palette.textSecondary
+            let key = ColorKey(secondary).map { ColorsKey(secondary: $0, scale: scale) }
+            if key == nil || appliedColorsKey != key {
+                label.textColor = secondary
+                chevron.contentTintColor = secondary
+                appliedColorsKey = key
+                onApplyColors?()
+            }
         }
         paint()
     }
@@ -144,9 +240,15 @@ final class WorkspaceHoverCardDisclosure: NSView {
     override func accessibilityPerformPress() -> Bool { onPress?(); return onPress != nil }
 
     private func paint() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
             let fill = pressed ? Palette.pressedFill : (isHovered ? Palette.hoverFill : .clear)
+            let fillKey = fill == .clear ? nil : ColorKey(fill)
+            let key: PaintKey? = (fill == .clear || fillKey != nil) ? PaintKey(fill: fillKey, scale: scale) : nil
+            if let key, appliedPaintKey == key { return }
             ChromeHover.paint(fillLayer, fill, animated: false)
+            appliedPaintKey = key
+            onPaint?()
         }
     }
 }

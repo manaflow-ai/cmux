@@ -28,9 +28,16 @@ pub fn descends_from_codex_app_server_daemon() -> bool {
     let mut pid = u32::try_from(unsafe { libc::getppid() }).ok();
     #[cfg(not(unix))]
     let mut pid: Option<u32> = None;
+    #[cfg(target_os = "macos")]
+    let mut scratch: Option<Vec<u8>> = None;
     for _ in 0..MAX_ANCESTORS {
         let Some(current) = pid.filter(|pid| *pid > 1) else { return false };
-        if process_arguments(current).is_some_and(|argv| is_codex_app_server_daemon(&argv)) {
+        #[cfg(target_os = "macos")]
+        let matched = mac_process_is_codex_daemon(current, &mut scratch);
+        #[cfg(not(target_os = "macos"))]
+        let matched =
+            process_arguments(current).is_some_and(|argv| is_codex_app_server_daemon(&argv));
+        if matched {
             return true;
         }
         pid = parent_process_id(current);
@@ -38,10 +45,31 @@ pub fn descends_from_codex_app_server_daemon() -> bool {
     false
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn is_codex_app_server_daemon(argv: &[String]) -> bool {
-    argv.iter().skip(1).any(|arg| arg == "app-server")
-        && (argv.iter().any(|arg| arg == "--managed-daemon")
-            || argv.first().is_some_and(|program| program.contains("/app-server-daemon/")))
+    is_codex_app_server_daemon_bytes(argv.iter().map(String::as_bytes))
+}
+
+fn is_codex_app_server_daemon_bytes<'a>(mut argv: impl Iterator<Item = &'a [u8]>) -> bool {
+    const DAEMON_PATH: &[u8] = b"/app-server-daemon/";
+    let Some(program) = argv.next() else {
+        return false;
+    };
+    let mut has_app_server = false;
+    let mut has_managed = program == b"--managed-daemon"
+        || program.windows(DAEMON_PATH.len()).any(|w| w == DAEMON_PATH);
+    for arg in argv {
+        if arg == b"app-server" {
+            has_app_server = true;
+        }
+        if arg == b"--managed-daemon" {
+            has_managed = true;
+        }
+        if has_app_server && has_managed {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(target_os = "linux")]
@@ -65,33 +93,29 @@ fn parent_process_id(pid: u32) -> Option<u32> {
 }
 
 #[cfg(target_os = "macos")]
-fn process_arguments(pid: u32) -> Option<Vec<String>> {
-    let pid = libc::c_int::try_from(pid).ok()?;
-    let mut arg_max: libc::c_int = 0;
-    let mut size = size_of::<libc::c_int>();
-    let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
-    // SAFETY: the out pointer and size describe `arg_max`.
-    let result = unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            mib.len() as libc::c_uint,
-            std::ptr::from_mut(&mut arg_max).cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
+fn mac_process_is_codex_daemon(pid: u32, scratch: &mut Option<Vec<u8>>) -> bool {
+    let Ok(pid) = libc::c_int::try_from(pid) else {
+        return false;
     };
-    if result != 0 {
-        return None;
-    }
-    let mut buffer = vec![0u8; usize::try_from(arg_max).ok()?];
+    let buffer = match scratch {
+        Some(buf) => buf,
+        None => {
+            let Some(arg_max) = crate::mac_arg_max() else {
+                return false;
+            };
+            scratch.insert(vec![0u8; arg_max])
+        }
+    };
     let mut size = buffer.len();
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let Ok(mib_len) = libc::c_uint::try_from(mib.len()) else {
+        return false;
+    };
     // SAFETY: the out pointer and size describe `buffer`.
     let result = unsafe {
         libc::sysctl(
             mib.as_mut_ptr(),
-            mib.len() as libc::c_uint,
+            mib_len,
             buffer.as_mut_ptr().cast(),
             &mut size,
             std::ptr::null_mut(),
@@ -99,23 +123,40 @@ fn process_arguments(pid: u32) -> Option<Vec<String>> {
         )
     };
     if result != 0 {
-        return None;
+        return false;
     }
     // Layout: argc (int), the executable path, NUL padding, then argc
     // NUL-terminated arguments followed by the environment.
-    let buffer = buffer.get(..size)?;
-    let argc = usize::try_from(i32::from_ne_bytes(buffer.get(..4)?.try_into().ok()?)).ok()?;
-    let mut rest = buffer.get(4..)?;
-    let path_end = rest.iter().position(|byte| *byte == 0)?;
-    rest = &rest[path_end..];
-    let start = rest.iter().position(|byte| *byte != 0)?;
-    rest = &rest[start..];
-    let argv: Vec<String> = rest
-        .split(|byte| *byte == 0)
-        .take(argc)
-        .map(|arg| String::from_utf8_lossy(arg).into_owned())
-        .collect();
-    (argv.len() == argc).then_some(argv)
+    let Some(buffer) = buffer.get(..size) else {
+        return false;
+    };
+    let Some(argc) = buffer
+        .get(..4)
+        .and_then(|b| <[u8; 4]>::try_from(b).ok())
+        .and_then(|b| usize::try_from(i32::from_ne_bytes(b)).ok())
+    else {
+        return false;
+    };
+    let Some(rest) = buffer.get(4..) else {
+        return false;
+    };
+    let Some(path_end) = rest.iter().position(|byte| *byte == 0) else {
+        return false;
+    };
+    let Some(rest) = rest.get(path_end..) else {
+        return false;
+    };
+    let Some(start) = rest.iter().position(|byte| *byte != 0) else {
+        return false;
+    };
+    let Some(rest) = rest.get(start..) else {
+        return false;
+    };
+    let mut seen = 0usize;
+    let matched = is_codex_app_server_daemon_bytes(
+        rest.split(|byte| *byte == 0).take(argc).inspect(|_| seen = seen.saturating_add(1)),
+    );
+    matched && (seen == argc || rest.split(|byte| *byte == 0).take(argc).count() == argc)
 }
 
 #[cfg(target_os = "macos")]

@@ -427,8 +427,18 @@ export function useDiffComments({
   );
 
   const removeUnchanged = (cleared: readonly string[], versions: Record<string, string>) => {
-    const current = new Map(latestState.current.comments.map((comment) => [comment.id, comment.updatedAt]));
-    const ids = cleared.filter((id) => current.get(id) === versions[id]);
+    if (cleared.length === 0) return;
+    const current = new Map<string, string>();
+    const list = latestState.current.comments;
+    for (let i = 0; i < list.length; i += 1) {
+      const comment = list[i]!;
+      current.set(comment.id, comment.updatedAt);
+    }
+    const ids: string[] = [];
+    for (let i = 0; i < cleared.length; i += 1) {
+      const id = cleared[i]!;
+      if (current.get(id) === versions[id]) ids.push(id);
+    }
     if (ids.length > 0) dispatch({ type: "remove-comments", ids });
   };
 
@@ -446,15 +456,24 @@ export function useDiffComments({
     // still listed, edited or not: the host finds the review that opid posted (its marker) instead of
     // posting the same drafts again under a new one; a draft edited since stays for the next post.
     const pending = fresh ? undefined : pendingPosts.current.get(targetRepoRoot);
-    const listed = new Set(comments.map((comment) => comment.id));
-    const batch =
-      pending != null && pending.ids.some((id) => listed.has(id))
-        ? pending
-        : nextBatch(undefined, comments, (ids, versions) => ({
-            ids,
-            versions,
-            opid: postOpid(targetRepoRoot, ids, versions),
-          }));
+    let reusePending = false;
+    if (pending != null) {
+      const listed = new Set<string>();
+      for (let i = 0; i < comments.length; i += 1) listed.add(comments[i]!.id);
+      for (let i = 0; i < pending.ids.length; i += 1) {
+        if (listed.has(pending.ids[i]!)) {
+          reusePending = true;
+          break;
+        }
+      }
+    }
+    const batch = reusePending
+      ? pending!
+      : nextBatch(undefined, comments, (ids, versions) => ({
+          ids,
+          versions,
+          opid: postOpid(targetRepoRoot, ids, versions),
+        }));
     pendingPosts.current.set(targetRepoRoot, batch);
     loadGeneration.current += 1;
     setPostState("posting");
@@ -520,16 +539,30 @@ export function useDiffComments({
  * drafts never go out as a second review on purpose.
  */
 function postOpid(repoRoot: string, ids: readonly string[], versions: Record<string, string>): string {
-  const text = [repoRoot, ...[...ids].sort().map((id) => `${id}@${versions[id] ?? ""}`)].join("\n");
-  // Two FNV-1a hashes of the text, 64 bits together: a key, not a secret.
-  const hash = (seed: number) => {
-    let value = seed;
-    for (let index = 0; index < text.length; index += 1) {
-      value = Math.imul(value ^ text.charCodeAt(index), 16777619) >>> 0;
+  const sorted = ids.slice();
+  if (sorted.length > 1) sorted.sort();
+  // Two FNV-1a hashes streamed across `repoRoot + "\n" + sorted "id@version" lines`, 64 bits together.
+  let h1 = 2166136261;
+  let h2 = 84696351;
+  const feed = (str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      const c = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ c, 16777619) >>> 0;
     }
-    return value.toString(16).padStart(8, "0");
   };
-  return `diff-review-${hash(2166136261)}${hash(84696351)}`;
+  feed(repoRoot);
+  for (let i = 0; i < sorted.length; i += 1) {
+    const id = sorted[i]!;
+    h1 = Math.imul(h1 ^ 10, 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ 10, 16777619) >>> 0;
+    feed(id);
+    h1 = Math.imul(h1 ^ 64, 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ 64, 16777619) >>> 0;
+    const version = versions[id];
+    if (version) feed(version);
+  }
+  return `diff-review-${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
 
 function localCommentRecord(input: Omit<DiffCommentRecord, "id" | "createdAt" | "updatedAt">): DiffCommentRecord {

@@ -14,6 +14,9 @@ public nonisolated struct PageID {
     /// descriptor asks for (``PageDescriptor``).
     public static var firstParty: Set<String> { FirstPartyPages.ids }
 
+    /// Every first-party document built into the app bundle (`FirstPartyPages.shippedIDs`).
+    public static var shipped: Set<String> { FirstPartyPages.shippedIDs }
+
     /// Whether `id` is a first-party page in the table (it gets first-party access).
     public static func isFirstParty(_ id: String) -> Bool {
         firstParty.contains(id.lowercased())

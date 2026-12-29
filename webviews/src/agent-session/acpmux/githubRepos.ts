@@ -174,7 +174,8 @@ export function githubStatusFromReply(reply: unknown): GitHubStatus {
     raw.progress === "requested"
       ? raw.progress
       : undefined;
-  const account = typeof raw.account === "string" && raw.account.trim() ? raw.account.trim() : undefined;
+  const rawAccount = typeof raw.account === "string" ? raw.account.trim() : "";
+  const account = rawAccount || undefined;
   const githubAuthMode = readCloudGitHubAuthMode(raw.github_auth_mode);
   const useMyGitHubLogin = typeof raw.use_my_github_login === "boolean" ? raw.use_my_github_login : undefined;
   const localAccount = readLocalGitHubAccount(raw.local_account);
@@ -214,31 +215,116 @@ const CONNECT_REFUSAL_REASON: Record<string, GitHubUnavailableReason> = {
 };
 
 export function githubReposFromReply(reply: unknown): { repos: GitHubRepo[]; truncated: boolean } {
-  const raw = (reply ?? {}) as { repos?: unknown; truncated?: unknown };
+  if (!reply || typeof reply !== "object") return { repos: [], truncated: false };
+  const raw = reply as { repos?: unknown; truncated?: unknown };
+  const list = raw.repos;
   const repos: GitHubRepo[] = [];
-  const seen = new Set<string>();
-  for (const item of Array.isArray(raw.repos) ? raw.repos : []) {
-    const row = (item ?? {}) as { full_name?: unknown; private?: unknown; default_branch?: unknown };
-    const fullName = githubRepository(row.full_name);
-    if (!fullName || fullName !== row.full_name || seen.has(fullName)) continue;
-    seen.add(fullName);
-    repos.push({
-      fullName,
-      private: row.private === true,
-      defaultBranch: typeof row.default_branch === "string" && row.default_branch ? row.default_branch : null,
-    });
+  if (Array.isArray(list) && list.length > 0) {
+    const seen = new Set<string>();
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      if (!item || typeof item !== "object") continue;
+      const row = item as { full_name?: unknown; private?: unknown; default_branch?: unknown };
+      const fullName = githubRepository(row.full_name);
+      if (!fullName || fullName !== row.full_name || seen.has(fullName)) continue;
+      seen.add(fullName);
+      repos.push({
+        fullName,
+        private: row.private === true,
+        defaultBranch: typeof row.default_branch === "string" && row.default_branch ? row.default_branch : null,
+      });
+    }
   }
   return { repos, truncated: raw.truncated === true };
 }
 
+const REPO_WS_RE = /\s/;
+const repoLowerCache = new WeakMap<readonly GitHubRepo[], { orig: string[]; lower: string[] }>();
+
+function isRepoWsAt(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c <= 32) return c === 32 || (c >= 9 && c <= 13);
+  if (c < 128) return false;
+  return c === 0x00a0 || c === 0xfeff || (c >= 0x2000 && c <= 0x200a) || REPO_WS_RE.test(text[index]!);
+}
+
+function loweredRepoNames(repos: readonly GitHubRepo[]): { orig: string[]; lower: string[] } {
+  let cached = repoLowerCache.get(repos);
+  const len = repos.length;
+  if (!cached) {
+    const orig: string[] = [];
+    const lower: string[] = [];
+    for (let i = 0; i < len; i += 1) {
+      const name = repos[i]!.fullName;
+      orig.push(name);
+      lower.push(name.toLowerCase());
+    }
+    cached = { orig, lower };
+    repoLowerCache.set(repos, cached);
+    return cached;
+  }
+  if (cached.orig.length !== len) {
+    cached.orig.length = len;
+    cached.lower.length = len;
+  }
+  return cached;
+}
+
 /// The loaded repositories that match the menu's search: every word in `owner/name`.
 export function matchingRepos(repos: readonly GitHubRepo[], query: string): GitHubRepo[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [...repos];
-  return repos.filter((repo) => {
-    const name = repo.fullName.toLowerCase();
-    return words.every((word) => name.includes(word));
-  });
+  const qLen = query.length;
+  let i = 0;
+  let firstWord: string | undefined;
+  let extraWords: string[] | undefined;
+  while (i < qLen) {
+    while (i < qLen && isRepoWsAt(query, i)) i += 1;
+    if (i >= qLen) break;
+    const start = i;
+    i += 1;
+    while (i < qLen && !isRepoWsAt(query, i)) i += 1;
+    const word = query.slice(start, i).toLowerCase();
+    if (firstWord === undefined) firstWord = word;
+    else (extraWords ??= []).push(word);
+  }
+  if (firstWord === undefined) return repos.slice();
+  const len = repos.length;
+  if (len === 0) return [];
+  const cache = loweredRepoNames(repos);
+  const { orig, lower } = cache;
+  const matched: GitHubRepo[] = [];
+  if (extraWords === undefined) {
+    for (let r = 0; r < len; r += 1) {
+      const repo = repos[r]!;
+      let lowerName = lower[r];
+      if (orig[r] !== repo.fullName || lowerName === undefined) {
+        orig[r] = repo.fullName;
+        lowerName = repo.fullName.toLowerCase();
+        lower[r] = lowerName;
+      }
+      if (lowerName.includes(firstWord)) matched.push(repo);
+    }
+    return matched;
+  }
+  const extraCount = extraWords.length;
+  for (let r = 0; r < len; r += 1) {
+    const repo = repos[r]!;
+    let lowerName = lower[r];
+    if (orig[r] !== repo.fullName || lowerName === undefined) {
+      orig[r] = repo.fullName;
+      lowerName = repo.fullName.toLowerCase();
+      lower[r] = lowerName;
+    }
+    if (!lowerName.includes(firstWord)) continue;
+    let ok = true;
+    for (let w = 0; w < extraCount; w += 1) {
+      if (!lowerName.includes(extraWords[w]!)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) matched.push(repo);
+  }
+  return matched;
 }
 
 /// What the folder menu does with the Add project palette a Connect to GitHub closed (FolderPopover's reopen), at a
@@ -267,19 +353,81 @@ type Call = (method: string, params: Record<string, unknown>) => Promise<unknown
 /// How a Cloud start card's Connect GitHub ended (``createGitHubPicker`` `connectRepo`).
 export type ConnectOutcome = "opened" | "connected" | "failed" | "busy";
 
+function startsWithAsciiCI(text: string, pos: number, end: number, lowerPrefix: string): boolean {
+  const pLen = lowerPrefix.length;
+  if (pos + pLen > end) return false;
+  for (let i = 0; i < pLen; i += 1) {
+    const c = text.charCodeAt(pos + i);
+    const lc = c >= 65 && c <= 90 ? c + 32 : c;
+    if (lc !== lowerPrefix.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+function isAsciiAlnum(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
 /// `owner/name` from a Cloud start's repository (`owner/name`, `github:owner/name` or a github.com URL); undefined for
 /// anything else, so only a repository name reaches the host's `github.connect`.
 export function githubFullName(value: string | undefined): string | undefined {
   if (!value) return undefined;
-  const text = value
-    .trim()
-    .replace(/^github:/i, "")
-    .replace(/^(?:https?:\/\/|git@)github\.com[/:]/i, "")
-    .replace(/\.git$/i, "")
-    .replace(/\/+$/, "");
-  return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/.test(text) && !/\/\.{1,2}$/.test(text)
-    ? text
-    : undefined;
+  let start = 0;
+  let end = value.length;
+  while (start < end && isRepoWsAt(value, start)) start += 1;
+  while (end > start && isRepoWsAt(value, end - 1)) end -= 1;
+  if (start >= end) return undefined;
+  let c0 = value.charCodeAt(start) | 32;
+  if (c0 === 103 /* g */ && startsWithAsciiCI(value, start, end, "github:")) {
+    start += 7;
+    if (start >= end) return undefined;
+    c0 = value.charCodeAt(start) | 32;
+  }
+  if (c0 === 104 /* h */) {
+    if (startsWithAsciiCI(value, start, end, "https://github.com")) {
+      const sep = start + 18 < end ? value.charCodeAt(start + 18) : -1;
+      if (sep === 47 || sep === 58) start += 19;
+    } else if (startsWithAsciiCI(value, start, end, "http://github.com")) {
+      const sep = start + 17 < end ? value.charCodeAt(start + 17) : -1;
+      if (sep === 47 || sep === 58) start += 18;
+    }
+  } else if (c0 === 103 /* g */ && startsWithAsciiCI(value, start, end, "git@github.com")) {
+    const sep = start + 14 < end ? value.charCodeAt(start + 14) : -1;
+    if (sep === 47 || sep === 58) start += 15;
+  }
+  if (
+    end - start >= 4 &&
+    value.charCodeAt(end - 4) === 46 &&
+    (value.charCodeAt(end - 1) | 32) === 116 &&
+    (value.charCodeAt(end - 2) | 32) === 105 &&
+    (value.charCodeAt(end - 3) | 32) === 103
+  ) {
+    end -= 4;
+  }
+  while (end > start && value.charCodeAt(end - 1) === 47) end -= 1;
+  const totalLen = end - start;
+  if (totalLen < 3 || totalLen > 140) return undefined;
+  const slash = value.indexOf("/", start);
+  if (slash <= start || slash >= end - 1) return undefined;
+  const ownerLen = slash - start;
+  const repoLen = end - slash - 1;
+  if (ownerLen > 39 || repoLen > 100) return undefined;
+  if (!isAsciiAlnum(value.charCodeAt(start))) return undefined;
+  for (let i = start + 1; i < slash; i += 1) {
+    const c = value.charCodeAt(i);
+    if (!isAsciiAlnum(c) && c !== 45 /* - */) return undefined;
+  }
+  for (let i = slash + 1; i < end; i += 1) {
+    const c = value.charCodeAt(i);
+    if (!isAsciiAlnum(c) && c !== 46 /* . */ && c !== 95 /* _ */ && c !== 45 /* - */) return undefined;
+  }
+  if (
+    (repoLen === 1 && value.charCodeAt(slash + 1) === 46) ||
+    (repoLen === 2 && value.charCodeAt(slash + 1) === 46 && value.charCodeAt(slash + 2) === 46)
+  ) {
+    return undefined;
+  }
+  return start === 0 && end === value.length ? value : value.slice(start, end);
 }
 
 /// The host's word that GitHub changed under this page (the app finished an install GitHub handed back to it, #46018):
@@ -323,7 +471,8 @@ export function createGitHubPicker(
   // other reason (the menu opening before Connect) does not.
   let checksWanted = false;
   const settleWanted = (wanted: string, repos: readonly GitHubRepo[], truncated: boolean, query: string | null) => {
-    const found = repos.find((repo) => repo.fullName.toLowerCase() === wanted.toLowerCase());
+    const wantedLower = wanted.toLowerCase();
+    const found = repos.find((repo) => repo.fullName.toLowerCase() === wantedLower);
     if (found) {
       checksWanted = false;
       set({ wanted: undefined, missing: undefined, returned: found.fullName });

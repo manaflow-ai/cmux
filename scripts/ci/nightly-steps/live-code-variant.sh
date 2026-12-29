@@ -52,8 +52,13 @@ case "$cmd" in
     # interposable list, the bind check and the .o index.
     keep=(modules xcodebuild.log xcodebuild-relink.log interposable.txt cost.json objects.sha256 build.json)
     for f in exports-2.txt binds-2.txt fixups-2.txt named-2.txt missing-2.txt; do [[ ! -f "$o/$f" ]] || keep+=("$f"); done
-    tar -C "$o" -czf "$out/live-code-modules-$commit.tar.gz" "${keep[@]}"
-    tar -C "$o" -czf "$out/overlay.tar.gz" app build.json
+    if command -v pigz >/dev/null 2>&1; then
+      tar -C "$o" -cf - "${keep[@]}" | pigz -1 > "$out/live-code-modules-$commit.tar.gz"
+      tar -C "$o" -cf - app build.json | pigz -1 > "$out/overlay.tar.gz"
+    else
+      GZIP=-1 tar -C "$o" -czf "$out/live-code-modules-$commit.tar.gz" "${keep[@]}"
+      GZIP=-1 tar -C "$o" -czf "$out/overlay.tar.gz" app build.json
+    fi
     ls -l "$out"
     ;;
   built)
@@ -95,7 +100,12 @@ case "$cmd" in
     [[ "$build" =~ ^[0-9]+$ ]] || die "BUILD must be a number, not '$build'"
     curl -fsSL --retry 5 --speed-limit 1000 --speed-time 120 -o nightly.dmg \
       "${NIGHTLY_NEXT_FEED_BASE:?}/$prefix-arm64-$build.dmg"
-    mkdir overlay && tar -C overlay -xzf "$art/overlay.tar.gz"
+    mkdir overlay
+    if command -v pigz >/dev/null 2>&1; then
+      pigz -dc "$art/overlay.tar.gz" | tar -C overlay -xf -
+    else
+      tar -C overlay -xzf "$art/overlay.tar.gz"
+    fi
     ents="$(bash "$0" graft nightly.dmg overlay "$PWD/variant/")"
     app="$(find "$PWD/variant" -mindepth 1 -maxdepth 1 -name '*.app' -type d)"
     [[ -n "$app" && "$app" != *$'\n'* ]] || die "the graft left not exactly one app in $PWD/variant"
@@ -108,13 +118,22 @@ case "$cmd" in
     app="$(find "$PWD/variant" -mindepth 1 -maxdepth 1 -name '*.app' -type d)"
     mkdir -p "$(dirname "$out")"
     # tar keeps the bundle's symlinks and modes; the signer re-seals exactly this tree.
-    tar -C "$PWD/variant" -czf "$out" .
+    if command -v pigz >/dev/null 2>&1; then
+      tar -C "$PWD/variant" -cf - . | pigz -1 > "$out"
+    else
+      GZIP=-1 tar -C "$PWD/variant" -czf "$out" .
+    fi
     echo "app=$(basename "$app")" >> "${GITHUB_OUTPUT:?}"
     ;;
   unpack-sign)
     tarball="${1:?TAR}" prefix="${2:?PREFIX}" build="${3:?BUILD}"
     [[ ! -e "$PWD/variant" ]] || die "$PWD/variant exists"
-    mkdir "$PWD/variant" && tar -C "$PWD/variant" -xzf "$tarball"
+    mkdir "$PWD/variant"
+    if command -v pigz >/dev/null 2>&1; then
+      pigz -dc "$tarball" | tar -C "$PWD/variant" -xf -
+    else
+      tar -C "$PWD/variant" -xzf "$tarball"
+    fi
     app="$(find "$PWD/variant" -mindepth 1 -maxdepth 1 -name '*.app' -type d)"
     [[ -n "$app" && "$app" != *$'\n'* ]] || die "$tarball holds not exactly one app"
     ents="$PWD/variant/nightly.entitlements"

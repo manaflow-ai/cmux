@@ -1,5 +1,5 @@
+import CmuxNextCompat
 package import Foundation
-import CmuxNextWakeups
 import Observation
 
 /// The key requests agents sent with `cmux keys request NAME` (control method `keys.request`,

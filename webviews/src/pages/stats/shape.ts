@@ -4,6 +4,58 @@ import type { DayStats, StatsSummary } from "./types";
 import { intl } from "../../ui/intl";
 
 const DAY_MS = 86_400_000;
+const UNIT_HOUR_OPTS: Intl.NumberFormatOptions = { style: "unit", unit: "hour", unitDisplay: "narrow" };
+const UNIT_MINUTE_OPTS: Intl.NumberFormatOptions = { style: "unit", unit: "minute", unitDisplay: "narrow" };
+const UNIT_SECOND_OPTS: Intl.NumberFormatOptions = { style: "unit", unit: "second", unitDisplay: "narrow" };
+const UNIT_DAY_OPTS: Intl.NumberFormatOptions = { style: "unit", unit: "day", unitDisplay: "long" };
+const DAY_FORMAT_OPTS: Intl.DateTimeFormatOptions = {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+};
+const STRIP_DAY_OPTS: Intl.DateTimeFormatOptions = { day: "numeric", timeZone: "UTC" };
+const STRIP_WEEKDAY_OPTS: Intl.DateTimeFormatOptions = { weekday: "short", timeZone: "UTC" };
+const HOUR_FORMAT_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", timeZone: "UTC" };
+
+function parseUtcIsoDay(day: string): number {
+  if (day.length === 10 && day.charCodeAt(4) === 45 && day.charCodeAt(7) === 45) {
+    const y0 = day.charCodeAt(0) - 48;
+    const y1 = day.charCodeAt(1) - 48;
+    const y2 = day.charCodeAt(2) - 48;
+    const y3 = day.charCodeAt(3) - 48;
+    const m0 = day.charCodeAt(5) - 48;
+    const m1 = day.charCodeAt(6) - 48;
+    const d0 = day.charCodeAt(8) - 48;
+    const d1 = day.charCodeAt(9) - 48;
+    if (
+      y0 >= 0 &&
+      y0 <= 9 &&
+      y1 >= 0 &&
+      y1 <= 9 &&
+      y2 >= 0 &&
+      y2 <= 9 &&
+      y3 >= 0 &&
+      y3 <= 9 &&
+      m0 >= 0 &&
+      m0 <= 9 &&
+      m1 >= 0 &&
+      m1 <= 9 &&
+      d0 >= 0 &&
+      d0 <= 9 &&
+      d1 >= 0 &&
+      d1 <= 9
+    ) {
+      const year = y0 * 1000 + y1 * 100 + y2 * 10 + y3;
+      const month = m0 * 10 + m1;
+      const date = d0 * 10 + d1;
+      if (month >= 1 && month <= 12 && date >= 1 && date <= 31) {
+        return Date.UTC(year, month - 1, date);
+      }
+    }
+  }
+  return Date.parse(`${day}T00:00:00Z`);
+}
 
 export function formatCount(value: number, language: string): string {
   return intl.NumberFormat(language).format(value);
@@ -12,24 +64,22 @@ export function formatCount(value: number, language: string): string {
 /** `3h 20m`, `45m`, `0m` in the person's language. */
 export function formatDuration(ms: number, language: string): string {
   const minutes = Math.round(ms / 60_000);
-  const unit = (value: number, name: "hour" | "minute") =>
-    intl.NumberFormat(language, { style: "unit", unit: name, unitDisplay: "narrow" }).format(value);
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  if (hours === 0) return unit(rest, "minute");
-  return rest === 0 ? unit(hours, "hour") : `${unit(hours, "hour")} ${unit(rest, "minute")}`;
+  if (hours === 0) return intl.NumberFormat(language, UNIT_MINUTE_OPTS).format(rest);
+  const h = intl.NumberFormat(language, UNIT_HOUR_OPTS).format(hours);
+  return rest === 0 ? h : `${h} ${intl.NumberFormat(language, UNIT_MINUTE_OPTS).format(rest)}`;
 }
 
 /** A permission wait: `12s`, `4m 5s` under ten minutes, else as `formatDuration`. */
 export function formatWait(ms: number, language: string): string {
   const total = Math.round(ms / 1000);
   if (total >= 600) return formatDuration(ms, language);
-  const unit = (value: number, name: "minute" | "second") =>
-    intl.NumberFormat(language, { style: "unit", unit: name, unitDisplay: "narrow" }).format(value);
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;
-  if (minutes === 0) return unit(seconds, "second");
-  return seconds === 0 ? unit(minutes, "minute") : `${unit(minutes, "minute")} ${unit(seconds, "second")}`;
+  if (minutes === 0) return intl.NumberFormat(language, UNIT_SECOND_OPTS).format(seconds);
+  const m = intl.NumberFormat(language, UNIT_MINUTE_OPTS).format(minutes);
+  return seconds === 0 ? m : `${m} ${intl.NumberFormat(language, UNIT_SECOND_OPTS).format(seconds)}`;
 }
 
 /** One row of the Attention section: a wait in ms, a count, or a ratio. */
@@ -64,19 +114,12 @@ export function attentionRows(summary: StatsSummary): AttentionRow[] {
 
 /** `5 days` in the person's language. */
 export function formatDays(days: number, language: string): string {
-  return intl.NumberFormat(language, { style: "unit", unit: "day", unitDisplay: "long" }).format(days);
+  return intl.NumberFormat(language, UNIT_DAY_OPTS).format(days);
 }
 
 /** `Mon, Oct 12` for a `YYYY-MM-DD` day, in the person's language. */
 export function formatDay(day: string, language: string): string {
-  return intl
-    .DateTimeFormat(language, {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      timeZone: "UTC",
-    })
-    .format(new Date(`${day}T00:00:00Z`));
+  return intl.DateTimeFormat(language, DAY_FORMAT_OPTS).format(parseUtcIsoDay(day));
 }
 
 /**
@@ -85,17 +128,12 @@ export function formatDay(day: string, language: string): string {
  */
 export function stripLabel(day: string, fromEnd: number, rangeDays: number, language: string): string {
   if (rangeDays > 7 && fromEnd % 7 !== 0) return "";
-  return intl
-    .DateTimeFormat(language, {
-      ...(rangeDays > 7 ? { day: "numeric" } : { weekday: "short" }),
-      timeZone: "UTC",
-    })
-    .format(new Date(`${day}T00:00:00Z`));
+  return intl.DateTimeFormat(language, rangeDays > 7 ? STRIP_DAY_OPTS : STRIP_WEEKDAY_OPTS).format(parseUtcIsoDay(day));
 }
 
 /** `1 PM` or `13 Uhr` for an hour of the day, in the person's language. */
 export function formatHour(hour: number, language: string): string {
-  return intl.DateTimeFormat(language, { hour: "numeric", timeZone: "UTC" }).format(Date.UTC(2026, 0, 1, hour));
+  return intl.DateTimeFormat(language, HOUR_FORMAT_OPTS).format(Date.UTC(2026, 0, 1, hour));
 }
 
 export interface HeatCell {
