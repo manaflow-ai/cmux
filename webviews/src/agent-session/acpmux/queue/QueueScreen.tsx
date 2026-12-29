@@ -1,4 +1,5 @@
 // Waiting on you (History > Waiting on you): every approval, plan, question and pull request that
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 // waits on the person, across agents and machines, highest score first (queueModel.ts). Keyboard
 // first: j/k or the arrows move, Return goes to the chat, `x` copies the audit trail, and the app's
 // permission shortcuts (Allow Once, Deny) answer the selected row: allow or deny once, or accept a
@@ -131,10 +132,28 @@ export function QueueScreen({
   const current = index >= 0 ? items[index] : undefined;
   if (index >= 0 && index !== lastIndex) setLastIndex(index);
   useEffect(() => {
-    list.current?.focus({ preventScroll: true });
+    const node = list.current;
+    if (!node || isPageHidden(node.ownerDocument)) return;
+    node.focus({ preventScroll: true });
   }, []);
   useLayoutEffect(() => {
-    if (current) document.getElementById(rowId(current.id))?.scrollIntoView({ block: "nearest" });
+    if (!current) return;
+    const doc = list.current?.ownerDocument ?? document;
+    const scrollCurrent = () => {
+      doc.getElementById(rowId(current.id))?.scrollIntoView({ block: "nearest" });
+    };
+    if (!isPageHidden(doc)) {
+      scrollCurrent();
+      return;
+    }
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stop();
+      stop = () => {};
+      scrollCurrent();
+    }, doc);
+    return () => stop();
   }, [current]);
 
   const settle = useCallback(
