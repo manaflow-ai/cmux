@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52414435910",
+  "recorded_at": "2026-12-29T00:24:46Z",
+  "reason": "cmux-tui fd7ddb84ccf9 changes the image's cmux-tui (pinned bacded10885e)",
+  "dry_run": false,
+  "cmux_tui": "fd7ddb84ccf9ebdf12a3f9c43c845ae0535fe835",
+  "fixes": [
+    {
+      "sha": "5ba1cf3b17532a87acf35ed95a23aa3f8a9856d7",
+      "mergedAt": "2026-12-28T15:31:53-08:00",
+      "subject": "build(rust): consolidate 9 Rust crate integration test suites from 51 to 28 binaries (wave 62) (#90669)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T00:24:46Z",
+    "snapshot_id": "sh-b10e4032cff34564bfdc39c777094342",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52414435910): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d9f6e3c3a381d9096717e05aeac142529d3f221f",
+    "image": "cloud-native-auto-fd7ddb84-52414435910-1",
+    "revision": "ci-52414435910-1",
+    "at": "2026-12-29T00:24:46Z"
+  },
+  "rolled_back": false
+}
