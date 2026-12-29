@@ -120,5 +120,15 @@ class TabReadTest(unittest.TestCase):
         self.assertNotIn("x", got[0])
 
 
+class LaunchEnvTest(unittest.TestCase):
+    """A private NIGHTLY replay must disable Sparkle auto-update so the updater never quits the app mid-replay."""
+
+    def test_launch_values_disable_auto_update(self) -> None:
+        values = replay.launch_values("/tmp/c.sock", Path("/tmp/state"), Path("/tmp/cmux-next.json"))
+        self.assertEqual(values["CMUX_DISABLE_AUTO_UPDATE"], "1")
+        self.assertEqual(values["CMUX_NEXT_ALLOW_SECOND_INSTANCE"], "1")
+        self.assertEqual(values["CMUX_NEXT_NO_ACTIVATE"], "1")
+
+
 if __name__ == "__main__":
     unittest.main()

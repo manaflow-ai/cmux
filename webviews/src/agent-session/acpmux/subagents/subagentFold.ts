@@ -83,6 +83,14 @@ function toolSummaryKey(u: NonNullable<ChildEntry["update"]>): string {
   return `${keyField(u.title)},${keyField(u.name)},${keyField(u.description ?? u.rawInput?.description)},${keyField(u.command ?? u.rawInput?.command)},${keyField(u.inputSummary)},${keyField(u.kind)},${keyField(u.status)},${keyField(u.exitCode)},${keyField(u.startedAt)},${keyField(u.background ?? u.rawInput?.run_in_background)},${keyField(u.rawInput)}`;
 }
 /// Folds a session's subagent records out of its transcript into group rows where each started.
+function pruneOwnerCalls(set: Set<string>, ids: ReadonlySet<string>): void {
+  if (set.size === 0) return;
+  for (const key of set) {
+    const sep = key.indexOf("\u0000");
+    if (sep >= 0 && ids.has(key.slice(0, sep))) set.delete(key);
+  }
+}
+
 export class SubagentFold {
   readonly progressSource = new AgentProgressStore();
   private readonly agents = new Map<string, Subagent>();
@@ -178,8 +186,16 @@ export class SubagentFold {
     const phantom = this.agents.get(id);
     if (phantom) this.dropPhantom(id);
     // Children can name the root as parent though it never gets a row.
-    const promoted = [...this.agents.values()].filter((agent) => agent.parent === id);
-    for (const agent of promoted) this.moveAgent(agent, null);
+    let promoted: Subagent[] | undefined;
+    for (const agent of this.agents.values()) {
+      if (agent.parent === id) {
+        if (promoted) promoted.push(agent);
+        else promoted = [agent];
+      }
+    }
+    if (promoted) {
+      for (let i = 0; i < promoted.length; i += 1) this.moveAgent(promoted[i]!, null);
+    }
     return named;
   }
   /// Drops subagents only records a chat let go of named (direct.ts `dropHeldRun`): their group rows
@@ -187,13 +203,15 @@ export class SubagentFold {
   /// batch joining) or hold memory. O(what they left) plus a walk of the per-call sets.
   forget(ids: ReadonlySet<string>): void {
     if (ids.size === 0) return;
+    let singleGroup: Group | undefined;
+    let touchedGroups: Set<Group> | undefined;
     for (const id of ids) {
       const group = this.groupOf.get(id);
       if (group) {
-        group.ids = group.ids.filter((child) => !ids.has(child));
-        if (group.ids.length === 0) {
-          this.changed.delete(group);
-          if (this.open === group) this.open = undefined;
+        if (touchedGroups) touchedGroups.add(group);
+        else if (singleGroup === undefined) singleGroup = group;
+        else if (singleGroup !== group) {
+          touchedGroups = new Set<Group>([singleGroup, group]);
         }
       }
       this.agents.delete(id);
@@ -213,16 +231,41 @@ export class SubagentFold {
       this.latestCall.delete(id);
       this.called.delete(id);
     }
-    for (const map of [this.spawnedBy, this.runs, this.children])
-      for (const [key, agent] of map) if (ids.has(agent)) map.delete(key);
-    const owner = (key: string) => key.slice(0, key.indexOf("\u0000"));
-    for (const set of [this.shellCalls, this.bareShellCalls, this.calls, this.openCalls, this.hiddenCalls])
-      for (const key of set) if (key.includes("\u0000") && ids.has(owner(key))) set.delete(key);
+    if (touchedGroups) {
+      for (const group of touchedGroups) this.pruneGroupIds(group, ids);
+    } else if (singleGroup) {
+      this.pruneGroupIds(singleGroup, ids);
+    }
+    if (this.spawnedBy.size > 0)
+      for (const [key, agent] of this.spawnedBy) if (ids.has(agent)) this.spawnedBy.delete(key);
+    if (this.runs.size > 0) for (const [key, agent] of this.runs) if (ids.has(agent)) this.runs.delete(key);
+    if (this.children.size > 0) for (const [key, agent] of this.children) if (ids.has(agent)) this.children.delete(key);
+    pruneOwnerCalls(this.shellCalls, ids);
+    pruneOwnerCalls(this.bareShellCalls, ids);
+    pruneOwnerCalls(this.calls, ids);
+    pruneOwnerCalls(this.openCalls, ids);
+    pruneOwnerCalls(this.hiddenCalls, ids);
+  }
+
+  private pruneGroupIds(group: Group, ids: ReadonlySet<string>): void {
+    const kept: string[] = [];
+    for (let i = 0; i < group.ids.length; i += 1) {
+      const child = group.ids[i]!;
+      if (!ids.has(child)) kept.push(child);
+    }
+    group.ids = kept;
+    if (kept.length === 0) {
+      this.changed.delete(group);
+      if (this.open === group) this.open = undefined;
+    }
   }
 
   /// Removes a root thread folded as a subagent before its identity was known.
   private dropPhantom(id: string): void {
-    const groups = new Set<Group>([...this.groupOf.values(), ...this.changed, ...(this.open ? [this.open] : [])]);
+    const groups = new Set<Group>();
+    for (const group of this.groupOf.values()) groups.add(group);
+    for (const group of this.changed) groups.add(group);
+    if (this.open) groups.add(this.open);
     this.agents.delete(id);
     this.progressSource.remove(id);
     this.startedSeq.delete(id);
@@ -503,12 +546,29 @@ export class SubagentFold {
       // Child names are daemon-unique and prompts can repeat; neither distinguishes concurrent shell
       // starts, even after a call ends or fails.
       const identity = runIdentity(run);
-      const ambiguous =
-        [...this.parentCalls.values()].some((pending) => identitiesOverlap(identity, pending.identity)) ||
-        [...this.sessionStarts.values()].some((start) => identitiesOverlap(identity, start)) ||
-        this.retiredStarts.some((start) => identitiesOverlap(identity, start));
-      for (const pending of this.parentCalls.values())
-        if (identitiesOverlap(identity, pending.identity)) pending.ambiguous = true;
+      let ambiguous = false;
+      for (const pending of this.parentCalls.values()) {
+        if (identitiesOverlap(identity, pending.identity)) {
+          ambiguous = true;
+          pending.ambiguous = true;
+        }
+      }
+      if (!ambiguous) {
+        for (const start of this.sessionStarts.values()) {
+          if (identitiesOverlap(identity, start)) {
+            ambiguous = true;
+            break;
+          }
+        }
+      }
+      if (!ambiguous) {
+        for (let i = 0; i < this.retiredStarts.length; i += 1) {
+          if (identitiesOverlap(identity, this.retiredStarts[i]!)) {
+            ambiguous = true;
+            break;
+          }
+        }
+      }
       this.parentCalls.set(call, { run, command: line, first: { event, update }, identity, ambiguous });
       for (const old of this.parentCalls.keys()) {
         if (this.parentCalls.size <= PENDING_CHILDREN) break;
@@ -616,13 +676,24 @@ export class SubagentFold {
     if (name && this.mayBeRenamed(name)) return undefined;
     const identity = { name, prompt: asked };
     if (this.retiredStarts.some((start) => identitiesOverlap(start, identity))) return undefined;
-    const calls = [...this.parentCalls];
-    const call =
-      calls.find(([, pending]) => name !== undefined && pending.identity.name === name)?.[0] ??
-      calls.find(
-        ([, pending]) => !pending.identity.name && asked !== undefined && pending.identity.prompt === asked,
-      )?.[0];
-    const pending = call !== undefined ? this.parentCalls.get(call) : undefined;
+    let call: string | undefined;
+    let pending: PendingParent | undefined;
+    for (const [candidateCall, candidatePending] of this.parentCalls) {
+      if (name !== undefined && candidatePending.identity.name === name) {
+        call = candidateCall;
+        pending = candidatePending;
+        break;
+      }
+      if (
+        call === undefined &&
+        !candidatePending.identity.name &&
+        asked !== undefined &&
+        candidatePending.identity.prompt === asked
+      ) {
+        call = candidateCall;
+        pending = candidatePending;
+      }
+    }
     if (call === undefined || !pending || pending.ambiguous) return undefined;
     this.parentCalls.delete(call);
     const harness = text(record.harness);
@@ -679,14 +750,18 @@ export class SubagentFold {
 
   /// `name` ends in `-N` and a pending, running or retired start requested it without that suffix.
   private mayBeRenamed(name: string): boolean {
-    const base = /-\d+$/.test(name) ? name.replace(/-\d+$/, "") : undefined;
-    if (!base) return false;
-    const identities = [
-      ...[...this.parentCalls.values()].map((pending) => pending.identity),
-      ...this.sessionStarts.values(),
-      ...this.retiredStarts,
-    ];
-    return identities.some((identity) => identity.name === base);
+    let end = name.length;
+    while (end > 0) {
+      const code = name.charCodeAt(end - 1);
+      if (code < 48 || code > 57) break;
+      end -= 1;
+    }
+    if (end === name.length || end <= 1 || name.charCodeAt(end - 1) !== 45) return false;
+    const base = name.slice(0, end - 1);
+    for (const pending of this.parentCalls.values()) if (pending.identity.name === base) return true;
+    for (const start of this.sessionStarts.values()) if (start.name === base) return true;
+    for (let i = 0; i < this.retiredStarts.length; i += 1) if (this.retiredStarts[i]!.name === base) return true;
+    return false;
   }
 
   private retire(identity: ChildIdentity | undefined): void {
@@ -878,14 +953,20 @@ export class SubagentFold {
 
   /// The group rows that changed since the last call.
   takeRows(): AcpmuxRow[] {
-    const rows = [...this.changed].map((group) => ({
-      id: group.id,
-      version: group.version,
-      at: group.at,
-      ...(group.seq !== undefined ? { seq: group.seq } : {}),
-      kind: SUBAGENTS,
-      subagents: group.ids.map((id) => ({ ...this.agents.get(id)! })),
-    }));
+    if (this.changed.size === 0) return [];
+    const rows: AcpmuxRow[] = [];
+    for (const group of this.changed) {
+      const subagents: Subagent[] = [];
+      for (let i = 0; i < group.ids.length; i += 1) subagents.push({ ...this.agents.get(group.ids[i]!)! });
+      rows.push({
+        id: group.id,
+        version: group.version,
+        at: group.at,
+        ...(group.seq !== undefined ? { seq: group.seq } : {}),
+        kind: SUBAGENTS,
+        subagents,
+      });
+    }
     this.changed.clear();
     return rows;
   }

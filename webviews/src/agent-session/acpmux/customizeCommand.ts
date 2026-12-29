@@ -31,39 +31,49 @@ export function shellWord(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
+const WS_SPLIT_RE = /\s+/;
+const GEN_NUMBER_RE = /^#?\d+$/;
+const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
+const MINUTES_RE = /^\d+(\.\d+)?$/;
+const CUSTOMIZE_MSG_RE = /^\/customize(?:\s+([\s\S]*))?$/i;
+
 /// The `cmux customize` command a typed verb names, or undefined when `args` is a wish.
 export function customizeVerb(args: string): string | undefined {
-  const words = args.trim().split(/\s+/).filter(Boolean);
-  const [verb, ...rest] = words;
-  if (!verb) return "cmux customize status";
-  const takes = VERBS[verb.toLowerCase()];
+  const trimmed = args.trim();
+  if (!trimmed) return "cmux customize status";
+  const words = trimmed.split(WS_SPLIT_RE);
+  const lower = words[0]!.toLowerCase();
+  const takes = VERBS[lower];
   if (!takes) return undefined;
-  const name =
-    verb.toLowerCase() === "undo" ? "rollback" : verb.toLowerCase() === "history" ? "generations" : verb.toLowerCase();
-  if (takes === "none") return rest.length === 0 ? `cmux customize ${name}` : undefined;
+  const restLen = words.length - 1;
+  const name = lower === "undo" ? "rollback" : lower === "history" ? "generations" : lower;
+  if (takes === "none") return restLen === 0 ? `cmux customize ${name}` : undefined;
   if (takes === "number") {
-    if (rest.length === 0 && name === "rollback") return "cmux customize rollback";
-    return rest.length === 1 && /^#?\d+$/.test(rest[0]!)
-      ? `cmux customize ${name} ${rest[0]!.replace("#", "")}`
+    if (restLen === 0 && name === "rollback") return "cmux customize rollback";
+    const arg = words[1];
+    return restLen === 1 && arg !== undefined && GEN_NUMBER_RE.test(arg)
+      ? `cmux customize ${name} ${arg.startsWith("#") ? arg.slice(1) : arg}`
       : undefined;
   }
   if (takes === "try") {
     // `try`, `try NAME`, `try NAME MINUTES`: a try-on of the preview or a profile that reverts by
     // itself. "try a darker theme" is a wish.
-    if (rest.length === 0) return "cmux customize try";
-    if (!/^[a-z0-9][a-z0-9_-]*$/.test(rest[0]!) || rest.length > 2) return undefined;
-    if (rest.length === 1) return `cmux customize try ${rest[0]}`;
-    return /^\d+(\.\d+)?$/.test(rest[1]!) ? `cmux customize try ${rest[0]} --minutes ${rest[1]}` : undefined;
+    if (restLen === 0) return "cmux customize try";
+    const profile = words[1]!;
+    if (!PROFILE_NAME_RE.test(profile) || restLen > 2) return undefined;
+    if (restLen === 1) return `cmux customize try ${profile}`;
+    const minutes = words[2]!;
+    return MINUTES_RE.test(minutes) ? `cmux customize try ${profile} --minutes ${minutes}` : undefined;
   }
   if (takes === "name") {
     // A profile name; anything else after `save` or `use` reads as a wish ("use a darker theme").
-    if (rest.length === 0 || !/^[a-z0-9][a-z0-9_-]*$/.test(rest[0]!)) return undefined;
-    if (name === "use") return rest.length === 1 ? `cmux customize use ${rest[0]}` : undefined;
-    const note = rest.slice(1).join(" ");
-    return `cmux customize save ${rest[0]}${note ? ` ${shellWord(note)}` : ""}`;
+    if (restLen === 0 || !PROFILE_NAME_RE.test(words[1]!)) return undefined;
+    if (name === "use") return restLen === 1 ? `cmux customize use ${words[1]}` : undefined;
+    const note = restLen > 1 ? words.slice(2).join(" ") : "";
+    return `cmux customize save ${words[1]}${note ? ` ${shellWord(note)}` : ""}`;
   }
   // `apply` alone or with a short label; "apply a night theme" is a wish, as it is in the CLI.
-  return rest.length === 0 ? "cmux customize apply" : undefined;
+  return restLen === 0 ? "cmux customize apply" : undefined;
 }
 
 /// The prompt a typed `/customize ARGS` sends to the chat's agent.
@@ -80,7 +90,7 @@ export function customizePrompt(args: string): string {
 
 /// A whole typed message that is `/customize …`, as the prompt it sends; undefined for any other.
 export function customizeMessage(text: string): string | undefined {
-  const match = /^\/customize(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  const match = CUSTOMIZE_MSG_RE.exec(text.trim());
   return match ? customizePrompt(match[1] ?? "") : undefined;
 }
 

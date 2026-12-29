@@ -614,6 +614,26 @@ let transcriptColorArm: TranscriptColorArm = "off";
 let appliedFacesKey = "";
 const listeners = new Set<() => void>();
 
+const HIGH_CONTRAST_CHAT_VARIABLE_NAMES = Object.keys(HIGH_CONTRAST_CHAT_VARIABLES) as HighContrastChatVariable[];
+
+function applyElementAttributes(root: HTMLElement, attrs: Record<string, string | null>): void {
+  for (const name in attrs) {
+    if (!Object.hasOwn(attrs, name)) continue;
+    const value = attrs[name];
+    if (value === null || value === undefined) root.removeAttribute(name);
+    else root.setAttribute(name, value);
+  }
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /// Sets the variables on `root` (the page's document root).
 export function applyChatDisplay(
   root: HTMLElement,
@@ -621,25 +641,26 @@ export function applyChatDisplay(
   look: keyof typeof highContrastLook.arms = highContrastArm,
   semanticColor: TranscriptColorArm = transcriptColorArm,
 ): void {
-  for (const [name, value] of Object.entries(chatDisplayVariables(display))) {
-    if (value === null) root.style.removeProperty(name);
+  const vars = chatDisplayVariables(display);
+  for (const name in vars) {
+    if (!Object.hasOwn(vars, name)) continue;
+    const value = vars[name];
+    if (value === null || value === undefined) root.style.removeProperty(name);
     else root.style.setProperty(name, value);
   }
-  for (const name of Object.keys(HIGH_CONTRAST_CHAT_VARIABLES) as HighContrastChatVariable[]) {
+  for (let i = 0; i < HIGH_CONTRAST_CHAT_VARIABLE_NAMES.length; i += 1) {
+    const name = HIGH_CONTRAST_CHAT_VARIABLE_NAMES[i]!;
     if (look === "high") root.style.setProperty(name, HIGH_CONTRAST_CHAT_VARIABLES[name]);
     else root.style.removeProperty(name);
   }
   // The look's choices the stylesheet draws by selector (data-transcript-*); none for cmux. A style-only root (a test shim) has no attributes.
   if (typeof root.setAttribute !== "function") return;
   const effectiveSemanticColor: TranscriptColorArm = look === "high" ? "off" : semanticColor;
-  for (const [name, value] of Object.entries({
-    ...transcriptLookAttributes(display.transcriptLook),
-    ...chatPartAttributes(display),
-    "data-transcript-color": transcriptColorAttribute(effectiveSemanticColor),
-  })) {
-    if (value === null) root.removeAttribute(name);
-    else root.setAttribute(name, value);
-  }
+  applyElementAttributes(root, transcriptLookAttributes(display.transcriptLook));
+  applyElementAttributes(root, chatPartAttributes(display));
+  const colorAttr = transcriptColorAttribute(effectiveSemanticColor);
+  if (colorAttr === null) root.removeAttribute("data-transcript-color");
+  else root.setAttribute("data-transcript-color", colorAttr);
 }
 
 /// Root attributes that rebind the chat's type in the reply or prompt (conversation.css `:root[data-transcript-reply-size] .cv-md.cv-reply`, `data-transcript-prompt-*`), each only while the look sets that part apart; cmux sets none.
@@ -681,7 +702,10 @@ function scheduleHoldEnd(): void {
   if (heldTimer !== undefined) clearTimeout(heldTimer);
   heldTimer = undefined;
   if (held.size === 0) return;
-  const last = Math.max(...[...held.values()].map((mine) => mine.until));
+  let last = -Infinity;
+  for (const mine of held.values()) {
+    if (mine.until > last) last = mine.until;
+  }
   heldTimer = setTimeout(
     () => {
       heldTimer = undefined;
@@ -754,7 +778,7 @@ function showChatDisplay(values: Values): void {
   const labels: unknown = raw[COMMAND_LABELS_KEY] ?? null;
   const sameLabels = sameJson(labels, commandLabels);
   const hiddenSections = hiddenSessionInfoSections(raw);
-  const sameHiddenSections = hiddenSections.join(",") === sessionInfoHidden.join(",");
+  const sameHiddenSections = sameStringList(hiddenSections, sessionInfoHidden);
   const environmentCard = raw[ENVIRONMENT_CARD_KEY] === true;
   const changesPill = raw[CHANGES_PILL_KEY] === true;
   const framesPreview = raw[FRAMES_PREVIEW_KEY] === true;
@@ -915,7 +939,9 @@ export function changeChatDisplay(key: string, value: unknown): void {
 
 /// Removes every chat key: default look, following the Markdown viewer.
 export function resetChatDisplay(): void {
-  for (const option of Object.values(CHAT_DISPLAY)) changeChatDisplay(option.key, null);
+  for (const name in CHAT_DISPLAY) {
+    if (Object.hasOwn(CHAT_DISPLAY, name)) changeChatDisplay(CHAT_DISPLAY[name as keyof typeof CHAT_DISPLAY].key, null);
+  }
   changeChatDisplay(CHAT_UI_FONT_KEY, null);
 }
 

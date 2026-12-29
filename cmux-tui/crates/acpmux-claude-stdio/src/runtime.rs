@@ -1,0 +1,214 @@
+//! Runtime hooks injected by `acpmux` so `acpmux-claude-stdio` stays a Zig-free leaf crate.
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+/// Boxed `Send` future returned by async runtime hooks.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Lightweight borrowed profile view for launch/spawn helpers.
+#[derive(Debug, Clone, Copy)]
+pub struct LaunchProfile<'a> {
+    pub argv: &'a [String],
+    pub env: &'a BTreeMap<String, String>,
+}
+
+/// Per-session stop-continuation state (`stop_continue::Continuation` in `acpmux`).
+pub trait StopContinuation: Send + Sync {
+    fn on_stop(&mut self, input: &Value, fingerprint: Option<u64>) -> Value;
+    fn turn_ended(&mut self) -> Value;
+}
+
+/// Loaded set of user hook providers for a chat (`hook_providers` in `acpmux`).
+pub trait HookProviderSet: Send + Sync {
+    fn add_to_initialize(&self, request: &mut Value);
+    fn answer(
+        &self,
+        name: &str,
+        input: Value,
+        harness_env: Vec<(String, String)>,
+        deadline_for: fn(u64) -> Duration,
+    ) -> BoxFuture<'static, Value>;
+}
+
+/// Runtime callbacks implemented by `acpmux` and installed via [`install_runtime`].
+pub trait Runtime: Send + Sync + 'static {
+    fn read_user_setting(&self, _key: &str) -> Option<Value> {
+        None
+    }
+    fn harness_magic_enabled(&self, _feature: &str) -> bool {
+        false
+    }
+    fn claude_default_mode(&self, _env: &BTreeMap<String, String>) -> Option<String> {
+        None
+    }
+    fn bundled_claude_models(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn canonical_claude_model(&self, _value: &str) -> Option<String> {
+        None
+    }
+    fn hook_answer_missed(&self) {}
+    fn hook_answer_recorded(&self, _elapsed: Duration) {}
+    fn mcp_matcher(&self) -> String {
+        "mcp__cmux__.*".to_owned()
+    }
+    fn tool_hook_pre_matcher_extras(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn is_plugin_pre_tool(&self, tool: &str) -> bool {
+        tool == "Bash"
+    }
+    fn wants_plugin_answer(&self, _input: &Value) -> bool {
+        false
+    }
+    fn plugin_bg_hook_answer(
+        &self,
+        _home: PathBuf,
+        _session: String,
+        _input: Value,
+    ) -> Option<Value> {
+        None
+    }
+    fn starts_with_subagent_mark(&self, text: &str) -> bool {
+        text.trim_start().starts_with("export ACPMUX_CALLER_SUBAGENT=")
+    }
+    fn without_subagent_mark(&self, command: &str) -> String {
+        let Some((line, rest)) = command.split_once('\n') else { return command.to_owned() };
+        let word = |w: &str| {
+            !w.is_empty()
+                && w.len() <= 64
+                && w.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        };
+        let marked = line
+            .strip_prefix("export ACPMUX_CALLER_SUBAGENT=")
+            .and_then(|value| value.split_once(':'))
+            .is_some_and(|(kind, id)| word(kind) && word(id));
+        if marked { rest.to_owned() } else { command.to_owned() }
+    }
+    fn stop_continue_enabled(&self) -> bool {
+        false
+    }
+    fn stop_continue_feature(&self) -> &'static str {
+        "continue"
+    }
+    fn stop_continue_fingerprint_limit(&self) -> Duration {
+        Duration::from_secs(2)
+    }
+    fn stop_continue_worktree_fingerprint(&self, _cwd: &Path) -> Option<u64> {
+        None
+    }
+    fn stop_continue_repeat_stop(&self, input: &Value) -> Value {
+        if input.get("stop_hook_active").and_then(Value::as_bool) == Some(true) {
+            json!({
+                "continue": false,
+                "suppressOutput": true,
+                "stopReason": "The stop condition was checked once this turn"
+            })
+        } else {
+            json!({})
+        }
+    }
+    fn new_stop_continuation(&self) -> Box<dyn StopContinuation> {
+        Box::new(NoopStopContinuation)
+    }
+    fn hook_provider_callback_prefix(&self) -> &'static str {
+        "cmux-provider-"
+    }
+    fn load_hook_providers(&self) -> Arc<dyn HookProviderSet> {
+        Arc::new(NoopHookProviders)
+    }
+    fn blob_hash(&self, bytes: &[u8]) -> String {
+        blob_hash(bytes)
+    }
+    fn open_rw_nofollow(&self, path: &Path) -> std::io::Result<std::fs::File> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(libc::O_NOFOLLOW);
+        }
+        opts.open(path)
+    }
+}
+
+struct NoopStopContinuation;
+impl StopContinuation for NoopStopContinuation {
+    fn on_stop(&mut self, input: &Value, _fingerprint: Option<u64>) -> Value {
+        DefaultRuntime.stop_continue_repeat_stop(input)
+    }
+    fn turn_ended(&mut self) -> Value {
+        json!({})
+    }
+}
+
+struct NoopHookProviders;
+impl HookProviderSet for NoopHookProviders {
+    fn add_to_initialize(&self, _request: &mut Value) {}
+    fn answer(
+        &self,
+        _name: &str,
+        _input: Value,
+        _harness_env: Vec<(String, String)>,
+        _deadline_for: fn(u64) -> Duration,
+    ) -> BoxFuture<'static, Value> {
+        Box::pin(async { json!({}) })
+    }
+}
+
+struct DefaultRuntime;
+impl Runtime for DefaultRuntime {}
+
+static RUNTIME: OnceLock<&'static dyn Runtime> = OnceLock::new();
+static DEFAULT_RUNTIME: DefaultRuntime = DefaultRuntime;
+
+/// Install the host runtime implementation (called once by `acpmux`).
+pub fn install_runtime(rt: &'static dyn Runtime) {
+    let _ = RUNTIME.set(rt);
+}
+
+/// Active runtime hooks (`DefaultRuntime` in standalone crate tests).
+pub fn runtime() -> &'static dyn Runtime {
+    RUNTIME.get().copied().unwrap_or(&DEFAULT_RUNTIME)
+}
+
+/// Current wall-clock timestamp in milliseconds since Unix epoch.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// Git-style SHA-256 blob hash matching `acpmux::hub_parts::blob_hash`.
+pub fn blob_hash(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("blob {}\0", bytes.len()).as_bytes());
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// Plain SHA-256 hex digest.
+#[cfg(test)]
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}

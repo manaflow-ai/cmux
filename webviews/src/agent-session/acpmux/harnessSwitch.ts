@@ -1380,22 +1380,39 @@ function withSettling(raw: AcpmuxSnapshot, settling: Settling | undefined): Acpm
     if (summary.modes && replaces(settling.mode, summary.modes.currentModeId))
       nextSummary = { ...nextSummary!, modes: { ...summary.modes, currentModeId: settling.mode!.value } };
     if (summary.configOptions && settling.options.length) {
-      const configOptions = summary.configOptions.map((option) => {
-        const pick = settling.options.find((candidate) => candidate.configId === option.id);
-        return pick && replaces(pick, option.currentValue) ? { ...option, currentValue: pick.value } : option;
-      });
-      if (configOptions.some((option, at) => option !== summary.configOptions![at]))
-        nextSummary = { ...nextSummary!, configOptions };
+      let configOptions: typeof summary.configOptions | undefined;
+      for (let i = 0; i < summary.configOptions.length; i += 1) {
+        const option = summary.configOptions[i]!;
+        let pick: (typeof settling.options)[number] | undefined;
+        for (let j = 0; j < settling.options.length; j += 1) {
+          if (settling.options[j]!.configId === option.id) {
+            pick = settling.options[j];
+            break;
+          }
+        }
+        if (pick && replaces(pick, option.currentValue)) {
+          configOptions ??= summary.configOptions.slice();
+          configOptions[i] = { ...option, currentValue: pick.value };
+        }
+      }
+      if (configOptions) nextSummary = { ...nextSummary!, configOptions };
     }
   }
-  const pendingRows =
-    settling.prompts?.filter((prompt) => !promptInSnapshot(raw, prompt.id)).map(queuedSwitchRow) ?? [];
-  if (nextSummary === summary && pendingRows.length === 0) return raw;
-  return {
-    ...raw,
-    ...(nextSummary !== summary ? { summary: nextSummary } : {}),
-    ...(pendingRows.length ? { rows: [...raw.rows, ...pendingRows] } : {}),
-  };
+  let pendingRows: AcpmuxRow[] | undefined;
+  if (settling.prompts) {
+    for (let i = 0; i < settling.prompts.length; i += 1) {
+      const prompt = settling.prompts[i]!;
+      if (!promptInSnapshot(raw, prompt.id)) {
+        pendingRows ??= [];
+        pendingRows.push(queuedSwitchRow(prompt));
+      }
+    }
+  }
+  if (nextSummary === summary && !pendingRows) return raw;
+  const result: AcpmuxSnapshot = { ...raw };
+  if (nextSummary !== summary) result.summary = nextSummary;
+  if (pendingRows) result.rows = [...raw.rows, ...pendingRows];
+  return result;
 }
 
 export function applySwitch(
@@ -1433,7 +1450,8 @@ export function applySwitch(
       },
     };
   }
-  const name = agentName(intent.harness, catalog.find((entry) => entry.id === intent.harness)?.name);
+  const entry = catalog.find((candidate) => candidate.id === intent.harness);
+  const name = agentName(intent.harness, entry?.name);
   const attached = intent.shown && intent.sessionId !== undefined && raw.sessionId === intent.sessionId;
   const live = attached ? raw.summary : undefined;
   const profile = profiles.get(intent.harness);
@@ -1450,7 +1468,6 @@ export function applySwitch(
           ? undefined
           : exactStartMode(intent.harness, intent.cwd)?.modeId,
     });
-  const entry = catalog.find((candidate) => candidate.id === intent.harness);
   // A held mode with no modes to name it (first chat on this page, session not attached) is named
   // from the harness's own mode rows (harnessAccess.ts: reported modes or family menu), so the
   // access chip survives into the chat's first frames for every harness, not only Claude and Codex.
@@ -1467,18 +1484,35 @@ export function applySwitch(
         }
       : undefined;
   const reported = live?.configOptions ?? profile?.configOptions;
+  let heldEffortId: string | undefined;
+  let heldEffortVal: string | undefined;
+  let heldFastId: string | undefined;
+  let heldFastVal: string | undefined;
+  let hasHeldOptions = false;
+  for (const id in config.options) {
+    if (!Object.hasOwn(config.options, id)) continue;
+    hasHeldOptions = true;
+    if (heldEffortId === undefined && isEffortOption({ id })) {
+      heldEffortId = id;
+      heldEffortVal = config.options[id];
+    }
+    if (heldFastId === undefined && isFastModeOption({ id })) {
+      heldFastId = id;
+      heldFastVal = config.options[id];
+    }
+  }
   // A held effort with no effort option is drawn on one built from the picked model's catalog
   // levels, so the chip keeps the picked level, not acpmux's start level.
-  const heldEffort = Object.entries(config.options).find(([id]) => isEffortOption({ id }));
-  const levels = entry?.models.find((choice) => choice.id === predicted)?.efforts ?? [];
+  const levels =
+    heldEffortId !== undefined ? (entry?.models.find((choice) => choice.id === predicted)?.efforts ?? []) : [];
   const withEffort =
-    heldEffort && levels.length > 1 && !reported?.some(isEffortOption)
+    heldEffortId !== undefined && heldEffortVal !== undefined && levels.length > 1 && !reported?.some(isEffortOption)
       ? [
           ...(reported ?? []),
           {
-            id: heldEffort[0],
+            id: heldEffortId,
             category: "thought_level",
-            currentValue: heldEffort[1],
+            currentValue: heldEffortVal,
             options: levels.map((value) => ({ value })),
           },
         ]
@@ -1486,23 +1520,22 @@ export function applySwitch(
   // A held Fast with no Fast option (a harness whose last session this page did not see) is drawn on
   // one too: the chip and menu show it held, not the start's off (2026-12-06: a typed Fast on a New
   // Tab showed off after a reopen).
-  const heldFast = Object.entries(config.options).find(([id]) => isFastModeOption({ id }));
   const withFast =
-    heldFast && !withEffort?.some(isFastModeOption)
+    heldFastId !== undefined && heldFastVal !== undefined && !withEffort?.some(isFastModeOption)
       ? [
           ...(withEffort ?? []),
           {
-            id: heldFast[0],
+            id: heldFastId,
             category: "model_config",
-            currentValue: heldFast[1],
-            options: [{ value: "off" }, ...(heldFast[1] === "off" ? [{ value: "on" }] : [{ value: heldFast[1] }])],
+            currentValue: heldFastVal,
+            options: [{ value: "off" }, heldFastVal === "off" ? { value: "on" } : { value: heldFastVal }],
           },
         ]
       : withEffort;
   // A held Ultracode (only Claude Code's picks name it) is drawn as Claude Code's session reports it:
   // Extra High, with its Ultracode switch on, which a harness whose last session this page did not
   // see gets here (2026-12-06: "opus ultracode" on a New Tab checked no level).
-  const heldUltracode = heldEffort?.[1] === ULTRACODE;
+  const heldUltracode = heldEffortVal === ULTRACODE;
   const configOptions =
     heldUltracode && !withFast?.some((option) => option.id === ULTRACODE)
       ? [
@@ -1510,20 +1543,26 @@ export function applySwitch(
           { id: ULTRACODE, category: "model_config", currentValue: "on", options: [{ value: "off" }, { value: "on" }] },
         ]
       : withFast;
-  const held = { ...config.options };
-  for (const [configId, value] of Object.entries(config.options)) {
-    // A session lists its model's levels; a held effort is one the composer offered for the picked model.
-    const pick = heldOptionPick(configId, value, configOptions ?? [], { anyEffortLevel: true });
-    if (pick && !(pick.configId in held)) held[pick.configId] = pick.value;
-    if (heldUltracode && configId === heldEffort?.[0]) {
-      held[configId] = "xhigh";
-      if (pick) held[pick.configId] = "xhigh";
+  let held: Record<string, string> | undefined;
+  if (hasHeldOptions) {
+    held = { ...config.options };
+    for (const configId in config.options) {
+      if (!Object.hasOwn(config.options, configId)) continue;
+      const value = config.options[configId]!;
+      // A session lists its model's levels; a held effort is one the composer offered for the picked model.
+      const pick = heldOptionPick(configId, value, configOptions ?? [], { anyEffortLevel: true });
+      if (pick && !(pick.configId in held)) held[pick.configId] = pick.value;
+      if (heldUltracode && configId === heldEffortId) {
+        held[configId] = "xhigh";
+        if (pick) held[pick.configId] = "xhigh";
+      }
     }
+    // A held level other than Ultracode turns the switch the last session reported off: the start sends
+    // that level, which leaves Ultracode (Claude Code's effort select takes one or the other).
+    if (heldUltracode) held[ULTRACODE] = "on";
+    else if (heldEffortId !== undefined && configOptions?.some((option) => option.id === ULTRACODE))
+      held[ULTRACODE] = "off";
   }
-  // A held level other than Ultracode turns the switch the last session reported off: the start sends
-  // that level, which leaves Ultracode (Claude Code's effort select takes one or the other).
-  if (heldUltracode) held[ULTRACODE] = "on";
-  else if (heldEffort && configOptions?.some((option) => option.id === ULTRACODE)) held[ULTRACODE] = "off";
   const shownModes = modes ?? heldModes;
   const summary: Summary = {
     ...(live ?? { sessionId: "", turnCount: 0, cwd: raw.summary?.cwd ?? intent.cwd }),
@@ -1532,9 +1571,11 @@ export function applySwitch(
     // Nothing to confirm before a session: the composer sequences picks against what it draws.
     confirmedModel: live ? live.model : predicted,
     modes: shownModes && config.mode ? { ...shownModes, currentModeId: config.mode } : shownModes,
-    configOptions: configOptions?.map((option) =>
-      option.id in held ? { ...option, currentValue: held[option.id] } : option,
-    ),
+    configOptions: held
+      ? configOptions?.map((option) =>
+          Object.hasOwn(held, option.id) ? { ...option, currentValue: held[option.id] } : option,
+        )
+      : configOptions,
     promptCapabilities: live?.promptCapabilities ?? profile?.promptCapabilities,
   };
   const switching: NonNullable<AcpmuxSnapshot["switching"]> = {

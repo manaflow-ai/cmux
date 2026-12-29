@@ -12,6 +12,7 @@ mod choice;
 mod cloud;
 mod filter;
 pub mod github;
+mod github_de;
 mod intent;
 mod item;
 mod ledger;
@@ -21,6 +22,7 @@ mod prompt;
 mod reports;
 mod row;
 mod view;
+mod wire_de;
 
 pub use choice::{ChoiceIssue, Selection, issues as choice_issues, normalized as normalize_choice};
 pub use cloud::{
