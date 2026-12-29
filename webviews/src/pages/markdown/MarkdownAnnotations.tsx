@@ -4,6 +4,7 @@
 // which spawns under the first one, or one annotation's Send hands them to a pane as one message. The
 // shared overlay (annotations/AnnotationOverlay.tsx) draws it all.
 import { useState } from "react";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { AnnotationOverlay, type AnnotationLabels, type AnnotationSurface } from "../../annotations/AnnotationOverlay";
 import { annotationElementOf, annotationOffset, unionOf, visibleRects } from "../../annotations/annotationAnchor";
 import type { Strings } from "../shared/i18n";
@@ -41,9 +42,10 @@ export type MarkdownAnnotationHost = {
   sendAll(id: string | undefined, annotations: readonly FileAnnotation[]): Promise<boolean>;
 };
 
-function markdownSurface(host: MarkdownAnnotationHost): AnnotationSurface<FileAnnotation, Candidate> {
+export function markdownSurface(host: MarkdownAnnotationHost): AnnotationSurface<FileAnnotation, Candidate> {
   return {
     candidate: (doc) => {
+      if (isPageHidden(doc)) return undefined;
       const root = host.root();
       const path = host.path();
       const selection = doc.getSelection();
@@ -67,10 +69,12 @@ function markdownSurface(host: MarkdownAnnotationHost): AnnotationSurface<FileAn
       return root ? findRange(root, annotation) : undefined;
     },
     clip: (doc) => {
+      if (isPageHidden(doc)) return { top: 0, bottom: doc.defaultView?.innerHeight ?? 0 };
       const box = host.scroller()?.getBoundingClientRect();
       return { top: box?.top ?? 0, bottom: box?.bottom ?? doc.defaultView?.innerHeight ?? 0 };
     },
     bounds: (doc) => {
+      if (isPageHidden(doc)) return { left: 0, right: doc.defaultView?.innerWidth ?? 0 };
       const box = host.scroller()?.getBoundingClientRect();
       return { left: box?.left ?? 0, right: box?.right ?? doc.defaultView?.innerWidth ?? 0 };
     },

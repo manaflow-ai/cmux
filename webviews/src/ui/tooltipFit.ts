@@ -1,3 +1,5 @@
+import { isPageHidden } from "./visibleInterval";
+
 // A tooltip as narrow as its text (Leo, 2026-11-07: "you just have this, like, one, one and a half
 // words on a second line, and it's like, okay, why is this even so wide in the first place?").
 // Its lines wrap balanced (`text-wrap: balance`, desktop.css), but a balanced box still keeps its max
@@ -71,6 +73,7 @@ function linesWidth(tip: HTMLElement): number {
  * word at the window's edge). A width that would wrap one more line is never kept.
  */
 export function fitTooltipWidth(tip: HTMLElement, max?: number): void {
+  if (isPageHidden(tip.ownerDocument)) return;
   const win = tip.ownerDocument.defaultView;
   tip.style.removeProperty("width");
   if (!win) return;
