@@ -6,21 +6,48 @@ import CmuxNextIcons
 /// entries as a context menu) under itself on a click; a pick sends `menu {path}`. Hover and press
 /// paint the shared chrome fill, as a `Button` does.
 final class AppSceneMenuNSView: AppSceneNodeNSView {
-    private let title = ChromeLabel(labelWithString: "")
-    private let chevron = NSImageView()
-    private let fill = CALayer()
-    private var pointerHover: PointerHover?
-    private var isHovered = false
     struct TitleMetricsKey: Equatable {
         let text: String
         let font: NSFont?
         let scale: CGFloat
     }
 
+    private struct InkColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private let title = ChromeLabel(labelWithString: "")
+    private let chevron = NSImageView()
+    private let fill = CALayer()
+    private var pointerHover: PointerHover?
+    private var isHovered = false
     /// The pull-down's target: menu items hold their target weakly.
     private var owner: AppSceneContextMenu?
-    private var cachedMenuProp: AppJSON?
+    private var configuredAccessibilityTitle: String?
+    private var configuredMenuItems: [AppJSON]?
     private(set) var cachedTitleSize: (key: TitleMetricsKey, size: NSSize)?
+    private var appliedInkKey: InkColorKey?
+    var buildMenu: @MainActor ([AppJSON], @escaping @MainActor ([Int]) -> Void) -> AppSceneContextMenu = {
+        AppSceneContextMenu(items: $0, pick: $1)
+    }
+    var measureTitleSize: @MainActor (ChromeLabel) -> CGSize = { $0.naturalSize }
+    var onApplyInk: (@MainActor () -> Void)?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -56,18 +83,39 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        let nextTitle = node.string("title") ?? ""
-        if title.stringValue != nextTitle { title.stringValue = nextTitle }
-        setAccessibilityLabel(node.string("title"))
-        let nextMenuProp = node.props["menu"]
-        if owner == nil || cachedMenuProp != nextMenuProp {
-            cachedMenuProp = nextMenuProp
-            let entries = AppSceneContextMenu(items: nextMenuProp?.arrayValue ?? []) { [weak self] path in
+        let rawTitle = node.string("title")
+        let nextTitle = rawTitle ?? ""
+        if title.stringValue != nextTitle {
+            title.stringValue = nextTitle
+            cachedTitleSize = nil
+        }
+        if configuredAccessibilityTitle != rawTitle {
+            configuredAccessibilityTitle = rawTitle
+            setAccessibilityLabel(rawTitle)
+        }
+        let items = node.props["menu"]?.arrayValue ?? []
+        if owner == nil || configuredMenuItems != items {
+            configuredMenuItems = items
+            let entries = buildMenu(items) { [weak self] path in
                 self?.send("menu", ["path": .array(path.map { .number(Double($0)) })])
             }
             owner = entries
             menu = entries.menu
         }
+    }
+
+    private func currentTitleSize() -> NSSize {
+        let key = TitleMetricsKey(text: title.stringValue, font: title.font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
+        if let cached = cachedTitleSize, cached.key == key { return cached.size }
+        let size = measureTitleSize(title)
+        cachedTitleSize = (key, size)
+        return size
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedTitleSize = nil
+        needsLayout = true
     }
 
     override var isTappable: Bool { false }
@@ -83,19 +131,6 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
         guard !node.flag("disabled"), let menu else { return false }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + PopupPlacement.defaultGap), in: self)
         return true
-    }
-
-    private func currentTitleSize() -> NSSize {
-        let key = TitleMetricsKey(text: title.stringValue, font: title.font, scale: window?.backingScaleFactor ?? 2)
-        if let cached = cachedTitleSize, cached.key == key { return cached.size }
-        let size = title.naturalSize
-        cachedTitleSize = (key, size)
-        return size
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        needsLayout = true
     }
 
     override var contentNaturalWidth: CGFloat? {
@@ -120,8 +155,14 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
     }
 
     override func paint() {
-        title.textColor = Palette.textPrimary
-        chevron.contentTintColor = Palette.textPrimary
+        let ink = Palette.textPrimary
+        let key = InkColorKey(ink, in: effectiveAppearance)
+        if key == nil || appliedInkKey != key {
+            title.textColor = ink
+            chevron.contentTintColor = ink
+            appliedInkKey = key
+            onApplyInk?()
+        }
         ChromeHover.paint(fill, ChromeHover.fillColor(ChromeHover.State(hovering: isHovered && !node.flag("disabled"), pressed: false)),
                           animated: window != nil, pressed: false)
     }
