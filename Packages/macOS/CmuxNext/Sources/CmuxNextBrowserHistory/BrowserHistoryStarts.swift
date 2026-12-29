@@ -1,6 +1,5 @@
 public import CmuxNextBrowserCore
-import CmuxNextCompat
-public import CmuxNextDaemon
+public import CmuxNextCompat
 public import Foundation
 
 /// Restored WebKit pages that start from their saved history (cx-p0im9). The page is made

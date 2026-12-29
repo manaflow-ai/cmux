@@ -14,9 +14,10 @@
  * commit in that frame. The page that takes the key says so on a same-origin BroadcastChannel, and
  * every other chat page's stream work waits that frame too.
  *
- * Capture-phase listeners on the window and one channel, installed once on first use; nothing runs
- * between keys.
+ * Capture-phase listeners on the window and one channel, installed once per window on first use and
+ * hibernated while the page is hidden so parked tabs never wake on cross-tab keyframe broadcasts.
  */
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /** A key handled this long before a frame's start makes it that key's frame (one 60 Hz interval). */
 export const KEY_FRAME_MS = 17;
@@ -25,20 +26,58 @@ const KEY_EVENTS = ["keydown", "beforeinput", "compositionupdate"] as const;
 const CHANNEL = "cmux-agent-key-frame";
 
 let lastKeyAt = Number.NEGATIVE_INFINITY;
-let listening = false;
+const installedWindows = new WeakSet<Window>();
 
 function listen(): void {
-  if (listening || typeof performance === "undefined") return;
-  listening = true;
-  const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(CHANNEL) : undefined;
-  if (channel) channel.onmessage = keyInAnotherPage;
+  if (typeof performance === "undefined" || typeof window === "undefined") return;
+  const win = window;
+  if (installedWindows.has(win)) return;
+  installedWindows.add(win);
+
+  const doc = win.document;
+  let channel: BroadcastChannel | undefined;
+  let attached = false;
+
   // One post per key: `beforeinput` and `compositionupdate` follow their keydown in the same interval.
   const mark = (event: Event) => {
     lastKeyAt = performance.now();
     if (event.type === "keydown") channel?.postMessage(0);
   };
-  if (typeof window === "undefined") return;
-  for (const type of KEY_EVENTS) window.addEventListener(type, mark, { capture: true, passive: true });
+
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    const ChannelCtor =
+      (win as unknown as { BroadcastChannel?: typeof BroadcastChannel }).BroadcastChannel ??
+      (typeof BroadcastChannel === "function" ? BroadcastChannel : undefined);
+    if (typeof ChannelCtor === "function") {
+      channel = new ChannelCtor(CHANNEL);
+      channel.onmessage = keyInAnotherPage;
+    }
+    for (let i = 0; i < KEY_EVENTS.length; i += 1) {
+      win.addEventListener(KEY_EVENTS[i]!, mark, { capture: true, passive: true });
+    }
+  };
+
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    if (channel) {
+      channel.onmessage = null;
+      channel.close();
+      channel = undefined;
+    }
+    for (let i = 0; i < KEY_EVENTS.length; i += 1) {
+      win.removeEventListener(KEY_EVENTS[i]!, mark, { capture: true });
+    }
+    lastKeyAt = Number.NEGATIVE_INFINITY;
+  };
+
+  if (!isPageHidden(doc)) attach();
+  onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
 }
 
 /** Another chat page of this renderer took a key (its channel message): this page's next frame is that key's. */

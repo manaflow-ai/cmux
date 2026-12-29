@@ -199,7 +199,12 @@ pub fn check_traffic(
                  WHERE m.sender = ?1 AND d.recipient = ?2 AND m.body = ?3
                    AND m.created_at_ms > ?4
                  ORDER BY m.sequence DESC LIMIT 1",
-                params![send.sender, recipient, send.body, send.now_ms - DUPLICATE_WINDOW_MS],
+                params![
+                    send.sender,
+                    recipient,
+                    send.body,
+                    send.now_ms.saturating_sub(DUPLICATE_WINDOW_MS)
+                ],
                 |row| row.get(0),
             )
             .optional()?;
@@ -213,7 +218,7 @@ pub fn check_traffic(
     }
     let recent: i64 = connection.query_row(
         "SELECT COUNT(*) FROM agent_messages WHERE sender = ?1 AND created_at_ms > ?2",
-        params![send.sender, send.now_ms - BURST_WINDOW_MS],
+        params![send.sender, send.now_ms.saturating_sub(BURST_WINDOW_MS)],
         |row| row.get(0),
     )?;
     if recent >= BURST_LIMIT {
@@ -228,7 +233,7 @@ pub fn check_traffic(
             "SELECT COUNT(*) FROM agent_messages AS m
              JOIN agent_message_deliveries AS d ON d.message_id = m.message_id
              WHERE m.sender = ?1 AND d.recipient = ?2 AND m.created_at_ms > ?3",
-            params![send.sender, recipient, send.now_ms - PAIR_WINDOW_MS],
+            params![send.sender, recipient, send.now_ms.saturating_sub(PAIR_WINDOW_MS)],
             |row| row.get(0),
         )?;
         if to_pair >= PAIR_LIMIT {

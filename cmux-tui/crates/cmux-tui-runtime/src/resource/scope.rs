@@ -29,6 +29,9 @@ pub fn canonical_resource_scope(kind: &str) -> &'static str {
         "screen_group" => "screen_group",
         "closed" => "closed",
         "conversation" => "conversation",
-        other => panic!("unknown catalog resource scope {other:?}"),
+        other => {
+            eprintln!("cmux-tui: unknown catalog resource scope {other:?}");
+            "unknown"
+        }
     }
 }

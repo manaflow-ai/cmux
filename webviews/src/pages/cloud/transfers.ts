@@ -39,8 +39,18 @@ function settle(row: FileTransfer, event: TransferChanged): FileTransfer {
 }
 
 function trim(rows: FileTransfer[]): FileTransfer[] {
-  let extra = rows.filter((row) => row.state !== "running").length - KEEP_ENDED;
-  return extra <= 0 ? rows : rows.filter((row) => row.state === "running" || extra-- <= 0);
+  let endedCount = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i]!.state !== "running") endedCount += 1;
+  }
+  let extra = endedCount - KEEP_ENDED;
+  if (extra <= 0) return rows;
+  const kept: FileTransfer[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.state === "running" || extra-- <= 0) kept.push(row);
+  }
+  return kept;
 }
 
 export class TransferWatch {
@@ -62,7 +72,7 @@ export class TransferWatch {
   watch(): Promise<boolean> {
     if (this.unsubscribe) return Promise.resolve(true);
     if (!this.client) return Promise.resolve(false);
-    this.subscribing ??= this.subscribe(this.client);
+    if (!this.subscribing) this.subscribing = this.subscribe(this.client);
     return this.subscribing;
   }
 
@@ -91,8 +101,14 @@ export class TransferWatch {
     const early = this.early.get(row.transfer);
     this.early.delete(row.transfer);
     const running: FileTransfer = { ...row, state: "running" };
-    const others = this.host.get().filter((t) => t.transfer !== row.transfer);
-    this.host.set(trim([...others, early ? settle(running, early) : running]));
+    const current = this.host.get();
+    const next: FileTransfer[] = [];
+    for (let i = 0; i < current.length; i += 1) {
+      const existing = current[i]!;
+      if (existing.transfer !== row.transfer) next.push(existing);
+    }
+    next.push(early ? settle(running, early) : running);
+    this.host.set(trim(next));
     if (early) this.host.ended(early);
   }
 

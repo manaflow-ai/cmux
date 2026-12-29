@@ -7,13 +7,38 @@ import CmuxNextIcons
 /// hairline, like the status pill, never macOS's HUD material. Clicks go to
 /// the terminal below.
 final class TerminalCopyModeBadge: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let background: ColorKey
+        let border: ColorKey
+        let scale: CGFloat
+    }
+
+    private var appliedThemeKey: ThemeKey?
+    var onApplyThemeColors: (@MainActor () -> Void)?
+
     static var text: String {
         String(localized: "terminal.copyMode.indicator", defaultValue: "vim", bundle: .localizedModule)
     }
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.capsuleRadius(bounds.size) // a pill: half its height
+        let radius = Metrics.capsuleRadius(bounds.size) // a pill: half its height
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
     }
 
     init() {
@@ -62,9 +87,22 @@ final class TerminalCopyModeBadge: NSView {
     }
 
     private func applyThemeColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            layer?.backgroundColor = Palette.elevatedBackground.cgColor
-            layer?.borderColor = Palette.separator.cgColor
+            let elevatedBackground = Palette.elevatedBackground
+            let border = Palette.separator
+            let key: ThemeKey?
+            if let bgKey = ColorKey(elevatedBackground),
+               let borderKey = ColorKey(border) {
+                key = ThemeKey(background: bgKey, border: borderKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            layer?.backgroundColor = elevatedBackground.cgColor
+            layer?.borderColor = border.cgColor
+            appliedThemeKey = key
+            onApplyThemeColors?()
         }
     }
 

@@ -56,9 +56,22 @@ function addSite(sites: Map<string, number>, site: string, ms: number): void {
   sites.set(site, (held ?? 0) + ms);
 }
 
+function basenameOfUrl(url: string | undefined): string {
+  if (!url) return "?";
+  let end = url.length;
+  const q = url.indexOf("?");
+  if (q >= 0 && q < end) end = q;
+  const h = url.indexOf("#");
+  if (h >= 0 && h < end) end = h;
+  if (end === 0) return "?";
+  const slash = url.lastIndexOf("/", end - 1);
+  const start = slash + 1;
+  return start < end ? url.slice(start, end) : "?";
+}
+
 /// One script's place: what called it, then its function, file and character position.
 export function scriptSite(script: LongFrameScript): string {
-  const file = (script.sourceURL ?? "").split(/[?#]/)[0]!.split("/").pop() || "?";
+  const file = basenameOfUrl(script.sourceURL);
   const name = script.sourceFunctionName || "(anonymous)";
   const at =
     typeof script.sourceCharPosition === "number" && script.sourceCharPosition >= 0
@@ -94,7 +107,7 @@ export class BusyWatchdog {
 
   private addOne(entry: LongFrameEntry): void {
     if (!(entry.duration > 0) || !Number.isFinite(entry.startTime)) return;
-    this.origin ??= entry.startTime;
+    if (this.origin === undefined) this.origin = entry.startTime;
     const index = Math.floor((entry.startTime - this.origin) / BUSY_WINDOW_MS);
     if (index > this.index) {
       this.close(this.open, entry.startTime);
@@ -107,9 +120,13 @@ export class BusyWatchdog {
     bucket.busy += entry.duration;
     if (typeof entry.styleAndLayoutStart === "number" && entry.styleAndLayoutStart > 0)
       bucket.layout += Math.max(0, entry.startTime + entry.duration - entry.styleAndLayoutStart);
-    for (const script of entry.scripts ?? []) {
-      if (!(script.duration > 0)) continue;
-      addSite(bucket.sites, scriptSite(script), script.duration);
+    const scripts = entry.scripts;
+    if (scripts) {
+      for (let i = 0; i < scripts.length; i += 1) {
+        const script = scripts[i]!;
+        if (!(script.duration > 0)) continue;
+        addSite(bucket.sites, scriptSite(script), script.duration);
+      }
     }
   }
 
@@ -157,12 +174,12 @@ export function describePage(doc: Document): string {
   return `page ${doc.visibilityState}, ${doc.getElementsByTagName("*").length} elements`;
 }
 
-let installed = false;
+const installedWindows = new WeakSet<Window>();
 
-/// Starts the watchdog once per document. False when the engine has no long-animation-frame
+/// Starts the watchdog once per window. False when the engine has no long-animation-frame
 /// entries or refuses the observer; a watchdog that cannot start never stops the page.
 export function installBusyWatchdog(win: Window & typeof globalThis = window): boolean {
-  if (installed) return true;
+  if (installedWindows.has(win)) return true;
   try {
     const Observer = win.PerformanceObserver;
     if (!Observer?.supportedEntryTypes?.includes("long-animation-frame")) return false;
@@ -175,7 +192,7 @@ export function installBusyWatchdog(win: Window & typeof globalThis = window): b
       type: "long-animation-frame",
       buffered: true,
     });
-    installed = true;
+    installedWindows.add(win);
     return true;
   } catch {
     return false;

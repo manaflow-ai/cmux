@@ -22,7 +22,7 @@ impl<R: Read> Read for DigestReader<R> {
     fn read(&mut self, buf: &mut [u8]) -> IoResult<usize> {
         let n = self.inner.read(buf)?;
         self.bytes_read = self.bytes_read.saturating_add(n);
-        self.hasher.update(&buf[..n]);
+        self.hasher.update(buf.get(..n).unwrap_or_default());
         Ok(n)
     }
 }

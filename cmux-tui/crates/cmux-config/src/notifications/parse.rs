@@ -124,7 +124,8 @@ pub(super) fn css_hex(text: &str) -> Option<String> {
     let mut value = u64::from_str_radix(digits, 16).ok()?;
     if digits.len() == 3 {
         let (r, g, b) = ((value >> 8) & 0xF, (value >> 4) & 0xF, value & 0xF);
-        value = ((r * 17) << 16) | ((g * 17) << 8) | (b * 17);
+        value =
+            ((r.saturating_mul(17)) << 16) | ((g.saturating_mul(17)) << 8) | b.saturating_mul(17);
     }
     if digits.len() == 8 && value & 0xFF != 0xFF {
         return Some(format!("#{value:08X}"));

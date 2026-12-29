@@ -1,5 +1,4 @@
 public import CmuxNextDesign
-import CmuxAgentBrands
 import Foundation
 public import CmuxNextDaemon
 public import CmuxNextTabs
@@ -96,8 +95,8 @@ public struct TabItemMapping {
     /// no such brand).
     public static func subagentIcon(harness: String?) -> TabIcon {
         // A listed brand with no mark (AgentBrandCatalog.spec nil) draws the subagent mark, as the row's fallback does.
-        guard let brand = harness.flatMap({ AgentBrandCatalog.brand(for: $0) }), AgentBrandCatalog.spec(for: brand) != nil else { return .icon(.taskAi) }
-        return .agentMark(brand.rawValue)
+        guard let brand = TabAgentBrandLookup.markBrandID(for: harness) else { return .icon(.taskAi) }
+        return .agentMark(brand)
     }
 
     /// The icon the user set on the tab record replaces every derived icon (kind, agent

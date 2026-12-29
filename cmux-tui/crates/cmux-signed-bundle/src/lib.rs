@@ -57,8 +57,30 @@ pub const INSTALLED_APPS: [&str; 2] = ["/Applications/cmux NIGHTLY.app", "/Appli
 /// The folder that holds the one copy of the helper with bundle id `bundle_id`:
 /// `~/Library/Application Support/cmux-next/helper/<bundle_id>`. The app's
 /// `SignedHelperStaging.screenSharing` names the same folder.
+const HELPER_SUBDIR: &str = "Library/Application Support/cmux-next/helper";
+
+fn join_helper_path(user_home: &Path, bundle_id: &str, extra: Option<&str>) -> PathBuf {
+    let extra_len = extra.map_or(0, |s| s.len().saturating_add(1));
+    let cap = user_home
+        .as_os_str()
+        .len()
+        .saturating_add(1)
+        .saturating_add(HELPER_SUBDIR.len())
+        .saturating_add(1)
+        .saturating_add(bundle_id.len())
+        .saturating_add(extra_len);
+    let mut path = PathBuf::with_capacity(cap);
+    path.push(user_home);
+    path.push(HELPER_SUBDIR);
+    path.push(bundle_id);
+    if let Some(id) = extra {
+        path.push(id);
+    }
+    path
+}
+
 pub fn helper_folder(user_home: &Path, bundle_id: &str) -> PathBuf {
-    user_home.join("Library/Application Support/cmux-next/helper").join(bundle_id)
+    join_helper_path(user_home, bundle_id, None)
 }
 
 /// The folder of the copy of the helper `helper_id` that the app `app_id` carries: the
@@ -68,12 +90,10 @@ pub fn helper_folder(user_home: &Path, bundle_id: &str) -> PathBuf {
 /// build carrying the channel's helper id) gets `<helper folder>/<app id>/`, its own. An app id
 /// that is not a plain bundle id falls back to [`helper_folder`].
 pub fn build_helper_folder(user_home: &Path, helper_id: &str, app_id: Option<&str>) -> PathBuf {
-    let folder = helper_folder(user_home, helper_id);
-    match app_id.filter(|id| is_plain_bundle_id(id) && format!("{id}.screen-sharing") != helper_id)
-    {
-        Some(id) => folder.join(id),
-        None => folder,
-    }
+    let extra = app_id.filter(|id| {
+        is_plain_bundle_id(id) && helper_id.strip_suffix(".screen-sharing") != Some(*id)
+    });
+    join_helper_path(user_home, helper_id, extra)
 }
 
 /// The bundle id of the app that carries `helper` (`X.app/Contents/Library/<helper>.app` ->
@@ -93,12 +113,30 @@ pub fn folder_for(user_home: &Path, helper: &Path, helper_id: &str) -> PathBuf {
 /// reverse-DNS (letters, digits, `.`, `-`), no `..`, no leading or trailing dot, and not a
 /// slot of the old per-digest layout.
 fn is_plain_bundle_id(id: &str) -> bool {
-    !id.is_empty()
-        && !id.contains("..")
-        && !id.starts_with('.')
-        && !id.ends_with('.')
-        && !is_legacy_slot(id)
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    let bytes = id.as_bytes();
+    if bytes.is_empty() || bytes.first() == Some(&b'.') || bytes.last() == Some(&b'.') {
+        return false;
+    }
+    let mut prev_dot = false;
+    let mut all_lower_hex = bytes.len() == 16;
+    for &b in bytes {
+        if b == b'.' {
+            if prev_dot {
+                return false;
+            }
+            prev_dot = true;
+            all_lower_hex = false;
+        } else {
+            prev_dot = false;
+            if !(b.is_ascii_alphanumeric() || b == b'-') {
+                return false;
+            }
+            if all_lower_hex && !(b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+                all_lower_hex = false;
+            }
+        }
+    }
+    !all_lower_hex
 }
 
 /// The app bundle holding `executable` (`X.app/Contents/Resources/bin/acpmux` -> `X.app`).
@@ -119,12 +157,24 @@ fn suffix_rank(name: &str) -> Option<usize> {
 /// first, then sorted.
 pub fn helpers_in(app: &Path, executable: &str) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(app.join("Contents/Library")) else { return Vec::new() };
-    let mut found: Vec<(usize, PathBuf)> = entries
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.join("Contents/MacOS").join(executable).is_file())
-        .filter_map(|p| Some((suffix_rank(&p.file_name()?.to_string_lossy())?, p)))
-        .collect();
+    let mut found: Vec<(usize, PathBuf)> = Vec::new();
+    let mut probe = PathBuf::new();
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let rank = match name.to_str() {
+            Some(s) => suffix_rank(s),
+            None => suffix_rank(&name.to_string_lossy()),
+        };
+        let Some(rank) = rank else { continue };
+        let path = entry.path();
+        probe.clear();
+        probe.push(&path);
+        probe.push("Contents/MacOS");
+        probe.push(executable);
+        if probe.is_file() {
+            found.push((rank, path));
+        }
+    }
     found.sort();
     found.into_iter().map(|(_, path)| path).collect()
 }
@@ -156,20 +206,61 @@ pub fn digest_parts(executable: &str) -> [String; 3] {
     ]
 }
 
-/// The SHA-256 of `parts` of `app`, read in order, as lowercase hex.
-pub fn digest_of(app: &Path, parts: &[String]) -> Result<String, String> {
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+fn encode_hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for &b in bytes {
+        let hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+        let lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+        out.push(char::from(hi));
+        out.push(char::from(lo));
+    }
+    out
+}
+
+const DIGEST_BUF_LEN: usize = 64 * 1024;
+
+std::thread_local! {
+    static DIGEST_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn digest_parts_with_buf(
+    app: &Path,
+    parts: &[String],
+    buffer: &mut [u8],
+) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
+    let mut path = PathBuf::new();
     for part in parts {
-        let mut file = std::fs::File::open(app.join(part)).map_err(|e| format!("{part}: {e}"))?;
-        let mut buffer = vec![0_u8; 1 << 20];
+        path.clear();
+        path.push(app);
+        path.push(part);
+        let mut file = std::fs::File::open(&path).map_err(|e| format!("{part}: {e}"))?;
         loop {
-            let count = file.read(&mut buffer).map_err(|e| format!("{part}: {e}"))?;
+            let count = file.read(buffer).map_err(|e| format!("{part}: {e}"))?;
             let Some(read) = buffer.get(..count).filter(|read| !read.is_empty()) else { break };
             hasher.update(read);
         }
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    let digest = hasher.finalize();
+    Ok(encode_hex_lower(&digest))
+}
+
+/// The SHA-256 of `parts` of `app`, read in order, as lowercase hex.
+pub fn digest_of(app: &Path, parts: &[String]) -> Result<String, String> {
+    DIGEST_BUF.with(|cell| {
+        if let Ok(mut buf) = cell.try_borrow_mut() {
+            if buf.len() < DIGEST_BUF_LEN {
+                buf.resize(DIGEST_BUF_LEN, 0);
+            }
+            digest_parts_with_buf(app, parts, &mut buf)
+        } else {
+            let mut fallback = vec![0_u8; DIGEST_BUF_LEN];
+            digest_parts_with_buf(app, parts, &mut fallback)
+        }
+    })
 }
 
 /// The bundle's `CFBundleIdentifier`, read by `plutil`.
@@ -211,15 +302,20 @@ pub fn designated_requirement(app: &Path) -> Result<String, String> {
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("codesign: {e}"))?;
-    let text = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
     if !output.status.success() {
+        let text = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         return Err(format!("its signature: {}", text.trim()));
     }
-    parse_designated(&text).ok_or_else(|| "it has no designated requirement".to_owned())
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if let Some(requirement) = parse_designated(&stdout) {
+        return Ok(requirement);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    parse_designated(&stderr).ok_or_else(|| "it has no designated requirement".to_owned())
 }
 
 /// Whether `app` is validly signed, sealed (deep, strict) and satisfies `requirement`.
@@ -461,9 +557,12 @@ pub fn remove_legacy_slots(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     let mut removed = Vec::new();
     for entry in entries.filter_map(Result::ok) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if is_dir && (is_legacy_slot(&name) || name.starts_with(STAGING)) {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+        if is_legacy_slot(&name) || name.starts_with(STAGING) {
             let path = entry.path();
             if std::fs::remove_dir_all(&path).is_ok() {
                 eprintln!("cmux-signed-bundle: removed the old helper copy {}", path.display());

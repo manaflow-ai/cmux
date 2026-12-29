@@ -61,7 +61,7 @@ impl InFlight {
     pub fn settle(&self) {
         let mut state = self.state();
         let mut want = state.kept.len();
-        let deadline = Instant::now() + ACKED_WITHIN;
+        let deadline = Instant::now().checked_add(ACKED_WITHIN).unwrap_or_else(Instant::now);
         if let Some(mut acks) = state.acks.as_ref() {
             let mut buffer = [0_u8; 64];
             while want > 0 {
@@ -73,7 +73,8 @@ impl InFlight {
                     Ok(0) => break,
                     Ok(read) => {
                         let acked = buffer.get(..read).unwrap_or_default();
-                        want -= acked.iter().filter(|byte| **byte == ACK).count();
+                        want =
+                            want.saturating_sub(acked.iter().filter(|byte| **byte == ACK).count());
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                     Err(_) => break,

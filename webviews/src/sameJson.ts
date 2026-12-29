@@ -11,25 +11,10 @@ function isOmittedJsonProp(value: unknown): boolean {
   return value === undefined || typeof value === "function" || typeof value === "symbol";
 }
 
-function normalizeObjectOrBigInt(value: unknown, key: string): unknown {
+function normalizeObjectOrBigInt(value: unknown, key: string | number): unknown {
   let current = value;
   const toJson = (current as { toJSON?: unknown }).toJSON;
-  if (typeof toJson === "function") current = toJson.call(current, key);
-  if (current !== null && typeof current === "object") {
-    const proto = Object.getPrototypeOf(current);
-    if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) {
-      if (current instanceof Number) return Number(current);
-      if (current instanceof String) return String(current);
-      if (current instanceof Boolean) return current.valueOf();
-    }
-  }
-  return current;
-}
-
-function normalizeArrayObjectOrBigInt(value: unknown, index: number): unknown {
-  let current = value;
-  const toJson = (current as { toJSON?: unknown }).toJSON;
-  if (typeof toJson === "function") current = toJson.call(current, String(index));
+  if (typeof toJson === "function") current = toJson.call(current, typeof key === "string" ? key : String(key));
   if (current !== null && typeof current === "object") {
     const proto = Object.getPrototypeOf(current);
     if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) {
@@ -68,9 +53,9 @@ function sameNormalizedJson(a: unknown, b: unknown, inArray: boolean): boolean {
       const rv = right[i];
       if (lv === rv && typeof lv !== "bigint") continue;
       const nl =
-        lv !== null && (typeof lv === "object" || typeof lv === "bigint") ? normalizeArrayObjectOrBigInt(lv, i) : lv;
+        lv !== null && (typeof lv === "object" || typeof lv === "bigint") ? normalizeObjectOrBigInt(lv, i) : lv;
       const nr =
-        rv !== null && (typeof rv === "object" || typeof rv === "bigint") ? normalizeArrayObjectOrBigInt(rv, i) : rv;
+        rv !== null && (typeof rv === "object" || typeof rv === "bigint") ? normalizeObjectOrBigInt(rv, i) : rv;
       if (!sameNormalizedJson(nl, nr, true)) return false;
     }
     return true;
@@ -91,7 +76,7 @@ function sameJsonObjectProps(
     if (rawL === undefined || tl === "function" || tl === "symbol") continue;
     const lv = rawL !== null && (tl === "object" || tl === "bigint") ? normalizeObjectOrBigInt(rawL, key) : rawL;
     if (lv !== rawL && isOmittedJsonProp(lv)) {
-      omittedLeftToJson ??= new Set();
+      if (!omittedLeftToJson) omittedLeftToJson = new Set();
       omittedLeftToJson.add(key);
       continue;
     }

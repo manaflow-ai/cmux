@@ -5,7 +5,7 @@ public import CmuxNextDesign
 /// The parts of cmux.json that cmux-next applies, parsed off the main actor.
 /// Keys stay strings here; `SettingsApplier` maps them onto `DesignSettings`
 /// and the action registry on the main actor.
-public struct CmuxConfigSnapshot: Sendable, Equatable {
+public struct CmuxConfigSnapshot: Sendable, Equatable, BrowserImportConfigSnapshot {
     /// The whole document, for `settings.get`.
     public var root: JSONValue
     /// `appearance.density`, when present and valid: a built-in density's id.

@@ -159,13 +159,26 @@ impl Packet {
 /// The `q` quantile (0..=1) of `samples` by nearest rank, or None when empty.
 #[must_use]
 pub fn quantile(samples: &[f64], q: f64) -> Option<f64> {
-    if samples.is_empty() {
+    let len = samples.len();
+    if len == 0 {
         return None;
     }
+    if len == 1 {
+        return samples.first().copied();
+    }
+    let rank = (q * len as f64).ceil().max(1.0) as usize;
+    let idx = rank.min(len).saturating_sub(1);
+    const STACK_CAP: usize = 64;
+    if len <= STACK_CAP {
+        let mut stack = [0.0_f64; STACK_CAP];
+        let slice = stack.get_mut(..len)?;
+        slice.copy_from_slice(samples);
+        let (_, nth, _) = slice.select_nth_unstable_by(idx, f64::total_cmp);
+        return Some(*nth);
+    }
     let mut v = samples.to_vec();
-    v.sort_by(f64::total_cmp);
-    let rank = (q * v.len() as f64).ceil().max(1.0) as usize;
-    v.get(rank.min(v.len()).saturating_sub(1)).copied()
+    let (_, nth, _) = v.select_nth_unstable_by(idx, f64::total_cmp);
+    Some(*nth)
 }
 
 /// Whether an address is worth offering as a candidate: not loopback, not unspecified, not
@@ -191,21 +204,184 @@ pub struct TailscalePings {
     pub last_via: Option<String>,
 }
 
+/// Exact powers of 10 in IEEE-754 `f64` (10^0..=10^15 are all < 2^53, so exact).
+const POW10_F64: [f64; 16] =
+    [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15];
+
+/// Clinger exact fast path for plain positive ASCII decimals with <= 15 total digits
+/// (both significand and `10^frac` are exact in IEEE 754 `f64`, so one IEEE-754 division is
+/// bit-for-bit identical to `str::parse::<f64>()`). Falls back to `str::parse::<f64>()`.
+#[inline]
+fn parse_ms(text: &str) -> Option<f64> {
+    let bytes = text.as_bytes();
+    if !bytes.is_empty() && bytes.len() <= 16 {
+        let mut mantissa = 0_u64;
+        let mut digits = 0_usize;
+        let mut frac_digits = 0_usize;
+        let mut seen_dot = false;
+        let mut fast_ok = true;
+        for &b in bytes {
+            if b.is_ascii_digit() {
+                digits = digits.saturating_add(1);
+                if digits > 15 {
+                    fast_ok = false;
+                    break;
+                }
+                mantissa =
+                    mantissa.saturating_mul(10).saturating_add(u64::from(b.saturating_sub(b'0')));
+                if seen_dot {
+                    frac_digits = frac_digits.saturating_add(1);
+                }
+            } else if b == b'.' && !seen_dot {
+                seen_dot = true;
+            } else {
+                fast_ok = false;
+                break;
+            }
+        }
+        if fast_ok
+            && digits > 0
+            && let Some(&scale) = POW10_F64.get(frac_digits)
+        {
+            return Some(if frac_digits == 0 {
+                mantissa as f64
+            } else {
+                (mantissa as f64) / scale
+            });
+        }
+    }
+    text.parse::<f64>().ok()
+}
+
+/// Fast-path validator for `a.b.c.d:port` IPv4 socket addresses (exact parity with
+/// `str::parse::<SocketAddr>().is_ok()`).
+#[inline]
+fn is_direct_socket_addr(via: &str) -> bool {
+    let bytes = via.as_bytes();
+    match bytes.first() {
+        Some(b'0'..=b'9') => is_ipv4_socket_addr(bytes),
+        Some(b'[') => via.parse::<SocketAddr>().is_ok(),
+        _ => false,
+    }
+}
+
+#[inline]
+fn is_ipv4_socket_addr(mut rest: &[u8]) -> bool {
+    for octet in 0..4_u8 {
+        let Some((&first, after_first)) = rest.split_first() else { return false };
+        if !first.is_ascii_digit() {
+            return false;
+        }
+        let mut val = u16::from(first.saturating_sub(b'0'));
+        rest = after_first;
+        if first == b'0' {
+            if rest.first().is_some_and(u8::is_ascii_digit) {
+                return false;
+            }
+        } else {
+            let mut digits = 1_u8;
+            while let Some((&b, next)) = rest.split_first() {
+                if !b.is_ascii_digit() {
+                    break;
+                }
+                digits = digits.saturating_add(1);
+                if digits > 3 {
+                    return false;
+                }
+                val = val.saturating_mul(10).saturating_add(u16::from(b.saturating_sub(b'0')));
+                rest = next;
+            }
+            if val > 255 {
+                return false;
+            }
+        }
+        let expected_sep = if octet < 3 { b'.' } else { b':' };
+        let Some((&sep, next)) = rest.split_first() else { return false };
+        if sep != expected_sep {
+            return false;
+        }
+        rest = next;
+    }
+    let Some(&first_p) = rest.first() else { return false };
+    if first_p == b'0' && rest.len() > 1 {
+        return std::str::from_utf8(rest).is_ok_and(|s| s.parse::<u16>().is_ok());
+    }
+    let mut port = 0_u32;
+    let mut digits = 0_usize;
+    for &b in rest {
+        if !b.is_ascii_digit() {
+            return false;
+        }
+        digits = digits.saturating_add(1);
+        if digits > 5 {
+            return false;
+        }
+        port = port.saturating_mul(10).saturating_add(u32::from(b.saturating_sub(b'0')));
+    }
+    port <= u32::from(u16::MAX)
+}
+
+/// Trims ASCII whitespace first without UTF-8 whitespace table lookups on the common ASCII path.
+#[inline]
+fn trim_fast(s: &str) -> &str {
+    let b = s.as_bytes();
+    let needs_unicode =
+        b.first().is_some_and(|&c| c >= 0x80) || b.last().is_some_and(|&c| c >= 0x80);
+    if needs_unicode { s.trim() } else { s.trim_ascii() }
+}
+
+/// Byte-level search for `" via "` avoiding generic Two-Way substring setup per line.
+#[inline]
+fn split_once_via(s: &str) -> Option<&str> {
+    let b = s.as_bytes();
+    let mut i = 0_usize;
+    while let Some(w) = b.get(i..i.saturating_add(5)) {
+        if w == b" via " {
+            return s.get(i.saturating_add(5)..);
+        }
+        i = i.saturating_add(1);
+    }
+    None
+}
+
+/// Reverse byte-level search for `" in "` avoiding generic Two-Way reverse setup per line.
+#[inline]
+fn rsplit_once_in(s: &str) -> Option<(&str, &str)> {
+    let b = s.as_bytes();
+    let mut i = b.len().checked_sub(4)?;
+    loop {
+        if b.get(i..i.saturating_add(4)) == Some(b" in ".as_slice()) {
+            return Some((s.get(..i)?, s.get(i.saturating_add(4)..)?));
+        }
+        let prev = i.checked_sub(1)?;
+        i = prev;
+    }
+}
+
 /// Parses `tailscale ping` output: lines like `pong from host (100.x) via DERP(sfo) in 45ms` or
 /// `... via 203.0.113.9:41641 in 3ms`. Other lines (timeouts, notes) are skipped.
 #[must_use]
 pub fn parse_tailscale_ping(text: &str) -> TailscalePings {
     let mut out = TailscalePings::default();
-    for line in text.lines() {
-        let Some(rest) = line.trim().strip_prefix("pong from ") else { continue };
-        let Some((_, after)) = rest.split_once(" via ") else { continue };
-        let Some((via, rtt)) = after.rsplit_once(" in ") else { continue };
-        let ms = rtt.trim().strip_suffix("ms").and_then(|v| v.trim().parse::<f64>().ok());
-        let Some(ms) = ms else { continue };
-        out.direct.push(via.parse::<SocketAddr>().is_ok());
-        out.rtt_ms.push(ms);
-        out.last_via = Some(via.to_string());
+    let est = (text.len() / 64).min(256);
+    if est > 0 {
+        out.rtt_ms.reserve(est);
+        out.direct.reserve(est);
     }
+    let mut last_via: Option<&str> = None;
+    for line in text.lines() {
+        let Some(rest) = trim_fast(line).strip_prefix("pong from ") else { continue };
+        let Some(after) = split_once_via(rest) else { continue };
+        let Some((via, rtt)) = rsplit_once_in(after) else { continue };
+        let Some(ms) = trim_fast(rtt).strip_suffix("ms").and_then(|v| parse_ms(trim_fast(v)))
+        else {
+            continue;
+        };
+        out.direct.push(is_direct_socket_addr(via));
+        out.rtt_ms.push(ms);
+        last_via = Some(via);
+    }
+    out.last_via = last_via.map(str::to_owned);
     out
 }
 
