@@ -1,4 +1,3 @@
-public import CmuxNextHomeEngine
 
 /// The two kinds of control source the profile's Computer tab reads (Chief computer take-over); the
 /// App picks one per Chief (`AppServices.chiefComputerControlSource(agent:machine:)`).

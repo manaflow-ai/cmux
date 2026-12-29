@@ -24,8 +24,19 @@ export function hasAgentMark(agent: string | undefined): boolean {
 /// The first of `candidates` that names a known mark or a harness acpmux sent an icon for (a
 /// profile's icon, then its family, then its id), else the last one given: an unknown icon falls
 /// back to its family's mark, and a custom harness keeps its own icon over its family's mark.
+const ROOT_ATTRS = ["data-theme", "data-agent-marks", "style"] as const;
+const DEFAULT_APPEARANCE = () => "dark brand";
+const MONOGRAM_SPLIT_RE = /[\s_-]+/;
+const GRADIENT_ID_CLEAN_RE = /[^\w-]/g;
+
 export function knownMark(...candidates: (string | undefined)[]): string | undefined {
-  return candidates.find((candidate) => hasAgentMark(candidate)) ?? candidates.filter(Boolean).at(-1);
+  let fallback: string | undefined;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    if (hasAgentMark(candidate)) return candidate;
+    if (candidate) fallback = candidate;
+  }
+  return fallback;
 }
 
 // The root attributes marks follow: data-theme, which applyAgentTheme sets from the
@@ -33,11 +44,7 @@ export function knownMark(...candidates: (string | undefined)[]): string | undef
 function subscribe(listener: () => void) {
   // `style`: pages without data-theme (Settings) take the theme's lightness from the
   // root's color-scheme, which window.cmuxTheme.apply sets (WebTheme.swift).
-  return observeRootAttributes(
-    typeof document !== "undefined" ? document : undefined,
-    ["data-theme", "data-agent-marks", "style"],
-    listener,
-  );
+  return observeRootAttributes(typeof document !== "undefined" ? document : undefined, ROOT_ATTRS, listener);
 }
 // The pane is dark, in brand color, until told otherwise.
 const appearance = () => {
@@ -95,12 +102,17 @@ export function MonogramMark({
 
 /// The first letters of `name`'s first two words, upper case ("Grok bot" → "GB"); "?" for none.
 export function monogramOf(name: string): string {
-  const letters = name
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => Array.from(word)[0]!.toUpperCase())
-    .join("");
+  const words = name.split(MONOGRAM_SPLIT_RE);
+  let letters = "";
+  let taken = 0;
+  for (let i = 0; i < words.length && taken < 2; i += 1) {
+    const word = words[i]!;
+    if (!word) continue;
+    const cp = word.codePointAt(0);
+    if (cp === undefined) continue;
+    letters += String.fromCodePoint(cp).toUpperCase();
+    taken += 1;
+  }
   return letters || "?";
 }
 
@@ -146,7 +158,7 @@ function HarnessIcon({
   onDark,
   tint,
 }: MarkProps & { spec: Exclude<HarnessIconSpec, { kind: "brand" | "glyph" }> }) {
-  const [scheme] = useSyncExternalStore(subscribe, appearance, () => "dark brand").split(" ");
+  const appearanceValue = useSyncExternalStore(subscribe, appearance, DEFAULT_APPEARANCE);
   const symbols = useSyncExternalStore(subscribeHarnessIcons, harnessSymbolsSnapshot, harnessSymbolsSnapshot);
   const symbolHostRevision = useSyncExternalStore(
     subscribeHarnessIcons,
@@ -157,7 +169,7 @@ function HarnessIcon({
   useEffect(() => {
     if (symbolName) loadHarnessSymbol(symbolName);
   }, [symbolName, symbolHostRevision]);
-  const dark = onDark ?? scheme === "dark";
+  const dark = onDark ?? appearanceValue.startsWith("dark");
   const a11y = label ? { role: "img", "aria-label": label } : { "aria-hidden": true as const };
   const symbolSrc = symbolName ? symbols.get(symbolName) : undefined;
   if (symbolSrc) {
@@ -249,11 +261,11 @@ function HarnessIcon({
 
 function BrandMark({ agent, size = 16, label, onDark, reserve, fallback, tint }: MarkProps) {
   const key = agentBrand(agent);
-  const [scheme, style] = useSyncExternalStore(subscribe, appearance, () => "dark brand").split(" ");
-  const dark = onDark ?? scheme === "dark";
-  const brand = style === "brand" && !tint;
+  const appearanceValue = useSyncExternalStore(subscribe, appearance, DEFAULT_APPEARANCE);
+  const dark = onDark ?? appearanceValue.startsWith("dark");
+  const brand = appearanceValue.endsWith("brand") && !tint;
   // useId's punctuation would need escaping inside url(#…).
-  const gradientId = `agent-mark${useId().replace(/[^\w-]/g, "")}`;
+  const gradientId = `agent-mark${useId().replace(GRADIENT_ID_CLEAN_RE, "")}`;
   const full: AgentBrandSpec | undefined = key ? AGENT_BRANDS[key] : undefined;
   // At small sizes a traced mark draws its owner's simpler art (Hermes Agent's wing).
   const spec: AgentBrandSpec | undefined =

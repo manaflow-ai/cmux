@@ -6,6 +6,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { FileIcon } from "../../file-icons";
 import { Button } from "../../ui/Button";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { Tooltip } from "../../ui/Tooltip";
 import { ChevronIcon, FilePlusIcon, FolderIcon, FolderPlusIcon, RefreshIcon } from "./FilesIcons";
 import { parentPath, type FolderState, type Row } from "./store";
@@ -618,21 +619,32 @@ export const FileSidebar = memo(function FileSidebar({
     (event: React.PointerEvent<HTMLDivElement>) => {
       event.preventDefault();
       resizeCleanupRef.current?.();
+      const doc = event.currentTarget.ownerDocument;
+      if (isPageHidden(doc)) return;
       const startX = event.clientX;
       const startWidth = width;
       let frame = 0;
       let pendingWidth: number | null = null;
       let lastWidth = Math.round(startWidth);
+      let stopVisibility: (() => void) | undefined;
       const applyWidth = (next: number) => {
         if (next === lastWidth) return;
         lastWidth = next;
         onResizeWidth(next);
       };
       const onMove = (moveEvent: PointerEvent) => {
+        if (isPageHidden(doc)) {
+          stop();
+          return;
+        }
         pendingWidth = Math.round(Math.min(420, Math.max(185, startWidth + (startX - moveEvent.clientX))));
         if (frame) return;
         frame = window.requestAnimationFrame(() => {
           frame = 0;
+          if (isPageHidden(doc)) {
+            stop();
+            return;
+          }
           if (pendingWidth === null) return;
           const next = pendingWidth;
           pendingWidth = null;
@@ -642,6 +654,9 @@ export const FileSidebar = memo(function FileSidebar({
       const stop = () => {
         if (frame) window.cancelAnimationFrame(frame);
         frame = 0;
+        pendingWidth = null;
+        stopVisibility?.();
+        stopVisibility = undefined;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", stop);
@@ -655,6 +670,11 @@ export const FileSidebar = memo(function FileSidebar({
         applyWidth(finalWidth);
       };
       resizeCleanupRef.current = stop;
+      if (typeof doc.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (hidden) stop();
+        }, doc);
+      }
       window.addEventListener("pointermove", onMove, { passive: true });
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", stop);

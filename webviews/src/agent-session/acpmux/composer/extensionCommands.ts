@@ -11,12 +11,11 @@ import type { SlashCommand } from "../slashCommands";
 import { sameJson } from "../../../sameJson";
 
 const EMPTY: readonly SlashCommand[] = [];
-const EMPTY_PARAMS: Record<string, unknown> = {};
 
 /// The commands in an `apps.composer.list` reply; an entry with no name or no text is dropped.
 export function extensionCommandsFrom(reply: unknown): SlashCommand[] {
   const commands = (reply as { commands?: unknown } | null)?.commands;
-  if (!Array.isArray(commands) || commands.length === 0) return [];
+  if (!Array.isArray(commands)) return [];
   const out: SlashCommand[] = [];
   for (let i = 0; i < commands.length; i += 1) {
     const entry = commands[i];
@@ -67,7 +66,7 @@ export function withToolCommands(commands: readonly SlashCommand[], tools: reado
 export class ComposerContributions {
   private reply: unknown = null;
   private readonly listeners = new Set<() => void>();
-  private listenersSnapshot: (() => void)[] | null = null;
+  private listenerSnapshot: readonly (() => void)[] | null = null;
   private reading = 0;
   private watch = 0;
   private active = false;
@@ -79,10 +78,10 @@ export class ComposerContributions {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    this.listenersSnapshot = null;
+    this.listenerSnapshot = null;
     this.start();
     return () => {
-      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+      if (this.listeners.delete(listener)) this.listenerSnapshot = null;
       if (!this.listeners.size) this.stop();
     };
   };
@@ -115,13 +114,15 @@ export class ComposerContributions {
   async refresh(): Promise<void> {
     if (!this.active || !this.client) return;
     const reading = ++this.reading;
-    const next = await this.client.call("cmux.apps.panels.composer", EMPTY_PARAMS).catch(() => null);
+    const next = await this.client.call("cmux.apps.panels.composer", {}).catch(() => null);
     if (!this.active || reading !== this.reading || sameJson(next, this.reply)) return;
     this.reply = next;
-    if (this.listeners.size === 0) return;
-    this.listenersSnapshot ??= Array.from(this.listeners);
-    const snapshot = this.listenersSnapshot;
-    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+    let snap = this.listenerSnapshot;
+    if (snap === null) {
+      snap = Array.from(this.listeners);
+      this.listenerSnapshot = snap;
+    }
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   }
 }
 

@@ -393,9 +393,10 @@ fn rate_path() -> Option<PathBuf> {
 }
 
 fn decision_path(folder: &Path) -> Option<PathBuf> {
-    let digest = Sha256::digest(folder.as_os_str().as_encoded_bytes());
-    let name: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    state().map(|state| state.join("estimates").join(format!("{name}.json")))
+    let digest: [u8; 32] = Sha256::digest(folder.as_os_str().as_encoded_bytes()).into();
+    let name = crate::seed::hex_json_name(&digest);
+    let file = std::str::from_utf8(&name).ok()?;
+    state().map(|state| state.join("estimates").join(file))
 }
 
 /// Writes `bytes` to `path` (0600, its folder 0700) through a temporary name.

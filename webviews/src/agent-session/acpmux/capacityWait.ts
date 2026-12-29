@@ -6,7 +6,6 @@
 // list "Paused for capacity, resumes ~22:41". Never red: red is a turn nothing will continue.
 import { createContext } from "react";
 import type { Translate } from "./i18n";
-import { intl } from "../../ui/intl";
 
 export type CapacityWaitState = {
   reason: "capacity" | "rate_limit";
@@ -36,13 +35,12 @@ export function readCapacityWait(raw: unknown): CapacityWaitState | undefined {
   const since = ms(value.since);
   const turnId = words(value.turnId, 200);
   const error = words(value.error, 600);
-  return {
-    reason: value.reason,
-    ...(resumesAt !== undefined && { resumesAt }),
-    ...(turnId !== undefined && { turnId }),
-    ...(since !== undefined && { since }),
-    ...(error !== undefined && { error }),
-  };
+  const state: CapacityWaitState = { reason: value.reason };
+  if (resumesAt !== undefined) state.resumesAt = resumesAt;
+  if (turnId !== undefined) state.turnId = turnId;
+  if (since !== undefined) state.since = since;
+  if (error !== undefined) state.error = error;
+  return state;
 }
 
 /// Whether the wait continues this failed turn: its card says so instead of failing.

@@ -52,15 +52,27 @@ function firstLevel(widths: SummaryWidths): number {
 /// The width the line needs at `level`.
 export function summaryLevelWidth(widths: SummaryWidths, level: number): number {
   const { kinds } = widths;
-  if (kinds.length === 0) return 0;
+  const len = kinds.length;
+  if (len === 0) return 0;
   if (level < COUNT) {
-    const form = FORMS[level] as "named" | "long" | "short";
-    const sum = kinds.reduce((total, kind) => total + (kind[form] ?? kind.long), 0);
-    return sum + widths.separator * (kinds.length - 1);
+    let sum = 0;
+    if (level === 0) {
+      for (let i = 0; i < len; i += 1) {
+        const kind = kinds[i]!;
+        sum += kind.named ?? kind.long;
+      }
+    } else if (level === 1) {
+      for (let i = 0; i < len; i += 1) sum += kinds[i]!.long;
+    } else {
+      for (let i = 0; i < len; i += 1) sum += kinds[i]!.short;
+    }
+    return sum + widths.separator * (len - 1);
   }
   const folded = level - COUNT;
-  const shown = kinds.length - folded;
-  const sum = kinds.slice(0, shown).reduce((total, kind) => total + kind.count, 0);
+  const shown = len - folded;
+  const limit = shown < 0 ? Math.max(0, len + shown) : shown > len ? len : shown;
+  let sum = 0;
+  for (let i = 0; i < limit; i += 1) sum += kinds[i]!.count;
   return sum + widths.gap * (shown - 1) + (folded > 0 ? widths.gap + widths.more : 0);
 }
 
@@ -71,16 +83,43 @@ export function summaryLevelStep(widths: SummaryWidths, level: number): SummaryS
 
 /// The richest level that fits `available`; an unmeasured box (0 or less) takes the richest.
 export function fitSummaryLevel(widths: SummaryWidths, available: number): number {
-  return available <= 0 ? firstLevel(widths) : fitMeasured(widths, available);
+  return available <= 0 ? firstLevel(widths) : fitMeasured(widths, available, lastLevel(widths));
 }
 
-function fitMeasured(widths: SummaryWidths, available: number): number {
-  const first = firstLevel(widths);
-  const last = lastLevel(widths);
-  for (let level = first; level < last; level += 1) {
-    if (summaryLevelWidth(widths, level) <= available) return level;
+function fitMeasured(widths: SummaryWidths, available: number, stopAt: number): number {
+  const { kinds } = widths;
+  const len = kinds.length;
+  if (len === 0) {
+    return 0 <= available ? Math.min(1, stopAt) : stopAt;
   }
-  return last;
+  const first = len === 1 && kinds[0]!.named !== undefined ? 0 : 1;
+  if (first >= stopAt) return stopAt;
+  if (first === 0 && kinds[0]!.named! <= available) return 0;
+  const sepTotal = widths.separator * (len - 1);
+  if (1 < stopAt) {
+    let longSum = 0;
+    for (let i = 0; i < len; i += 1) longSum += kinds[i]!.long;
+    if (longSum + sepTotal <= available) return 1;
+  }
+  if (2 < stopAt) {
+    let shortSum = 0;
+    for (let i = 0; i < len; i += 1) shortSum += kinds[i]!.short;
+    if (shortSum + sepTotal <= available) return 2;
+  }
+  if (COUNT < stopAt) {
+    let countSum = 0;
+    for (let i = 0; i < len; i += 1) countSum += kinds[i]!.count;
+    const gap = widths.gap;
+    if (countSum + gap * (len - 1) <= available) return COUNT;
+    const gapMore = gap + widths.more;
+    const maxFolded = stopAt - COUNT;
+    for (let folded = 1; folded < maxFolded; folded += 1) {
+      const shown = len - folded;
+      countSum -= kinds[shown]!.count;
+      if (countSum + gap * (shown - 1) + gapMore <= available) return COUNT + folded;
+    }
+  }
+  return stopAt;
 }
 
 /// The next level from `previous`: it degrades as soon as `previous` no longer fits, and grows only
@@ -95,10 +134,12 @@ export function nextSummaryLevel(
   const first = firstLevel(widths);
   const last = lastLevel(widths);
   const held = Math.min(Math.max(previous, first), last);
-  const grown = fitMeasured(widths, available - slack);
-  if (grown < held) return grown;
+  if (held > first) {
+    const grown = fitMeasured(widths, available - slack, held);
+    if (grown < held) return grown;
+  }
   if (held === last || summaryLevelWidth(widths, held) <= available) return held;
-  return fitMeasured(widths, available);
+  return fitMeasured(widths, available, last);
 }
 
 /// Widths in, step out: the step a box of `available` px draws, `previous` its last level.

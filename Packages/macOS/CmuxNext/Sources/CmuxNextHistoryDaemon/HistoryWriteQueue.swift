@@ -1,5 +1,5 @@
+public import CmuxNextCompat
 import CmuxNextDaemon
-public import CmuxNextWakeups
 import os
 
 private let historyWritesLog = Logger(subsystem: "com.cmuxterm.app.next", category: "history")

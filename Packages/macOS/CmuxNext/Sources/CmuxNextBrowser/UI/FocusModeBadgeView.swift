@@ -9,7 +9,13 @@ import CmuxNextIcons
 final class FocusModeBadgeView: NSView {
     private let label = ChromeLabel(labelWithString: "")
     private let glyph = NSImageView()
+    struct PaintState: Equatable {
+        let backgroundColor: CGColor
+        let inkColor: CGColor
+    }
+
     private(set) var isArmed: Bool?
+    private(set) var appliedPaintState: PaintState?
     private var appliedHelp: String?
     /// Runs on click: the host leaves focus mode.
     var onPress: (() -> Void)?
@@ -82,9 +88,14 @@ final class FocusModeBadgeView: NSView {
     override func updateLayer() {
         // A lit chip in the theme's accent, never orange (Leo 2026-10-21: "the accent is never orange").
         performWithTheme {
-            layer?.backgroundColor = Palette.accentFill.withAlphaComponent(0.16).cgColor
-            label.textColor = Palette.litGlyph
-            glyph.contentTintColor = Palette.litGlyph
+            let bgCG = Palette.accentFill.withAlphaComponent(0.16).cgColor
+            let ink = Palette.litGlyph
+            let nextState = PaintState(backgroundColor: bgCG, inkColor: ink.cgColor)
+            if appliedPaintState == nextState, layer?.backgroundColor == bgCG { return }
+            if layer?.backgroundColor != bgCG { layer?.backgroundColor = bgCG }
+            label.textColor = ink
+            glyph.contentTintColor = ink
+            appliedPaintState = nextState
         }
     }
 }

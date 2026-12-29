@@ -11,23 +11,23 @@ export const DEVICE_KINDS = Object.keys(kinds) as DeviceKind[];
 /// The SF Symbol each kind draws, the same name the native views draw.
 export const DEVICE_SYMBOLS: Readonly<Record<DeviceKind, string>> = kinds;
 
-const SYMBOL_TO_KIND = new Map<string, DeviceKind>();
-for (let i = 0; i < DEVICE_KINDS.length; i += 1) {
-  const kind = DEVICE_KINDS[i]!;
-  const sym = DEVICE_SYMBOLS[kind];
-  if (!SYMBOL_TO_KIND.has(sym)) SYMBOL_TO_KIND.set(sym, kind);
-}
-const WS_URL_RE = /^wss?:\/\//;
-
 /// A wire name as a kind; anything else (absent, a newer daemon's kind) is undefined.
 export function deviceKindOf(name: unknown): DeviceKind | undefined {
   return typeof name === "string" && Object.hasOwn(kinds, name) ? (name as DeviceKind) : undefined;
 }
 
+const WS_URL_RE = /^wss?:\/\//;
+const SYMBOL_TO_DEVICE_KIND: Record<string, DeviceKind> = Object.create(null);
+for (let i = 0; i < DEVICE_KINDS.length; i += 1) {
+  const kind = DEVICE_KINDS[i]!;
+  const sym = DEVICE_SYMBOLS[kind];
+  if (SYMBOL_TO_DEVICE_KIND[sym] === undefined) SYMBOL_TO_DEVICE_KIND[sym] = kind;
+}
+
 /// The kind whose glyph is the SF Symbol `symbol` (each kind has its own; the native records name the
 /// symbol); undefined for anything else.
 export function deviceKindOfSymbol(symbol: unknown): DeviceKind | undefined {
-  return typeof symbol === "string" ? SYMBOL_TO_KIND.get(symbol) : undefined;
+  return typeof symbol === "string" ? SYMBOL_TO_DEVICE_KIND[symbol] : undefined;
 }
 
 /// What the daemon said of each machine: this one (`_acpmux/status` `device`) and each peer
@@ -39,26 +39,47 @@ const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
-  if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
-  const snapshot = listenersSnapshot;
-  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
+
+function setPeerKind(peers: Record<string, DeviceKind>, name: string, kind: DeviceKind): void {
+  if (name === "__proto__") {
+    Object.defineProperty(peers, name, { value: kind, enumerable: true, configurable: true, writable: true });
+  } else {
+    peers[name] = kind;
+  }
 }
 
 /// The kinds in an `_acpmux/status` reply.
 export function deviceKindsFromStatus(status: unknown): Known {
-  const reply = (status ?? {}) as { device?: unknown; peers?: unknown };
+  if (!status || typeof status !== "object") return { peers: {} };
+  const reply = status as { device?: unknown; peers?: unknown };
   const peers: Record<string, DeviceKind> = {};
   if (Array.isArray(reply.peers)) {
     for (let i = 0; i < reply.peers.length; i += 1) {
       const peer = reply.peers[i];
-      const row = (peer ?? {}) as { name?: unknown; transport?: unknown; url?: unknown; health?: { device?: unknown } };
+      if (!peer || typeof peer !== "object") continue;
+      const row = peer as { name?: unknown; transport?: unknown; url?: unknown; health?: { device?: unknown } };
       // A `ws://`/`wss://` peer is a Cloud machine by its source (as `cmux device list` and the
       // native sidebar decide): it stays the cloud, whatever its VM reports.
       const cloud =
         row.transport === "ws" || row.transport === "wss" || (typeof row.url === "string" && WS_URL_RE.test(row.url));
       const kind = cloud ? "cloud" : deviceKindOf(row.health?.device);
-      if (typeof row.name === "string" && row.name && kind) peers[row.name] = kind;
+      if (typeof row.name === "string" && row.name && kind) setPeerKind(peers, row.name, kind);
     }
   }
   const local = deviceKindOf(reply.device);
@@ -96,7 +117,7 @@ function subscribe(listener: () => void): () => void {
 
 /// The kind of this machine (`machine` absent) or of the peer `machine` names, once the daemon said.
 export function knownDeviceKind(machine?: string): DeviceKind | undefined {
-  return machine === undefined ? known.local : known.peers[machine];
+  return machine === undefined ? known.local : Object.hasOwn(known.peers, machine) ? known.peers[machine] : undefined;
 }
 
 /// [`knownDeviceKind`], re-rendering when a status read changes it.

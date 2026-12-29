@@ -16,6 +16,8 @@ mod github;
 pub mod lfs;
 pub mod plan;
 mod secrets;
+#[cfg(test)]
+mod seed_perf_tests;
 pub mod snapshot;
 #[cfg(test)]
 mod snapshot_tests;
@@ -26,6 +28,37 @@ pub mod workspace_remote;
 use std::path::PathBuf;
 
 use serde_json::json;
+
+#[inline]
+fn hex_digit(nibble: u8) -> u8 {
+    if nibble < 10 { b'0' + nibble } else { b'a' + (nibble - 10) }
+}
+
+/// Encodes a 32-byte digest as 64 lowercase ASCII hex bytes on the stack.
+pub(crate) fn hex_lower_32(digest: &[u8; 32]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for (pair, &byte) in out.chunks_exact_mut(2).zip(digest.iter()) {
+        if let [hi, lo] = pair {
+            *hi = hex_digit(byte >> 4);
+            *lo = hex_digit(byte & 0x0f);
+        }
+    }
+    out
+}
+
+/// Encodes a 32-byte digest as `<64 lowercase hex>.json` on the stack.
+pub(crate) fn hex_json_name(digest: &[u8; 32]) -> [u8; 69] {
+    let mut out = [0u8; 69];
+    let (hex, ext) = out.split_at_mut(64);
+    for (pair, &byte) in hex.chunks_exact_mut(2).zip(digest.iter()) {
+        if let [hi, lo] = pair {
+            *hi = hex_digit(byte >> 4);
+            *lo = hex_digit(byte & 0x0f);
+        }
+    }
+    ext.copy_from_slice(b".json");
+    out
+}
 
 const USAGE: &str = "usage: cmux link seed plan --local FOLDER --bundle OUT [--base SHA]";
 

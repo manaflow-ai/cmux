@@ -201,6 +201,12 @@ final class ProfileBadgeView: NSView {
     /// The profile shown now.
     private(set) var badge: BrowserProfileBadge?
     private static let maxCachedSymbols = 32
+    struct PaintState: Equatable {
+        let plateColor: CGColor
+        let inkColor: CGColor
+    }
+
+    private(set) var appliedPaintState: PaintState?
     private var cachedSymbols: [String: NSImage] = [:]
     private var cachedIncognitoImage: (size: CGFloat, image: NSImage)?
     var resolveSymbol: @MainActor (String) -> NSImage? = ProfileBadgeView.symbolImage
@@ -251,24 +257,27 @@ final class ProfileBadgeView: NSView {
     func show(_ badge: BrowserProfileBadge) {
         self.badge = badge
         color = badge.color
+        var contentChanged = false
         if badge.isIncognito {
-            shownSymbol = IconName.browserIncognito.rawValue
+            let nextSymbol = IconName.browserIncognito.rawValue
+            if shownSymbol != nextSymbol { shownSymbol = nextSymbol; contentChanged = true }
             let image = cachedIncognito(size: TypeScale.caption + 2)
-            if symbol.image !== image { symbol.image = image }
-            if !label.stringValue.isEmpty { label.stringValue = "" }
+            if symbol.image !== image { symbol.image = image; contentChanged = true }
+            if !label.stringValue.isEmpty { label.stringValue = ""; contentChanged = true }
         } else if let image = cachedSymbol(named: badge.monogram) {
             // A profile icon is an emoji, a letter, or an SF Symbol name.
-            shownSymbol = badge.monogram
-            if symbol.image !== image { symbol.image = image }
-            if !label.stringValue.isEmpty { label.stringValue = "" }
+            if shownSymbol != badge.monogram { shownSymbol = badge.monogram; contentChanged = true }
+            if symbol.image !== image { symbol.image = image; contentChanged = true }
+            if !label.stringValue.isEmpty { label.stringValue = ""; contentChanged = true }
         } else {
-            shownSymbol = nil
-            if symbol.image != nil { symbol.image = nil }
-            if label.stringValue != badge.monogram { label.stringValue = badge.monogram }
+            if shownSymbol != nil { shownSymbol = nil; contentChanged = true }
+            if symbol.image != nil { symbol.image = nil; contentChanged = true }
+            if label.stringValue != badge.monogram { label.stringValue = badge.monogram; contentChanged = true }
         }
-        symbol.isHidden = shownSymbol == nil
-        needsDisplay = true
-        updateLayer()
+        let hideSymbol = shownSymbol == nil
+        if symbol.isHidden != hideSymbol { symbol.isHidden = hideSymbol; contentChanged = true }
+        let paintChanged = applyPaintState()
+        if contentChanged || paintChanged { needsDisplay = true }
     }
 
     private func cachedIncognito(size: CGFloat) -> NSImage {
@@ -302,6 +311,11 @@ final class ProfileBadgeView: NSView {
     nonisolated override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
+        _ = applyPaintState()
+    }
+
+    @discardableResult
+    private func applyPaintState() -> Bool {
         performWithTheme {
             let newTab = isInNewTabRow
             let isDefaultNeutral = badge?.isIncognito != true && color == nil
@@ -310,7 +324,7 @@ final class ProfileBadgeView: NSView {
             } else {
                 badge?.plate ?? color?.fill ?? Palette.hoverFill
             }
-            layer?.backgroundColor = plate.cgColor
+            let plateCG = plate.cgColor
             // The bar's ink on this plate over every ground the bar shows (`OmnibarInk`), not the theme's secondary
             // text, which a color plate or the bar's lift could take under 4.5:1 (issue 50986). Incognito's plate is
             // the primary text, so its glyph takes the ink made for that plate.
@@ -321,14 +335,22 @@ final class ProfileBadgeView: NSView {
             } else {
                 OmnibarStyle.ink.iconColor(on: [plate], bare: false)
             }
+            let inkCG = ink.cgColor
+            let nextState = PaintState(plateColor: plateCG, inkColor: inkCG)
+            if appliedPaintState == nextState, layer?.backgroundColor == plateCG {
+                return false
+            }
+            if layer?.backgroundColor != plateCG { layer?.backgroundColor = plateCG }
             label.textColor = ink
             symbol.contentTintColor = ink
+            appliedPaintState = nextState
+            return true
         }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateLayer()
+        applyPaintState()
     }
 
     /// A theme repaint skips a badge outside a window: entering one redraws it in the shown theme's ink.

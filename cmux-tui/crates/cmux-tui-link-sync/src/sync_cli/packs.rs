@@ -94,8 +94,12 @@ pub(super) fn pack_loose(
 fn loose_id(path: &str) -> Option<Id> {
     let (dir, file) = path.strip_prefix(".git/objects/")?.split_once('/')?;
     let hex = |text: &str| text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-    (dir.len() == 2 && hex(dir) && matches!(file.len(), 38 | 62) && hex(file))
-        .then(|| format!("{dir}{file}"))
+    (dir.len() == 2 && hex(dir) && matches!(file.len(), 38 | 62) && hex(file)).then(|| {
+        let mut out = String::with_capacity(dir.len() + file.len());
+        out.push_str(dir);
+        out.push_str(file);
+        out
+    })
 }
 
 /// The packs kept in `kept` (`pack-<hash>`, with both files there) and the
@@ -136,12 +140,7 @@ fn index_ids(bytes: &[u8], width: usize) -> Option<Vec<Id>> {
         return None;
     }
     let names = bytes.get(HEADER..HEADER + count.checked_mul(width)?)?;
-    Some(
-        names
-            .chunks_exact(width)
-            .map(|name| name.iter().map(|byte| format!("{byte:02x}")).collect())
-            .collect(),
-    )
+    Some(names.chunks_exact(width).map(super::base::hex_lower).collect())
 }
 
 /// Packs `ids` with git into `kept`; the new pack's `pack-<hash>` name, or
@@ -149,7 +148,12 @@ fn index_ids(bytes: &[u8], width: usize) -> Option<Vec<Id>> {
 fn make_pack(common: &Path, kept: &Path, ids: &[&Id]) -> Option<String> {
     let scratch = tempfile::Builder::new().prefix(".making").tempdir_in(kept).ok()?;
     let names = scratch.path().join("objects");
-    let input: String = ids.iter().map(|id| format!("{id}\n")).collect();
+    let cap: usize = ids.iter().map(|id| id.len() + 1).sum();
+    let mut input = String::with_capacity(cap);
+    for id in ids {
+        input.push_str(id);
+        input.push('\n');
+    }
     std::fs::write(&names, input).ok()?;
     let output = cmux_process::Command::new("git")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -185,11 +189,17 @@ fn make_pack(common: &Path, kept: &Path, ids: &[&Id]) -> Option<String> {
 /// one being made).
 fn prune(kept: &Path, used: &[String]) {
     let Ok(entries) = std::fs::read_dir(kept) else { return };
+    let used_set: Option<std::collections::HashSet<&str>> =
+        (used.len() > 8).then(|| used.iter().map(String::as_str).collect());
     for entry in entries.flatten() {
         let file = entry.file_name();
         let Some(file) = file.to_str() else { continue };
         let name = file.rsplit_once('.').map_or(file, |(name, _)| name);
-        if used.iter().any(|used| used == name) {
+        let in_use = match &used_set {
+            Some(set) => set.contains(name),
+            None => used.iter().any(|used| used == name),
+        };
+        if in_use {
             continue;
         }
         let path: PathBuf = entry.path();
