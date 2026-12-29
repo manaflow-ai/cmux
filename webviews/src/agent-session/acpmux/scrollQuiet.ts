@@ -54,6 +54,7 @@ export function createScrollQuiet(
   let timer: unknown;
   let armedFor = Number.POSITIVE_INFINITY;
   let disposed = false;
+  let unsubscribeVisibility: (() => void) | undefined;
   const clearTimer = () => {
     if (timer !== undefined) {
       clock.clear(timer);
@@ -61,13 +62,39 @@ export function createScrollQuiet(
     }
     armedFor = Number.POSITIVE_INFINITY;
   };
+  const detachVisibility = () => {
+    if (unsubscribeVisibility) {
+      unsubscribeVisibility();
+      unsubscribeVisibility = undefined;
+    }
+  };
+  const ensureVisibility = () => {
+    if (!doc || disposed || unsubscribeVisibility) return;
+    unsubscribeVisibility = onPageVisibilityChange((hidden) => {
+      if (disposed) return;
+      if (hidden) {
+        clearTimer();
+      } else if (waits.size > 0) {
+        if (clock.now() >= earliestDue()) fire();
+        else arm();
+      } else {
+        detachVisibility();
+      }
+    }, doc);
+  };
   const earliestDue = (): number => {
     let due = restAt;
     for (const wait of waits) due = Math.min(due, wait.since + SCROLL_HOLD_MAX_MS);
     return due;
   };
   const arm = () => {
-    if (disposed || waits.size === 0 || (doc && isPageHidden(doc))) {
+    if (disposed || waits.size === 0) {
+      clearTimer();
+      detachVisibility();
+      return;
+    }
+    ensureVisibility();
+    if (doc && isPageHidden(doc)) {
       clearTimer();
       return;
     }
@@ -83,7 +110,10 @@ export function createScrollQuiet(
   function fire(): void {
     timer = undefined;
     armedFor = Number.POSITIVE_INFINITY;
-    if (disposed || waits.size === 0) return;
+    if (disposed || waits.size === 0) {
+      detachVisibility();
+      return;
+    }
     const now = clock.now();
     let due: { run: () => void; since: number }[] | undefined;
     for (const wait of waits) {
@@ -105,17 +135,6 @@ export function createScrollQuiet(
     if (waits.size > 0) arm();
   };
   if (channel) channel.onmessage = heard;
-  const unsubscribe = doc
-    ? onPageVisibilityChange((hidden) => {
-        if (disposed) return;
-        if (hidden) {
-          clearTimer();
-        } else if (waits.size > 0) {
-          if (clock.now() >= earliestDue()) fire();
-          else arm();
-        }
-      }, doc)
-    : undefined;
   return {
     scrolled() {
       heard();
@@ -140,7 +159,7 @@ export function createScrollQuiet(
     dispose() {
       if (disposed) return;
       disposed = true;
-      unsubscribe?.();
+      detachVisibility();
       waits.clear();
       clearTimer();
       if (channel) {

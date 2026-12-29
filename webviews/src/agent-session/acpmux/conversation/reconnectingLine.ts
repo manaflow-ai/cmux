@@ -207,6 +207,7 @@ function usePast(start: number | undefined, ms: number): boolean {
     }
     setPast(false);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
     let done = false;
     const clear = () => {
       if (timer !== undefined) {
@@ -214,33 +215,37 @@ function usePast(start: number | undefined, ms: number): boolean {
         timer = undefined;
       }
     };
+    const stop = () => {
+      done = true;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const finish = () => {
+      timer = undefined;
+      if (done) return;
+      stop();
+      setPast(true);
+    };
     const arm = (at: number) => {
       if (done || timer !== undefined) return;
       const left = dueAt - at;
       if (left <= 0) {
-        done = true;
-        setPast(true);
+        finish();
         return;
       }
       // timeout: link-down elapsed deadline timer; hibernates while hidden.
-      timer = setTimeout(() => {
-        timer = undefined;
-        if (done) return;
-        done = true;
-        setPast(true);
-      }, left);
+      timer = setTimeout(finish, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (done) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(now);
-    return () => {
-      done = true;
-      clear();
-      unsubscribe();
-    };
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [start, ms]);
   return start !== undefined && past;
 }

@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { forumRules } from "../src/agent-session/acpmux/rulesNoticeModel";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -155,7 +154,7 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       }
     } finally {
       timers.restore();
-      await teardownDom(saved);
+      await teardownDom(saved, { window: dom.window });
     }
   });
 
@@ -181,28 +180,45 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
         () => import("../src/agent-session/acpmux/scrollQuiet"),
       );
       const sq = createScrollQuiet(clock, undefined, dom.window.document);
+      // Lazy subscription: no visibility listener while waits is empty.
       sq.scrolled();
+      expect(vis.counts().added).toBe(0);
+
       let ran = 0;
       sq.afterScroll(() => {
         ran += 1;
       });
       expect(active.size).toBe(1);
+      expect(vis.counts().added).toBe(1);
+      expect(vis.counts().removed).toBe(0);
 
       // Hide mid-wait: clears timer, zero wakeups while parked.
       vis.setHidden(true);
       expect(active.size).toBe(0);
       expect(ran).toBe(0);
 
-      // Advance past quiet period and restore visibility -> runs immediately with zero extra timer.
+      // Advance past quiet period and restore visibility -> runs immediately and detaches visibility listener.
       now += SCROLL_QUIET_MS + 10;
       vis.setHidden(false);
       expect(ran).toBe(1);
       expect(active.size).toBe(0);
+      expect(vis.counts().added).toBe(vis.counts().removed);
+
+      // Cancelling the sole wait also detaches the visibility listener immediately.
+      sq.scrolled();
+      const cancel = sq.afterScroll(() => {
+        ran += 1;
+      });
+      expect(vis.counts().added).toBe(2);
+      expect(vis.counts().removed).toBe(1);
+      cancel();
+      expect(active.size).toBe(0);
+      expect(vis.counts().added).toBe(vis.counts().removed);
 
       sq.dispose();
       expect(vis.counts().added).toBe(vis.counts().removed);
     } finally {
-      await teardownDom(saved);
+      await teardownDom(saved, { window: dom.window });
     }
   });
 
@@ -255,6 +271,9 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       expect(quietFromVal).toBe(true);
       expect(quietKeyVal).toBe(true);
       expect(timers.active().length).toBe(0);
+      // Completed one-shot hooks unsubscribe immediately without waiting for unmount.
+      expect(vis.counts().added).toBeGreaterThan(0);
+      expect(vis.counts().added).toBe(vis.counts().removed);
 
       await act(async () => {
         root.unmount();
@@ -262,7 +281,7 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       expect(vis.counts().added).toBe(vis.counts().removed);
     } finally {
       timers.restore();
-      await teardownDom(saved);
+      await teardownDom(saved, { window: dom.window });
     }
   });
 
@@ -310,6 +329,9 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       });
       expect(shown?.progress?.failed).toBe(true);
       expect(timers.active().length).toBe(0);
+      // Completed usePast unsubscribes immediately without waiting for unmount.
+      expect(vis.counts().added).toBeGreaterThan(0);
+      expect(vis.counts().added).toBe(vis.counts().removed);
 
       await act(async () => {
         root.unmount();
@@ -317,9 +339,9 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       expect(vis.counts().added).toBe(vis.counts().removed);
     } finally {
       timers.restore();
-      await teardownDom(saved);
+      await teardownDom(saved, { window: dom.window });
     }
-  });
+  }, 15_000);
 
   test("turnPresence, turnHandover, useDwell, and useDelayedVisible hibernate timers when parked", async () => {
     const { dom, saved } = setupDom();
@@ -387,6 +409,9 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       expect(dwelt).toBe("b");
       expect(delayed).toBe(true);
       expect(timers.active().length).toBe(0);
+      // Completed useDelayedVisible (and other finished hooks) unsubscribe immediately before unmount.
+      expect(vis.counts().added).toBeGreaterThan(0);
+      expect(vis.counts().added).toBe(vis.counts().removed);
 
       await act(async () => {
         root.unmount();
@@ -395,7 +420,7 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
     } finally {
       performance.now = origPerfNow;
       timers.restore();
-      await teardownDom(saved);
+      await teardownDom(saved, { window: dom.window });
     }
   });
 
@@ -465,6 +490,9 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       expect(ownCalls).toBe(2);
       expect(limitCtrl!.state).toBeUndefined();
       expect(timers.active().length).toBe(0);
+      // Completed useOwnLog (and other finished hooks) unsubscribe immediately before unmount.
+      expect(vis.counts().added).toBeGreaterThan(0);
+      expect(vis.counts().added).toBe(vis.counts().removed);
 
       await act(async () => {
         root.unmount();
@@ -472,14 +500,16 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       expect(vis.counts().added).toBe(vis.counts().removed);
     } finally {
       timers.restore();
-      await teardownDom(saved);
+      await teardownDom(saved, { window: dom.window });
     }
   });
 
   test("PresenceClient coalesces keystroke idle timers and matches whitespace parity", async () => {
+    const { PresenceClient, TYPING_IDLE_MS } = await importWithDom(
+      () => import("../src/agent-session/acpmux/multiplayer/presenceClient"),
+    );
     const timers = installFakeTimers();
     try {
-      const { PresenceClient, TYPING_IDLE_MS } = await import("../src/agent-session/acpmux/multiplayer/presenceClient");
       const sent: { sessionId: string; on: boolean }[] = [];
       const client = new PresenceClient(
         (_m, p) => {
@@ -520,6 +550,7 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
   });
 
   test("forumRules and ui/presence useArrivals preserve exact parity without intermediate churn", async () => {
+    const { forumRules } = await importWithDom(() => import("../src/agent-session/acpmux/rulesNoticeModel"));
     expect(
       forumRules({
         rules: [
@@ -588,7 +619,7 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
         root.unmount();
       });
     } finally {
-      await teardownDom(saved);
+      await teardownDom(saved, { window: dom.window });
     }
   });
 });

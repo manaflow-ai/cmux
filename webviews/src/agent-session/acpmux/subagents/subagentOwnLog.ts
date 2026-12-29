@@ -182,6 +182,7 @@ export function useOwnLog(
     const start = Date.now();
     const dueAt = start + ownLogRetryDelay(failures);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
     let active = true;
     const clear = () => {
       if (timer !== undefined) {
@@ -189,10 +190,16 @@ export function useOwnLog(
         timer = undefined;
       }
     };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
     const trigger = () => {
       timer = undefined;
       if (!active) return;
-      active = false;
+      stop();
       setRetry((n) => n + 1);
     };
     const arm = (at: number) => {
@@ -205,17 +212,15 @@ export function useOwnLog(
       // timeout: subagent own-log retry backoff; hibernates while hidden.
       timer = setTimeout(trigger, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
-    return () => {
-      active = false;
-      clear();
-      unsubscribe();
-    };
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [failures, connected]);
   if (!key) return { loading: false };
   const mine = state?.key === key ? state : undefined;
