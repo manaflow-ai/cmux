@@ -448,6 +448,81 @@ class MigratedHttpPoolTests(unittest.TestCase):
         with mock.patch.object(pub_mod.urllib.request, "urlopen", return_value=fake_resp):
             self.assertEqual(pub_mod.read_feed("https://example.invalid/feed.xml"), "<mocked/>")
 
+    def test_ios_internal_builder_parallel_runs_prefixes_and_release_changes(self) -> None:
+        ib = _load_script("ios_internal_builder", "ios_internal_builder.py")
+        sha1, sha2, sha3 = "1" * 40, "2" * 40, "3" * 40
+
+        # 1. _read_runs overlaps builder_runs + yolo_shas, and builder_runs overlaps archive_never_ran.
+        read_barrier = threading.Barrier(2, timeout=5.0)
+        no_runner_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_gh_json(args, **_kw):
+            path = args[0]
+            if "matching-refs" in path:
+                read_barrier.wait()
+                return [{"object": {"type": "commit", "sha": sha2}}]
+            if "/workflows/" in path:
+                read_barrier.wait()
+                return {"workflow_runs": [
+                    {"id": 10, "display_title": f"cmux-next-ios INTERNAL {sha1}", "status": "completed",
+                     "conclusion": "failure", "created_at": "2026-12-01T00:00:00Z", "head_sha": sha3},
+                    {"id": 11, "display_title": f"cmux-next-ios INTERNAL {sha2}", "status": "completed",
+                     "conclusion": "failure", "created_at": "2026-12-01T01:00:00Z", "head_sha": sha3},
+                ]}
+            if "/jobs?" in path:
+                no_runner_barrier.wait()
+                if "/runs/10/" in path:
+                    return {"jobs": [{"name": "Archive", "conclusion": "cancelled", "runner_name": None}]}
+                return {"jobs": [{"name": "Archive", "conclusion": "failure", "runner_name": "mac-1"}]}
+            raise AssertionError(f"unexpected path: {path}")
+
+        with mock.patch.object(ib, "_gh_json", side_effect=fake_gh_json):
+            runs = ib._read_runs(runner=None, sleep=lambda _: None)
+        by_id = {r["id"]: r for r in runs}
+        self.assertEqual(by_id[10]["conclusion"], "cancelled")
+        self.assertTrue(by_id[10].get("no_runner"))
+        self.assertEqual(by_id[11]["conclusion"], "failure")
+        self.assertTrue(by_id[11]["yolo"])
+
+        # 2. shipped_prefixes overlaps swift_packages + rust_inputs, and release_changes overlaps .rs comparisons.
+        pref_barrier = threading.Barrier(2, timeout=5.0)
+        rs_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_swift(_read):
+            pref_barrier.wait()
+            return ["Packages/PkgA/"]
+
+        def fake_rust(_repo, _sha):
+            pref_barrier.wait()
+            return ("cmux-tui/crates/foo/",)
+
+        def fake_git(_repo, *args):
+            if args[0] == "ls-tree":
+                return ""
+            raise AssertionError(args)
+
+        with mock.patch.object(ib, "swift_packages", side_effect=fake_swift), \
+                mock.patch.object(ib, "rust_inputs", side_effect=fake_rust), \
+                mock.patch.object(ib, "_git", side_effect=fake_git):
+            prefixes = ib.shipped_prefixes(".", sha1)
+        self.assertIn("Packages/PkgA/", prefixes)
+        self.assertIn("cmux-tui/crates/foo/", prefixes)
+
+        def fake_show(_repo, rev, path):
+            if rev == sha1:
+                rs_barrier.wait()
+            if path.endswith("a.rs"):
+                return "fn x() {}\n#[cfg(test)]\nmod t {\n    fn a() {}\n}\n" if rev == sha1 else "fn x() {}\n"
+            return "fn y() {}\n" if rev == sha1 else "fn y() { 1 }\n"
+
+        with mock.patch.object(ib, "_show", side_effect=fake_show):
+            kept = ib.release_changes(
+                ".", sha1, sha2,
+                ["cmux-tui/crates/foo/a.rs", "cmux-tui/crates/foo/b.rs", "README.md"],
+                prefixes,
+            )
+        self.assertEqual(kept, ["cmux-tui/crates/foo/b.rs", "README.md"])
+
     def test_cmux_next_push_attribution_parallel_runs_and_comments(self) -> None:
         attr_mod = _load_script("cmux_next_push_attribution", "cmux_next_push_attribution.py")
         events_barrier = threading.Barrier(2, timeout=5.0)

@@ -33,6 +33,7 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
             fn(want)
 
 import argparse
+import concurrent.futures
 import dataclasses
 import importlib.util
 import datetime as dt
@@ -529,10 +530,19 @@ def builder_runs(runner=subprocess.run, sleep=time.sleep, workflow: str = BUILD_
                          "conclusion": r.get("conclusion"), "created_at": r["created_at"],
                          "builder": r.get("head_sha"),
                          "submittable": "(submittable)" in (r.get("display_title") or "")})
-    for r in [r for r in runs if r["status"] == "completed" and r["conclusion"] == "failure"][:NO_RUNNER_CHECKS]:
-        if archive_never_ran(r["id"], runner=runner, sleep=sleep):
-            r["conclusion"] = "cancelled"
-            r["no_runner"] = True
+    recent_failed = [r for r in runs if r["status"] == "completed" and r["conclusion"] == "failure"][:NO_RUNNER_CHECKS]
+    if len(recent_failed) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(recent_failed)) as pool:
+            futs = [pool.submit(archive_never_ran, r["id"], runner=runner, sleep=sleep) for r in recent_failed]
+            for r, fut in zip(recent_failed, futs):
+                if fut.result():
+                    r["conclusion"] = "cancelled"
+                    r["no_runner"] = True
+    else:
+        for r in recent_failed:
+            if archive_never_ran(r["id"], runner=runner, sleep=sleep):
+                r["conclusion"] = "cancelled"
+                r["no_runner"] = True
     return runs
 
 
@@ -612,24 +622,68 @@ def rust_inputs(repo: str, sha: str) -> tuple[str, ...]:
 
 def shipped_prefixes(repo: str, sha: str) -> tuple[str, ...]:
     """Every path prefix whose change changes the app built from SHA (ships() filters tests and builder files)."""
-    packages = swift_packages(lambda path: _show(repo, sha, path))
-    plugins: list[str] = []
-    for pkg in packages:
+    def _swift_side() -> tuple[list[str], list[str]]:
+        packages = swift_packages(lambda path: _show(repo, sha, path))
+        if not packages:
+            return [], []
+        by_pkg: dict[str, list[str]] = {pkg: [] for pkg in packages}
+        plugin_dirs = [pkg + "Plugins" for pkg in packages]
         try:
-            listed = _git(repo, "ls-tree", "-r", "--name-only", sha, "--", pkg + "Plugins").split()
+            listed = _git(repo, "ls-tree", "-r", "--name-only", sha, "--", *plugin_dirs).split()
+            for f in listed:
+                if not f.endswith(".swift"):
+                    continue
+                for pkg in packages:
+                    if f.startswith(pkg + "Plugins/"):
+                        by_pkg[pkg].append(f)
+                        break
         except subprocess.CalledProcessError:
-            listed = []
-        sources = {f: _show(repo, sha, f) or "" for f in listed if f.endswith(".swift")}
-        plugins += plugin_inputs(pkg.rstrip("/"), sources)
-    out = [*STATIC_PREFIXES, *packages, *plugins, *rust_inputs(repo, sha)]
+            for pkg in packages:
+                try:
+                    listed = _git(repo, "ls-tree", "-r", "--name-only", sha, "--", pkg + "Plugins").split()
+                except subprocess.CalledProcessError:
+                    listed = []
+                by_pkg[pkg] = [f for f in listed if f.endswith(".swift")]
+        all_files = [f for pkg in packages for f in by_pkg[pkg]]
+        file_texts: dict[str, str] = {}
+        if len(all_files) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(all_files))) as pool:
+                futs = {f: pool.submit(_show, repo, sha, f) for f in all_files}
+                for f in all_files:
+                    file_texts[f] = futs[f].result() or ""
+        else:
+            for f in all_files:
+                file_texts[f] = _show(repo, sha, f) or ""
+        plugins: list[str] = []
+        for pkg in packages:
+            sources = {f: file_texts[f] for f in by_pkg[pkg]}
+            plugins += plugin_inputs(pkg.rstrip("/"), sources)
+        return packages, plugins
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        swift_fut = pool.submit(_swift_side)
+        rust_fut = pool.submit(rust_inputs, repo, sha)
+        packages, plugins = swift_fut.result()
+        rust = rust_fut.result()
+    out = [*STATIC_PREFIXES, *packages, *plugins, *rust]
     return tuple(dict.fromkeys(out))
 
 
 def release_changes(repo: str, base: str, head: str, changed: list[str], prefixes: tuple[str, ...]) -> list[str]:
     """CHANGED without the shipped Rust files whose release code is the same at BASE and HEAD (only_tests_moved).
     Reads both versions of those files only; any other file stays as it is."""
-    return [p for p in changed
-            if not (p.endswith(".rs") and ships(p, prefixes) and only_tests_moved(_show(repo, base, p), _show(repo, head, p)))]
+    rs_paths = [p for p in changed if p.endswith(".rs") and ships(p, prefixes)]
+    if len(rs_paths) <= 1:
+        return [p for p in changed
+                if not (p.endswith(".rs") and ships(p, prefixes) and only_tests_moved(_show(repo, base, p), _show(repo, head, p)))]
+
+    def _is_test_only(path: str) -> bool:
+        return only_tests_moved(_show(repo, base, path), _show(repo, head, path))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(rs_paths))) as pool:
+        futs = {p: pool.submit(_is_test_only, p) for p in rs_paths}
+        moved_only = {p: futs[p].result() for p in rs_paths}
+    return [p for p in changed if not moved_only.get(p, False)]
 
 
 def changed_files(repo: str, base: str | None, head: str) -> list[str] | None:
@@ -708,15 +762,23 @@ def _read_runs(runner, sleep) -> list[dict]:
     row skipped and nothing built (Leo: "Why are these iPhone builds still so slow and unverified?"). The
     trigger now reads with its own App token (GH_TOKEN) and keeps the workflow token as GH_FALLBACK_TOKEN,
     so one exhausted quota never skips a dispatch."""
+    def _fetch_both() -> list[dict]:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            runs_fut = pool.submit(builder_runs, runner=runner, sleep=sleep)
+            yolo_fut = pool.submit(yolo_shas, runner=runner, sleep=sleep)
+            runs = runs_fut.result()
+            shas = yolo_fut.result()
+        return mark_yolo(runs, shas)
+
     try:
-        return mark_yolo(builder_runs(runner=runner, sleep=sleep), yolo_shas(runner=runner, sleep=sleep))
+        return _fetch_both()
     except GitHubUnavailable as error:
         fallback = os.environ.get("GH_FALLBACK_TOKEN") or ""
         if not fallback or fallback == os.environ.get("GH_TOKEN"):
             raise
         print(f"::warning::GH_TOKEN rate-limited or down ({error}); reading again with GH_FALLBACK_TOKEN")
         os.environ["GH_TOKEN"] = fallback
-        return mark_yolo(builder_runs(runner=runner, sleep=sleep), yolo_shas(runner=runner, sleep=sleep))
+        return _fetch_both()
 
 
 def cmd_plan(head: str, repo: str, runner=subprocess.run, sleep=time.sleep, force: bool = False,
@@ -739,13 +801,21 @@ def cmd_plan(head: str, repo: str, runner=subprocess.run, sleep=time.sleep, forc
     ready = builder_has_script(repo)
     tip = builder_tip(repo)
     first = plan(head, runs, [], has_cmux_next_ios, dt.datetime.now(dt.timezone.utc), STATIC_PREFIXES, ready)
-    changed = changed_files(repo, first.base, head) if first.base else None
-    prefixes = shipped_prefixes(repo, head)
-    if changed:
-        changed = release_changes(repo, first.base, head, changed, prefixes)
     _, newest_failure = failure_streak(sorted((r for r in runs if not r.get("yolo")), key=lambda r: (_parse(r["created_at"]), r.get("id", 0)),
                                               reverse=True))
-    since_failure = changed_files(repo, newest_failure["sha"], head) if newest_failure else None
+
+    def _fetch_diffs() -> tuple[list[str] | None, list[str] | None]:
+        base_changed = changed_files(repo, first.base, head) if first.base else None
+        fail_changed = changed_files(repo, newest_failure["sha"], head) if newest_failure else None
+        return base_changed, fail_changed
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        diffs_fut = pool.submit(_fetch_diffs)
+        prefixes_fut = pool.submit(shipped_prefixes, repo, head)
+        changed, since_failure = diffs_fut.result()
+        prefixes = prefixes_fut.result()
+    if changed:
+        changed = release_changes(repo, first.base, head, changed, prefixes)
     decision = plan(head, runs, changed, has_cmux_next_ios, dt.datetime.now(dt.timezone.utc),
                     prefixes, ready,
                     since_failure=since_failure, force=force, builder_sha=tip)
@@ -988,22 +1058,43 @@ def tick() -> dict:
     prev = json.loads(path.read_text()) if path.exists() else {}
     now = dt.datetime.now(dt.timezone.utc)
     state = {"time": now.isoformat(), "host": os.uname().nodename}
-    try:
-        line = run_bounded(["git", "ls-remote", f"https://github.com/{REPO}.git", "refs/heads/feat-cmux-next"],
-                              capture_output=True, text=True, timeout=60, check=True).stdout.split()
-        state["feat_cmux_next"] = line[0] if line else None
-    except Exception as error:  # network blips must not stop the loop
-        state["feat_cmux_next"], state["heads_error"] = prev.get("feat_cmux_next"), str(error)
     runs_at = prev.get("runs_at")
-    if not runs_at or (now - _parse(runs_at)).total_seconds() >= RUNS_EVERY_S:
+    need_runs = not runs_at or (now - _parse(runs_at)).total_seconds() >= RUNS_EVERY_S
+
+    def _probe_head() -> tuple[str | None, str | None]:
         try:
-            state["runs"], state["runs_at"] = _public_runs(), now.isoformat()
+            line = run_bounded(["git", "ls-remote", f"https://github.com/{REPO}.git", "refs/heads/feat-cmux-next"],
+                               capture_output=True, text=True, timeout=60, check=True).stdout.split()
+            return (line[0] if line else None), None
+        except Exception as error:  # network blips must not stop the loop
+            return prev.get("feat_cmux_next"), str(error)
+
+    def _probe_runs() -> tuple[list[dict], str | None, str | None]:
+        try:
+            return _public_runs(), now.isoformat(), None
         except Exception as error:
-            state["runs"], state["runs_at"], state["runs_error"] = prev.get("runs", []), runs_at, str(error)
-    else:
-        state["runs"], state["runs_at"] = prev.get("runs", []), runs_at
-    state["runner_alive"] = subprocess.run(["pgrep", "-f", f"{RUNNER_DIR}/bin/Runner.Listener"],
-                                           capture_output=True).returncode == 0
+            return prev.get("runs", []), runs_at, str(error)
+
+    def _probe_runner() -> bool:
+        return subprocess.run(["pgrep", "-f", f"{RUNNER_DIR}/bin/Runner.Listener"],
+                              capture_output=True).returncode == 0
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3 if need_runs else 2) as pool:
+        head_fut = pool.submit(_probe_head)
+        runner_fut = pool.submit(_probe_runner)
+        runs_fut = pool.submit(_probe_runs) if need_runs else None
+        head_sha, heads_err = head_fut.result()
+        state["feat_cmux_next"] = head_sha
+        if heads_err is not None:
+            state["heads_error"] = heads_err
+        if runs_fut is not None:
+            runs_val, new_runs_at, runs_err = runs_fut.result()
+            state["runs"], state["runs_at"] = runs_val, new_runs_at
+            if runs_err is not None:
+                state["runs_error"] = runs_err
+        else:
+            state["runs"], state["runs_at"] = prev.get("runs", []), runs_at
+        state["runner_alive"] = runner_fut.result()
     state["pruned"] = _prune(time.time())
     state["free_bytes"] = shutil.disk_usage(HOME).free
     if state["free_bytes"] < PRESSURE_FREE_BYTES and not job_running():
