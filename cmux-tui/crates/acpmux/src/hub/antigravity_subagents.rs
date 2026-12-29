@@ -187,6 +187,7 @@ fn reconcile_children(
     homes: &[PathBuf],
     parent_id: Option<&str>,
     children: Vec<(String, String, Option<u64>)>,
+    now_ms: u64,
 ) -> (Vec<Ended>, bool) {
     let roots = open_verified_roots(homes);
     let mut ended = Vec::new();
@@ -195,7 +196,23 @@ fn reconcile_children(
         let snap = inspect_transcript_with_roots(&roots, &conv_id, parent_id);
         match snap.state {
             ChildState::Running => {
-                still_running = true;
+                // A child transcript that stopped mid-turn (e.g. parent hit usage.limit after a
+                // SYSTEM_MESSAGE or tool result) stays `ChildState::Running` indefinitely. Expire
+                // it once its transcript has been silent for AGE_OUT_MS so daemon restarts cannot
+                // keep the parent harness awake forever.
+                if let Some(last) = snap.last_activity_ms
+                    && now_ms.saturating_sub(last) >= crate::subagents::expiry::AGE_OUT_MS
+                {
+                    ended.push(Ended {
+                        id,
+                        state: "disconnected",
+                        reason: "aged_out",
+                        ended_at: Some(last),
+                        started_at,
+                    });
+                } else {
+                    still_running = true;
+                }
             }
             ChildState::Completed => {
                 ended.push(Ended {
@@ -549,8 +566,9 @@ impl Hub {
         }
         let homes = self.antigravity_homes_for(session).await;
         let parent_id = session.read_meta(|m| m.agent_session_id.clone());
+        let now_ms = crate::store::now_ms();
         let (ended, still_running) = tokio::task::spawn_blocking(move || {
-            reconcile_children(&homes, parent_id.as_deref(), children)
+            reconcile_children(&homes, parent_id.as_deref(), children, now_ms)
         })
         .await
         .unwrap_or((Vec::new(), true));
@@ -579,7 +597,8 @@ impl Hub {
             return false;
         }
         let parent_id = session.read_meta(|m| m.agent_session_id.clone());
-        let (ended, still_running) = reconcile_children(homes, parent_id.as_deref(), children);
+        let (ended, still_running) =
+            reconcile_children(homes, parent_id.as_deref(), children, crate::store::now_ms());
         if !ended.is_empty() {
             self.end_subagents(session, ended);
         }
@@ -611,10 +630,11 @@ impl Hub {
             if hub.stopping.load(Ordering::SeqCst) || session.purged.load(Ordering::SeqCst) {
                 return;
             }
-            if hub.reconcile_antigravity_subagents(&session).await {
+            let still_running = hub.reconcile_antigravity_subagents(&session).await;
+            hub.finish_sweep_aged_subagents(&session, force);
+            if still_running {
                 hub.ensure_antigravity_subagent_tailer(&session);
             }
-            hub.finish_sweep_aged_subagents(&session, force);
         });
     }
 
@@ -682,9 +702,20 @@ impl Hub {
         let (records, before, after) = {
             let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
             let before = tree.running_count();
-            tree.set_clock(now);
             let mut records = Vec::with_capacity(deltas.len());
             for delta in deltas {
+                // Keep expiry's last_event anchored to the transcript's own last activity while
+                // Running so re-reading an old silent transcript after restart never resets AGE_OUT_MS.
+                let clock = if delta.snapshot.state == ChildState::Running {
+                    delta
+                        .snapshot
+                        .last_activity_ms
+                        .filter(|&at| at > 0)
+                        .map_or(now, |at| at.min(now))
+                } else {
+                    now
+                };
+                tree.set_clock(clock);
                 let (kind, update) = build_update(&delta, now);
                 let mut params = json!({"sessionId": session.id, "update": update});
                 tree.annotate_live(&mut params, true);
