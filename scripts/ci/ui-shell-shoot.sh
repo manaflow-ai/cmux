@@ -25,6 +25,7 @@
 # is OUT's parent's ui-shell-shoot.tar. On a fleet step the Xcode is chosen the way run-swift-testing-suites.sh
 # chooses it. Prints `ui-shell-shoot: {...}` with the timings.
 set -euo pipefail
+# cmux-ci-warm-contract: swiftpm-v1
 
 # The pre-discovery scene checker reads this literal from the overlaid script.
 # Runtime discovery below replaces it with the products in the source checkout.
@@ -95,6 +96,13 @@ if [ -n "${CMUX_CI_STEP_KEY:-}" ] && [ -z "${DEVELOPER_DIR:-}" ]; then
   rm -f "$xcode_env"
   [ -n "$DEVELOPER_DIR" ] || { echo "error: select-ci-xcode.sh selected no Xcode" >&2; exit 1; }
   export DEVELOPER_DIR
+fi
+# Align SDKROOT with package-test-lane.sh and swift-isolation-typecheck.sh so warm SwiftPM module caches stay valid.
+if [ "$(uname -s)" = Darwin ] && [ -n "${DEVELOPER_DIR:-}" ]; then
+  sdk="$(env -u SDKROOT DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+  if [ -n "$sdk" ] && [ -d "$sdk" ]; then
+    export SDKROOT="$sdk"
+  fi
 fi
 
 now() { python3 -c 'import time; print(time.monotonic())'; }
@@ -184,13 +192,21 @@ else
   fi
 fi
 
-if [ -f "$package/Package.resolved" ] && [ "${CMUX_SWIFTPM_SKIP_UPDATE:-1}" != 0 ]; then
+if { [ -f "$package/Package.resolved" ] || [ -f "$package/.build/workspace-state.json" ]; } && [ "${CMUX_SWIFTPM_SKIP_UPDATE:-1}" != 0 ]; then
   swift_build_args+=(--skip-update)
 fi
 
+warm_guard_ready=0
 if [ -f "$script_dir/swiftpm-binary-module-guard.sh" ]; then
   # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
   source "$script_dir/swiftpm-binary-module-guard.sh"
+  if [ "${CMUX_UI_SHELL_SKIP_GUARD:-0}" != 1 ]; then
+    warm_guard_ready=1
+    if [ -z "${CMUX_SWIFTPM__SWIFT_VERSION_B64:-}" ] && declare -F swiftpm_capture_swift_version_b64 >/dev/null 2>&1; then
+      CMUX_SWIFTPM__SWIFT_VERSION_B64="$(swiftpm_capture_swift_version_b64)"
+      [ -z "$CMUX_SWIFTPM__SWIFT_VERSION_B64" ] || export CMUX_SWIFTPM__SWIFT_VERSION_B64
+    fi
+  fi
 fi
 
 # swift build's compiler errors and its last lines: `tail -n 5` alone kept only "Failed frontend command" and hid the
@@ -245,6 +261,9 @@ resolve_bin_dir() {
   swift build --package-path "$package" ${swift_build_args[@]+"${swift_build_args[@]}"} --show-bin-path
 }
 
+if [ "$warm_guard_ready" -eq 1 ] && declare -F swiftpm_binary_module_guard >/dev/null 2>&1; then
+  swiftpm_binary_module_guard "$package" "$package/.build" || exit $?
+fi
 t=$(now)
 if declare -F github_git_auth_env >/dev/null 2>&1; then
   github_git_auth_env
@@ -641,3 +660,4 @@ PY
 tar -cf "$(dirname "$out")/ui-shell-shoot.tar" -C "$out" .
 echo "ui-shell-shoot: $(dirname "$out")/ui-shell-shoot.tar" >&2
 exit "$status"
+

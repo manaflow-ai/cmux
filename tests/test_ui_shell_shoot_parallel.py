@@ -424,6 +424,85 @@ for sc in scenes:
 
 
 
+    def test_warm_contract_sdkroot_binary_guard_and_workspace_state_skip_update(self):
+        script_text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("# cmux-ci-warm-contract: swiftpm-v1", script_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            script_dst, bin_dir, _homes_log, _peak_log = self.make_fixture(tmp, sleep_s=0.0)
+            repo = script_dst.parents[2]
+            events = tmp / "events.log"
+            fake_sdk = tmp / "FakeMacOSX.sdk"
+            fake_sdk.mkdir()
+            # Warm workspace-state.json without Package.resolved should still pass --skip-update.
+            ws_state = repo / "Prototypes" / "UiLayerHost" / ".build" / "workspace-state.json"
+            ws_state.parent.mkdir(parents=True, exist_ok=True)
+            ws_state.write_text("{}", encoding="utf-8")
+
+            # Stub swiftpm-binary-module-guard.sh next to ui-shell-shoot.sh
+            write_exec(
+                script_dst.parent / "swiftpm-binary-module-guard.sh",
+                f"""#!/usr/bin/env bash
+swiftpm_capture_swift_version_b64() {{ echo "c3dpZnQtNi4x"; }}
+swiftpm_binary_module_guard() {{ echo "guard:$1:$2:ver=${{CMUX_SWIFTPM__SWIFT_VERSION_B64:-}}" >> {str(events)!r}; }}
+""",
+            )
+            # Stub xcrun and uname to exercise Darwin SDKROOT alignment on both macOS and Linux
+            write_exec(
+                bin_dir / "uname",
+                "#!/usr/bin/env bash\necho Darwin\n",
+            )
+            write_exec(
+                bin_dir / "xcrun",
+                f"""#!/usr/bin/env bash
+if [[ "$*" == *"--show-sdk-path"* ]]; then
+  echo {str(fake_sdk)!r}
+  exit 0
+fi
+exit 0
+""",
+            )
+            swift_path = bin_dir / "swift"
+            orig_swift = swift_path.read_text(encoding="utf-8")
+            write_exec(
+                swift_path,
+                f'#!/usr/bin/env bash\necho "swift:sdk=${{SDKROOT:-}}:$*" >> {str(events)!r}\n' + orig_swift.split("\n", 1)[1],
+            )
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "DEVELOPER_DIR": "/Applications/Xcode_Fake.app/Contents/Developer",
+                "SDKROOT": "/stale/sdk",
+                "CMUX_CI_STEP_KEY": "",
+            }
+            env.pop("CMUX_SWIFTPM__SWIFT_VERSION_B64", None)
+            proc = subprocess.run(
+                ["bash", str(script_dst), "--build-all"],
+                cwd=repo, env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            lines = events.read_text(encoding="utf-8").splitlines()
+            self.assertGreaterEqual(len(lines), 2, lines)
+            self.assertTrue(lines[0].startswith("guard:"), lines)
+            self.assertIn("ver=c3dpZnQtNi4x", lines[0])
+            self.assertIn(f"sdk={fake_sdk}:", lines[1])
+            self.assertIn("--skip-update", lines[1])
+
+            # CMUX_UI_SHELL_SKIP_GUARD=1 skips binary module guard
+            events.unlink()
+            proc2 = subprocess.run(
+                ["bash", str(script_dst), "--build-all"],
+                cwd=repo,
+                env={**env, "CMUX_UI_SHELL_SKIP_GUARD": "1", "CMUX_SWIFTPM_SKIP_UPDATE": "0"},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
+            lines2 = events.read_text(encoding="utf-8").splitlines()
+            self.assertFalse(any(l.startswith("guard:") for l in lines2), lines2)
+            self.assertNotIn("--skip-update", lines2[0])
+
+
 def _run_one_parallel_case(item):
     cls_name, method_name = item
     case = globals()[cls_name](method_name)
@@ -513,3 +592,4 @@ def _maybe_run_parallel() -> None:
 if __name__ == "__main__":
     _maybe_run_parallel()
     unittest.main()
+
