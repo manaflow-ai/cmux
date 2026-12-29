@@ -1,11 +1,13 @@
 #![cfg_attr(not(feature = "workspace"), allow(dead_code))]
 
+use std::borrow::Cow;
 use std::fmt;
+use std::io::Write as _;
 
 use base64::Engine;
 use bytes::{BufMut, Bytes, BytesMut};
 use cmux_remote_protocol::{MAX_FRAME_PAYLOAD, MUX_INPUT_MAGIC};
-use serde_json::{Value, json};
+use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, Visitor};
 
 const HEADER_BYTES: usize = 4 + 8 + 8;
 const MAX_INPUT_BYTES: usize = MAX_FRAME_PAYLOAD - HEADER_BYTES;
@@ -19,15 +21,232 @@ pub(crate) struct MuxInput {
 
 impl MuxInput {
     pub(crate) fn into_local_line(self) -> Result<Vec<u8>, MuxInputError> {
-        let bytes = base64::engine::general_purpose::STANDARD.encode(&self.bytes);
-        let mut line = serde_json::to_vec(&json!({
-            "id": self.request,
-            "cmd": "send",
-            "surface": self.surface,
-            "bytes": bytes,
-        }))?;
-        line.push(b'\n');
+        // Exact JSON key order matches serde_json's BTreeMap serialization:
+        // {"bytes":"<b64>","cmd":"send","id":<u64>,"surface":<u64>}\n
+        let b64_len = base64::encoded_len(self.bytes.len(), true).unwrap_or(0);
+        let mut line = Vec::with_capacity(64 + b64_len);
+        line.extend_from_slice(br#"{"bytes":""#);
+        let b64_start = line.len();
+        line.resize(b64_start + b64_len, 0);
+        if let Some(dst) = line.get_mut(b64_start..b64_start + b64_len) {
+            let written = base64::engine::general_purpose::STANDARD
+                .encode_slice(&self.bytes, dst)
+                .unwrap_or(0);
+            line.truncate(b64_start + written);
+        }
+        line.extend_from_slice(br#"","cmd":"send","id":"#);
+        let _ = write!(&mut line, "{}", self.request);
+        line.extend_from_slice(br#","surface":"#);
+        let _ = write!(&mut line, "{}", self.surface);
+        line.extend_from_slice(b"}\n");
         Ok(line)
+    }
+}
+
+/// Zero-DOM representation of a compact one-way local mux `send` command.
+/// Tracks validity per field with last-key-wins semantics matching `serde_json::Value`.
+#[derive(Default)]
+struct LocalSendFields<'a> {
+    cmd_send: bool,
+    no_reply_true: bool,
+    paste_bad: bool,
+    text_bad: bool,
+    id: Option<u64>,
+    surface: Option<u64>,
+    bytes: Option<Cow<'a, str>>,
+}
+
+struct MaybeU64;
+impl<'de> DeserializeSeed<'de> for MaybeU64 {
+    type Value = Option<u64>;
+    fn deserialize<D: de::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Option<u64>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(Some(v))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(u64::try_from(v).ok())
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(None)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(None)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+struct MaybeBool;
+impl<'de> DeserializeSeed<'de> for MaybeBool {
+    type Value = Option<bool>;
+    fn deserialize<D: de::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Option<bool>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(Some(v))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(None)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(None)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+struct MaybeStr;
+impl<'de> DeserializeSeed<'de> for MaybeStr {
+    type Value = Option<Cow<'de, str>>;
+    fn deserialize<D: de::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Option<Cow<'de, str>>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(Some(Cow::Borrowed(v)))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(Some(Cow::Owned(v.to_owned())))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(Some(Cow::Owned(v)))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(None)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(None)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for LocalSendFields<'de> {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct LocalSendVisitor;
+        impl<'de> Visitor<'de> for LocalSendVisitor {
+            type Value = LocalSendFields<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a local mux command JSON object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut fields = LocalSendFields::default();
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "cmd" => {
+                            let val = map.next_value_seed(MaybeStr)?;
+                            fields.cmd_send = val.as_deref() == Some("send");
+                        }
+                        "no_reply" => {
+                            fields.no_reply_true = map.next_value_seed(MaybeBool)? == Some(true);
+                        }
+                        "paste" => {
+                            fields.paste_bad = map.next_value_seed(MaybeBool)? != Some(false);
+                        }
+                        "text" => {
+                            let val = map.next_value_seed(MaybeStr)?;
+                            fields.text_bad = val.as_deref() != Some("");
+                        }
+                        "id" => {
+                            fields.id = map.next_value_seed(MaybeU64)?;
+                        }
+                        "surface" => {
+                            fields.surface = map.next_value_seed(MaybeU64)?;
+                        }
+                        "bytes" => {
+                            fields.bytes = map.next_value_seed(MaybeStr)?;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(fields)
+            }
+        }
+        deserializer.deserialize_map(LocalSendVisitor)
     }
 }
 
@@ -35,29 +254,39 @@ impl MuxInput {
 /// network representation. Commands outside this narrow shape stay on the
 /// backwards-compatible JSON mux-control path.
 pub(crate) fn encode_local_line(line: &[u8]) -> Result<Option<Bytes>, MuxInputError> {
-    let Ok(value) = serde_json::from_slice::<Value>(line) else { return Ok(None) };
-    if value.get("cmd").and_then(Value::as_str) != Some("send")
-        || value.get("no_reply").and_then(Value::as_bool) != Some(true)
-        || value.get("paste").is_some_and(|paste| paste.as_bool() != Some(false))
-        || value.get("text").is_some_and(|text| text.as_str() != Some(""))
-    {
-        return Ok(None);
-    }
-    let Some(request) = value.get("id").and_then(Value::as_u64) else { return Ok(None) };
-    let Some(surface) = value.get("surface").and_then(Value::as_u64) else { return Ok(None) };
-    let Some(encoded) = value.get("bytes").and_then(Value::as_str) else { return Ok(None) };
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+    let Ok(fields) = serde_json::from_slice::<LocalSendFields<'_>>(line) else {
         return Ok(None);
     };
-    if bytes.len() > MAX_INPUT_BYTES {
+    if !fields.cmd_send || !fields.no_reply_true || fields.paste_bad || fields.text_bad {
+        return Ok(None);
+    }
+    let (Some(request), Some(surface), Some(encoded)) = (fields.id, fields.surface, fields.bytes)
+    else {
+        return Ok(None);
+    };
+    let estimate = base64::decoded_len_estimate(encoded.len());
+    if estimate > MAX_INPUT_BYTES + 2 {
         return Ok(None);
     }
 
-    let mut packet = BytesMut::with_capacity(HEADER_BYTES + bytes.len());
+    let mut packet = BytesMut::with_capacity(HEADER_BYTES + estimate);
     packet.extend_from_slice(&MUX_INPUT_MAGIC);
     packet.put_u64(request);
     packet.put_u64(surface);
-    packet.extend_from_slice(&bytes);
+    packet.resize(HEADER_BYTES + estimate, 0);
+    let written = match packet.get_mut(HEADER_BYTES..) {
+        Some(dst) => {
+            match base64::engine::general_purpose::STANDARD.decode_slice(encoded.as_bytes(), dst) {
+                Ok(written) => written,
+                Err(_) => return Ok(None),
+            }
+        }
+        None => return Ok(None),
+    };
+    if written > MAX_INPUT_BYTES {
+        return Ok(None);
+    }
+    packet.truncate(HEADER_BYTES + written);
     Ok(Some(packet.freeze()))
 }
 

@@ -128,7 +128,15 @@ impl MuxLineClient {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct IdProbe {
+    id: Option<Value>,
+}
+
 fn reply_matching(line: &Bytes, id: &Value) -> Option<Value> {
-    let value = serde_json::from_slice::<Value>(line).ok()?;
-    (value.get("id") == Some(id)).then_some(value)
+    let probe = serde_json::from_slice::<IdProbe>(line).ok()?;
+    if probe.id.as_ref() != Some(id) {
+        return None;
+    }
+    serde_json::from_slice::<Value>(line).ok()
 }

@@ -365,12 +365,42 @@ pub enum ProviderError {
     },
 }
 
+/// Zero-alloc ASCII case-insensitive byte substring search (`lower_needle` must be lowercase ASCII).
+#[inline]
+pub(super) fn contains_ascii_icase(haystack: &[u8], lower_needle: &[u8]) -> bool {
+    let Some((&first_lo, rest_needle)) = lower_needle.split_first() else {
+        return true;
+    };
+    if haystack.len() < lower_needle.len() {
+        return false;
+    }
+    let first_hi = first_lo.to_ascii_uppercase();
+    let limit = haystack.len() - lower_needle.len();
+    let mut i = 0;
+    while i <= limit {
+        if let Some(&b) = haystack.get(i)
+            && (b == first_lo || b == first_hi)
+            && haystack
+                .get(i + 1..i + lower_needle.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 impl ProviderError {
     /// Distinguishes a live route whose daemon port is not listening from a
     /// provider shutdown. Callers can use the supported daemon recovery path
     /// without treating a refused port as VM destruction.
     pub fn is_connection_refused(&self) -> bool {
-        matches!(self, Self::Link(LinkError::Transport(message)) if message.to_ascii_lowercase().contains("connection refused"))
+        matches!(
+            self,
+            Self::Link(LinkError::Transport(message))
+                if contains_ascii_icase(message.as_bytes(), b"connection refused")
+        )
     }
 
     /// Whether a provider failed because its current carrier path disappeared
