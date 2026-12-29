@@ -18526,10 +18526,13 @@ export class AcpmuxDirectClient {
     // A peer the status read lists but an authoritative snapshot omits is not connected; with no
     // entry the picker would read it as ready.
     const auth = this.peerEvents.authoritative;
-    const nextStates: typeof this.peerStates = auth ? {} : { ...this.peerStates };
-    const nextLinks: typeof this.peerLinks = auth ? {} : { ...this.peerLinks };
-    const nextConnected: typeof this.peerConnected = auth ? {} : { ...this.peerConnected };
-    const nextStatus: typeof this.peerStatus = auth ? {} : { ...this.peerStatus };
+    const nextStates: typeof this.peerStates = Object.assign(Object.create(null), auth ? undefined : this.peerStates);
+    const nextLinks: typeof this.peerLinks = Object.assign(Object.create(null), auth ? undefined : this.peerLinks);
+    const nextConnected: typeof this.peerConnected = Object.assign(
+      Object.create(null),
+      auth ? undefined : this.peerConnected,
+    );
+    const nextStatus: typeof this.peerStatus = Object.assign(Object.create(null), auth ? undefined : this.peerStatus);
     if (auth) {
       for (let i = 0; i < this.peers.length; i += 1) {
         const peer = this.peers[i]!;
