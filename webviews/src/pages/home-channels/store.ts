@@ -591,10 +591,20 @@ export class HomeChannelsStore {
         page.messages[0]?.seq,
       );
       this.recent.release();
-      const fresh = page.messages.map((m) => {
-        const event = kept.find((k) => k.seq === m.seq);
-        return event && (event.editedAt ?? 0) > (m.editedAt ?? 0) ? event : m;
-      });
+      let fresh: HomeMessage[];
+      if (kept.length === 0) {
+        fresh = page.messages;
+      } else {
+        const keptBySeq = new Map<number, HomeMessage>();
+        for (let i = 0; i < kept.length; i += 1) {
+          const item = kept[i]!;
+          if (!keptBySeq.has(item.seq)) keptBySeq.set(item.seq, item);
+        }
+        fresh = page.messages.map((m) => {
+          const event = keptBySeq.get(m.seq);
+          return event && (event.editedAt ?? 0) > (m.editedAt ?? 0) ? event : m;
+        });
+      }
       const messages = mergeMessages(kept, fresh, WINDOW);
       const unseen = this.snapshot.unseen ?? {
         after: page.conversation.lastSeq - page.conversation.unread,
@@ -1599,9 +1609,13 @@ function withStats(
 
 /** The Chief DM first, else the newest conversation. */
 function defaultSelection(conversations: readonly HomeConversation[]): string | undefined {
-  const chief = conversations.find((c) => c.kind === "chief");
-  if (chief) return chief.id;
-  return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.id;
+  let newest: HomeConversation | undefined;
+  for (let i = 0; i < conversations.length; i += 1) {
+    const c = conversations[i]!;
+    if (c.kind === "chief") return c.id;
+    if (newest === undefined || c.updatedAt > newest.updatedAt) newest = c;
+  }
+  return newest?.id;
 }
 
 /** The window's messages a page starting at `first` keeps: those from `first` on (events merged during the read), and older ones only while gapless up to the page. A window ending before the page starts (more than a page arrived, a reconnect) would leave a hole no older page fills, so it restarts at the page (#25570). */
@@ -1623,7 +1637,30 @@ export class RecentPages {
 
   /** `conversation` was left showing `messages` (other conversations' are ignored). */
   keep(conversation: string, messages: readonly HomeMessage[]): void {
-    const own = messages.filter((message) => message.conversation === conversation).slice(-this.page);
+    const limit = this.page;
+    let own: HomeMessage[];
+    if (limit <= 0 || messages.length === 0) {
+      own = [];
+    } else {
+      const start = Math.max(0, messages.length - limit);
+      let tailAllMatch = true;
+      for (let i = messages.length - 1; i >= start; i -= 1) {
+        if (messages[i]!.conversation !== conversation) {
+          tailAllMatch = false;
+          break;
+        }
+      }
+      if (tailAllMatch) {
+        own = messages.slice(start);
+      } else {
+        own = [];
+        for (let i = messages.length - 1; i >= 0 && own.length < limit; i -= 1) {
+          const message = messages[i]!;
+          if (message.conversation === conversation) own.push(message);
+        }
+        own.reverse();
+      }
+    }
     this.pages.delete(conversation);
     if (!own.length) return;
     this.pages.set(conversation, own);
@@ -1657,16 +1694,51 @@ export class RecentPages {
 }
 
 function joining(window: readonly HomeMessage[], first: number | undefined): HomeMessage[] {
-  if (first === undefined) return [...window];
-  const older = window.filter((m) => m.seq < first).sort((a, b) => b.seq - a.seq);
+  if (first === undefined) return window.slice();
+  const len = window.length;
+  if (len === 0) return [];
+  let strictlyAscending = true;
+  for (let i = 1; i < len; i += 1) {
+    if (!(window[i]!.seq > window[i - 1]!.seq)) {
+      strictlyAscending = false;
+      break;
+    }
+  }
+  if (strictlyAscending) {
+    let lo = 0;
+    let hi = len;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (window[mid]!.seq < first) lo = mid + 1;
+      else hi = mid;
+    }
+    let next = first - 1;
+    let start = lo;
+    while (start > 0 && window[start - 1]!.seq === next) {
+      start -= 1;
+      next -= 1;
+    }
+    return window.slice(start);
+  }
+  const older: HomeMessage[] = [];
+  const rest: HomeMessage[] = [];
+  for (let i = 0; i < len; i += 1) {
+    const m = window[i]!;
+    if (m.seq < first) older.push(m);
+    else rest.push(m);
+  }
+  older.sort((a, b) => b.seq - a.seq);
   const kept: HomeMessage[] = [];
   let next = first - 1;
-  for (const message of older) {
+  for (let i = 0; i < older.length; i += 1) {
+    const message = older[i]!;
     if (message.seq !== next) break;
     kept.push(message);
     next -= 1;
   }
-  return [...kept.reverse(), ...window.filter((m) => m.seq >= first)];
+  kept.reverse();
+  for (let i = 0; i < rest.length; i += 1) kept.push(rest[i]!);
+  return kept;
 }
 
 /** The owner refused a send for a file it does not hold (home-core `unknown_attachment`). */
