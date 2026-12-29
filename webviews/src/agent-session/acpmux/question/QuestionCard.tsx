@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "../icons/Icon";
@@ -856,23 +857,42 @@ function OtherRow({
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const node = field.current;
-    const view = node?.ownerDocument.defaultView;
-    if (!node || view?.CSS?.supports?.("field-sizing", "content")) return;
+    const doc = node?.ownerDocument;
+    const view = doc?.defaultView;
+    if (!node || !doc || view?.CSS?.supports?.("field-sizing", "content")) return;
     // macOS 14 WebKit keeps rows=1 fixed; resize before painting each edit.
+    let pendingResize = false;
+    let width = 0;
     const resize = () => {
+      if (isPageHidden(doc)) {
+        pendingResize = true;
+        return;
+      }
+      pendingResize = false;
       node.style.height = "auto";
       node.style.height = `${node.scrollHeight}px`;
+      width = node.clientWidth;
     };
     resize();
-    let width = node.clientWidth;
-    return observeElementResize(node, () => {
+    const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc)) {
+        pendingResize = true;
+        return;
+      }
       const nextWidth = node.clientWidth;
       if (nextWidth <= 0 || nextWidth === width) return;
       width = nextWidth;
       return () => {
-        if (node.isConnected && node.clientWidth > 0) resize();
+        if (node.isConnected && !isPageHidden(doc) && node.clientWidth > 0) resize();
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pendingResize && node.isConnected) resize();
+    }, doc);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [draft, editing]);
 
   const key = row < 9 ? String(row + 1) : undefined;
