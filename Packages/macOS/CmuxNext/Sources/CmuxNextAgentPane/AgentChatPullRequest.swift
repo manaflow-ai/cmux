@@ -1,14 +1,13 @@
-import CmuxNextAgentPane
 import CmuxNextWakeups
-import Foundation
-import Observation
+public import Foundation
+public import Observation
 
 /// The chat header's pull request chip, per chat (cx-tcwj): the header state reads ``badge(cwd:)`` while its watch observes
 /// it, so the answer is pushed to the page when it lands. A folder is asked when the header first names it, then on the
 /// header's own events: a page read after `freshness` (``askIfStale()``), a turn's end (``askAgain()``), and after
 /// `freshness` while its checks run, so the dot turns when they finish. A wake of the watch asks nothing; nothing polls.
 @MainActor @Observable
-final class AgentChatPullRequest {
+public final class AgentChatPullRequest {
     private struct Answer {
         var cwd: String
         var badge: AgentPanePullRequest?
@@ -25,7 +24,7 @@ final class AgentChatPullRequest {
     /// Asks again while the answer's checks run.
     @ObservationIgnored private let refresh = DemandTimer(owner: "header-pull-request-checks")
 
-    init(reader: AgentChatPullRequestReader = AgentChatPullRequestReader(), freshness: Duration = .seconds(60)) {
+    public init(reader: AgentChatPullRequestReader = AgentChatPullRequestReader(), freshness: Duration = .seconds(60)) {
         self.reader = reader
         self.freshness = freshness
     }
@@ -33,7 +32,7 @@ final class AgentChatPullRequest {
     @ObservationIgnored private var named: String? // the folder the header named last
     /// The pull request of `cwd`'s branch as last read (nil: none, or not read yet); asks only for a folder with no answer
     /// yet. It runs in the header's tracked read: a stale answer is asked again by ``askIfStale()``, never by a wake.
-    func badge(cwd: String?) -> AgentPanePullRequest? {
+    public func badge(cwd: String?) -> AgentPanePullRequest? {
         named = cwd
         guard let cwd else { return nil }
         let known = answer?.cwd == cwd ? answer : nil
@@ -42,14 +41,14 @@ final class AgentChatPullRequest {
     }
 
     /// The page read the header: asks again for its folder when the answer is older than `freshness`.
-    func askIfStale() {
+    public func askIfStale() {
         guard let cwd = named, asking != cwd, let known = answer, known.cwd == cwd, ContinuousClock.now - known.at > freshness else { return }
         ask(cwd)
     }
 
     /// Asks again for the folder last asked about, fresh or not: a turn ended, and the agent may
     /// have created the pull request or pushed to it (cx-mb1e0).
-    func askAgain() {
+    public func askAgain() {
         if asking != nil { askAfter = true } else if let cwd = answer?.cwd { ask(cwd) }
     }
 
