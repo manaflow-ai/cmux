@@ -4,8 +4,25 @@ public import AppKit
 /// surface's continuous rounded rect, above the material and the content. It takes no clicks.
 @MainActor
 public final class ThemeEdgeView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
     private let stroke = CAShapeLayer()
     private(set) var cachedLayoutKey: (size: CGSize, width: CGFloat, lineWidth: CGFloat, radius: CGFloat)?
+    private var appliedStrokeColorKey: ColorKey?
+    var onApplyStrokeColor: (@MainActor () -> Void)?
 
     /// The continuous corner radius of the surface it outlines.
     public var cornerRadius: CGFloat {
@@ -14,7 +31,16 @@ public final class ThemeEdgeView: NSView {
 
     /// The edge's color: the theme's (``OverlaySurfaceView/themeEdge(_:)``), clear under `appearance.borders` none.
     public var color: NSColor = .clear {
-        didSet { stroke.strokeColor = Borders.color(color).cgColor }
+        didSet { applyStrokeColor() }
+    }
+
+    private func applyStrokeColor() {
+        let effectiveColor = Borders.color(color)
+        let key = ColorKey(effectiveColor)
+        if let key, appliedStrokeColorKey == key, stroke.strokeColor != nil { return }
+        stroke.strokeColor = effectiveColor.cgColor
+        appliedStrokeColorKey = key
+        onApplyStrokeColor?()
     }
 
     init(cornerRadius: CGFloat) {
@@ -35,6 +61,11 @@ public final class ThemeEdgeView: NSView {
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         needsLayout = true
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyStrokeColor()
     }
 
     public override func layout() {

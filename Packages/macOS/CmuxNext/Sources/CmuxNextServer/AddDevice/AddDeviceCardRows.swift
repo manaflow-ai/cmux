@@ -4,13 +4,32 @@ import CmuxNextDesign
 /// Settings Phase 1 grouped card container with 1-device-pixel hairline dividers between rows.
 @MainActor
 final class AddDeviceActionCard: NSView {
-    struct LayerState: Equatable {
-        let cornerRadius: CGFloat
-        let backgroundColor: CGColor
-        let borderWidth: CGFloat
-        let borderColor: CGColor
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
     }
-    private(set) var appliedLayerState: LayerState?
+
+    private struct AppliedThemeKey: Equatable {
+        let isDark: Bool
+        let contrast: Bool
+        let hairline: CGFloat
+        let cornerRadius: CGFloat
+        let ink: ColorKey
+        let separator: ColorKey
+    }
+
+    private var appliedThemeKey: AppliedThemeKey?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     init(rows: [NSView], width: CGFloat) {
         super.init(frame: .zero)
@@ -65,21 +84,27 @@ final class AddDeviceActionCard: NSView {
     private func applyTheme() {
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let isDark = themeTokens.isDark
-        let radius = Metrics.insetCornerRadius // radius-allow: grouped action card container, not a button
-        let borderWidth = contrast ? 1 : addDeviceHairline(in: window)
+        let hairline = addDeviceHairline(in: window)
+        let cornerRadius = Metrics.insetCornerRadius // radius-allow: grouped action card container, not a button
         performWithTheme {
             let ink = Palette.sheetText(.primary)
-            let bg = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
-            let border = contrast ? ink.withAlphaComponent(0.4).cgColor : Palette.separator.cgColor
-            let state = LayerState(cornerRadius: radius, backgroundColor: bg, borderWidth: borderWidth, borderColor: border)
-            guard appliedLayerState != state else { return }
-            appliedLayerState = state
-            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
-            if layer?.cornerCurve != .continuous { layer?.cornerCurve = .continuous }
-            if layer?.masksToBounds != true { layer?.masksToBounds = true }
-            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
-            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
-            if layer?.borderColor != border { layer?.borderColor = border }
+            let separator = Palette.separator
+            let key: AppliedThemeKey?
+            if let inkKey = ColorKey(ink), let separatorKey = ColorKey(separator) {
+                key = AppliedThemeKey(isDark: isDark, contrast: contrast, hairline: hairline,
+                                      cornerRadius: cornerRadius, ink: inkKey, separator: separatorKey)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key, layer?.backgroundColor != nil { return }
+            layer?.cornerRadius = cornerRadius // radius-allow: grouped action card container, not a button
+            layer?.cornerCurve = .continuous
+            layer?.masksToBounds = true
+            layer?.backgroundColor = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
+            layer?.borderWidth = contrast ? 1 : hairline
+            layer?.borderColor = contrast ? ink.withAlphaComponent(0.4).cgColor : separator.cgColor
+            appliedThemeKey = key
+            onApplyTheme?()
         }
     }
 }
@@ -205,16 +230,34 @@ final class AddDeviceActionRow: ClickableButton {
 final class AddDeviceStatusBanner: NSView {
     enum Tone { case neutral, success, danger }
 
-    struct LayerState: Equatable {
-        let cornerRadius: CGFloat
-        let borderWidth: CGFloat
-        let backgroundColor: CGColor
-        let borderColor: CGColor
-        let dotColor: CGColor
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
     }
+
+    private struct AppliedThemeKey: Equatable {
+        let isDark: Bool
+        let hairline: CGFloat
+        let cornerRadius: CGFloat
+        let baseFill: ColorKey
+        let baseBorder: ColorKey
+        let dotColor: ColorKey
+    }
+
     private let tone: Tone
     private let dot = NSView()
-    private(set) var appliedLayerState: LayerState?
+    private var appliedThemeKey: AppliedThemeKey?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     init(text: String, tone: Tone, width: CGFloat) {
         self.tone = tone
@@ -269,37 +312,51 @@ final class AddDeviceStatusBanner: NSView {
 
     private func applyTheme() {
         let isDark = themeTokens.isDark
-        let radius = Metrics.insetCornerRadius // radius-allow: status banner container, not a button
-        let borderWidth = addDeviceHairline(in: window)
+        let hairline = addDeviceHairline(in: window)
+        let cornerRadius = Metrics.insetCornerRadius // radius-allow: status banner container, not a button
         performWithTheme {
-            let ink = Palette.sheetText(.primary)
-            let bg: CGColor
-            let border: CGColor
-            let dotColor: CGColor
+            let baseFill: NSColor
+            let baseBorder: NSColor
+            let dotColor: NSColor
             switch tone {
             case .danger:
-                bg = Palette.danger.withAlphaComponent(isDark ? 0.12 : 0.08).cgColor
-                border = Palette.danger.withAlphaComponent(isDark ? 0.30 : 0.24).cgColor
-                dotColor = Palette.danger.cgColor
+                let danger = Palette.danger
+                baseFill = danger
+                baseBorder = danger
+                dotColor = danger
             case .success:
-                bg = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
-                border = Palette.separator.cgColor
-                dotColor = Palette.success.cgColor
+                baseFill = Palette.sheetText(.primary)
+                baseBorder = Palette.separator
+                dotColor = Palette.success
             case .neutral:
-                bg = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
-                border = Palette.separator.cgColor
-                dotColor = Palette.sheetText(.tertiary).cgColor
+                baseFill = Palette.sheetText(.primary)
+                baseBorder = Palette.separator
+                dotColor = Palette.sheetText(.tertiary)
             }
-            let state = LayerState(cornerRadius: radius, borderWidth: borderWidth, backgroundColor: bg, borderColor: border, dotColor: dotColor)
-            guard appliedLayerState != state else { return }
-            appliedLayerState = state
-            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
-            if layer?.cornerCurve != .continuous { layer?.cornerCurve = .continuous }
-            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
-            if dot.layer?.cornerRadius != 3.5 { dot.layer?.cornerRadius = 3.5 } // radius-allow: circular status indicator dot, not a button
-            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
-            if layer?.borderColor != border { layer?.borderColor = border }
-            if dot.layer?.backgroundColor != dotColor { dot.layer?.backgroundColor = dotColor }
+            let key: AppliedThemeKey?
+            if let fillKey = ColorKey(baseFill), let borderKey = ColorKey(baseBorder), let dotKey = ColorKey(dotColor) {
+                key = AppliedThemeKey(isDark: isDark, hairline: hairline, cornerRadius: cornerRadius,
+                                      baseFill: fillKey, baseBorder: borderKey, dotColor: dotKey)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key, layer?.backgroundColor != nil { return }
+            layer?.cornerRadius = cornerRadius // radius-allow: status banner container, not a button
+            layer?.cornerCurve = .continuous
+            layer?.borderWidth = hairline
+            dot.layer?.cornerRadius = 3.5 // radius-allow: circular status indicator dot, not a button
+            switch tone {
+            case .danger:
+                layer?.backgroundColor = baseFill.withAlphaComponent(isDark ? 0.12 : 0.08).cgColor
+                layer?.borderColor = baseBorder.withAlphaComponent(isDark ? 0.30 : 0.24).cgColor
+                dot.layer?.backgroundColor = dotColor.cgColor
+            case .success, .neutral:
+                layer?.backgroundColor = baseFill.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
+                layer?.borderColor = baseBorder.cgColor
+                dot.layer?.backgroundColor = dotColor.cgColor
+            }
+            appliedThemeKey = key
+            onApplyTheme?()
         }
     }
 }
