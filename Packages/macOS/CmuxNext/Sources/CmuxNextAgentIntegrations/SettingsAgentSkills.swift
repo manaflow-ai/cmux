@@ -174,9 +174,7 @@ public final class SettingsAgentSkills: PageProvider {
     /// The JSON the CLI printed: the whole output, or its last line when something printed before it. Parsed off the
     /// main actor: the skills listing grows with every skill and command the agents load.
     @concurrent nonisolated static func lastJSON(_ data: Data) async -> JSONValue? {
-        if let value = try? JSONValue.parse(data) { return value }
-        let last = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map { Data($0.utf8) } ?? Data()
-        return try? JSONValue.parse(last)
+        SettingsAgentMcpServers.lastLine(data)
     }
 
     /// The CLI's refusal (`--json` error envelope on stderr): its message; nil when it succeeded.

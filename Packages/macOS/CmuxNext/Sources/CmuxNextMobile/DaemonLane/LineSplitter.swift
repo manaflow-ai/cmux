@@ -19,17 +19,42 @@ public struct LineSplitter: Sendable {
     /// Appends `chunk` and returns every completed line without its `\n`
     /// (a trailing `\r` is kept; v12 never sends one).
     public mutating func append(_ chunk: Data) throws(Failure) -> [Data] {
-        buffer.append(chunk)
-        var lines: [Data] = []
-        var rest = buffer
-        while let newline = rest.firstIndex(of: 0x0A) {
-            let line = rest.prefix(upTo: newline)
-            if line.count > maximumLineBytes { throw .lineTooLong(limit: maximumLineBytes) }
-            if !line.isEmpty { lines.append(Data(line)) }
-            rest = rest.suffix(from: newline).dropFirst()
+        let limit = maximumLineBytes
+        let sourceIsBuffer: Bool
+        if buffer.isEmpty {
+            sourceIsBuffer = false
+        } else {
+            buffer.append(chunk)
+            sourceIsBuffer = true
         }
-        buffer = Data(rest)
-        if buffer.count > maximumLineBytes { throw .lineTooLong(limit: maximumLineBytes) }
+        let scan: Result<([Data], Int), Failure> = (sourceIsBuffer ? buffer : chunk).withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return .success(([], 0)) }
+            let total = raw.count
+            var lines: [Data] = []
+            var start = 0
+            while start < total {
+                guard let hit = memchr(base.advanced(by: start), 0x0A, total - start) else { break }
+                let newline = base.distance(to: hit)
+                let length = newline - start
+                if length > limit { return .failure(.lineTooLong(limit: limit)) }
+                if length > 0 {
+                    lines.append(Data(bytes: base.advanced(by: start), count: length))
+                }
+                start = newline + 1
+            }
+            if total - start > limit { return .failure(.lineTooLong(limit: limit)) }
+            return .success((lines, start))
+        }
+        let (lines, consumed) = try scan.get()
+        if sourceIsBuffer {
+            if consumed == buffer.count {
+                buffer.removeAll(keepingCapacity: true)
+            } else if consumed > 0 {
+                buffer.removeSubrange(0..<consumed)
+            }
+        } else if consumed < chunk.count {
+            buffer = chunk.subdata(in: consumed..<chunk.count)
+        }
         return lines
     }
 }

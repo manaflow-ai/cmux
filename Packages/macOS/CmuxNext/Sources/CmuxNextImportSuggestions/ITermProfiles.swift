@@ -35,22 +35,53 @@ public nonisolated struct ITermProfiles: Sendable, Equatable {
         ("Selected Text Color", "selection-foreground"), ("Bold Color", "bold-color"),
     ]
 
+    private static let ansiColorSpecs: [(plain: String, dark: String, prefix: String)] = (0..<16).map { index in
+        ("Ansi \(index) Color", "Ansi \(index) Color (Dark)", "palette = \(index)=")
+    }
+
+    private static let namedColorSpecs: [(plain: String, dark: String, prefix: String)] = colorKeys.map { key in
+        (key.iterm, "\(key.iterm) (Dark)", "\(key.ghostty) = ")
+    }
+
     static func themeLines(_ bookmark: [String: Any]) -> [String] {
         // A profile with separate light and dark colors keeps the plain keys empty; the dark set stands in.
-        func color(_ key: String) -> String? { hex(bookmark[key]) ?? hex(bookmark["\(key) (Dark)"]) }
-        var lines = (0..<16).compactMap { index in color("Ansi \(index) Color").map { "palette = \(index)=\($0)" } }
-        lines += colorKeys.compactMap { key in color(key.iterm).map { "\(key.ghostty) = \($0)" } }
+        var lines: [String] = []
+        lines.reserveCapacity(ansiColorSpecs.count + namedColorSpecs.count)
+        for spec in ansiColorSpecs {
+            if let value = hex(bookmark[spec.plain]) ?? hex(bookmark[spec.dark]) {
+                lines.append(spec.prefix + value)
+            }
+        }
+        for spec in namedColorSpecs {
+            if let value = hex(bookmark[spec.plain]) ?? hex(bookmark[spec.dark]) {
+                lines.append(spec.prefix + value)
+            }
+        }
         return lines
+    }
+
+    @inline(__always)
+    private static func hexNibble(_ value: UInt8) -> UInt8 {
+        value < 10 ? 48 &+ value : 87 &+ value
     }
 
     /// `{Red Component, Green Component, Blue Component}` (0...1) as `#rrggbb`.
     static func hex(_ value: Any?) -> String? {
         guard let color = value as? [String: Any] else { return nil }
-        func channel(_ key: String) -> Int? {
+        func channel(_ key: String) -> UInt8? {
             guard let number = (color[key] as? NSNumber)?.doubleValue, number.isFinite else { return nil }
-            return Int((min(max(number, 0), 1) * 255).rounded())
+            return UInt8((min(max(number, 0), 1) * 255).rounded())
         }
         guard let red = channel("Red Component"), let green = channel("Green Component"), let blue = channel("Blue Component") else { return nil }
-        return String(format: "#%02x%02x%02x", red, green, blue)
+        return String(unsafeUninitializedCapacity: 7) { buf in
+            buf[0] = 0x23
+            buf[1] = hexNibble(red >> 4)
+            buf[2] = hexNibble(red & 0x0F)
+            buf[3] = hexNibble(green >> 4)
+            buf[4] = hexNibble(green & 0x0F)
+            buf[5] = hexNibble(blue >> 4)
+            buf[6] = hexNibble(blue & 0x0F)
+            return 7
+        }
     }
 }

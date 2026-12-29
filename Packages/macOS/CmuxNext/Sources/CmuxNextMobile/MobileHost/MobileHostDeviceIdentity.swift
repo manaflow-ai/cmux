@@ -37,9 +37,24 @@ public struct MobileHostDeviceIdentity: Sendable {
     /// The file name part for `owner`: Stack user ids are UUIDs, so the id itself; anything
     /// else (or an empty id) becomes the hex SHA-256 of it, so no owner names a path.
     static func component(of owner: String) -> String {
-        let allowed = owner.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" }
-        if !owner.isEmpty, owner.count <= 64, allowed, owner.allSatisfy(\.isASCII) { return owner }
-        return HexEncoding.lowercase(SHA256.hash(data: Data(owner.utf8)))
+        let utf8 = owner.utf8
+        let count = utf8.count
+        if count > 0, count <= 64 {
+            var allowed = true
+            for byte in utf8 {
+                let isAlnum = (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
+                if !(isAlnum || byte == 0x2D || byte == 0x5F) {
+                    allowed = false
+                    break
+                }
+            }
+            if allowed { return owner }
+        }
+        var hasher = SHA256()
+        if owner.utf8.withContiguousStorageIfAvailable({ buf in hasher.update(bufferPointer: UnsafeRawBufferPointer(buf)) }) == nil {
+            hasher.update(data: Data(owner.utf8))
+        }
+        return HexEncoding.lowercase(hasher.finalize())
     }
 
     public var file: URL { directory.appendingPathComponent("device-id.\(Self.component(of: owner))", isDirectory: false) }
