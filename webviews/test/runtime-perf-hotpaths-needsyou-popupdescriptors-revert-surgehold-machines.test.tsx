@@ -138,6 +138,29 @@ describe("Wave 5M: hot-path conditional spread and ??= removals", () => {
         drained = reveal.advance(text, t, true);
       }
       expect(drained).toBe(text.length);
+      const prependAnchor = await importWithDom(() => import("../src/agent-session/acpmux/list/prependAnchor"));
+      const rows = [{ id: "b" }, { id: "a" }, { id: "c" }];
+      const rowIndexOf = (list: readonly { readonly id: string }[], id: string) => {
+        const idx = list.findIndex((r) => r.id === id);
+        return idx >= 0 ? idx : undefined;
+      };
+      const postStartAt = (idx: number) => idx * 100;
+      const displacedOnly = prependAnchor.resolvePreCommitCandidate(
+        {
+          sessionId: "s-1",
+          preCommitScrollTop: 0,
+          rowId: "a",
+          preCommitStart: 10,
+          candidates: [
+            { rowId: "a", preCommitStart: 10, nextRowId: "b" },
+            { rowId: "c", preCommitStart: 20, nextRowId: "a" },
+          ],
+        },
+        rows,
+        rowIndexOf,
+        postStartAt,
+      );
+      expect(displacedOnly).toEqual({ rowId: "a", preCommitStart: 10, postCommitStart: 100 });
     } finally {
       await teardownDom(env.saved, { window: env.dom.window });
     }
