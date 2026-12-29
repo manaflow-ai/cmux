@@ -364,7 +364,7 @@ echo "UDID=$udid"
         cleanup_start = src.index("cleanup() {")
         cleanup_body = src[cleanup_start : src.index("sim_delete_named(", cleanup_start)]
         self.assertIn('if [[ -n "${app_zip_pid:-}" ]]; then', cleanup_body)
-        start_zip = src.index('ditto -c -k --keepParent "$app" "$app_zip_path" &')
+        start_zip = src.index('ditto -c -k --zlibCompressionLevel 1 --keepParent "$app" "$app_zip_path" &')
         wait_zip = src.index('wait "$app_zip_pid"', start_zip)
         self.assertLess(start_zip, src.index('simctl install "$udid" "$app"'))
         self.assertLess(src.index('# --- UI tests (test ui=...)'), wait_zip)
@@ -503,3 +503,4 @@ if __name__ == "__main__":
     ):
         sys.exit(_run_parallel_main())
     unittest.main()
+

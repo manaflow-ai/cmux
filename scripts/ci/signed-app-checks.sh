@@ -71,7 +71,7 @@ case "${1:-}" in
     package_zip() {
       local out="$RUNNER_TEMP/signed-unnotarized"
       mkdir -p "$out" || return 1
-      ditto -c -k --sequesterRsrc --keepParent "$app" "$out/${CHANNEL_DMG_PREFIX}-${VARIANT}-${NIGHTLY_BUILD}-signed-unnotarized.zip" || return 1
+      ditto -c -k --zlibCompressionLevel 1 --sequesterRsrc --keepParent "$app" "$out/${CHANNEL_DMG_PREFIX}-${VARIANT}-${NIGHTLY_BUILD}-signed-unnotarized.zip" || return 1
       ls -l "$out"
     }
     step "Verify bundled Mach-O load commands" ./scripts/verify-bundle-load-commands.sh "$app"
@@ -119,3 +119,4 @@ case "${1:-}" in
     exit 2
     ;;
 esac
+

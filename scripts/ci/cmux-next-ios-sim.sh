@@ -1949,7 +1949,7 @@ fi
 if [[ "$mode" == release-build ]]; then
   [[ -d "$app" ]] || { echo "error: Release app missing at $app" >&2; exit 1; }
   note "- build: $((SECONDS - t0)) s (FFI + xcodegen + Release simulator app)"
-  ditto -c -k --keepParent "$app" "$out/CmuxMobileApp-Release-simulator.app.zip"
+  ditto -c -k --zlibCompressionLevel 1 --keepParent "$app" "$out/CmuxMobileApp-Release-simulator.app.zip"
   note "- compile only: no simulator install or launch, TestFlight upload or publication"
   exit 0
 fi
@@ -1960,7 +1960,7 @@ if [[ $kit_only_run -eq 0 && -z "$ui_products_job" && "$ui_slim" != 1 && -d "$ap
       && "$mode" != screen-proof && ! ( "$mode" == handoff && -n "$handoff_nightly" ) \
       && -z "${CMUX_IOS_CLOUD_PROOF_FILE:-}" && "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" != 1 ]]; then
   app_zip_path="$out/CmuxMobileApp-$configuration-simulator.app.zip"
-  ditto -c -k --keepParent "$app" "$app_zip_path" &
+  ditto -c -k --zlibCompressionLevel 1 --keepParent "$app" "$app_zip_path" &
   app_zip_pid=$!
 fi
 
@@ -2580,7 +2580,7 @@ ui_profile_finish() {
     while IFS= read -r line; do note "  - $line"; done < "$work/ui-profile-brief.txt"
   fi
   rm -f "$table"
-  ditto -c -k --keepParent "$profile_trace" "$out/ui-profile.trace.zip" || true
+  ditto -c -k --zlibCompressionLevel 1 --keepParent "$profile_trace" "$out/ui-profile.trace.zip" || true
   if [[ -f "$out/ui-profile.trace.zip" ]]; then bytes=$(wc -c < "$out/ui-profile.trace.zip"); fi
   if (( bytes > 2147483648 )); then
     rm -f "$out/ui-profile.trace.zip"
@@ -3480,7 +3480,7 @@ if [[ "$mode" == energy ]]; then
       echo "$run: the Time Profiler trace exported no samples (energy/profile-$run/record.txt)"
     fi
     rm -f "$table"
-    ditto -c -k --keepParent "$d/time.trace" "$d/time.trace.zip" 2>/dev/null || true
+    ditto -c -k --zlibCompressionLevel 1 --keepParent "$d/time.trace" "$d/time.trace.zip" 2>/dev/null || true
     rm -rf "$d/time.trace"
     if [[ -f "$d/time.trace.zip" ]]; then bytes=$(wc -c < "$d/time.trace.zip"); fi
     if (( bytes > 536870912 )); then rm -f "$d/time.trace.zip"; echo "$run: trace over 512 MiB zipped, dropped (the summary stays)"; fi
@@ -3701,11 +3701,11 @@ else
       wait "$app_zip_pid"
       app_zip_pid=""
     elif [[ -z "$ui_products_job" && "$ui_slim" != 1 ]]; then
-      ditto -c -k --keepParent "$app" "$out/CmuxMobileApp-$configuration-simulator.app.zip"
+      ditto -c -k --zlibCompressionLevel 1 --keepParent "$app" "$out/CmuxMobileApp-$configuration-simulator.app.zip"
     fi
   fi
   if [[ "$mode" == handoff ]]; then
-    ditto -c -k --keepParent "$device_app" "$out/CmuxMobileApp-Demo-device-unsigned.app.zip"
+    ditto -c -k --zlibCompressionLevel 1 --keepParent "$device_app" "$out/CmuxMobileApp-Demo-device-unsigned.app.zip"
     python3 -I cmux-next-ios/scripts/handoff_receipt.py manifest "$out/handoff.json" --tag "$handoff_tag" \
       --sha "$(git rev-parse HEAD)" --bundle-id "$bundle_id" --host "$(hostname -s)" \
       --simulator "${device_type##*.} on ${runtime##*.}" --sim-status "$handoff_sim_status" --sim-reason "$handoff_sim_reason"
@@ -3736,3 +3736,4 @@ if [[ "${clip_status:-0}" -ne 0 ]]; then exit "$clip_status"; fi
 if [[ "${parity_status:-0}" -ne 0 ]]; then exit "$parity_status"; fi
 
 if [[ "${perf_status:-0}" -ne 0 ]]; then exit "$perf_status"; fi
+

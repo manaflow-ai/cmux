@@ -571,9 +571,16 @@ class ShardTests(unittest.TestCase):
             (root / "cmux-ci.slice" / "run.scope" / "cpu.max").write_text("max 100000\n")
             proc = Path(directory) / "cgroup"
             proc.write_text("0::/cmux-ci.slice/run.scope\n")
-            with mock.patch.object(self.step.os, "sched_getaffinity", create=True, return_value=set(range(8))):
-                self.assertEqual(self.step.usable_cpus(proc, root), 6)
-                self.assertEqual(self.step.usable_cpus(Path(directory) / "missing", root), 8)
+            with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": ""}):
+                with mock.patch.object(self.step.os, "sched_getaffinity", create=True, return_value=set(range(8))):
+                    self.assertEqual(self.step.usable_cpus(proc, root), 6)
+                    self.assertEqual(self.step.usable_cpus(Path(directory) / "missing", root), 8)
+            with mock.patch.object(self.step.os, "sched_getaffinity", create=True, return_value=set(range(32))):
+                with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": "8"}):
+                    self.assertEqual(self.step.usable_cpus(Path(directory) / "missing", root), 8)
+                    self.assertEqual(self.step.usable_cpus(proc, root), 6)
+                with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": "4"}):
+                    self.assertEqual(self.step.usable_cpus(proc, root), 4)
 
     def test_listed_shards_partition_the_selection_by_recorded_duration(self) -> None:
         self.assertEqual(self.listed(), self.paths)
@@ -1064,3 +1071,4 @@ class CoveredSiblingDedupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

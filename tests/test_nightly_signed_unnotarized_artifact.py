@@ -58,7 +58,7 @@ class SignedUnnotarizedArtifactTests(unittest.TestCase):
         self.assertEqual(upload["with"]["if-no-files-found"], "error")
         # ditto keeps the bundle's symlinks and signature intact; the copy is
         # the app as Codesign apps left it.
-        self.assertIn('ditto -c -k --sequesterRsrc --keepParent "$app"', CHECKS.read_text())
+        self.assertIn('ditto -c -k --zlibCompressionLevel 1 --sequesterRsrc --keepParent "$app"', CHECKS.read_text())
         self.assertIn('ditto "$app" "$copy"', CHECKS.read_text())
 
     def test_never_for_fast_notary_test_or_paused_builds(self):
@@ -87,3 +87,4 @@ class SignedUnnotarizedArtifactTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

@@ -40,17 +40,36 @@ class UsableCpusTests(unittest.TestCase):
             proc, root = self.tree(directory, {
                 ".": "max 100000", "cmux-ci.slice": "600000 100000", "cmux-ci.slice/run.scope": "max 100000",
             }, "cmux-ci.slice/run.scope")
-            with mock.patch.object(ci_process_tree.os, "sched_getaffinity", create=True, return_value=set(range(8))):
-                self.assertEqual(ci_process_tree.usable_cpus(proc, root), 6)
-            with mock.patch.object(ci_process_tree.os, "sched_getaffinity", create=True, return_value={0, 1}):
-                self.assertEqual(ci_process_tree.usable_cpus(proc, root), 2)
+            with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": ""}):
+                with mock.patch.object(ci_process_tree.os, "sched_getaffinity", create=True, return_value=set(range(8))):
+                    self.assertEqual(ci_process_tree.usable_cpus(proc, root), 6)
+                with mock.patch.object(ci_process_tree.os, "sched_getaffinity", create=True, return_value={0, 1}):
+                    self.assertEqual(ci_process_tree.usable_cpus(proc, root), 2)
 
     def test_no_quota_or_no_cgroup_keeps_affinity_and_never_returns_zero(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             proc, root = self.tree(directory, {".": "max 100000", "a": "50000 100000"}, "a")
-            with mock.patch.object(ci_process_tree.os, "sched_getaffinity", create=True, return_value=set(range(8))):
-                self.assertEqual(ci_process_tree.usable_cpus(proc, root), 1)
-                self.assertEqual(ci_process_tree.usable_cpus(Path(directory) / "missing", root), 8)
+            with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": ""}):
+                with mock.patch.object(ci_process_tree.os, "sched_getaffinity", create=True, return_value=set(range(8))):
+                    self.assertEqual(ci_process_tree.usable_cpus(proc, root), 1)
+                    self.assertEqual(ci_process_tree.usable_cpus(Path(directory) / "missing", root), 8)
+
+    def test_cpu_budget_caps_host_threads_without_exceeding_affinity_or_cgroup(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            proc, root = self.tree(directory, {
+                ".": "max 100000", "cmux-ci.slice": "600000 100000",
+            }, "cmux-ci.slice")
+            missing = Path(directory) / "missing"
+            with mock.patch.object(ci_process_tree.os, "sched_getaffinity", create=True, return_value=set(range(32))):
+                with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": "8"}):
+                    self.assertEqual(ci_process_tree.usable_cpus(missing, root), 8)
+                    self.assertEqual(ci_process_tree.usable_cpus(proc, root), 6)
+                with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": "4"}):
+                    self.assertEqual(ci_process_tree.usable_cpus(missing, root), 4)
+                    self.assertEqual(ci_process_tree.usable_cpus(proc, root), 4)
+                for bad in ("", "0", "-2", "abc"):
+                    with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": bad}):
+                        self.assertEqual(ci_process_tree.usable_cpus(missing, root), 32)
 
     def test_the_cli_prints_the_count_for_shell_scripts(self) -> None:
         out = subprocess.run([sys.executable, "-I", str(CI / "ci_process_tree.py")], capture_output=True, text=True,
@@ -71,3 +90,4 @@ class UsableCpusTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

@@ -194,11 +194,15 @@ def base_push_files(event: str, files: list[str], tests: list[dict], own: list[s
 
 def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT) -> int:  # as ci_process_tree's
     """The CPUs this process may run on: its affinity set, under every cgroup v2 cpu.max quota on its path (a pool
-    slot's cmux-ci.slice CPUQuota), not the host's thread count os.cpu_count() reads."""
+    slot's cmux-ci.slice CPUQuota) and any CMUX_CI_CPU_BUDGET grant the fleet worker sets, not the host's thread count
+    os.cpu_count() reads."""
     try:
         cpus = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
         cpus = os.cpu_count() or 1
+    raw_budget = (os.environ.get("CMUX_CI_CPU_BUDGET") or "").strip()
+    if raw_budget.isdigit() and int(raw_budget) > 0:
+        cpus = min(cpus, int(raw_budget))
     try:
         rel = next(line.split(":", 2)[2] for line in proc_cgroup.read_text().splitlines() if line.startswith("0::"))
     except (OSError, StopIteration, IndexError):
@@ -618,3 +622,4 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+
