@@ -79,7 +79,8 @@ export function useTurnHandover(working: boolean, queue: readonly QueuedPrompt[]
     const start = Date.now();
     const dueAt = start + HANDOVER_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let active = true;
+    let done = false;
+    let unsubscribe = () => {};
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
@@ -87,32 +88,38 @@ export function useTurnHandover(working: boolean, queue: readonly QueuedPrompt[]
       }
     };
     const expireNow = () => {
-      timer = undefined;
-      if (!active) return;
-      active = false;
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
       setState((current) => {
         current.watch.expire();
         return { watch: current.watch };
       });
     };
     const arm = (at: number) => {
-      if (!active || timer !== undefined) return;
+      if (done || timer !== undefined) return;
       const left = dueAt - at;
       if (left <= 0) {
         expireNow();
         return;
       }
       // timeout: composer handover hold bound; hibernates while hidden.
-      timer = setTimeout(expireNow, left);
+      timer = setTimeout(() => {
+        timer = undefined;
+        expireNow();
+      }, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
     return () => {
-      active = false;
+      done = true;
       clear();
       unsubscribe();
     };

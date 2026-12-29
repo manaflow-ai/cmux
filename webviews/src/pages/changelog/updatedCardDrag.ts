@@ -11,6 +11,7 @@
 // new place (SidebarUpdatedCardHost+Drag.swift); in the gallery a stage moves it. The pointer is read
 // in screen coordinates, so a view that moves under it never feeds back into the drag.
 import { anchorMemory, anchorRow, createDrag, nearestAnchor, type Box, type Point } from "../../ui/anchors";
+import { onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /** The card's two places in the sidebar: the bottom card slot (its first) or the top of the list. */
 export type CardRow = "top" | "bottom";
@@ -158,7 +159,12 @@ export function pressCard(
     shown = shownOffset(feel, offset, row, place);
     host.move(shown);
   };
+  let stopped = false;
+  let unsubscribeVisibility: () => void = () => {};
   const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    unsubscribeVisibility();
     pressed.delete(target);
     events.removeEventListener("pointermove", move as EventListener);
     events.removeEventListener("pointerup", up as EventListener);
@@ -192,6 +198,9 @@ export function pressCard(
   // A window that loses focus mid-press hears no release: the press ends, the card put back.
   const blur = () => end(null, true);
   pressed.set(target, { pointerId: event.pointerId, end: (last) => end(last, false) });
+  unsubscribeVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) end(null, true);
+  }, target.ownerDocument);
   events.addEventListener("blur", blur);
   events.addEventListener("pointermove", move as EventListener, { passive: true });
   events.addEventListener("pointerup", up as EventListener);

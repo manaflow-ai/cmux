@@ -414,7 +414,7 @@ impl From<LightField> for CmuxLightField {
             key_spread: f.key_spread,
             dominant: f.dominant,
             dominant_weight: f.dominant_weight,
-            dominant_count: f.dominant_count as u32,
+            dominant_count: u32::try_from(f.dominant_count).unwrap_or(u32::MAX),
             rim: f.rim,
             bloom: f.bloom,
             tint: f.tint,

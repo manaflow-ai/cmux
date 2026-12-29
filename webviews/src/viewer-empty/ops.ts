@@ -15,8 +15,6 @@
 // `repoRoot` and `sessionSource`) and from `cmux.markdown.config` (or a config without `path`).
 // `cmux.picker.list` and `cmux.picker.locations` are the data sources of the in-page fallback
 // picker (PathPicker.tsx); the dev server serves them, the app does not need to.
-import type { DiffSource } from "../diff/generated/protocol";
-
 export const DIFF_RECENTS_OP = "cmux.diff.recents";
 export const DIFF_CHOOSE_FOLDER_OP = "cmux.diff.chooseFolder";
 export const DIFF_OPEN_OP = "cmux.diff.open";
@@ -85,20 +83,36 @@ export function isPickerListing(value: unknown): value is PickerListing {
   return typeof listing?.path === "string" && Array.isArray(listing.entries);
 }
 
+const TRAILING_SLASH_RE = /\/+$/;
+const MARKDOWN_EXT_RE = /\.(md|markdown|mdx|mdown|mkd)$/i;
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
 /** The recent items of a `*.recents` answer, newest first; malformed rows are dropped. */
 export function parseRecents(value: unknown): RecentItem[] {
   const items = (value as Partial<RecentsResult> | null)?.items;
   if (!Array.isArray(items)) return [];
-  return items
-    .filter(
-      (item): item is RecentItem =>
-        !!item &&
-        typeof item.path === "string" &&
-        item.path !== "" &&
-        typeof item.openedAt === "number" &&
-        Number.isFinite(item.openedAt),
-    )
-    .sort((a, b) => b.openedAt - a.openedAt);
+  const out: RecentItem[] = [];
+  let sorted = true;
+  let prevOpenedAt = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (
+      item &&
+      typeof item.path === "string" &&
+      item.path !== "" &&
+      typeof item.openedAt === "number" &&
+      Number.isFinite(item.openedAt)
+    ) {
+      if (item.openedAt > prevOpenedAt) sorted = false;
+      prevOpenedAt = item.openedAt;
+      out.push(item);
+    }
+  }
+  if (!sorted) out.sort((a, b) => b.openedAt - a.openedAt);
+  return out;
 }
 
 /** The chosen path of a `choose*` answer, or null when the user cancelled. */
@@ -109,13 +123,17 @@ export function parseChosenPath(value: unknown): string | null {
 
 /** The last path component. */
 export function baseName(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? path;
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return path;
+  const slash = path.lastIndexOf("/", end - 1);
+  return slash === -1 && end === path.length ? path : path.slice(slash + 1, end);
 }
 
 /** `path` with the home folder written as `~`. */
 export function tildePath(path: string, home: string | null | undefined): string {
   if (!home) return path;
-  const base = home.replace(/\/+$/, "");
+  const base = home.replace(TRAILING_SLASH_RE, "");
   if (path === base) return "~";
   return path.startsWith(`${base}/`) ? `~${path.slice(base.length)}` : path;
 }
@@ -139,8 +157,7 @@ export function parseDiffLost(config: unknown): DiffLostTab | null {
   if (!lost || typeof lost !== "object") return null;
   const kind = lost.kind;
   if (kind !== "missing" && kind !== "chatPatch" && kind !== "machine" && kind !== "unknown") return null;
-  const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
-  return { kind, path: text(lost.path), machine: text(lost.machine) };
+  return { kind, path: nonEmptyString(lost.path), machine: nonEmptyString(lost.machine) };
 }
 
 /** Whether the diff page config says the page has no repository yet. */
@@ -160,5 +177,5 @@ export function markdownConfigNeedsPick(config: unknown): boolean {
 
 /** Whether `name` is a markdown file the markdown page opens. */
 export function isMarkdownName(name: string): boolean {
-  return /\.(md|markdown|mdx|mdown|mkd)$/i.test(name);
+  return MARKDOWN_EXT_RE.test(name);
 }

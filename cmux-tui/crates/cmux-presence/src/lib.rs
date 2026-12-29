@@ -117,16 +117,35 @@ impl Presence {
         if !scope.live || (scope.private_chat && self.kind == Kind::Agent) {
             return None;
         }
-        let mut shared = self.clone();
-        if self.status == Status::Quiet {
-            shared.location = Box::default();
-            shared.doing = Doing::Idle;
-            shared.following = None;
-            shared.lease_ms = DEFAULT_LEASE_MS;
-        } else if self.kind != Kind::Agent || !scope.share_agent_files {
-            shared.location.file = None;
-        }
-        Some(shared)
+        let (location, doing, following, lease_ms) = if self.status == Status::Quiet {
+            (Box::default(), Doing::Idle, None, DEFAULT_LEASE_MS)
+        } else {
+            let file = if self.kind == Kind::Agent && scope.share_agent_files {
+                self.location.file.clone()
+            } else {
+                None
+            };
+            let location = Box::new(Location {
+                space: self.location.space.clone(),
+                workspace: self.location.workspace.clone(),
+                chat: self.location.chat.clone(),
+                file,
+            });
+            (location, self.doing, self.following.clone(), self.lease_ms)
+        };
+        Some(Self {
+            id: self.id.clone(),
+            kind: self.kind,
+            name: self.name.clone(),
+            color: self.color.clone(),
+            avatar_ref: self.avatar_ref.clone(),
+            status: self.status,
+            location,
+            doing,
+            following,
+            epoch: self.epoch,
+            lease_ms,
+        })
     }
 }
 

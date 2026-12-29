@@ -63,9 +63,31 @@ pub struct Server<W: Write + Send + 'static> {
     turns: Mutex<Vec<JoinHandle<()>>>,
 }
 
+fn fmt_u64_stack(mut n: u64, buf: &mut [u8; 20]) -> &[u8] {
+    let mut idx = buf.len();
+    loop {
+        idx -= 1;
+        if let Some(slot) = buf.get_mut(idx) {
+            *slot = b'0' + (n % 10) as u8;
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    buf.get(idx..).unwrap_or(b"0")
+}
+
 /// A thread id shaped as Codex's (a UUID), made from the process and a counter.
 fn thread_id(pid: u32, n: u64) -> String {
-    let mut rng = Rng::from_text(&format!("thread:{pid}:{n}"));
+    let mut pid_buf = [0u8; 20];
+    let mut n_buf = [0u8; 20];
+    let mut rng = Rng::from_parts(&[
+        b"thread:",
+        fmt_u64_stack(u64::from(pid), &mut pid_buf),
+        b":",
+        fmt_u64_stack(n, &mut n_buf),
+    ]);
     let (a, b) = (rng.next_u64(), rng.next_u64());
     // The same digits as slicing `{a:016x}{b:016x}` at 0..8, 8..12, 13..16, 17..20 and 20..32.
     format!(
@@ -249,7 +271,7 @@ impl<W: Write + Send + 'static> Server<W> {
             }
             return;
         };
-        let p = msg.get("params").cloned().unwrap_or(Value::Null);
+        let p = msg.get("params").unwrap_or(&Value::Null);
         match method {
             "initialize" => self.ok(conn, id, json!({"userAgent": format!("codex_cli_rs/{CLI_VERSION}")})),
             "model/list" => self.ok(conn, id, json!({"data": [{
@@ -257,14 +279,14 @@ impl<W: Write + Send + 'static> Server<W> {
                 "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "medium"}, {"reasoningEffort": "high"}],
                 "defaultReasoningEffort": "medium", "inputModalities": ["text"],
             }], "nextCursor": null})),
-            "thread/start" | "thread/fork" => self.thread_start(conn, id, &p),
+            "thread/start" | "thread/fork" => self.thread_start(conn, id, p),
             "thread/resume" => {
                 let tid = p.get("threadId").and_then(Value::as_str).unwrap_or_default().to_owned();
                 let cwd = p.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned();
                 lock(&self.threads).entry(tid.clone()).or_insert_with(|| Thread::new(cwd.clone(), false)).subs.insert(conn);
                 self.ok(conn, id, json!({"thread": {"id": tid, "cwd": cwd, "turns": []}, "model": MODEL, "reasoningEffort": "medium"}));
             }
-            "turn/start" => self.turn_start(conn, id, &p),
+            "turn/start" => self.turn_start(conn, id, p),
             "turn/interrupt" => {
                 let tid = p.get("threadId").and_then(Value::as_str).unwrap_or_default();
                 if let Some(c) = lock(&self.threads).get(tid).and_then(|t| t.cancel.clone()) {
@@ -323,14 +345,15 @@ impl<W: Write + Send + 'static> Server<W> {
 
     fn turn_start(self: &Arc<Self>, conn: u64, id: &Value, p: &Value) {
         let tid = p.get("threadId").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let text: String = p
-            .get("input")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|i| i.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let mut text = String::new();
+        if let Some(items) = p.get("input").and_then(Value::as_array) {
+            for part in items.iter().filter_map(|i| i.get("text").and_then(Value::as_str)) {
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(part);
+            }
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let (n, cwd, ephemeral) = {
             let mut threads = lock(&self.threads);
@@ -372,7 +395,14 @@ impl<W: Write + Send + 'static> Server<W> {
         cancel: &AtomicBool,
     ) {
         let started = Instant::now();
-        let mut rng = Rng::from_text(&format!("{}:{tid}:{turn_id}", self.cfg.seed));
+        let mut seed_buf = [0u8; 20];
+        let mut rng = Rng::from_parts(&[
+            fmt_u64_stack(self.cfg.seed, &mut seed_buf),
+            b":",
+            tid.as_bytes(),
+            b":",
+            turn_id.as_bytes(),
+        ]);
         self.emit(tid, &json!({"method": "turn/started", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "inProgress", "items": []}}}));
         if ephemeral {
             // The bridge's title thread: one short message is the title.

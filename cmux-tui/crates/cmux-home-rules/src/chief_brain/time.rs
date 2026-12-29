@@ -10,13 +10,18 @@ fn digits(s: &str) -> Option<i64> {
 
 /// Days from 1970-01-01 to the civil date (Howard Hinnant's `days_from_civil`).
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
+    let y = if m <= 2 { y.saturating_sub(1) } else { y };
     let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    let yoe = y.saturating_sub(era.saturating_mul(400));
+    let mp = m.saturating_add(9).rem_euclid(12);
+    let doy =
+        mp.saturating_mul(153).saturating_add(2).div_euclid(5).saturating_add(d).saturating_sub(1);
+    let doe = yoe
+        .saturating_mul(365)
+        .saturating_add(yoe.div_euclid(4))
+        .saturating_sub(yoe.div_euclid(100))
+        .saturating_add(doy);
+    era.saturating_mul(146_097).saturating_add(doe).saturating_sub(719_468)
 }
 
 fn days_in_month(y: i64, m: i64) -> i64 {
@@ -76,7 +81,7 @@ pub fn parse_rfc3339(text: &str) -> Option<f64> {
     let offset = match rest {
         "Z" => 0,
         _ if rest.len() == 6 && rest.as_bytes().get(3) == Some(&b':') => {
-            let sign = match rest.as_bytes().first() {
+            let sign: i64 = match rest.as_bytes().first() {
                 Some(b'+') => 1,
                 Some(b'-') => -1,
                 _ => return None,
@@ -86,11 +91,15 @@ pub fn parse_rfc3339(text: &str) -> Option<f64> {
             if h > 23 || m > 59 {
                 return None;
             }
-            sign * (h * 3600 + m * 60)
+            sign.saturating_mul(h.saturating_mul(3600).saturating_add(m.saturating_mul(60)))
         }
         _ => return None,
     };
-    let secs =
-        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset;
+    let secs = days_from_civil(year, month, day)
+        .saturating_mul(86_400)
+        .saturating_add(hour.saturating_mul(3600))
+        .saturating_add(minute.saturating_mul(60))
+        .saturating_add(second)
+        .saturating_sub(offset);
     Some(secs as f64 + fraction)
 }

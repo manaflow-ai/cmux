@@ -62,9 +62,50 @@ final class PaletteScopeChipView: NSView {
     private var ink: PaletteScopeChipInk
     /// Fixed colors (the before/after snapshot); nil follows Increase Contrast.
     private let fixedInk: PaletteScopeChipInk?
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct StyleKey: Equatable {
+        let iconTint: ColorKey
+        let separator: ColorKey
+        let fill: ColorKey?
+        let borderWidth: CGFloat
+        let cornerRadius: CGFloat
+        let scale: CGFloat
+    }
+
+    struct LabelMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
     private let icon = NSImageView()
     private let label: PaletteLabel
     private let rule = NSView()
+    private(set) var cachedLabelMetrics: (key: LabelMetricsKey, width: CGFloat, height: CGFloat)?
+    private var appliedStyleKey: StyleKey?
+    var measureText: @MainActor (PaletteLabel) -> (width: CGFloat, height: CGFloat) = {
+        (PaletteText.fittingWidth($0), PaletteText.height($0))
+    }
+    var onApplyStyle: (@MainActor () -> Void)?
 
     init(chip: PaletteScopeChip, style: PaletteScopeChipStyle, isTop: Bool, ink fixedInk: PaletteScopeChipInk? = nil) {
         self.fixedInk = fixedInk
@@ -102,16 +143,25 @@ final class PaletteScopeChipView: NSView {
     /// Trailing padding inside a `.token` chip: gives the label optical clearance from the concentric corner curve.
     private var tokenTrailingPadding: CGFloat { max(tokenLeadingPadding, Metrics.space4 + Metrics.space2) }
 
+    private func labelMetrics() -> (width: CGFloat, height: CGFloat) {
+        let key = LabelMetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedLabelMetrics, cached.key == key { return (cached.width, cached.height) }
+        let measured = measureText(label)
+        cachedLabelMetrics = (key, measured.width, measured.height)
+        return measured
+    }
+
     var preferredHeight: CGFloat {
-        style == .token
-            ? max(PaletteText.height(label) + Metrics.space2, PaletteLayout.searchHeight - PaletteLayout.scopeChipInset * 2)
-            : max(PaletteText.height(label), Metrics.iconSize)
+        let height = labelMetrics().height
+        return style == .token
+            ? max(height + Metrics.space2, PaletteLayout.searchHeight - PaletteLayout.scopeChipInset * 2)
+            : max(height, Metrics.iconSize)
     }
 
     var fittingWidth: CGFloat {
         let padding = style == .token ? tokenLeadingPadding + tokenTrailingPadding : 0
         let ruleSpace = rule.isHidden ? 0 : Metrics.space4 + Metrics.dividerThickness
-        return padding + Self.iconBox + Metrics.space2 + PaletteText.fittingWidth(label) + ruleSpace
+        return padding + Self.iconBox + Metrics.space2 + labelMetrics().width + ruleSpace
     }
 
     override func mouseDown(with event: NSEvent) { onClick?() }
@@ -129,31 +179,61 @@ final class PaletteScopeChipView: NSView {
             label.tone = ink.text
         }
         performWithTheme {
-            icon.contentTintColor = ink.icon.color
-            rule.layer?.backgroundColor = Palette.separator.cgColor
-            if style == .token {
+            let iconColor = ink.icon.color
+            let separatorColor = Palette.separator
+            let fillColor: NSColor? = if style == .token {
                 switch ink.fill {
-                case .none: layer?.backgroundColor = nil
-                case .selection: layer?.backgroundColor = Palette.selectionFill.cgColor
+                case .none: nil
+                case .selection: Palette.selectionFill
                 case .halfSelection:
                     // Half the fill's own alpha (what PaletteScopeChipContrastTests measures).
-                    let fill = Palette.selectionFill
-                    layer?.backgroundColor = fill.withAlphaComponent(fill.alphaComponent * 0.5).cgColor
+                    Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * 0.5)
                 }
-                layer?.borderColor = Palette.separator.cgColor
-                layer?.borderWidth = ink.outlined ? Metrics.dividerThickness : 0
-                layer?.cornerCurve = .continuous
-                layer?.cornerRadius = PaletteLayout.scopeChipCornerRadius(fitting: bounds.size)
             } else {
-                layer?.backgroundColor = nil
-                layer?.borderWidth = 0
+                nil
+            }
+            let borderWidth: CGFloat = style == .token && ink.outlined ? Metrics.dividerThickness : 0
+            let cornerRadius: CGFloat = style == .token ? PaletteLayout.scopeChipCornerRadius(fitting: bounds.size) : 0
+            let scale = window?.backingScaleFactor ?? 2
+            let fillKey = fillColor.flatMap { ColorKey($0, in: effectiveAppearance) }
+            let styleKey: StyleKey?
+            if let iconKey = ColorKey(iconColor, in: effectiveAppearance),
+               let sepKey = ColorKey(separatorColor, in: effectiveAppearance),
+               (fillColor == nil || fillKey != nil) {
+                styleKey = StyleKey(
+                    iconTint: iconKey,
+                    separator: sepKey,
+                    fill: fillKey,
+                    borderWidth: borderWidth,
+                    cornerRadius: cornerRadius,
+                    scale: scale
+                )
+            } else {
+                styleKey = nil
+            }
+            if styleKey == nil || appliedStyleKey != styleKey {
+                icon.contentTintColor = iconColor
+                effectiveAppearance.performAsCurrentDrawingAppearance {
+                    rule.layer?.backgroundColor = separatorColor.cgColor
+                    layer?.backgroundColor = fillColor?.cgColor
+                    if style == .token {
+                        layer?.borderColor = separatorColor.cgColor
+                        layer?.borderWidth = borderWidth
+                        layer?.cornerCurve = .continuous
+                        layer?.cornerRadius = cornerRadius
+                    } else {
+                        layer?.borderWidth = 0
+                    }
+                }
+                appliedStyleKey = styleKey
+                onApplyStyle?()
             }
         }
         let leadingInset = style == .token ? tokenLeadingPadding : 0
         let trailingInset = style == .token ? tokenTrailingPadding : 0
         let iconSize = Self.iconBox
         icon.frame = NSRect(x: leadingInset, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
-        let labelHeight = PaletteText.height(label)
+        let labelHeight = labelMetrics().height
         let ruleSpace = rule.isHidden ? 0 : Metrics.space4 + Metrics.dividerThickness
         let labelX = icon.frame.maxX + Metrics.space2
         label.frame = pixelAligned(NSRect(x: labelX, y: (bounds.height - labelHeight) / 2,
@@ -163,9 +243,21 @@ final class PaletteScopeChipView: NSView {
                             width: Metrics.dividerThickness, height: ruleHeight)
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsLayout = true
+        needsDisplay = true
     }
 }
 
@@ -176,6 +268,15 @@ final class PaletteKeywordHintView: NSView {
     /// Yab's right end hint: the words at 13.5 in the muted ink, 8 before the ⇥ plate.
     private let label = PaletteText.label(PaletteLayout.rowFont, tone: .secondary)
     private let keys = PaletteKeycapsView()
+    struct LabelMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+    private(set) var cachedLabelMetrics: (key: LabelMetricsKey, inset: CGFloat, size: NSSize)?
+    var measureHint: @MainActor (PaletteLabel) -> (width: CGFloat, height: CGFloat, inset: CGFloat) = {
+        (PaletteText.fittingWidth($0), PaletteText.height($0), PaletteText.textInset($0))
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -191,16 +292,28 @@ final class PaletteKeywordHintView: NSView {
     nonisolated override var isFlipped: Bool { true }
 
     func update(title: String?) {
-        isHidden = title == nil
+        let hidden = title == nil
         let text = title.map(PaletteStrings.keywordHint) ?? ""
+        guard isHidden != hidden || label.stringValue != text else { return }
+        isHidden = hidden
         label.stringValue = text
         setAccessibilityLabel(text)
         needsLayout = true
     }
 
+    private func labelMetrics() -> (inset: CGFloat, size: NSSize) {
+        let key = LabelMetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedLabelMetrics, cached.key == key { return (cached.inset, cached.size) }
+        let measured = measureHint(label)
+        let size = NSSize(width: measured.width, height: measured.height)
+        cachedLabelMetrics = (key, measured.inset, size)
+        return (measured.inset, size)
+    }
+
     /// The words' text, 8, the plate; the label's frame starts its cell's inset before the text.
     var fittingWidth: CGFloat {
-        PaletteText.fittingWidth(label) - PaletteText.textInset(label) * 2 + PaletteLayout.hintWordsToKeys + keys.intrinsicContentSize.width
+        let metrics = labelMetrics()
+        return metrics.size.width - metrics.inset * 2 + PaletteLayout.hintWordsToKeys + keys.intrinsicContentSize.width
     }
 
     override func mouseDown(with event: NSEvent) { onClick?() }
@@ -210,11 +323,17 @@ final class PaletteKeywordHintView: NSView {
         return true
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         label.refreshFont()
-        let inset = PaletteText.textInset(label)
-        let labelSize = NSSize(width: PaletteText.fittingWidth(label), height: PaletteText.height(label))
+        let metrics = labelMetrics()
+        let inset = metrics.inset
+        let labelSize = metrics.size
         let keySize = keys.intrinsicContentSize
         label.frame = pixelAligned(NSRect(x: -inset, y: (bounds.height - labelSize.height) / 2, width: labelSize.width, height: labelSize.height))
         keys.frame = pixelAligned(NSRect(x: labelSize.width - inset * 2 + PaletteLayout.hintWordsToKeys, y: (bounds.height - keySize.height) / 2,

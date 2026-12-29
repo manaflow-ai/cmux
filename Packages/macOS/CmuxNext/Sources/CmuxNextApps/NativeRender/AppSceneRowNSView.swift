@@ -105,38 +105,45 @@ final class AppSceneRowNSView: AppSceneNodeNSView {
         return metrics.rowHeight(detailLineHeight: hasDetail ? detailLineHeight(metrics) : nil)
     }
 
+    private func place(_ view: NSView, _ rect: CGRect) { if view.frame != rect { view.frame = rect } }
+
     override func layoutContent(in rect: CGRect) {
         let metrics = AppSceneRowMetrics.current
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        pill.frame = CGRect(x: rect.minX + metrics.inset, y: rect.minY, width: max(0, rect.width - 2 * metrics.inset), height: rect.height)
-        pill.cornerRadius = metrics.cornerRadius
-        let midY = rect.midY
-        let lead = rect.minX + 2 * metrics.inset
-        // The glyph's box starts on the icon column's leading edge, as a workspace row's icon ink does.
-        let glyph = metrics.glyphSide
-        icon.frame = CGRect(x: lead + (metrics.iconColumn - glyph) / 2, y: midY - glyph / 2, width: glyph, height: glyph).integral
+        let midY = rect.midY, lead = rect.minX + 2 * metrics.inset, glyph = metrics.glyphSide
+        place(icon, CGRect(x: lead + (metrics.iconColumn - glyph) / 2, y: midY - glyph / 2, width: glyph, height: glyph).integral)
 
         // Trailing marks, right to left: the accessory, then the badge or the unread dot.
         var trailing = rect.minX + metrics.trailingX(width: rect.width)
         if !accessory.isHidden {
             let side = Metrics.smallIconSize
-            accessory.frame = CGRect(x: trailing - side, y: midY - side / 2, width: side, height: side).integral
+            place(accessory, CGRect(x: trailing - side, y: midY - side / 2, width: side, height: side).integral)
             trailing -= side + Metrics.space2
         }
-        let dot = Metrics.space4
-        let showsDot = badge.isHidden && node.flag("unread")
-        unreadDot.isHidden = !showsDot
+        let dot = Metrics.space4, showsDot = badge.isHidden && node.flag("unread")
+        var dotFrame = unreadDot.frame
         if !badge.isHidden {
             let size = badge.fittingSize
-            badge.frame = CGRect(x: trailing - size.width, y: midY - size.height / 2, width: size.width, height: size.height).integral
+            place(badge, CGRect(x: trailing - size.width, y: midY - size.height / 2, width: size.width, height: size.height).integral)
             trailing -= size.width + Metrics.space2
         } else if showsDot {
-            unreadDot.frame = CGRect(x: trailing - dot, y: midY - dot / 2, width: dot, height: dot)
-            unreadDot.cornerRadius = dot / 2
+            dotFrame = CGRect(x: trailing - dot, y: midY - dot / 2, width: dot, height: dot)
             trailing -= dot + Metrics.space2
         }
-        CATransaction.commit()
+        let pillFrame = CGRect(x: rect.minX + metrics.inset, y: rect.minY, width: max(0, rect.width - 2 * metrics.inset), height: rect.height)
+        let pillRadius = metrics.cornerRadius, dotRadius = dot / 2
+        if pill.frame != pillFrame || pill.cornerRadius != pillRadius || unreadDot.isHidden != !showsDot
+            || (showsDot && (unreadDot.frame != dotFrame || unreadDot.cornerRadius != dotRadius)) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if pill.frame != pillFrame { pill.frame = pillFrame }
+            if pill.cornerRadius != pillRadius { pill.cornerRadius = pillRadius }
+            if unreadDot.isHidden != !showsDot { unreadDot.isHidden = !showsDot }
+            if showsDot {
+                if unreadDot.frame != dotFrame { unreadDot.frame = dotFrame }
+                if unreadDot.cornerRadius != dotRadius { unreadDot.cornerRadius = dotRadius }
+            }
+            CATransaction.commit()
+        }
 
         // The label's 2 pt line fragment padding sits left of the text column, so the ink starts on it.
         let textX = rect.minX + metrics.textX(hasIcon: !icon.isHidden) - Self.labelInset
@@ -145,10 +152,10 @@ final class AppSceneRowNSView: AppSceneNodeNSView {
         if hasDetail {
             let detailHeight = ceil(subtitle.naturalSize.height)
             let top = midY - (titleHeight + detailLineHeight(metrics)) / 2
-            title.frame = CGRect(x: textX, y: top, width: textWidth, height: titleHeight).integral
-            subtitle.frame = CGRect(x: textX, y: top + titleHeight, width: textWidth, height: detailHeight).integral
+            place(title, CGRect(x: textX, y: top, width: textWidth, height: titleHeight).integral)
+            place(subtitle, CGRect(x: textX, y: top + titleHeight, width: textWidth, height: detailHeight).integral)
         } else {
-            title.frame = CGRect(x: textX, y: midY - titleHeight / 2, width: textWidth, height: titleHeight).integral
+            place(title, CGRect(x: textX, y: midY - titleHeight / 2, width: textWidth, height: titleHeight).integral)
         }
     }
 

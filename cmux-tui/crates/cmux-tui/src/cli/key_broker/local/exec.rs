@@ -1,7 +1,6 @@
 //! Values out of what a command or an app prints: `use`'s env and streaming mask.
 
 use super::*;
-use cmux_tui_core::sort::SliceSortErased as _;
 
 /// Replaces every occurrence of `values` in `text` with [`MASK`].
 pub(in crate::cli) fn mask_text(text: &str, values: &[&str]) -> String {

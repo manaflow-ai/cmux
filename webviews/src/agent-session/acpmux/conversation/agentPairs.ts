@@ -21,16 +21,49 @@ export const AGENT_PAIR_ROW = "agentPair";
 type PairRecord = { seq: number; at: number; kind: string; msg: Record<string, unknown> };
 type Reason = AcpmuxAgentPair["reason"];
 
-const REASONS: readonly Reason[] = ["alternating", "repeating", "cap", "release_failed"];
 const str = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
 const num = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 
+function parseReason(value: unknown): Reason {
+  return value === "alternating" || value === "repeating" || value === "cap" || value === "release_failed"
+    ? value
+    : "alternating";
+}
+
+function hasHeldPrompt(held: readonly { promptId: string }[], promptId: string | undefined): boolean {
+  for (let i = 0; i < held.length; i += 1) {
+    if (held[i]!.promptId === promptId) return true;
+  }
+  return false;
+}
+
 /// The newest pause with `peer`, resumed or not.
 function newest(rows: ReadonlyMap<string, AcpmuxRow>, peer: string): AcpmuxRow | undefined {
   let found: AcpmuxRow | undefined;
-  for (const row of rows.values()) if (row.kind === AGENT_PAIR_ROW && row.agentPair?.peer === peer) found = row;
+  for (const row of rows.values()) {
+    if (row.kind === AGENT_PAIR_ROW && row.agentPair?.peer === peer) found = row;
+  }
   return found;
+}
+
+/// The newest row with `peer` that still holds `promptId`.
+/// Single-pass lookup for both the newest pause with `peer` and the newest row holding `promptId`.
+function findPairRows(
+  rows: ReadonlyMap<string, AcpmuxRow>,
+  peer: string,
+  promptId: string | undefined,
+): { latest: AcpmuxRow | undefined; heldRow: AcpmuxRow | undefined } {
+  let latest: AcpmuxRow | undefined;
+  let heldRow: AcpmuxRow | undefined;
+  for (const row of rows.values()) {
+    if (row.kind !== AGENT_PAIR_ROW) continue;
+    const pair = row.agentPair;
+    if (!pair || pair.peer !== peer) continue;
+    latest = row;
+    if (pair.held.length > 0 && hasHeldPrompt(pair.held, promptId)) heldRow = row;
+  }
+  return { latest, heldRow };
 }
 
 function update(rows: Map<string, AcpmuxRow>, row: AcpmuxRow, pair: Partial<AcpmuxAgentPair>): void {
@@ -39,49 +72,55 @@ function update(rows: Map<string, AcpmuxRow>, row: AcpmuxRow, pair: Partial<Acpm
 
 /// The pause's own fields from its record.
 function pauseOf(msg: Record<string, unknown>, peer: string) {
-  const reason = REASONS.find((r) => r === msg.reason) ?? "alternating";
+  const reason = parseReason(msg.reason);
   const windowSecs = num(msg.windowSecs);
   const error = str(msg.error);
-  return {
+  const out: {
+    peer: string;
+    peerName: string;
+    reason: Reason;
+    count: number;
+    windowSecs?: number;
+    error?: string;
+  } = {
     peer,
     peerName: str(msg.peerName) ?? "",
     reason,
     count: num(msg.count) ?? 0,
-    ...(windowSecs !== undefined ? { windowSecs } : {}),
-    ...(error ? { error } : {}),
   };
-}
-
-/// The newest row with `peer` that still holds `promptId`.
-function holding(rows: ReadonlyMap<string, AcpmuxRow>, peer: string, promptId: string | undefined) {
-  let found: AcpmuxRow | undefined;
-  for (const row of rows.values())
-    if (
-      row.kind === AGENT_PAIR_ROW &&
-      row.agentPair?.peer === peer &&
-      row.agentPair.held.some((item) => item.promptId === promptId)
-    )
-      found = row;
-  return found;
+  if (windowSecs !== undefined) out.windowSecs = windowSecs;
+  if (error) out.error = error;
+  return out;
 }
 
 /// A released or dropped message: off the row that holds it, counted on it (or, when this chat
 /// never held it, as the other chat's records say, on the newest row with that peer).
 function settle(rows: Map<string, AcpmuxRow>, peer: string, promptId: string | undefined, how: "released" | "dropped") {
-  const row = holding(rows, peer, promptId) ?? newest(rows, peer);
+  const { latest, heldRow } = findPairRows(rows, peer, promptId);
+  const row = heldRow ?? latest;
   if (!row) return;
   const pair = row.agentPair!;
+  let held = pair.held;
+  if (heldRow !== undefined) {
+    const nextHeld: AcpmuxAgentPair["held"] = [];
+    for (let i = 0; i < held.length; i += 1) {
+      const item = held[i]!;
+      if (item.promptId !== promptId) nextHeld.push(item);
+    }
+    held = nextHeld;
+  }
   update(rows, row, {
-    held: pair.held.filter((item) => item.promptId !== promptId),
+    held,
     [how]: pair[how] + 1,
   });
 }
 
 /// Applies an agent pair record to `rows`; false for any other record (or a malformed one).
 export function reduceAgentPair(rows: Map<string, AcpmuxRow>, event: PairRecord): boolean {
-  const msg = event.msg ?? {};
   switch (event.kind) {
     case "agent_pair_paused": {
+      const msg = event.msg;
+      if (!msg) return true;
       const peer = str(msg.peer);
       if (!peer) return true;
       const before = newest(rows, peer);
@@ -110,15 +149,20 @@ export function reduceAgentPair(rows: Map<string, AcpmuxRow>, event: PairRecord)
       return true;
     }
     case "agent_pair_held": {
+      const msg = event.msg;
+      if (!msg) return true;
       const from = str(msg.from);
       const promptId = str(msg.promptId);
-      const row = from ? newest(rows, from) : undefined;
+      if (!from || !promptId) return true;
+      const { latest: row, heldRow } = findPairRows(rows, from, promptId);
       // A resend logs the same message again.
-      if (!from || !row || !promptId || holding(rows, from, promptId)) return true;
+      if (!row || heldRow) return true;
       update(rows, row, { held: [...row.agentPair!.held, { promptId, text: str(msg.text) ?? "" }] });
       return true;
     }
     case "agent_pair_resumed": {
+      const msg = event.msg;
+      if (!msg) return true;
       const peer = str(msg.peer);
       const row = peer ? newest(rows, peer) : undefined;
       if (row && !row.agentPair!.resumed) update(rows, row, { resumed: true });
@@ -126,6 +170,8 @@ export function reduceAgentPair(rows: Map<string, AcpmuxRow>, event: PairRecord)
     }
     case "agent_pair_released":
     case "agent_pair_dropped": {
+      const msg = event.msg;
+      if (!msg) return true;
       const peer = str(msg.peer);
       if (peer) settle(rows, peer, str(msg.promptId), event.kind === "agent_pair_released" ? "released" : "dropped");
       return true;

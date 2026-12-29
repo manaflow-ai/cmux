@@ -1,4 +1,5 @@
 import { getMediaQuery } from "./ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "./ui/visibleInterval";
 /**
  * The diff viewer's two backgrounds (plans/cmux-next/windows.md, "Web theme";
  * surface-backgrounds.md, R48/R55).
@@ -27,17 +28,20 @@ export type RGBA = { r: number; g: number; b: number; a: number };
  * appearance.ts `syntaxBackdrops`). */
 export const DESKTOP_LEVELS = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1] as const;
 
+const RGB_COLOR_RE = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/;
+const SRGB_COLOR_RE = /^color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/;
+
 /** Parses the color strings `getComputedStyle` returns (`rgb[a](...)`, `color(srgb ...)`). */
 export function parseComputedColor(value: string): RGBA | null {
   const text = value.trim().toLowerCase();
   if (text === "transparent") {
     return { r: 0, g: 0, b: 0, a: 0 };
   }
-  const rgb = text.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+  const rgb = RGB_COLOR_RE.exec(text);
   if (rgb) {
     return { r: Number(rgb[1]), g: Number(rgb[2]), b: Number(rgb[3]), a: alphaOf(rgb[4]) };
   }
-  const srgb = text.match(/^color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/);
+  const srgb = SRGB_COLOR_RE.exec(text);
   if (srgb) {
     return { r: Number(srgb[1]) * 255, g: Number(srgb[2]) * 255, b: Number(srgb[3]) * 255, a: alphaOf(srgb[4]) };
   }
@@ -100,16 +104,39 @@ export function updateSolidBackdrop(doc: Document = document): void {
   }
 }
 
-let installed = false;
+const installedWindows = new WeakSet<Window>();
 
 /** Keeps `--cmux-diff-solid-bg` current. Call once when the page boots. */
 export function installSolidBackdrop(win: Window = window): void {
-  if (installed) {
+  if (installedWindows.has(win)) {
     return;
   }
-  installed = true;
-  const update = () => updateSolidBackdrop(win.document);
-  update();
-  win.addEventListener("cmux-theme", update);
-  getMediaQuery("(prefers-color-scheme: dark)", win)?.addEventListener?.("change", update);
+  installedWindows.add(win);
+  const doc = win.document;
+  const media = getMediaQuery("(prefers-color-scheme: dark)", win);
+  const update = () => updateSolidBackdrop(doc);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    win.addEventListener("cmux-theme", update);
+    media?.addEventListener?.("change", update);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    win.removeEventListener("cmux-theme", update);
+    media?.removeEventListener?.("change", update);
+  };
+  if (!isPageHidden(doc)) {
+    update();
+    attach();
+  }
+  onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else {
+      attach();
+      update();
+    }
+  }, doc);
 }

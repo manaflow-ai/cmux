@@ -292,7 +292,7 @@ fn report(
         let mut budget = MAX_UNTRACKED_COUNT_BYTES;
         for name in names {
             let file = untracked(tree.as_mut(), name, &mut budget);
-            untracked_uncounted += u64::from(file.uncounted);
+            untracked_uncounted = untracked_uncounted.saturating_add(u64::from(file.uncounted));
             files.push(file);
         }
     }
@@ -309,7 +309,7 @@ fn report(
     let untracked_skipped =
         files.iter().skip(max_files).filter(|file| file.status == "untracked").count();
     files.truncate(max_files);
-    let files_omitted = page_files - files.len();
+    let files_omitted = page_files.saturating_sub(files.len());
     let wants_patch = include_patch && page_offset.is_none() && comparison.revisions.is_some();
     if wants_patch && files.iter().any(|file| file.status != "untracked") {
         let batches = if files_omitted == 0 && !fields.contains_key("after_path") {
@@ -450,7 +450,7 @@ fn page_value(
             "patch_offset is past the end of the patch",
         ));
     }
-    let next = offset + bytes.len() as u64;
+    let next = offset.saturating_add(bytes.len() as u64);
     Ok(json!({
         "offset": WireDecimal::new(offset),
         "next_offset": WireDecimal::new(next),
@@ -574,18 +574,19 @@ fn attach_patches(
             incomplete = true;
             cut.extend(sections.last().map(|(path, _)| path.clone()));
         }
-        collected += sections.iter().map(|(_, patch)| patch.len()).sum::<usize>();
+        collected =
+            collected.saturating_add(sections.iter().map(|(_, patch)| patch.len()).sum::<usize>());
         patches.extend(sections);
     }
     let mut budget = MAX_REPLY_PATCH_BYTES;
     for file in files.iter_mut().filter(|file| file.has_patch()) {
         let Some(mut patch) = patches.remove(&file.path) else {
-            file.patch_truncated = incomplete && file.additions + file.deletions > 0;
+            file.patch_truncated = incomplete && file.additions.saturating_add(file.deletions) > 0;
             continue;
         };
         let cut_here = parse::truncate_patch(&mut patch, max_patch_bytes.min(budget));
         file.patch_truncated = cut_here || cut.contains(&file.path);
-        budget -= patch.len();
+        budget = budget.saturating_sub(patch.len());
         if !patch.is_empty() {
             file.patch = Some(patch);
         }
@@ -616,7 +617,7 @@ fn untracked(tree: Option<&mut Tree>, path: String, budget: &mut u64) -> Changed
     let mut last = None;
     let fits = length <= *budget;
     if fits {
-        *budget -= length;
+        *budget = budget.saturating_sub(length);
     }
     loop {
         // Past the budget, read only the probe.
@@ -637,7 +638,7 @@ fn untracked(tree: Option<&mut Tree>, path: String, budget: &mut u64) -> Changed
             file.binary = true;
             return file;
         }
-        probe_remaining -= probe;
+        probe_remaining = probe_remaining.saturating_sub(probe);
         newlines = newlines.saturating_add(count_newlines(bytes));
         last = bytes.last().copied();
     }
@@ -645,7 +646,7 @@ fn untracked(tree: Option<&mut Tree>, path: String, budget: &mut u64) -> Changed
         file.uncounted = true;
         return file;
     }
-    file.additions = newlines + u64::from(last.is_some_and(|byte| byte != b'\n'));
+    file.additions = newlines.saturating_add(u64::from(last.is_some_and(|byte| byte != b'\n')));
     file
 }
 

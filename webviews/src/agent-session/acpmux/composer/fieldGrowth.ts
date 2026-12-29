@@ -7,6 +7,7 @@ import {
   type SharedResizeObserverHandle,
 } from "../../../ui/sharedResizeObserver";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { FIELD_GROWTH_EVENT, TILE_SHAPE_EVENT, markGrowthPending, type FieldGrowthDetail } from "./fieldGrowthEvent";
@@ -234,7 +235,35 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // when the frame already draws the end height. Watched only while the text holds a tile.
       const TILE_MUTATION_OPTIONS: MutationObserverInit = { subtree: true, childList: true, attributes: true };
       let tileMutations: MutationObserver | undefined;
+      let stopVisibleSync: (() => void) | null = null;
+      const clearVisibleSync = () => {
+        if (!stopVisibleSync) return;
+        stopVisibleSync();
+        stopVisibleSync = null;
+      };
+      const deferVisibleSync = (field: HTMLElement) => {
+        if (stopVisibleSync) return;
+        stopVisibleSync = onPageVisibilityChange((hidden) => {
+          if (hidden) return;
+          const stop = stopVisibleSync;
+          stopVisibleSync = null;
+          stop?.();
+          if (!field.isConnected || isPageHidden(field.ownerDocument)) return;
+          const h = field.getBoundingClientRect().height;
+          if (h > 0) shown = h;
+          for (const tile of watchedTiles) {
+            if (!tile.isConnected) continue;
+            const { width, height } = tile.getBoundingClientRect();
+            if (width > 0 || height > 0) tileSizes.set(tile, { width, height });
+          }
+        }, field.ownerDocument);
+      };
       const tileDrew = () => {
+        const ownerDoc = scroller?.ownerDocument ?? view.dom.ownerDocument;
+        if (isPageHidden(ownerDoc)) {
+          if (scroller) deferVisibleSync(scroller);
+          return;
+        }
         let changed = false;
         for (const tile of watchedTiles) {
           if (!tile.isConnected) continue;
@@ -254,11 +283,22 @@ export function fieldGrowth(external: () => boolean): Plugin {
         scroller = view.dom.closest<HTMLElement>(".acpmux-md-field");
         if (!scroller || typeof ResizeObserver !== "function") return;
         growsDown = motionToken(scroller, "--acpmux-field-grows", scroller.ownerDocument) === "down";
-        shown = scroller.getBoundingClientRect().height;
+        if (isPageHidden(scroller.ownerDocument)) {
+          shown = 0;
+          deferVisibleSync(scroller);
+        } else {
+          shown = scroller.getBoundingClientRect().height;
+        }
         const field = scroller;
         // Process tile entries before the field entry in every shared delivery batch so `shown` is
         // still the height drawn before the tile changed and the move starts from it in that frame.
         attachObserver = createSharedResizeBatchObserver((entries) => {
+          if (isPageHidden(field.ownerDocument)) {
+            endEditWait();
+            deferVisibleSync(field);
+            return;
+          }
+          clearVisibleSync();
           let changed = false;
           let fieldResized = false;
           for (const entry of entries) {
@@ -309,8 +349,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // Its size when the text took it, read in the edit's own layout (follow read it just now): the
           // observer's first report comes a frame later, maybe after the tile already took its size.
           if (!tileSizes.has(tile)) {
-            const { width, height } = tile.getBoundingClientRect();
-            tileSizes.set(tile, { width, height });
+            if (isPageHidden(scroller?.ownerDocument ?? view.dom.ownerDocument)) {
+              if (scroller) deferVisibleSync(scroller);
+            } else {
+              const { width, height } = tile.getBoundingClientRect();
+              tileSizes.set(tile, { width, height });
+            }
           }
           watchedTiles.add(tile);
           attachObserver.observe(tile);
@@ -403,6 +447,13 @@ export function fieldGrowth(external: () => boolean): Plugin {
       const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
         const field = scroller;
         if (!field) return;
+        if (isPageHidden(field.ownerDocument)) {
+          dropHold();
+          land(field);
+          deferVisibleSync(field);
+          return;
+        }
+        clearVisibleSync();
         const running = moving.get(field);
         // Where the field is drawn now: mid-motion, the motion's height this frame.
         const from = running ? field.getBoundingClientRect().height : shown;
@@ -475,6 +526,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const observer =
           typeof ResizeObserver === "function"
             ? createSharedResizeObserver(() => {
+                if (isPageHidden(field.ownerDocument)) return;
                 if (!observed) {
                   observed = true;
                   // Its first report is the observation starting, unless the text already took another
@@ -569,6 +621,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // A timeout here would run before the frame's observers in a busy event loop and drop the
           // growth's motion; the wait is counted in frames instead.
           endEditWait();
+          if (isPageHidden(scroller!.ownerDocument)) {
+            deferVisibleSync(scroller!);
+            return;
+          }
           editWaitingForResize = true;
           markGrowthPending(scroller!, true);
           editWait = requestAnimationFrame(() => {
@@ -577,6 +633,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         },
         destroy() {
           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
+          clearVisibleSync();
           attachObserver?.disconnect();
           watchedTiles.clear();
           tileMutations?.disconnect();
