@@ -1942,6 +1942,135 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(self.ratchet_calls(), [self.judged(out)])
 
 
+    @_fork_case("ClippyChangedTests")
+    def test_split_targets_unifies_part1_workspace_features_from_dependents(self) -> None:
+        fake_repo = self.tmp / "feat-meta-repo"
+        fake_repo.mkdir()
+        by_dir = {
+            (fake_repo / "cmux-tui/crates/a").resolve(): "pkg-a",
+            (fake_repo / "cmux-tui/crates/c").resolve(): "pkg-c",
+            (fake_repo / "cmux-tui/crates/dep").resolve(): "pkg-dep",
+            (fake_repo / "cmux-tui/crates/unused").resolve(): "pkg-unused",
+            (fake_repo / "cmux-tui/crates/hack").resolve(): MODULE.HACK,
+        }
+        by_name = {
+            "pkg-a": {
+                "name": "pkg-a",
+                "features": {"default": [], "hub-carrier": ["dep:pkg-dep"], "test-support": [], "unwanted": ["dep:pkg-unused"]},
+                "targets": [{"kind": ["lib"]}],
+                "dependencies": [
+                    {"name": "pkg-dep", "path": str(fake_repo / "cmux-tui/crates/dep"), "features": [], "uses_default_features": True, "optional": True, "kind": None},
+                    {"name": "pkg-unused", "path": str(fake_repo / "cmux-tui/crates/unused"), "features": [], "uses_default_features": True, "optional": True, "kind": None},
+                ],
+            },
+            "pkg-c": {
+                "name": "pkg-c",
+                "features": {"default": []},
+                "targets": [{"kind": ["lib"]}],
+                "dependencies": [
+                    {"name": "pkg-a", "path": str(fake_repo / "cmux-tui/crates/a"), "features": ["hub-carrier", "test-support"], "uses_default_features": True, "optional": False, "kind": None},
+                    {"name": "pkg-dep", "path": str(fake_repo / "cmux-tui/crates/dep"), "features": ["extra"], "uses_default_features": True, "optional": False, "kind": None},
+                ],
+            },
+            "pkg-dep": {"name": "pkg-dep", "features": {"default": [], "extra": []}, "targets": [{"kind": ["lib"]}], "dependencies": []},
+            "pkg-unused": {"name": "pkg-unused", "features": {"default": [], "x": []}, "targets": [{"kind": ["lib"]}], "dependencies": []},
+            MODULE.HACK: {"name": MODULE.HACK, "features": {}, "targets": [{"kind": ["lib"]}], "dependencies": []},
+        }
+        MODULE._WORKSPACE_FEATURE_META[fake_repo.resolve()] = (by_name, by_dir)
+        try:
+            cmd = ["cargo", "clippy", "-p", "pkg-a", "-p", "pkg-c", "-p", MODULE.HACK, "--all-targets", "--", "-W", "x"]
+            parts = MODULE.split_targets(cmd, {"pkg-a"}, repo=fake_repo)
+            self.assertEqual(len(parts), 2)
+            self.assertEqual(parts[0], ["cargo", "clippy", "-p", "pkg-a", "-p", "pkg-c", "-p", MODULE.HACK,
+                                        "--lib", "--bins", "--examples", "--", "-W", "x"])
+            self.assertEqual(parts[1], ["cargo", "clippy", "-p", "pkg-a", "-p", MODULE.HACK,
+                                        "--features", "pkg-a/hub-carrier,pkg-a/test-support,pkg-dep/default,pkg-dep/extra",
+                                        "--tests", "--benches", "--", "-W", "x"])
+            old = os.environ.get("CMUX_CLIPPY_UNIFY_SPLIT_FEATURES")
+            os.environ["CMUX_CLIPPY_UNIFY_SPLIT_FEATURES"] = "0"
+            try:
+                parts_off = MODULE.split_targets(cmd, {"pkg-a"}, repo=fake_repo)
+                self.assertEqual(parts_off[1], ["cargo", "clippy", "-p", "pkg-a", "-p", MODULE.HACK,
+                                                "--tests", "--benches", "--", "-W", "x"])
+            finally:
+                if old is None:
+                    os.environ.pop("CMUX_CLIPPY_UNIFY_SPLIT_FEATURES", None)
+                else:
+                    os.environ["CMUX_CLIPPY_UNIFY_SPLIT_FEATURES"] = old
+        finally:
+            MODULE._WORKSPACE_FEATURE_META.pop(fake_repo.resolve(), None)
+
+    @_fork_case("ClippyChangedTests")
+    def test_leaf_crate_fuses_ratchet_handoff_when_seeded_with_hack(self) -> None:
+        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
+        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "hack")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.members["crates/hack"] = MODULE.HACK
+        self.change("cmux-tui/crates/d/src/lib.rs", "pub fn leaf_edit() {}\n")
+
+        target = self.tmp / "leaf-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        env = {"CARGO_TARGET_DIR": str(target)}
+
+        p1 = self.run_check("--base", self.base, env_extra=env)
+        self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+        self.assertEqual(len(self.calls()), 2, self.calls())
+        self.assertIn("--lib", self.calls()[0])
+        self.assertIn("--tests", self.calls()[1])
+        out = self.tmp / "out" / "leaf.jsonl"
+        p2 = self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
+        self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+        self.assertIn("reusing production clippy JSON from the clippy step (0s cargo)", p2.stdout)
+        self.assertEqual(len(self.calls()), 2, self.calls())
+
+        self.log.unlink()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        cr = self.run_check("--base", self.base, "--lints-on-changed-lines", env_extra=env)
+        self.assertEqual(cr.returncode, 0, cr.stdout + cr.stderr)
+        self.assertEqual(len(self.calls()), 1, self.calls())
+        self.assertIn("--all-targets", self.calls()[0])
+
+    @_fork_case("ClippyChangedTests")
+    def test_baseline_crate_row_change_narrows_ratchet_and_reuses_pass1_handoff(self) -> None:
+        base_doc = json.dumps({"_doc": "t", "lints": ["unwrap_used"], "deny_lints": ["unwrap_used"],
+                               "crates": {"pkg-a": {"unwrap_used": 2}, "pkg-b": {"unwrap_used": 1}}}) + "\n"
+        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
+        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
+        self.write(MODULE.BASELINE_PATH, base_doc)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "baseline-and-hack")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.members["crates/hack"] = MODULE.HACK
+
+        updated_a = json.dumps({"_doc": "t", "lints": ["unwrap_used"], "deny_lints": ["unwrap_used"],
+                                "crates": {"pkg-a": {"unwrap_used": 1}, "pkg-b": {"unwrap_used": 1}}}) + "\n"
+        self.write("cmux-tui/crates/a/src/lib.rs", "pub fn edited_with_baseline() {}\n")
+        self.write(MODULE.BASELINE_PATH, updated_a)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "edit-a-and-baseline")
+        target = self.tmp / "baseline-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        env = {"CARGO_TARGET_DIR": str(target)}
+        p1 = self.run_check("--base", self.base, env_extra=env)
+        self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+        out = self.tmp / "out" / "narrow-baseline.jsonl"
+        p2 = self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
+        self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+        self.assertIn("reusing production clippy JSON from the clippy step (0s cargo)", p2.stdout)
+        self.assertEqual(len(self.calls()), 2, self.calls())
+
+        self.assertIsNone(MODULE.baseline_change(
+            base_doc,
+            json.dumps({"_doc": "t", "lints": ["unwrap_used", "panic"], "deny_lints": ["unwrap_used"],
+                        "crates": {"pkg-a": {"unwrap_used": 2}, "pkg-b": {"unwrap_used": 1}}}),
+            {"pkg-a", "pkg-b"},
+        ))
+        self.assertEqual(MODULE.baseline_change(base_doc, updated_a, {"pkg-a", "pkg-b"}), {"pkg-a"})
+
 def clippy_jsonl(hits: int, finished: bool = True, lint: str = "indexing_slicing",
                  file_name: str = "crates/acpmux/src/lib.rs", extra: tuple[str, ...] = ()) -> str:
     """A ratchet clippy run of the `acpmux` crate with `hits` hits of `lint` in `file_name` (each on
