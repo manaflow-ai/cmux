@@ -216,10 +216,6 @@ split_spring_configure_build_caches() {
         CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR CMUX_NEXT_ACPMUX_TARGET_DIR
     fi
   fi
-  # Enable Xcode CAS + fleet-cas even for --config bench (reload.sh auto disables CAS when BENCH_HOOKS=1).
-  if [[ -z "${CMUX_RELOAD_COMPILATION_CACHE:-}" ]]; then
-    export CMUX_RELOAD_COMPILATION_CACHE=1
-  fi
   # split-spring benchmarks macOS Swift split animations, not Rust fat-LTO binary size: when a PR's
   # cmux-tui tree is unpublished and builds locally, thin LTO + 16 CGUs avoids ~17m single-threaded LTO
   # (build-cmux-tui-client.sh hashes CARGO_PROFILE_RELEASE_* into its client-local cache key).
