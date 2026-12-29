@@ -6,6 +6,8 @@
 // the session list (subagents/subsessions.ts). The call's JSON stays behind "Raw"; the prompt or
 // reply a card shows copies from its top-right corner (CardCopy.tsx).
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { flushSync } from "react-dom";
 import type { ReactNode } from "react";
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Translate, usePaneLanguage, useT } from "../i18n";
@@ -254,21 +256,48 @@ export function Cut({ text, prompt, disclosureKey }: { text: string; prompt?: bo
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || open) return;
+    const doc = node.ownerDocument;
     const readLong = () => node.scrollHeight - node.clientHeight > 1;
+    let active = true;
+    let pending = false;
     let lastLong: boolean | undefined;
-    if (node.clientHeight > 0) {
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else if (node.clientHeight > 0) {
       lastLong = readLong();
       setLong(lastLong);
     }
-    return observeElementResize(node, () => {
+    let observing = false;
+    const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (node.clientHeight <= 0) return;
       const next = readLong();
       if (next === lastLong) return;
       lastLong = next;
-      return () => {
-        setLong(next);
+      const apply = () => {
+        if (active) setLong(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      if (node.clientHeight <= 0) return;
+      const next = readLong();
+      if (next === lastLong) return;
+      lastLong = next;
+      flushSync(() => setLong(next));
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [text, open]);
   return (
     <div className="cv-subsession__cut">

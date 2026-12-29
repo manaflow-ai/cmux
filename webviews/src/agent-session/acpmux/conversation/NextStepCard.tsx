@@ -1,4 +1,6 @@
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { flushSync } from "react-dom";
 import React, {
   memo,
   useEffect,
@@ -252,24 +254,51 @@ export const NextStepCard = memo(function NextStepCard({
   useLayoutEffect(() => {
     const element = textRef.current;
     if (!element || whole) return;
+    const doc = element.ownerDocument;
     const readClipped = () =>
       Array.from(element.children).some(
         (child) => child.clientHeight > 0 && child.scrollHeight > child.clientHeight + 1,
       );
+    let active = true;
+    let pending = false;
     let lastClipped: boolean | undefined;
-    if (element.clientHeight > 0) {
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else if (element.clientHeight > 0) {
       lastClipped = readClipped();
       setClipped(lastClipped);
     }
-    return observeElementResize(element, () => {
+    let observing = false;
+    const stopResize = observeElementResize(element, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (element.clientHeight <= 0) return;
       const next = readClipped();
       if (next === lastClipped) return;
       lastClipped = next;
-      return () => {
-        setClipped(next);
+      const apply = () => {
+        if (active) setClipped(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      if (element.clientHeight <= 0) return;
+      const next = readClipped();
+      if (next === lastClipped) return;
+      lastClipped = next;
+      flushSync(() => setClipped(next));
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [ask.question, ask.detail, whole, settled]);
   const send = (text: string, typed = false) => {
     const label = text.trim();

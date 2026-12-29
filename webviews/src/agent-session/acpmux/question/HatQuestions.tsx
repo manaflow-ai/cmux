@@ -29,6 +29,7 @@
 // waits where it was asked (its card, its chat, the sidebar's Needs you dot). A started chat's name
 // keeps the asker line above to itself, cut only where the pager and the × begin.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import React, { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { flushSync } from "react-dom";
 import { experimentArm } from "../../../experiments/experiment";
@@ -150,22 +151,47 @@ function HatQuestionsView({
     const element = promptRef.current;
     if (!element || whole) return;
     const question = element.closest<HTMLElement>(".acpmux-hat-questions__question") ?? element;
+    const doc = question.ownerDocument;
+    let active = true;
+    let pending = false;
     let lastOverflows: boolean | null = null;
-    if (question.clientWidth > 0) {
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else if (question.clientWidth > 0) {
       lastOverflows = hasCutText(question);
       setOverflows(lastOverflows);
     }
-    return observeElementResize(question, () => {
+    let observing = false;
+    const stopResize = observeElementResize(question, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (question.clientWidth <= 0) return;
       const next = hasCutText(question);
       if (next === lastOverflows) return;
-      return () => {
-        flushSync(() => {
-          lastOverflows = next;
-          setOverflows(next);
-        });
+      lastOverflows = next;
+      const apply = () => {
+        if (active) setOverflows(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      if (question.clientWidth <= 0) return;
+      const next = hasCutText(question);
+      if (next === lastOverflows) return;
+      lastOverflows = next;
+      flushSync(() => setOverflows(next));
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [shown?.id, shown?.prompt, shown?.detail, shown?.who, shown?.about, whole]);
 
   // The band's height follows its content's, eased; zero while leaving or before it arrives.
@@ -195,22 +221,48 @@ function HatQuestionsView({
   useLayoutEffect(() => {
     const element = inner.current;
     if (!present || !element) return;
+    const doc = element.ownerDocument;
+    let active = true;
+    let pending = false;
     let lastHeight = 0;
-    const initial = element.offsetHeight;
-    if (initial > 0) {
-      lastHeight = initial;
-      setHeight(initial);
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initial = element.offsetHeight;
+      if (initial > 0) {
+        lastHeight = initial;
+        setHeight(initial);
+      }
     }
-    return observeElementResize(element, () => {
+    let observing = false;
+    const stopResize = observeElementResize(element, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = element.offsetHeight;
       if (next <= 0 || next === lastHeight) return;
-      return () => {
-        flushSync(() => {
-          lastHeight = next;
-          setHeight(next);
-        });
+      lastHeight = next;
+      const apply = () => {
+        if (active) setHeight(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const next = element.offsetHeight;
+      if (next <= 0 || next === lastHeight) return;
+      lastHeight = next;
+      flushSync(() => setHeight(next));
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [present]);
   // Its first frame draws at zero height, the next eases to the content's: it arrives, never pops.
   useEffect(() => {

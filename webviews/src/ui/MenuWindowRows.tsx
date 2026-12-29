@@ -79,6 +79,7 @@ export function MenuWindowRows({
     const element = scroller();
     if (!element) return;
     const doc = element.ownerDocument;
+    let active = true;
     let pending = false;
     let lastMargin: number | undefined;
     let lastViewport: number | undefined;
@@ -96,22 +97,28 @@ export function MenuWindowRows({
       lastMargin = next.margin;
       lastViewport = next.viewport;
       return () => {
+        if (!active) return;
         if (marginChanged) setMargin((old) => (Math.abs(old - next.margin) < 0.5 ? old : next.margin));
         if (viewportChanged) setViewport((old) => (old === next.viewport ? old : next.viewport));
       };
     };
-    const measure = () => {
+    const measure = (sync: boolean) => {
       if (isPageHidden(doc)) {
         pending = true;
         return;
       }
       pending = false;
       const next = read();
-      if (next) commitIfChanged(next)?.();
+      if (!next) return;
+      const commit = commitIfChanged(next);
+      if (!commit) return;
+      if (sync) flushSync(commit);
+      else commit();
     };
-    measure();
+    measure(false);
     const targets: Element[] = [element];
     for (const child of element.children) targets.push(child);
+    let observing = false;
     const stopResize = observeElementsResize(targets, () => {
       if (isPageHidden(doc)) {
         pending = true;
@@ -122,14 +129,14 @@ export function MenuWindowRows({
       if (!next) return;
       const commit = commitIfChanged(next);
       if (!commit) return;
-      return () => {
-        flushSync(commit);
-      };
+      return observing ? () => flushSync(commit) : commit;
     });
+    observing = true;
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pending) measure();
+      if (!hidden && pending && active) measure(true);
     }, doc);
     return () => {
+      active = false;
       stopResize();
       stopVisibility();
     };

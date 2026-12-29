@@ -8,6 +8,7 @@
 //
 // It replaces nothing: the permission cards, Needs you and the sidebar dots stay as they are.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { useT } from "../i18n";
@@ -68,24 +69,54 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
   useLayoutEffect(() => {
     const inner = content.current;
     if (!inner) return;
+    const doc = inner.ownerDocument;
     const readSize = () => ({ width: inner.offsetWidth, height: inner.offsetHeight });
+    let active = true;
+    let pending = false;
     let last: { width: number; height: number } | undefined;
-    const initial = readSize();
-    if (initial.width > 0 && initial.height > 0) {
-      last = initial;
-      setSize((prev) => (prev && prev.width === initial.width && prev.height === initial.height ? prev : initial));
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initial = readSize();
+      if (initial.width > 0 && initial.height > 0) {
+        last = initial;
+        setSize((prev) => (prev && prev.width === initial.width && prev.height === initial.height ? prev : initial));
+      }
     }
-    return observeElementResize(inner, () => {
+    let observing = false;
+    const stopResize = observeElementResize(inner, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = readSize();
       if (next.width <= 0 || next.height <= 0) return;
       if (last && last.width === next.width && last.height === next.height) return;
       last = next;
-      return () => {
-        flushSync(() =>
-          setSize((prev) => (prev && prev.width === next.width && prev.height === next.height ? prev : next)),
-        );
+      const apply = () => {
+        if (active)
+          setSize((prev) => (prev && prev.width === next.width && prev.height === next.height ? prev : next));
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const next = readSize();
+      if (next.width <= 0 || next.height <= 0) return;
+      if (last && last.width === next.width && last.height === next.height) return;
+      last = next;
+      flushSync(() =>
+        setSize((prev) => (prev && prev.width === next.width && prev.height === next.height ? prev : next)),
+      );
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
     // The content remounts between the pill and the card (its `key`): observe the new one.
   }, [expanded]);
 
@@ -115,21 +146,48 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
     const box = island.current;
     const pane = box?.offsetParent;
     if (!box || !(pane instanceof HTMLElement)) return;
+    const doc = pane.ownerDocument;
+    let active = true;
+    let pending = false;
     let last: number | undefined;
-    if (pane.clientHeight > 0) {
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else if (pane.clientHeight > 0) {
       const initial = Math.max(0, pane.clientHeight - box.offsetTop);
       last = initial;
       setRoom((prev) => (prev === initial ? prev : initial));
     }
-    return observeElementResize(pane, () => {
+    let observing = false;
+    const stopResize = observeElementResize(pane, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (pane.clientHeight <= 0) return;
       const next = Math.max(0, pane.clientHeight - box.offsetTop);
       if (last === next) return;
       last = next;
-      return () => {
-        flushSync(() => setRoom((prev) => (prev === next ? prev : next)));
+      const apply = () => {
+        if (active) setRoom((prev) => (prev === next ? prev : next));
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      if (pane.clientHeight <= 0) return;
+      const next = Math.max(0, pane.clientHeight - box.offsetTop);
+      if (last === next) return;
+      last = next;
+      flushSync(() => setRoom((prev) => (prev === next ? prev : next)));
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, []);
   const focusKey = state.focus;
   useEffect(() => {
