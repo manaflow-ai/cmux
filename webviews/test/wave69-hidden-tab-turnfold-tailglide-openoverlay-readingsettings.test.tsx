@@ -323,11 +323,11 @@ describe("Wave 69 hidden-tab guards", () => {
 
     let prints = 0;
     let openState = true;
-    const strings = createStrings(enStrings as Record<string, string>, "en");
+    const strings = createStrings(enStrings, "en");
 
     await act(async () => {
       root!.render(
-        <UiProvider>
+        <UiProvider container={doc.body}>
           <ReadingSettings
             open={openState}
             onOpenChange={(next) => {
