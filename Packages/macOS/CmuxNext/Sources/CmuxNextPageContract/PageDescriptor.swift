@@ -117,7 +117,12 @@ public nonisolated struct PageDescriptor: Sendable, Hashable {
     /// Whether the page may call `op` (or subscribe to the stream `op`).
     public func admits(_ op: String) -> Bool {
         guard !denied.contains(op) else { return false }
-        return nativeOps.contains(op) || namespaces.contains { op.hasPrefix($0) && op.count > $0.count }
+        if nativeOps.contains(op) { return true }
+        let opLen = op.utf8.count
+        for ns in namespaces where opLen > ns.utf8.count && op.hasPrefix(ns) {
+            return true
+        }
+        return false
     }
 
     /// Whether the router may run a built-in host op or stream `op` for this page: always for a page
@@ -127,7 +132,27 @@ public nonisolated struct PageDescriptor: Sendable, Hashable {
     }
 
     /// Whether `entry` names a file inside the page's root (``entry``).
-    static func isEntryPath(_ entry: String) -> Bool {
+    package static func isEntryPath(_ entry: String) -> Bool {
+        var copy = entry
+        let fast: Bool? = copy.withUTF8 { bytes in
+            let n = bytes.count
+            guard n > 0 else { return false }
+            var segStart = 0
+            for i in 0..<n {
+                let b = bytes[i]
+                if b == 0x2F { // /
+                    if i == segStart { return false }
+                    segStart = i + 1
+                } else if b == 0x5C { // \
+                    return false
+                } else if i == segStart && b == 0x2E { // leading .
+                    if i + 1 < n && bytes[i + 1] >= 0x80 { return nil } // combining mark fallback
+                    return false
+                }
+            }
+            return segStart < n
+        }
+        if let fast { return fast }
         let parts = entry.split(separator: "/", omittingEmptySubsequences: false)
         return !parts.isEmpty && parts.allSatisfy { !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("\\") }
     }
@@ -143,7 +168,7 @@ public nonisolated struct PageDescriptor: Sendable, Hashable {
         components.scheme = Self.scheme
         components.host = id
         // A nested entry loads at its own path, so its relative links resolve as in its folder.
-        components.path = entry.contains("/") ? "/" + entry : "/"
+        components.path = entry.utf8.contains(0x2F) ? "/" + entry : "/"
         if let route, !route.isEmpty {
             let fragment = route.hasPrefix("#") ? String(route.dropFirst()) : route
             if fragment.removingPercentEncoding != nil, let encoded = fragment.addingPercentEncoding(withAllowedCharacters: Self.encodedFragmentCharacters) {
@@ -160,8 +185,34 @@ public nonisolated struct PageDescriptor: Sendable, Hashable {
 
     /// Whether `url` is a document of this page (its own origin).
     public func owns(_ url: URL?) -> Bool {
-        guard let url else { return false }
-        return url.scheme?.lowercased() == Self.scheme && url.host?.lowercased() == id.lowercased()
+        guard let url, var scheme = url.scheme, var host = url.host else { return false }
+        let schemeMatches = scheme.withUTF8 { b in
+            b.count == 9 &&
+            (b[0] | 0x20) == 0x63 && (b[1] | 0x20) == 0x6D && (b[2] | 0x20) == 0x75 && (b[3] | 0x20) == 0x78 &&
+            b[4] == 0x2D &&
+            (b[5] | 0x20) == 0x70 && (b[6] | 0x20) == 0x61 && (b[7] | 0x20) == 0x67 && (b[8] | 0x20) == 0x65
+        }
+        guard schemeMatches else { return false }
+        var idCopy = id
+        let hostMatches: Bool? = host.withUTF8 { hb in
+            idCopy.withUTF8 { ib in
+                guard hb.count == ib.count else {
+                    for b in hb where b >= 0x80 { return nil }
+                    for b in ib where b >= 0x80 { return nil }
+                    return false
+                }
+                for i in 0..<hb.count {
+                    let a = hb[i]
+                    let b = ib[i]
+                    if a >= 0x80 || b >= 0x80 { return nil }
+                    let la = (a >= 0x41 && a <= 0x5A) ? (a | 0x20) : a
+                    let lb = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                    if la != lb { return false }
+                }
+                return true
+            }
+        }
+        return hostMatches ?? (host.lowercased() == id.lowercased())
     }
 }
 

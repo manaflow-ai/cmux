@@ -19,14 +19,45 @@ public nonisolated struct PageID {
 
     /// Whether `id` is a first-party page in the table (it gets first-party access).
     public static func isFirstParty(_ id: String) -> Bool {
-        firstParty.contains(id.lowercased())
+        firstParty.contains(asciiLowercased(id))
     }
 
     /// Whether no app may use `id`: a first-party id, or anything in the reserved `cmux.` namespace
     /// (including ids no shipped page uses yet, such as `cmux.agentx`).
     public static func isReserved(_ id: String) -> Bool {
-        let lowered = id.lowercased()
-        return isFirstParty(lowered) || lowered == "cmux" || lowered.hasPrefix("cmux.")
+        var copy = id
+        let hasCmuxPrefix = copy.withUTF8 { b -> Bool in
+            guard b.count >= 4 else { return false }
+            guard (b[0] | 0x20) == 0x63 && (b[1] | 0x20) == 0x6D &&
+                  (b[2] | 0x20) == 0x75 && (b[3] | 0x20) == 0x78 else { return false }
+            return b.count == 4 || b[4] == 0x2E
+        }
+        if hasCmuxPrefix { return true }
+        return firstParty.contains(asciiLowercased(id))
+    }
+
+    /// Lowercases `text` without allocating when it is already lowercase ASCII.
+    static func asciiLowercased(_ text: String) -> String {
+        var copy = text
+        var hasUpper = false
+        let isASCII = copy.withUTF8 { bytes -> Bool in
+            for b in bytes {
+                if b >= 0x80 { return false }
+                if b >= 0x41 && b <= 0x5A { hasUpper = true }
+            }
+            return true
+        }
+        if !isASCII { return text.lowercased() }
+        if !hasUpper { return text }
+        return copy.withUTF8 { src in
+            String(unsafeUninitializedCapacity: src.count) { dst in
+                for i in 0..<src.count {
+                    let b = src[i]
+                    dst[i] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                }
+                return src.count
+            }
+        }
     }
 
     /// Why an app page was refused.
@@ -48,17 +79,62 @@ public extension PageDescriptor {
     static func appPage(id: String, resource: String, namespaces: [String],
                         entry: String = "index.html") throws(PageID.Refusal) -> PageDescriptor {
         guard !PageID.isReserved(id) else { throw .reservedID(id) }
-        let host = id.lowercased()
-        guard host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains(".."),
-              host.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 46 || $0 == 45 }) else { throw .invalidID(id) }
-        if let reserved = namespaces.first(where: { PageID.isReserved($0) || !$0.lowercased().hasPrefix(host + ".") }) {
-            throw .reservedNamespace(reserved)
+        var idCopy = id
+        var hasDot = false
+        var prevDot = false
+        var hasUpper = false
+        let validHost = idCopy.withUTF8 { bytes -> Bool in
+            let n = bytes.count
+            guard n >= 3, bytes[0] != 0x2E, bytes[n - 1] != 0x2E else { return false }
+            for b in bytes {
+                if b == 0x2E {
+                    if prevDot { return false }
+                    hasDot = true
+                    prevDot = true
+                } else {
+                    prevDot = false
+                    if b >= 0x61 && b <= 0x7A { continue }
+                    if b >= 0x41 && b <= 0x5A { hasUpper = true; continue }
+                    if (b >= 0x30 && b <= 0x39) || b == 0x2D { continue }
+                    return false
+                }
+            }
+            return hasDot
+        }
+        guard validHost else { throw .invalidID(id) }
+        let host = hasUpper ? PageID.asciiLowercased(id) : id
+        var hostCopy = host
+        for ns in namespaces {
+            if PageID.isReserved(ns) || !Self.asciiLowerHasNamespacePrefix(ns, host: &hostCopy) {
+                throw .reservedNamespace(ns)
+            }
         }
         // An app's own content decides what sits under a click that only brings the window forward.
         // The router's built-in host ops (window, history, popups, menus) are not the app's: it reaches
         // only its namespaces.
         return PageDescriptor(id: host, resource: resource, namespaces: namespaces, entry: entry, acceptsFirstMouse: false,
                               servesHostOps: false)
+    }
+
+    private static func asciiLowerHasNamespacePrefix(_ ns: String, host: inout String) -> Bool {
+        var nsCopy = ns
+        let fast: Bool? = nsCopy.withUTF8 { nb in
+            host.withUTF8 { hb in
+                let hLen = hb.count
+                guard nb.count > hLen, nb[hLen] == 0x2E else {
+                    for b in nb where b >= 0x80 { return nil }
+                    return false
+                }
+                for i in 0..<hLen {
+                    let b = nb[i]
+                    if b >= 0x80 { return nil }
+                    let norm = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                    if norm != hb[i] { return false }
+                }
+                return true
+            }
+        }
+        return fast ?? ns.lowercased().hasPrefix(host + ".")
     }
 }
 
@@ -74,14 +150,16 @@ public nonisolated extension PageID {
     /// it. Registering a root grants no trust: that stays with ``firstParty``.
     static func registerBundledRoot(_ root: URL, for id: String) {
         guard isReserved(id) else { return }
+        let key = asciiLowercased(id)
         PageBundledRoots.registeredRoots.withLock { roots in
-            if roots[id.lowercased()] == nil { roots[id.lowercased()] = root }
+            if roots[key] == nil { roots[key] = root }
         }
     }
 
     /// The bundled root registered for `id`, else nil.
     static func bundledRoot(for id: String) -> URL? {
-        PageBundledRoots.registeredRoots.withLock { $0[id.lowercased()] }
+        let key = asciiLowercased(id)
+        return PageBundledRoots.registeredRoots.withLock { $0[key] }
     }
 }
 

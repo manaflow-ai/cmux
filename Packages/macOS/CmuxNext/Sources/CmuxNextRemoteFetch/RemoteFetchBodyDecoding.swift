@@ -22,6 +22,7 @@ nonisolated struct RemoteFetchChunkedBody {
     private(set) var output = Data()
     private var state = State.size
     private var pending: [UInt8] = []
+    private var pendingHead = 0
     private var trailerBytes = 0
 
     init(maximumBody: Int) {
@@ -35,9 +36,22 @@ nonisolated struct RemoteFetchChunkedBody {
 
     /// Adds wire bytes; true once the zero chunk and the trailers have arrived.
     mutating func append(_ data: Data) throws(RemoteFetchReplyReader.Refusal) -> Bool {
+        if pendingHead == pending.count {
+            pending.removeAll(keepingCapacity: true)
+            pendingHead = 0
+        }
         pending.append(contentsOf: data)
-        var cursor = 0
-        defer { pending.removeFirst(cursor) }
+        var cursor = pendingHead
+        defer {
+            pendingHead = cursor
+            if pendingHead == pending.count {
+                pending.removeAll(keepingCapacity: true)
+                pendingHead = 0
+            } else if pendingHead >= 4096 && pendingHead * 2 >= pending.count {
+                pending.removeFirst(pendingHead)
+                pendingHead = 0
+            }
+        }
         // Each pass consumes received bytes or returns to wait for more.
         while !isComplete {
             switch state {
@@ -45,7 +59,7 @@ nonisolated struct RemoteFetchChunkedBody {
                 return true
             case .size:
                 guard let end = lineEnd(from: cursor) else { return try waitForLine(from: cursor) }
-                let size = try Self.chunkSize(pending[cursor..<end])
+                let size = try Self.chunkSize(pending, start: cursor, end: end)
                 cursor = end + 2
                 if size == 0 {
                     state = .trailer
@@ -53,12 +67,17 @@ nonisolated struct RemoteFetchChunkedBody {
                     guard output.count + size <= maximumBody else {
                         throw RemoteFetchReplyReader.Refusal(reason: "chunked body over the cap", overCap: true)
                     }
+                    if output.isEmpty { output.reserveCapacity(min(size, maximumBody)) }
                     state = .data(remaining: size)
                 }
             case .data(let remaining):
                 let take = min(remaining, pending.count - cursor)
                 guard take > 0 else { return false }
-                output.append(contentsOf: pending[cursor..<cursor + take])
+                pending.withUnsafeBufferPointer { buf in
+                    if let base = buf.baseAddress {
+                        output.append(base + cursor, count: take)
+                    }
+                }
                 cursor += take
                 state = remaining == take ? .dataEnd : .data(remaining: remaining - take)
             case .dataEnd:
@@ -81,12 +100,15 @@ nonisolated struct RemoteFetchChunkedBody {
     }
 
     private func lineEnd(from start: Int) -> Int? {
-        var index = start
-        while index + 1 < pending.count {
-            if pending[index] == 0x0d, pending[index + 1] == 0x0a { return index }
-            index += 1
+        pending.withUnsafeBufferPointer { buf in
+            let limit = buf.count - 1
+            var index = start
+            while index < limit {
+                if buf[index] == 0x0d && buf[index + 1] == 0x0a { return index }
+                index += 1
+            }
+            return nil
         }
-        return nil
     }
 
     private func waitForLine(from start: Int) throws(RemoteFetchReplyReader.Refusal) -> Bool {
@@ -94,21 +116,29 @@ nonisolated struct RemoteFetchChunkedBody {
         return false
     }
 
-    private static func chunkSize(_ line: ArraySlice<UInt8>) throws(RemoteFetchReplyReader.Refusal) -> Int {
-        let blank: (UInt8) -> Bool = { $0 == 0x20 || $0 == 0x09 }
-        let field = line.prefix { $0 != UInt8(ascii: ";") }
-        let digits = field.drop(while: blank).reversed().drop(while: blank).reversed()
-        guard (1...15).contains(digits.count) else { throw RemoteFetchReplyReader.Refusal(reason: "chunk size") }
+    private static func chunkSize(_ bytes: [UInt8], start: Int, end: Int) throws(RemoteFetchReplyReader.Refusal) -> Int {
+        var fieldEnd = start
+        while fieldEnd < end, bytes[fieldEnd] != 0x3B { fieldEnd += 1 }
+        var lo = start
+        while lo < fieldEnd, bytes[lo] == 0x20 || bytes[lo] == 0x09 { lo += 1 }
+        var hi = fieldEnd
+        while hi > lo, bytes[hi - 1] == 0x20 || bytes[hi - 1] == 0x09 { hi -= 1 }
+        let digitCount = hi - lo
+        guard digitCount >= 1 && digitCount <= 15 else { throw RemoteFetchReplyReader.Refusal(reason: "chunk size") }
         var size = 0
-        for byte in digits {
+        for i in lo..<hi {
+            let byte = bytes[i]
             let value: Int
-            switch byte {
-            case UInt8(ascii: "0")...UInt8(ascii: "9"): value = Int(byte - UInt8(ascii: "0"))
-            case UInt8(ascii: "a")...UInt8(ascii: "f"): value = Int(byte - UInt8(ascii: "a")) + 10
-            case UInt8(ascii: "A")...UInt8(ascii: "F"): value = Int(byte - UInt8(ascii: "A")) + 10
-            default: throw RemoteFetchReplyReader.Refusal(reason: "chunk size")
+            if byte >= 0x30 && byte <= 0x39 {
+                value = Int(byte - 0x30)
+            } else if byte >= 0x61 && byte <= 0x66 {
+                value = Int(byte - 0x61) + 10
+            } else if byte >= 0x41 && byte <= 0x46 {
+                value = Int(byte - 0x41) + 10
+            } else {
+                throw RemoteFetchReplyReader.Refusal(reason: "chunk size")
             }
-            size = size << 4 | value
+            size = (size << 4) | value
         }
         return size
     }

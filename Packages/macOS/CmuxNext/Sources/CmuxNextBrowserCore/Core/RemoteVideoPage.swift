@@ -11,8 +11,38 @@ package nonisolated struct RemoteVideoPage {
 
     /// Whether a main-frame response for `url` that would download plays here instead.
     package static func plays(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
-        return extensions.contains(url.pathExtension.lowercased())
+        guard var scheme = url.scheme else { return false }
+        let isHTTP = scheme.withUTF8 { b -> Bool in
+            if b.count == 4 {
+                return (b[0] | 0x20) == 0x68 && (b[1] | 0x20) == 0x74 &&
+                       (b[2] | 0x20) == 0x74 && (b[3] | 0x20) == 0x70
+            }
+            if b.count == 5 {
+                return (b[0] | 0x20) == 0x68 && (b[1] | 0x20) == 0x74 &&
+                       (b[2] | 0x20) == 0x74 && (b[3] | 0x20) == 0x70 && (b[4] | 0x20) == 0x73
+            }
+            return false
+        }
+        guard isHTTP else { return false }
+        var ext = url.pathExtension
+        return ext.withUTF8 { b -> Bool in
+            switch b.count {
+            case 3:
+                let c0 = b[0] | 0x20
+                let c1 = b[1] | 0x20
+                let c2 = b[2] | 0x20
+                if c0 == 0x6D && c1 == 0x70 && b[2] == 0x34 { return true } // mp4
+                if c0 == 0x6D && b[1] == 0x34 && c2 == 0x76 { return true } // m4v
+                if c0 == 0x6D && c1 == 0x6F && c2 == 0x76 { return true }   // mov
+                if c0 == 0x6F && c1 == 0x67 && c2 == 0x76 { return true }   // ogv
+                return false
+            case 4:
+                return (b[0] | 0x20) == 0x77 && (b[1] | 0x20) == 0x65 &&
+                       (b[2] | 0x20) == 0x62 && (b[3] | 0x20) == 0x6D // webm
+            default:
+                return false
+            }
+        }
     }
 
     /// The player: the video alone, fitted to the tab on black, with the system's controls.
@@ -27,7 +57,41 @@ package nonisolated struct RemoteVideoPage {
     }
 
     private static func escaped(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        var copy = text
+        return copy.withUTF8 { src in
+            var extra = 0
+            for b in src {
+                switch b {
+                case 0x26: extra += 4 // & -> &amp;
+                case 0x22: extra += 5 // " -> &quot;
+                case 0x3C, 0x3E: extra += 3 // < > -> &lt; &gt;
+                default: break
+                }
+            }
+            if extra == 0 { return text }
+            return String(unsafeUninitializedCapacity: src.count + extra) { dst in
+                var di = 0
+                for b in src {
+                    switch b {
+                    case 0x26:
+                        dst[di] = 0x26; dst[di + 1] = 0x61; dst[di + 2] = 0x6D; dst[di + 3] = 0x70; dst[di + 4] = 0x3B
+                        di += 5
+                    case 0x22:
+                        dst[di] = 0x26; dst[di + 1] = 0x71; dst[di + 2] = 0x75; dst[di + 3] = 0x6F; dst[di + 4] = 0x74; dst[di + 5] = 0x3B
+                        di += 6
+                    case 0x3C:
+                        dst[di] = 0x26; dst[di + 1] = 0x6C; dst[di + 2] = 0x74; dst[di + 3] = 0x3B
+                        di += 4
+                    case 0x3E:
+                        dst[di] = 0x26; dst[di + 1] = 0x67; dst[di + 2] = 0x74; dst[di + 3] = 0x3B
+                        di += 4
+                    default:
+                        dst[di] = b
+                        di += 1
+                    }
+                }
+                return di
+            }
+        }
     }
 }

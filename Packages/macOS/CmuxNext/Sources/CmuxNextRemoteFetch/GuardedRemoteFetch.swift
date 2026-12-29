@@ -51,12 +51,9 @@ public nonisolated struct GuardedRemoteFetch: Sendable {
     /// Whether the URL itself may be fetched, before any network (its addresses are checked when
     /// it is fetched).
     public static func allows(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
-              let host = host(of: url), !host.isEmpty else { return false }
-        let name = host.hasSuffix(".") ? String(host.dropLast()) : host
-        if name == "localhost" || name.hasSuffix(".localhost") || name.hasSuffix(".local") || name.hasSuffix(".internal") {
-            return false
-        }
+        guard isHTTPSScheme(url.scheme), url.user == nil, url.password == nil,
+              var host = host(of: url), !host.isEmpty else { return false }
+        if isDisallowedHostName(&host) { return false }
         // A literal is judged as written; a name (also a short or hex IPv4 spelling, which the
         // resolver turns into its address) is judged by what it resolves to.
         if let literal = RemoteAddress(literal: host) { return literal.isPublic }
@@ -72,9 +69,66 @@ public nonisolated struct GuardedRemoteFetch: Sendable {
 
     /// The host without IPv6 brackets, lowercased.
     public static func host(of url: URL) -> String? {
-        guard var host = url.host(percentEncoded: false)?.lowercased() else { return nil }
-        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
-        return host
+        guard let raw = url.host(percentEncoded: false) else { return nil }
+        var copy = raw
+        return copy.withUTF8 { bytes -> String? in
+            let count = bytes.count
+            let bracketed = count >= 2 && bytes[0] == 0x5B && bytes[count - 1] == 0x5D
+            let start = bracketed ? 1 : 0
+            let end = bracketed ? count - 1 : count
+            var hasUpper = false
+            for i in start..<end {
+                let b = bytes[i]
+                if b >= 0x80 {
+                    let lowered = raw.lowercased()
+                    return bracketed ? String(lowered.dropFirst().dropLast()) : lowered
+                }
+                if b >= 0x41 && b <= 0x5A { hasUpper = true }
+            }
+            if !bracketed && !hasUpper { return raw }
+            let outLen = end - start
+            return String(unsafeUninitializedCapacity: outLen) { dst in
+                for i in 0..<outLen {
+                    let b = bytes[start + i]
+                    dst[i] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                }
+                return outLen
+            }
+        }
+    }
+
+    private static func isHTTPSScheme(_ scheme: String?) -> Bool {
+        guard var scheme else { return false }
+        return scheme.withUTF8 { bytes in
+            bytes.count == 5 &&
+            (bytes[0] | 0x20) == 0x68 &&
+            (bytes[1] | 0x20) == 0x74 &&
+            (bytes[2] | 0x20) == 0x74 &&
+            (bytes[3] | 0x20) == 0x70 &&
+            (bytes[4] | 0x20) == 0x73
+        }
+    }
+
+    private static func isDisallowedHostName(_ host: inout String) -> Bool {
+        host.withUTF8 { bytes in
+            var end = bytes.count
+            if end > 0, bytes[end - 1] == 0x2E { end -= 1 }
+            if end == 9 && endsWith(bytes, end: end, "localhost") { return true }
+            if end >= 10 && endsWith(bytes, end: end, ".localhost") { return true }
+            if end >= 6 && endsWith(bytes, end: end, ".local") { return true }
+            if end >= 9 && endsWith(bytes, end: end, ".internal") { return true }
+            return false
+        }
+    }
+
+    @inline(__always)
+    private static func endsWith(_ bytes: UnsafeBufferPointer<UInt8>, end: Int, _ suffix: StaticString) -> Bool {
+        suffix.withUTF8Buffer { expected in
+            let offset = end - expected.count
+            guard offset >= 0 else { return false }
+            for i in 0..<expected.count where bytes[offset + i] != expected[i] { return false }
+            return true
+        }
     }
 
     /// The body of a 2xx answer for `url`, following checked redirects.
