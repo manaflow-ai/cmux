@@ -137,9 +137,9 @@ export function JoinGroup({
   const store = useStore();
   const [setting, setSetting] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const errors = [refusal, join.error].filter(
-    (text, index, all): text is string => !!text && all.indexOf(text) === index,
-  );
+  const errors: string[] = [];
+  if (refusal) errors.push(refusal);
+  if (join.error && join.error !== refusal) errors.push(join.error);
   const titleId = useId();
   return (
     <section className="group" data-devices-group="join">
@@ -711,7 +711,9 @@ function HistoryGroup({ state }: { state: DevicesState }) {
       <h3 className="group-title">{labels.historySection}</h3>
       <div className="rows">
         {state.history.map((row) => {
-          const details = [row.scope, row.detail, row.duration].filter(Boolean).join(" · ");
+          let details = row.scope ?? "";
+          if (row.detail) details = details ? `${details} · ${row.detail}` : row.detail;
+          if (row.duration) details = details ? `${details} · ${row.duration}` : row.duration;
           return (
             <div className="row" key={row.id} data-history={row.id}>
               <div className="row-main">

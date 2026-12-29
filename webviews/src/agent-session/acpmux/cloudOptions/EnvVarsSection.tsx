@@ -98,7 +98,7 @@ export function EnvVarsSection({
   const openEditor = (section: "variables" | "secrets") => {
     onOpenEditor?.();
     const target = own ?? autoEditEnvironment(listed ?? []);
-    openCloudEnvironment({ ...(target ? { environmentId: target } : {}), section });
+    openCloudEnvironment(target ? { environmentId: target, section } : { section });
   };
 
   return (

@@ -212,7 +212,10 @@ fn hidden(manifest: &Manifest, whiteouts: &[String]) -> BTreeSet<String> {
             for (offset, child) in children.iter().enumerate() {
                 let child_path = format!("{path}/{}", child.name);
                 if matches!(place(&child_path), Place::Plain) {
-                    stack.push((first + offset as u32, child_path));
+                    stack.push((
+                        first.saturating_add(u32::try_from(offset).unwrap_or(u32::MAX)),
+                        child_path,
+                    ));
                 }
             }
             out.insert(path);
@@ -275,7 +278,9 @@ pub fn plan(
     // A repository made on the machine stays there, with its working files.
     let below_new_repository = |path: &str| {
         left_out_roots.iter().any(|root| {
-            root.is_empty() || path == root.as_str() || path.starts_with(&format!("{root}/"))
+            root.is_empty()
+                || path == root.as_str()
+                || path.strip_prefix(root.as_str()).is_some_and(|rest| rest.starts_with('/'))
         })
     };
     for root in &left_out_roots {
@@ -378,17 +383,19 @@ fn folded_manifest_name(
     let Some(parent_index) = resolve_folded(manifest, parent, fold) else { return String::new() };
     let parent_path = manifest.path_of(parent_index);
     let (_, children) = manifest.children(parent_index);
-    children
-        .iter()
-        .map(|child| {
-            if parent_path.is_empty() {
-                child.name.clone()
-            } else {
-                format!("{parent_path}/{}", child.name)
-            }
-        })
-        .find(|candidate| candidate != path && fold(candidate) == folded)
-        .unwrap_or_default()
+    let mut candidate = String::with_capacity(parent_path.len().saturating_add(64));
+    for child in children {
+        candidate.clear();
+        if !parent_path.is_empty() {
+            candidate.push_str(&parent_path);
+            candidate.push('/');
+        }
+        candidate.push_str(&child.name);
+        if candidate != path && fold(&candidate) == folded {
+            return candidate;
+        }
+    }
+    String::new()
 }
 
 /// The manifest folder that `path` names under the Mac's comparison of names.
@@ -405,7 +412,7 @@ fn resolve_folded(manifest: &Manifest, path: &str, fold: &dyn Fn(&str) -> String
         let want = fold(name);
         let (first, children) = manifest.children(at);
         let offset = children.iter().position(|child| fold(&child.name) == want)?;
-        at = first + offset as u32;
+        at = first.saturating_add(u32::try_from(offset).unwrap_or(u32::MAX));
     }
     Some(at)
 }
@@ -417,7 +424,7 @@ fn changed_lower(plan: &mut Plan, entry: &Upper, lower: &Entry, now: Option<&Mac
         // A copy-up: only its mode may have changed (a folder's mode is left alone: copy-ups of
         // folders above a write gain the owner's bits).
         if entry.kind != Kind::File || entry.mode == lower.mode {
-            plan.unchanged += 1;
+            plan.unchanged = plan.unchanged.saturating_add(1);
             return;
         }
         let Some(now) = now else { return };
@@ -462,7 +469,9 @@ fn new_path(plan: &mut Plan, entry: &Upper, now: Option<&MacStat>, frees: bool) 
             link: None,
             replaces: None,
         }),
-        (Kind::Dir, Some(now)) if now.kind == Kind::Dir => plan.unchanged += 1,
+        (Kind::Dir, Some(now)) if now.kind == Kind::Dir => {
+            plan.unchanged = plan.unchanged.saturating_add(1);
+        }
         (Kind::Dir, Some(_)) => {
             plan.conflicts.push(Conflict { path, why: Why::MadeOnBoth, beside: false });
         }

@@ -50,10 +50,14 @@ fn trim_ascii_hws(s: &str) -> &str {
     let mut start = 0;
     let mut end = bytes.len();
     while start < end && matches!(bytes.get(start), Some(b' ' | b'\t')) {
-        start += 1;
+        start = start.saturating_add(1);
     }
-    while end > start && matches!(bytes.get(end - 1), Some(b' ' | b'\t')) {
-        end -= 1;
+    while let Some(prev) = end.checked_sub(1) {
+        if prev >= start && matches!(bytes.get(prev), Some(b' ' | b'\t')) {
+            end = prev;
+        } else {
+            break;
+        }
     }
     s.get(start..end).unwrap_or("")
 }
@@ -64,10 +68,10 @@ fn ini_value_ascii(key: &str, text: &str) -> Option<String> {
     while i < bytes.len() {
         let start = i;
         while i < bytes.len() && !matches!(bytes.get(i), Some(b'\n' | b'\r' | 0x0B | 0x0C)) {
-            i += 1;
+            i = i.saturating_add(1);
         }
         let line = text.get(start..i).unwrap_or("");
-        i += 1;
+        i = i.saturating_add(1);
         if line.is_empty() {
             continue;
         }

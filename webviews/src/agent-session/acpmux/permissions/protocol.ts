@@ -140,8 +140,7 @@ export function permissionGroups(value: unknown): PermissionGroupList {
     throw invalidReply("error.invalid.permissionGroups");
   const groups: PermissionGroup[] = [];
   for (let i = 0; i < rawGroups.length; i += 1) groups.push(group(rawGroups[i]));
-  return {
-    ...(allowRefused === undefined ? {} : { allowRefused }),
+  const reply: PermissionGroupList = {
     groups,
     chatAllowance: { active: allowance.active, expires: allowance.expires },
     coverage: { label: coverage.label, isolation: coverage.isolation, detail: coverage.detail },
@@ -152,6 +151,8 @@ export function permissionGroups(value: unknown): PermissionGroupList {
       maxReceipts: integer(batching.maxReceipts, "batching"),
     },
   };
+  if (allowRefused !== undefined) reply.allowRefused = allowRefused;
+  return reply;
 }
 
 export function permissionGroupReceipt(value: unknown): PermissionGroupReceipt {

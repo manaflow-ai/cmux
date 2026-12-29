@@ -281,7 +281,7 @@ def upload() -> None:
         return
     with tempfile.TemporaryDirectory(dir=env("RUNNER_TEMP") or None) as tmp:
         archive = Path(tmp) / "artifact.tar.gz"
-        with tarfile.open(archive, "w:gz") as tar:
+        with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
             for f in files:
                 arc = f.relative_to(root) if f.is_relative_to(root) else Path(f.name)
                 tar.add(f, arcname=arc.as_posix(), recursive=False)

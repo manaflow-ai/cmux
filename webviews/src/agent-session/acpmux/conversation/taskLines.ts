@@ -9,17 +9,22 @@ export { TASK_LINE, type StartedTask } from "./taskLineKind";
 
 /// Whether an activity row holds a sub-session start that named its session.
 export function startsTask(row: AcpmuxRow): boolean {
-  return row.kind === "activity" && (row.items ?? []).some((item) => startOf(item.tool) !== undefined);
+  if (row.kind !== "activity" || !row.items) return false;
+  for (let i = 0; i < row.items.length; i += 1) {
+    if (startOf(row.items[i]!.tool) !== undefined) return true;
+  }
+  return false;
 }
 
 /// The sub-sessions `rows` started, in order, each once.
 export function startedTasks(rows: readonly AcpmuxRow[]): StartedTask[] {
   const tasks: StartedTask[] = [];
   const seen = new Set<string>();
-  for (const row of rows) {
-    if (row.kind !== "activity") continue;
-    for (const item of row.items ?? []) {
-      const start = startOf(item.tool);
+  for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r]!;
+    if (row.kind !== "activity" || !row.items) continue;
+    for (let i = 0; i < row.items.length; i += 1) {
+      const start = startOf(row.items[i]!.tool);
       if (!start || seen.has(start.sessionId)) continue;
       seen.add(start.sessionId);
       tasks.push(start);
@@ -32,9 +37,8 @@ function startOf(tool: Parameters<typeof subsessionCall>[0] | undefined): Starte
   if (!tool) return undefined;
   const call = subsessionCall(tool);
   if (call?.tool !== "start" || !call.sessionId) return undefined;
-  return {
-    sessionId: call.sessionId,
-    ...(call.name && { name: call.name }),
-    ...(call.harness && { harness: call.harness }),
-  };
+  const task: StartedTask = { sessionId: call.sessionId };
+  if (call.name) task.name = call.name;
+  if (call.harness) task.harness = call.harness;
+  return task;
 }

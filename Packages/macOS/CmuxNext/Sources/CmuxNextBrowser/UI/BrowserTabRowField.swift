@@ -60,7 +60,7 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
     /// 2026-12-04).
     func showFieldOnly() {
         fieldOnly = true
-        for view in [chrome?.extensionSlot as NSView?, chrome?.toolbarButtons] { view?.isHidden = true }
+        chrome?.extensionSlot.isHidden = true; chrome?.toolbarButtons.isHidden = true
     }
 
     // MARK: What the chrome's constraints read (nil: the toolbar row's own)
@@ -92,9 +92,6 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
         let pinned = host.extensionStore.extensions.count { $0.isPinned && $0.isEnabled && $0.hasAction }
         return CGFloat(min(pinned, ExtensionActionToolbar.maxVisible)) * (OmnibarStyle.buttonSize(scale: scale) + buttonSpacing)
     }
-    /// Where the field ends in the row.
-    private var edgeConstant: CGFloat { places?.edge ?? 0 }
-
     private var wantsRow: Bool {
         guard let places, let chrome, chrome.toolbarPosition == .top, !chrome.isToolbarHidden else { return false }
         return places.fits && OmnibarPlacement.current == .compact
@@ -109,8 +106,9 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
         if offer == nil, let owner, owner !== pane { return nil }
         owner = offer == nil ? nil : pane
         self.offer = offer
-        apply()
-        take = currentTake
+        let resolvedPlaces = places
+        apply(places: resolvedPlaces)
+        take = inRow ? resolvedPlaces?.take(trail: buttonsShare) : nil
         return take
     }
 
@@ -123,18 +121,19 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
     private var applied = Applied(inRow: false, dims: false)
 
     /// Puts the row in the tab row or back under it, as the placement and the pane's offer say now.
-    private func apply() {
+    private func apply(places resolvedPlaces: TabRowFieldPlaces?) {
         guard let chrome else { return }
-        inRow = wantsRow
+        inRow = (resolvedPlaces?.fits == true) && chrome.toolbarPosition == .top && !chrome.isToolbarHidden && OmnibarPlacement.current == .compact
         let edge = edge ?? chrome.addressBar.trailingAnchor.constraint(equalTo: chrome.toolbar.leadingAnchor)
         self.edge = edge
+        let targetEdge = resolvedPlaces?.edge ?? 0
         if inRow {
-            slotAfterField?.isActive = false
-            if edge.constant != edgeConstant { edge.constant = edgeConstant }
-            edge.isActive = true
+            if slotAfterField?.isActive == true { slotAfterField?.isActive = false }
+            if edge.constant != targetEdge { edge.constant = targetEdge }
+            if !edge.isActive { edge.isActive = true }
         } else {
-            edge.isActive = false
-            slotAfterField?.isActive = true
+            if edge.isActive { edge.isActive = false }
+            if slotAfterField?.isActive == false { slotAfterField?.isActive = true }
         }
         let row = inRow ? offer : nil
         let now = Applied(inRow: inRow, height: row?.height, tabTop: row?.tabTop, tabHeight: row?.tabHeight, leading: row?.leading,
@@ -214,8 +213,9 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
         group.isHidden = false
         group.alphaValue = shows ? 1 : 0
         guard let move else {
-            let layers = [group.layer, bar.pill.layer, bar.chip.layer, bar.field.layer].compactMap(\.self)
-            for layer in layers { for key in layer.animationKeys() ?? [] where key.hasPrefix("navigation.slide.") { layer.removeAnimation(forKey: key) } }
+            for layer in [group.layer, bar.pill.layer, bar.chip.layer, bar.field.layer] {
+                for key in layer?.animationKeys() ?? [] where key.hasPrefix("navigation.slide.") { layer?.removeAnimation(forKey: key) }
+            }
             group.isHidden = !shows; group.alphaValue = 1; return
         }
         toolbar.layoutSubtreeIfNeeded()

@@ -27,7 +27,7 @@ impl Driver {
             );
             return Ok(());
         }
-        let seq = self.chief_seq + 1;
+        let seq = self.chief_seq.saturating_add(1);
         // Sealed before the seq moves: a state that does not seal is not sent.
         let state = match self.at_rest(stream, seq, state) {
             Ok(state) => state,

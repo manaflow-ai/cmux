@@ -89,15 +89,19 @@ export function guardedChatMenu(items: ChatMenuItem[], current: () => boolean): 
     (event?: E) => {
       if (current()) run(event);
     };
-  return items.map((item) =>
-    item === "separator"
-      ? item
-      : {
-          ...item,
-          ...(item.onSelect && { onSelect: guard(item.onSelect) }),
-          ...(item.children && {
-            children: item.children.map((child) => ({ ...child, onSelect: guard(child.onSelect) })),
-          }),
-        },
-  );
+  const out: ChatMenuItem[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item === "separator") {
+      out.push(item);
+      continue;
+    }
+    const next: Exclude<ChatMenuItem, "separator"> = { ...item };
+    if (item.onSelect) next.onSelect = guard(item.onSelect);
+    if (item.children) {
+      next.children = item.children.map((child) => ({ ...child, onSelect: guard(child.onSelect) }));
+    }
+    out.push(next);
+  }
+  return out;
 }
