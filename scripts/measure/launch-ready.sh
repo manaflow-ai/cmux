@@ -152,6 +152,10 @@
 # Per side: LR-SURFACE SIDE first=<home|tabs> home_page_drawn=N/M, the surface the launches showed first; an A/B whose
 # arms differ there prints LR-SURFACE-DIFF ...: not like for like.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 
 # preflight_host SCRIPT THRESHOLD WAIT_S: run the launch preflight, retrying transient system-indexer pressure while
 # stopping immediately when cmux-ci marks the host noisy. The preflight output is printed before either decision so the
@@ -351,7 +355,7 @@ main() {
     fi
     [[ "$dmg" == https://* ]] || { echo "LR no nightly DMG in the feed"; exit 3; }
     echo "LR dmg $dmg"
-    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-ready/1 -o "$out/head.dmg" "$dmg" || { echo "LR download failed"; exit 3; }
+    measure_download_nightly_dmg "$dmg" "$out/head.dmg" cmux-launch-ready/1 "LR" || { echo "LR download failed"; exit 3; }
   fi
   source scripts/ci/lib/signing-runtime-guard.sh
   cmux_signing_runtime_guard || exit 3
@@ -499,7 +503,7 @@ other_fetch() {
   echo "LR other $other"
   case "$other" in
     https://*.dmg)
-      curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-ready/1 -o "$out/other.dmg" "$other" \
+      measure_download_nightly_dmg "$other" "$out/other.dmg" cmux-launch-ready/1 "LR" \
         || { echo "LR-FAIL other download failed"; return 1; }
       mkdir -p "$out/mnt-other"
       hdiutil attach "$out/other.dmg" -nobrowse -readonly -mountpoint "$out/mnt-other" >/dev/null || { echo "LR-FAIL other attach failed"; return 1; }

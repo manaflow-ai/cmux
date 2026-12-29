@@ -103,6 +103,14 @@ cd "$(git rev-parse --show-toplevel)"
 here="$PWD"
 own_sha="$(git rev-parse HEAD)"
 . "$here/scripts/measure/arm-derived-data.sh"  # before an arm is checked out: a base may predate it
+if [[ -f "$here/scripts/measure/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$here/scripts/measure/build-cache-env.sh"
+fi
+if [[ -f "$here/scripts/measure/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$here/scripts/measure/nightly-dmg-cache.sh"
+fi
 base="" head="" rounds=5 chats="0,1,10" measure=60 trace=10 kinds="app,cef-gpu" cells="" unfocused=300 settings_open=0 chats_given=false home=0
 relaunch=0 app_env=() vmmap=1 chief_steady=60 chief_up=0 dmg="" peer=""
 for arg in "$@"; do
@@ -262,6 +270,9 @@ build_arm() {  # build_arm ARM SHA: checks the commit out here and builds its ta
   RUNNER_TEMP="$scratch" GITHUB_PATH="$scratch/bun-path-$arm" ./scripts/cmux-next/private-bun.sh || return 3
   local bun_path
   bun_path="$(tail -n 1 "$scratch/bun-path-$arm")"
+  if declare -F measure_configure_build_caches >/dev/null 2>&1; then
+    measure_configure_build_caches perf-idle-ab
+  fi
   CMUX_DERIVED_DATA="$(measure_arm_derived_data "$arm")" CMUX_DEV_BACKEND_MODE=local PATH="$bun_path:$PATH" \
     ./scripts/reload.sh --tag "idleab-$arm" --config bench --no-global-cli-links 2>&1 | tee "$log" | grep -E '^(==>|error:|App path)' || true
   local app
@@ -277,7 +288,7 @@ nightly_app() {  # nightly_app: the DMG (dmg=) copied into the scratch, as both 
       | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
   fi
   [[ "$url" == https://* ]] || { echo "IDLE-AB nightly: no DMG in the NIGHTLY feed" >&2; return 3; }
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-perf-idle-ab/1 -o "$scratch/in.dmg" "$url" \
+  measure_download_nightly_dmg "$url" "$scratch/in.dmg" cmux-perf-idle-ab/1 "IDLE-AB" \
     || { echo "IDLE-AB nightly: download of $url failed" >&2; return 3; }
   mnt="$scratch/mnt"; mkdir -p "$mnt" "$scratch/app"
   hdiutil attach "$scratch/in.dmg" -nobrowse -readonly -mountpoint "$mnt" >/dev/null || { echo "IDLE-AB nightly: attach failed" >&2; return 3; }

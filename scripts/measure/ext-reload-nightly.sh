@@ -16,6 +16,10 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
+if [[ -f "$root/scripts/measure/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$root/scripts/measure/nightly-dmg-cache.sh"
+fi
 out="$root/.build/ext-reload-nightly"
 rm -rf "$out" && mkdir -p "$out"
 dmg="" rounds=10
@@ -47,7 +51,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "ERN download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" cmux-ext-reload-nightly/1 "ERN" || { echo "ERN download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
