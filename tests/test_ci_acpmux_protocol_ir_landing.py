@@ -10,6 +10,7 @@ the land gate; scripts/ci/acpmux_protocol_ir_gate.py builds only when a schema i
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,45 @@ class RouterSelectsTheIrCheckTest(unittest.TestCase):
     def test_a_change_outside_acpmux_does_not_route_it(self) -> None:
         t = ci_steps.load()
         self.assertNotIn(STEP, ci_steps.nightly_gate_steps(t, ["docs/x.md", "webviews/src/app.ts"], ["linux"]))
+
+    def test_generator_and_base_replay_share_only_their_private_target(self) -> None:
+        # A parallel wire check may replace cmux-tui/target while Cargo is compiling.
+        step = ci_steps.load().steps[STEP]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / "scripts/ci"
+            scripts.mkdir(parents=True)
+            shared = root / "cmux-tui/target"
+            shared.mkdir(parents=True)
+            runner = root / "runner temp"
+            runner.mkdir()
+            wrapper = scripts / "new_red_only.sh"
+            wrapper.write_text('#!/bin/bash\nshift 2\n"$@" || { rc=$?; "$@"; exit "$rc"; }\n')
+            wrapper.chmod(0o755)
+            (scripts / "cargo-mem-env.sh").write_text("export MEM_GUARD=on\n")
+            (scripts / "cmux-tui-test-target.sh").write_text('echo unexpected-restore\n')
+            (scripts / GATE.name).write_text(
+                "import os, sys\n"
+                "from pathlib import Path\n"
+                "assert os.environ['MEM_GUARD'] == 'on' and os.environ['CARGO_INCREMENTAL'] == '0'\n"
+                "target = Path(os.environ['CARGO_TARGET_DIR'])\n"
+                "assert target.is_dir() and target.is_absolute()\n"
+                "print(target)\n"
+                "sys.exit(int(os.environ['GATE_RC']))\n"
+            )
+            for code in (0, 42):
+                with self.subTest(code=code):
+                    env = dict(os.environ, RUNNER_TEMP=str(runner), CARGO_TARGET_DIR=str(shared), GATE_RC=str(code))
+                    result = subprocess.run(["bash", "-ec", step.run], cwd=root, env=env,
+                                            capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    paths = result.stdout.splitlines()
+                    self.assertEqual(len(paths), 2 if code else 1, result.stdout)
+                    self.assertEqual(len(set(paths)), 1)
+                    target = Path(paths[0])
+                    self.assertEqual(target.parent, runner)
+                    self.assertFalse(target.exists())
+                    self.assertTrue(shared.is_dir())
 
 
 class GateBuildsOnlyForSchemaInputsTest(unittest.TestCase):
