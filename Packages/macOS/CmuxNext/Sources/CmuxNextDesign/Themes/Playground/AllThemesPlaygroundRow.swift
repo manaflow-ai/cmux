@@ -30,8 +30,20 @@ final class AllThemesPlaygroundRow: NSView {
         }
     }
 
+    struct GroundPathKey: Equatable {
+        let rect: NSRect
+        let radius: CGFloat
+    }
+
+    struct ChipPathsKey: Equatable {
+        let frames: [NSRect]
+        let radius: CGFloat
+    }
+
     /// The chip frames of the last layout, in the row's coordinates (top-left origin).
     private(set) var chipFrames: [NSRect] = []
+    private(set) var cachedGroundPath: (key: GroundPathKey, path: NSBezierPath)?
+    private(set) var cachedChipPaths: (key: ChipPathsKey, chips: [(fill: NSBezierPath, ring: NSBezierPath)])?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -102,14 +114,46 @@ final class AllThemesPlaygroundRow: NSView {
 
     // MARK: Drawing
 
+    private func groundPath(for rect: NSRect, radius: CGFloat) -> NSBezierPath {
+        let key = GroundPathKey(rect: rect, radius: radius)
+        if let cached = cachedGroundPath, cached.key == key { return cached.path }
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        cachedGroundPath = (key, path)
+        return path
+    }
+
+    private func chipPaths(radius: CGFloat) -> [(fill: NSBezierPath, ring: NSBezierPath)] {
+        let key = ChipPathsKey(frames: chipFrames, radius: radius)
+        if let cached = cachedChipPaths, cached.key == key { return cached.chips }
+        let ringRadius = max(0, radius - 1)
+        let chips = chipFrames.map { frame -> (fill: NSBezierPath, ring: NSBezierPath) in
+            let fill = NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius)
+            let ring = NSBezierPath(roundedRect: frame.insetBy(dx: 1, dy: 1), xRadius: ringRadius, yRadius: ringRadius)
+            ring.lineWidth = 2
+            return (fill, ring)
+        }
+        cachedChipPaths = (key, chips)
+        return chips
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let entry else { return }
         let ground = NSRect(x: Self.margin, y: 0, width: max(0, bounds.width - 2 * Self.margin), height: bounds.height)
         entry.background.withAlpha(1).nsColor.setFill()
-        NSBezierPath(roundedRect: ground, xRadius: Metrics.surfaceCornerRadius, yRadius: Metrics.surfaceCornerRadius).fill()
+        groundPath(for: ground, radius: Metrics.surfaceCornerRadius).fill()
         drawLabels(entry, in: ground)
-        for (frame, sample) in zip(chipFrames, entry.samples) where frame.intersects(dirtyRect) {
-            drawChip(sample, in: frame)
+        let chipRadius = Metrics.controlCornerRadius
+        let paths = chipPaths(radius: chipRadius)
+        let contrastFont = Self.contrastFont
+        let sampleFont = Self.sampleFont
+        let aaSize = ("Aa" as NSString).size(withAttributes: [.font: sampleFont])
+        let errorColor = StatusDotHue.error.hue(isDark: false).nsColor
+        let ctx = NSGraphicsContext.current?.cgContext
+        for (index, sample) in entry.samples.enumerated() where index < chipFrames.count {
+            let frame = chipFrames[index]
+            guard frame.intersects(dirtyRect) else { continue }
+            drawChip(sample, in: frame, paths: paths[index], contrastFont: contrastFont,
+                     sampleFont: sampleFont, aaSize: aaSize, errorColor: errorColor, context: ctx)
         }
     }
 
@@ -132,22 +176,24 @@ final class AllThemesPlaygroundRow: NSView {
         }
     }
 
-    private func drawChip(_ sample: ThemeElementSample, in frame: NSRect) {
-        let radius = Metrics.controlCornerRadius
+    private func drawChip(_ sample: ThemeElementSample, in frame: NSRect, paths: (fill: NSBezierPath, ring: NSBezierPath),
+                          contrastFont: NSFont, sampleFont: NSFont, aaSize: NSSize, errorColor: NSColor, context: CGContext?) {
         sample.surface.nsColor.setFill()
-        NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius).fill()
+        paths.fill.fill()
         let ink = sample.ink.nsColor
         let contrast = NSAttributedString(string: String(format: "%.1f", sample.contrast),
-                                          attributes: [.font: Self.contrastFont, .foregroundColor: ink])
+                                          attributes: [.font: contrastFont, .foregroundColor: ink])
         let contrastSize = contrast.size()
         let isText = sample.minimum >= ThemeTokens.minimumTextContrast
-        let mark = NSAttributedString(string: "Aa", attributes: [.font: Self.sampleFont, .foregroundColor: ink])
-        let markHeight = isText ? mark.size().height : 14
+        let markHeight = isText ? aaSize.height : 14
         // The mark over the contrast, one point apart, centered in the chip.
         var y = frame.midY - (markHeight + 1 + contrastSize.height) / 2
         if isText {
-            let size = mark.size()
-            mark.draw(at: NSPoint(x: frame.midX - size.width / 2, y: y))
+            ("Aa" as NSString).draw(at: NSPoint(x: frame.midX - aaSize.width / 2, y: y),
+                                    withAttributes: [.font: sampleFont, .foregroundColor: ink])
+        } else if let context {
+            context.setFillColor(ink.cgColor)
+            context.fillEllipse(in: CGRect(x: frame.midX - 4, y: y + 3, width: 8, height: 8))
         } else {
             ink.setFill()
             NSBezierPath(ovalIn: NSRect(x: frame.midX - 4, y: y + 3, width: 8, height: 8)).fill()
@@ -155,9 +201,7 @@ final class AllThemesPlaygroundRow: NSView {
         y += markHeight + 1
         contrast.draw(at: NSPoint(x: frame.midX - contrastSize.width / 2, y: y))
         guard !sample.passes else { return }
-        StatusDotHue.error.hue(isDark: false).nsColor.setStroke()
-        let ring = NSBezierPath(roundedRect: frame.insetBy(dx: 1, dy: 1), xRadius: radius - 1, yRadius: radius - 1)
-        ring.lineWidth = 2
-        ring.stroke()
+        errorColor.setStroke()
+        paths.ring.stroke()
     }
 }
