@@ -103,8 +103,21 @@ const UNIT_OF_KIND: Record<CloudLimitKind, CloudLimitUnit> = {
 /// The NEXT plans, smallest first: an upgrade is only ever to a plan above the one the refusal names.
 const LADDER: readonly CloudPlanId[] = ["next_plus", "next_pro", "next_max"];
 
+const EMPTY_RECORD: Record<string, unknown> = {};
+const USD_OPTS: Intl.NumberFormatOptions = { style: "currency", currency: "USD" };
+const MINUTE_UNIT_OPTS: Intl.NumberFormatOptions = {
+  style: "unit",
+  unit: "minute",
+  unitDisplay: "short",
+  maximumFractionDigits: 0,
+};
+const WHOLE_NUMBER_OPTS: Intl.NumberFormatOptions = { maximumFractionDigits: 0 };
+const PERCENT_OPTS: Intl.NumberFormatOptions = { style: "percent", maximumFractionDigits: 0 };
+const RESET_DATE_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+const MULTIPLE_OPTS: Intl.NumberFormatOptions = { maximumFractionDigits: 1 };
+
 const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : EMPTY_RECORD;
 /// A finite amount that is not negative; anything else is not said.
 const amount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -211,12 +224,9 @@ const HEADLINE: Record<CloudLimitKind, StringKey> = {
 };
 
 function shown(unit: CloudLimitUnit, value: number, language?: string): string {
-  if (unit === "usd") return intl.NumberFormat(language, { style: "currency", currency: "USD" }).format(value);
-  if (unit === "minutes")
-    return intl
-      .NumberFormat(language, { style: "unit", unit: "minute", unitDisplay: "short", maximumFractionDigits: 0 })
-      .format(value);
-  return intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(value);
+  if (unit === "usd") return intl.NumberFormat(language, USD_OPTS).format(value);
+  if (unit === "minutes") return intl.NumberFormat(language, MINUTE_UNIT_OPTS).format(value);
+  return intl.NumberFormat(language, WHOLE_NUMBER_OPTS).format(value);
 }
 
 /// The card's words: what was hit, then how much is used and when it resets where the server said.
@@ -242,7 +252,7 @@ export function cloudLimitWords(
       ? undefined
       : model
         ? t("cloudLimit.usedPercent", {
-            percent: intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 0 }).format(fraction),
+            percent: intl.NumberFormat(language, PERCENT_OPTS).format(fraction),
           })
         : t("cloudLimit.used", {
             used: shown(unit, limit.used!, language),
@@ -250,7 +260,7 @@ export function cloudLimitWords(
           });
   const resets = limit.resetsAt
     ? t("cloudLimit.resets", {
-        when: intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(limit.resetsAt),
+        when: intl.DateTimeFormat(language, RESET_DATE_OPTS).format(limit.resetsAt),
       })
     : undefined;
   // Which of the plan's windows it is: a rolling one in hours (5, or 168 said as the week); none said is the month.
@@ -259,7 +269,7 @@ export function cloudLimitWords(
     : limit.windowHours === 168
       ? t("cloudLimit.windowWeek")
       : t("cloudLimit.windowHours", {
-          hours: intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(limit.windowHours),
+          hours: intl.NumberFormat(language, WHOLE_NUMBER_OPTS).format(limit.windowHours),
         });
   // Whose it is, when it is not the person's own: someone else's use counts too.
   const scope =
@@ -273,7 +283,7 @@ export function cloudLimitWords(
   const credits =
     limit.credits?.balance !== undefined && limit.credits.balance > 0
       ? t("cloudLimit.creditsLeft", {
-          credits: intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(limit.credits.balance),
+          credits: intl.NumberFormat(language, WHOLE_NUMBER_OPTS).format(limit.credits.balance),
         })
       : undefined;
   const out: {
@@ -301,9 +311,7 @@ export function cloudLimitWords(
 
 /// "5x": the multiple as the switch button says it.
 export const cloudLimitMultiple = (limit: CloudLimit, language?: string): string | undefined =>
-  limit.retainedMultiplier
-    ? intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(limit.retainedMultiplier)
-    : undefined;
+  limit.retainedMultiplier ? intl.NumberFormat(language, MULTIPLE_OPTS).format(limit.retainedMultiplier) : undefined;
 
 /// The fraction of the limit used, for a bar; none without both numbers.
 export function cloudLimitFraction(limit: CloudLimit): number | undefined {
