@@ -204,9 +204,25 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
       else next.add(key);
       return next;
     });
-  const folderKeys = (nodes: MenuNode[]): string[] =>
-    nodes.flatMap((node) => (isFolder(node) ? [node.key, ...folderKeys(node.items)] : []));
-  const allOpen = folderKeys(layout.items).every((key) => open.has(key));
+  const collectFolderKeys = (nodes: MenuNode[], out: string[]): string[] => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i]!;
+      if (isFolder(node)) {
+        out.push(node.key);
+        collectFolderKeys(node.items, out);
+      }
+    }
+    return out;
+  };
+  const folderKeys = (nodes: MenuNode[]): string[] => collectFolderKeys(nodes, []);
+  const allFoldersOpen = (nodes: MenuNode[]): boolean => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i]!;
+      if (isFolder(node) && (!open.has(node.key) || !allFoldersOpen(node.items))) return false;
+    }
+    return true;
+  };
+  const allOpen = allFoldersOpen(layout.items);
 
   /** Where the node at `path` can move: the top level, then every submenu, as menu rows. */
   const moveChoices = (path: Path) => {

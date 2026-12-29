@@ -1,3 +1,4 @@
+public import CmuxNextRemoteView
 import Foundation
 
 #if DEBUG

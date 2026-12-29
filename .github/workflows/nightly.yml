@@ -317,7 +317,7 @@ jobs:
           NIGHTLY_VM_POOL: .github/macos-vm-pool.json
           NIGHTLY_VM_IMAGES: scripts/fuzz/macos-matrix/images.json
           GITHUB_TOKEN: ${{ github.token }}
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
+          CI_RUNNER_STATE: &shr-v6-4 ${{ vars.CI_RUNNER_STATE }}
           CI_NIGHTLY_MINI: ${{ vars.CI_NIGHTLY_MINI }}
           CI_NIGHTLY_MINI_BUILDER: ${{ vars.CI_NIGHTLY_MINI_BUILDER }}
           CI_NIGHTLY_ONLY_RUNNER: ${{ vars.CI_NIGHTLY_ONLY_RUNNER }}
@@ -512,7 +512,7 @@ jobs:
         timeout-minutes: 1
         uses: &a-app-token actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: &glaeda-app-with-2
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          app-id: &shr-v6-3 ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-contents: read
           permission-actions: read
@@ -522,7 +522,7 @@ jobs:
         env:
           POOL: ${{ steps.decide-spare-token-pool.outputs.token }}
           MINT: ${{ steps.decide-spare-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: &emit-token echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Decide whether a nightly build is needed
         id: decide
         uses: &a-github-script actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -669,8 +669,8 @@ jobs:
         with: &release-app-with
           app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          owner: &shr-v6-1 ${{ github.repository_owner }}
+          repositories: &shr-v6-0 ${{ github.event.repository.name }}
           permission-contents: write
           permission-workflows: write
       - name: Move nightly-next
@@ -1085,7 +1085,7 @@ jobs:
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+        run: &shr-v6-6 bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
       - name: Set up Bun
         uses: &a-setup-bun oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with: &bun-options
@@ -1233,7 +1233,7 @@ jobs:
         timeout-minutes: 1
         uses: *a-app-token
         with: &glaeda-app-with
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          app-id: *shr-v6-3
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
@@ -1264,7 +1264,7 @@ jobs:
         timeout-minutes: 1
         uses: *a-app-token
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          app-id: *shr-v6-3
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
       - name: Routing read token (snapshot-read-token)
@@ -1273,7 +1273,7 @@ jobs:
         env:
           POOL: ${{ steps.snapshot-read-token-pool.outputs.token }}
           MINT: ${{ steps.snapshot-read-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: *emit-token
       - name: Mint the Intel RC xl-pick token
         id: rc-route-token
         if: startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && contains(needs.decide.outputs.compile_archs, 'x86_64') && vars.GLAEDA_ROUTE_APP_ID != ''
@@ -1287,7 +1287,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
+          CI_RUNNER_STATE: *shr-v6-4
           ROUTE_TOKEN: ${{ steps.rc-route-token.outputs.token }}
         run: python3 .publish-tooling/scripts/ci/nightly_build_runner.py rc-xl
       - name: Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label
@@ -1297,7 +1297,7 @@ jobs:
         timeout-minutes: 4
         env:
           VERIFY_XCODE_27_2: ${{ inputs.verify_xcode_27_2 && needs.decide.outputs.build_only == 'true' }}
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
+          CI_RUNNER_STATE: *shr-v6-4
           ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
           SNAPSHOT_TOKEN: ${{ steps.snapshot-read-token.outputs.token || github.token }}
           NIGHTLY_ONLY_LABEL: ${{ vars.CI_NIGHTLY_ONLY_RUNNER }}
@@ -1381,7 +1381,7 @@ jobs:
         timeout-minutes: 1
         uses: *a-app-token
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          app-id: *shr-v6-3
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
           permission-contents: read
@@ -1391,7 +1391,7 @@ jobs:
         env:
           POOL: ${{ steps.resume-read-token-pool.outputs.token }}
           MINT: ${{ steps.resume-read-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: *emit-token
       - name: Restore the original unsigned nightly inputs
         if: inputs.nightly_next_unsigned_run != ''
         id: resume
@@ -1650,7 +1650,7 @@ jobs:
           CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
           PREFETCH_GH_TOKEN: ${{ github.token }}
           CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.commit }}
-          CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
+          CMUX_TUI_CLIENT_CACHE: &shr-v6-ctui ${{ runner.temp }}/cmux-tui-client
         run: bash scripts/ci/nightly-steps/app-fetch-tree-companions.sh
       - &x19
         name: Stand in for the acpmux companion while the tree publishes
@@ -1675,7 +1675,7 @@ jobs:
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}  # request-tree-publish.sh's dispatch (actions: write)
           CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
-          CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
+          CMUX_TUI_CLIENT_CACHE: *shr-v6-ctui
           TRACK: *same-decide-track-4
         run: bash scripts/ci/nightly-steps/app-prefetch-pending-cmux-tui.sh start
       - &x21
@@ -1766,7 +1766,7 @@ jobs:
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+        run: *shr-v6-6
       - &x26
         name: Set up Bun (cmux-next web bundles)
         if: *shared-if-7
@@ -1780,7 +1780,7 @@ jobs:
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+        run: *shr-v6-6
       - &one-x26-webview
         name: Set up Bun (cmux-next web bundles)
         if: *one-webview-bun-if
@@ -1894,7 +1894,7 @@ jobs:
         timeout-minutes: 1
         uses: *a-app-token
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          app-id: &shr-v6-7 ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: read
       - name: App token (golden-shadow-token)
@@ -1903,7 +1903,7 @@ jobs:
         env:
           POOL: ${{ steps.golden-shadow-token-pool.outputs.token }}
           MINT: ${{ steps.golden-shadow-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: *emit-token
 
       - name: Build nightly app (Release)
         if: *same-if-1
@@ -2042,7 +2042,7 @@ jobs:
         timeout-minutes: 1
         uses: *a-app-token
         with: &bot-app-with-2
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          app-id: *shr-v6-7
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
       - &x46
@@ -2057,7 +2057,7 @@ jobs:
           CMUX_TUI_TREE_READ_SPARES: *tree-read-spares
           CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.commit }}
           CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
-          CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
+          CMUX_TUI_CLIENT_CACHE: *shr-v6-ctui
           TREE_PENDING: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_pending }}
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           TREE_FALLBACK: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_fallback }}
@@ -2446,7 +2446,7 @@ jobs:
         timeout-minutes: 1
         uses: *a-app-token
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          app-id: *shr-v6-3
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-contents: read
       - name: Routing read token (choose-read-token)
@@ -2455,7 +2455,7 @@ jobs:
         env:
           POOL: ${{ steps.choose-read-token-pool.outputs.token }}
           MINT: ${{ steps.choose-read-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: *emit-token
       - name: Choose the build commit
         id: build
         env:
@@ -2528,7 +2528,7 @@ jobs:
         env:
           TREE_PENDING: ${{ steps.pending.outputs.tree_pending }}
           TREE_KEY: ${{ steps.pending.outputs.key }}
-          BUILD_SHA: ${{ steps.build.outputs.build_sha }}
+          BUILD_SHA: &shr-v6-10 ${{ steps.build.outputs.build_sha }}
         run: python3 scripts/ci/nightly_tree_source.py dependency
       - name: Upload pending tree dependency
         if: steps.tree-source.outputs.name != ''
@@ -2546,7 +2546,7 @@ jobs:
         if: (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job != 'true'  # only build-nightly-app reads it
         continue-on-error: true
         env:
-          BUILD_SHA: ${{ steps.build.outputs.build_sha }}
+          BUILD_SHA: *shr-v6-10
           ARCHS: *same-nightly-compile-archs-14
         run: bash scripts/ci/nightly-steps/chief-input-key.sh
       - name: Source key of the iPhone host
@@ -2554,7 +2554,7 @@ jobs:
         if: (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && inputs.nightly_next_unsigned_run == ''
         continue-on-error: true
         env:
-          BUILD_SHA: ${{ steps.build.outputs.build_sha }}
+          BUILD_SHA: *shr-v6-10
           ARCHS: ${{ needs.decide.outputs.compile_archs }}
         run: bash scripts/ci/nightly-steps/mobile-host-source-key.sh
       - name: Pack signing inputs and license source facts
@@ -2563,7 +2563,7 @@ jobs:
         shell: bash
         timeout-minutes: 10
         env:
-          BUILD_SHA: ${{ steps.build.outputs.build_sha }}
+          BUILD_SHA: *shr-v6-10
         run: >-
           python3 -I .github/scripts/nightly/nightly_state_machine.py pack-signing-inputs
           --init-cmd "bash scripts/ci/init-submodule.sh ghostty-next"
@@ -2599,7 +2599,7 @@ jobs:
   check-nightly-webviews:
     name: nightly webview checks
     needs: [decide, resolve-nightly-cmux-tui-client]
-    if: needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != '' && needs.decide.outputs.one_job != 'true'
+    if: needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != '' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.one_job != 'true'
     runs-on: &nightly-own-linux-runner ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux-nightly' }}
     timeout-minutes: 20
     permissions:
@@ -2636,13 +2636,13 @@ jobs:
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ failure() && steps.checks.outcome == 'failure' }}
-        run: python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
+        run: &fixit-signal python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
 
   # Why: jobs/check-nightly-app-store-shelf.md
   check-nightly-app-store-shelf:
     name: nightly App Store shelf
     needs: [decide, resolve-nightly-cmux-tui-client]
-    if: needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != ''
+    if: needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != '' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'
     runs-on: &nightly-jit-runs-on ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}
     timeout-minutes: 45
     permissions:
@@ -2650,6 +2650,8 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CMUX_GHOSTTY_SRC: ""
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     outputs:
       sha: ${{ steps.shelf.outcome == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
       red: ${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}
@@ -2784,7 +2786,7 @@ jobs:
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.checks.outcome == 'failure' }}
-        run: python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
+        run: *fixit-signal
       - name: Note the red webview checks as a stale part
         if: ${{ !cancelled() && steps.checks.outcome == 'failure' && vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: bash scripts/ci/nightly-steps/stale-part.sh webview-checks "the webview checks failed on ${{ needs.decide.outputs.head_sha }}; the nightly publishes anyway"
@@ -3145,10 +3147,10 @@ jobs:
       CHANNEL_URL_SCHEME: ${{ needs.decide.outputs.url_scheme }}
       CHANNEL_DMG_PREFIX: &same-channel-dmg-prefix-10 ${{ needs.decide.outputs.dmg_prefix }}
       CHANNEL_RELEASE_TAG: *release-tag
-      CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
+      CHANNEL_FEED_BASE: &shr-v6-5 ${{ needs.decide.outputs.feed_base }}
       CHANNEL_ENTITLEMENTS: *same-nightly-product-entitlements-61
       CHANNEL_ICON_NAME: *channel-icon-name
-      NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+      NIGHTLY_COMPONENT_GATES: &shr-v6-ncg ${{ vars.NIGHTLY_COMPONENT_GATES }}
       CHANNEL_APP_PATH: build-universal/Build/Products/Release/${{ needs.decide.outputs.app_name }}.app
     steps:
       - *hold-the-whole-mac
@@ -3193,7 +3195,7 @@ jobs:
         env:
           BUILD_SHA: *build-sha
           ADMITTED_ATTEMPT: ${{ needs.admit-manual-nightly-next-source.outputs.attempt }}
-          NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
+          NIGHTLY_FEEDS: &shr-v6-9 ${{ needs.decide.outputs.feeds }}
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
@@ -3293,7 +3295,7 @@ jobs:
         env: &nightly-env-dup-1
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-        run: ./scripts/ci/signing-keychain.sh create
+        run: &shr-v6-2 ./scripts/ci/signing-keychain.sh create
       - name: Embed channel provisioning profile
         if: needs.decide.outputs.profile_channel != '' && steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
         env: &next-profile-inputs
@@ -3352,7 +3354,7 @@ jobs:
       - &x66
         name: Delete signing keychain before runtime checks
         if: &admitted-keychain-cleanup always() && (github.job == 'nightly-next-one' || env.CMUX_SIGNER_INPUTS_ADMITTED == 'true')
-        run: ./scripts/ci/signing-keychain.sh delete
+        run: &shr-v6-11 ./scripts/ci/signing-keychain.sh delete
       - name: Start the signed-app checks (they run during notarization)
         id: start-signed-app-checks
         if: ${{ !env.LEFT_SLOT }}
@@ -3370,7 +3372,7 @@ jobs:
       - name: Import signing cert for the DMG signature
         if: steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
         env: *nightly-env-dup-1
-        run: ./scripts/ci/signing-keychain.sh create
+        run: *shr-v6-2
       - name: Notarize app ticket through final DMG
         id: notarize-nightly
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
@@ -3438,7 +3440,7 @@ jobs:
       - &x69
         name: Delete signing keychain after the DMG signature
         if: *admitted-keychain-cleanup
-        run: ./scripts/ci/signing-keychain.sh delete
+        run: *shr-v6-11
       - name: Seal the notarized Nightly checkpoint
         id: checkpoint-seal
         if: >-
@@ -3631,7 +3633,7 @@ jobs:
       CHANNEL_RELEASE_TAG: *release-tag
       CHANNEL_APP_PATH: signed/${{ needs.decide.outputs.app_name }}.app
       CHANNEL_ENTITLEMENTS: *same-nightly-product-entitlements-61
-      NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+      NIGHTLY_COMPONENT_GATES: *shr-v6-ncg
     steps:
       - *github-token-for-git
       - *nightly-source-mirror
@@ -3892,7 +3894,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
+          CI_RUNNER_STATE: *shr-v6-4
           ENABLED: ${{ vars.CI_SIGN_OWNED }}
           PICK_ON_RERUN: "1"
           DRAIN_ANYWAY: "1"
@@ -4054,7 +4056,7 @@ jobs:
         run: bash scripts/create-dmg-kit.sh run bash scripts/ci/nightly-steps/recover-continue-pending-notarization.sh
       - name: Delete the stapled-app DMG signing keychain
         if: always()
-        run: ./scripts/ci/signing-keychain.sh delete
+        run: *shr-v6-11
       - name: Generate the recovered Sparkle appcast
         if: steps.continue.outputs.accepted == 'true'
         env:
@@ -4761,7 +4763,7 @@ jobs:
       TRACK: *same-decide-track-4
       CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
       CHANNEL_RELEASE_TAG: *release-tag
-      CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
+      CHANNEL_FEED_BASE: *shr-v6-5
       PUBLISH_TOOLING: &pub-tooling ${{ github.workspace }}/.publish-tooling/scripts
     steps:
       - *clean-owned-workdir
@@ -4850,8 +4852,8 @@ jobs:
         with:
           app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          owner: *shr-v6-1
+          repositories: *shr-v6-0
           permission-contents: write
       - &gh-app-install-tooling
         name: Send this job's gh calls as the release App, github.token as the fallback
@@ -4898,7 +4900,7 @@ jobs:
         env:
           VARIANTS: ${{ needs.decide.outputs.variants }}
           OPTIONAL_VARIANTS: ${{ needs.decide.outputs.optional_variants }}
-          NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
+          NIGHTLY_FEEDS: *shr-v6-9
           SOURCE: ${{ steps.source.outputs.source }}
         run: bash .publish-tooling/scripts/nightly/publish-choose-variants.sh
       - name: Restore RC DMG aliases for publication
@@ -4956,9 +4958,9 @@ jobs:
         timeout-minutes: 1
         uses: *a-app-token
         with: &bot-app-with
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          app-id: *shr-v6-7
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
+          owner: *shr-v6-1
           repositories: cmuxterm-hq
           permission-contents: read
       - &private-names-fetch
@@ -5013,8 +5015,8 @@ jobs:
         with: &release-app-with-2
           app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          owner: *shr-v6-1
+          repositories: *shr-v6-0
       - &x88
         name: Read the Dev ring switch live
         id: ring
@@ -5039,7 +5041,7 @@ jobs:
           REQUIRED: *same-required-52
           SOURCE: ${{ steps.source.outputs.source }}
           BUILD_SHA: *source-sha
-          NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+          NIGHTLY_COMPONENT_GATES: *shr-v6-ncg
           WEBVIEW_RUN_ID: ${{ github.run_id }}
           RECOVERED_RUN_ID: ${{ steps.source.outputs.run_id }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-final-gate.sh
@@ -5066,8 +5068,8 @@ jobs:
         with:
           app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          owner: *shr-v6-1
+          repositories: *shr-v6-0
           permission-contents: write
           permission-workflows: write
       - name: Publish verified nightly release metadata
@@ -5490,8 +5492,8 @@ jobs:
         with:
           app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          owner: *shr-v6-1
+          repositories: *shr-v6-0
           permission-contents: read
       - *gh-app-install-tooling
       - *wait-through-github-api-rate-l-2
@@ -5728,7 +5730,7 @@ jobs:
         env:
           CHANNEL_FEED_BASE: ${{ needs.published-build.outputs.feed_base }}
           DELTA_INPUT_DIR: nightly-delta/input
-        run: bash scripts/nightly/deltas-variant-from-feed.sh
+        run: &deltas-variant-from-feed bash scripts/nightly/deltas-variant-from-feed.sh
       - name: Download published variant
         id: variant-download
         if: steps.variant-feed.outcome != 'success'
@@ -5748,8 +5750,16 @@ jobs:
         timeout-minutes: 15
         uses: *a-download
         with: *generate-deltas-variant-download
+      - name: Download prebuilt delta archive in parallel
+        id: prebuilt-deltas-parallel
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "cmux-nightly-prebuilt-deltas-${NIGHTLY_VARIANT}" --out nightly-delta/prebuilt --connections 16
       - name: Download the prebuilt deltas
         id: prebuilt-deltas-download
+        if: steps.prebuilt-deltas-parallel.outcome != 'success'
         continue-on-error: true
         timeout-minutes: 5
         uses: *a-download
@@ -5757,7 +5767,7 @@ jobs:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
           path: nightly-delta/prebuilt
       - name: Build every delta here when the prebuilt ones did not arrive whole
-        if: "!cancelled() && steps.prebuilt-deltas-download.outcome == 'failure'"
+        if: "!cancelled() && steps.prebuilt-deltas-parallel.outcome != 'success' && steps.prebuilt-deltas-download.outcome == 'failure'"
         run: rm -rf nightly-delta/prebuilt
       - name: Generate deltas and revised appcast
         env:
@@ -5964,7 +5974,7 @@ jobs:
         id: acquire
         env:
           BUILD_SHA: *build-sha
-          NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
+          NIGHTLY_FEEDS: *shr-v6-9
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
@@ -6074,7 +6084,7 @@ jobs:
         env:
           POOL: ${{ steps.pick-spare-token-pool.outputs.token }}
           MINT: ${{ steps.pick-spare-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: *emit-token
       - name: Mint a live runner read token for the pick (pick-live-runners-token)
         id: pick-live-runners-token
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
@@ -6082,7 +6092,7 @@ jobs:
         timeout-minutes: 1
         uses: *a-app-token
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          app-id: *shr-v6-3
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
@@ -6091,7 +6101,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
+          CI_RUNNER_STATE: *shr-v6-4
           NIGHTLY_NEXT_SIGNER_ORDER: ${{ vars.NIGHTLY_NEXT_SIGNER_ORDER }}
           NIGHTLY_NEXT_SIGNER_EXCLUDE: ${{ vars.NIGHTLY_NEXT_SIGNER_EXCLUDE }}
           NIGHTLY_NEXT_SIGNER_LOAD: ${{ vars.NIGHTLY_NEXT_SIGNER_LOAD }}
@@ -6122,7 +6132,16 @@ jobs:
       - *nightly-scripts-download
       - *admit-signer-scripts
       - *claim-publication-mac
+      - name: Download published variant from CDN feed
+        id: variant-feed
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          CHANNEL_FEED_BASE: ${{ needs.published-build.outputs.feed_base }}
+          DELTA_INPUT_DIR: nightly-pkg/input
+        run: *deltas-variant-from-feed
       - name: Download published variant
+        if: steps.variant-feed.outcome != 'success'
         continue-on-error: true
         timeout-minutes: 10
         uses: *a-download
@@ -6133,7 +6152,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: Import signing cert for the .pkg
         env: *nightly-env-dup-1
-        run: ./scripts/ci/signing-keychain.sh create
+        run: *shr-v6-2
       - name: Build, sign, notarize and upload the pre-warming .pkg
         timeout-minutes: 50
         env: &next-pkg-env
@@ -6193,7 +6212,7 @@ jobs:
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}
-        run: python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
+        run: *fixit-signal
       - *lint-report
   # Why: jobs/nightly-next-one.md
   nightly-next-one:
@@ -6266,13 +6285,13 @@ jobs:
       CHANNEL_URL_SCHEME: ${{ needs.decide.outputs.url_scheme }}
       CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
       CHANNEL_RELEASE_TAG: *release-tag
-      CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
+      CHANNEL_FEED_BASE: *shr-v6-5
       CHANNEL_ENTITLEMENTS: *same-nightly-product-entitlements-61
       NIGHTLY_LEGACY_VARIANT: universal
       NIGHTLY_FEEDS: appcast-arm64.xml
       NIGHTLY_TRACK: *same-decide-track-4
       PUBLISH_TOOLING: *pub-tooling
-      NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+      NIGHTLY_COMPONENT_GATES: *shr-v6-ncg
     steps:
       - *hold-the-whole-mac
       - *clear-stale-git-locks-self-hos-2
@@ -6334,7 +6353,7 @@ jobs:
       - name: Refuse stray processes before the source adoption
         id: adopt-source-fence
         if: needs.admit-nightly-next-source.result == 'success'
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: &refuse-stray python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
       - name: Adopt the Nightly build source reservation
         id: adopt-source
         if: steps.adopt-source-fence.outcome == 'success'
@@ -6357,8 +6376,8 @@ jobs:
         with:
           app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          owner: *shr-v6-1
+          repositories: *shr-v6-0
           permission-contents: read
       - name: Checkout build ref (warm nightly-next builder)
         if: *warm-checkout-if
@@ -6618,7 +6637,7 @@ jobs:
         run: s=scripts/ci/nightly-steps/install-create-dmg.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash -e "$s"
       - name: Refuse stray processes before secrets
         if: ${{ !env.LEFT_SLOT }}
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: *refuse-stray
       - name: Fetch the published Chromium framework
         if: ${{ !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/sign-fetch-published-chromium.sh start "$RUNNER_TEMP/cef-reuse"
@@ -6694,7 +6713,7 @@ jobs:
       - name: Import signing cert
         if: &sign-fresh steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
         env: *nightly-env-dup-1
-        run: ./scripts/ci/signing-keychain.sh create
+        run: *shr-v6-2
       - name: Embed channel provisioning profile
         if: needs.decide.outputs.profile_channel != '' && steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
         env: *next-profile-inputs
@@ -6716,7 +6735,7 @@ jobs:
       - name: Import signing cert for the DMG signature
         if: *sign-fresh
         env: *nightly-env-dup-1
-        run: ./scripts/ci/signing-keychain.sh create
+        run: *shr-v6-2
       - name: Ask main's nightly-next tick at notarization
         if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && !env.LEFT_SLOT
         continue-on-error: true
@@ -6848,7 +6867,7 @@ jobs:
             || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$RUNNER_TEMP/nightly-helper-builds" size-budget
       - name: Refuse stray processes before the Sparkle key
         if: ${{ !env.LEFT_SLOT }}
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: *refuse-stray
       - *x71
       - name: Put this build's appcast and deltas beside the final DMG
         if: ${{ !env.LEFT_SLOT }}
@@ -6875,7 +6894,7 @@ jobs:
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" source
       - name: Refuse stray processes before secrets (publication)
         if: ${{ !env.LEFT_SLOT }}
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: *refuse-stray
       - *gh-app-token-write
       - *gh-app-install-tooling
       - *x80
@@ -6904,7 +6923,7 @@ jobs:
           SOURCE: own
           BUILD_SHA: *source-sha
           WEBVIEW_CHECK: ${{ needs.nightly-next-one-presign.outputs.webview_check }}
-          NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+          NIGHTLY_COMPONENT_GATES: *shr-v6-ncg
           WEBVIEW_CHECK_SHA: ${{ needs.nightly-next-one-presign.outputs.webview_check == 'success' && steps.source.outputs.build_sha || '' }}
           RECOVERED_RUN_ID: ""
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-final-gate.sh
@@ -7016,7 +7035,7 @@ jobs:
       - name: Refuse stray processes before the notary key
         id: one-pkg-fence
         if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING && vars.NIGHTLY_NEXT_PKG != 'off' && vars.NIGHTLY_NEXT_PKG_IN_ONE != 'off'"
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: *refuse-stray
       - name: Build, sign, notarize and upload the pre-warming .pkg
         id: one-pkg
         if: "steps.one-pkg-fence.outcome == 'success'"
@@ -7115,7 +7134,7 @@ jobs:
           SHADOW_DEPTH: "40"
           SHADOW_PUBLISHED_BUILD: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build }}
           SHADOW_PUBLISHED_SHA: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build_sha }}
-          NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
+          NIGHTLY_FEEDS: *shr-v6-9
           PUBLISH_LIVE_FEED: true
         run: python3 scripts/ci/shadow_release_publisher.py
 
@@ -7581,7 +7600,7 @@ jobs:
       TRACK: *same-decide-track-4
       CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
       CHANNEL_RELEASE_TAG: *release-tag
-      CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
+      CHANNEL_FEED_BASE: *shr-v6-5
       NIGHTLY_VARIANT: arm64
       NIGHTLY_BUILD: ${{ needs.nightly-next-one.outputs.deltas_build }}
       NIGHTLY_DMG_IMMUTABLE: ${{ needs.nightly-next-one.outputs.deltas_dmg }}
@@ -7690,7 +7709,7 @@ jobs:
           path: ${{ runner.temp }}/nightly-next-deltas-handoff
       - name: Refuse stray processes before secrets (deltas)
         id: deltas-stray
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: *refuse-stray
       - name: Build the nightly-next deltas after the feed
         id: deltas-build
         timeout-minutes: 20
@@ -7959,7 +7978,7 @@ jobs:
         with: *live-code-grafted-download
       - name: Import the Developer ID certificate
         env: *nightly-env-dup-1
-        run: ./scripts/ci/signing-keychain.sh create
+        run: *shr-v6-2
       - name: Sign the variant as the nightly is signed
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -7982,7 +8001,7 @@ jobs:
         run: bash scripts/create-dmg-kit.sh run ./scripts/ci/notarize-nightly-dmg.sh "$VARIANT_APP" "$LIVE_CODE_DMG_RELEASE" "$LIVE_CODE_DMG_IMMUTABLE"
       - name: Delete the signing keychain
         if: always()
-        run: ./scripts/ci/signing-keychain.sh delete
+        run: *shr-v6-11
       - name: Upload the notarized variant DMG
         id: signed-up
         uses: *a-upload
@@ -8318,7 +8337,7 @@ jobs:
         timeout-minutes: 1
         uses: *a-app-token
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          app-id: *shr-v6-7
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-issues: write
           permission-pull-requests: write
@@ -8581,7 +8600,7 @@ jobs:
         timeout-minutes: 1
         uses: *a-app-token
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          app-id: *shr-v6-7
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: read
       - name: Find the PRs with clips

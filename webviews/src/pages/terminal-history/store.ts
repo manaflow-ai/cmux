@@ -139,8 +139,12 @@ export class TerminalHistoryStore {
       if (!page) return;
       if (this.pageGeneration !== pageGeneration || this.snapshot.before !== before) return;
       this.completeThrough = through;
-      const merged = [...olderTurns, ...this.snapshot.turns];
-      const turns = merged.slice(0, TerminalHistoryStore.MAX_VISIBLE_TURNS);
+      const cap = TerminalHistoryStore.MAX_VISIBLE_TURNS;
+      const existing = this.snapshot.turns;
+      const total = olderTurns.length + existing.length;
+      const turns: TranscriptTurn[] = [];
+      for (let i = 0; i < olderTurns.length && turns.length < cap; i += 1) turns.push(olderTurns[i]!);
+      for (let i = 0; i < existing.length && turns.length < cap; i += 1) turns.push(existing[i]!);
       this.set({
         turns,
         before: cursor,
@@ -148,7 +152,7 @@ export class TerminalHistoryStore {
         // A result jump can leave a newer page behind the current cursor. Keep that
         // affordance while walking farther toward day one, even when the visible cap
         // does not evict any rows on this request.
-        hasNewer: this.snapshot.hasNewer || merged.length > turns.length,
+        hasNewer: this.snapshot.hasNewer || total > turns.length,
       });
     } catch (error) {
       if (this.pageGeneration === pageGeneration && this.snapshot.before === before)
@@ -226,7 +230,15 @@ export class TerminalHistoryStore {
     const jumpGeneration = ++this.jumpGeneration;
     const turnNumber = hitTurn(hit);
     const through = hit.role === "raw" ? (hit.completeThrough ?? this.searchThrough) : this.searchThrough;
-    const current = this.snapshot.turns.find((turn) => turn.pageEnd === hit.pageEnd && turn.turnIndex === turnNumber);
+    let current: TranscriptTurn | undefined;
+    const existingTurns = this.snapshot.turns;
+    for (let i = 0; i < existingTurns.length; i += 1) {
+      const candidate = existingTurns[i]!;
+      if (candidate.pageEnd === hit.pageEnd && candidate.turnIndex === turnNumber) {
+        current = candidate;
+        break;
+      }
+    }
     if (current) {
       this.jumping = false;
       return { pageEnd: hit.pageEnd, turn: turnNumber };
@@ -271,7 +283,15 @@ export class TerminalHistoryStore {
         role,
         offset,
       });
-      const rowIndex = this.snapshot.turns.findIndex((item) => item.pageEnd === pageEnd && item.turnIndex === rpcTurn);
+      let rowIndex = -1;
+      const snapshotTurns = this.snapshot.turns;
+      for (let i = 0; i < snapshotTurns.length; i += 1) {
+        const item = snapshotTurns[i]!;
+        if (item.pageEnd === pageEnd && item.turnIndex === rpcTurn) {
+          rowIndex = i;
+          break;
+        }
+      }
       const latest = rowIndex < 0 ? undefined : this.snapshot.turns[rowIndex];
       const currentOffset = role === "user" ? latest?.promptMore : latest?.answerMore;
       if (!latest || currentOffset !== offset) return;
@@ -293,21 +313,44 @@ export class TerminalHistoryStore {
 }
 
 function withPageEnd(page: TranscriptPage): TranscriptTurn[] {
-  const turns = page.turns.map((turn, turnIndex) =>
-    page.pageEnd === undefined ? { ...turn, turnIndex } : { ...turn, pageEnd: page.pageEnd, turnIndex },
-  );
-  if (page.pageEnd === undefined || !page.rawRanges?.length) return turns;
-  const raw = page.rawRanges.map((range) => ({
-    prompt: "",
-    answer: "",
-    tools: [],
-    pageEnd: page.pageEnd!,
-    turnIndex: -1 - range.start,
-    raw: { ...range, pageEnd: page.pageEnd!, completeThrough: page.completeThrough },
-  }));
-  return [
-    ...raw.filter((row) => row.raw.position === "before"),
-    ...turns,
-    ...raw.filter((row) => row.raw.position === "after"),
-  ];
+  const pageEnd = page.pageEnd;
+  const rawRanges = pageEnd === undefined ? undefined : page.rawRanges;
+  const hasRaw = rawRanges !== undefined && rawRanges.length > 0;
+  const out: TranscriptTurn[] = [];
+  if (hasRaw) {
+    for (let i = 0; i < rawRanges.length; i += 1) {
+      const range = rawRanges[i]!;
+      if (range.position === "before") {
+        out.push({
+          prompt: "",
+          answer: "",
+          tools: [],
+          pageEnd: pageEnd!,
+          turnIndex: -1 - range.start,
+          raw: { ...range, pageEnd: pageEnd!, completeThrough: page.completeThrough },
+        });
+      }
+    }
+  }
+  const sourceTurns = page.turns;
+  for (let turnIndex = 0; turnIndex < sourceTurns.length; turnIndex += 1) {
+    const turn = sourceTurns[turnIndex]!;
+    out.push(pageEnd === undefined ? { ...turn, turnIndex } : { ...turn, pageEnd, turnIndex });
+  }
+  if (hasRaw) {
+    for (let i = 0; i < rawRanges.length; i += 1) {
+      const range = rawRanges[i]!;
+      if (range.position === "after") {
+        out.push({
+          prompt: "",
+          answer: "",
+          tools: [],
+          pageEnd: pageEnd!,
+          turnIndex: -1 - range.start,
+          raw: { ...range, pageEnd: pageEnd!, completeThrough: page.completeThrough },
+        });
+      }
+    }
+  }
+  return out;
 }

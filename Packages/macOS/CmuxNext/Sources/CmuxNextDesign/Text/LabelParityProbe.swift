@@ -309,13 +309,15 @@ public struct LabelParityProbe {
         return ink(image)
     }
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     private static func ink(rendered view: NSView) -> Ink {
         guard let layer = view.layer else { return Ink(box: .null, amount: 0) }
         let scale = view.window?.backingScaleFactor ?? 2
         let width = Int((view.bounds.width * scale).rounded(.up)), height = Int((view.bounds.height * scale).rounded(.up))
         guard width > 0, height > 0,
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  space: srgbSpace,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return Ink(box: .null, amount: 0) }
         // Layers are flipped; Core Graphics is not (as TabSnapshotRenderer draws).
         ctx.translateBy(x: 0, y: CGFloat(height))
@@ -328,7 +330,7 @@ public struct LabelParityProbe {
     private static func ink(_ image: CGImage) -> Ink {
         let width = image.width, height = image.height
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  space: srgbSpace,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = ctx.data else { return Ink(box: .null, amount: 0) }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)

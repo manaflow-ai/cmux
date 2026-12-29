@@ -4,7 +4,7 @@
 // dock, which spawns under the first one, or one annotation's Send hands them to a pane as one message.
 // The shared overlay (annotations/AnnotationOverlay.tsx) draws it all; this file only finds code in the
 // diff's rows, which Pierre draws in open shadow roots.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnnotationOverlay, type AnnotationLabels, type AnnotationSurface } from "../annotations/AnnotationOverlay";
 import { annotationOffset, annotationTextNodes, unionOf, visibleRects } from "../annotations/annotationAnchor";
 import {
@@ -112,28 +112,48 @@ function shadowOf(element: HTMLElement): ShadowRoot | null {
   return element.shadowRoot ?? element.querySelector("diffs-container")?.shadowRoot ?? null;
 }
 
+const WS_RUN_RE = /\s+/g;
+
 function shadowRoots(host: DiffAnnotationHost): ShadowRoot[] {
-  return host.files().flatMap(({ element }) => {
-    const shadow = shadowOf(element);
-    return shadow ? [shadow] : [];
-  });
+  const files = host.files();
+  const roots: ShadowRoot[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const shadow = shadowOf(files[i]!.element);
+    if (shadow) roots.push(shadow);
+  }
+  return roots;
 }
 
 /** The file whose rows hold `node`. */
 function fileOf(host: DiffAnnotationHost, node: Node): RenderedDiffFile | undefined {
   const shadow = node.getRootNode();
-  return host.files().find(({ element }) => shadowOf(element) === shadow);
+  const files = host.files();
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
+    if (shadowOf(file.element) === shadow) return file;
+  }
+  return undefined;
 }
 
 /** The drawn line of `path` with number `line` on `side`. */
 function findLine(host: DiffAnnotationHost, path: string, side: DiffSide, line: number): HTMLElement | undefined {
-  const file = host.files().find(({ item }) => fileName(item.fileDiff) === path);
+  const files = host.files();
+  let file: RenderedDiffFile | undefined;
+  for (let i = 0; i < files.length; i += 1) {
+    if (fileName(files[i]!.item.fileDiff) === path) {
+      file = files[i]!;
+      break;
+    }
+  }
   const rows = (file ? shadowOf(file.element) : null)?.querySelectorAll<HTMLElement>(
     `[data-line-type][data-line="${line}"], [data-line-type][data-alt-line="${line}"]`,
   );
-  return Array.from(rows ?? []).find(
-    (row) => lineNumber(row, side) === line && !row.hasAttribute("data-column-number"),
-  );
+  if (!rows) return undefined;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (lineNumber(row, side) === line && !row.hasAttribute("data-column-number")) return row;
+  }
+  return undefined;
 }
 
 function diffSurface(host: DiffAnnotationHost): AnnotationSurface<DiffAnnotation, Candidate> {
@@ -183,7 +203,8 @@ function diffSurface(host: DiffAnnotationHost): AnnotationSurface<DiffAnnotation
       };
       at(start, source.startOffset, "start");
       at(end, source.endOffset, "end");
-      if (range.toString().replace(/\s+/g, " ").trim() === annotation.text.replace(/\s+/g, " ").trim()) return range;
+      if (range.toString().replace(WS_RUN_RE, " ").trim() === annotation.text.replace(WS_RUN_RE, " ").trim())
+        return range;
       range.setStart(start, 0);
       range.setEnd(end, end.childNodes.length);
       return range;
@@ -241,40 +262,45 @@ export function DiffChatAnnotations({
       };
     },
   );
-  const labels: AnnotationLabels = {
-    addToChat: label("annotationAddToChat"),
-    marker: (number) => label("annotationMarker").replace("%@", String(number)),
-    note: label("annotationNote"),
-    placeholder: label("annotationPlaceholder"),
-    send: label("annotationSend"),
-    comment: label("annotationComment"),
-    add: label("annotationAdd"),
-    delete: label("annotationDelete"),
-    cancel: label("annotationCancel"),
-    save: label("annotationSave"),
-  };
+  const labels = useMemo<AnnotationLabels>(
+    () => ({
+      addToChat: label("annotationAddToChat"),
+      marker: (number) => label("annotationMarker").replace("%@", String(number)),
+      note: label("annotationNote"),
+      placeholder: label("annotationPlaceholder"),
+      send: label("annotationSend"),
+      comment: label("annotationComment"),
+      add: label("annotationAdd"),
+      delete: label("annotationDelete"),
+      cancel: label("annotationCancel"),
+      save: label("annotationSave"),
+    }),
+    [label],
+  );
   const { overlayStore, dock } = useViewerSend({
     store,
     surface,
     scroller: host.scroller,
     sendAll: (target, items) => sendDiffAnnotations(page, target, items),
   });
-  const rules = intl.PluralRules(diffViewerLanguage());
+  const language = diffViewerLanguage();
+  const rules = useMemo(() => intl.PluralRules(language), [language]);
+  const dockLabels = useMemo(
+    () => ({
+      send: label("annotationSend"),
+      sendTo: label("annotationSendTo"),
+      count: (count: number) =>
+        label(`annotationCount#${rules.select(count)}` as DiffViewerLabelKey).replace("%lld", String(count)),
+      move: label("annotationMove"),
+      failed: label("annotationSendFailed"),
+    }),
+    [label, rules],
+  );
+  const loadTargets = useCallback(() => diffSendTargets(page), [page]);
   return (
     <>
       <AnnotationOverlay enabled={root != null} surface={surface} store={overlayStore} labels={labels} />
-      <ViewerSendDock
-        {...dock}
-        labels={{
-          send: label("annotationSend"),
-          sendTo: label("annotationSendTo"),
-          count: (count) =>
-            label(`annotationCount#${rules.select(count)}` as DiffViewerLabelKey).replace("%lld", String(count)),
-          move: label("annotationMove"),
-          failed: label("annotationSendFailed"),
-        }}
-        loadTargets={() => diffSendTargets(page)}
-      />
+      <ViewerSendDock {...dock} labels={dockLabels} loadTargets={loadTargets} />
     </>
   );
 }

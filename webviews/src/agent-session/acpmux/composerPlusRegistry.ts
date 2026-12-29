@@ -66,6 +66,20 @@ const COMMANDS = {
   searchFiles: "searchFiles",
 } as const;
 
+const COMMAND_IDS: ReadonlySet<string> = new Set(Object.values(COMMANDS));
+const NATIVE_SECTIONS: ReadonlySet<string> = new Set(["tools", "apps", "sessions", "tabs"]);
+const NATIVE_ICONS: Readonly<Record<string, string>> = {
+  openBrowser: "browser",
+  computerUseFocus: "computeruse.observe",
+  "palette.openCloudPane": "cloud",
+  newSurface: "terminal",
+  "app.command.run": "apps.stack",
+  openSettings: "app.permissions",
+  "search.chats": "agent.chat.list",
+  "tab.search": "tunable.panes",
+};
+const CLOUD_RE = /cloud/i;
+
 /// What the host's `composer.capture` takes (AgentPaneCapture.swift): a region, a window, or a
 /// recording from the system's Screenshot toolbar.
 export type CaptureMode = "screen" | "window" | "video";
@@ -228,15 +242,20 @@ export function composerPlusRegistry(options: ComposerPlusRegistryOptions = {}):
   });
 
   const seen = new Set<string>();
-  const extensions = [...(options.extensions ?? [])];
-  const all = [...rows, ...extensions];
-  return all.filter((entry) => {
-    if (!entry.id || !entry.name.trim()) return false;
-    const key = extensionKey(entry);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const out: ComposerPlusEntry[] = [];
+  const pushUnique = (list: readonly ComposerPlusEntry[]) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i]!;
+      if (!entry.id || !entry.name.trim()) continue;
+      const key = extensionKey(entry);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(entry);
+    }
+  };
+  pushUnique(rows);
+  if (options.extensions && options.extensions.length > 0) pushUnique(options.extensions);
+  return out;
 }
 
 /**
@@ -272,17 +291,21 @@ export function composerPlusSearchExtensions(t: Translate = translate): Composer
 export function composerPlusSections(
   entries: readonly ComposerPlusEntry[],
 ): Map<ComposerPlusSection, ComposerPlusEntry[]> {
-  const sections = new Map<ComposerPlusSection, ComposerPlusEntry[]>(
-    COMPOSER_PLUS_SECTIONS.map((section) => [section, []]),
-  );
-  for (const entry of entries) sections.get(entry.section)?.push(entry);
+  const sections = new Map<ComposerPlusSection, ComposerPlusEntry[]>();
+  for (let i = 0; i < COMPOSER_PLUS_SECTIONS.length; i += 1) {
+    sections.set(COMPOSER_PLUS_SECTIONS[i]!, []);
+  }
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    sections.get(entry.section)?.push(entry);
+  }
   return sections;
 }
 
 export const COMPOSER_PLUS_MOTION = "none" as const;
 
 export function isComposerCommand(id: string): boolean {
-  return Object.values(COMMANDS).includes(id as (typeof COMMANDS)[keyof typeof COMMANDS]);
+  return COMMAND_IDS.has(id);
 }
 
 export function runComposerPlusAction(
@@ -316,44 +339,36 @@ export type NativeComposerAction = {
 
 /** Only the app's narrow, bound catalog rows become + extensions. No page-invented action IDs. */
 export function nativeComposerExtensions(value: unknown): ComposerPlusExtension[] {
-  if (!Array.isArray(value)) return [];
-  const sections = new Set(["tools", "apps", "sessions", "tabs"]);
-  const icons: Record<string, string> = {
-    openBrowser: "browser",
-    computerUseFocus: "computeruse.observe",
-    "palette.openCloudPane": "cloud",
-    newSurface: "terminal",
-    "app.command.run": "apps.stack",
-    openSettings: "app.permissions",
-    "search.chats": "agent.chat.list",
-    "tab.search": "tunable.panes",
-  };
-  return value.flatMap((row): ComposerPlusExtension[] => {
-    if (!row || typeof row !== "object") return [];
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const out: ComposerPlusExtension[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const row = value[i];
+    if (!row || typeof row !== "object") continue;
     const item = row as Record<string, unknown>;
     if (
       typeof item.id !== "string" ||
       typeof item.section !== "string" ||
-      !sections.has(item.section) ||
+      !NATIVE_SECTIONS.has(item.section) ||
       typeof item.name !== "string" ||
       typeof item.description !== "string" ||
       !item.id ||
       !item.name.trim() ||
       !item.description.trim() ||
       // No Cloud row while cmux Cloud is off by release flag (the app also leaves its Cloud actions unbound).
-      (/cloud/i.test(item.id) && !releaseFlagOn("cloudRelease"))
-    )
-      return [];
-    return [
-      {
-        id: item.id,
-        section: item.section as NativeComposerAction["section"],
-        name: item.name,
-        description: item.description,
-        icon: icons[item.id] ?? "terminal",
-        keywords: [item.name, item.description],
-        action: { kind: "command", id: item.id },
-      },
-    ];
-  });
+      (CLOUD_RE.test(item.id) && !releaseFlagOn("cloudRelease"))
+    ) {
+      continue;
+    }
+    const icon = Object.prototype.hasOwnProperty.call(NATIVE_ICONS, item.id) ? NATIVE_ICONS[item.id]! : "terminal";
+    out.push({
+      id: item.id,
+      section: item.section as NativeComposerAction["section"],
+      name: item.name,
+      description: item.description,
+      icon,
+      keywords: [item.name, item.description],
+      action: { kind: "command", id: item.id },
+    });
+  }
+  return out;
 }

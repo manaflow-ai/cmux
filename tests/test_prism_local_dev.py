@@ -2372,6 +2372,140 @@ sys.exit(0)
             for line in env_log.read_text(encoding="utf-8").splitlines():
                 self.assertTrue(line.startswith("1|0|"), line)
 
+    def test_wave15_apfs_cow_git_checkout_tree_keyed_ac_run_and_doctor_launchctl(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            (repo / "hello.txt").write_text("wave15\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True,
+                timeout=10,
+            )
+            c1 = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                capture_output=True, text=True, check=True, timeout=10,
+            ).stdout.strip()
+
+            # 1. cmux_prism_ac_run hits L1 AC across an empty commit (same HEAD^{tree}, different HEAD SHA)
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                runs = root / "ac-tree.log"
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                }
+                cmd_str = (
+                    f"set -euo pipefail; source {shlex.quote(str(PRISM_ENV_SH))}; "
+                    f"cmux_prism_ac_run --scope w15-tree --repo {shlex.quote(str(repo))} -- "
+                    f"""python3 -c "open({str(runs)!r}, 'a').write('x\\n'); print('tree-ok')" """
+                )
+                p1 = subprocess.run(["bash", "-c", cmd_str], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+                self.assertEqual(p1.returncode, 0, p1.stderr)
+                self.assertEqual(len(runs.read_text().splitlines()), 1)
+
+                # Create an empty commit: HEAD changes, HEAD^{tree} stays identical -> MUST HIT!
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-q", "-m", "empty"],
+                    check=True, timeout=10,
+                )
+                p2 = subprocess.run(["bash", "-c", cmd_str], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+                self.assertEqual(p2.returncode, 0, p2.stderr)
+                self.assertIn("[prismd-cache hit] w15-tree", p2.stderr)
+                self.assertEqual(len(runs.read_text().splitlines()), 1)
+            finally:
+                srv.close()
+
+            # 2. On macOS, cmux_prism_git_checkout uses pre-warmed apfs-trees/<tree_hash> via cp -cR without calling materialize
+            if sys.platform == "darwin":
+                store = root / "store"
+                tree_hash = "e" * 64
+                (store / "trees-by-commit").mkdir(parents=True)
+                (store / "trees-by-commit" / c1).write_text(tree_hash + "\n", encoding="utf-8")
+                apfs_tree = store / "apfs-trees" / tree_hash
+                apfs_tree.mkdir(parents=True)
+                (apfs_tree / "hello.txt").write_text("wave15\n", encoding="utf-8")
+                (store / "apfs-trees" / f"{tree_hash}.complete").write_text("ok\n", encoding="utf-8")
+
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                fake_bench = bin_dir / "prism-bench"
+                fake_bench.write_text(
+                    "#!/usr/bin/env python3\nimport sys\n"
+                    "if sys.argv[1] == 'materialize':\n    sys.exit(99)\n"
+                    "sys.exit(1)\n",
+                    encoding="utf-8",
+                )
+                fake_bench.chmod(0o755)
+                dest = root / "wt-apfs"
+                co_env = {
+                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(root),
+                    "CMUX_PRISMD_DISABLE": "1",
+                }
+                co_cmd = (
+                    f"set -euo pipefail; source {shlex.quote(str(PRISM_ENV_SH))}; "
+                    f"cmux_prism_git_checkout --repo {shlex.quote(str(repo))} --commit {c1} "
+                    f"--dest {shlex.quote(str(dest))} --branch w15-apfs-br --store {shlex.quote(str(store))}"
+                )
+                p_co = subprocess.run(["bash", "-c", co_cmd], env=co_env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+                self.assertEqual(p_co.returncode, 0, p_co.stdout + p_co.stderr)
+                self.assertEqual((dest / "hello.txt").read_text(encoding="utf-8"), "wave15\n")
+                self.assertTrue((dest / ".git").is_file())
+
+            # 3. prism-local-setup.sh doctor reports launchctl loaded/last_exit_status and warm-agent remediation
+            doc_bin = root / "doc-bin"
+            doc_bin.mkdir()
+            for tool in ("prism-bench", "prism-attach", "prismd", "prism-artifact"):
+                t = doc_bin / tool
+                t.write_text(f"#!/bin/sh\necho '{tool} 0.1.0 test'\n", encoding="utf-8")
+                t.chmod(0o755)
+            fake_launchctl = doc_bin / "launchctl"
+            fake_launchctl.write_text(
+                "#!/bin/sh\nprintf 'PID\tStatus\tLabel\n4242\t0\tcom.cmuxterm.hq.prismd\n-\t1\tcom.cmuxterm.hq.prism-warm\n'\n",
+                encoding="utf-8",
+            )
+            fake_launchctl.chmod(0o755)
+            plist_dir = root / "la"
+            plist_dir.mkdir()
+            valid_plist = '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>'
+            (plist_dir / "com.cmuxterm.hq.prismd.plist").write_text(valid_plist, encoding="utf-8")
+            (plist_dir / "com.cmuxterm.hq.prism-warm.plist").write_text(valid_plist, encoding="utf-8")
+            doc_sock = os.path.join(tmp, "doc-prismd.sock")
+            doc_srv = _FakePrismd(doc_sock, support_ac_has=True)
+            try:
+                doc_env = {
+                    "PATH": f"{doc_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(root),
+                }
+                p_doc = subprocess.run(
+                    [
+                        "bash", str(SETUP_SH), "doctor",
+                        "--bin-dir", str(doc_bin),
+                        "--store", str(root / "doc-store"),
+                        "--socket", doc_sock,
+                        "--plist", str(plist_dir / "com.cmuxterm.hq.prismd.plist"),
+                        "--env-dropin", str(root / "env.sh"),
+                        "--no-probe-upstream",
+                    ],
+                    env=doc_env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p_doc.returncode, 0, p_doc.stdout + p_doc.stderr)
+                doc = json.loads(p_doc.stdout)
+                if sys.platform == "darwin":
+                    self.assertTrue(doc["launch_agent"]["loaded"])
+                    self.assertEqual(doc["launch_agent"]["pid"], 4242)
+                    self.assertTrue(doc["warm_agent"]["loaded"])
+                    self.assertEqual(doc["warm_agent"]["last_exit_status"], 1)
+                    self.assertIn("warm-agent.err.log", doc["warm_agent"].get("remediation", ""))
+            finally:
+                doc_srv.close()
+
 if __name__ == "__main__":
     unittest.main()
 
