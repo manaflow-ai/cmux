@@ -362,7 +362,7 @@ pub(super) fn trace_id(given: Option<&str>, traceparent: Option<&str>) -> String
             .max(1);
         bytes = nanos.to_be_bytes();
     }
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::text_encode::hex_lower(&bytes)
 }
 
 /// `trace_id` and the `trace` spans on a start's answer, `trace_id` in a failure's `details`. One id per start: a

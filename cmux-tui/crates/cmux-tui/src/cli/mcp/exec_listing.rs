@@ -46,8 +46,10 @@ pub(super) fn key(
         "computer_use_only": computer_use_only,
     });
     let digest = Sha256::digest(what.to_string().as_bytes());
-    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-    format!("exec-{hex}")
+    let mut out = String::with_capacity("exec-".len() + digest.len() * 2);
+    out.push_str("exec-");
+    crate::text_encode::push_hex_lower(&mut out, &digest);
+    out
 }
 
 /// This build: its executable's real path, size and modification time, so any rebuild or update

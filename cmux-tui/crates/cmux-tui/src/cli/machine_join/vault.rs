@@ -270,7 +270,7 @@ fn with_warning(human: String, mut value: Value, warning: Option<String>) -> (St
 
 /// sha256 hex of the value's bytes.
 fn fingerprint(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    crate::text_encode::hex_lower(&Sha256::digest(bytes))
 }
 
 pub(super) fn run(

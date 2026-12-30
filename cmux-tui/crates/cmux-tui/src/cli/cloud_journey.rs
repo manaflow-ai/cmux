@@ -450,7 +450,7 @@ fn random_hex(bytes: usize) -> String {
             .unwrap_or_default();
         return format!("{nanos:x}").chars().rev().take(bytes * 2).collect();
     }
-    buf.iter().map(|b| format!("{b:02x}")).collect()
+    crate::text_encode::hex_lower(&buf)
 }
 
 /// `jr-` and the start time in base 36, as cloud-journey.ts tags a run (its leaked-machine sweep reads it).

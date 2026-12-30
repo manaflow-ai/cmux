@@ -272,8 +272,12 @@ pub(super) fn key(global: &GlobalArgs, verb: &str) -> String {
         use std::io::Read as _;
         let _ = f.read_exact(&mut bytes);
     }
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("cli-automation-{verb}-{hex}")
+    let mut out = String::with_capacity("cli-automation-".len() + verb.len() + 1 + bytes.len() * 2);
+    out.push_str("cli-automation-");
+    out.push_str(verb);
+    out.push('-');
+    crate::text_encode::push_hex_lower(&mut out, &bytes);
+    out
 }
 
 /// What one `cloud.automation` call answered.

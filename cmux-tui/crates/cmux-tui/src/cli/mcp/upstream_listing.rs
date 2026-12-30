@@ -97,7 +97,7 @@ pub(super) fn key(spec: &Spec) -> Option<String> {
         what.set("http", json!({"path": http_path(&http.url), "headers": headers}));
     }
     let digest = Sha256::digest(what.to_string().as_bytes());
-    Some(digest.iter().map(|b| format!("{b:02x}")).collect())
+    Some(crate::text_encode::hex_lower(&digest))
 }
 
 /// The path of an HTTP upstream's `url` as a key names it: acpmux's gateway serves every chat's

@@ -671,8 +671,10 @@ impl HttpSource {
             None => {
                 use sha2::Digest as _;
                 let digest = sha2::Sha256::digest(token.as_bytes());
-                let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-                format!("token:{hex}")
+                let mut out = String::with_capacity("token:".len() + digest.len() * 2);
+                out.push_str("token:");
+                crate::text_encode::push_hex_lower(&mut out, &digest);
+                out
             }
         })
     }

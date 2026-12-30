@@ -85,6 +85,7 @@ mod share_room;
 mod signal_sender;
 #[cfg(unix)]
 mod terminal_paste;
+pub(crate) mod text_encode;
 mod websocket_credential;
 // The agent hook helper, also built as the standalone `cmux-tui-hook`.
 #[cfg(unix)]

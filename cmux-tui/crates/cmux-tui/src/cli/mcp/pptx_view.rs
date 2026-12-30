@@ -116,7 +116,7 @@ impl Decks {
             None => {
                 let mut bytes = [0u8; 16];
                 getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
-                let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+                let token = crate::text_encode::hex_lower(&bytes);
                 served.push_back((token.clone(), path.to_path_buf(), kind));
                 let excess = served.len().saturating_sub(MAX_DECKS);
                 served.drain(..excess);

@@ -1218,7 +1218,7 @@ fn plist_path() -> Option<PathBuf> {
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    crate::text_encode::xml_escape_text(s)
 }
 
 fn launchctl(args: &[&str]) -> bool {
@@ -1259,7 +1259,7 @@ fn systemd_unit_path() -> Option<PathBuf> {
 /// One systemd unit-file word in double quotes: `\` and `"` escaped, `%`
 /// doubled (a specifier otherwise), so a path with spaces stays one word.
 fn systemd_quote(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%"))
+    crate::text_encode::systemd_quote(s)
 }
 
 /// The unit: the runner with the store and `PATH` the installing shell had,

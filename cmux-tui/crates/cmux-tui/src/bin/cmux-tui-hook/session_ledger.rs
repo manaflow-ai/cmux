@@ -399,8 +399,19 @@ pub(crate) fn signed_report(body: &str, token: &str) -> Option<Vec<u8>> {
     hasher.update(body.as_bytes());
     hasher.update(b":");
     hasher.update(token.as_bytes());
-    let mac: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-    Some(format!("\u{1b}]7577;{body}:mac={mac}\u{1b}\\").into_bytes())
+    let digest = hasher.finalize();
+    let mut out = Vec::with_capacity(b"\x1b]7577;".len() + body.len() + b":mac=".len() + 64 + 2);
+    out.extend_from_slice(b"\x1b]7577;");
+    out.extend_from_slice(body.as_bytes());
+    out.extend_from_slice(b":mac=");
+    for &byte in &digest {
+        let hi = byte >> 4;
+        let lo = byte & 0x0f;
+        out.push(if hi < 10 { b'0' + hi } else { b'a' + (hi - 10) });
+        out.push(if lo < 10 { b'0' + lo } else { b'a' + (lo - 10) });
+    }
+    out.extend_from_slice(b"\x1b\\");
+    Some(out)
 }
 
 /// The agent's terminal as its cmux wrapper saw it (`CMUX_TUI_AGENT_TTY`,

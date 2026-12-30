@@ -176,7 +176,7 @@ pub(crate) fn random_hex(bytes: usize) -> String {
             *byte = (nanos >> ((i % 16) * 8)) as u8 ^ (std::process::id() as u8);
         }
     }
-    buf.iter().map(|b| format!("{b:02x}")).collect()
+    crate::text_encode::hex_lower(&buf)
 }
 
 /// Writes `value` to `path` whole (a temp file renamed over it).

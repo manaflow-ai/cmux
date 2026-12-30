@@ -23,10 +23,7 @@ pub(super) fn client_focus_identity() -> Option<String> {
     getrandom::fill(&mut bytes).ok()?;
     let mut id = String::with_capacity(39);
     id.push_str("client-");
-    use std::fmt::Write as _;
-    for byte in bytes {
-        write!(&mut id, "{byte:02x}").ok()?;
-    }
+    crate::text_encode::push_hex_lower(&mut id, &bytes);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }

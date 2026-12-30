@@ -190,7 +190,7 @@ mod file_key {
         let key = Zeroizing::new(*identity.private_key());
         let mut nonce = [0_u8; 8];
         getrandom::fill(&mut nonce).map_err(|e| format!("no Noise key: {e}"))?;
-        let nonce: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+        let nonce = crate::text_encode::hex_lower(&nonce);
         let temporary = folder.join(format!(".{FILE}.{}.{nonce}.tmp", std::process::id()));
         let written = write_new(&temporary, &key);
         let linked = written.and_then(|()| {

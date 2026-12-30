@@ -96,8 +96,10 @@ impl CapabilityCache {
 /// One file per socket path: its hash, so any path makes a plain file name.
 fn entry_name(socket: &Path) -> String {
     let digest = Sha256::digest(socket.as_os_str().as_encoded_bytes());
-    let hex: String = digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
-    format!("{hex}.json")
+    let mut out = String::with_capacity(32 + ".json".len());
+    crate::text_encode::push_hex_lower(&mut out, digest.get(..16).unwrap_or(digest.as_slice()));
+    out.push_str(".json");
+    out
 }
 
 fn create_private_directory(directory: &Path) -> std::io::Result<()> {

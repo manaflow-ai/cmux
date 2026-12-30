@@ -17,6 +17,7 @@
 //! Failed attempts count in `n` and `failed`; the percentiles are of the `ok` attempts only.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 /// A `parked_ms` at or past this is a paused machine's resume, not a running one's lane wait.
@@ -153,27 +154,47 @@ pub(super) fn summarize(attempts: &[Attempt]) -> Vec<Group> {
 
 /// The groups as a table: one row per group, `p50/p95` per step in ms.
 pub(super) fn render_text(groups: &[Group]) -> String {
-    let mut out = format!(
+    let mut out = String::with_capacity((groups.len() + 1) * (48 + STEPS.len() * 16 + 21));
+    let _ = write!(
+        out,
         "{:<10} {:<5} {:<6} {:<10} {:>5} {:>6}",
         "phase", "start", "net", "region", "n", "failed"
     );
+    let mut cell = String::with_capacity(24);
     for step in STEPS {
-        out.push_str(&format!(" {:>15}", format!("{step} p50/p95")));
+        cell.clear();
+        let _ = write!(cell, "{step} p50/p95");
+        let _ = write!(out, " {cell:>15}");
     }
-    out.push_str(&format!(" {:>19}", "first_byte p50/p95"));
-    out.push('\n');
+    let _ = writeln!(out, " {:>19}", "first_byte p50/p95");
     for g in groups {
-        out.push_str(&format!(
+        let _ = write!(
+            out,
             "{:<10} {:<5} {:<6} {:<10} {:>5} {:>6}",
             g.phase, g.start, g.net, g.region, g.n, g.failed
-        ));
+        );
         for step in g.steps {
-            let cell = step.map_or_else(|| "-".to_owned(), |(p50, p95)| format!("{p50}/{p95}"));
-            out.push_str(&format!(" {cell:>15}"));
+            match step {
+                Some((p50, p95)) => {
+                    cell.clear();
+                    let _ = write!(cell, "{p50}/{p95}");
+                    let _ = write!(out, " {cell:>15}");
+                }
+                None => {
+                    let _ = write!(out, " {:>15}", "-");
+                }
+            }
         }
-        let cell = g.first_byte.map_or_else(|| "-".to_owned(), |(p50, p95)| format!("{p50}/{p95}"));
-        out.push_str(&format!(" {cell:>19}"));
-        out.push('\n');
+        match g.first_byte {
+            Some((p50, p95)) => {
+                cell.clear();
+                let _ = write!(cell, "{p50}/{p95}");
+                let _ = writeln!(out, " {cell:>19}");
+            }
+            None => {
+                let _ = writeln!(out, " {:>19}", "-");
+            }
+        }
     }
     out
 }

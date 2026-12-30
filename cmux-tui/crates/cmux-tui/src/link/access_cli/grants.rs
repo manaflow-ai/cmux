@@ -183,7 +183,7 @@ pub(super) fn remote_root(root: &str) -> Option<String> {
 /// folder never lands on a moved one (those go right under `<root>`).
 pub(super) fn remote_of(root: &str, folder: &Path) -> String {
     let digest = Sha256::digest(folder.as_os_str().as_encoded_bytes());
-    let hash: String = digest[..6].iter().map(|byte| format!("{byte:02x}")).collect();
+    let hash = crate::text_encode::hex_lower(digest.get(..6).unwrap_or(digest.as_slice()));
     let name = folder.file_name().map(|name| name.to_string_lossy().into_owned());
     let mut name: String = name
         .unwrap_or_default()

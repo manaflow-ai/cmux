@@ -262,7 +262,7 @@ fn random_id() -> Result<String, Failure> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes)
         .map_err(|error| Failure::new("upload_failed", format!("no random id: {error}")))?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(crate::text_encode::hex_lower(&bytes))
 }
 
 #[cfg(test)]
