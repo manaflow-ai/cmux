@@ -177,7 +177,9 @@ export function SentMessageLine({
   const label = arrowSaysIt
     ? t(state === "sending" ? "subsession.sending" : "subsession.to", { name: MARK, text: preview })
     : sendLabel(t, state);
-  const [before, after = ""] = label.split(MARK);
+  const markAt = label.indexOf(MARK);
+  const before = markAt >= 0 ? label.slice(0, markAt) : label;
+  const after = markAt >= 0 ? label.slice(markAt + MARK.length) : "";
   // The recipient as a received message's sender draws: its chip (the session link chip when its
   // chat is known), then the machine it runs on, muted, after it.
   const name =
@@ -197,7 +199,11 @@ export function SentMessageLine({
     );
   const more = others === 1 ? t("send.moreOne") : others > 1 ? t("send.more", { n: others }) : undefined;
   const icon = state === "failed" ? <AlertCircle /> : <Envelope />;
-  const words = [before.trim(), target, after.trim()].filter(Boolean).join(" ");
+  const beforeTrimmed = before.trim();
+  const afterTrimmed = after.trim();
+  let words = beforeTrimmed;
+  if (target) words = words ? `${words} ${target}` : target;
+  if (afterTrimmed) words = words ? `${words} ${afterTrimmed}` : afterTrimmed;
   // The one message row (AgentMessageRow.tsx), as a received message's (`cv-received`): the
   // envelope in the icon column, "Sent to", the recipient's chip and machine in the sender span, the
   // count, the first line; opened, the message in the same card as theirs with Copy in its corner,
@@ -256,7 +262,11 @@ export function SentMessageLine({
       }
       // Stacked, the first line (or the file) takes the line under the row (`below`).
       preview={stacked ? below : quoted}
-      label={[words, more, trailing || source].filter(Boolean).join(" · ")}
+      label={
+        (words || "") +
+        (more ? (words ? ` · ${more}` : more) : "") +
+        (trailing || source ? (words || more ? ` · ${trailing || source}` : trailing || source) : "")
+      }
       open={open}
       onToggle={() => setOpen((value) => !value)}
       failed={state === "failed"}
@@ -487,40 +497,63 @@ export function SentMessageGroup({
   const names = useContext(AgentNamesContext);
   const [open, setOpen] = useTranscriptDisclosure(disclosureKey);
   const bodyId = useId();
-  const tools = useMemo(() => [...new Set(entries.map(({ item }) => item))], [entries]);
+  const tools = useMemo(() => {
+    const seen = new Set<(typeof entries)[number]["item"]>();
+    const out: (typeof entries)[number]["item"][] = [];
+    for (let i = 0; i < entries.length; i += 1) {
+      const item = entries[i]!.item;
+      if (!seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+      }
+    }
+    return out;
+  }, [entries]);
   // Find in Chat opens the group when its match is in one of its messages.
   useFindReveal(tools, () => setOpen(true));
-  const running = entries.some((entry) =>
-    entry.type === "send"
-      ? entry.send.state === "sending"
-      : entry.type === "subsession"
-        ? entry.call.running
-        : isRunning(entry.item.tool!),
-  );
-  const failed = entries.filter((entry) =>
-    entry.type === "send" ? entry.send.state === "failed" : entry.type === "message" && isFailed(entry.item.tool!),
-  ).length;
-  // Each call's other commands once: a batch's messages all carry its count.
-  const others = [
-    ...new Map(entries.map((entry) => [entry.item, entry.type === "send" ? (entry.send.others ?? 0) : 0])).values(),
-  ].reduce((sum, n) => sum + n, 0);
+  let running = false;
+  let failed = 0;
+  let others = 0;
+  let recipients = "";
+  const othersByItem = new Map<(typeof entries)[number]["item"], number>();
+  const seenRecipients = new Set<string>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (!running) {
+      running =
+        entry.type === "send"
+          ? entry.send.state === "sending"
+          : entry.type === "subsession"
+            ? entry.call.running
+            : isRunning(entry.item.tool!);
+    }
+    if (
+      entry.type === "send" ? entry.send.state === "failed" : entry.type === "message" && isFailed(entry.item.tool!)
+    ) {
+      failed += 1;
+    }
+    // Each call's other commands once (last entry for an item wins, matching Map semantics).
+    othersByItem.set(entry.item, entry.type === "send" ? (entry.send.others ?? 0) : 0);
+    const recipient =
+      entry.type === "send"
+        ? entry.send.target
+        : entry.type === "subsession"
+          ? shortId(entry.call.sessionId)
+          : entry.message.to
+            ? (recipientName(entry.message.to, names) ?? entry.message.toName ?? shortId(entry.message.to))
+            : t("message.unknown");
+    if (!seenRecipients.has(recipient)) {
+      seenRecipients.add(recipient);
+      recipients = recipients ? `${recipients}, ${recipient}` : recipient;
+    }
+  }
+  othersByItem.forEach((n) => {
+    others += n;
+  });
   const summary = messageRunSummary(t, { sent: entries.length, received: 0, work: [], failed, running, rows: [] });
   const more = others === 1 ? t("send.moreOne") : others > 1 ? t("send.more", { n: others }) : undefined;
   const failedText = failed > 0 ? ` (${t("tools.failedCount", { n: failed })})` : "";
   const count = `${summary}${failedText}${more ? ` · ${more}` : ""}`;
-  const recipients = [
-    ...new Set(
-      entries.map((entry) =>
-        entry.type === "send"
-          ? entry.send.target
-          : entry.type === "subsession"
-            ? shortId(entry.call.sessionId)
-            : entry.message.to
-              ? (recipientName(entry.message.to, names) ?? entry.message.toName ?? shortId(entry.message.to))
-              : t("message.unknown"),
-      ),
-    ),
-  ].join(", ");
   return (
     <div className="cv-sent-group" data-open={open || undefined} data-live={running || undefined}>
       <MessageGroupHead

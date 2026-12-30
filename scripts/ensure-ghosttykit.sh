@@ -265,8 +265,29 @@ else
     LOCAL_KEY="$(<"$LEGACY_LOCAL_SHA_STAMP")"
   fi
 
+  try_hydrate_prism_xcframework() {
+    if [[ "${CMUX_GHOSTTYKIT_NO_PRISM_CACHE:-0}" == "1" ]]; then
+      return 1
+    fi
+    local prism_hydrate="$SCRIPT_DIR/dev/prism-hydrate-artifacts.py"
+    if [[ ! -f "$prism_hydrate" ]] || ! command -v python3 >/dev/null 2>&1; then
+      return 1
+    fi
+    mkdir -p "$(dirname "$LOCAL_XCFRAMEWORK")"
+    if python3 -I "$prism_hydrate" hydrate --artifact ghosttykit --repo "$PROJECT_DIR" --key "$GHOSTTY_KEY" --dest "$LOCAL_XCFRAMEWORK" --strict --json >/dev/null 2>&1         && [[ -f "$LOCAL_XCFRAMEWORK/Info.plist" ]]; then
+      echo "$GHOSTTY_KEY" > "$LOCAL_KEY_STAMP"
+      echo "$GHOSTTY_SHA" > "$LEGACY_LOCAL_SHA_STAMP"
+      return 0
+    fi
+    return 1
+  }
+
+  HYDRATED_FROM_PRISM=0
   if [[ -d "$LOCAL_XCFRAMEWORK" && "$LOCAL_KEY" == "$GHOSTTY_KEY" ]]; then
     echo "==> Seeding cache from existing local GhosttyKit.xcframework (build key matches)"
+  elif try_hydrate_prism_xcframework; then
+    HYDRATED_FROM_PRISM=1
+    echo "==> Seeding cache from Prism CAS GhosttyKit.xcframework"
   elif try_fetch_prebuilt_xcframework; then
     echo "==> Seeding cache from prebuilt GhosttyKit.xcframework"
   else
@@ -320,6 +341,9 @@ else
   mv "$TMP_DIR/GhosttyKit.xcframework" "$CACHE_XCFRAMEWORK"
   rmdir "$TMP_DIR"
   echo "==> Cached GhosttyKit.xcframework at $CACHE_XCFRAMEWORK"
+  if [[ "$HYDRATED_FROM_PRISM" != "1" && "${CMUX_GHOSTTYKIT_NO_PRISM_CACHE:-0}" != "1" && -f "$SCRIPT_DIR/dev/prism-hydrate-artifacts.py" ]] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$SCRIPT_DIR/dev/prism-hydrate-artifacts.py" publish --artifact ghosttykit --repo "$PROJECT_DIR" --key "$GHOSTTY_KEY" --src "$CACHE_XCFRAMEWORK" --json >/dev/null 2>&1 || true
+  fi
 fi
 
 ranlib_state_sig() {

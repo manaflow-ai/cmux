@@ -83,4 +83,11 @@ extension GroupHeaderRowView {
         }
         return max(ceil(label.intrinsicContentSize.width), text + 2 * Metrics.space2)
     }
+
+    override func revealScrollHoverControls() {
+        guard isHovered else { return }
+        fadesNextHover = true
+        nameMarquee.hoverChanged(true)
+        needsLayout = true
+    }
 }

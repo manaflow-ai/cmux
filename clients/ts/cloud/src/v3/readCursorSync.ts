@@ -7,6 +7,11 @@
  */
 
 import {
+  CaptivePortalError,
+  readJsonResponseOrThrowCaptivePortal,
+  type CaptivePortalInfo
+} from "./captivePortal.ts"
+import {
   assertNonNegativeSafeInt,
   assertValidV3Id,
   buildV3Headers,
@@ -70,6 +75,8 @@ export interface ReadCursorSyncOptions {
   readonly method?: "PUT" | "POST"
   /** Called whenever a local or server stale `fencing_epoch` is encountered. */
   readonly onStaleFencingEpoch?: (attemptedEpoch: number, activeEpoch: number, error?: StaleFencingEpochError) => void
+  /** Called when a `/read-cursor` request is intercepted by a captive portal or proxy wall. */
+  readonly onCaptivePortal?: (info: CaptivePortalInfo) => void
   /** Called when a background debounced sync fails with a non-fencing error. */
   readonly onSyncError?: (sessionId: string, error: Error) => void
   /** Called whenever any session's effective `last_read_seq` advances (locally or from remote). */
@@ -280,8 +287,16 @@ export class ReadCursorSync {
     })
     const query = new URLSearchParams({ session_id: sessionId })
     const url = `${this.baseUrl}/v1/homes/${encodeURIComponent(this.ctx.vmId)}/read-cursor?${query.toString()}`
-    const res = await this.doFetch(url, { method: "GET", headers, signal })
-    const body: unknown = await res.json().catch(() => undefined)
+    const res = await this.doFetch(url, { method: "GET", headers, redirect: "manual", signal })
+    let body: unknown
+    try {
+      body = await readJsonResponseOrThrowCaptivePortal(res, { requestUrl: url, endpoint: "read_cursor" })
+    } catch (error) {
+      if (error instanceof CaptivePortalError) {
+        this.options.onCaptivePortal?.(error.info)
+      }
+      throw error
+    }
     if (!res.ok) {
       if (res.status === 409 || isFencingEpochErrorBody(body)) {
         const err = new StaleFencingEpochError(epoch, body)
@@ -384,7 +399,7 @@ export class ReadCursorSync {
     state.timer = this.setTimerFn(() => {
       state.timer = null
       void this.flush(sessionId).catch((error) => {
-        if (error instanceof StaleFencingEpochError) return
+        if (error instanceof StaleFencingEpochError || error instanceof CaptivePortalError) return
         this.options.onSyncError?.(sessionId, error instanceof Error ? error : new Error(String(error)))
       })
     }, this.debounceMs)
@@ -411,9 +426,18 @@ export class ReadCursorSync {
       method: this.method,
       headers,
       body: JSON.stringify(payload),
+      redirect: "manual",
       signal
     })
-    const body: unknown = await res.json().catch(() => undefined)
+    let body: unknown
+    try {
+      body = await readJsonResponseOrThrowCaptivePortal(res, { requestUrl: url, endpoint: "read_cursor" })
+    } catch (error) {
+      if (error instanceof CaptivePortalError) {
+        this.options.onCaptivePortal?.(error.info)
+      }
+      throw error
+    }
     if (!res.ok) {
       if (res.status === 409 || isFencingEpochErrorBody(body)) {
         const err = new StaleFencingEpochError(epoch, body)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import {
   canonicalJsonStringify,
+  CaptivePortalError,
   CloudV3HttpError,
   computeIdempotencyRequestHash,
   IdempotencyConflictError,
@@ -9,6 +10,7 @@ import {
   sha256Hex,
   StaleFencingEpochError,
   WebStorageOutboxStorage,
+  type CaptivePortalInfo,
   type OutboxEntry,
   type WebStorageLike
 } from "../src/index.ts"
@@ -450,5 +452,156 @@ describe("Cloud v3 PromptOutbox (idempotent prompt retry & 409 fail-closed)", ()
       { storage: mem, maxEntries: 2 }
     )
     expect(clampedOutbox.pending().map((e) => e.clientMsgId)).toEqual(["seed-1", "seed-2"])
+  })
+
+  it("never dead-letters entries on captive-portal responses (511, 302, 200/401/404/409 text/html) and preserves FIFO queue on flush()", async () => {
+    const portals: Array<CaptivePortalInfo> = []
+    const deadLetters: Array<string> = []
+    let conflicts = 0
+    let stales = 0
+    let fetchCalls = 0
+    let portalCleared = false
+    const portalResponses: Array<() => Response> = [
+      () => new Response("<html>511</html>", { status: 511, headers: { "content-type": "text/html" } }),
+      () => new Response(null, { status: 302, headers: { location: "https://portal.hotel-wifi.example/login" } }),
+      () => new Response("<html>200 Login</html>", { status: 200, headers: { "content-type": "text/html" } }),
+      () => new Response("<html>401 Login</html>", { status: 401, headers: { "content-type": "text/html" } }),
+      () => new Response("<html>404 Portal</html>", { status: 404, headers: { "content-type": "text/html" } }),
+      () => new Response("<html>409 Portal</html>", { status: 409, headers: { "content-type": "text/html" } })
+    ]
+    let respIdx = 0
+    const delivered: Array<{ key: string; hash: string }> = []
+
+    const outbox = new PromptOutbox(
+      {
+        baseUrl: "https://mux.test",
+        vmId: "home-01",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 2,
+        fetch: (async (_url: string, init?: RequestInit) => {
+          fetchCalls += 1
+          expect(init?.redirect).toBe("manual")
+          if (!portalCleared) {
+            const factory = portalResponses[Math.min(respIdx, portalResponses.length - 1)]!
+            respIdx += 1
+            return factory()
+          }
+          const headers = (init?.headers ?? {}) as Record<string, string>
+          delivered.push({
+            key: headers["x-cmux-idempotency-key"]!,
+            hash: headers["x-cmux-request-hash"]!
+          })
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              vm_id: "home-01",
+              chunks: [{ ok: true }],
+              idempotent_replay: false,
+              woke_from_disk: false,
+              woke_from_frozen: false
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }) as unknown as typeof fetch
+      },
+      {
+        maxAttempts: 1,
+        onCaptivePortal: (info) => portals.push(info),
+        onDeadLetter: (entry) => deadLetters.push(entry.clientMsgId),
+        onConflict: () => {
+          conflicts += 1
+        },
+        onStaleFencingEpoch: () => {
+          stales += 1
+        }
+      }
+    )
+
+    for (let i = 0; i < portalResponses.length; i += 1) {
+      await expect(outbox.send({ clientMsgId: `portal-msg-${i}`, prompt: `prompt-${i}` })).rejects.toBeInstanceOf(
+        CaptivePortalError
+      )
+    }
+
+    expect(deadLetters).toEqual([])
+    expect(conflicts).toBe(0)
+    expect(stales).toBe(0)
+    expect(portals).toHaveLength(portalResponses.length)
+    expect(outbox.pending()).toHaveLength(portalResponses.length)
+
+    // flush() while portal is still active stops on first entry so remaining FIFO entries are not hammered.
+    const callsBeforeFlush = fetchCalls
+    const blockedFlush = await outbox.flush()
+    expect(blockedFlush).toHaveLength(1)
+    expect(blockedFlush[0]!.ok).toBe(false)
+    expect(blockedFlush[0]!.error).toBeInstanceOf(CaptivePortalError)
+    expect(fetchCalls).toBe(callsBeforeFlush + 1)
+
+    // Once portal clears, flush() delivers every preserved entry with its exact original key + hash!
+    const expectedKeysAndHashes = outbox.pending().map((e) => ({ key: e.clientMsgId, hash: e.requestHash }))
+    portalCleared = true
+    const okFlush = await outbox.flush()
+    expect(okFlush).toHaveLength(portalResponses.length)
+    expect(okFlush.every((item) => item.ok)).toBe(true)
+    expect(delivered).toEqual(expectedKeysAndHashes)
+    expect(outbox.pending()).toHaveLength(0)
+  })
+
+  it("throws CaptivePortalError after 1 attempt even with default maxAttempts=4 (no tight retry storm) while keeping entry queued", async () => {
+    let calls = 0
+    let portalCallbacks = 0
+    let portalCleared = false
+
+    const outbox = new PromptOutbox(
+      {
+        baseUrl: "https://mux.test",
+        vmId: "home-01",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 2,
+        fetch: (async () => {
+          calls += 1
+          if (!portalCleared) {
+            return new Response("<html>Hotel Wi-Fi</html>", {
+              status: 511,
+              headers: { "content-type": "text/html" }
+            })
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              vm_id: "home-01",
+              chunks: [{ ok: true }],
+              idempotent_replay: false,
+              woke_from_disk: false,
+              woke_from_frozen: false
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }) as unknown as typeof fetch
+      },
+      {
+        // Default maxAttempts (4): must NOT burn 4 attempts in a tight loop on CaptivePortalError!
+        sleep: async () => {},
+        onCaptivePortal: () => {
+          portalCallbacks += 1
+        }
+      }
+    )
+
+    await expect(outbox.send({ clientMsgId: "single-attempt-portal", prompt: "hello" })).rejects.toBeInstanceOf(
+      CaptivePortalError
+    )
+    expect(calls).toBe(1)
+    expect(portalCallbacks).toBe(1)
+    expect(outbox.pending().map((e) => e.clientMsgId)).toEqual(["single-attempt-portal"])
+    expect(outbox.pending()[0]!.attempts).toBe(1)
+
+    portalCleared = true
+    const flushed = await outbox.flush()
+    expect(flushed).toHaveLength(1)
+    expect(flushed[0]!.ok).toBe(true)
+    expect(outbox.pending()).toHaveLength(0)
   })
 })

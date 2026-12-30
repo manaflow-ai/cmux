@@ -43,3 +43,26 @@ fn a_mode_set_split_across_writes_carries_its_start() {
     let found = scan.scan(b"?47h").unwrap();
     assert_eq!(found.carried, b"\x1b[".to_vec());
 }
+
+#[test]
+fn find_esc_matches_scalar_at_all_alignments() {
+    for len in 0..=96 {
+        let buf = vec![b'a'; len];
+        assert_eq!(find_esc(&buf), None, "no esc for len {len}");
+        assert_eq!(find_esc_swar(&buf), None, "swar no esc for len {len}");
+        for pos in 0..len {
+            let mut with_esc = buf.clone();
+            with_esc[pos] = 0x1b;
+            assert_eq!(find_esc(&with_esc), Some(pos), "len={len} pos={pos}");
+            assert_eq!(find_esc_swar(&with_esc), Some(pos), "swar len={len} pos={pos}");
+            let mut scan = FullScreenScan::new();
+            let mut payload = vec![b'x'; pos];
+            payload.extend_from_slice(b"\x1b[?1049h");
+            assert_eq!(
+                scan.scan(&payload),
+                Some(FullScreenStart { carried: Vec::new(), at: pos }),
+                "scan len={len} pos={pos}"
+            );
+        }
+    }
+}

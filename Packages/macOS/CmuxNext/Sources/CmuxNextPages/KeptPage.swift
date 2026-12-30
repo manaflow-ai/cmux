@@ -158,6 +158,21 @@ public final class KeptPage {
         return page
     }
 
+    /// Drops the page kept from a closed tab (e.g. under memory pressure), closing its web view.
+    public func dropKept() {
+        guard let page = kept else { return }
+        kept = nil
+        page.removeFromSuperview()
+        page.close()
+    }
+
+    /// Releases hidden tab `key`'s page for hibernation without retaining it in `kept` or warming another.
+    public func hibernate(_ key: String) {
+        guard let page = shown.removeValue(forKey: key) else { return }
+        page.removeFromSuperview()
+        page.close()
+    }
+
     /// The tab `key` closed: its page is the one kept for the next open (one per app: a page kept before is closed),
     /// and it goes where it waits in this turn (``stay(_:)``).
     public func closed(_ key: String) {

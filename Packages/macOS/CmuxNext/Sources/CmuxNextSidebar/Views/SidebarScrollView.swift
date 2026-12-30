@@ -26,6 +26,10 @@ final class SidebarScrollView: OverlayScrollView {
     private var tracker = ProfileSwipeTracker()
     private var wheel = SpaceWheelPager()
     private var gate = SpaceSwipeGate()
+    /// True while a trackpad scroll or momentum gesture is actively driving this scroll view.
+    var isLiveScrolling = false
+    /// Called when an active trackpad/momentum scroll gesture finishes.
+    var onLiveScrollEnd: (() -> Void)?
     /// Who has the trackpad gesture under way (the type comment).
     private var owner = Owner.undecided
     /// The vertical movement of an undecided gesture, not yet scrolled: it scrolls when the
@@ -47,6 +51,13 @@ final class SidebarScrollView: OverlayScrollView {
     override class var isCompatibleWithResponsiveScrolling: Bool { true }
 
     override func scrollWheel(with event: NSEvent) {
+        if event.phase == .began || event.phase == .changed || event.momentumPhase == .began || event.momentumPhase == .changed {
+            isLiveScrolling = true
+        } else if event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+            let wasLive = isLiveScrolling
+            isLiveScrolling = false
+            if wasLive { onLiveScrollEnd?() }
+        }
         guard event.hasPreciseScrollingDeltas, let phase = ProfileSwipeTracker.Phase(event) else {
             if let onWheelPage, !event.hasPreciseScrollingDeltas {
                 switch wheel.feed(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: event.timestamp, pagesVertically: false) {
@@ -55,6 +66,10 @@ final class SidebarScrollView: OverlayScrollView {
                 case .page(let step): return onWheelPage(step)
                 }
             }
+            super.scrollWheel(with: event)
+            return
+        }
+        if owner == .appKit, phase != .began {
             super.scrollWheel(with: event)
             return
         }
