@@ -41,7 +41,9 @@ import ast
 import fnmatch
 import functools
 import json
+import multiprocessing
 import os
+import threading
 import re
 import shlex
 import subprocess
@@ -105,15 +107,21 @@ def glob_regex(pattern: str) -> re.Pattern:
     return re.compile(out + r"\Z")
 
 
+@functools.lru_cache(maxsize=256)
+def compiled_filter(patterns: tuple[str, ...]) -> tuple[tuple[bool, re.Pattern], ...]:
+    """Compile the exact ordered filter once, newest pattern first."""
+    return tuple((p.startswith("!"), glob_regex(p[1:] if p.startswith("!") else p))
+                 for p in reversed(patterns))
+
+
 def admits(kind: str, patterns: list[str], path: str) -> bool:
     """Whether a change to `path` alone starts the event under this filter (later patterns win; `!` negates)."""
-    matched = False
-    for pattern in patterns:
-        pattern = str(pattern)
-        negated = pattern.startswith("!")
-        if glob_regex(pattern[1:] if negated else pattern).match(path):
-            matched = not negated
-    return not matched if kind == "paths-ignore" else matched
+    ignored = kind == "paths-ignore"
+    # The last matching pattern owns the verdict. Earlier patterns cannot change it.
+    for negated, regex in compiled_filter(tuple(map(str, patterns))):
+        if regex.match(path):
+            return negated if ignored else not negated
+    return ignored
 
 
 def triggers(document) -> dict:
@@ -156,28 +164,48 @@ class Repo:
     py_dirs: set[str] = field(default_factory=set)  # directories holding Python somewhere below
     ordered: list[str] = field(default_factory=list)
     globs: dict[str, list[str]] = field(default_factory=dict)
+    _is_file_cache: dict[str, bool] = field(default_factory=dict)
+    _go_by_dir: dict[str, list[str]] | None = field(default=None, repr=False)
+    _go_non_test_by_dir: dict[str, list[str]] | None = field(default=None, repr=False)
+    _root_str: str = field(default="", repr=False)
+    _root_prefix: str = field(default="", repr=False)
+
+    def __post_init__(self):
+        self._root_str = str(self.root)
+        self._root_prefix = self._root_str + os.sep
 
     @classmethod
     def load(cls, root: Path) -> "Repo":
-        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True).stdout
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
+                             capture_output=True, check=True, timeout=60).stdout
         tracked = {p for p in out.decode("utf-8", "replace").split("\0") if p}
         dirs, py_dirs = {""}, {""}
         for path in tracked:
-            parts = path.split("/")
-            for n in range(1, len(parts)):
-                dirs.add("/".join(parts[:n]))
-                if path.endswith(".py"):
-                    py_dirs.add("/".join(parts[:n]))
+            slash = path.rfind("/")
+            if slash > 0:
+                d = path[:slash]
+                if d not in dirs:
+                    cur = d
+                    while cur and cur not in dirs:
+                        dirs.add(cur)
+                        s = cur.rfind("/")
+                        cur = cur[:s] if s > 0 else ""
+                if path.endswith(".py") and d not in py_dirs:
+                    cur = d
+                    while cur and cur not in py_dirs:
+                        py_dirs.add(cur)
+                        s = cur.rfind("/")
+                        cur = cur[:s] if s > 0 else ""
         return cls(root.resolve(), tracked, dirs, py_dirs)
 
     def rel(self, absolute: str) -> str | None:
         """The repo path of an absolute path, or None outside the repo."""
         norm = os.path.normpath(absolute)
-        root = str(self.root)
+        root = self._root_str
         if norm == root:
             return ""
-        if norm.startswith(root + os.sep):
-            return norm[len(root) + 1:].replace(os.sep, "/")
+        if norm.startswith(self._root_prefix):
+            return norm[len(self._root_prefix):].replace(os.sep, "/")
         return None
 
     def sorted(self) -> list[str]:
@@ -186,13 +214,42 @@ class Repo:
         return self.ordered
 
     def abs(self, rel: str) -> str:
-        return str(self.root / rel) if rel else str(self.root)
+        if not rel:
+            return self._root_str
+        if rel[0] != "/" and not rel.startswith("./") and "//" not in rel and rel != ".":
+            return f"{self._root_prefix}{rel}"
+        return str(self.root / rel)
 
     def is_file(self, rel: str | None) -> bool:
-        return rel is not None and rel in self.tracked and (self.root / rel).is_file()
+        if rel is None or rel not in self.tracked:
+            return False
+        cached = self._is_file_cache.get(rel)
+        if cached is None:
+            cached = (self.root / rel).is_file()
+            self._is_file_cache[rel] = cached
+        return cached
 
     def is_dir(self, rel: str | None) -> bool:
         return rel is not None and rel in self.dirs
+
+    def _ensure_go_index(self) -> None:
+        if self._go_by_dir is not None:
+            return
+        by_dir: dict[str, list[str]] = {}
+        non_test: dict[str, list[str]] = {}
+        for path in self.sorted():
+            if path.endswith(".go"):
+                d = path.rsplit("/", 1)[0] if "/" in path else ""
+                by_dir.setdefault(d, []).append(path)
+                if not path.endswith("_test.go"):
+                    non_test.setdefault(d, []).append(path)
+        self._go_by_dir = by_dir
+        self._go_non_test_by_dir = non_test
+
+    def go_files_in(self, directory: str, *, include_tests: bool = False) -> list[str]:
+        self._ensure_go_index()
+        table = self._go_by_dir if include_tests else self._go_non_test_by_dir
+        return list(table.get(directory, ()))
 
     def glob(self, rel_pattern: str) -> list[str]:
         """Tracked files matching a shell glob (`*` stays within one directory, `**` crosses them)."""
@@ -200,7 +257,7 @@ class Repo:
             return self.globs[rel_pattern]
         if not self.ordered:
             self.ordered = sorted(self.tracked)
-        literal = re.split(r"[*?\[]", rel_pattern, maxsplit=1)[0]
+        literal = _GLOB_META_RE.split(rel_pattern, maxsplit=1)[0]
         prefix = literal.rsplit("/", 1)[0] + "/" if "/" in literal else ""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -213,6 +270,9 @@ class Repo:
                 out.append(path)
         self.globs[rel_pattern] = out
         return out
+
+
+_GLOB_META_RE = re.compile(r"[*?\[]")
 
 
 def is_test(rel: str) -> bool:
@@ -240,25 +300,31 @@ class PathEval:
     IDENTITY_FUNCS = {"str", "os.fspath", "os.path.abspath", "os.path.realpath", "os.path.normpath",
                       "fspath", "abspath", "realpath", "normpath"}
 
-    def __init__(self, file: str, nodes: list[ast.AST]):
+    def __init__(self, file: str, nodes: list[ast.AST], *, _env: dict[str, list[ast.AST]] | None = None):
         self.file = file
-        self.env: dict[str, list[ast.AST]] = {}
-        for node in nodes:
-            if isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        self.env.setdefault(target.id, []).append(node.value)
-            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and isinstance(node.target, ast.Name) and node.value:
-                self.env.setdefault(node.target.id, []).append(node.value)
-            elif isinstance(node, (ast.For, ast.comprehension)) and isinstance(node.target, ast.Name) \
-                    and isinstance(node.iter, (ast.Tuple, ast.List)):
-                self.env.setdefault(node.target.id, []).extend(node.iter.elts)
-        for node in nodes:  # `for rel in SOURCE_DIRS:` over a name bound to a tuple or list literal
-            if isinstance(node, (ast.For, ast.comprehension)) and isinstance(node.target, ast.Name) \
-                    and isinstance(node.iter, ast.Name):
-                for value in self.env.get(node.iter.id, []):
-                    if isinstance(value, (ast.Tuple, ast.List)):
-                        self.env.setdefault(node.target.id, []).extend(value.elts)
+        if _env is not None:
+            self.env = _env
+        else:
+            self.env = {}
+            name_loops: list[tuple[str, str]] = []
+            for node in nodes:
+                t = type(node)
+                if t is ast.Assign:
+                    for target in node.targets:
+                        if type(target) is ast.Name:
+                            self.env.setdefault(target.id, []).append(node.value)
+                elif (t is ast.AnnAssign or t is ast.NamedExpr) and type(node.target) is ast.Name and node.value:
+                    self.env.setdefault(node.target.id, []).append(node.value)
+                elif (t is ast.For or t is ast.comprehension) and type(node.target) is ast.Name:
+                    it = type(node.iter)
+                    if it is ast.Tuple or it is ast.List:
+                        self.env.setdefault(node.target.id, []).extend(node.iter.elts)
+                    elif it is ast.Name:
+                        name_loops.append((node.target.id, node.iter.id))
+            for target_id, iter_id in name_loops:  # `for rel in SOURCE_DIRS:` over a name bound to a tuple or list literal
+                for value in self.env.get(iter_id, ()):
+                    if type(value) is ast.Tuple or type(value) is ast.List:
+                        self.env.setdefault(target_id, []).extend(value.elts)
         self.stack: set[int] = set()
         self.memo: dict[int, list] = {}
 
@@ -384,6 +450,8 @@ def python_facts(file_abs: str) -> PyFacts | None:
     """What FILE_ABS imports, builds as paths, puts on sys.path, globs and runs, or None when it does not parse.
     Cached on the path and its text: tooling_steps.py's router asks again for every step whose closure holds the file
     (611 parses of a few hundred files, about half its 10 s), and a file edited in between is parsed afresh."""
+    if _ACTIVE_RUN_FACTS is not None and file_abs in _ACTIVE_RUN_FACTS:
+        return _ACTIVE_RUN_FACTS[file_abs]
     try:
         source = Path(file_abs).read_text(encoding="utf-8")
     except (OSError, UnicodeError):
@@ -391,10 +459,75 @@ def python_facts(file_abs: str) -> PyFacts | None:
     key = (file_abs, source)
     if key not in _PY_FACTS:
         _PY_FACTS[key] = _python_facts(file_abs, source)
+    if _ACTIVE_RUN_FACTS is not None:
+        _ACTIVE_RUN_FACTS[file_abs] = _PY_FACTS[key]
     return _PY_FACTS[key]
 
 
 _PY_FACTS: dict[tuple[str, str], "PyFacts | None"] = {}
+_ACTIVE_RUN_FACTS: dict[str, "PyFacts | None"] | None = None
+
+
+_DOTTED_IDENT_RE = re.compile(r"[A-Za-z_][\w.]*")
+_PATH_CALL_NAMES = {"os.path.join", "path.join", "os.path.dirname", "dirname"} | PathEval.IDENTITY_FUNCS
+_PATH_ATTR_CALLS = PathEval.IDENTITY | {"joinpath", "with_name"}
+_INTERESTING_CALL_NAMES = frozenset({
+    "import_module", "__import__", "dirname",
+}) | PathEval.PATH_CALLS | PathEval.IDENTITY_FUNCS | RUN_CALLS
+_INTERESTING_CALL_ATTRS = frozenset({
+    "import_module", "insert", "append", "extend", "glob", "rglob", "iglob",
+    "join", "dirname", "joinpath", "with_name",
+}) | PathEval.PATH_CALLS | PathEval.IDENTITY_FUNCS | PathEval.IDENTITY | RUN_CALLS
+_AST_FIELDS_CACHE: dict[type, tuple[str, ...]] = {}
+_SKIP_AST_TYPES = frozenset({
+    int, str, type(None), bool, bytes, float, complex,
+    ast.Load, ast.Store, ast.Del, ast.Name, ast.Constant,
+    ast.Pass, ast.Break, ast.Continue, ast.Global, ast.Nonlocal, ast.alias,
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.Pow, ast.LShift, ast.RShift,
+    ast.BitOr, ast.BitXor, ast.BitAnd, ast.FloorDiv, ast.MatMult,
+    ast.And, ast.Or, ast.Invert, ast.Not, ast.UAdd, ast.USub,
+    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Is, ast.IsNot, ast.In, ast.NotIn,
+})
+
+
+def _walk_ast(root: ast.AST) -> list[ast.AST]:
+    """Iterative BFS walk over AST nodes (including ast.Name for RUN_CALLS arg scanning)."""
+    queue: list[ast.AST] = [root]
+    idx = 0
+    while idx < len(queue):
+        node = queue[idx]
+        idx += 1
+        for value in node.__dict__.values():
+            vt = type(value)
+            if vt is list:
+                for item in value:
+                    if isinstance(item, ast.AST):
+                        queue.append(item)
+            elif vt not in (int, str, type(None), bool, bytes, float, complex) and isinstance(value, ast.AST):
+                queue.append(value)
+    return queue
+
+
+def _collect_imports_only(tree: ast.Module) -> list[tuple[str, int, tuple[str, ...]]]:
+    """Fast statement-only BFS walk collecting Import/ImportFrom without traversing expressions."""
+    imports: list[tuple[str, int, tuple[str, ...]]] = []
+    queue: list[ast.AST] = list(tree.body)
+    idx = 0
+    while idx < len(queue):
+        node = queue[idx]
+        idx += 1
+        t = type(node)
+        if t is ast.Import:
+            imports.extend((alias.name, 0, ()) for alias in node.names)
+        elif t is ast.ImportFrom:
+            imports.append((node.module or "", node.level, tuple(a.name for a in node.names)))
+        else:
+            d = node.__dict__
+            for attr in ("body", "handlers", "orelse", "finalbody", "cases"):
+                children = d.get(attr)
+                if type(children) is list and children:
+                    queue.extend(children)
+    return imports
 
 
 def _python_facts(file_abs: str, source: str) -> PyFacts | None:
@@ -404,58 +537,246 @@ def _python_facts(file_abs: str, source: str) -> PyFacts | None:
             tree = ast.parse(source, file_abs)
     except (SyntaxError, ValueError):
         return None
-    nodes = list(ast.walk(tree))
-    evaluator = PathEval(file_abs, nodes)
+    has_file = "__file__" in source
+    has_dyn_import = "import_module" in source or "__import__" in source
+    has_glob = "glob" in source
+    if not has_file and not has_dyn_import and not has_glob:
+        return PyFacts(_collect_imports_only(tree), [], [], [], [], [])
+
+    has_sys_path = has_file and "sys.path" in source
+    env: dict[str, list[ast.AST]] = {}
+    name_loops: list[tuple[str, str]] = []
+    interesting: list[ast.AST] = []
+    skip = _SKIP_AST_TYPES
+    fields_cache = _AST_FIELDS_CACHE
+    call_names = _INTERESTING_CALL_NAMES
+    call_attrs = _INTERESTING_CALL_ATTRS
+    _Import = ast.Import
+    _ImportFrom = ast.ImportFrom
+    _Call = ast.Call
+    _BinOp = ast.BinOp
+    _Assign = ast.Assign
+    _AnnAssign = ast.AnnAssign
+    _NamedExpr = ast.NamedExpr
+    _For = ast.For
+    _comprehension = ast.comprehension
+    _Name = ast.Name
+    _Attribute = ast.Attribute
+    _Constant = ast.Constant
+    _Tuple = ast.Tuple
+    _List = ast.List
+    _Div = ast.Div
+    _Add = ast.Add
+    _AST = ast.AST
+
+    _Expr = ast.Expr
+    _Subscript = ast.Subscript
+    _Set = ast.Set
+    _Dict = ast.Dict
+    _Compare = ast.Compare
+    _Return = ast.Return
+    _If = ast.If
+    _JoinedStr = ast.JoinedStr
+    _FormattedValue = ast.FormattedValue
+
+    queue: list[ast.AST] = [tree]
+    append = queue.append
+    extend = queue.extend
+    idx = 0
+    while idx < len(queue):
+        node = queue[idx]
+        idx += 1
+        t = type(node)
+        if t in skip:
+            continue
+        if t is _Import or t is _ImportFrom:
+            interesting.append(node)
+            continue
+        if t is _Attribute:
+            val = node.value
+            if type(val) not in skip:
+                append(val)
+            continue
+        if t is _Expr:
+            val = node.value
+            if type(val) not in skip:
+                append(val)
+            continue
+        if t is _Call:
+            fn = node.func
+            ft = type(fn)
+            if (ft is _Name and fn.id in call_names) or (ft is _Attribute and fn.attr in call_attrs):
+                interesting.append(node)
+            if ft not in skip:
+                append(fn)
+            if node.args:
+                extend(node.args)
+            if node.keywords:
+                for kw in node.keywords:
+                    append(kw.value)
+            continue
+        if t is _Subscript:
+            val = node.value
+            if type(val) not in skip:
+                append(val)
+            sl = node.slice
+            if type(sl) not in skip:
+                append(sl)
+            continue
+        if t is _BinOp:
+            left = node.left
+            if has_file and type(left) is not _Constant:
+                ot = type(node.op)
+                if ot is _Div or ot is _Add:
+                    interesting.append(node)
+            if type(left) not in skip:
+                append(left)
+            right = node.right
+            if type(right) not in skip:
+                append(right)
+            continue
+        if t is _Assign:
+            for target in node.targets:
+                if type(target) is _Name:
+                    env.setdefault(target.id, []).append(node.value)
+            if has_sys_path and type(node.value) in (_List, _Tuple):
+                interesting.append(node)
+            if node.targets:
+                extend(node.targets)
+            if type(node.value) not in skip:
+                append(node.value)
+            continue
+        if t is _List or t is _Tuple or t is _Set:
+            if node.elts:
+                extend(node.elts)
+            continue
+        if t is _Dict:
+            for k in node.keys:
+                if k is not None and type(k) not in skip:
+                    append(k)
+            if node.values:
+                extend(node.values)
+            continue
+        if t is _Compare:
+            if type(node.left) not in skip:
+                append(node.left)
+            if node.comparators:
+                extend(node.comparators)
+            continue
+        if t is _Return:
+            if node.value is not None and type(node.value) not in skip:
+                append(node.value)
+            continue
+        if t is _If:
+            if type(node.test) not in skip:
+                append(node.test)
+            if node.body:
+                extend(node.body)
+            if node.orelse:
+                extend(node.orelse)
+            continue
+        if t is _JoinedStr:
+            if node.values:
+                extend(node.values)
+            continue
+        if t is _FormattedValue:
+            if type(node.value) not in skip:
+                append(node.value)
+            if node.format_spec is not None and type(node.format_spec) not in skip:
+                append(node.format_spec)
+            continue
+        if t is _AnnAssign or t is _NamedExpr:
+            if type(node.target) is _Name and node.value:
+                env.setdefault(node.target.id, []).append(node.value)
+        elif t is _For or t is _comprehension:
+            if type(node.target) is _Name:
+                it = type(node.iter)
+                if it is _Tuple or it is _List:
+                    env.setdefault(node.target.id, []).extend(node.iter.elts)
+                elif it is _Name:
+                    name_loops.append((node.target.id, node.iter.id))
+        fields = fields_cache.get(t)
+        if fields is None:
+            fields = t._fields
+            fields_cache[t] = fields
+        d = node.__dict__
+        for fname in fields:
+            value = d.get(fname)
+            vt = type(value)
+            if vt in skip:
+                continue
+            if vt is list:
+                for item in value:
+                    it = type(item)
+                    if it not in skip and isinstance(item, _AST):
+                        append(item)
+            elif isinstance(value, _AST):
+                append(value)
+
+    for target_id, iter_id in name_loops:
+        for value in env.get(iter_id, ()):
+            vt = type(value)
+            if vt is _Tuple or vt is _List:
+                env.setdefault(target_id, []).extend(value.elts)
+
+    evaluator = PathEval(file_abs, [], _env=env)
     imports, paths, sys_path, globs, runs, rooted_globs = [], [], [], [], [], []
-    for node in nodes:
-        if isinstance(node, ast.Import):
+    for node in interesting:
+        t = type(node)
+        if t is _Import:
             imports.extend((alias.name, 0, ()) for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
+        elif t is _ImportFrom:
             imports.append((node.module or "", node.level, tuple(a.name for a in node.names)))
-        elif isinstance(node, ast.Call):
+        elif t is _Call:
             name = PathEval.dotted(node.func)
-            if name in ("importlib.import_module", "import_module", "__import__") and node.args:
+            short = name.rsplit(".", 1)[-1]
+            if has_dyn_import and name in ("importlib.import_module", "import_module", "__import__") and node.args:
                 for kind, value in evaluator.eval(node.args[0]):
-                    if kind == "s" and re.fullmatch(r"[A-Za-z_][\w.]*", value):
+                    if kind == "s" and _DOTTED_IDENT_RE.fullmatch(value):
                         imports.append((value, 0, ()))
-            if name in ("sys.path.insert", "sys.path.append") and node.args:
+            if has_file and name in ("sys.path.insert", "sys.path.append") and node.args:
                 for kind, value in evaluator.eval(node.args[-1]):
                     if kind == "p":
                         sys_path.append(value)
-            if name == "sys.path.extend" and node.args and isinstance(node.args[0], (ast.List, ast.Tuple)):
+            if has_file and name == "sys.path.extend" and node.args and isinstance(node.args[0], (ast.List, ast.Tuple)):
                 for element in node.args[0].elts:
                     sys_path.extend(v for k, v in evaluator.eval(element) if k == "p")
-            if isinstance(node.func, ast.Attribute) and node.func.attr in ("glob", "rglob") and node.args:
+            if has_glob and isinstance(node.func, ast.Attribute) and node.func.attr in ("glob", "rglob") and node.args:
                 listed = 0
-                if name in ("glob.glob", "glob.iglob"):  # the module's glob: the pattern is the path
-                    for kind, pattern in evaluator.eval(node.args[0]):
-                        if kind == "p":
-                            globs.append(pattern)
-                            listed += 1
-                else:
-                    for kind, base in evaluator.eval(node.func.value):
-                        for ks, pattern in evaluator.eval(node.args[0]):
-                            if kind == "p" and ks == "s":
-                                prefix = "**/" if node.func.attr == "rglob" else ""
-                                globs.append(os.path.join(base, prefix + pattern))
+                if has_file:
+                    if name in ("glob.glob", "glob.iglob"):  # the module's glob: the pattern is the path
+                        for kind, pattern in evaluator.eval(node.args[0]):
+                            if kind == "p":
+                                globs.append(pattern)
                                 listed += 1
+                    else:
+                        for kind, base in evaluator.eval(node.func.value):
+                            for ks, pattern in evaluator.eval(node.args[0]):
+                                if kind == "p" and ks == "s":
+                                    prefix = "**/" if node.func.attr == "rglob" else ""
+                                    globs.append(os.path.join(base, prefix + pattern))
+                                    listed += 1
                 if not listed and name not in ("glob.glob", "glob.iglob"):
                     prefix = "**/" if node.func.attr == "rglob" else ""
                     for directory in evaluator.rooted(node.func.value):
                         for ks, pattern in evaluator.eval(node.args[0]):
                             if directory and ks == "s":
                                 rooted_globs.append(f"{directory}/{prefix}{pattern}")
-        elif isinstance(node, ast.Assign) and any(PathEval.dotted(t) == "sys.path" or (
-                isinstance(t, ast.Subscript) and PathEval.dotted(t.value) == "sys.path") for t in node.targets):
+            if has_file:
+                if (short in PathEval.PATH_CALLS or name in _PATH_CALL_NAMES
+                        or (isinstance(node.func, ast.Attribute) and node.func.attr in _PATH_ATTR_CALLS)):
+                    paths.extend(v for k, v in evaluator.eval(node) if k == "p")
+                if short in RUN_CALLS:
+                    for arg in [*node.args, *(k.value for k in node.keywords if k.arg in (None, "args", "location", "path"))]:
+                        for inner in _walk_ast(arg):
+                            runs.extend(v for k, v in evaluator.eval(inner) if k == "p")
+        elif t is _BinOp:
+            paths.extend(v for k, v in evaluator.eval(node) if k == "p")
+        elif t is _Assign and any(PathEval.dotted(tgt) == "sys.path" or (
+                isinstance(tgt, ast.Subscript) and PathEval.dotted(tgt.value) == "sys.path") for tgt in node.targets):
             if isinstance(node.value, (ast.List, ast.Tuple)):
                 for element in node.value.elts:
                     sys_path.extend(v for k, v in evaluator.eval(element) if k == "p")
-        if isinstance(node, (ast.BinOp, ast.Call)):
-            paths.extend(v for k, v in evaluator.eval(node) if k == "p")
-        if isinstance(node, ast.Call) and PathEval.dotted(node.func).rsplit(".", 1)[-1] in RUN_CALLS:
-            for arg in [*node.args, *(k.value for k in node.keywords if k.arg in (None, "args", "location", "path"))]:
-                for inner in ast.walk(arg):
-                    runs.extend(v for k, v in evaluator.eval(inner) if k == "p")
     return PyFacts(imports, sorted(set(paths)), sys_path, globs, sorted(set(runs)), sorted(set(rooted_globs)))
 
 
@@ -464,19 +785,62 @@ def _python_facts(file_abs: str, source: str) -> PyFacts | None:
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 HEREDOC_SHELL = re.compile(r"(?:^|[\s;&|(])(?:bash|sh|zsh|dash)(?:\s+-\w+)*\s*(?:-\s*)?<<")
 QUOTED_LINES_MAX = 400
+_Q_OUTSIDE_RE = re.compile(r"""['"\\#]""")
+_Q_DOUBLE_RE = re.compile(r"""["\\]""")
+
+
+def _quote_state(text: str, state: int = 0) -> int:
+    """POSIX shlex quote/escape state after scanning TEXT from STATE.
+    0=outside, 1=in single-quote, 2=in double-quote, 3=trailing backslash from 0, 4=trailing backslash from 2."""
+    i, n = 0, len(text)
+    while i < n:
+        if state == 0:
+            m = _Q_OUTSIDE_RE.search(text, i)
+            if m is None:
+                return 0
+            c = m.group(0)
+            i = m.end()
+            if c == "#":
+                nl = text.find("\n", i)
+                if nl < 0:
+                    return 0
+                i = nl + 1
+            elif c == "\\":
+                if i >= n:
+                    return 3
+                i += 1
+            elif c == "'":
+                state = 1
+            else:
+                state = 2
+        elif state == 1:
+            end = text.find("'", i)
+            if end < 0:
+                return 1
+            i = end + 1
+            state = 0
+        elif state == 2:
+            m = _Q_DOUBLE_RE.search(text, i)
+            if m is None:
+                return 2
+            c = m.group(0)
+            i = m.end()
+            if c == "\\":
+                if i >= n:
+                    return 4
+                i += 1
+            else:
+                state = 0
+        else:
+            # Continuing after a trailing backslash at the end of a previous line (the joined '\n' is escaped).
+            state = 0 if state == 3 else 2
+            i += 1
+    return state
 
 
 @functools.lru_cache(maxsize=None)  # pure; the router lexes the same script lines once per step that reaches them
 def _quotes_close(line: str) -> bool:
-    lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()<>")
-    lexer.whitespace_split = True
-    lexer.commenters = "#"
-    try:
-        for _ in lexer:
-            pass
-    except ValueError:
-        return False
-    return True
+    return _quote_state(line, 0) == 0
 
 
 def shell_lines(logical: str):
@@ -491,13 +855,19 @@ def shell_lines(logical: str):
         index += 1
         if not line or line.startswith("#"):
             continue
-        if not _quotes_close(line):
-            joined, extra = line, 0
+        state = _quote_state(line, 0)
+        if state != 0:
+            parts = [line]
+            extra = 0
             while index + extra < len(lines) and extra < QUOTED_LINES_MAX:
-                joined += "\n" + lines[index + extra]
+                nxt = lines[index + extra]
+                parts.append(nxt)
                 extra += 1
-                if _quotes_close(joined):
-                    line, index = joined, index + extra
+                # Joining with "\n": a trailing backslash from the previous line escapes this "\n".
+                next_state = 0 if state == 3 else (2 if state == 4 else state)
+                state = _quote_state(nxt, next_state)
+                if state == 0:
+                    line, index = "\n".join(parts), index + extra
                     break
         yield line
         for match in HEREDOC.finditer(line):
@@ -520,14 +890,124 @@ ROOTED_RUN = re.compile(r"^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/([^$`*?\[\s]+)$")
 RUNS_DECLARED = re.compile(r"(?m)^\s*#\s*tooling-steps runs:\s*(.+?)\s*$")
 
 
+_DECLARED_NOTE_RE = re.compile(r"\s*\(.*\)$")
+_LINE_CONT_RE = re.compile(r"\\\n")
+_SHLEX_SPECIAL_RE = re.compile(r"""['"\\#;&|()<>\x0b\x0c]""")
+_SHLEX_WS_RE = re.compile(r"[ \t\r\n]+")
+_SHLEX_WORD_RE = re.compile(r"""[^ \t\r\n#;&|()<>'"\\]+""")
+_SHLEX_PUNCT_RE = re.compile(r"[;&|()<>]+")
+_SHLEX_DQ_RE = re.compile(r"""[^"\\]+""")
+_ARRAY_ASSIGN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
+_PUNCT_CHARS = frozenset(";&|()<>")
+_REDIR_CHARS = frozenset("<>")
+_REDIR_TOKEN_CHARS = frozenset("<>&|0123456789")
+
+
+def _shlex_split_line(line: str) -> list[str]:
+    """Exact equivalent of shlex.shlex(line, posix=True, punctuation_chars=';&|()<>')
+    with whitespace_split=True and commenters='#', scanning runs with compiled regexes."""
+    n = len(line)
+    i = 0
+    tokens: list[str] = []
+    ws_match = _SHLEX_WS_RE.match
+    word_match = _SHLEX_WORD_RE.match
+    punct_match = _SHLEX_PUNCT_RE.match
+    dq_match = _SHLEX_DQ_RE.match
+    punct_set = _PUNCT_CHARS
+    while i < n:
+        m = ws_match(line, i)
+        if m is not None:
+            i = m.end()
+            if i >= n:
+                break
+        ch = line[i]
+        if ch == "#":
+            nl = line.find("\n", i + 1)
+            if nl < 0:
+                break
+            i = nl + 1
+            continue
+        if ch in punct_set:
+            m = punct_match(line, i)
+            tokens.append(m.group(0))
+            i = m.end()
+            continue
+        parts: list[str] = []
+        quoted = False
+        while i < n:
+            m = word_match(line, i)
+            if m is not None:
+                parts.append(m.group(0))
+                i = m.end()
+                if i >= n:
+                    break
+            ch = line[i]
+            if ch in " \t\r\n":
+                i += 1
+                break
+            if ch == "#":
+                nl = line.find("\n", i + 1)
+                i = n if nl < 0 else nl + 1
+                break
+            if ch in punct_set:
+                break
+            if ch == "\\":
+                i += 1
+                if i >= n:
+                    raise ValueError("No escaped character")
+                parts.append(line[i])
+                i += 1
+            elif ch == "'":
+                quoted = True
+                end = line.find("'", i + 1)
+                if end < 0:
+                    raise ValueError("No closing quotation")
+                if end > i + 1:
+                    parts.append(line[i + 1 : end])
+                i = end + 1
+            elif ch == '"':
+                quoted = True
+                i += 1
+                while True:
+                    if i >= n:
+                        raise ValueError("No closing quotation")
+                    m = dq_match(line, i)
+                    if m is not None:
+                        parts.append(m.group(0))
+                        i = m.end()
+                        if i >= n:
+                            raise ValueError("No closing quotation")
+                    c = line[i]
+                    if c == '"':
+                        i += 1
+                        break
+                    i += 1
+                    if i >= n:
+                        raise ValueError("No escaped character")
+                    nxt = line[i]
+                    if nxt == '"' or nxt == "\\":
+                        parts.append(nxt)
+                    else:
+                        parts.append("\\" + nxt)
+                    i += 1
+            else:
+                parts.append(ch)
+                i += 1
+        if parts or quoted:
+            tokens.append("".join(parts) if len(parts) > 1 else (parts[0] if parts else ""))
+    return tokens
+
+
 def declared_runs(repo: "Repo", text: str) -> list[str] | None:
     """The tracked files a script declares its variable commands run (`# tooling-steps runs:`), or None."""
+    if "tooling-steps runs:" not in text:
+        return None
     found = RUNS_DECLARED.findall(text)
     if not found:
         return None
     out: list[str] = []
     for value in found:
-        value = re.sub(r"\s*\(.*\)$", "", value)  # a closing note in parentheses says why
+        value = _DECLARED_NOTE_RE.sub("", value)  # a closing note in parentheses says why
         if value == "nothing tracked":
             continue
         for pattern in value.split():
@@ -557,25 +1037,34 @@ _SHELL_WORDS: dict[tuple, tuple[list[str], ...]] = {}
 
 def _shell_words(text: str, script_dir: str | None, env: dict[str, str]):
     variables = dict(env)
-    logical = re.sub(r"\\\n", " ", text)
+    logical = _LINE_CONT_RE.sub(" ", text) if "\\\n" in text else text
+    toplevel_val = env.get("GITHUB_WORKSPACE", "$__TOPLEVEL")
+
+    def substitute(match):
+        name, default, bare = match.group(1), match.group(2), match.group(3)
+        key = name or bare
+        if key in variables:
+            return variables[key]
+        if default is not None and "$" not in default:
+            return default
+        return match.group(0)
+
     for line in shell_lines(logical):
-        if script_dir:
-            line = SCRIPT_DIR_EXPR.sub(lambda _: script_dir, line)
-        line = TOPLEVEL.sub(lambda _: env.get("GITHUB_WORKSPACE", "$__TOPLEVEL"), line)
-
-        def substitute(match):
-            name, default, bare = match.group(1), match.group(2), match.group(3)
-            key = name or bare
-            if key in variables:
-                return variables[key]
-            if default is not None and "$" not in default:
-                return default
-            return match.group(0)
-
-        for _ in range(3):
-            line = VAR.sub(substitute, line)
-            line = CD_PWD.sub(lambda m: m.group(1), line)
-        assignment = ASSIGN.match(line)
+        if "$" in line:
+            if script_dir:
+                line = SCRIPT_DIR_EXPR.sub(lambda _: script_dir, line)
+            if "rev-parse" in line:
+                line = TOPLEVEL.sub(lambda _: toplevel_val, line)
+            for _ in range(3):
+                if "$" not in line:
+                    break
+                prev = line
+                line = VAR.sub(substitute, line)
+                if "$(" in line:
+                    line = CD_PWD.sub(lambda m: m.group(1), line)
+                if line == prev:
+                    break
+        assignment = ASSIGN.match(line) if "=" in line else None
         if assignment and " " not in assignment.group(2).strip().strip("\"'"):
             try:
                 value = shlex.split(assignment.group(2), comments=True)
@@ -586,11 +1075,13 @@ def _shell_words(text: str, script_dir: str | None, env: dict[str, str]):
             else:
                 variables.pop(assignment.group(1), None)
             continue
+        if line.isascii() and not _SHLEX_SPECIAL_RE.search(line):
+            words = line.split()
+            if words:
+                yield words
+            continue
         try:
-            lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()<>")
-            lexer.whitespace_split = True
-            lexer.commenters = "#"
-            words = list(lexer)
+            words = _shlex_split_line(line)
         except ValueError:
             continue
         command: list[str] = []
@@ -604,10 +1095,10 @@ def _shell_words(text: str, script_dir: str | None, env: dict[str, str]):
             if word == "[[":
                 closer = "]]"
                 command.append(word)
-            elif word == "(" and command and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=", command[-1]):
+            elif word == "(" and command and _ARRAY_ASSIGN_RE.fullmatch(command[-1]):
                 closer = ")"
                 command.append(word)
-            elif word and set(word) <= set(";&|()<>") and not set(word) & set("<>"):
+            elif word and _PUNCT_CHARS.issuperset(word) and _REDIR_CHARS.isdisjoint(word):
                 if command:
                     yield command
                 command = []
@@ -617,12 +1108,19 @@ def _shell_words(text: str, script_dir: str | None, env: dict[str, str]):
 
 def without_redirections(words: list[str]) -> list[str]:
     """The command's words with each redirection (`<`, `>`, `2>&1`, `>>`) and its operand taken out."""
+    has_redir = False
+    for word in words:
+        if "<" in word or ">" in word:
+            has_redir = True
+            break
+    if not has_redir:
+        return words
     out, skip = [], False
     for word in words:
         if skip:
             skip = False
             continue
-        if word and set(word) & set("<>") and set(word) <= set("<>&|0123456789"):
+        if word and not _REDIR_CHARS.isdisjoint(word) and _REDIR_TOKEN_CHARS.issuperset(word):
             skip = not word.endswith(("&", "&1", "&2"))
             continue
         out.append(word)
@@ -666,14 +1164,31 @@ class Finding:
     chain: tuple[str, ...]  # test -> ... -> input
 
 
+_GO_LIST_RE = re.compile(r"(?m)^\s*([A-Za-z_]\w*)=\$\(\s*go\s+list\s+([^|)]*)")
+_EXT_ALPHA_RE = re.compile(r"\.[A-Za-z]+$")
+_UNITTEST_MOD_RE = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
+_PYTEST_FILE_RE = re.compile(r"(test_.*|.*_test)\.py$")
+_SHEBANG_SH_RE = re.compile(rb"\b(ba|z)?sh\b")
+_SH_EXT_RE = re.compile(r"\.(sh|py|bash)$")
+_GO_IMPORT_BLOCK_RE = re.compile(r"(?ms)^import\s*\((.*?)\)")
+_GO_IMPORT_LINE_RE = re.compile(r'(?m)^import\s+(?:[\w.]+\s+)?("[^"]+")')
+_GO_QUOTED_RE = re.compile(r'"([^"\s]+)"')
+_GO_OPEN_RE = re.compile(r"\bos\.(?:ReadFile|Open)\(")
+_GO_CONST_RE = re.compile(r'(?m)^\s*(?:const\s+)?([A-Za-z_]\w*)\s*=\s*"([^"\\]*)"\s*$')
+_GO_MOD_RE = re.compile(r"(?m)^module\s+(\S+)")
+_GO_STR_LIT_RE = re.compile(r'"[^"\\]*"')
+
+
 class Walker:
     def __init__(self, repo: Repo):
         self.repo = repo
         self.py_cache: dict[str, PyFacts | None] = {}
         self.unknown: dict[str, set[str]] = {}
         self.closures: dict[tuple[str, str], dict[str, tuple[str, ...]]] = {}
-        self.results: dict[tuple, tuple[list[str], tuple[str, ...]]] = {}
+        self.results: dict[tuple, tuple[list[str], tuple[str, ...], tuple[tuple[str, str], ...]]] = {}
+        self.shebang_cache: dict[str, str] = {}
         self.go_const_cache: dict[str, dict[str, str]] = {}
+        self.go_module_cache: dict[str, tuple[str, str | None]] = {}
 
     def note_unknown(self, where: str, what: str, sink: dict | None = None):
         sink = self.unknown if sink is None else sink
@@ -687,10 +1202,11 @@ class Walker:
         env = {"GITHUB_WORKSPACE": str(repo.root), **env}
         # `pkgs=$(go list ./... | ...)` then `go test $pkgs`: the variable stands for go list's own patterns (a
         # filter after the pipe only drops packages, so this reads at most a few more tests than run).
-        for name, patterns in re.findall(r"(?m)^\s*([A-Za-z_]\w*)=\$\(\s*go\s+list\s+([^|)]*)", run):
-            words = [w for w in patterns.split() if not w.startswith("-")]
-            if words and all("$" not in w for w in words):
-                env[name] = " ".join(words)
+        if "go" in run and "list" in run:
+            for name, patterns in _GO_LIST_RE.findall(run):
+                words = [w for w in patterns.split() if not w.startswith("-")]
+                if words and all("$" not in w for w in words):
+                    env[name] = " ".join(words)
         for words in shell_words(run, None, env, []):
             if words[0] == "cd" and len(words) == 2 and "$" not in words[1] and not words[1].startswith("-"):
                 target = os.path.normpath(os.path.join(cwd, words[1]))
@@ -708,15 +1224,27 @@ class Walker:
             return []
         if "=" in word and not word.startswith(("./", "/")):
             word = word.split("=", 1)[1]
+            if not word:
+                return []
+        has_glob = "*" in word or "?" in word or "[" in word
+        if not has_glob and "/" not in word and word not in (".", ".."):
+            repo = self.repo
+            if cwd == repo._root_str:
+                return [word] if repo.is_file(word) else []
+            cwd_rel = repo.rel(cwd)
+            if cwd_rel is None:
+                return []
+            rel = f"{cwd_rel}/{word}" if cwd_rel else word
+            return [rel] if repo.is_file(rel) else []
         absolute = os.path.normpath(os.path.join(cwd, word))
         rel = self.repo.rel(absolute)
         if rel is None:
             return []
-        if any(c in word for c in "*?["):
+        if has_glob:
             # Only a file glob under a literal directory (`tests/test_*.py`); a `[[ x == */* ]]` or `case` pattern
             # and a bare `*` are not run lists.
             directory, _, name = rel.rpartition("/")
-            if not directory or any(c in directory for c in "*?[$'\"") or not re.search(r"\.[A-Za-z]+$", name):
+            if not directory or any(c in directory for c in "*?[$'\"") or not _EXT_ALPHA_RE.search(name):
                 return []
             return self.repo.glob(rel)
         return [rel] if self.repo.is_file(rel) else []
@@ -724,7 +1252,6 @@ class Walker:
     def command_entries(self, words: list[str], cwd: str) -> list[str]:
         repo = self.repo
         out: list[str] = []
-        names = [w.rsplit("/", 1)[-1] for w in words]
         for word in run_targets(words):
             out.extend(self.word_paths(word, cwd))
         # python -m unittest discover [-s DIR] [-p PATTERN] [-t TOP]
@@ -743,28 +1270,48 @@ class Walker:
                     pattern = positional[1]
             base = repo.rel(os.path.join(cwd, start))
             if base is not None and "$" not in start:
-                for path in repo.sorted():
-                    if (base == "" or path.startswith(base + "/")) and fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern):
-                        out.append(path)
+                ordered = repo.sorted()
+                if base == "":
+                    for path in ordered:
+                        if fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern):
+                            out.append(path)
+                else:
+                    prefix = base + "/"
+                    for path in ordered[bisect_left(ordered, prefix):]:
+                        if not path.startswith(prefix):
+                            break
+                        if fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern):
+                            out.append(path)
         # python -m unittest a.b.c / pytest DIR
-        if "-m" in words:
-            module = words[words.index("-m") + 1] if words.index("-m") + 1 < len(words) else ""
+        has_dash_m = "-m" in words
+        if has_dash_m:
+            m_idx = words.index("-m")
+            module = words[m_idx + 1] if m_idx + 1 < len(words) else ""
             if module == "unittest":
-                for w in words[words.index("-m") + 2:]:
-                    if w != "discover" and re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", w):
+                for w in words[m_idx + 2:]:
+                    if w != "discover" and _UNITTEST_MOD_RE.fullmatch(w):
                         rel = repo.rel(os.path.join(cwd, w.replace(".", "/") + ".py"))
                         while rel and not repo.is_file(rel) and "/" in rel:
                             rel = rel.rsplit("/", 1)[0] + ".py"
                         if repo.is_file(rel):
                             out.append(rel)
-        if any(n == "pytest" for n in names) or ("-m" in words and "pytest" in words):
+        if any(w == "pytest" or w.endswith("/pytest") for w in words) or (has_dash_m and "pytest" in words):
+            ordered = None
             for w in words:
                 rel = repo.rel(os.path.join(cwd, w)) if "$" not in w and not w.startswith("-") else None
-                if rel and repo.is_dir(rel) and rel not in ("",):
-                    out.extend(p for p in repo.sorted() if p.startswith(rel + "/") and re.match(
-                        r"(test_.*|.*_test)\.py$", p.rsplit("/", 1)[-1]))
+                if rel and repo.is_dir(rel):
+                    if ordered is None:
+                        ordered = repo.sorted()
+                    prefix = rel + "/"
+                    for path in ordered[bisect_left(ordered, prefix):]:
+                        if not path.startswith(prefix):
+                            break
+                        if _PYTEST_FILE_RE.match(path.rsplit("/", 1)[-1]):
+                            out.append(path)
         # go test PKG... (./... recurses)
-        if len(words) >= 2 and names[0] == "go" and words[1] == "test":
+        if len(words) >= 2 and words[1] == "test" and (words[0] == "go" or words[0].endswith("/go")):
+            repo._ensure_go_index()
+            go_by_dir = repo._go_by_dir or {}
             for w in words[2:] or ["."]:
                 if w.startswith("-") or "$" in w:
                     continue
@@ -772,10 +1319,17 @@ class Walker:
                 base = repo.rel(os.path.join(cwd, w[:-4] if recursive else w))
                 if base is None or not (w.startswith(".") or w.startswith("/")):
                     continue
-                for path in repo.sorted():
-                    parent = path.rsplit("/", 1)[0] if "/" in path else ""
-                    if path.endswith("_test.go") and (parent == base or (recursive and (base == "" or path.startswith(base + "/")))):
-                        out.append(path)
+                if not recursive:
+                    for path in go_by_dir.get(base, ()):
+                        if path.endswith("_test.go"):
+                            out.append(path)
+                else:
+                    prefix = base + "/" if base else ""
+                    for directory, paths in go_by_dir.items():
+                        if base == "" or directory == base or directory.startswith(prefix):
+                            for path in paths:
+                                if path.endswith("_test.go"):
+                                    out.append(path)
         return out
 
     # ---- inputs of one file, one step
@@ -787,14 +1341,20 @@ class Walker:
         chains: dict[str, tuple[str, ...]] = {test: (test,)}
         code = {test}  # files run or imported, whose own inputs count; a globbed file is read as data only
         sys_path: list[str] = []  # one process: a directory any visited file adds serves every later import
+        expanded: set[str] = set()
         while True:
             before = (len(chains), len(code), len(sys_path))
             for path in [p for p in chains if p in code]:
+                if path in expanded:
+                    continue
+                expanded.add(path)
                 for found in self.inputs_of(path, cwd, sys_path, None):
                     if found not in chains:
                         chains[found] = chains[path] + (str(found),)
                     if not isinstance(found, Data):
                         code.add(str(found))
+            if len(sys_path) != before[2]:
+                expanded.clear()
             if (len(chains), len(code), len(sys_path)) == before:
                 break
         for path in code:  # unknowns only once the search path is complete
@@ -802,41 +1362,85 @@ class Walker:
         self.closures[key] = chains
         return chains
 
+    def _file_kind(self, rel: str) -> str:
+        if rel.endswith(".py"):
+            return "py"
+        if rel.endswith((".sh", ".bash")):
+            return "sh"
+        if rel.endswith(".go"):
+            return "go"
+        sb = self.shebang(rel)
+        if sb == "python":
+            return "py"
+        if sb == "shell":
+            return "sh"
+        return ""
+
     def inputs_of(self, rel: str, cwd: str, sys_path: list[str], unknown: dict | None) -> list[str]:
         """The files `rel` reads; with `unknown`, also records there what it could not resolve."""
-        key = (rel, cwd, tuple(sys_path), unknown is not None)
-        if key in self.results:
-            out, added = self.results[key]
-            sys_path.extend(d for d in added if d not in sys_path)  # what the file adds, whoever walked it first
+        kind = self._file_kind(rel)
+        if not kind:
+            return []
+        if kind == "py":
+            key: tuple = ("py", rel, cwd, tuple(sys_path))
+        elif kind == "sh":
+            key = ("sh", rel, cwd)
+        else:
+            key = ("go", rel)
+        cached = self.results.get(key)
+        if cached is not None:
+            out, added, unk = cached
+            if added:
+                sys_path.extend(d for d in added if d not in sys_path)  # what the file adds, whoever walked it first
+            if unknown is not None and unk:
+                for where, what in unk:
+                    self.note_unknown(where, what, unknown)
             return out
-        sink = unknown if unknown is not None else {}
+        sink: dict[str, set[str]] = {}
         before = len(sys_path)
-        out = self._inputs_of(rel, cwd, sys_path, sink)
-        self.results[key] = (out, tuple(sys_path[before:]))
+        if kind == "py":
+            out = self.python_inputs(rel, cwd, sys_path, sink)
+        elif kind == "sh":
+            out = self.shell_inputs(rel, cwd, sink)
+        else:
+            out = self.go_inputs(rel)
+        unk_tuple = tuple((w, what) for w, items in sink.items() for what in items)
+        self.results[key] = (out, tuple(sys_path[before:]), unk_tuple)
+        if unknown is not None and unk_tuple:
+            for where, what in unk_tuple:
+                self.note_unknown(where, what, unknown)
         return out
 
     def _inputs_of(self, rel: str, cwd: str, sys_path: list[str], sink: dict) -> list[str]:
-        if rel.endswith(".py") or (not rel.endswith((".sh", ".bash", ".go")) and self.shebang(rel) == "python"):
+        kind = self._file_kind(rel)
+        if kind == "py":
             return self.python_inputs(rel, cwd, sys_path, sink)
-        if rel.endswith((".sh", ".bash")) or self.shebang(rel) == "shell":
+        if kind == "sh":
             return self.shell_inputs(rel, cwd, sink)
-        if rel.endswith(".go"):
+        if kind == "go":
             return self.go_inputs(rel)
         return []
 
     def shebang(self, rel: str) -> str:
+        cached = self.shebang_cache.get(rel)
+        if cached is not None:
+            return cached
         try:
             with open(self.repo.abs(rel), "rb") as handle:
                 first = handle.readline(200)
         except OSError:
+            self.shebang_cache[rel] = ""
             return ""
         if not first.startswith(b"#!"):
-            return ""
-        if b"python" in first:
-            return "python"
-        if re.search(rb"\b(ba|z)?sh\b", first):
-            return "shell"
-        return ""
+            res = ""
+        elif b"python" in first:
+            res = "python"
+        elif _SHEBANG_SH_RE.search(first):
+            res = "shell"
+        else:
+            res = ""
+        self.shebang_cache[rel] = res
+        return res
 
     def python_inputs(self, rel: str, cwd: str, sys_path: list[str], sink: dict) -> list[str]:
         repo = self.repo
@@ -949,9 +1553,9 @@ class Walker:
                 out.extend(found)
                 continue
             for run in run_targets(words):
-                if "$" in run and rooted_run(repo, run):
-                    out.append(rooted_run(repo, run))
-                elif "$" in run and declared is None and re.search(r"\.(sh|py|bash)$", run):
+                if "$" in run and (rooted := rooted_run(repo, run)):
+                    out.append(rooted)
+                elif "$" in run and declared is None and _SH_EXT_RE.search(run):
                     self.note_unknown(rel, f"runs {run}", sink)
                 elif not any(c in run for c in "*?["):  # a script's glob is a listing, not a run list
                     out.extend(self.word_paths(run, cwd))
@@ -964,8 +1568,7 @@ class Walker:
         """A Go file's package siblings and the packages it imports from its own module."""
         repo = self.repo
         directory = rel.rsplit("/", 1)[0] if "/" in rel else ""
-        out = [p for p in repo.sorted() if p.endswith(".go") and not p.endswith("_test.go")
-               and (p.rsplit("/", 1)[0] if "/" in p else "") == directory]
+        out = repo.go_files_in(directory)
         out.extend(Data(p) for p in self.go_reads(rel, directory))
         module_dir, module = self.go_module(directory)
         if module is None:
@@ -975,26 +1578,27 @@ class Walker:
             text = Path(repo.abs(rel)).read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             return out
-        blocks = re.findall(r"(?ms)^import\s*\((.*?)\)", text) + re.findall(r'(?m)^import\s+(?:[\w.]+\s+)?("[^"]+")', text)
-        for path in re.findall(r'"([^"\s]+)"', "\n".join(blocks)):
+        blocks = _GO_IMPORT_BLOCK_RE.findall(text) + _GO_IMPORT_LINE_RE.findall(text)
+        for path in _GO_QUOTED_RE.findall("\n".join(blocks)):
             if path == module or path.startswith(module + "/"):
                 sub = path[len(module):].lstrip("/")
                 package = "/".join(x for x in (module_dir, sub) if x)
-                out.extend(p for p in repo.sorted() if p.endswith(".go") and not p.endswith("_test.go")
-                           and (p.rsplit("/", 1)[0] if "/" in p else "") == package)
+                out.extend(repo.go_files_in(package))
         return out
 
     def go_reads(self, rel: str, directory: str) -> list[str]:
         """Tracked files a Go file opens (os.ReadFile / os.Open) by a path built only from string literals, its
         package's string constants and filepath.Join, relative to the package directory (go test's working
         directory). Any other argument is not followed."""
-        consts = self.go_consts(directory)
         try:
             text = Path(self.repo.abs(rel)).read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             return []
+        if "os.ReadFile(" not in text and "os.Open(" not in text:
+            return []
+        consts = self.go_consts(directory)
         out = []
-        for match in re.finditer(r"\bos\.(?:ReadFile|Open)\(", text):
+        for match in _GO_OPEN_RE.finditer(text):
             argument = balanced(text, match.end())
             value = go_eval(argument, consts) if argument is not None else None
             if value is None:
@@ -1007,25 +1611,30 @@ class Walker:
     def go_consts(self, directory: str) -> dict[str, str]:
         if directory not in self.go_const_cache:
             consts: dict[str, str] = {}
-            for path in self.repo.tracked:
-                if path.endswith(".go") and (path.rsplit("/", 1)[0] if "/" in path else "") == directory:
-                    try:
-                        text = Path(self.repo.abs(path)).read_text(encoding="utf-8")
-                    except (OSError, UnicodeError):
-                        continue
-                    for name, value in re.findall(r'(?m)^\s*(?:const\s+)?([A-Za-z_]\w*)\s*=\s*"([^"\\]*)"\s*$', text):
-                        consts.setdefault(name, value)
+            for path in self.repo.go_files_in(directory, include_tests=True):
+                try:
+                    text = Path(self.repo.abs(path)).read_text(encoding="utf-8")
+                except (OSError, UnicodeError):
+                    continue
+                for name, value in _GO_CONST_RE.findall(text):
+                    consts.setdefault(name, value)
             self.go_const_cache[directory] = consts
         return self.go_const_cache[directory]
 
     def go_module(self, directory: str) -> tuple[str, str | None]:
+        cached = self.go_module_cache.get(directory)
+        if cached is not None:
+            return cached
         current = directory
         while True:
             mod = f"{current}/go.mod" if current else "go.mod"
             if self.repo.is_file(mod):
-                match = re.search(r"(?m)^module\s+(\S+)", Path(self.repo.abs(mod)).read_text(encoding="utf-8"))
-                return current, match.group(1) if match else None
+                match = _GO_MOD_RE.search(Path(self.repo.abs(mod)).read_text(encoding="utf-8"))
+                res = (current, match.group(1) if match else None)
+                self.go_module_cache[directory] = res
+                return res
             if not current:
+                self.go_module_cache[directory] = ("", None)
                 return "", None
             current = current.rsplit("/", 1)[0] if "/" in current else ""
 
@@ -1065,7 +1674,7 @@ def go_eval(expression: str, consts: dict[str, str]) -> str | None:
     pieces = []
     for part in split_top(expression.strip(), "+"):
         part = part.strip()
-        if re.fullmatch(r'"[^"\\]*"', part):
+        if _GO_STR_LIT_RE.fullmatch(part):
             pieces.append(part[1:-1])
         elif part in consts:
             pieces.append(consts[part])
@@ -1080,10 +1689,35 @@ def go_eval(expression: str, consts: dict[str, str]) -> str | None:
 
 
 # --------------------------------------------------------------------------------------------- workflows
+_YAML_CACHE: dict[str, tuple[int, int, int, int, object]] = {}
+_YAML_CACHE_MAX = 512
+
+
 def load_yaml(path: Path):
     import yaml  # noqa: PLC0415 - the one dependency; CI installs PyYAML
 
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    key = str(path)
+    try:
+        st = os.stat(key)
+    except OSError:
+        st = None
+    if st is not None:
+        cached = _YAML_CACHE.get(key)
+        if (
+            cached is not None
+            and cached[0] == st.st_dev
+            and cached[1] == st.st_ino
+            and cached[2] == st.st_mtime_ns
+            and cached[3] == st.st_size
+        ):
+            return cached[4]
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    doc = yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
+    if st is not None:
+        if len(_YAML_CACHE) >= _YAML_CACHE_MAX:
+            _YAML_CACHE.clear()
+        _YAML_CACHE[key] = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, doc)
+    return doc
 
 
 def mapping(value) -> dict:
@@ -1147,14 +1781,147 @@ def literal_env(env) -> dict[str, str]:
     return {str(k): str(v) for k, v in env.items() if isinstance(v, (str, int)) and "${{" not in str(v)}
 
 
-def find_gaps(root: Path, covered=None, workflows: list[Path] | None = None):
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _py_facts_worker(batch: list[str]) -> list[tuple[str, PyFacts | None]]:
+    out: list[tuple[str, PyFacts | None]] = []
+    for file_abs in batch:
+        try:
+            source = Path(file_abs).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            out.append((file_abs, None))
+            continue
+        out.append((file_abs, _python_facts(file_abs, source)))
+    return out
+
+
+def _prewarm_py_facts(repo: Repo, walker: Walker, entry_pairs: list[tuple[str, str]],
+                      active_cache: dict[str, PyFacts | None]) -> None:
+    if (
+        os.environ.get("CMUX_WPCI_SERIAL") == "1"
+        or sys.platform == "win32"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or getattr(sys.modules.get(__name__), "_py_facts_worker", None) is not _py_facts_worker
+    ):
+        return
+    workers = min(8, _available_cpus())
+    if workers < 2:
+        return
+
+    def collect_wave(rels: set[str]) -> list[str]:
+        todo: list[str] = []
+        for rel in sorted(rels):
+            if rel.endswith(".py"):
+                abs_path = repo.abs(rel)
+                if abs_path not in active_cache:
+                    todo.append(abs_path)
+        return todo
+
+    wave1_rels = {test for test, _ in entry_pairs if test.endswith(".py")}
+    # Include scripts/ci/*.py, scripts/cmux-next/*.py, and helper tests/*.py in wave 1 when workflows test
+    # Python files under tests/ or scripts/, since guard suites transitively import/run them and parsing
+    # them in one parallel map avoids ~180 serial ast.parse calls during closure expansion.
+    if any(r.startswith(("tests/", "scripts/")) for r in wave1_rels):
+        for rel in repo.sorted():
+            if rel.endswith(".py") and (
+                rel.startswith(("scripts/ci/", "scripts/cmux-next/"))
+                or (rel.startswith("tests/") and "/" not in rel[6:] and not rel.startswith("tests/test_"))
+            ):
+                wave1_rels.add(rel)
+    wave1 = collect_wave(wave1_rels)
+    if len(wave1) < 32:
+        return
+
+    def expand_imports(source_rels: set[str]) -> set[str]:
+        next_rels: set[str] = set()
+        for rel in source_rels:
+            facts = active_cache.get(repo.abs(rel))
+            if facts is None:
+                continue
+            here = os.path.dirname(rel)
+            search = [here] + [d for raw in facts.sys_path if (d := repo.rel(raw)) is not None]
+            for raw in facts.runs:
+                r = repo.rel(raw)
+                if r and r.endswith(".py") and repo.is_file(r):
+                    next_rels.add(r)
+            for module, level, names in facts.imports:
+                if level:
+                    base = here
+                    for _ in range(level - 1):
+                        base = os.path.dirname(base)
+                    found = walker.resolve_module(module, names, [base], relative=True)
+                else:
+                    if module.split(".")[0] in STDLIB:
+                        continue
+                    found = walker.resolve_module(module, names, search)
+                if found:
+                    for f in found:
+                        if f.endswith(".py"):
+                            next_rels.add(f)
+        return next_rels
+
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    pool = ctx.Pool(processes=workers)
+    try:
+        chunks = [wave1[i::workers] for i in range(workers)]
+        for batch_out in pool.map(_py_facts_worker, [c for c in chunks if c]):
+            for file_abs, facts in batch_out:
+                active_cache[file_abs] = facts
+        frontier = wave1_rels
+        for _ in range(2):
+            next_rels = expand_imports(frontier)
+            wave = collect_wave(next_rels)
+            if len(wave) < 16:
+                break
+            chunks_next = [wave[i::workers] for i in range(workers)]
+            for batch_out in pool.map(_py_facts_worker, [c for c in chunks_next if c]):
+                for file_abs, facts in batch_out:
+                    active_cache[file_abs] = facts
+            frontier = next_rels
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: all map tasks completed and pool closed
+
+
+def find_gaps(root: Path, covered=None, workflows: list[Path] | None = None, *, repo: Repo | None = None):
     """(gaps, unknown, checked): every input a filtered event's tests read that its filter does not admit."""
-    repo = Repo.load(root)
+    global _ACTIVE_RUN_FACTS
+    repo = repo if repo is not None else Repo.load(root)
     walker = Walker(repo)
     gaps: list[Finding] = []
     checked: dict[str, list[str]] = {}
     paths = workflows if workflows is not None else sorted(
         [*(repo.root / ".github/workflows").glob("*.yml"), *(repo.root / ".github/workflows").glob("*.yaml")])
+    planned: list[tuple[str, object, str, str, list[str], list[tuple[str, str]]]] = []
+    all_entries: list[tuple[str, str]] = []
     for workflow in paths:
         name = repo.rel(str(workflow)) or workflow.name
         try:
@@ -1168,7 +1935,7 @@ def find_gaps(root: Path, covered=None, workflows: list[Path] | None = None):
                 # No pull request runs it: the push filter picks what to release or publish, not what to test.
                 walker.note_unknown(name, "push-only filter (a release trigger) not checked")
                 continue
-            closures: dict[str, list[tuple[str, ...]]] = {}  # input -> one chain per test that reads it
+            step_entries: list[tuple[str, str]] = []
             for run, workdir, env in steps_for(repo, document, event, unknown=walker.note_unknown):
                 if "${{" in workdir or "$" in workdir:
                     walker.note_unknown(name, f"working-directory {workdir}")
@@ -1180,10 +1947,22 @@ def find_gaps(root: Path, covered=None, workflows: list[Path] | None = None):
                     walker.note_unknown(name, "a step whose ${{ never ends")
                     continue
                 for test in walker.entries(run, cwd, env):
-                    for found, chain in walker.closure(test, cwd).items():
-                        chains = closures.setdefault(found, [])
-                        if all(c[0] != chain[0] for c in chains):
-                            chains.append(chain)
+                    step_entries.append((test, cwd))
+                    all_entries.append((test, cwd))
+            planned.append((name, document, event, kind, patterns, step_entries))
+
+    prev_active = _ACTIVE_RUN_FACTS
+    active_cache: dict[str, PyFacts | None] = {}
+    _ACTIVE_RUN_FACTS = active_cache
+    try:
+        _prewarm_py_facts(repo, walker, all_entries, active_cache)
+        for name, document, event, kind, patterns, step_entries in planned:
+            closures: dict[str, list[tuple[str, ...]]] = {}  # input -> one chain per test that reads it
+            for test, cwd in step_entries:
+                for found, chain in walker.closure(test, cwd).items():
+                    chains = closures.setdefault(found, [])
+                    if all(c[0] != chain[0] for c in chains):
+                        chains.append(chain)
             checked.setdefault(name, []).extend(sorted({c[0] for cs in closures.values() for c in cs}))
             for found, chains in sorted(closures.items()):
                 if admits(kind, patterns, found):
@@ -1193,6 +1972,8 @@ def find_gaps(root: Path, covered=None, workflows: list[Path] | None = None):
                                                                                     document))]
                 if open_chains:
                     gaps.append(Finding(name, event, found, open_chains[0]))
+    finally:
+        _ACTIVE_RUN_FACTS = prev_active
     unknown = {k: sorted(v) for k, v in sorted(walker.unknown.items())}
     return gaps, unknown, checked
 
@@ -1203,18 +1984,63 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--unknown", action="store_true", help="also list inputs that could not be resolved")
     args = parser.parse_args(argv)
-    gaps, unknown, checked = find_gaps(Path(args.root))
+    root = Path(args.root)
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    prism_cache = None
+    try:
+        import workflow_paths_cover_inputs_prism_cache as prism_cache  # noqa: PLC0415
+
+        prism_sock = prism_cache.resolve_prism_socket()
+        if prism_sock:
+            script_paths = [
+                Path(__file__).resolve(),
+                Path(gh_expressions.__file__).resolve(),
+            ]
+            prism_digest, prism_meta = prism_cache.compute_ac_key(
+                root=root,
+                json_mode=args.json,
+                unknown_mode=args.unknown,
+                script_paths=script_paths,
+            )
+            if prism_digest and prism_meta is not None:
+                cached = prism_cache.ac_get_verdict(prism_sock, prism_digest, prism_meta)
+                if cached is not None:
+                    sys.stdout.write(cached["stdout"])
+                    return 0
+    except Exception:
+        prism_sock = ""
+        prism_digest = None
+        prism_meta = None
+
+    gaps, unknown, checked = find_gaps(root)
+    out_lines: list[str] = []
     if args.json:
-        print(json.dumps({"gaps": [f.__dict__ for f in gaps], "unknown": unknown,
-                          "checked": checked}, indent=1, default=list))
+        out_lines.append(
+            json.dumps(
+                {"gaps": [f.__dict__ for f in gaps], "unknown": unknown, "checked": checked},
+                indent=1,
+                default=list,
+            )
+        )
     else:
         for finding in gaps:
-            print(f"{finding.workflow} ({finding.event}): {finding.input} is read by "
-                  f"{' -> '.join(finding.chain)} but does not start the workflow")
+            out_lines.append(
+                f"{finding.workflow} ({finding.event}): {finding.input} is read by "
+                f"{' -> '.join(finding.chain)} but does not start the workflow"
+            )
         if args.unknown:
             for where, what in unknown.items():
-                print(f"unknown in {where}: {', '.join(what)}")
-        print(f"{len(gaps)} gap(s) in {len(checked)} path-filtered workflow(s)")
+                out_lines.append(f"unknown in {where}: {', '.join(what)}")
+        out_lines.append(f"{len(gaps)} gap(s) in {len(checked)} path-filtered workflow(s)")
+    out_text = "\n".join(out_lines) + "\n"
+    sys.stdout.write(out_text)
+    if not gaps and prism_cache is not None and prism_sock and prism_digest and prism_meta is not None:
+        try:
+            prism_cache.ac_put_verdict(prism_sock, prism_digest, prism_meta, out_text)
+        except Exception:
+            pass
     return 1 if gaps else 0
 
 
