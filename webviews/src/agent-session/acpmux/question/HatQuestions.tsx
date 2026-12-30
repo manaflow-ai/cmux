@@ -124,22 +124,48 @@ function HatQuestionsView({
   // In-flight answer/reply token: switching questions or unmounting invalidates earlier promises so
   // a late settlement from an old question cannot clear the current question's sending lock or error.
   const sendSeq = useRef(0);
-  // A new question shown is a new chance to answer: the last one's state goes.
-  useEffect(() => {
+  // A new question shown is a new chance to answer: clear local question state synchronously on frame 0.
+  const activeQuestionId = shown?.id;
+  const [trackedShownId, setTrackedShownId] = useState(activeQuestionId);
+  if (trackedShownId !== activeQuestionId) {
+    setTrackedShownId(activeQuestionId);
+    if (failed !== undefined) setFailed(undefined);
+    if (draft !== "") setDraft("");
+    if (replying) setReplying(false);
+    if (whole) setWhole(false);
+  }
+  useLayoutEffect(() => {
     setSending(undefined);
-    setFailed(undefined);
-    setDraft("");
-    setReplying(false);
-    setWhole(false);
     return () => {
       sendSeq.current += 1;
     };
-  }, [shown?.id, setSending]);
+  }, [activeQuestionId, setSending]);
   // Revealed by a click (the `reveal` look), the field takes the cursor; drawn from the start, it
   // waits for one.
   const fieldRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (replying) focusRoute(fieldRef.current, "system", "a question to reply to", { preventScroll: true });
+  useLayoutEffect(() => {
+    if (!replying) return;
+    const input = fieldRef.current;
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusReply = () => {
+      if (isPageHidden(doc)) return false;
+      focusRoute(input, "system", "a question to reply to", { preventScroll: true });
+      return true;
+    };
+    if (focusReply()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusReply();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [replying]);
   // Whether any of the ask is cut: the question past its two lines, the line under it, or who asks
   // and what about past the head's room. Only then is there a More to offer, and it opens all of

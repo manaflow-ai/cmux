@@ -2,7 +2,7 @@
 // its selection and filter focus, and the tree row decorations.
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { preparePresortedFileTreeInput } from "@pierre/trees";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type SidebarCommentEntry } from "../comments/annotations";
 import { CommentsSidebarSection, type CommentsReview } from "../comments/CommentsSection";
 import { type DiffCommentLabels } from "../comments/labels";
@@ -11,6 +11,7 @@ import { type DiffItem, type FileTreeSource } from "../diff-stream";
 import { treeFileRowPath } from "../file-activation";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../ui/Menu";
 import { watchPress } from "../ui/pressRelease";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import type { NativePopupDescription, NativePopupEvent } from "../ui/nativePopup";
 import { defaultDiffFileFilter, isDiffFileFilterActive, type DiffFileFilter } from "../file-filter";
 import {
@@ -585,13 +586,32 @@ function resetPierreFileTreePaths(model: ReturnType<typeof useFileTree>["model"]
 
 /** "Open file search" (the native action, `diffViewerOpenFileSearch`) focuses the sidebar's filter field. */
 function useFileFilterFocus(fileSearchOpen: boolean, fileSearchRequest: number): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!fileSearchOpen) {
       return;
     }
     const input = document.getElementById("file-filter-input") as HTMLInputElement | null;
-    input?.focus();
-    input?.select();
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusAndSelect = () => {
+      if (isPageHidden(doc)) return false;
+      input.focus();
+      input.select();
+      return true;
+    };
+    if (focusAndSelect()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusAndSelect();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [fileSearchOpen, fileSearchRequest]);
 }
 
@@ -600,7 +620,7 @@ function usePierreFileTreeSelection(
   selectedPath: string,
   syncing: React.MutableRefObject<boolean>,
 ): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     syncing.current = true;
     try {
       selectPierreFileTreePath(model, selectedPath);

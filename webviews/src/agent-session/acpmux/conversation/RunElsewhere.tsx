@@ -35,17 +35,19 @@ let lastMachine: string | undefined;
 /** Whether `due` has passed, re-rendering once when it does (one timer, gone on unmount). */
 function usePast(due: number | undefined, now: () => number = Date.now): boolean {
   const [past, setPast] = useState(() => due !== undefined && now() >= due);
+  const [tracked, setTracked] = useState(() => ({ due, now }));
+  if (tracked.due !== due || tracked.now !== now) {
+    setTracked({ due, now });
+    const immediate = due !== undefined && now() >= due;
+    if (past !== immediate) setPast(immediate);
+  }
   useEffect(() => {
-    if (due === undefined) {
-      setPast(false);
-      return;
-    }
+    if (due === undefined) return;
     const left = due - now();
     if (left <= 0) {
       setPast(true);
       return;
     }
-    setPast(false);
     const timer = setTimeout(() => setPast(true), left);
     return () => clearTimeout(timer);
   }, [due, now]);

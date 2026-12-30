@@ -216,8 +216,29 @@ export const NextStepCard = memo(function NextStepCard({
   const question = shownQuestion(ask);
   // A failed send gives the typed answer back with the keyboard, so Return retries it.
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (failed && field.current?.value) focusRoute(field.current, "system", "a typed answer that was not sent");
+  useLayoutEffect(() => {
+    if (!failed) return;
+    const input = field.current;
+    if (!input?.value) return;
+    const doc = input.ownerDocument;
+    const focusRetry = () => {
+      if (isPageHidden(doc)) return false;
+      focusRoute(input, "system", "a typed answer that was not sent");
+      return true;
+    };
+    if (focusRetry()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusRetry();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [failed]);
   // A number key presses its answer's row while the focus is in the card (not in the typed answer).
   const card = useRef<HTMLFieldSetElement>(null);
