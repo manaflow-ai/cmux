@@ -101,6 +101,10 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
     /// give up on Keychain and route to the file store.
     public func trySetTokens(accessToken: String?, refreshToken: String?) async -> Bool {
         log.log("keychain.setTokens: hasAccess=\(accessToken?.isEmpty == false) hasRefresh=\(refreshToken?.isEmpty == false)")
+        if refreshToken?.isEmpty != false,
+           cachedRefreshToken != nil || keychainRead(account: Self.refreshTokenAccount) != nil {
+            log.notice("auth.tokens.clear store=keychain op=setTokens hadRefresh=true")
+        }
         cachedAccessToken = (accessToken?.isEmpty == false) ? accessToken : nil
         cachedRefreshToken = (refreshToken?.isEmpty == false) ? refreshToken : nil
 
@@ -119,7 +123,7 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
     }
 
     public func clearTokens() async {
-        log.log("clearTokens called")
+        log.notice("auth.tokens.clear store=keychain op=clearTokens")
         cachedAccessToken = nil
         cachedRefreshToken = nil
         if !hardenTokensBeforeClear() {
@@ -146,7 +150,6 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
             log.log("keychain.clearTokensIfCurrent: skipped stale clear")
             return false
         }
-        log.log("keychain.clearTokensIfCurrent: cleared matching tokens")
         await clearTokens()
         return true
     }
@@ -168,9 +171,9 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
         let matches = current == compareRefreshToken
         log.log("keychain.compareAndSet: matches=\(matches) hasNewRefresh=\(newRefreshToken?.isEmpty == false) hasNewAccess=\(newAccessToken?.isEmpty == false) \(AccessTokenLifetime.logFields(newAccessToken))")
         guard matches else { return }
-        if newRefreshToken == nil && newAccessToken == nil {
-            log.log("keychain.compareAndSet: refresh failed with a definitive rejection; cleared the stored session")
-        }
+        // A double-nil replacement is a clear; setTokens logs it at notice
+        // level, and the caller (SDK rejection observer or coordinator) logs
+        // its cause.
         await setTokens(accessToken: newAccessToken, refreshToken: newRefreshToken)
     }
 
