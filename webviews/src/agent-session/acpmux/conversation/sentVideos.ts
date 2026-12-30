@@ -8,7 +8,6 @@
 // the host can (SentVideoTile.tsx), never a file chip (Leo, 2026-11-06: "how come this didn't give
 // a preview and only has file name?"; 2026-10-26: "We know it's a video. ... Just do the square.").
 import type { AcpmuxRow, PromptContentPart, PromptImage } from "../model";
-import type { ComposerAttachment } from "../attachments";
 import { attachmentPath } from "../fileAttachmentModel";
 import { lengthOf } from "../composer/videoPrompt";
 import { isVideoName } from "../composer/videoAttachments";
@@ -55,14 +54,15 @@ function collectFramedFromText(
         if (path) {
           seen.add(name);
           const poster = getPoster(name);
-          framed.push({
+          const entry: SentVideo = {
             name,
             path,
             length: note[2]!,
             width: Number(note[3]),
             height: Number(note[4]),
-            ...(poster ? { poster } : {}),
-          });
+          };
+          if (poster) entry.poster = poster;
+          framed.push(entry);
         }
       }
       pos = nl < 0 ? -1 : text.indexOf(NOTE_PREFIX, nl + 1);
@@ -192,13 +192,17 @@ export function sentVideosOf(
         if (byNamePath && byName) {
           note = byNamePath.get(`${chip.name}\u0000${chip.path ?? ""}`) ?? byName.get(chip.name);
         } else {
-          note =
-            framed.find((video) => video.name === chip.name && video.path === chip.path) ??
-            framed.find((video) => video.name === chip.name);
+          note = sentVideoFor(chip, framed);
         }
       }
       // Its note's poster and length, in the box its chip had, at its own path.
-      merged.push(note ? { ...note, path: chip.path, ...(chip.shape ? { shape: chip.shape } : {}) } : chip);
+      if (note) {
+        const entry: SentVideo = { ...note, path: chip.path };
+        if (chip.shape) entry.shape = chip.shape;
+        merged.push(entry);
+      } else {
+        merged.push(chip);
+      }
     }
     return merged;
   }
@@ -231,13 +235,20 @@ export function sentVideosOf(
     // Its size: its note's, else what acpmux kept with its part (the pane sends it,
     // hub/prompt_images.rs), else the host's read of its file this page made (`noteVideoSize`), so its
     // tile has its box at once.
-    const size =
-      note?.width && note.height
-        ? undefined
-        : part.width && part.height
-          ? { width: part.width, height: part.height }
-          : readVideoSize(path);
-    out.push({ ...(note ?? { name: part.name }), ...size, path });
+    const entry: SentVideo = note ? { ...note, path } : { name: part.name, path };
+    if (!(note?.width && note.height)) {
+      if (part.width && part.height) {
+        entry.width = part.width;
+        entry.height = part.height;
+      } else {
+        const size = readVideoSize(path);
+        if (size) {
+          entry.width = size.width;
+          entry.height = size.height;
+        }
+      }
+    }
+    out.push(entry);
   }
   return out;
 }
@@ -256,28 +267,23 @@ function composerVideos(row: Pick<AcpmuxRow, "retryAttachments">): SentVideo[] {
     const chip = attachments[i]!;
     if (chip.kind !== "link" || !chip.path || !isVideoFile(chip.path, chip.mimeType)) continue;
     const key = `${chip.name}\n${chip.size}`;
-    seen ??= new Set();
+    if (seen === undefined) seen = new Set();
     if (seen.has(key)) continue;
     seen.add(key);
     const shape =
       chip[localDraftShape]?.forSend() ?? (chip.videoShape || chip.video ? chipVideoRatio(chip) : undefined);
-    out.push({
-      name: chip.name,
-      path: chip.path,
-      ...(chip.video ? chipVideo(chip, chip.video) : {}),
-      ...(shape ? { shape } : {}),
-    });
+    const entry: SentVideo = { name: chip.name, path: chip.path };
+    const video = chip.video;
+    if (video) {
+      entry.length = lengthOf(video.durationMs);
+      entry.width = video.width;
+      entry.height = video.height;
+      entry.poster = { id: `${chip.id}:poster`, mimeType: "image/jpeg", src: video.poster };
+    }
+    if (shape) entry.shape = shape;
+    out.push(entry);
   }
   return out;
-}
-
-function chipVideo(chip: ComposerAttachment, video: NonNullable<ComposerAttachment["video"]>): Partial<SentVideo> {
-  return {
-    length: lengthOf(video.durationMs),
-    width: video.width,
-    height: video.height,
-    poster: { id: `${chip.id}:poster`, mimeType: "image/jpeg", src: video.poster },
-  };
 }
 
 /// Whether a sent file is a video: its type says so, or its name is a movie's the host reads.
@@ -303,10 +309,14 @@ export function sentVideoFor(
   file: { name: string; path?: string },
   videos: readonly SentVideo[],
 ): SentVideo | undefined {
-  return (
-    videos.find((video) => video.name === file.name && video.path === file.path) ??
-    videos.find((video) => video.name === file.name)
-  );
+  let fallback: SentVideo | undefined;
+  for (let i = 0; i < videos.length; i += 1) {
+    const video = videos[i]!;
+    if (video.name !== file.name) continue;
+    if (video.path === file.path) return video;
+    if (fallback === undefined) fallback = video;
+  }
+  return fallback;
 }
 
 /// `parts` with each video once: a second part that is a video already drawn (the same recording

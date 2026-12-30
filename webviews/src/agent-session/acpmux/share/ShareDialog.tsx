@@ -43,7 +43,10 @@ export interface ShareDialogProps {
   onDone(): void;
 }
 
-const person = (account: string) => ({ id: `account:${account}`, name: account.replace(/^@/, "") });
+const person = (account: string) => ({
+  id: `account:${account}`,
+  name: account.startsWith("@") ? account.slice(1) : account,
+});
 
 export function ShareDialogBody({
   chat,
@@ -63,16 +66,19 @@ export function ShareDialogBody({
   const t = useT();
   const [account, setAccount] = useState("");
   const [role, setRole] = useState<ShareRole>("view");
-  const roles = [
-    { value: "view", label: t("share.role.view") },
-    { value: "talk", label: t("share.role.talk") },
-    { value: "drive", label: t("share.role.drive") },
-  ];
+  const viewOpt = { value: "view", label: t("share.role.view") };
+  const talkOpt = { value: "talk", label: t("share.role.talk") };
+  const driveLabel = t("share.role.drive");
+  const nonDriveRoles = [viewOpt, talkOpt];
+  const roles = [viewOpt, talkOpt, { value: "drive", label: driveLabel }];
+  const personRoles = [viewOpt, talkOpt, { value: "drive", label: driveLabel, detail: t("share.role.driveDetail") }];
+  const roleLabels: Record<ShareRole, string> = { view: viewOpt.label, talk: talkOpt.label, drive: driveLabel };
   /** The role each request row's picker shows (absent: Can view, the least). */
   const [asked, setAsked] = useState<Record<string, ShareRole>>({});
   const askedRole = (who: string): ShareRole => asked[who] ?? "view";
   const askedTalk = view.requests.some((request) => askedRole(request.account) === "talk");
-  const canInvite = !busy && isAccount(account);
+  const accountValid = isAccount(account);
+  const canInvite = !busy && accountValid;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!canInvite) return;
@@ -107,7 +113,7 @@ export function ShareDialogBody({
           buttonClassName="ui-btn"
           label={t("share.roleFor")}
           value={role}
-          options={isAccount(account) ? roles : roles.filter((option) => option.value !== "drive")}
+          options={accountValid ? roles : nonDriveRoles}
           closeOnPick
           align="end"
           onChange={(value) => setRole(value as ShareRole)}
@@ -147,7 +153,7 @@ export function ShareDialogBody({
                 request={request}
                 role={askedRole(request.account)}
                 busy={busy}
-                roles={roles.filter((option) => option.value !== "drive")}
+                roles={nonDriveRoles}
                 onRole={(next) => setAsked((was) => ({ ...was, [request.account]: next }))}
                 onApprove={onApprove}
                 onDecline={onDecline}
@@ -171,7 +177,15 @@ export function ShareDialogBody({
             <span className="share-dialog__fixed-role">{t("share.owner")}</span>
           </li>
           {view.people.map((row) => (
-            <PersonRow key={row.account} row={row} busy={busy} roles={roles} onRole={onRole} onRemove={onRemove} />
+            <PersonRow
+              key={row.account}
+              row={row}
+              busy={busy}
+              options={personRoles}
+              roleLabel={roleLabels[row.role]}
+              onRole={onRole}
+              onRemove={onRemove}
+            />
           ))}
         </ul>
       </section>
@@ -221,13 +235,15 @@ export function ShareDialogBody({
 function PersonRow({
   row,
   busy,
-  roles,
+  options,
+  roleLabel,
   onRole,
   onRemove,
 }: {
   row: SharePerson;
   busy: boolean;
-  roles: { value: string; label: string }[];
+  options: { value: string; label: string; detail?: string }[];
+  roleLabel: string;
   onRole(account: string, role: ShareRole): void;
   onRemove(account: string): void;
 }) {
@@ -239,9 +255,7 @@ function PersonRow({
         value={row.role}
         disabled={busy}
         align="end"
-        options={roles.map((option) =>
-          option.value === "drive" ? { ...option, detail: t("share.role.driveDetail") } : option,
-        )}
+        options={options}
         onChange={(value) => value !== row.role && onRole(row.account, value as ShareRole)}
       >
         <Face person={person(row.account)} size={28} />
@@ -253,7 +267,7 @@ function PersonRow({
             row.opened === false && <span className="share-dialog__hint">{t("share.notJoined")}</span>
           )}
         </span>
-        <span className="share-dialog__role-value">{roles.find((role) => role.value === row.role)?.label}</span>
+        <span className="share-dialog__role-value">{roleLabel}</span>
       </RowPicker>
       {/* Narrow, the word gives way to an x (share.css); the label always names whom it removes. */}
       <Button

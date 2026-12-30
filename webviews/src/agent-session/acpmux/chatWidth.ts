@@ -28,7 +28,11 @@ type Snapshot = ChatSizing;
 
 function notifyListeners(): void {
   if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
   const snapshot = listenersSnapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }

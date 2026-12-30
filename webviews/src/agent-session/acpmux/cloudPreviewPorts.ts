@@ -55,7 +55,11 @@ function portsOf(view: string | null): ViewPorts {
 function wake(view: string | null): void {
   const entry = listeners.get(view);
   if (!entry || entry.set.size === 0) return;
-  entry.snapshot ??= Array.from(entry.set);
+  if (entry.set.size === 1) {
+    entry.set.values().next().value!();
+    return;
+  }
+  if (entry.snapshot === null) entry.snapshot = Array.from(entry.set);
   const snapshot = entry.snapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
@@ -256,9 +260,10 @@ export function cloudPreviewContextsKept(view: string | null = null): number {
 
 /// Tests: forgets every view's ports.
 export function resetCloudPreviewPorts(): void {
-  const views = [...byView.keys()];
+  if (byView.size === 0) return;
+  const views = Array.from(byView.keys());
   byView.clear();
-  for (const view of views) wake(view);
+  for (let i = 0; i < views.length; i += 1) wake(views[i]!);
 }
 
 export function subscribeCloudPreviewPorts(listener: () => void, view: string | null = null): () => void {
