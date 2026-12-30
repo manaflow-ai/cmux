@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52740866660",
+  "recorded_at": "2026-12-30T11:41:24Z",
+  "reason": "cmux-tui aa372bf78bb3 changes the image's cmux-tui (pinned 032fcfee3b92)",
+  "dry_run": false,
+  "cmux_tui": "aa372bf78bb3aa783410e05f28b94bf41e5d22f5",
+  "fixes": [
+    {
+      "sha": "9b5f7b4e4543dfd56f3af9eb910b70807c82592a",
+      "mergedAt": "2026-12-30T08:32:21Z",
+      "subject": "perf(cmux-customize): Myers O((N+M)D) diff, SIMD/SWAR redact prefilter & panic-ratchet 106->0 (Wave 119) (#91798)"
+    },
+    {
+      "sha": "50a73fec0bc6caf9931a2975c79f8aa24b1ab5b8",
+      "mergedAt": "2026-12-30T08:30:17Z",
+      "subject": "perf(cmux-mobile-core,cmux-wallpaper-manifest,cmux-web-route): in-place ReadStore::get/stack filenames, borrowed foreground catch-up request, lazy Cow query parsing, and 56->0 panic/arith burn-down (PR #2x) (#91787)"
+    },
+    {
+      "sha": "38a7eac270ccd83cfd3abdb9aca244dce40b1b5b",
+      "mergedAt": "2026-12-30T08:30:12Z",
+      "subject": "perf(cmux-usage-share,cmux-bookmarks-ops,cmux-startup-timings): zero-alloc prefixed hashing/stack day-file/lazy upload batching, stack query terms & borrowed url_key/import builder, and 82->0 arith/trunc burn-down (PR #2w) (#91788)"
+    },
+    {
+      "sha": "f3a6e54745eb610690fd55b98920740475d7fab8",
+      "mergedAt": "2026-12-30T08:20:14Z",
+      "subject": "perf(cmux-intent,cmux-source-scan): zero-alloc borrowed filterset parser/ASCII glob, stack UTC ISO formatter, single-pass option move, and 97->0 panic/arith burn-down (PR #2v) (#91782)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-30T11:41:24Z",
+    "smoke_failure": "Failed checks:\n- edge-rule-resolve: resolve-public: FAILED rc=2 ;\nresolve-api: FAILED rc=2 ; (passes on the live image: a regression)\n- edge-rule-bind-probe: FAIL bind-file-consumed | cmux-host: cloud: bind: retry Cloud request failed | cmux-host: cloud: bind: retry Cloud request failed | cmux-host: announce | cmux-host: arm-announce | cmux-host: cloud: bind: retry Cloud request failed (passes on the live image: a regression)\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/52740866660#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
