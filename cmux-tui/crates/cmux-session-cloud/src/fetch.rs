@@ -19,7 +19,8 @@ pub fn fetch_file(stub_path: &Path, cloud: &Cloud) -> anyhow::Result<u64> {
     if crate::sha256_hex(&sealed) != record.blob {
         bail!("blob {} came back with other bytes", record.blob);
     }
-    let plain = seal::open(&cloud.key, &sealed, record.plain_bytes as usize)?;
+    let plain_len = usize::try_from(record.plain_bytes).context("plain_bytes overflows usize")?;
+    let plain = seal::open(&cloud.key, &sealed, plain_len)?;
     if crate::sha256_hex(&plain) != record.plain_sha256 {
         bail!("{} decrypted to other bytes than were offloaded", file.display());
     }
