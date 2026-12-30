@@ -113,6 +113,10 @@ final class SidebarAgentPillView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        capsule.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(),
+        ]
         layer?.addSublayer(capsule)
         addSubview(label)
         label.isHidden = true
@@ -212,6 +216,10 @@ final class SidebarAgentBeamView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        edge.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "path": NSNull(),
+            "strokeColor": NSNull(), "lineDashPattern": NSNull(), "lineWidth": NSNull(), "hidden": NSNull(),
+        ]
         edge.fillColor = nil
         edge.lineWidth = Self.lineWidth
         edge.lineCap = .round

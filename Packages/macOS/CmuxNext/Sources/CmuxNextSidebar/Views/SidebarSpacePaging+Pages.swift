@@ -32,11 +32,17 @@ extension SidebarSpacePaging {
         let container = SpacePageView(frame: page.frame)
         container.wantsLayer = true
         let image = CALayer()
-        image.contents = picture
-        image.contentsGravity = .resize
-        image.frame = container.bounds
-        image.contentsScale = host.window?.backingScaleFactor ?? 2
-        container.layer?.addSublayer(image)
+        image.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "contents": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(),
+        ]
+        Motion.sidebar.transaction(nil) {
+            image.contents = picture
+            image.contentsGravity = .resize
+            image.frame = container.bounds
+            image.contentsScale = host.window?.backingScaleFactor ?? 2
+            container.layer?.addSublayer(image)
+        }
         (page.superview ?? host).addSubview(container, positioned: .above, relativeTo: page)
         slideOut = container
         host.clipsToBounds = true
@@ -124,9 +130,11 @@ extension SidebarSpacePaging {
         view.removeFromSuperview()
         guard let page = view as? SpacePageView else { return }
         if let layer = page.layer {
-            layer.mask = nil
             layer.removeAllAnimations()
-            Motion.sidebar.transaction(nil) { (layer as? SpacePageLayer)?.shiftX = 0 }
+            Motion.sidebar.transaction(nil) {
+                layer.mask = nil
+                (layer as? SpacePageLayer)?.shiftX = 0
+            }
         }
         sparePage = page
     }
