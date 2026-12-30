@@ -25,6 +25,8 @@ Manifests are read with regexes, not `swift package dump-package`, so this runs 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
 import re
 import subprocess
 import sys
@@ -143,6 +145,50 @@ def strip_comments(text: str) -> str:
     return re.sub(r'(?m)^((?:[^"\n/]|"(?:\\.|[^"\\\n])*"|/(?!/))*)//.*$', r"\1", text)
 
 
+def _walk_suffixes(root: Path, suffixes: tuple[str, ...]) -> list[Path]:
+    """Iterative os.scandir walk pruning SKIP_DIRS before descending."""
+    found: list[Path] = []
+    stack = [os.fspath(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIP_DIRS:
+                                stack.append(entry.path)
+                            continue
+                    except OSError:
+                        continue
+                    if name.endswith(suffixes):
+                        found.append(Path(entry.path))
+        except OSError:
+            continue
+    return sorted(found)
+
+
+def _has_any_swift(root: Path) -> bool:
+    stack = [os.fspath(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.endswith(".swift") and not entry.is_dir(follow_symlinks=False):
+                        return True
+                    try:
+                        if entry.is_dir(follow_symlinks=False) and name not in SKIP_DIRS:
+                            stack.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return False
+
+
 def manifest_targets(manifest: Path) -> list[Target]:
     pkg = manifest.parent
     rel = pkg.relative_to(ROOT).as_posix()
@@ -174,7 +220,7 @@ def manifest_targets(manifest: Path) -> list[Target]:
     named = {t.src.resolve() for t in out if t.src}
     for sub, kind in (("Sources", "target"), ("Tests", "testTarget")):
         for d in sorted((pkg / sub).glob("*/")) if (pkg / sub).is_dir() else []:
-            if d.is_dir() and any(d.rglob("*.swift")) and d.resolve() not in named and not any(
+            if d.is_dir() and _has_any_swift(d) and d.resolve() not in named and not any(
                 d.resolve().is_relative_to(n) or n.is_relative_to(d.resolve()) for n in named
             ):
                 out.append(Target(rel, d.name, kind + " (by dir)", d))
@@ -189,11 +235,12 @@ XCODE_TARGET = re.compile(
 
 def xcode_targets(pbxproj: Path) -> list[Target]:
     rel = pbxproj.parent.relative_to(ROOT).as_posix()
-    sdk = "iOS" if "IPHONEOS_DEPLOYMENT_TARGET" in pbxproj.read_text(errors="replace") and (
+    text = pbxproj.read_text(errors="replace")
+    sdk = "iOS" if "IPHONEOS_DEPLOYMENT_TARGET" in text and (
         "ios" in rel.lower() or "Keyboard" in rel
     ) else "macOS"
     out = []
-    for m in XCODE_TARGET.finditer(pbxproj.read_text(errors="replace")):
+    for m in XCODE_TARGET.finditer(text):
         kind = m.group("type").removeprefix("com.apple.product-type.")
         t = Target(rel, m.group("name"), f"xcode {kind}", None, MAC)
         t.reasons.append(f"Xcode {sdk} {kind}")
@@ -210,7 +257,7 @@ APPLE_C_HEADER = re.compile(
 
 
 def scan_c_sources(t: Target) -> None:
-    files = [p for p in sorted(t.src.rglob("*")) if p.suffix in {".c", ".h", ".m", ".mm", ".cpp", ".cc"}]
+    files = _walk_suffixes(t.src, (".c", ".h", ".m", ".mm", ".cpp", ".cc"))
     objc = sorted({p.suffix for p in files if p.suffix in {".m", ".mm"}})
     headers = sorted({m.group(1).rstrip("/-") for p in files for m in APPLE_C_HEADER.finditer(p.read_text(errors="replace"))})
     if objc or headers:
@@ -229,9 +276,7 @@ def scan_sources(t: Target, local_modules: set[str]) -> None:
         t.level = SHIMS
         t.reasons.append("sources not in the repo (generated at build time)")
         return
-    files = [t.src] if t.src.is_file() else [
-        p for p in sorted(t.src.rglob("*.swift")) if not SKIP_DIRS & set(p.relative_to(t.src).parts)
-    ]
+    files = [t.src] if t.src.is_file() else _walk_suffixes(t.src, (".swift",))
     hard, soft, unknown = set(), set(), set()
     for f in files:
         stack: list[bool] = []
@@ -302,23 +347,47 @@ def ci_linux_packages() -> dict[str, tuple[str, set[str] | None]]:
     return proven
 
 
-def tracked(pattern: str) -> list[Path]:
-    out = subprocess.run(["git", "ls-files", pattern], cwd=ROOT, capture_output=True, text=True, check=True)
+def tracked(*patterns: str) -> list[Path]:
+    out = subprocess.run(["git", "ls-files", *patterns], cwd=ROOT, capture_output=True, text=True, check=True)
     return [ROOT / p for p in out.stdout.split()]
 
 
-def inventory() -> list[Target]:
+_ORIG_TRACKED = tracked
+
+
+def inventory(proven: dict[str, tuple[str, set[str] | None]] | None = None) -> list[Target]:
+    if tracked is _ORIG_TRACKED:
+        all_files = tracked("*Package.swift", "*.xcodeproj/project.pbxproj")
+        manifests = [m for m in all_files if m.name == "Package.swift"]
+        projects = [p for p in all_files if p.name == "project.pbxproj"]
+    else:
+        manifests = [m for m in tracked("*Package.swift") if m.name == "Package.swift"]
+        projects = tracked("*.xcodeproj/project.pbxproj")
     targets: list[Target] = []
-    for m in tracked("*Package.swift"):
-        if m.name == "Package.swift":
+    parse_workers = min(8, os.cpu_count() or 4, len(manifests) + len(projects))
+    if parse_workers > 1:
+        with ThreadPoolExecutor(max_workers=parse_workers) as pool:
+            m_futs = [pool.submit(manifest_targets, m) for m in manifests]
+            p_futs = [pool.submit(xcode_targets, p) for p in projects]
+            for fut in m_futs:
+                targets += fut.result()
+            for fut in p_futs:
+                targets += fut.result()
+    else:
+        for m in manifests:
             targets += manifest_targets(m)
-    for p in tracked("*.xcodeproj/project.pbxproj"):
-        targets += xcode_targets(p)
+        for p in projects:
+            targets += xcode_targets(p)
     seen: set[tuple[str, str]] = set()
     targets = [t for t in targets if (t.package, t.name) not in seen and not seen.add((t.package, t.name))]
     local = {t.name for t in targets}
-    for t in targets:
-        if t.proof != "project":
+    scannable = [t for t in targets if t.proof != "project"]
+    scan_workers = min(8, os.cpu_count() or 4, len(scannable))
+    if scan_workers > 1:
+        with ThreadPoolExecutor(max_workers=scan_workers) as pool:
+            list(pool.map(lambda target: scan_sources(target, local), scannable))
+    else:
+        for t in scannable:
             scan_sources(t, local)
     by_name: dict[str, list[Target]] = {}
     for t in targets:
@@ -342,7 +411,7 @@ def inventory() -> list[Target]:
                     changed = True
     # Proof: a Linux CI job builds the target. A row of swift-linux-packages.txt builds its test
     # targets and the package modules they import; swift-linux-packages.yml builds whole packages.
-    for pkg, (job, tests) in ci_linux_packages().items():
+    for pkg, (job, tests) in (ci_linux_packages() if proven is None else proven).items():
         mine = {t.name: t for t in targets if t.package == pkg}
         built = set(mine) if tests is None else set()
         todo = [] if tests is None else sorted(tests)
@@ -357,8 +426,9 @@ def inventory() -> list[Target]:
     return targets
 
 
-def render(targets: list[Target]) -> str:
-    proven = {pkg: job for pkg, (job, _) in ci_linux_packages().items()}
+def render(targets: list[Target], proven: dict[str, tuple[str, set[str] | None]] | None = None) -> str:
+    ci_map = ci_linux_packages() if proven is None else proven
+    proven_jobs = {pkg: job for pkg, (job, _) in ci_map.items()}
     pkgs: dict[str, list[Target]] = {}
     for t in targets:
         pkgs.setdefault(t.package, []).append(t)
@@ -398,7 +468,7 @@ def render(targets: list[Target]) -> str:
         ts = pkgs[pkg]
         c = [sum(t.level == lv for t in ts) for lv in CLASS_NAMES]
         built = sum(t.proof.startswith("CI") for t in ts)
-        ci = f"{proven[pkg]} ({built} of {len(ts)} targets)" if pkg in proven else "-"
+        ci = f"{proven_jobs[pkg]} ({built} of {len(ts)} targets)" if pkg in proven_jobs else "-"
         lines.append(f"| `{pkg}` | {c[0]} | {c[1]} | {c[2]} | {ci} |")
     for pkg in sorted(pkgs):
         lines += ["", f"## `{pkg}`", "", "| Target | Kind | Class | Proof | Why | Guarded |",
@@ -414,7 +484,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--check", action="store_true", help="fail if the inventory file is stale")
     args = ap.parse_args()
-    text = render(inventory())
+    proven = ci_linux_packages()
+    text = render(inventory(proven=proven), proven=proven)
     if args.check:
         if not OUT.exists() or OUT.read_text() != text:
             print(f"{OUT.relative_to(ROOT)} is stale: run python3 scripts/ci/swift_linux_inventory.py",
