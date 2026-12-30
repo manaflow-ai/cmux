@@ -171,6 +171,12 @@
   // Reactive prop: a function-valued prop re-evaluates in its own effect and
   // emits a single-prop update op when its value changes.
   function setProp(id, key, value) {
+    // A node that sets hoverBackground or cursor, even through a binding that
+    // later yields null, is marked for good: the host attaches hover handlers
+    // only to marked nodes, and a mark that came and went would rebuild
+    // everything below the node.
+    if (key === "hoverBackground") pushOp({ op: "update", id, key: "tracksHover", value: true });
+    if (key === "cursor") pushOp({ op: "update", id, key: "tracksCursor", value: true });
     if (typeof value === "function") {
       // Only emit when the normalized value differs from the last one this
       // binding sent. Data updates rerun every effect that read a changed
