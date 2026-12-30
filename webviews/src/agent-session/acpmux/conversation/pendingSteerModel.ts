@@ -99,7 +99,12 @@ export async function takeBackSteer(
   ).catch(() => undefined);
   const attachments = draft?.attachments;
   // An image acpmux could not give back is left out of what it read: the steer stays then too.
-  const images = attachments?.filter((attachment) => attachment.kind === "image").length ?? 0;
+  let images = 0;
+  if (attachments) {
+    for (let i = 0; i < attachments.length; i += 1) {
+      if (attachments[i]!.kind === "image") images += 1;
+    }
+  }
   if (!draft || images < (row.images?.length ?? 0)) return "failed";
   const withdrawn = await io.withdraw(promptId).catch(() => undefined);
   if (withdrawn === undefined) return "failed";
