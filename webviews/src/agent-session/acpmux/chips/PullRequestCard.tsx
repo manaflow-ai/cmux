@@ -12,7 +12,7 @@
 // old it is instead of an error.
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useState, type CSSProperties, type ReactNode, useEffect, useRef } from "react";
-import { FILE_KINDS, kindTotals, type FileKind } from "../../../fileKinds";
+import { kindTotals, type FileKind } from "../../../fileKinds";
 import { usePaneLanguage, useT, type PaneLanguage, type StringKey, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { Button } from "../../../ui/Button";
@@ -625,10 +625,14 @@ function Changes({ read, t }: { read: LinkedPullRequest | undefined; t: Translat
   const deletions = read.deletions ?? 0;
   if (changed === 0 && additions === 0 && deletions === 0) return null;
   const num = intl.NumberFormat();
-  const totals = kindTotals(files);
+  // kindTotals() already returns non-empty buckets in FILE_KINDS order.
+  const kinds = kindTotals(files);
   const partial = files.length > 0 && files.length < changed;
-  const kinds = FILE_KINDS.flatMap((kind) => totals.filter((total) => total.kind === kind));
-  const lines = kinds.reduce((sum, total) => sum + total.additions + total.deletions, 0);
+  let lines = 0;
+  for (let i = 0; i < kinds.length; i += 1) {
+    const total = kinds[i]!;
+    lines += total.additions + total.deletions;
+  }
   return (
     <div className="acpmux-pr-card__changes">
       <div className="acpmux-pr-card__counts">

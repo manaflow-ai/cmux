@@ -627,10 +627,13 @@ function WayOnActions({
   runHereLabel: string;
 }) {
   const t = useT();
-  const shown = cloudStartWayOn(start).flatMap((id) => {
+  const ways = cloudStartWayOn(start);
+  const shown: { id: (typeof ways)[number]; run: () => void }[] = [];
+  for (let i = 0; i < ways.length; i += 1) {
+    const id = ways[i]!;
     const run = handlers[id];
-    return run ? [{ id, run }] : [];
-  });
+    if (run) shown.push({ id, run });
+  }
   if (shown.length === 0) return null;
   const label = (id: (typeof shown)[number]["id"]) => {
     switch (id) {

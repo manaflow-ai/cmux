@@ -777,11 +777,23 @@ function mentionEdit(state: EditorState, text: string) {
   const tr = closeHistory(state.tr);
   const hardbreak = state.schema.nodes.hardbreak;
   if (text.includes("\n") && hardbreak) {
-    const nodes = text
-      .split("\n")
-      .flatMap((line, index) => [...(index ? [hardbreak.create()] : []), ...(line ? [state.schema.text(line)] : [])]);
+    const parts = text.split("\n");
+    const nodes: ProseNode[] = [];
+    let size = 0;
+    for (let index = 0; index < parts.length; index += 1) {
+      if (index > 0) {
+        const br = hardbreak.create();
+        nodes.push(br);
+        size += br.nodeSize;
+      }
+      const line = parts[index]!;
+      if (line) {
+        const textNode = state.schema.text(line);
+        nodes.push(textNode);
+        size += textNode.nodeSize;
+      }
+    }
     tr.replaceWith(word.from, to, nodes);
-    const size = nodes.reduce((sum, node) => sum + node.nodeSize, 0);
     return tr.setSelection(TextSelection.create(tr.doc, word.from + size)).scrollIntoView();
   }
   tr.insertText(text, word.from, to);

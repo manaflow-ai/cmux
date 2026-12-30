@@ -31,13 +31,22 @@ export const MAX_NEW_TAB_USES = 200;
 /// Reads the host's pick history, keeping finite positive counts only.
 export function omnibarUses(value: unknown): Record<string, number> | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(
-      (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0,
-    )
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, MAX_NEW_TAB_USES);
-  return entries.length ? Object.fromEntries(entries) : undefined;
+  const record = value as Record<string, unknown>;
+  const entries: [string, number][] = [];
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    const count = record[key];
+    if (typeof count === "number" && Number.isFinite(count) && count > 0) entries.push([key, count]);
+  }
+  if (entries.length === 0) return undefined;
+  if (entries.length > 1) entries.sort((a, b) => b[1] - a[1]);
+  const limit = entries.length < MAX_NEW_TAB_USES ? entries.length : MAX_NEW_TAB_USES;
+  const out = Object.create(null) as Record<string, number>;
+  for (let i = 0; i < limit; i += 1) {
+    const entry = entries[i]!;
+    out[entry[0]] = entry[1];
+  }
+  return out;
 }
 
 /// One browser profile the page can open an address in: its id (`default` or a UUID), the name the

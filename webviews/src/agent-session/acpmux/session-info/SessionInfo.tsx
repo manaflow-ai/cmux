@@ -730,17 +730,18 @@ export function SessionInfo({
       : undefined,
   );
   const [appOpen, setAppOpen] = useState<Record<string, boolean>>({});
-  const appNodes = Object.fromEntries(
-    appPanels.map((section) => [
-      section.id,
+  const appNodes: Record<string, React.ReactNode> = Object.create(null);
+  for (let i = 0; i < appPanels.length; i += 1) {
+    const section = appPanels[i]!;
+    appNodes[section.id] = (
       <AppPanelSection
         key={section.id}
         section={section}
         open={appOpen[section.id] ?? true}
         onOpenChange={(open) => setAppOpen((current) => ({ ...current, [section.id]: open }))}
-      />,
-    ]),
-  );
+      />
+    );
+  }
   // Another machine's sub-sessions live on its acpmux, which takes the limit only from its own
   // person, so the line is read-only.
   const setRunningLimit =

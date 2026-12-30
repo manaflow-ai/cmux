@@ -351,7 +351,13 @@ export function FolderPopoverContent({
       if (cloud) cloudRows.forEach((_folder, value) => values.push(value));
       return values;
     }
-    return keptNow ? keptRows(keptNow, rowBlocks, current) : rowBlocks.flatMap((block) => block.rows);
+    if (keptNow) return keptRows(keptNow, rowBlocks, current);
+    const values: string[] = [];
+    for (let i = 0; i < rowBlocks.length; i += 1) {
+      const rows = rowBlocks[i]!.rows;
+      for (let j = 0; j < rows.length; j += 1) values.push(rows[j]!);
+    }
+    return values;
   }, [typed, shown, typedPath, githubRows, cloud, cloudRows, keptNow, rowBlocks, current]);
   // Each machine's heading sits on its first folder as shown: the kept order, not the live one, so a folder arriving first for its machine while open never takes the heading off shown rows.
   const recentCloud = useMemo(
