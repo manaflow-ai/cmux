@@ -20,8 +20,6 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts/ci'))
-if str(ROOT / 'tests') not in sys.path:
-    sys.path.insert(0, str(ROOT / 'tests'))
 import nightly_build_state as state
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402

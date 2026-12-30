@@ -116,7 +116,6 @@ class ReleaseArtifactCacheTest(unittest.TestCase):
             bash = """
 build_root=$1
 uname() { echo Darwin; }
-nightly_phase() { :; }
 python3() {
     [[ "$2" == --package-path ]] || "$TEST_PYTHON" "$@"
 }
