@@ -5,12 +5,38 @@ use std::collections::HashMap;
 use crate::csi::{CsiParams, push_u8_dec};
 
 /// A color as the program set it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, Eq)]
 pub enum Color {
     #[default]
     Default,
     Indexed(u8),
     Rgb(u8, u8, u8),
+}
+
+impl Color {
+    /// Lossless 32-bit encoding (`Default => 0`, `Indexed => [1, n, 0, 0]`, `Rgb => [2, r, g, b]`).
+    #[inline(always)]
+    pub(crate) fn pack_u32(self) -> u32 {
+        match self {
+            Color::Default => 0,
+            Color::Indexed(n) => u32::from_le_bytes([1, n, 0, 0]),
+            Color::Rgb(r, g, b) => u32::from_le_bytes([2, r, g, b]),
+        }
+    }
+}
+
+impl PartialEq for Color {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        self.pack_u32() == other.pack_u32()
+    }
+}
+
+impl std::hash::Hash for Color {
+    #[inline(always)]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u32(self.pack_u32());
+    }
 }
 
 pub const BOLD: u16 = 1;
