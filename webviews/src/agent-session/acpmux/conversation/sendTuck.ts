@@ -53,6 +53,7 @@ const LIFT = 14;
 const DRIFT = 28;
 /// Thumbnails of at most this many chips go with the pill.
 const MAX_CHIPS = 3;
+const NON_NL_WS_RE = /[^\S\n]+/g;
 
 /// The tuck now drawing, if any: a new send ends it first.
 let running: (() => void) | undefined;
@@ -95,15 +96,18 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
   const lower = ghost.cloneNode(true) as HTMLElement;
   ghost.setAttribute("data-send-tuck-ghost", "over");
   lower.setAttribute("data-send-tuck-ghost", "under");
-  for (const copy of [ghost, lower]) {
-    copy.style.left = `${left}px`;
-    copy.style.top = `${top}px`;
-  }
+  const leftPx = `${left}px`;
+  const topPx = `${top}px`;
+  ghost.style.left = leftPx;
+  ghost.style.top = topPx;
+  lower.style.left = leftPx;
+  lower.style.top = topPx;
   over.appendChild(ghost);
   under.appendChild(lower);
   // One layout read for the pill's size, before any animation starts.
-  const height = ghost.getBoundingClientRect().height;
-  const room = Math.max(0, mainBox.width - (field.left - mainBox.left) - ghost.getBoundingClientRect().width - 8);
+  const ghostRect = ghost.getBoundingClientRect();
+  const height = ghostRect.height;
+  const room = Math.max(0, mainBox.width - left - ghostRect.width - 8);
   const path = tuckPath(style, {
     rise: Math.max(0, top + height - edge) + LIFT,
     drop: Math.max(0, edge - top) + 2,
@@ -133,7 +137,9 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
     const typed = editor.isConnected ? editor : box.querySelector(".acpmux-composer-prompt [contenteditable]");
     const fieldNow = typed?.getBoundingClientRect().top;
     const shift = fieldNow === undefined ? now - edge : fieldNow - mainTop - placed;
-    for (const copy of [ghost, lower]) copy.style.top = `${top + shift}px`;
+    const nextTop = `${top + shift}px`;
+    ghost.style.top = nextTop;
+    lower.style.top = nextTop;
   });
   let stopVisibility: (() => void) | undefined;
   // Stops on the clock's end or cancel, or when the page goes away; every path removes both layers.
@@ -234,7 +240,10 @@ function ghostOf(doc: Document, box: HTMLElement, text: string): HTMLElement | u
   const ghost = doc.createElement("div");
   ghost.className = "acpmux-send-tuck";
   const form = box.closest(".acpmux-composer") ?? box;
-  for (const chip of [...form.querySelectorAll(".acpmux-attachment")].slice(0, MAX_CHIPS)) {
+  const chips = form.querySelectorAll(".acpmux-attachment");
+  const chipCount = chips.length < MAX_CHIPS ? chips.length : MAX_CHIPS;
+  for (let i = 0; i < chipCount; i += 1) {
+    const chip = chips[i]!;
     const image = chip.querySelector("img");
     if (image?.currentSrc || image?.src) {
       const thumb = doc.createElement("img");
@@ -253,7 +262,9 @@ function ghostOf(doc: Document, box: HTMLElement, text: string): HTMLElement | u
   }
   // The field's own words when it has one, even none (an image-only prompt); else the sent text
   // without the places its attachments hold (attachments.ts INLINE_TOKEN).
-  const line = (shownText(box) ?? text.replace(INLINE_TOKEN, "")).trim().split("\n", 1)[0]?.trim();
+  const body = (shownText(box) ?? text.replace(INLINE_TOKEN, "")).trim();
+  const nl = body.indexOf("\n");
+  const line = (nl < 0 ? body : body.slice(0, nl)).trim();
   if (line) {
     const pill = doc.createElement("span");
     pill.className = "acpmux-send-tuck__pill";
@@ -271,5 +282,5 @@ function shownText(box: HTMLElement): string | undefined {
   const copy = field.cloneNode(true) as Element;
   for (const chip of copy.querySelectorAll('[contenteditable="false"], .acpmux-md-inline-chip, .acpmux-attachment'))
     chip.remove();
-  return (copy.textContent ?? "").replace(/[^\S\n]+/g, " ").trim();
+  return (copy.textContent ?? "").replace(NON_NL_WS_RE, " ").trim();
 }

@@ -182,6 +182,13 @@ export function OpenableImage({
 }
 
 /// The thumbnail's box while its image is not shown: the same shape as the shown image.
+function stripQueryAndHash(src: string): string {
+  const q = src.indexOf("?");
+  const h = src.indexOf("#");
+  const cut = q < 0 ? h : h < 0 ? q : q < h ? q : h;
+  return cut < 0 ? src : src.slice(0, cut);
+}
+
 function ThumbFrame({ state, children }: { state: "waiting" | "placeholder"; children?: ReactNode }) {
   return <span className={`cv-thumb is-${state}`}>{children}</span>;
 }
@@ -206,7 +213,7 @@ export function ReplyImage({
   const scope = useMessageScope();
   const readOnly = useTranscriptReadOnly();
   // A template or placeholder (`${variant}-320.png`) names no file: its text, never a chip.
-  if (isTemplatePath(src)) return <span className="cv-chip-plain">{alt || pathName(src.split(/[?#]/)[0]!)}</span>;
+  if (isTemplatePath(src)) return <span className="cv-chip-plain">{alt || pathName(stripQueryAndHash(src))}</span>;
   const local = localImageSource(src);
   // Another machine's image (or, read only, the owner's): its chip, never a file of the same path
   // here; a denied one is its name.

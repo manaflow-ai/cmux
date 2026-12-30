@@ -108,7 +108,16 @@ export function springVisibleEnd(spring: SpringParameters): number {
  * because WebKit hands multi-keyframe transform animations to Core Animation
  * (which runs them at the display rate), and both engines composite them.
  */
-export function springCurve(spring: SpringParameters, samples = 24): { durationMs: number; progress: number[] } {
+const SPRING_CURVE_CACHE_LIMIT = 32;
+const SPRING_CURVE_CACHE = new Map<string, { durationMs: number; progress: readonly number[] }>();
+
+function cachedSpringCurve(
+  spring: SpringParameters,
+  samples = 24,
+): { durationMs: number; progress: readonly number[] } {
+  const key = `${spring.response}:${spring.dampingFraction}:${samples}`;
+  const hit = SPRING_CURVE_CACHE.get(key);
+  if (hit !== undefined) return hit;
   const end = springVisibleEnd(spring);
   const progress: number[] = [];
   for (let index = 0; index <= samples; index += 1) {
@@ -116,7 +125,18 @@ export function springCurve(spring: SpringParameters, samples = 24): { durationM
     const value = index === samples ? 1 : springStepResponse(spring, (end * index) / samples);
     progress.push(Math.round(value * 10_000) / 10_000);
   }
-  return { durationMs: Math.round(end * 1000), progress };
+  const entry = { durationMs: Math.round(end * 1000), progress };
+  if (SPRING_CURVE_CACHE.size >= SPRING_CURVE_CACHE_LIMIT) {
+    const oldest = SPRING_CURVE_CACHE.keys().next().value;
+    if (oldest !== undefined) SPRING_CURVE_CACHE.delete(oldest);
+  }
+  SPRING_CURVE_CACHE.set(key, entry);
+  return entry;
+}
+
+export function springCurve(spring: SpringParameters, samples = 24): { durationMs: number; progress: number[] } {
+  const cached = cachedSpringCurve(spring, samples);
+  return { durationMs: cached.durationMs, progress: cached.progress.slice() };
 }
 
 /** Transform keyframes moving from `from` to `to` px along the spring curve. */
@@ -128,21 +148,32 @@ export function springSlideKeyframes(
   durationMs: number;
   keyframes: Keyframe[];
 } {
-  const { durationMs, progress } = springCurve(spring);
-  const keyframes = progress.map((value, index) => ({
-    offset: index / (progress.length - 1),
-    transform: `translate3d(${Math.round((from + (to - from) * value) * 100) / 100}px, 0, 0)`,
-  }));
+  const { durationMs, progress } = cachedSpringCurve(spring);
+  const lastIndex = progress.length - 1;
+  const span = to - from;
+  const keyframes: Keyframe[] = [];
+  for (let index = 0; index < progress.length; index += 1) {
+    keyframes.push({
+      offset: index / lastIndex,
+      transform: `translate3d(${Math.round((from + span * progress[index]!) * 100) / 100}px, 0, 0)`,
+    });
+  }
   return { durationMs, keyframes };
 }
 
 /** Curtain keyframes: its scaleX follows the panel's offset (`offset / width`) along the same curve. */
 export function curtainKeyframes(spring: SpringParameters, from: number, to: number, width: number): Keyframe[] {
-  const { progress } = springCurve(spring);
-  return progress.map((value, index) => ({
-    offset: index / (progress.length - 1),
-    transform: `scaleX(${Math.round(((from + (to - from) * value) / width) * 10_000) / 10_000})`,
-  }));
+  const { progress } = cachedSpringCurve(spring);
+  const lastIndex = progress.length - 1;
+  const span = to - from;
+  const keyframes: Keyframe[] = [];
+  for (let index = 0; index < progress.length; index += 1) {
+    keyframes.push({
+      offset: index / lastIndex,
+      transform: `scaleX(${Math.round(((from + span * progress[index]!) / width) * 10_000) / 10_000})`,
+    });
+  }
+  return keyframes;
 }
 
 type MotionAnimation = Pick<Animation, "cancel" | "finished" | "startTime">;
@@ -311,16 +342,29 @@ export function createFilesPanelMotion(host: FilesPanelMotionHost): FilesPanelMo
   };
 }
 
+const MATRIX_RE = /matrix(3d)?\(([^)]+)\)/;
+
+function parseCsvFloatAt(csv: string, targetIndex: number): number {
+  let start = 0;
+  for (let idx = 0; idx < targetIndex; idx += 1) {
+    const comma = csv.indexOf(",", start);
+    if (comma < 0) return 0;
+    start = comma + 1;
+  }
+  const end = csv.indexOf(",", start);
+  const parsed = Number.parseFloat(end < 0 ? csv.slice(start) : csv.slice(start, end));
+  return Number.isNaN(parsed) ? Number.NaN : parsed;
+}
+
 /** The panel's current translateX in px, read from its computed transform. */
 export function computedTranslateX(element: Element): number {
   const transform = getComputedStyle(element).transform;
   if (!transform || transform === "none") {
     return 0;
   }
-  const values = transform.match(/matrix(3d)?\(([^)]+)\)/);
+  const values = MATRIX_RE.exec(transform);
   if (values == null) {
     return 0;
   }
-  const numbers = values[2].split(",").map((value) => Number.parseFloat(value));
-  return values[1] ? (numbers[12] ?? 0) : (numbers[4] ?? 0);
+  return parseCsvFloatAt(values[2]!, values[1] ? 12 : 4);
 }

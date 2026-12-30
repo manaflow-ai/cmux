@@ -8,13 +8,44 @@ import { ChevronDown } from "../changeIcons";
 import { useNt } from "./strings";
 import { type ChatRecency, RECENCIES, customRecency, recencyOf } from "./chatQueryTerms";
 
+const CUSTOM_SINCE_RE = /^(?:since|after):/i;
+const WS_SPLIT_RE = /\s+/;
+
+function isAsciiSpace(code: number): boolean {
+  return code === 32 || (code >= 9 && code <= 13);
+}
+
+function firstCustomSinceToken(query: string): string | undefined {
+  const len = query.length;
+  let i = 0;
+  while (i < len) {
+    while (i < len) {
+      const code = query.charCodeAt(i);
+      if (code >= 128) return query.split(WS_SPLIT_RE).find((piece) => CUSTOM_SINCE_RE.test(piece));
+      if (!isAsciiSpace(code)) break;
+      i += 1;
+    }
+    if (i >= len) break;
+    const start = i;
+    while (i < len) {
+      const code = query.charCodeAt(i);
+      if (code >= 128) return query.split(WS_SPLIT_RE).find((piece) => CUSTOM_SINCE_RE.test(piece));
+      if (isAsciiSpace(code)) break;
+      i += 1;
+    }
+    const piece = query.slice(start, i);
+    if (CUSTOM_SINCE_RE.test(piece)) return piece;
+  }
+  return undefined;
+}
+
 export function ChatRecencyMenu({ query, onRecency }: { query: string; onRecency(recency: ChatRecency): void }) {
   const nt = useNt();
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const recency = recencyOf(query);
   const custom = customRecency(query);
-  const typed = custom ? query.split(/\s+/).find((piece) => /^(?:since|after):/i.test(piece)) : undefined;
+  const typed = custom ? firstCustomSinceToken(query) : undefined;
   const focusSelected = () => {
     const menu = document.getElementById(menuId);
     focusRoute(

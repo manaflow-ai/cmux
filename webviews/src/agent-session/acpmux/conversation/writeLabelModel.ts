@@ -9,6 +9,31 @@ export type Tool = NonNullable<AcpmuxActivity["tool"]>;
 /// "Write <file>" for a Codex patch that adds one), opencode's and pi's write, Gemini's write_file
 /// ("Writing to <file>", toolNames.ts).
 const WRITE_NAMES = /^(write|write_file|writefile|create_file)$/i;
+const WS_SPLIT_RE = /\s+/;
+
+function isAsciiSpace(code: number): boolean {
+  return code === 32 || (code >= 9 && code <= 13);
+}
+
+function firstWord(text: string): string {
+  const len = text.length;
+  let i = 0;
+  while (i < len) {
+    const code = text.charCodeAt(i);
+    if (code >= 128) return text.trim().split(WS_SPLIT_RE, 1)[0] ?? "";
+    if (!isAsciiSpace(code)) break;
+    i += 1;
+  }
+  if (i >= len) return "";
+  const start = i;
+  while (i < len) {
+    const code = text.charCodeAt(i);
+    if (code >= 128) return text.trim().split(WS_SPLIT_RE, 1)[0] ?? "";
+    if (isAsciiSpace(code)) break;
+    i += 1;
+  }
+  return start === 0 && i === len ? text : text.slice(start, i);
+}
 
 export type WriteCall = { path?: string; counts?: { additions: number; deletions?: number } };
 
@@ -18,7 +43,7 @@ export type WriteCall = { path?: string; counts?: { additions: number; deletions
 /// Write with no input yet is one Claude Code named as its block started: the model is writing it.
 export function writeCall(tool: Tool): WriteCall | undefined {
   if (tool.kind !== "edit" && tool.kind !== "fileChange") return undefined;
-  const name = tool.title.trim().split(/\s+/, 1)[0] ?? "";
+  const name = firstWord(tool.title);
   if (!WRITE_NAMES.test(name) && canonicalCall(tool)?.tool !== "write") return undefined;
   const path = editedPaths(tool)[0] ?? tool.diffs?.[0]?.path;
   if (tool.status === "pending" && path) return undefined;

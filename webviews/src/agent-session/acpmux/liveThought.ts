@@ -217,8 +217,7 @@ export function thoughtMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): str
   if (!row || !now || row.id !== now.id || now.kind !== "activity") return "row";
   if (now.streaming !== true) return `streaming=${String(now.streaming)}`;
   if (!sameExcept(row, now, ROW_KEYS)) {
-    const keys = Object.keys(now).filter((k) => !ROW_KEYS.has(k) && !Object.is((row as any)[k], (now as any)[k]));
-    return `rowkeys=${keys.join("+")}`;
+    return `rowkeys=${diffKeys(row, now, ROW_KEYS)}`;
   }
   const was = row.items ?? [];
   const items = now.items ?? [];
@@ -229,10 +228,7 @@ export function thoughtMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): str
   const after = items[last]!;
   if (!isThought(before) || !isThought(after) || before.tool || after.tool) return "lastnotthought";
   if (!sameExcept(before, after, ITEM_KEYS)) {
-    const keys = Object.keys(after).filter(
-      (k) => !ITEM_KEYS.has(k) && !Object.is((before as any)[k], (after as any)[k]),
-    );
-    return `itemkeys=${keys.join("+")}`;
+    return `itemkeys=${diffKeys(before, after, ITEM_KEYS)}`;
   }
   if (!after.text.startsWith(before.text)) return "notprefix";
   const drawnNow = drawnThought(now.id);
@@ -247,6 +243,17 @@ export function thoughtMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): str
 
 /// Debug: what the transcript's last draw held for row `id` (absent, or its kind and last item's),
 /// and how many snapshot rows follow it (`after`).
+function diffKeys(before: object, after: object, except: ReadonlySet<string>): string {
+  const prev = before as Record<string, unknown>;
+  const next = after as Record<string, unknown>;
+  let out = "";
+  for (const key in next) {
+    if (!Object.hasOwn(next, key) || except.has(key) || Object.is(prev[key], next[key])) continue;
+    out = out ? `${out}+${key}` : key;
+  }
+  return out;
+}
+
 function drewInPlace(id: string, after: number): string {
   const rows = drawnRowsSeen;
   const at = rows ? rows.findIndex((row) => row.id === id) : -1;
@@ -285,7 +292,9 @@ function withLiveThought(row: AcpmuxRow): AcpmuxRow {
   const entry = entries.get(row.id);
   const items = row.items;
   if (!entry || !items?.length || items[items.length - 1] !== entry.from) return row;
-  return { ...row, items: [...items.slice(0, -1), entry.to], version: row.version + entry.ahead };
+  const nextItems = items.slice();
+  nextItems[nextItems.length - 1] = entry.to;
+  return { ...row, items: nextItems, version: row.version + entry.ahead };
 }
 
 /// The row as the transcript draws it now. Only the pane's live transcript (`active`) subscribes,

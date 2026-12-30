@@ -54,6 +54,8 @@ export function chiefBackendDisplayName(id: string, givenName?: string): string 
 
 const MODEL_PROVIDER_PREFIX =
   /^(?:claude(?:\s+code)?|anthropic|codex|openai|gemini(?:\s+cli)?|google|opencode|grok(?:\s+build)?)\s+/i;
+const REGEX_ESCAPE_RE = /[.*+?^${}()|[\]\\]/g;
+const LEADING_WS_RE = /^\s+/;
 const HARNESS_PREFIX_CACHE_LIMIT = 64;
 const HARNESS_PREFIX_PATTERNS = new Map<string, RegExp>();
 
@@ -64,7 +66,7 @@ function harnessPrefixPattern(harness: string): RegExp {
     HARNESS_PREFIX_PATTERNS.set(harness, existing);
     return existing;
   }
-  const escaped = harness.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = harness.replace(REGEX_ESCAPE_RE, "\\$&");
   const pattern = new RegExp(`^${escaped}\\s+`, "i");
   if (HARNESS_PREFIX_PATTERNS.size >= HARNESS_PREFIX_CACHE_LIMIT) {
     const oldest = HARNESS_PREFIX_PATTERNS.keys().next().value;
@@ -74,13 +76,38 @@ function harnessPrefixPattern(harness: string): RegExp {
   return pattern;
 }
 
+function stripAsciiHarnessPrefix(trimmed: string, harness: string): string | undefined {
+  const hLen = harness.length;
+  if (trimmed.length <= hLen) return "";
+  for (let i = 0; i < hLen; i += 1) {
+    const hc = harness.charCodeAt(i);
+    if (hc >= 128) return undefined;
+    const tc = trimmed.charCodeAt(i);
+    if (tc >= 128) return undefined;
+    const hl = hc >= 65 && hc <= 90 ? hc + 32 : hc;
+    const tl = tc >= 65 && tc <= 90 ? tc + 32 : tc;
+    if (hl !== tl) return "";
+  }
+  const next = trimmed.charCodeAt(hLen);
+  if (next === 32 || (next >= 9 && next <= 13)) {
+    return trimmed.slice(hLen + 1).trim();
+  }
+  if (next >= 128) {
+    const rest = trimmed.slice(hLen);
+    if (LEADING_WS_RE.test(rest)) return rest.replace(LEADING_WS_RE, "").trim();
+  }
+  return "";
+}
+
 /** Strips redundant provider/harness prefixes from a model display name ("Claude Opus 5.5" -> "Opus 5.5"). */
 export function chiefShortModelName(name: string, harnessName?: string): string {
   const trimmed = name.trim();
   if (!trimmed) return trimmed;
   const harness = harnessName?.trim();
   if (harness) {
-    const stripped = trimmed.replace(harnessPrefixPattern(harness), "").trim();
+    const asciiStripped = stripAsciiHarnessPrefix(trimmed, harness);
+    const stripped =
+      asciiStripped !== undefined ? asciiStripped : trimmed.replace(harnessPrefixPattern(harness), "").trim();
     if (stripped && stripped !== trimmed) return stripped;
   }
   const stripped = trimmed.replace(MODEL_PROVIDER_PREFIX, "").trim();

@@ -8,6 +8,19 @@ import { useT } from "../i18n";
 import type { AcpmuxRow } from "../model";
 import { Check, Spinner } from "../conversation/icons";
 import { SHELL_COLLAPSED_LINES, ShellActionsContext } from "./shellRowModel";
+function shellOutputView(raw: string, expanded: boolean): { text: string; hasOutput: boolean; long: boolean } {
+  const output = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
+  if (!output) return { text: "", hasOutput: false, long: false };
+  let pos = output.length;
+  for (let seen = 0; seen < SHELL_COLLAPSED_LINES; seen += 1) {
+    if (pos === 0) return { text: output, hasOutput: true, long: false };
+    const nl = output.lastIndexOf("\n", pos - 1);
+    if (nl < 0) return { text: output, hasOutput: true, long: false };
+    pos = nl;
+  }
+  return { text: expanded ? output : output.slice(pos + 1), hasOutput: true, long: true };
+}
+
 export function ShellRow({
   row,
   expanded,
@@ -21,10 +34,7 @@ export function ShellRow({
   const actions = useContext(ShellActionsContext);
   const run = row.shell;
   if (!run) return null;
-  const output = run.output.replace(/\n$/, "");
-  const lines = output ? output.split("\n") : [];
-  const long = lines.length > SHELL_COLLAPSED_LINES;
-  const shown = long && !expanded ? lines.slice(-SHELL_COLLAPSED_LINES) : lines;
+  const { text: shownText, hasOutput, long } = shellOutputView(run.output, expanded);
   const seconds = run.endedAt !== undefined ? (run.endedAt - run.startedAt) / 1000 : undefined;
   const time = seconds === undefined ? "" : seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
   return (
@@ -72,14 +82,14 @@ export function ShellRow({
           </button>
         )}
       </div>
-      {(shown.length > 0 || run.error) && (
+      {(hasOutput || run.error) && (
         <pre className="acpmux-shell-block-output selectable">
           {(run.truncated || (long && !expanded)) && (
             <span className="acpmux-shell-block-cut" aria-hidden="true">
               …
             </span>
           )}
-          {shown.join("\n")}
+          {shownText}
           {run.error && <span className="acpmux-shell-block-error">{run.error}</span>}
         </pre>
       )}

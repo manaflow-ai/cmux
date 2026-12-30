@@ -27,6 +27,11 @@ const isWaiting = (row: AcpmuxRow) => row.kind === "queuedMessage" || row.steer 
 /// reads "ux-owner").
 const senderShortName = (name: string) => shortSender(name);
 
+function joinAria(first: string, second: string | undefined): string {
+  if (first && second) return `${first}. ${second}`;
+  return first || second || "";
+}
+
 /// Reports that arrived together keep their own message controls behind one disclosure.
 export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; renderMessage(row: AcpmuxRow): ReactNode }) {
   const t = useT();
@@ -99,32 +104,39 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
       }
     }
   }
+  let inboxHead: ReactNode = null;
+  if (batch.kind === "inbox") {
+    const inboxMessages: (Extract<AcpmuxRow["incoming"], { kind: "message" }>["message"] | undefined)[] = [];
+    const inboxCounts: (number | undefined)[] = [];
+    const inboxAts: (number | undefined)[] = [];
+    for (let i = 0; i < batch.rows.length; i += 1) {
+      const member = batch.rows[i]!;
+      inboxMessages.push(member.incoming?.kind === "message" ? member.incoming.message : undefined);
+      inboxCounts.push(member.inboxThread?.count);
+      inboxAts.push(member.at);
+    }
+    // Delivered messages from other sessions: a sibling of the tool rows (MessageGroupHead.tsx).
+    inboxHead = (
+      <MessageGroupHead
+        sender={groupSender(inboxMessages)}
+        count={count}
+        senders={received ? undefined : names}
+        hint={received ? shortNames : undefined}
+        open={open}
+        bodyId={bodyId}
+        onToggle={() => show(!open)}
+        className="cv-lane-batch__toggle"
+        ariaLabel={joinAria(count, received ? shortNames : detail)}
+        mark={folded.severity && <NoticeMark severity={folded.severity} />}
+        // Its hover lists the messages, newest first, not a wall of names (MessageGroupHover.tsx).
+        // A delivery that held only its thread's preview stands for the thread's whole count.
+        messages={hoverMessages(inboxMessages, inboxCounts, inboxAts)}
+      />
+    );
+  }
   return (
     <div className="cv-lane-batch" data-kind={batch.kind} data-open={open || undefined}>
-      {batch.kind === "inbox" ? (
-        // Delivered messages from other sessions: a sibling of the tool rows (MessageGroupHead.tsx).
-        <MessageGroupHead
-          sender={groupSender(
-            batch.rows.map((member) => (member.incoming?.kind === "message" ? member.incoming.message : undefined)),
-          )}
-          count={count}
-          senders={received ? undefined : names}
-          hint={received ? shortNames : undefined}
-          open={open}
-          bodyId={bodyId}
-          onToggle={() => show(!open)}
-          className="cv-lane-batch__toggle"
-          ariaLabel={[count, received ? shortNames : detail].filter(Boolean).join(". ")}
-          mark={folded.severity && <NoticeMark severity={folded.severity} />}
-          // Its hover lists the messages, newest first, not a wall of names (MessageGroupHover.tsx).
-          messages={hoverMessages(
-            batch.rows.map((member) => (member.incoming?.kind === "message" ? member.incoming.message : undefined)),
-            // A delivery that held only its thread's preview stands for the thread's whole count.
-            batch.rows.map((member) => member.inboxThread?.count),
-            batch.rows.map((member) => member.at),
-          )}
-        />
-      ) : (
+      {inboxHead ?? (
         // Reports and reviews: their kind's glyph in the icon column, and the one trailing chevron
         // (cmux#28749 drew a disclosure chevron there too, two chevrons on one line).
         <TranscriptActivityRow
@@ -132,7 +144,7 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
           before={count}
           after={batch.kind === "report" && detail ? ` · ${detail}` : undefined}
           className="cv-lane-batch__toggle"
-          ariaLabel={[count, detail].filter(Boolean).join(". ")}
+          ariaLabel={joinAria(count, detail)}
           expanded={open}
           attributes={{
             "aria-expanded": String(open),
