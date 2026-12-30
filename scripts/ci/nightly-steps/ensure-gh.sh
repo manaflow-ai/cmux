@@ -28,6 +28,14 @@ pinned_gh() {
   local url="${GH_PIN_URL:-https://github.com/cli/cli/releases/download/v${GH_PIN_VERSION}/$asset}"
   sum="${GH_PIN_SHA256:-$sum}"
   local dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pinned-gh-$GH_PIN_VERSION"
+  local prism_helper="$(dirname "$0")/../gh_cli_prism_cache.py"
+  if [ -f "$prism_helper" ] && command -v python3 >/dev/null 2>&1; then
+    if python3 -I "$prism_helper" restore --version "$GH_PIN_VERSION" --asset "$asset" --archive-sha256 "$sum" --bin-dir "$dir/bin" >/dev/null 2>&1         && "$dir/bin/gh" --version >/dev/null 2>&1; then
+      [ -n "${GITHUB_PATH:-}" ] && echo "$dir/bin" >> "$GITHUB_PATH"
+      echo "gh $GH_PIN_VERSION from Prism CAS ($asset) in $dir/bin"
+      return 0
+    fi
+  fi
   rm -rf "$dir" && mkdir -p "$dir/unpacked" "$dir/bin" || return 1
   # With the job's token (GH_PIN_TOKEN from the step), through the API: the Macs get 403 on anonymous
   # release downloads (scripts/ci/github-release-download.sh; without it, curl as before).
@@ -49,6 +57,9 @@ pinned_gh() {
   esac || return 1
   local name="${asset%.zip}"
   mv "$dir/unpacked/${name%.tar.gz}/bin/gh" "$dir/bin/gh" && "$dir/bin/gh" --version >/dev/null 2>&1 || return 1
+  if [ -f "$prism_helper" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$prism_helper" store --version "$GH_PIN_VERSION" --asset "$asset" --archive-sha256 "$sum" --bin-dir "$dir/bin" >/dev/null 2>&1 || true
+  fi
   [ -n "${GITHUB_PATH:-}" ] && echo "$dir/bin" >> "$GITHUB_PATH"
   echo "gh $GH_PIN_VERSION from the pinned, sha256-checked release ($asset) in $dir/bin"
 }
