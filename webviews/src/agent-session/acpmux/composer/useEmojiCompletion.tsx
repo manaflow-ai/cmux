@@ -89,6 +89,7 @@ export function useEmojiCompletion({
     };
   }, []);
   const [active, setActive] = useState<string | undefined>();
+  const [trackedKey, setTrackedKey] = useState<string | undefined>();
   const [recents, setRecents] = useState(loadRecentEmoji);
   const toneNow = useRef(recents.tone);
   // The token the field reads at its caret, on whichever line it is (MarkdownField `onEmoji`).
@@ -107,11 +108,15 @@ export function useEmojiCompletion({
   });
   const typed = !off && focused && caret && !stillDismissed(dismissed, caret) ? caret : undefined;
   const key = typed ? `${typed.start}:${typed.token}` : undefined;
+  if (trackedKey !== key) {
+    setTrackedKey(key);
+    if (active !== undefined) setActive(undefined);
+  }
+  const activeForKey = trackedKey === key ? active : undefined;
   const rows = useMemo(() => (typed && data ? emojiMatches(data, typed, recents) : []), [typed, data, recents]);
   const at = rows.length > 0 ? typed : undefined;
-  const chosen = active === undefined ? -1 : rows.findIndex((row) => row.key === active);
+  const chosen = activeForKey === undefined ? -1 : rows.findIndex((row) => row.key === activeForKey);
   const selected = rows.length === 0 ? -1 : Math.max(0, chosen);
-  useEffect(() => setActive(undefined), [key]);
   // Focus in and out of the field. Another pane's web view taking the keyboard blurs this window,
   // never the prompt (WebKit keeps the element focused), so the window's blur counts as leaving
   // too. Back in the field with the caret on the token, the list shows again.
