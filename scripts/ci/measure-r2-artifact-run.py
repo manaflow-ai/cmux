@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
 from pathlib import Path
@@ -200,16 +201,27 @@ def summarize(run: dict, jobs: list[dict], records_by_job: dict[int, list[dict]]
 
 
 def collect(run_id: int) -> dict:
-    run = gh_json(f"actions/runs/{run_id}")
-    jobs = jobs_for_run(run_id)
-    records = {}
-    for job in jobs:
-        if job_name(job) not in CONSUMERS or not isinstance(job.get("id"), int):
-            continue
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        run_fut = pool.submit(gh_json, f"actions/runs/{run_id}")
+        jobs_fut = pool.submit(jobs_for_run, run_id)
+        run = run_fut.result()
+        jobs = jobs_fut.result()
+    consumer_ids = [
+        job["id"] for job in jobs
+        if job_name(job) in CONSUMERS and isinstance(job.get("id"), int)
+    ]
+
+    def _fetch_records(job_id: int) -> tuple[int, list[dict]]:
         try:
-            records[job["id"]] = marker_records(log_for_job(run_id, job["id"]))
+            return job_id, marker_records(log_for_job(run_id, job_id))
         except subprocess.SubprocessError:
-            records[job["id"]] = []
+            return job_id, []
+
+    if len(consumer_ids) > 1:
+        with ThreadPoolExecutor(max_workers=min(len(CONSUMERS), len(consumer_ids))) as pool:
+            records = dict(pool.map(_fetch_records, consumer_ids))
+    else:
+        records = dict(_fetch_records(job_id) for job_id in consumer_ids)
     return summarize(run, jobs, records)
 
 

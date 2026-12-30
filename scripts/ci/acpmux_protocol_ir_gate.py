@@ -96,6 +96,17 @@ def ir_inputs(paths: list[str], read_head, read_base) -> list[str]:
     return hits
 
 
+def _load_prism_cache():
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    try:
+        import acpmux_protocol_ir_prism_cache  # noqa: E402
+        return acpmux_protocol_ir_prism_cache
+    except Exception:
+        return None
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--base", default="HEAD^1")
@@ -118,9 +129,35 @@ def main(argv: list[str]) -> int:
     if args.list:
         return 0
     sys.stdout.flush()
+
+    prism = _load_prism_cache()
+    prism_probe: dict | None = None
+    if prism is not None:
+        try:
+            prism_probe = prism.check_cached_pass(ROOT)
+            if prism_probe.get("hit"):
+                print(
+                    f"acpmux protocol IR: reused verified pass from prismd L1 AC "
+                    f"(key={prism_probe['input_key'][:12]}, {prism_probe.get('elapsed_ms', 0.0):.1f}ms)",
+                    flush=True,
+                )
+                return 0
+        except Exception:
+            prism_probe = None
+
     cmd = ["cargo", "run", "--locked", "-q", "-p", "acpmux", "--features", "protocol-ir",
            "--bin", "acpmux-protocol-ir", "--", "--check"]
     rc = subprocess.call(cmd, cwd=ROOT / "cmux-tui")
+    if rc == 0 and prism is not None and prism_probe and prism_probe.get("input_key") and prism_probe.get("socket"):
+        try:
+            prism.record_pass(
+                ROOT,
+                expected_input_key=prism_probe["input_key"],
+                expected_spec_sha=prism_probe["spec_sha256"],
+                sock_path=prism_probe["socket"],
+            )
+        except Exception:
+            pass
     if rc == 1:  # the bin's own verdict; cargo's build failure exits 101
         print(f"red: {SPEC}acpmux-protocol.json: stale", flush=True)
     return rc

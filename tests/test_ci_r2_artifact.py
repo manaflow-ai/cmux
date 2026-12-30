@@ -9,6 +9,7 @@ import stat
 import subprocess
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -361,6 +362,49 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(measurement.marker_records(log), [{
             "transport": "r2", "cache": "fill", "_marker": "CMUX_TEST_PRODUCT_TRANSFER"
         }])
+
+    def test_collect_overlaps_run_and_jobs_and_consumer_logs(self):
+        meta_barrier = threading.Barrier(2, timeout=5)
+        log_barrier = threading.Barrier(3, timeout=5)
+        jobs = [
+            {"id": 10, "name": "macOS compile admission", "conclusion": "success",
+             "started_at": "2026-12-20T00:00:00Z", "completed_at": "2026-12-20T00:05:00Z", "steps": []},
+            {"id": 11, "name": "tests-build-and-lag", "conclusion": "success",
+             "started_at": "2026-12-20T00:05:00Z", "completed_at": "2026-12-20T00:06:00Z"},
+            {"id": 12, "name": "app-host unit tests (1/6)", "conclusion": "success",
+             "started_at": "2026-12-20T00:05:00Z", "completed_at": "2026-12-20T00:06:30Z"},
+            {"id": 13, "name": "app-host unit tests (2/6)", "conclusion": "success",
+             "started_at": "2026-12-20T00:05:00Z", "completed_at": "2026-12-20T00:07:00Z"},
+        ]
+
+        def fake_gh_json(path):
+            if path == "actions/runs/999":
+                meta_barrier.wait()
+                return {"id": 999, "html_url": "https://example.invalid/runs/999",
+                        "event": "pull_request", "status": "completed", "conclusion": "success"}
+            if path == "actions/artifacts/77":
+                return {"size_in_bytes": 512}
+            raise AssertionError(f"unexpected path: {path}")
+
+        def fake_jobs_for_run(run_id):
+            self.assertEqual(run_id, 999)
+            meta_barrier.wait()
+            return jobs
+
+        def fake_log_for_job(run_id, job_id):
+            self.assertEqual(run_id, 999)
+            log_barrier.wait()
+            return f'CMUX_TEST_PRODUCT_TRANSFER {{"transport":"r2","cache":"hit","artifact_id":"77","downloaded_bytes":100}}\n'
+
+        with patch.object(measurement, "gh_json", fake_gh_json), \
+             patch.object(measurement, "jobs_for_run", fake_jobs_for_run), \
+             patch.object(measurement, "log_for_job", fake_log_for_job):
+            summary = measurement.collect(999)
+
+        self.assertEqual(summary["consumer_count"], 3)
+        self.assertEqual(summary["transport_counts"]["r2"], 3)
+        self.assertEqual(summary["observed_consumer_payload_bytes"], 300)
+        self.assertEqual(summary["provider_artifact_bytes"], 512)
 
 
 class RestoreReceiptTests(unittest.TestCase):
