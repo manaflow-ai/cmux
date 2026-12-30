@@ -425,13 +425,36 @@ function PendingQuestion({
   });
   // A new ask takes an idle keyboard so keys work without a click. Only on arrival: later snapshots leave focus where the person put it.
   const arrived = useRef<string | undefined>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const card = group.current;
     if (!card || arrived.current === question.id) return;
-    arrived.current = question.id;
-    if (hidden || !keyboardIsIdle(card.ownerDocument)) return;
-    const target = consent ? ".acpmux-question-submit" : `[data-row="${highlightedRow(state)}"]`;
-    focusRoute(card.querySelector<HTMLElement>(target), "system", "an agent's question");
+    const doc = card.ownerDocument;
+    if (hidden) {
+      arrived.current = question.id;
+      return;
+    }
+    const focusArrival = () => {
+      if (isPageHidden(doc)) return false;
+      if (arrived.current === question.id) return true;
+      arrived.current = question.id;
+      if (!keyboardIsIdle(doc)) return true;
+      const target = consent ? ".acpmux-question-submit" : `[data-row="${highlightedRow(state)}"]`;
+      focusRoute(card.querySelector<HTMLElement>(target), "system", "an agent's question");
+      return true;
+    };
+    if (focusArrival()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((pageHidden) => {
+      if (!active || pageHidden) return;
+      stop();
+      stop = () => {};
+      focusArrival();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   });
   const goToItem = (index: number) => {
     if (sent || keyPendingFor === question.id) return;

@@ -138,10 +138,14 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     };
   }, [hasFrame]);
 
-  // A new chat starts from its own frames.
-  useEffect(() => {
+  // A new chat starts from its own frames synchronously on frame 0.
+  const [trackedFeed, setTrackedFeed] = useState(() => ({ pane, latest }));
+  if (trackedFeed.pane !== pane || trackedFeed.latest !== latest) {
+    setTrackedFeed({ pane, latest });
+    if (frame !== undefined) setFrame(undefined);
+  }
+  useLayoutEffect(() => {
     seq.current = 0;
-    setFrame(undefined);
   }, [pane, latest]);
   const pull = useCallback(async () => {
     if (!latest) return;

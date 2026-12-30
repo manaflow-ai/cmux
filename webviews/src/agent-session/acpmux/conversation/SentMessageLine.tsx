@@ -20,7 +20,7 @@
 // session list knows it (by id, or by `name`, `host/name` or `host:name`); otherwise it is the
 // neutral chip. A shell call that also ran other commands says so ("· and 2 more commands"), its
 // whole command behind Raw: no work is hidden.
-import { Children, type ReactNode, useContext, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { Children, type ReactNode, useContext, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
@@ -131,10 +131,12 @@ export function SentMessageLine({
   // for, the call a click further (Leo, 2026-11-07, on a Raw found open on its Shell card: "Did we
   // not fix this formatting yet? Um, like the raw thing?"). Only a failed send starts it open.
   const [rawShown, setRawShown] = useState(rawOpen);
-  // A send that fails while it shows opens its Raw then: the output says why.
-  useEffect(() => {
-    if (rawOpen) setRawShown(true);
-  }, [rawOpen]);
+  const [trackedRawOpen, setTrackedRawOpen] = useState(rawOpen);
+  // A send that fails while it shows opens its Raw synchronously on frame 0: the output says why.
+  if (trackedRawOpen !== rawOpen) {
+    setTrackedRawOpen(rawOpen);
+    if (rawOpen && !rawShown) setRawShown(true);
+  }
   const [reveal, setReveal] = useState(0);
   // Find in Chat opens the row. It opens Raw only for a match that is not in the message's words
   // (the command's other parts, its output), as a received message opens its Details.
