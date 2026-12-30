@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import io
@@ -36,9 +37,37 @@ def revision(repo: Path, ref: str) -> str:
     return git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
 
 
-def read_rows(repo: Path, ref: str) -> dict:
+def _read_git_blobs(repo: Path, specs: list[str]) -> dict[str, bytes]:
+    """Read many `<ref>:<path>` blobs in a single `git cat-file --batch` subprocess."""
+    if not specs:
+        return {}
+    unique = list(dict.fromkeys(specs))
+    result = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch"],
+        input=("\n".join(unique) + "\n").encode(),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    stream = io.BytesIO(result.stdout)
+    blobs: dict[str, bytes] = {}
+    for spec in unique:
+        header = stream.readline().decode().split()
+        if len(header) != 3 or header[1] != "blob" or not header[2].isdigit():
+            raise ValueError(f"unexpected blob response for {spec}")
+        size = int(header[2])
+        data = stream.read(size)
+        if len(data) != size or stream.read(1) != b"\n":
+            raise ValueError(f"incomplete blob response for {spec}")
+        blobs[spec] = data
+    if stream.read(1):
+        raise ValueError("unexpected trailing blob response")
+    return blobs
+
+
+def _parse_rows(state_bytes: bytes, timeout_bytes: bytes) -> dict:
     rows = {}
-    for line in git(repo, "show", f"{ref}:{STATE}").decode().splitlines():
+    for line in state_bytes.decode().splitlines():
         if not line.strip() or line.startswith("#"):
             continue
         path, count, classification, reason = line.split("\t", 3)
@@ -46,12 +75,18 @@ def read_rows(repo: Path, ref: str) -> dict:
         if key in rows or int(count) <= 0 or classification not in ("keep", "move") or not reason.strip():
             raise ValueError(f"invalid state-root row: {path}")
         rows[key] = {"count": int(count), "classification": classification, "reason": reason}
-    for key, entry in json.loads(git(repo, "show", f"{ref}:{TIMEOUT}"))["allow"].items():
+    for key, entry in json.loads(timeout_bytes)["allow"].items():
         path, pattern = key.rsplit(":", 1)
         if not pattern or type(entry["count"]) is not int or entry["count"] <= 0 or not entry["reason"].strip():
             raise ValueError(f"invalid timeout row: {key}")
         rows[TIMEOUT, path, pattern] = entry
     return rows
+
+
+def read_rows(repo: Path, ref: str) -> dict:
+    specs = [f"{ref}:{STATE}", f"{ref}:{TIMEOUT}"]
+    blobs = _read_git_blobs(repo, specs)
+    return _parse_rows(blobs[specs[0]], blobs[specs[1]])
 
 
 def source_changes(repo: Path, base: str, head: str):
@@ -67,10 +102,11 @@ def source_changes(repo: Path, base: str, head: str):
             yield path, old_mode, new_mode, old_sha, new_sha, status
 
 
-def changed_blobs(repo: Path, base: str, head: str) -> tuple[dict, dict]:
+def changed_blobs(repo: Path, base: str, head: str, *, changes_list=None) -> tuple[dict, dict]:
     """Use raw blob IDs instead of a heuristic rename pairing."""
     deleted, added = defaultdict(list), defaultdict(list)
-    for path, old_mode, new_mode, old_sha, new_sha, status in source_changes(repo, base, head):
+    it = changes_list if changes_list is not None else source_changes(repo, base, head)
+    for path, old_mode, new_mode, old_sha, new_sha, status in it:
         suffix = Path(path).suffix
         if status == "D" and old_mode in REGULAR:
             deleted[old_sha, suffix].append(path)
@@ -103,21 +139,24 @@ def read_source_blobs(repo: Path, shas: set[str]) -> dict[str, str]:
     return blobs
 
 
-def timeout_site_report(repo: Path, base: str, head: str, before: dict, after: dict) -> dict:
+def timeout_site_report(repo: Path, base: str, head: str, before: dict, after: dict,
+                        *, changes_list=None) -> dict:
     """Compare changed sites using CI's scanner, never approve an allowance transfer."""
     spec = importlib.util.spec_from_file_location("relocation_timeout_scanner",
                                                   Path(__file__).with_name("check_short_timeouts.py"))
     scanner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(scanner)
-    changes = source_pairs(repo, base, head, lambda path: path.startswith(scanner.PATH_PREFIXES))
+    changes = source_pairs(repo, base, head, lambda path: path.startswith(scanner.PATH_PREFIXES),
+                           changes_list=changes_list)
     blobs = changed_source_blobs(repo, changes)
     return site_report(changes, blobs, lambda sha, path: scanner.scan_source(blobs.get(sha, ""), path),
                        before, after, TIMEOUT, "timeout")
 
 
-def source_pairs(repo: Path, base: str, head: str, in_scope) -> dict:
+def source_pairs(repo: Path, base: str, head: str, in_scope, *, changes_list=None) -> dict:
     changes = {}
-    for path, old_mode, new_mode, old_sha, new_sha, _ in source_changes(repo, base, head):
+    it = changes_list if changes_list is not None else source_changes(repo, base, head)
+    for path, old_mode, new_mode, old_sha, new_sha, _ in it:
         if not in_scope(path):
             continue
         old = old_sha if old_mode in REGULAR else None
@@ -249,12 +288,19 @@ def state_hits(blobs: dict[str, str], pattern: str, comment: str) -> dict[str, l
     return hits
 
 
-def state_site_report(repo: Path, base: str, head: str, before: dict, after: dict) -> dict:
-    old_rules = state_rules(git(repo, "show", f"{base}:{STATE_GUARD}").decode())
-    new_rules = state_rules(git(repo, "show", f"{head}:{STATE_GUARD}").decode())
+def state_site_report(repo: Path, base: str, head: str, before: dict, after: dict,
+                      *, changes_list=None, guard_blobs: tuple[bytes, bytes] | None = None) -> dict:
+    if guard_blobs is None:
+        specs = [f"{base}:{STATE_GUARD}", f"{head}:{STATE_GUARD}"]
+        fetched = _read_git_blobs(repo, specs)
+        old_guard, new_guard = fetched[specs[0]], fetched[specs[1]]
+    else:
+        old_guard, new_guard = guard_blobs
+    old_rules = state_rules(old_guard.decode())
+    new_rules = state_rules(new_guard.decode())
     if old_rules != new_rules:
         raise ValueError("state-root match expressions changed across the range; review separately")
-    changes = source_pairs(repo, base, head, state_in_scope)
+    changes = source_pairs(repo, base, head, state_in_scope, changes_list=changes_list)
     blobs = changed_source_blobs(repo, changes)
     hits = state_hits(blobs, *old_rules)
     return site_report(changes, blobs, lambda sha, path: hits.get(sha, []),
@@ -263,9 +309,21 @@ def state_site_report(repo: Path, base: str, head: str, before: dict, after: dic
 
 def audit(repo: Path, base_ref: str, head_ref: str, *, split_timeouts: bool = False,
           split_state_roots: bool = False) -> dict:
-    base, head = revision(repo, base_ref), revision(repo, head_ref)
-    deleted, added = changed_blobs(repo, base, head)
-    before, after = read_rows(repo, base), read_rows(repo, head)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_base = pool.submit(revision, repo, base_ref)
+        f_head = pool.submit(revision, repo, head_ref)
+        base, head = f_base.result(), f_head.result()
+    blob_specs = [f"{base}:{STATE}", f"{base}:{TIMEOUT}", f"{head}:{STATE}", f"{head}:{TIMEOUT}"]
+    if split_state_roots:
+        blob_specs.extend([f"{base}:{STATE_GUARD}", f"{head}:{STATE_GUARD}"])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_changes = pool.submit(lambda: list(source_changes(repo, base, head)))
+        f_blobs = pool.submit(_read_git_blobs, repo, blob_specs)
+        changes_list = f_changes.result()
+        meta_blobs = f_blobs.result()
+    deleted, added = changed_blobs(repo, base, head, changes_list=changes_list)
+    before = _parse_rows(meta_blobs[f"{base}:{STATE}"], meta_blobs[f"{base}:{TIMEOUT}"])
+    after = _parse_rows(meta_blobs[f"{head}:{STATE}"], meta_blobs[f"{head}:{TIMEOUT}"])
     rows_by_path = defaultdict(list)
     for key, entry in before.items():
         rows_by_path[key[1]].append((key, entry))
@@ -296,10 +354,26 @@ def audit(repo: Path, base_ref: str, head_ref: str, *, split_timeouts: bool = Fa
             "findings": findings,
             "verify": ["bash scripts/cmux-next/check-state-roots.sh --strict-rows",
                        "python3 scripts/ci/check_short_timeouts.py"]}
-    if split_timeouts:
-        report["timeout_sites"] = timeout_site_report(repo, base, head, before, after)
-    if split_state_roots:
-        report["state_root_sites"] = state_site_report(repo, base, head, before, after)
+    guard_blobs = (
+        (meta_blobs[f"{base}:{STATE_GUARD}"], meta_blobs[f"{head}:{STATE_GUARD}"])
+        if split_state_roots
+        else None
+    )
+    if split_timeouts and split_state_roots:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_timeout = pool.submit(timeout_site_report, repo, base, head, before, after, changes_list=changes_list)
+            f_state = pool.submit(
+                state_site_report, repo, base, head, before, after,
+                changes_list=changes_list, guard_blobs=guard_blobs,
+            )
+            report["timeout_sites"] = f_timeout.result()
+            report["state_root_sites"] = f_state.result()
+    elif split_timeouts:
+        report["timeout_sites"] = timeout_site_report(repo, base, head, before, after, changes_list=changes_list)
+    elif split_state_roots:
+        report["state_root_sites"] = state_site_report(
+            repo, base, head, before, after, changes_list=changes_list, guard_blobs=guard_blobs
+        )
     return report
 
 

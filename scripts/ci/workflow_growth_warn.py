@@ -13,6 +13,7 @@ growing workflow that meets either condition. A missing base is a notice.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import pathlib
 import subprocess
 import sys
@@ -41,11 +42,16 @@ def base_sizes(base: str, root: pathlib.Path) -> dict[str, int] | None:
 
 def head_name(root: pathlib.Path) -> str:
     """The pull request's head commit: HEAD^2 of a pull request merge commit, else HEAD."""
-    for rev in ("HEAD^2", "HEAD"):
-        done = subprocess.run(["git", "rev-parse", "--short=12", "--verify", "-q", rev], cwd=root,
-                              capture_output=True, text=True)
-        if done.returncode == 0 and done.stdout.strip():
-            return f"head {done.stdout.strip()}"
+    done = subprocess.run(["git", "log", "-1", "--format=%P%n%H", "HEAD"], cwd=root,
+                          capture_output=True, text=True)
+    if done.returncode == 0:
+        lines = done.stdout.splitlines()
+        parents = lines[0].split() if lines else []
+        head_sha = lines[1].strip() if len(lines) > 1 else ""
+        if len(parents) >= 2 and parents[1]:
+            return f"head {parents[1][:12]}"
+        if head_sha:
+            return f"head {head_sha[:12]}"
     return "this change"
 
 
@@ -57,11 +63,28 @@ def escape(text: str) -> str:
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def findings(base: dict[str, int], root: pathlib.Path, pr: str, threshold: int) -> list[str]:
-    who = f"#{pr.lstrip('#')}" if pr else head_name(root)
+def findings(base: dict[str, int], root: pathlib.Path, pr: str, threshold: int,
+             *, committed: dict[str, int] | None = None, who: str | None = None) -> list[str]:
+    if committed is None or (who is None and not pr):
+        if pr:
+            who = f"#{pr.lstrip('#')}"
+            if committed is None:
+                committed = base_sizes("HEAD", root) or {}
+        elif committed is None and who is None:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_who = pool.submit(head_name, root)
+                f_committed = pool.submit(base_sizes, "HEAD", root)
+                who = f_who.result()
+                committed = f_committed.result() or {}
+        else:
+            if who is None:
+                who = head_name(root)
+            if committed is None:
+                committed = base_sizes("HEAD", root) or {}
+    elif who is None:
+        who = f"#{pr.lstrip('#')}" if pr else head_name(root)
     # A CI checkout can contain generated or overlaid files. Attribute small
     # increases only to the two Git trees, including the tested merge on HEAD.
-    committed = base_sizes("HEAD", root) or {}
     out = []
     paths = set(committed) | {p.relative_to(root).as_posix() for p in (root / WORKFLOWS).glob("*.y*ml")}
     for rel in sorted(paths):
@@ -99,11 +122,17 @@ def main(argv: list[str]) -> int:
     if not args.base:
         print("No base revision for this event; workflow growth check skipped.")
         return 0
-    base = base_sizes(args.base, args.root)
-    if base is None:
-        print(f"::notice title=workflow growth::base {args.base} is not readable here; growth check skipped")
-        return 0
-    lines = findings(base, args.root, args.pr, args.threshold)
+    with ThreadPoolExecutor(max_workers=3 if not args.pr else 2) as pool:
+        f_base = pool.submit(base_sizes, args.base, args.root)
+        f_head = pool.submit(base_sizes, "HEAD", args.root)
+        f_who = None if args.pr else pool.submit(head_name, args.root)
+        base = f_base.result()
+        if base is None:
+            print(f"::notice title=workflow growth::base {args.base} is not readable here; growth check skipped")
+            return 0
+        committed = f_head.result() or {}
+        who = f"#{args.pr.lstrip('#')}" if args.pr else f_who.result()
+    lines = findings(base, args.root, args.pr, args.threshold, committed=committed, who=who)
     for line in lines:
         print(line)
     if not lines:
