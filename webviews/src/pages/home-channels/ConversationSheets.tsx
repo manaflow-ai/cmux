@@ -10,25 +10,34 @@ import { PeoplePicker } from "./PeoplePicker";
 import type { HomeSheets } from "./sheets";
 import type { HomeParticipant } from "./types";
 
+const noop = () => {};
+const emptyExclude: readonly string[] = [];
+const emptyPeople: HomeParticipant[] = [];
+
 /** The directory, read once when a sheet opens. */
-function useDirectory(sheets: HomeSheets, exclude: readonly string[] = []) {
+function useDirectory(sheets: HomeSheets, exclude: readonly string[] = emptyExclude) {
   const [people, setPeople] = useState<HomeParticipant[] | undefined>();
   const key = exclude.join();
   useEffect(() => {
     let live = true;
     void sheets.directory().then(
       (found) => {
-        if (live) {
-          if (exclude.length === 0) {
-            setPeople(found);
-          } else {
-            const excluded = new Set(exclude);
-            setPeople(found.filter((person) => !excluded.has(person.id)));
-          }
+        if (!live) return;
+        if (exclude.length === 0) {
+          setPeople(found);
+          return;
         }
+        const excludedSet = exclude.length > 1 ? new Set(exclude) : undefined;
+        const excludedOne = exclude.length === 1 ? exclude[0] : undefined;
+        const kept: HomeParticipant[] = [];
+        for (let i = 0; i < found.length; i += 1) {
+          const person = found[i]!;
+          if (excludedSet ? !excludedSet.has(person.id) : person.id !== excludedOne) kept.push(person);
+        }
+        setPeople(kept);
       },
       () => {
-        if (live) setPeople([]);
+        if (live) setPeople(emptyPeople);
       },
     );
     return () => {
@@ -62,7 +71,7 @@ export function NewMessageSheet({ sheets, strings }: { sheets: HomeSheets; strin
     setBusy(true);
     void sheets
       .startConversation(picked, title)
-      .catch(() => {})
+      .catch(noop)
       .finally(() => {
         submittingRef.current = false;
         if (mountedRef.current) setBusy(false);
@@ -87,7 +96,7 @@ export function NewMessageSheet({ sheets, strings }: { sheets: HomeSheets; strin
       }
     >
       <PeoplePicker
-        people={people ?? []}
+        people={people ?? emptyPeople}
         loading={people === undefined}
         picked={picked}
         onPicked={setPicked}
@@ -142,7 +151,7 @@ export function InviteSheet({
     setBusy(true);
     void sheets
       .invite(conversation, picked)
-      .catch(() => {})
+      .catch(noop)
       .finally(() => {
         submittingRef.current = false;
         if (mountedRef.current) setBusy(false);
@@ -167,7 +176,7 @@ export function InviteSheet({
       }
     >
       <PeoplePicker
-        people={people ?? []}
+        people={people ?? emptyPeople}
         loading={people === undefined}
         picked={picked}
         onPicked={setPicked}

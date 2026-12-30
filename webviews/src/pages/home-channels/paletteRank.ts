@@ -200,25 +200,37 @@ export async function rankPalette(
 ): Promise<PaletteRankReply> {
   const bounded = boundedRankRequest(request, contract);
   const runs = batches(bounded.entries);
-  const ask = (typoPass?: boolean) =>
-    Promise.all(
-      runs.map((run) =>
+  if (runs.length === 1) {
+    const reply = await rankOne({
+      ...bounded,
+      entries: runs[0]!.entries,
+      rowLimit: ROW_LIMIT,
+      highlightLimit: HIGHLIGHT_LIMIT,
+    });
+    return { sections: reply.sections };
+  }
+  const ask = (typoPass?: boolean) => {
+    const calls: Promise<PaletteRankBatchReply>[] = [];
+    for (let i = 0; i < runs.length; i += 1) {
+      const entries = runs[i]!.entries;
+      calls.push(
         rankOne(
           typoPass === undefined
-            ? { ...bounded, entries: run.entries, rowLimit: ROW_LIMIT, highlightLimit: HIGHLIGHT_LIMIT }
-            : { ...bounded, entries: run.entries, rowLimit: ROW_LIMIT, highlightLimit: HIGHLIGHT_LIMIT, typoPass },
+            ? { ...bounded, entries, rowLimit: ROW_LIMIT, highlightLimit: HIGHLIGHT_LIMIT }
+            : { ...bounded, entries, rowLimit: ROW_LIMIT, highlightLimit: HIGHLIGHT_LIMIT, typoPass },
         ),
-      ),
-    );
-  if (runs.length === 1) {
-    const [reply] = await ask();
-    return { sections: reply!.sections };
-  }
+      );
+    }
+    return Promise.all(calls);
+  };
   const typed = bounded.query.trim() !== "";
   const decides = typed && contract.decidesTypoPass;
   let replies = await ask(decides ? false : undefined);
-  if (decides && replies.reduce((sum, reply) => sum + (reply.strictMatches ?? 0), 0) < TYPO_PASS_THRESHOLD)
-    replies = await ask(true);
+  if (decides) {
+    let strictTotal = 0;
+    for (let i = 0; i < replies.length; i += 1) strictTotal += replies[i]!.strictMatches ?? 0;
+    if (strictTotal < TYPO_PASS_THRESHOLD) replies = await ask(true);
+  }
   let rows: Array<{ section: number | null; row: Row }> = [];
   for (let at = 0; at < replies.length; at += 1) {
     const start = runs[at]!.start;

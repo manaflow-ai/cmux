@@ -29,29 +29,38 @@ export type Combo = { harness: string; model: string; effort?: string; effortNam
 export const RECENT_SETTLE_MS = 1500;
 const RECENTS_KEY = "cmux.acpmux.recentModels";
 
+const EMPTY_COMBOS: readonly Combo[] = [];
 let cachedRecents: { raw: string | null; list: readonly Combo[] } | undefined;
 
 /// The viewer's recent combos, newest first. Storage can be missing or blocked; then there are none.
 export function loadRecents(): Combo[] {
   try {
     const raw = localStorage.getItem(RECENTS_KEY);
-    if (cachedRecents && cachedRecents.raw === raw) return cachedRecents.list.slice();
+    if (cachedRecents && cachedRecents.raw === raw)
+      return cachedRecents.list.length === 0 ? [] : cachedRecents.list.slice();
     if (raw === null) {
-      cachedRecents = { raw: null, list: [] };
+      cachedRecents = { raw: null, list: EMPTY_COMBOS };
       return [];
     }
     const value: unknown = JSON.parse(raw);
-    const list = Array.isArray(value)
-      ? value.filter(
-          (combo): combo is Combo =>
-            typeof combo?.harness === "string" &&
-            typeof combo.model === "string" &&
-            (combo.effort === undefined || typeof combo.effort === "string") &&
-            (combo.effortName === undefined || typeof combo.effortName === "string"),
-        )
-      : [];
+    let list: readonly Combo[] = EMPTY_COMBOS;
+    if (Array.isArray(value) && value.length > 0) {
+      const valid: Combo[] = [];
+      for (let i = 0; i < value.length; i += 1) {
+        const combo = value[i];
+        if (
+          typeof combo?.harness === "string" &&
+          typeof combo.model === "string" &&
+          (combo.effort === undefined || typeof combo.effort === "string") &&
+          (combo.effortName === undefined || typeof combo.effortName === "string")
+        ) {
+          valid.push(combo);
+        }
+      }
+      if (valid.length > 0) list = valid;
+    }
     cachedRecents = { raw, list };
-    return list.slice();
+    return list.length === 0 ? [] : list.slice();
   } catch {
     return [];
   }
@@ -123,8 +132,20 @@ export function hintIsKey(hint: string): boolean {
 /// Plan modes (an id ending in "plan") read and propose without editing; the toggle sits apart from the permission chip.
 const PLAN_MODE_RE = /(^|[-_])plan$/i;
 const MODE_SEP_RE = /[-_ ]/g;
-const WS_SPLIT_RE = /\s+/;
+const WS_CHAR_RE = /\s/;
 const LEADING_LETTER_RE = /^\p{L}/u;
+
+function firstWord(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code === 32 || (code >= 9 && code <= 13) || (code >= 128 && WS_CHAR_RE.test(trimmed[i]!))) {
+      return trimmed.slice(0, i);
+    }
+  }
+  return trimmed;
+}
 const CLAUDE_PREFIX_CI_RE = /^claude\s+/i;
 const CLAUDE_PREFIX_RE = /^claude\s+/;
 const THREE_LETTERS_RE = /\p{L}{3,}/u;
@@ -140,7 +161,10 @@ const FULL_ACCESS_MARKERS = ["bypass", "fullaccess", "yolo", "dangerous", "autoa
 /// without `-`, `_` or spaces, the id contains a full-access marker.
 export function unrestricted(modeId: string): boolean {
   const folded = modeId.toLowerCase().replace(MODE_SEP_RE, "");
-  return FULL_ACCESS_MARKERS.some((marker) => folded.includes(marker));
+  for (let i = 0; i < FULL_ACCESS_MARKERS.length; i += 1) {
+    if (folded.includes(FULL_ACCESS_MARKERS[i]!)) return true;
+  }
+  return false;
 }
 
 /** Send's return glyph (↵) in Claude's look, drawn in Claude Code desktop's proportions: a wider
@@ -173,7 +197,7 @@ export const LEVEL_KEYS: Record<string, StringKey> = {
 export function shortModelName(name: string, short?: string, harnessName?: string): string | undefined {
   const trimmed = short?.trim();
   if (trimmed && trimmed.length < name.length && name.endsWith(` ${trimmed}`) && namesModel(trimmed)) return trimmed;
-  const vendor = harnessName?.trim().split(WS_SPLIT_RE)[0];
+  const vendor = harnessName ? firstWord(harnessName) : "";
   const space = name.indexOf(" ");
   if (!vendor || space <= 0) return undefined;
   const rest = name.slice(space + 1).trim();
@@ -213,12 +237,13 @@ export function aliasNamedAsRelease(name: string, release: string): string {
 /// that word is a name of at least 3 letters and not the whole name. Undefined otherwise.
 export function modelFamily(name: string): string | undefined {
   const trimmed = name.trim();
-  const first = trimmed.split(WS_SPLIT_RE)[0] ?? "";
+  const first = firstWord(trimmed);
   return first !== trimmed && THREE_LETTERS_RE.test(first) ? first : undefined;
 }
 
 /// The plain levels a catalog row can list (`PickerModel.efforts`).
 const PLAIN_LEVELS = new Set(["off", "none", "thinking", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+const OMITTED_EFFORTS = new Set(["default", "ultracode", "ultrathink"]);
 
 /// The Reasoning section's rows: the agent's levels, named by the pane, narrowed to what the
 /// running model supports when its catalog row says. The agent-owned default sentinel is omitted,
@@ -229,19 +254,21 @@ export function reasoningChoices(
   model: { efforts?: readonly string[]; defaultEffort?: string; own?: { efforts?: true }; noEffort?: true } | undefined,
   t: (key: StringKey) => string,
 ): Choice[] {
-  if (model?.noEffort || (model?.own?.efforts && (model.efforts ?? []).length === 0)) return [];
-  const levels = model?.efforts && model.efforts.length > 0 ? new Set<string>(model.efforts) : undefined;
-  const offered = options.filter((option) => {
-    if (["default", "ultracode", "ultrathink"].includes(option.value)) return false;
-    if (!levels) return true;
-    return !PLAIN_LEVELS.has(option.value) || levels.has(option.value);
-  });
-  return offered.map((option) => {
-    const key = LEVEL_KEYS[option.value];
-    const base: Choice = { id: option.value, name: key ? t(key) : option.name || option.value };
-    if (option.value === model?.defaultEffort) base.recommended = true;
-    return base;
-  });
+  if (model?.noEffort || (model?.own?.efforts && !model.efforts?.length)) return [];
+  const levels = model?.efforts?.length ? new Set<string>(model.efforts) : undefined;
+  const defaultEffort = model?.defaultEffort;
+  const choices: Choice[] = [];
+  for (let i = 0; i < options.length; i += 1) {
+    const option = options[i]!;
+    const value = option.value;
+    if (OMITTED_EFFORTS.has(value)) continue;
+    if (levels && PLAIN_LEVELS.has(value) && !levels.has(value)) continue;
+    const key = LEVEL_KEYS[value];
+    const base: Choice = { id: value, name: key ? t(key) : option.name || value };
+    if (value === defaultEffort) base.recommended = true;
+    choices.push(base);
+  }
+  return choices;
 }
 
 /// Whether a chat takes `effort` once it runs the picked model: a level its effort option offers, or
@@ -253,17 +280,19 @@ export function effortTakes(effort: string, offered: readonly string[], ultracod
 
 /// The reasoning ladder, lowest first: how far apart two levels are when a model lacks one.
 /// Off and None are one rung (no reasoning), and so are Thinking (reasoning on, no level) and Low.
-const LEVEL_LADDER: readonly (readonly string[])[] = [
-  ["off", "none"],
-  ["minimal"],
-  ["low", "thinking"],
-  ["medium"],
-  ["high"],
-  ["xhigh"],
-  ["max"],
-  ["ultra"],
-];
-const rungOf = (level: string) => LEVEL_LADDER.findIndex((rung) => rung.includes(level));
+const RUNG_BY_LEVEL: ReadonlyMap<string, number> = new Map([
+  ["off", 0],
+  ["none", 0],
+  ["minimal", 1],
+  ["low", 2],
+  ["thinking", 2],
+  ["medium", 3],
+  ["high", 4],
+  ["xhigh", 5],
+  ["max", 6],
+  ["ultra", 7],
+]);
+const rungOf = (level: string) => RUNG_BY_LEVEL.get(level) ?? -1;
 
 /// The level another model keeps when it lacks the chat's (#48444: model, reasoning and Fast are
 /// independent): `now` itself where `levels` has it, else the closest one up or down the ladder. On a
@@ -273,11 +302,14 @@ const rungOf = (level: string) => LEVEL_LADDER.findIndex((rung) => rung.includes
 export function nearestLevel(now: string | undefined, levels: readonly Choice[]): string | undefined {
   if (!now || levels.length === 0) return undefined;
   const wanted = now === "ultracode" ? "xhigh" : now;
-  if (levels.some((choice) => choice.id === wanted)) return wanted;
+  for (let i = 0; i < levels.length; i += 1) {
+    if (levels[i]!.id === wanted) return wanted;
+  }
   const at = rungOf(wanted);
   if (at < 0) return undefined;
   let best: { choice: Choice; distance: number; rank: number } | undefined;
-  for (const choice of levels) {
+  for (let i = 0; i < levels.length; i += 1) {
+    const choice = levels[i]!;
     const rank = rungOf(choice.id);
     if (rank < 0) continue;
     const distance = Math.abs(rank - at);
@@ -337,8 +369,19 @@ export function sessionDroppedModel(
   kind?: string,
 ): boolean {
   if (!modelId || !configOptions || kind === CLAUDE_STDIO_KIND) return false;
-  const option = configOptions.find((candidate) => candidate.category === "model" || candidate.id === "model");
+  let option: (typeof configOptions)[number] | undefined;
+  for (let i = 0; i < configOptions.length; i += 1) {
+    const candidate = configOptions[i]!;
+    if (candidate.category === "model" || candidate.id === "model") {
+      option = candidate;
+      break;
+    }
+  }
   // The model the session runs was not dropped, listed or not.
-  if (!option?.options?.length || option.currentValue === modelId) return false;
-  return !option.options.some((choice) => choice.value === modelId);
+  const choices = option?.options;
+  if (!choices?.length || option!.currentValue === modelId) return false;
+  for (let i = 0; i < choices.length; i += 1) {
+    if (choices[i]!.value === modelId) return false;
+  }
+  return true;
 }

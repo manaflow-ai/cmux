@@ -41,8 +41,16 @@ export type LaunchSettleReport = {
   shifts: number;
 };
 
+const NOOP = () => {};
+const SWALLOW = () => undefined;
+const INPUT_EVENTS = ["pointerdown", "keydown", "wheel"] as const;
+const CAPTURE_PASSIVE: AddEventListenerOptions = { capture: true, passive: true };
+
 /// The short name of a tracked key (`transcript-row:<id>` reads `transcript-row`).
-const elementOf = (key: string) => key.split(":", 1)[0]!;
+const elementOf = (key: string) => {
+  const colon = key.indexOf(":");
+  return colon < 0 ? key : key.slice(0, colon);
+};
 
 const moveOf = (from: SettleBox, to: SettleBox) =>
   Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y), Math.abs(to.w - from.w), Math.abs(to.h - from.h));
@@ -69,7 +77,8 @@ export class LaunchSettle {
       if (before && moveOf(before, box) > TOLERANCE_PX) moved = true;
       if (origin) this.note(key, moveOf(origin, box));
     }
-    this.previous = new Map(boxes);
+    this.previous.clear();
+    for (const [key, box] of boxes) this.previous.set(key, box);
     if (moved) this.shifted(at);
   }
 
@@ -87,7 +96,9 @@ export class LaunchSettle {
   }
 
   private shifted(at: number): void {
-    if (this.shiftTimes.some((time) => Math.abs(time - at) < SAME_FRAME_MS)) return;
+    for (let i = 0; i < this.shiftTimes.length; i += 1) {
+      if (Math.abs(this.shiftTimes[i]! - at) < SAME_FRAME_MS) return;
+    }
     this.shiftTimes.push(at);
     this.lastShift = Math.max(this.lastShift ?? at, at);
   }
@@ -171,26 +182,25 @@ export function watchLaunchSettle(
   // Only while a launch harness reads the marks: the host's `__snapshot/chat.js` says so (AgentPaneChatSnapshots).
   // A person's launch runs nothing here.
   const measured = (view as (Window & { __cmuxLaunchMeasured?: boolean }) | null)?.__cmuxLaunchMeasured === true;
-  if (started || !view || !measured || isPageHidden(doc)) return () => {};
+  if (started || !view || !measured || isPageHidden(doc)) return NOOP;
   started = true;
   const settle = new LaunchSettle(Date.now());
   let frame: number | undefined;
   let observer: PerformanceObserver | undefined;
   let ended = false;
-  const inputs = ["pointerdown", "keydown", "wheel"] as const;
   const stop = () => {
     if (ended) return;
     ended = true;
     if (frame !== undefined) view.cancelAnimationFrame(frame);
     view.clearTimeout(cap);
     observer?.disconnect();
-    for (const name of inputs) view.removeEventListener(name, finish, true);
+    for (let i = 0; i < INPUT_EVENTS.length; i += 1) view.removeEventListener(INPUT_EVENTS[i]!, finish, true);
     stopVisibility?.();
   };
   function finish() {
     if (ended) return;
     stop();
-    void report("pane.launchSettle", settle.report()).catch(() => undefined);
+    void report("pane.launchSettle", settle.report()).catch(SWALLOW);
   }
   let stopVisibility: (() => void) | undefined;
   const tick = () => {
@@ -202,7 +212,7 @@ export function watchLaunchSettle(
   };
   // A frame that never comes (the page hidden without a visibility change) still ends the watch.
   const cap = view.setTimeout(finish, CAP_MS);
-  for (const name of inputs) view.addEventListener(name, finish, { capture: true, passive: true });
+  for (let i = 0; i < INPUT_EVENTS.length; i += 1) view.addEventListener(INPUT_EVENTS[i]!, finish, CAPTURE_PASSIVE);
   stopVisibility = subscribePageVisibilityWake(() => isPageHidden(doc) && stop(), doc);
   try {
     // Entry times are the page's clock; the wall clock's offset to it is taken once, now.

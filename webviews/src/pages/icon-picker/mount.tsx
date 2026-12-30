@@ -18,6 +18,10 @@ import table from "./generated/strings.json";
 import { CLIPBOARD_WRITE, hostAssets, hostPrefs, IconPickerOps, sessionCatalog, type PickerSession } from "./host";
 import { appPopupHost } from "../shared/pagePopupHost";
 
+const swallow = () => undefined;
+const cancelPayload = { cancel: true } as const;
+const clearPayload = { clear: true } as const;
+
 export interface MountedPicker {
   readonly store: PickerStore;
   /** Starts a session (the host's stream calls this; the bench calls it directly). */
@@ -90,9 +94,8 @@ export function mountIconPicker(
   };
   const reactRoot = makeRoot(root);
   const popupHost = appPopupHost(client);
-  const copyText = client
-    ? (text: string) => void client.call(CLIPBOARD_WRITE, { text }).catch(() => undefined)
-    : undefined;
+  const assetSink = client ? hostAssets(client) : undefined;
+  const copyText = client ? (text: string) => void client.call(CLIPBOARD_WRITE, { text }).catch(swallow) : undefined;
   const render = () => {
     const id = session.id;
     reactRoot.render(
@@ -102,10 +105,10 @@ export function mountIconPicker(
           store={store}
           strings={strings}
           onPick={(value: IconValue) => finish(id, { value: encodeIcon(value) })}
-          onCancel={() => finish(id, { cancel: true })}
-          onClear={session.canClear ? () => finish(id, { clear: true }) : undefined}
+          onCancel={() => finish(id, cancelPayload)}
+          onClear={session.canClear ? () => finish(id, clearPayload) : undefined}
           onCopyText={copyText}
-          assets={client && session.assets ? hostAssets(client) : undefined}
+          assets={session.assets ? assetSink : undefined}
           symbolImageURL={(name, mode) => symbolImageURL(name, mode, session.symbolStyle)}
           error={failure}
           onTry={newTry}
@@ -168,6 +171,6 @@ export function mountIconPicker(
       }, doc);
     }
   }
-  if (client) void client.subscribe<PickerSession>(IconPickerOps.session, (data) => open(data)).catch(() => undefined);
+  if (client) void client.subscribe<PickerSession>(IconPickerOps.session, open).catch(swallow);
   return { store, open };
 }

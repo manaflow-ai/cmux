@@ -55,7 +55,7 @@ export function restoreComposerPrompts(
     return;
   }
   const entry: HeldBackPrompt = { text, attachments };
-  batchedPrompts.set(entry, [...items]);
+  batchedPrompts.set(entry, items.slice());
   const prev = heldBack.current;
   heldBack.current = prev ? [...prev, entry] : [entry];
 }
@@ -151,9 +151,9 @@ export function handBackQuotes(
   if (!quotes.length) return;
   const handle = composer.current;
   if (handle) {
-    for (const quote of quotes) handle.quoteReply(quote);
+    for (let i = 0; i < quotes.length; i += 1) handle.quoteReply(quotes[i]!);
     return;
   }
   const prev = heldQuotes.current;
-  heldQuotes.current = prev ? [...quotes, ...prev] : [...quotes];
+  heldQuotes.current = prev ? quotes.concat(prev) : quotes.slice();
 }

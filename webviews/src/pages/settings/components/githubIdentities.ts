@@ -31,15 +31,21 @@ type GitHubConnectionRow = GitHubConnectionState["connections"][number];
  * active rows on older hosts without `accountKey`), preferring an active/owned/newer entry.
  */
 export function dedupeGitHubConnections(connections: readonly GitHubConnectionRow[]): GitHubConnectionRow[] {
+  const len = connections.length;
+  if (len <= 1) return len === 0 ? [] : [connections[0]!];
   const result: GitHubConnectionRow[] = [];
   const indexByKey = new Map<string, number>();
-  for (const row of connections) {
+  for (let i = 0; i < len; i += 1) {
+    const row = connections[i]!;
     const rawKey = row.accountKey?.trim().toLowerCase();
-    const key = rawKey
-      ? `key:${rawKey}`
-      : row.canReconfigure
-        ? `active:${row.account.trim().toLowerCase()}|${row.status}|${row.canDisconnect ? "1" : "0"}|${[...row.permissions].sort().join(",")}`
-        : null;
+    let key: string | null = null;
+    if (rawKey) {
+      key = `key:${rawKey}`;
+    } else if (row.canReconfigure) {
+      const perms = row.permissions;
+      const permKey = perms.length === 0 ? "" : perms.length === 1 ? perms[0]! : perms.slice().sort().join(",");
+      key = `active:${row.account.trim().toLowerCase()}|${row.status}|${row.canDisconnect ? "1" : "0"}|${permKey}`;
+    }
     if (!key) {
       result.push(row);
       continue;

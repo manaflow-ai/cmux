@@ -38,10 +38,12 @@ export function surgeCounts(value: unknown): { held: number; needYou: number } |
   return { held: held ?? 0, needYou: needYou ?? 0 };
 }
 
+const EMPTY_RECORD: Record<string, unknown> = {};
+
 /// The snapshot a mux event carries: a held `inbox` event's or an `inbox_triaged` event's.
 export function surgeOfEvent(kind: string, msg: unknown, seq: number, at?: number): SurgeHold | undefined {
   if (kind !== "inbox" && kind !== "inbox_triaged") return undefined;
-  const record = (msg ?? {}) as Record<string, unknown>;
+  const record = (msg ?? EMPTY_RECORD) as Record<string, unknown>;
   if (kind === "inbox" && record.surgeHeld !== true) return undefined;
   const counts = surgeCounts(record.surge);
   if (!counts) return undefined;
@@ -195,16 +197,27 @@ export function heldThreads(reply: unknown): HeldThread[] {
     }
     threads.push(heldThread);
   }
-  return threads.sort((a, b) => Number(b.blocker) - Number(a.blocker) || b.newestAt - a.newestAt);
+  if (threads.length > 1) {
+    threads.sort((a, b) => Number(b.blocker) - Number(a.blocker) || b.newestAt - a.newestAt);
+  }
+  return threads;
 }
 
 /// The threads a search keeps: every word of it in the thread's label, senders or newest preview
 /// (case and accents folded as Find folds them). An empty search keeps them all.
 export function searchThreads(threads: readonly HeldThread[], query: string): HeldThread[] {
   const folded = foldFind(query).trim();
-  if (!folded) return [...threads];
+  if (!folded) return threads.slice();
   const words = folded.split(WS_SPLIT_RE);
   const out: HeldThread[] = [];
+  if (words.length === 1) {
+    const word = words[0]!;
+    for (let i = 0; i < threads.length; i += 1) {
+      const thread = threads[i]!;
+      if (threadHaystack(thread).includes(word)) out.push(thread);
+    }
+    return out;
+  }
   for (let i = 0; i < threads.length; i += 1) {
     const thread = threads[i]!;
     const hay = threadHaystack(thread);
