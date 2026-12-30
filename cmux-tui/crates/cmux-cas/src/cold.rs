@@ -9,11 +9,12 @@
 //! This builds the manifest and hands each new private chunk to the caller; it deletes nothing
 //! and uploads nothing.
 
+use crate::id::IdHashSet;
 use crate::manifest::{Chunk, check_path};
 use crate::public::PublicIndex;
 use crate::{Id, Result, cdc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 /// The schema this module writes.
 pub const SCHEMA: u64 = 1;
@@ -76,7 +77,7 @@ impl ColdManifest {
         public: &PublicIndex,
         mut put: impl FnMut(Id, &[u8]) -> Result<()>,
     ) -> Result<(Self, Stats)> {
-        let mut seen = HashSet::new();
+        let mut seen = IdHashSet::default();
         let mut stats = Stats::default();
         let mut out = Vec::with_capacity(files.len());
         for (path, (bytes, exec)) in files {
@@ -89,8 +90,8 @@ impl ColdManifest {
             }
             let size = bytes.len() as u64;
             if public.covers(&pub_chunks) {
-                stats.ref_files += 1;
-                stats.ref_bytes += size;
+                stats.ref_files = stats.ref_files.saturating_add(1);
+                stats.ref_bytes = stats.ref_bytes.saturating_add(size);
                 out.push(File {
                     path: path.clone(),
                     exec: *exec,
@@ -106,11 +107,11 @@ impl ColdManifest {
                 let id = Id::keyed(key, piece);
                 if seen.insert(id) {
                     put(id, piece)?;
-                    stats.tenant_chunk_bytes += len as u64;
+                    stats.tenant_chunk_bytes = stats.tenant_chunk_bytes.saturating_add(len as u64);
                 }
                 chunks.push(Chunk { id, len: u32::try_from(len)? });
             }
-            stats.tenant_files += 1;
+            stats.tenant_files = stats.tenant_files.saturating_add(1);
             out.push(File {
                 path: path.clone(),
                 exec: *exec,

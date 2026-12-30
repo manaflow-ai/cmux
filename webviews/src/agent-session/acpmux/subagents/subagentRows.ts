@@ -18,11 +18,13 @@ export const SUBAGENT_STARTED = "subagentStarted";
 /// A Claude workflow's card where it started (Labs `workflowLabs`, summary/WorkflowCard.tsx;
 /// runningTray.ts `withSubagentLines`): a row per workflow a group started, in the group's place.
 export const WORKFLOW_CARD = "workflowCard";
+const EMPTY_VIEWS: Record<string, AcpmuxRow[]> = {};
+const EMPTY_ROWS: readonly AcpmuxRow[] = [];
 
 /// Every subagent the rows list, nested views' included.
 export function subagentsIn(
   rows: readonly AcpmuxRow[],
-  views: Record<string, AcpmuxRow[]> = {},
+  views: Record<string, AcpmuxRow[]> = EMPTY_VIEWS,
 ): Map<string, Subagent> {
   const found = new Map<string, Subagent>();
   // The chat calls this on every snapshot: its agents come from a pass that reads only the rows the
@@ -88,13 +90,16 @@ export function childView(
 ): AcpmuxRow[] | undefined {
   const agent = subagentsIn(rows, views).get(id);
   if (!agent) return undefined;
-  const own = views?.[id] ?? [];
+  const own = views?.[id] ?? EMPTY_ROWS;
   const content = withSubagentRows(own, expanded);
   // Views are populated by recorded child events, not a separate fetch. An absent entry does
   // not mean a request is pending; describe the empty transcript without claiming it is loading.
   if (!content.length) return [{ id: `${id}:empty`, version: 1, at: agent.startedAt, kind: SUBAGENT_EMPTY }];
   const footer = subagentFooter(agent, own);
-  return footer ? [...content, footer] : content;
+  if (!footer) return content;
+  const out = content.slice();
+  out.push(footer);
+  return out;
 }
 
 /// The footer (TurnRows.tsx TurnFooter: Copy, Pin, Timeline, Read aloud, More, its time) under a
@@ -116,7 +121,7 @@ export function subagentFooter(agent: Subagent, rows: readonly AcpmuxRow[]): Acp
   const work = turnWork(rows);
   const last = rows.at(-1)!;
   const ended = agent.endedAt ?? last.at;
-  return {
+  const summary: AcpmuxRow = {
     id: `${agent.id}:end`,
     kind: "turnSummary",
     // The memoized footer redraws when the subagent's rows do.
@@ -128,8 +133,9 @@ export function subagentFooter(agent: Subagent, rows: readonly AcpmuxRow[]): Acp
     text: answer.text,
     answerId: answer.id,
     turnCopy: parts,
-    ...(work && { turnWork: work }),
   };
+  if (work) summary.turnWork = work;
+  return summary;
 }
 
 export const isSubagentGroup = (row: AcpmuxRow) => row.kind === SUBAGENTS;
@@ -142,7 +148,7 @@ export const isRunGroup = (row: AcpmuxRow) =>
 /// The latest turn's groups, nested views' included, with an agent still running: in a working
 /// turn they start open (App.tsx), after Codex and Claude Code. An earlier turn's group stays as
 /// it was, its agent still running in the background.
-export function runningGroups(rows: readonly AcpmuxRow[], views: Record<string, AcpmuxRow[]> = {}): string[] {
+export function runningGroups(rows: readonly AcpmuxRow[], views: Record<string, AcpmuxRow[]> = EMPTY_VIEWS): string[] {
   // The turn starts after its prompt; a prompt still waiting to send starts none, nor does a steer.
   let start = rows.length;
   while (

@@ -89,6 +89,7 @@ Encoding needs ffmpeg and img2webp (Homebrew `webp`, apt `webp`).
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
@@ -494,9 +495,14 @@ def timeline(spec: dict, frames: list[Path], crop: str, still: bool = False) -> 
     (space-button-spacing, 2026-11-27). An after that never changes is still refused."""
     interval = float(spec.get("frameInterval", 1.0))
     runs: list[list[Any]] = []
+    workers = min(len(frames), os.cpu_count() or 4, 8)
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            grays = list(pool.map(lambda f: gray(f, crop), frames))
+    else:
+        grays = [gray(frame, crop) for frame in frames]
     previous = None
-    for frame in frames:
-        pixels = gray(frame, crop)
+    for frame, pixels in zip(frames, grays):
         if previous is not None and difference(previous, pixels) <= SAME:
             runs[-1][1] += interval
         else:
@@ -534,11 +540,22 @@ def encode(spec: dict, frames: list[Path], out: Path, keep: Path | None = None, 
     for width in (MAX_WIDTH, 720, 560):
         with tempfile.TemporaryDirectory(prefix="whats-new-clip-") as tmp:
             argv = ["img2webp", "-loop", "0", "-min_size", "-mixed"]
-            for index, (frame, seconds) in enumerate(plan):
-                cropped = Path(tmp) / f"{index:04d}.png"
-                run(["ffmpeg", "-v", "error", "-y", "-i", str(frame), "-vf", crop_filter(spec["crop"], size, width),
-                     str(cropped)])
-                argv += ["-d", str(int(seconds * 1000)), str(cropped)]
+            vf = crop_filter(spec["crop"], size, width)
+            jobs = [(Path(tmp) / f"{index:04d}.png", frame, seconds) for index, (frame, seconds) in enumerate(plan)]
+            workers = min(len(jobs), os.cpu_count() or 4, 8)
+            def _crop(item: tuple[Path, Path, float]) -> Path:
+                cropped_out, src_frame, _ = item
+                run(["ffmpeg", "-v", "error", "-y", "-i", str(src_frame), "-vf", vf, str(cropped_out)])
+                return cropped_out
+            if workers > 1:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    list(pool.map(_crop, jobs))
+            else:
+                for item in jobs:
+                    _crop(item)
+            cropped = jobs[-1][0]
+            for cropped_out, _, seconds in jobs:
+                argv += ["-d", str(int(seconds * 1000)), str(cropped_out)]
             for quality in QUALITIES:
                 run([*argv[:5], "-q", str(quality), *argv[5:], "-o", str(out)])
                 if out.stat().st_size <= MAX_BYTES:

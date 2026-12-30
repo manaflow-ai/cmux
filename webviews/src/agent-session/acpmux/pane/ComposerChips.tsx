@@ -76,7 +76,7 @@ function PickerChips({
   /// The page has no chat yet: a model, mode or effort pick starts one first.
   startsChat?: boolean;
 }) {
-  const inFolder = startsChat ? { ...(cwd ? { cwd } : {}), deferred: true } : {};
+  const inFolder: Record<string, unknown> = startsChat ? (cwd ? { cwd, deferred: true } : { deferred: true }) : {};
   const harnessesPage = useHarnessesPage();
   const addAgent = onAddAgent ?? harnessesPage;
   const signIn = useSignIn();
@@ -188,7 +188,7 @@ function PickerChips({
     <ComposerPickers
       snapshot={startsChat ? newTabChipSnapshot(shown, picker.catalog) : shown}
       startsChat={startsChat}
-      {...(cloud?.effort ? { startLevel: { harness: cloud.harness, value: cloud.effort } } : {})}
+      startLevel={cloud?.effort ? { harness: cloud.harness, value: cloud.effort } : undefined}
       // A New Tab pick is held when the chat has a harness to start (start() sends chat.new first);
       // before the page's actions connect, `onMode` holds it.
       holdsModePick={snapshot.switching !== undefined || (startsChat && !!snapshot.summary?.harness)}
@@ -238,20 +238,25 @@ function PickerChips({
         if (onCloud) {
           // A combo's or carried level rides the pick (heldOptions.ts HELD_EFFORT_ID).
           const effort = options?.[HELD_EFFORT_ID];
-          holdCloudAgentPick({ harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+          const cloudPick: { harness: string; model?: string; effort?: string } = { harness };
+          if (model) cloudPick.model = model;
+          if (effort) cloudPick.effort = effort;
+          holdCloudAgentPick(cloudPick);
           return;
         }
         if (startsChat) pickedHarness.current = harness;
-        void (
-          !startsChat && snapshot.sessionId && snapshot.canHandoff && !switchForks(snapshot)
-            ? callNative("chat.handoff.prepare", { harness })
-            : callNative("chat.new", {
-                harness,
-                ...(model ? { model } : {}),
-                ...(options ? { options } : {}),
-                ...inFolder,
-              })
-        ).catch(() => undefined);
+        if (!startsChat && snapshot.sessionId && snapshot.canHandoff && !switchForks(snapshot)) {
+          void callNative("chat.handoff.prepare", { harness }).catch(() => undefined);
+          return;
+        }
+        const params: Record<string, unknown> = { harness };
+        if (model) params.model = model;
+        if (options) params.options = options;
+        if (startsChat) {
+          if (cwd) params.cwd = cwd;
+          params.deferred = true;
+        }
+        void callNative("chat.new", params).catch(() => undefined);
       }}
       // A started chat switches to any other harness's model (Leo 2026-10-22: "need to be able to
       // switch to different harnesses, can expose as fork"). A pick only holds it (forkHold.ts); the
@@ -259,14 +264,14 @@ function PickerChips({
       // a message on that new model"), in this pane with no review or question (Leo
       // 2026-11-11: "it should just be able to seamlesly within the same pane do stuff and stop
       // asking so much nonsense"), App.tsx `chat.switchModel`.
-      {...(!startsChat && switchForks(snapshot) ? { fork: true } : {})}
-      {...(cwd ? { folder: cwd } : {})}
+      fork={!startsChat && switchForks(snapshot) ? true : undefined}
+      folder={cwd || undefined}
       // Sent from the pick's own handler: the host's Enable confirmation needs the gesture.
       onHarnessEnable={(folder, id) => void callNative("chat.harness.enable", { folder, id }).catch(() => undefined)}
       // Add harness… (picker's last row; the chip itself with no harness): opens the Harnesses page in
       // place, from this click's gesture.
-      {...(addAgent ? { onAddAgent: addAgent } : {})}
-      {...(signIn ? { signIn } : {})}
+      onAddAgent={addAgent}
+      signIn={signIn}
       harnessesListed={harnessesListed}
       showPlan={false}
       pickerCatalog={picker.catalog}

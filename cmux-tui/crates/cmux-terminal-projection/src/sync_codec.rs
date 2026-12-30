@@ -6,8 +6,15 @@ use crate::style::Color;
 use crate::terminal::{NARROW, SPACER_HEAD, WIDE, WIDE_TAIL};
 
 use super::{
-    MAX_CELLS, ScreenState, SyncCell, SyncError, SyncStyle, VERSION, VERSION_V2, usize_to_u64,
+    MAX_CELLS, MODE_GRAPHEME_CLUSTER, ScreenState, SyncCell, SyncError, SyncStyle, VERSION,
+    VERSION_V2, usize_to_u64,
 };
+
+#[path = "sync_reader.rs"]
+mod sync_reader;
+
+pub(super) use sync_reader::{Reader, put_varint, varint_len};
+use sync_reader::{unzigzag, zigzag};
 
 const FLAG_FROM_BLANK: u8 = 1;
 const FLAG_CURSOR_VISIBLE: u8 = 1 << 1;
@@ -124,19 +131,31 @@ pub fn diff_into(base: Option<&ScreenState>, latest: &ScreenState, out: &mut Vec
         }
     };
 
-    // The styles the spans use. Cache the previous non-default style to avoid
-    // hashing identical adjacent styles across runs.
+    // The styles the spans use. Keep a flat Vec for small style counts (<=16)
+    // and upgrade to a HashMap only when a diff uses >16 distinct styles.
+    const SMALL_STYLE_TABLE: usize = 16;
     let mut table: Vec<&SyncStyle> = Vec::new();
-    let mut index: HashMap<&SyncStyle, u64> = HashMap::new();
+    let mut index: Option<HashMap<&SyncStyle, u64>> = None;
     let mut prev_seen: Option<&SyncStyle> = None;
     for &(y, a, b) in &spans {
         for cell in latest.row(y).get(a..b).unwrap_or_default() {
             if cell.style.is_default() || prev_seen == Some(&cell.style) {
                 continue;
             }
-            if !index.contains_key(&cell.style) {
+            if let Some(map) = index.as_mut() {
+                if !map.contains_key(&cell.style) {
+                    table.push(&cell.style);
+                    map.insert(&cell.style, usize_to_u64(table.len()));
+                }
+            } else if !table.contains(&&cell.style) {
                 table.push(&cell.style);
-                index.insert(&cell.style, usize_to_u64(table.len()));
+                if table.len() > SMALL_STYLE_TABLE {
+                    let mut map = HashMap::with_capacity(table.len().saturating_mul(2));
+                    for (idx, &s) in table.iter().enumerate() {
+                        map.insert(s, usize_to_u64(idx.saturating_add(1)));
+                    }
+                    index = Some(map);
+                }
             }
             prev_seen = Some(&cell.style);
         }
@@ -234,8 +253,13 @@ pub fn diff_into(base: Option<&ScreenState>, latest: &ScreenState, out: &mut Vec
                 0
             } else if last_style_ref == Some(&cell.style) {
                 style
+            } else if let Some(map) = index.as_ref() {
+                map.get(&cell.style).copied().unwrap_or(0)
             } else {
-                index.get(&cell.style).copied().unwrap_or(0)
+                table
+                    .iter()
+                    .position(|&s| s == &cell.style)
+                    .map_or(0, |pos| usize_to_u64(pos.saturating_add(1)))
             };
             last_style_ref = if id == 0 { None } else { Some(&cell.style) };
             if id != style {
@@ -336,7 +360,9 @@ fn hash_row_fx64(row: &[SyncCell]) -> u64 {
 fn row_moves_and_dirty(base: &ScreenState, latest: &ScreenState) -> (Vec<(u16, u16)>, Vec<u16>) {
     let mut moves: Vec<(u16, u16)> = Vec::new();
     let mut dirty: Vec<u16> = Vec::new();
+    const DIRECT_SCAN_MISS_LIMIT: u8 = 4;
     let mut base_hashes: Option<Vec<(u64, u16)>> = None;
+    let mut direct_misses = 0u8;
     let mut shift = 0i64;
     let rows = latest.rows;
 
@@ -378,10 +404,14 @@ fn row_moves_and_dirty(base: &ScreenState, latest: &ScreenState) -> (Vec<(u16, u
             }
         }
 
-        // Fast path 3: if this is the last row or very few rows remain and we
-        // haven't built the hash table yet, check remaining base rows directly
-        // with first-cell + last-nonempty quick rejection when only 1-2 misses occur.
-        if base_hashes.is_none() && y.saturating_add(1) >= rows {
+        // Fast path 3: for the first few misses (e.g. a 1..=4 row scroll where
+        // only the newly painted rows miss) or the final row, scan base rows
+        // directly with O(1) first/mid-cell rejection instead of hashing all
+        // `rows * cols` base cells.
+        if base_hashes.is_none()
+            && (direct_misses < DIRECT_SCAN_MISS_LIMIT || y.saturating_add(1) >= rows)
+        {
+            direct_misses = direct_misses.saturating_add(1);
             let first = row.first();
             let mid = row.get(row.len() >> 1);
             let mut best: Option<(i64, u16)> = None;
@@ -581,11 +611,9 @@ pub fn apply(base: Option<&ScreenState>, payload: &[u8]) -> Result<ScreenState, 
         }
         Some(base)
     };
-    let mut state = match base {
-        Some(b) => b.clone(),
-        None => ScreenState::blank(cols, rows),
-    };
-    if v3 {
+    let mut cursor_shape = base.map_or(0, |b| b.cursor_shape);
+    let mut modes = base.map_or(MODE_GRAPHEME_CLUSTER, |b| b.modes);
+    let cursor = if v3 {
         let (bx, by) = base.map_or((0, 0), |b| b.cursor);
         let mut axis = |flag: u8, from: u16| -> Result<u16, SyncError> {
             if flags & flag == 0 {
@@ -597,27 +625,27 @@ pub fn apply(base: Option<&ScreenState>, payload: &[u8]) -> Result<ScreenState, 
         };
         let cx = axis(FLAG_CURSOR_X, bx)?;
         let cy = axis(FLAG_CURSOR_Y, by)?;
-        state.cursor = (cx, cy);
         if flags & FLAG_SHAPE_MODES != 0 {
-            state.cursor_shape = r.u8()?;
-            let modes = r.small(u64::from(u32::MAX), "modes")?;
-            state.modes = u32::try_from(modes).map_err(|_| SyncError::Malformed("modes"))?;
+            cursor_shape = r.u8()?;
+            let modes_v = r.small(u64::from(u32::MAX), "modes")?;
+            modes = u32::try_from(modes_v).map_err(|_| SyncError::Malformed("modes"))?;
         } else if base.is_none() {
             return Err(SyncError::Malformed("modes from blank"));
         }
+        (cx, cy)
     } else {
         let cx = r.small(u64::from(u16::MAX), "cursor")?;
         let cy = r.small(u64::from(u16::MAX), "cursor")?;
-        state.cursor = (
+        cursor_shape = r.u8()?;
+        let modes_v = r.small(u64::from(u32::MAX), "modes")?;
+        modes = u32::try_from(modes_v).map_err(|_| SyncError::Malformed("modes"))?;
+        (
             u16::try_from(cx).map_err(|_| SyncError::Malformed("cursor"))?,
             u16::try_from(cy).map_err(|_| SyncError::Malformed("cursor"))?,
-        );
-        state.cursor_shape = r.u8()?;
-        let modes = r.small(u64::from(u32::MAX), "modes")?;
-        state.modes = u32::try_from(modes).map_err(|_| SyncError::Malformed("modes"))?;
-    }
-    state.cursor_visible = flags & FLAG_CURSOR_VISIBLE != 0;
-    state.alternate = flags & FLAG_ALTERNATE != 0;
+        )
+    };
+    let cursor_visible = flags & FLAG_CURSOR_VISIBLE != 0;
+    let alternate = flags & FLAG_ALTERNATE != 0;
     let digest = u32::from_le_bytes(r.array::<4>()?);
     let count = if !v3 || flags & FLAG_STYLES != 0 { r.small(MAX_CELLS, "styles")? } else { 0 };
     let count_usize = usize::try_from(count).map_err(|_| SyncError::Malformed("styles"))?;
@@ -627,8 +655,32 @@ pub fn apply(base: Option<&ScreenState>, payload: &[u8]) -> Result<ScreenState, 
         table.push(r.style()?);
     }
     let moves = if !v3 || flags & FLAG_MOVES != 0 { r.small(u64::from(rows), "moves")? } else { 0 };
-    let mut dst = 0u64;
     let width = usize::from(cols);
+    let rows_usize = usize::from(rows);
+    let total = width.saturating_mul(rows_usize);
+    let defer_unmoved = base.is_some_and(|b| moves > 0 && b.cells.len() == total);
+    let mut cells = if defer_unmoved {
+        vec![SyncCell::default(); total]
+    } else {
+        match base {
+            Some(b) => b.cells.clone(),
+            None => vec![SyncCell::default(); total],
+        }
+    };
+    let mut moved_small = [false; 64];
+    let mut moved_large = if defer_unmoved && rows_usize > moved_small.len() {
+        vec![false; rows_usize]
+    } else {
+        Vec::new()
+    };
+    let moved_rows: &mut [bool] = if !defer_unmoved {
+        &mut []
+    } else if rows_usize <= moved_small.len() {
+        moved_small.get_mut(..rows_usize).unwrap_or_default()
+    } else {
+        moved_large.as_mut_slice()
+    };
+    let mut dst = 0u64;
     for _ in 0..moves {
         dst = dst.saturating_add(r.varint()?);
         if dst >= u64::from(rows) {
@@ -645,16 +697,38 @@ pub fn apply(base: Option<&ScreenState>, payload: &[u8]) -> Result<ScreenState, 
         let n_cells = n_usize.checked_mul(width).ok_or(SyncError::Malformed("move"))?;
         let d_end = d.checked_add(n_cells).ok_or(SyncError::Malformed("move"))?;
         let s_end = s.checked_add(n_cells).ok_or(SyncError::Malformed("move"))?;
-        let to = state.cells.get_mut(d..d_end).ok_or(SyncError::Malformed("move"))?;
+        let to = cells.get_mut(d..d_end).ok_or(SyncError::Malformed("move"))?;
         let src_slice = from.cells.get(s..s_end).ok_or(SyncError::Malformed("move"))?;
         to.clone_from_slice(src_slice);
+        if defer_unmoved
+            && let Some(flags_slice) =
+                moved_rows.get_mut(dst_usize..dst_usize.saturating_add(n_usize))
+        {
+            flags_slice.fill(true);
+        }
         dst = dst.saturating_add(n_rows);
     }
+    if defer_unmoved && let Some(from) = base {
+        for (r_idx, &was_moved) in moved_rows.iter().enumerate() {
+            if !was_moved {
+                let start = r_idx.saturating_mul(width);
+                let end = start.saturating_add(width);
+                if let (Some(to), Some(src_slice)) =
+                    (cells.get_mut(start..end), from.cells.get(start..end))
+                {
+                    to.clone_from_slice(src_slice);
+                }
+            }
+        }
+    }
+    let mut state =
+        ScreenState { cols, rows, cells, cursor, cursor_visible, cursor_shape, modes, alternate };
     // Version 2 counts its spans; version 3's run to the payload's end.
     let mut spans = if v3 { u64::MAX } else { r.small(u64::from(rows), "spans")? };
     let mut y = 0u64;
     let cols_u = u64::from(cols);
     let max_style_id = usize_to_u64(table.len().saturating_sub(1));
+    let mut discard_text = String::new();
     while spans > 0 && !(v3 && r.remaining() == 0) {
         spans = spans.saturating_sub(1);
         // The delta counts from the row after the previous span.
@@ -682,22 +756,30 @@ pub fn apply(base: Option<&ScreenState>, payload: &[u8]) -> Result<ScreenState, 
                     r.u8()?;
                     let n = r.small(len.saturating_sub(done), "repeat")?;
                     let src_idx = prev_idx.ok_or(SyncError::Malformed("repeat"))?;
-                    let Some(cell) = state.cells.get(src_idx).cloned() else {
+                    if src_idx >= state.cells.len() {
                         return Err(SyncError::Malformed("repeat"));
-                    };
+                    }
                     let done_usize =
                         usize::try_from(done).map_err(|_| SyncError::Malformed("repeat"))?;
                     let n_usize = usize::try_from(n).map_err(|_| SyncError::Malformed("repeat"))?;
                     if n_usize > 0 {
                         let dst_start = row_start.saturating_add(done_usize);
                         let dst_end = dst_start.saturating_add(n_usize);
-                        if let Some(slice) = state.cells.get_mut(dst_start..dst_end)
-                            && let Some((last, init)) = slice.split_last_mut()
-                        {
-                            for slot in init {
-                                *slot = cell.clone();
+                        if src_idx < dst_start && dst_end <= state.cells.len() {
+                            let (head, tail) = state.cells.split_at_mut(dst_start);
+                            if let (Some(src_cell), Some(dst_slice)) =
+                                (head.get(src_idx), tail.get_mut(..n_usize))
+                            {
+                                for slot in dst_slice {
+                                    slot.clone_from(src_cell);
+                                }
                             }
-                            *last = cell;
+                        } else if let Some(cell) = state.cells.get(src_idx).cloned()
+                            && let Some(slice) = state.cells.get_mut(dst_start..dst_end)
+                        {
+                            for slot in slice {
+                                slot.clone_from(&cell);
+                            }
                         }
                     }
                     done = done.saturating_add(n);
@@ -705,14 +787,18 @@ pub fn apply(base: Option<&ScreenState>, payload: &[u8]) -> Result<ScreenState, 
                 }
                 _ => {}
             }
-            let (width, text) = r.cell()?;
-            let cell =
-                SyncCell { text, width, style: table.get(style).cloned().unwrap_or_default() };
             let done_usize = usize::try_from(done).map_err(|_| SyncError::Malformed("span"))?;
             let dst_idx = row_start.saturating_add(done_usize);
             if let Some(slot) = state.cells.get_mut(dst_idx) {
-                *slot = cell;
+                slot.width = r.cell_into(&mut slot.text)?;
+                if let Some(st) = table.get(style) {
+                    slot.style.clone_from(st);
+                } else {
+                    slot.style = SyncStyle::default();
+                }
                 prev_idx = Some(dst_idx);
+            } else {
+                let _ = r.cell_into(&mut discard_text)?;
             }
             done = done.saturating_add(1);
         }
@@ -725,206 +811,4 @@ pub fn apply(base: Option<&ScreenState>, payload: &[u8]) -> Result<ScreenState, 
         return Err(SyncError::Digest);
     }
     Ok(state)
-}
-
-pub(super) struct Reader<'a> {
-    buf: &'a [u8],
-    pub(super) pos: usize,
-}
-
-impl<'a> Reader<'a> {
-    #[inline]
-    pub(super) fn new(buf: &'a [u8]) -> Self {
-        Reader { buf, pos: 0 }
-    }
-
-    #[inline]
-    pub(super) fn remaining(&self) -> usize {
-        self.buf.len().saturating_sub(self.pos)
-    }
-
-    #[inline]
-    fn peek(&self) -> Result<u8, SyncError> {
-        self.buf.get(self.pos).copied().ok_or(SyncError::Truncated)
-    }
-
-    #[inline]
-    pub(super) fn u8(&mut self) -> Result<u8, SyncError> {
-        let b = self.peek()?;
-        self.pos = self.pos.saturating_add(1);
-        Ok(b)
-    }
-
-    #[inline]
-    fn take(&mut self, n: usize) -> Result<&'a [u8], SyncError> {
-        let end = self.pos.checked_add(n).ok_or(SyncError::Truncated)?;
-        let out = self.buf.get(self.pos..end).ok_or(SyncError::Truncated)?;
-        self.pos = end;
-        Ok(out)
-    }
-
-    #[inline]
-    pub(super) fn array<const N: usize>(&mut self) -> Result<[u8; N], SyncError> {
-        let bytes = self.take(N)?;
-        let mut out = [0; N];
-        out.copy_from_slice(bytes);
-        Ok(out)
-    }
-
-    #[inline]
-    pub(super) fn varint(&mut self) -> Result<u64, SyncError> {
-        let first = self.u8()?;
-        if first & 0x80 == 0 {
-            return Ok(u64::from(first));
-        }
-        let mut value = u64::from(first & 0x7f);
-        for shift in (7..64).step_by(7) {
-            let b = self.u8()?;
-            value |= u64::from(b & 0x7f) << shift;
-            if b & 0x80 == 0 {
-                return Ok(value);
-            }
-        }
-        Err(SyncError::Malformed("varint"))
-    }
-
-    /// A varint no larger than `max`.
-    #[inline]
-    fn small(&mut self, max: u64, what: &'static str) -> Result<u64, SyncError> {
-        let v = self.varint()?;
-        if v > max {
-            return Err(SyncError::Malformed(what));
-        }
-        Ok(v)
-    }
-
-    fn string(&mut self) -> Result<String, SyncError> {
-        let len_u64 = self.small(usize_to_u64(self.remaining()), "length")?;
-        let len = usize::try_from(len_u64).map_err(|_| SyncError::Malformed("length"))?;
-        let bytes = self.take(len)?;
-        String::from_utf8(bytes.to_vec()).map_err(|_| SyncError::Malformed("utf-8"))
-    }
-
-    fn color(&mut self) -> Result<Color, SyncError> {
-        match self.u8()? {
-            0 => Ok(Color::Default),
-            1 => Ok(Color::Indexed(self.u8()?)),
-            2 => {
-                let [r, g, b] = self.array::<3>()?;
-                Ok(Color::Rgb(r, g, b))
-            }
-            _ => Err(SyncError::Malformed("color")),
-        }
-    }
-
-    fn style(&mut self) -> Result<SyncStyle, SyncError> {
-        let mask = self.u8()?;
-        let mut s = SyncStyle::default();
-        if mask & 1 != 0 {
-            s.fg = self.color()?;
-        }
-        if mask & 2 != 0 {
-            s.bg = self.color()?;
-        }
-        if mask & 4 != 0 {
-            s.underline_color = self.color()?;
-        }
-        if mask & 8 != 0 {
-            let flags = self.small(u64::from(u16::MAX), "flags")?;
-            s.flags = u16::try_from(flags).map_err(|_| SyncError::Malformed("flags"))?;
-        }
-        if mask & 16 != 0 {
-            s.underline = self.u8()?;
-        }
-        if mask & 32 != 0 {
-            s.link = self.string()?;
-        }
-        Ok(s)
-    }
-
-    /// One cell token (a kind prefix, then its text).
-    #[inline]
-    fn cell(&mut self) -> Result<(u8, String), SyncError> {
-        let first = self.peek()?;
-        // Hot path: narrow printable single-byte ASCII cell (disjoint from 0x00..=0x07).
-        if (0x20..0x80).contains(&first) {
-            self.pos = self.pos.saturating_add(1);
-            return Ok((NARROW, String::from(char::from(first))));
-        }
-        let width = match first {
-            T_WIDE => WIDE,
-            T_TAIL => {
-                self.pos = self.pos.saturating_add(1);
-                return Ok((WIDE_TAIL, String::new()));
-            }
-            T_TAIL_TEXT => WIDE_TAIL,
-            T_SPACER_HEAD => SPACER_HEAD,
-            _ => NARROW,
-        };
-        if width != NARROW {
-            self.pos = self.pos.saturating_add(1);
-        }
-        let text = match self.peek()? {
-            T_EMPTY => {
-                self.pos = self.pos.saturating_add(1);
-                String::new()
-            }
-            T_TEXT => {
-                self.pos = self.pos.saturating_add(1);
-                self.string()?
-            }
-            b if (0x20..0x80).contains(&b) => {
-                self.pos = self.pos.saturating_add(1);
-                String::from(char::from(b))
-            }
-            b if b >= 0x80 => {
-                let len = match b {
-                    0xc0..=0xdf => 2,
-                    0xe0..=0xef => 3,
-                    0xf0..=0xf7 => 4,
-                    _ => return Err(SyncError::Malformed("utf-8")),
-                };
-                let bytes = self.take(len)?;
-                std::str::from_utf8(bytes).map_err(|_| SyncError::Malformed("utf-8"))?.to_string()
-            }
-            _ => return Err(SyncError::Malformed("cell token")),
-        };
-        Ok((width, text))
-    }
-}
-
-#[inline]
-fn zigzag(v: i64) -> u64 {
-    ((v << 1) ^ (v >> 63)).cast_unsigned()
-}
-
-#[inline]
-fn unzigzag(v: u64) -> i64 {
-    (v >> 1).cast_signed() ^ 0i64.wrapping_sub((v & 1).cast_signed())
-}
-
-#[inline]
-pub(super) fn put_varint(out: &mut Vec<u8>, mut v: u64) {
-    if v < 0x80 {
-        out.push(u8::try_from(v).unwrap_or(0));
-        return;
-    }
-    loop {
-        let b = u8::try_from(v & 0x7f).unwrap_or(0);
-        v >>= 7;
-        if v == 0 {
-            out.push(b);
-            return;
-        }
-        out.push(b | 0x80);
-    }
-}
-
-#[inline]
-pub(super) fn varint_len(v: u64) -> usize {
-    if v < 0x80 {
-        return 1;
-    }
-    let bits = 64u32.saturating_sub(v.leading_zeros());
-    usize::try_from(bits.div_ceil(7)).unwrap_or(10)
 }

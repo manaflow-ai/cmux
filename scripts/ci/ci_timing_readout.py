@@ -17,14 +17,37 @@ Never fails the job: any error prints a short note instead.
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime as dt
 import json
+import math
 import os
 import re
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
+    return _HTTP_POOL
 
 # Jobs that wait for everything else; the readout is about what they wait on.
 EXCLUDED_JOBS = {"ci-status", "CI timing"}
@@ -101,7 +124,10 @@ def where(job: dict) -> str:
     labels = " ".join(job.get("labels") or [])
     text = f"{runner} {labels}".lower()
     if "glaeda" in text or "mac-mini" in text or "self-hosted" in text:
-        return f"mini {re.sub(r'-glaeda(-[0-9]+)?$', '', runner)}".strip()
+        host = re.sub(r"-glaeda(?:-[0-9]+)?$", "", runner)
+        if host == runner:
+            host = re.sub(r"-(?:nightly-only(?:-xl)?-[0-9]+|nightly-next|[0-9]+)$", "", runner)
+        return f"mini {host}".strip()
     if "blacksmith" in text:
         label = next((label for label in job.get("labels") or [] if label.startswith("blacksmith")), "")
         return f"Blacksmith {label.removeprefix('blacksmith-')}".strip()
@@ -363,7 +389,13 @@ def get_json(url: str, token: str | None = None, timeout: float = 15) -> dict:
     if token:
         headers["Authorization"] = f"Bearer {token}"
         headers["X-GitHub-Api-Version"] = "2022-11-28"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as response:
+    req = urllib.request.Request(url, headers=headers)
+    opener = urllib.request.urlopen
+    pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+    if pool is not None:
+        _, raw, _ = pool.request(req, timeout, raise_errors=True)
+        return json.loads(raw)
+    with opener(req, timeout=timeout) as response:
         return json.load(response)
 
 
@@ -377,11 +409,23 @@ def _refused(error: BaseException) -> str:
 
 
 def fetch_jobs(api: str, repo: str, run_id: str, attempt: str, token: str) -> list[dict]:
-    jobs: list[dict] = []
-    for page in (1, 2, 3):
-        data = get_json(f"{api}/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}", token)
-        jobs += data.get("jobs") or []
-        if len(jobs) >= int(data.get("total_count") or 0) or not data.get("jobs"):
+    base = f"{api}/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+    first = get_json(f"{base}&page=1", token)
+    jobs: list[dict] = list(first.get("jobs") or [])
+    total = int(first.get("total_count") or 0)
+    if not jobs or len(jobs) >= total:
+        return jobs
+    last_page = min(3, math.ceil(total / 100))
+    pages = list(range(2, last_page + 1))
+    if len(pages) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(pages)) as pool:
+            rest = list(pool.map(lambda p: get_json(f"{base}&page={p}", token), pages))
+    else:
+        rest = [get_json(f"{base}&page={pages[0]}", token)] if pages else []
+    for data in rest:
+        batch = data.get("jobs") or []
+        jobs += batch
+        if len(jobs) >= int(data.get("total_count") or total) or not batch:
             break
     return jobs
 
@@ -392,23 +436,38 @@ def main() -> int:
     attempt = env.get("GITHUB_RUN_ATTEMPT", "1")
     seg = segment(env.get("GITHUB_EVENT_NAME", ""), env.get("GITHUB_REF_NAME", ""))
     summary_path = env.get("GITHUB_STEP_SUMMARY")
-    try:
-        jobs = fetch_jobs(env.get("GITHUB_API_URL", "https://api.github.com"), repo, run_id, attempt, env.get("GH_TOKEN", ""))
-    except Exception as error:  # noqa: BLE001 - a readout never fails CI
-        print(f"ci timing readout: could not list this run's jobs: {_refused(error)}", file=sys.stderr)
-        return 0
-    stats, note = None, ""
+    api = env.get("GITHUB_API_URL", "https://api.github.com")
+    token = env.get("GH_TOKEN", "")
     base = env.get("CI_TIMING_STATS_URL", "").strip()
-    if base:
+
+    def _read_stats() -> tuple[dict | None, str]:
+        if not base:
+            return None, "CI_TIMING_STATS_URL unset"
         query = urllib.parse.urlencode({"repo": repo, "workflow": env.get("GITHUB_WORKFLOW", "CI"), "seg": seg})
         try:
-            stats = get_json(f"{base}?{query}", timeout=10)
+            return get_json(f"{base}?{query}", timeout=10), ""
         except urllib.error.HTTPError as error:
-            note = "no history yet for this workflow" if error.code == 404 else f"stats unreachable: HTTP {error.code}"
+            return None, ("no history yet for this workflow" if error.code == 404 else f"stats unreachable: HTTP {error.code}")
         except Exception as error:  # noqa: BLE001
-            note = f"stats unreachable: {type(error).__name__}"
+            return None, f"stats unreachable: {type(error).__name__}"
+
+    if base:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            jobs_fut = pool.submit(fetch_jobs, api, repo, run_id, attempt, token)
+            stats_fut = pool.submit(_read_stats)
+            try:
+                jobs = jobs_fut.result()
+            except Exception as error:  # noqa: BLE001 - a readout never fails CI
+                print(f"ci timing readout: could not list this run's jobs: {_refused(error)}", file=sys.stderr)
+                return 0
+            stats, note = stats_fut.result()
     else:
-        note = "CI_TIMING_STATS_URL unset"
+        try:
+            jobs = fetch_jobs(api, repo, run_id, attempt, token)
+        except Exception as error:  # noqa: BLE001 - a readout never fails CI
+            print(f"ci timing readout: could not list this run's jobs: {_refused(error)}", file=sys.stderr)
+            return 0
+        stats, note = None, "CI_TIMING_STATS_URL unset"
     try:
         text = build_readout(jobs, stats, seg, int(attempt or 1), note)
     except Exception as error:  # noqa: BLE001
