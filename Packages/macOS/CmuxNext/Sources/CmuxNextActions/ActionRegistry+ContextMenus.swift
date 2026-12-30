@@ -105,13 +105,13 @@ extension ActionRegistry {
             case .action(let id):
                 var invocation = ActionInvocation(target: target, arguments: arguments)
                 invocation.targetMachineID = machineID
-                guard let descriptor = descriptor(for: id), isAvailable(descriptor.id, in: context),
+                guard let descriptor = descriptor(for: id) ?? OwnActionRow.descriptor(for: id, in: self), isAvailable(descriptor.id, in: context),
                       !ActionTargetVisibility.isHidden(id, invocation: invocation, in: self), let item = makeMenuItem(for: id) else { continue }
                 let payload = ActionMenuPayload(id: descriptor.id, target: target, arguments: arguments, implied: implied)
                 payload.targetMachineID = machineID
                 payload.menu = menu
                 item.representedObject = payload
-                item.image = rowIcon(descriptor.symbol)
+                item.image = rowIcon(descriptor.symbol) ?? OwnActionRow.icon(for: id, in: self)
                 // A row whose job another action's key does on the selected object shows that key (Mark as Unread: Toggle Unread).
                 if let source = ContextMenuEssentials.sharedShortcuts[id], let shortcut = effectiveShortcut(for: source) {
                     (item.keyEquivalent, item.keyEquivalentModifierMask) = (shortcut.key, shortcut.modifiers)

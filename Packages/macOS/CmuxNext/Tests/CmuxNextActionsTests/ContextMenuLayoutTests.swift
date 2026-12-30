@@ -265,6 +265,76 @@ struct ContextMenuLayoutTests {
         #expect(found.menu === submenu("Mine", in: menu))
     }
 
+    /// A row of the person's own action (cmux.json `actions`, registered as `cmuxConfig.<name>`): the menu draws it
+    /// with its title and icon and runs it on the menu's target, here the pane whose New Tab button was clicked.
+    @Test func aRowOfAnOwnActionShowsWithItsTitleAndIconAndRunsOnTheMenusTarget() throws {
+        let registry = registry()
+        let pane = ActionTargetRef(kind: .pane, id: "pane-2")
+        var ran: [ActionTargetRef?] = []
+        let action = ownAction { ran.append($0.target) }
+        registry.register(action)
+        #expect(!rows(registry.makeContextMenu(for: .newTab, target: pane)).contains(action.id.rawValue), "only where the person puts it")
+
+        registry.contextMenuLayouts[.newTab] = ContextMenuLayout(items: [.item("newSurface"), .item(action.id.rawValue)])
+        let menu = registry.makeContextMenu(for: .newTab, target: pane)
+        #expect(rows(menu).prefix(2) == ["newSurface", action.id.rawValue])
+        let item = menu.items[1]
+        #expect(item.title == "Run Tests")
+        #expect(item.image?.isTemplate == true)
+        #expect((item.target as? any NSMenuItemValidation)?.validateMenuItem(item) == true)
+        menu.performActionForItem(at: 1)
+        #expect(ran == [pane])
+        #expect(!rows(registry.makeContextMenu(for: .pane, target: pane)).contains(action.id.rawValue))
+    }
+
+    /// At launch the settings apply before the person's actions register, and an action can go and come back:
+    /// its row leaves the menu with it, nothing else moves, and it is back in its place with it.
+    @Test func aRowOfAnOwnActionComesAndGoesWithIt() {
+        let registry = registry()
+        let pane = ActionTargetRef(kind: .pane, id: "pane-2")
+        let drawn = { rows(registry.makeContextMenu(for: .newTab, target: pane)) }
+        let plain = drawn()
+        let action = ownAction()
+        registry.contextMenuLayouts[.newTab] = ContextMenuLayout(items: [.item("newSurface"), .item(action.id.rawValue)])
+        #expect(drawn() == plain)
+        registry.register(action)
+        let with = drawn()
+        var expected = plain
+        expected.insert(action.id.rawValue, at: 1)
+        #expect(with == expected)
+        registry.unbind(action.id)
+        #expect(drawn() == plain)
+        registry.register(action)
+        #expect(drawn() == with)
+    }
+
+    /// Settings > Menus lists an own action with the menu it was put in, by its title; while the action is gone by
+    /// its name in cmux.json, so the row can still be moved or hidden there.
+    @Test func settingsListsAnOwnActionInTheMenuItWasPutIn() throws {
+        let registry = registry()
+        let action = ownAction()
+        let row = { (menu: ActionMenuContext) in
+            registry.contextMenuEditorMenus().first { $0.context == menu }?.rows.first { $0.key == action.id.rawValue }
+        }
+        registry.contextMenuLayouts[.newTab] = ContextMenuLayout(items: [.item("newSurface"), .item(action.id.rawValue)], hidden: [action.id.rawValue])
+        #expect(try #require(row(.newTab)).title == "run-tests")
+        registry.register(action)
+        let listed = try #require(row(.newTab))
+        #expect(listed.title == "Run Tests")
+        #expect(listed.symbol == "hammer")
+        #expect(listed.home == nil)
+        #expect(row(.pane) == nil)
+        // A cmux.json edit retitles it: the same id is registered again.
+        registry.register(ownAction(title: "Run All Tests"))
+        #expect(row(.newTab)?.title == "Run All Tests")
+    }
+
+    private func ownAction(title: String = "Run Tests", _ invoke: @escaping @MainActor (ActionInvocation) -> Void = { _ in }) -> Action {
+        var action = Action(id: "cmuxConfig.run-tests", title: title, invoke: invoke, handler: {})
+        action.menuIcon = .symbol("hammer")
+        return action
+    }
+
     @Test func settingsListsEveryMenuOnce() {
         #expect(Set(ActionMenuContext.editorOrder) == Set(ActionMenuContext.allCases))
         #expect(ActionMenuContext.editorOrder.count == ActionMenuContext.allCases.count)

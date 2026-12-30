@@ -2,7 +2,7 @@
 // Settings > Menus (ContextMenusCard): the list of right-click menus beside the chosen menu drawn
 // as a menu, More open beneath its row, Hidden rows after it.
 import { settingsPageEntry, type PageFixtureStep, type SettingsPageVariant } from "../../gallery/format";
-import { mockContextMenus, setMockMenuLayout } from "./mockMenus";
+import { mockContextMenus, setMockMenuLayout, withOwnRow } from "./mockMenus";
 
 const shown: PageFixtureStep = { selector: '[data-card="context-menus"]', action: "wait" };
 const base = mockContextMenus();
@@ -74,6 +74,11 @@ export default settingsPageEntry({
       customized,
     ),
     terminal: variant("terminalSelection", "Customize Menu… from a terminal opens the Terminal menu."),
+    "own-action": variant(
+      "terminalSelection",
+      "Run Tests, the person's own action from cmux-next.json, first in the Terminal menu.",
+      withOwnRow(base, "terminalSelection"),
+    ),
     "move-top-level": movePicker(
       "renameWorkspace",
       "Top-level row: current destination disabled, nested destinations visible.",

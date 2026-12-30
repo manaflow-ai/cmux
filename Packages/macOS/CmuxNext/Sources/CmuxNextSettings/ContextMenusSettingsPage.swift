@@ -72,8 +72,9 @@ public struct ContextMenusSettingsPage {
             guard let parsed = ContextMenusSetting.layout(value) else {
                 throw InvalidRequest(message: "layout must be {items, hidden}: row keys, \"-\" and {key, title, items} submenus")
             }
-            // Saved as drawn: keys the app does not place are dropped, and the generated menu is
-            // no layout at all, so later app changes reach it.
+            // Saved as drawn: keys the app does not place are dropped (the person's own actions stay, also
+            // while they are not registered), and the generated menu is no layout at all, so later app
+            // changes reach it.
             let normalized = parsed.normalized(against: generated)
             layout = normalized == .generated(generated) ? nil : normalized
         }

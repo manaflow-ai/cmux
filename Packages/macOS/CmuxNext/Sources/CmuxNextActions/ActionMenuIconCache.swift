@@ -8,6 +8,8 @@ import AppKit
 /// unresolved (`nil`) lookups.
 @MainActor final class ActionMenuIconCache {
     static let maxEntries = 256
+    /// The picture icons, which are read from files and need no lookup.
+    let pictures = ActionMenuPictures()
 
     private struct Key: Hashable {
         let name: String

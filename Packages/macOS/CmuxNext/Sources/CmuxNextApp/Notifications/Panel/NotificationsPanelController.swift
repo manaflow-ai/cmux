@@ -204,7 +204,7 @@ final class NotificationsPanelController {
         let ids = ContextMenuCatalog.shared.referencedIDs(context.registry.contextMenuEntries(for: .notification)).filter { row.unread || $0 != "notificationToggleRead" }
         for id in ids {
             let handler = NotificationsMenuHandler { [weak self] in self?.perform(id, row) }
-            let item = NSMenuItem(title: context.registry.descriptor(for: id)?.title ?? id.rawValue,
+            let item = NSMenuItem(title: context.registry.title(for: id) ?? id.rawValue,
                                   action: #selector(NotificationsMenuHandler.fire), keyEquivalent: "")
             // The item's target is weak; its represented object keeps the handler.
             item.target = handler

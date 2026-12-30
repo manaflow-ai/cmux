@@ -2,11 +2,11 @@ public import AppKit
 
 extension ActionRegistry {
     /// `context`'s menu as the person arranged it (``contextMenuLayouts``) without `hidden` rows,
-    /// inside folders too. Call-site filters (a page tab hides terminal themes) apply after the
-    /// arrangement, so a promoted row a target does not offer still leaves.
+    /// inside folders too, and with their own actions (``OwnActionRow``) that are registered now. Call-site filters (a page
+    /// tab hides terminal themes) apply after the arrangement, so a promoted row a target does not offer still leaves.
     public func contextMenuEntries(for context: ActionMenuContext, removing hidden: Set<ActionID> = []) -> [ContextMenuEntry] {
         let generated = ContextMenuCatalog.shared.entries(for: context)
-        let arranged = contextMenuLayouts[context].map { $0.applied(to: generated) } ?? generated
+        let arranged = contextMenuLayouts[context].map { $0.applied(to: generated) { isBound(ActionID(rawValue: $0)) } } ?? generated
         return hidden.isEmpty ? arranged : ContextMenuCatalog.removing(hidden, from: arranged)
     }
 

@@ -65,6 +65,39 @@ import Testing
         #expect(route.hostJSON["show_customize_item"] == true)
     }
 
+    /// A row of the person's own action (cmux.json `actions`) is a row like the others here: listed with its
+    /// title, and moved, hidden or left alone by a save. No save takes it out, also while it is not registered.
+    @Test func aSaveKeepsARowOfAnOwnAction() async throws {
+        let (route, registry, home) = try await Self.route()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let own = "cmuxConfig.run-tests"
+        func save(_ items: [JSONValue], hidden: [JSONValue] = []) async throws {
+            _ = try await route.call(ContextMenusPageProvider.prefix + "set",
+                                     params: ["menu": "newTab", "layout": ["items": .array(items), "hidden": .array(hidden)]], context: Self.click)
+        }
+        func listed() -> JSONValue? { Self.menu(route, "newTab")?["rows"]?.arrayValue?.first { $0["key"]?.stringValue == own } }
+        #expect(listed() == nil)
+        try await save(["newSurface", .string(own)])
+        #expect(registry.contextMenuLayouts[.newTab]?.items.prefix(2) == [.item("newSurface"), .item(own)])
+        #expect(listed()?["title"] == "run-tests")
+        registry.register(Action(id: ActionID(rawValue: own), title: "Run Tests") {})
+        #expect(listed()?["title"] == "Run Tests")
+        #expect(listed()?["home"] == .null)
+
+        // Another row moves to the top: the page sends the whole arrangement it was given, the own row in it.
+        var items = try #require(Self.menu(route, "newTab")?["layout"]?["items"]?.arrayValue)
+        items.removeAll { $0 == "home.tab" }
+        registry.unbind(ActionID(rawValue: own))
+        try await save(["home.tab"] + items)
+        #expect(registry.contextMenuLayouts[.newTab]?.items.prefix(3) == [.item("home.tab"), .item("newSurface"), .item(own)])
+        // Hidden, it keeps its place and leaves the menu.
+        registry.register(Action(id: ActionID(rawValue: own), title: "Run Tests") {})
+        #expect(registry.contextMenuEntries(for: .newTab).contains(.action(ActionID(rawValue: own))))
+        try await save(["home.tab"] + items, hidden: [.string(own)])
+        #expect(registry.contextMenuLayouts[.newTab]?.items.contains(.item(own)) == true)
+        #expect(!registry.contextMenuEntries(for: .newTab).contains(.action(ActionID(rawValue: own))))
+    }
+
     /// A row's icon is `symbol/<name>` on the Settings page: the page serves that prefix (a 404
     /// before, so every row drew without its icon) and the name draws as a PNG.
     @Test func rowIconsAreServedOnTheSettingsPage() async throws {

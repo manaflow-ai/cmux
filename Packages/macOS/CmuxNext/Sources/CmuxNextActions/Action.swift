@@ -87,6 +87,9 @@ public nonisolated struct Shortcut: Hashable, Sendable {
 public struct Action: Identifiable {
     public let id: ActionID
     public var title: String
+    /// The icon of this action's row in a right-click menu, for an action the catalog does not have (the
+    /// catalog's own come from their descriptor's symbol); nil draws none.
+    public var menuIcon: ActionMenuIcon?
     public var keywords: [String]
     public var shortcut: Shortcut?
     public var isEnabled: @MainActor () -> Bool

@@ -115,6 +115,24 @@ export function mockContextMenus(): ContextMenusHostState {
   };
 }
 
+/** The person's own action (cmux-next.json `actions`) that `withOwnRow` puts in a menu. */
+export const mockOwnRow: MenuRow = row("cmuxConfig.run-tests", "Run Tests", "checkmark.circle");
+
+/** `state` with `mockOwnRow` first in menu `id`, as the app sends it: a row of that menu's, in its layout only. */
+export function withOwnRow(state: ContextMenusHostState, id: string): ContextMenusHostState {
+  const placed = state.menus.map((item) =>
+    item.id === id
+      ? {
+          ...item,
+          customized: true,
+          rows: [...item.rows, mockOwnRow],
+          layout: { ...item.layout, items: [mockOwnRow.key, ...item.layout.items] },
+        }
+      : item,
+  );
+  return { ...state, menus: placed };
+}
+
 /** The mock's `cmux.settings.context_menus.set`: the layout as saved, or the generated one on Reset. */
 export function setMockMenuLayout(
   state: ContextMenusHostState,
