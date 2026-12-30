@@ -280,16 +280,14 @@ impl Remote {
     /// deflate. A machine that lacks them, or does not answer `identify`, gets
     /// every write exactly as before.
     pub(super) fn negotiate(&mut self) {
-        let served: Vec<String> = self
-            .call("identify", json!({}))
-            .ok()
-            .and_then(|identity| {
-                identity["capabilities"].as_array().map(|served| {
-                    served.iter().filter_map(|name| name.as_str().map(str::to_string)).collect()
-                })
-            })
-            .unwrap_or_default();
-        let serves = |capability: &str| served.iter().any(|name| name == capability);
+        let identity = self.call("identify", json!({})).ok();
+        let served = identity
+            .as_ref()
+            .and_then(|identity| identity.get("capabilities"))
+            .and_then(Value::as_array);
+        let serves = |capability: &str| {
+            served.is_some_and(|caps| caps.iter().any(|name| name.as_str() == Some(capability)))
+        };
         self.deflate = serves(cmux_tui_git::fs_ops::FS_WRITE_DEFLATE_CAPABILITY);
         self.no_follow = serves(cmux_tui_git::fs_ops::FS_WRITE_NOFOLLOW_CAPABILITY);
         self.zstd = serves(cmux_tui_git::fs_ops::FS_WRITE_ZSTD_CAPABILITY).then(zstd_level);
@@ -338,7 +336,20 @@ impl Remote {
     ) -> anyhow::Result<Value> {
         let started = Instant::now();
         let answer = self.call_with_progress_untimed(cmd, params, progress);
-        crate::spans::add(&format!("rpc {cmd}"), started.elapsed());
+        let span = match cmd {
+            "identify" => std::borrow::Cow::Borrowed("rpc identify"),
+            "fs.list" => std::borrow::Cow::Borrowed("rpc fs.list"),
+            "fs.stat" => std::borrow::Cow::Borrowed("rpc fs.stat"),
+            "fs.read" => std::borrow::Cow::Borrowed("rpc fs.read"),
+            "fs.write" => std::borrow::Cow::Borrowed("rpc fs.write"),
+            "fs.rename" => std::borrow::Cow::Borrowed("rpc fs.rename"),
+            "fs.mkdir" => std::borrow::Cow::Borrowed("rpc fs.mkdir"),
+            "fs.delete" => std::borrow::Cow::Borrowed("rpc fs.delete"),
+            "fs.readlink" => std::borrow::Cow::Borrowed("rpc fs.readlink"),
+            "fs.symlink" => std::borrow::Cow::Borrowed("rpc fs.symlink"),
+            _ => std::borrow::Cow::Owned(format!("rpc {cmd}")),
+        };
+        crate::spans::add(&span, started.elapsed());
         answer
     }
 
@@ -356,9 +367,9 @@ impl Remote {
             // minutes later, past the hold's lease.
             super::fence::check(cmd)?;
             if let Some(job) = super::fence::hold_for(cmd) {
-                params.set("hold", json!(job));
+                params.set("hold", Value::String(job));
             }
-            match self.exchange(cmd, params.clone(), started, progress) {
+            match self.exchange(cmd, &mut params, started, progress) {
                 Err(error)
                     if error.is::<Dropped>()
                         && self.socket.is_some()
@@ -377,17 +388,17 @@ impl Remote {
     fn exchange(
         &mut self,
         cmd: &str,
-        mut params: Value,
+        params: &mut Value,
         started: Instant,
         progress: &mut dyn FnMut(),
     ) -> anyhow::Result<Value> {
         let id = self.next_id;
         self.next_id += 1;
-        params.set("id", json!(id));
-        params.set("cmd", json!(cmd));
-        let mut line = params.to_string();
-        line.push('\n');
-        for slice in line.as_bytes().chunks(SEND_SLICE_BYTES) {
+        params.set("id", Value::from(id));
+        params.set("cmd", Value::String(cmd.to_owned()));
+        let mut line = serde_json::to_vec(params).context("cannot serialize request")?;
+        line.push(b'\n');
+        for slice in line.chunks(SEND_SLICE_BYTES) {
             self.reader.get_mut().write_all(slice).map_err(|error| {
                 if timed_out(&error) {
                     stalled(error, "the machine took no bytes of the request", self.write_timeout())
@@ -406,8 +417,9 @@ impl Remote {
         let stale_by = Instant::now().checked_add(budget.saturating_add(self.patience.stale));
         // The machine is not trusted: an answer line has a size limit, and
         // only so many answers for other requests are skipped.
+        let mut answer = Vec::new();
         for _ in 0..=MAX_OTHER_ANSWERS {
-            let mut answer = Vec::new();
+            answer.clear();
             let mut limited = Read::take(&mut self.reader, MAX_ANSWER_BYTES + 1);
             let read = loop {
                 // `read_until` keeps what it read before an error in
@@ -469,18 +481,26 @@ impl Remote {
                 }
                 return Err(Dropped("the machine daemon closed the connection".into()).into());
             }
-            let answer: Value =
+            let mut answer: Value =
                 serde_json::from_slice(&answer).context("the answer is not JSON")?;
-            if answer["id"] != json!(id) {
+            if answer.get("id").and_then(Value::as_u64) != Some(id) {
                 continue;
             }
             progress();
-            if answer["ok"] == json!(true) {
-                return Ok(answer["data"].clone());
+            if answer.get("ok").and_then(Value::as_bool) == Some(true) {
+                return Ok(answer.get_mut("data").map(Value::take).unwrap_or(Value::Null));
             }
             return Err(FsRefusal {
-                code: answer["error_code"].as_str().unwrap_or("fs.unknown").to_string(),
-                message: answer["error"].as_str().unwrap_or_default().to_string(),
+                code: answer
+                    .get("error_code")
+                    .and_then(Value::as_str)
+                    .unwrap_or("fs.unknown")
+                    .to_string(),
+                message: answer
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
             }
             .into());
         }
@@ -505,23 +525,27 @@ impl Remote {
             if page.get("listing") != listing.as_ref() {
                 bail!("the machine changed the listing of {path}");
             }
-            let batch = page["entries"].as_array().context("fs.list answered no entries")?;
+            let batch = page
+                .get("entries")
+                .and_then(Value::as_array)
+                .context("fs.list answered no entries")?;
             for entry in batch {
-                let name = entry["name"].as_str().unwrap_or_default().to_string();
+                let name = entry.get("name").and_then(Value::as_str).unwrap_or_default();
                 // The machine is not trusted: a listed name is one plain
                 // component, or the whole listing is refused.
-                if !super::names::plain_name(&name) {
-                    return Err(UnsafeName(name).into());
+                if !super::names::plain_name(name) {
+                    return Err(UnsafeName(name.to_owned()).into());
                 }
-                let kind = entry["kind"].as_str().unwrap_or_default().to_string();
-                let revision = entry["size"]
-                    .as_u64()
-                    .map(|size| cmux_tui_git::fs_ops::revision(size, entry["mtime"].as_u64()));
-                if entries.insert(name, RemoteEntry { kind, revision }).is_some() {
+                let kind = entry.get("kind").and_then(Value::as_str).unwrap_or_default().to_owned();
+                let revision = entry.get("size").and_then(Value::as_u64).map(|size| {
+                    cmux_tui_git::fs_ops::revision(size, entry.get("mtime").and_then(Value::as_u64))
+                });
+                if entries.insert(name.to_owned(), RemoteEntry { kind, revision }).is_some() {
                     bail!("the machine repeated an entry in the listing of {path}");
                 }
             }
-            let Some(cursor) = page["cursor"].as_str().map(str::to_string) else {
+            let Some(cursor) = page.get("cursor").and_then(Value::as_str).map(str::to_string)
+            else {
                 return Ok(Some(entries));
             };
             // Pagination may run for any number of pages, but every page
@@ -568,7 +592,9 @@ impl Remote {
     /// The kind of the entry at `path` (`file`, `dir`, `symlink`, `other`);
     /// None when nothing is there.
     pub(super) fn kind(&mut self, path: &str) -> anyhow::Result<Option<String>> {
-        Ok(self.stat(path)?.and_then(|stat| stat["kind"].as_str().map(str::to_string)))
+        Ok(self
+            .stat(path)?
+            .and_then(|stat| stat.get("kind").and_then(Value::as_str).map(str::to_string)))
     }
 
     /// The `fs.stat` answer for `path`; None when nothing is there.
@@ -643,7 +669,11 @@ impl Remote {
         }
         let entry = self.call("fs.rename", json!({ "path": part, "name": name }))?;
         // A rename keeps size and mtime, so the revision is the last part's.
-        Ok(entry["entry"]["revision"].as_str().map_or(revision, str::to_string))
+        Ok(entry
+            .get("entry")
+            .and_then(|inner| inner.get("revision"))
+            .and_then(Value::as_str)
+            .map_or(revision, str::to_string))
     }
 
     /// Writes one part (`request` says where and how) and returns the answer's `data`: in the
@@ -818,7 +848,10 @@ impl Remote {
                 Err(error) => return Err(error),
             };
             let decoded;
-            let part: &[u8] = match (answer["text"].as_str(), answer["bytes_base64"].as_str()) {
+            let part: &[u8] = match (
+                answer.get("text").and_then(Value::as_str),
+                answer.get("bytes_base64").and_then(Value::as_str),
+            ) {
                 (Some(text), _) => text.as_bytes(),
                 (None, Some(encoded)) => {
                     decoded = base64::engine::general_purpose::STANDARD
@@ -830,7 +863,7 @@ impl Remote {
             };
             size = size.checked_add(part.len() as u64).context("fs.read offset overflow")?;
             out.write_all(part)?;
-            if answer["truncated"] != json!(true) {
+            if answer.get("truncated").and_then(Value::as_bool) != Some(true) {
                 return Ok(Some(size));
             }
             if part.is_empty() {

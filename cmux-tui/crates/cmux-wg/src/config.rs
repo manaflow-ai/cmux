@@ -226,7 +226,7 @@ impl WgConfig {
         let mut peer_addresses: Vec<IpAddr> = Vec::new();
 
         for (index, raw) in text.lines().enumerate() {
-            let line_number = index + 1;
+            let line_number = index.saturating_add(1);
             let line = strip_comment(raw).trim();
             if line.is_empty() {
                 continue;
@@ -267,7 +267,6 @@ impl WgConfig {
                             },
                         )?;
                     }
-                    // System-interface concerns; irrelevant to an in-process peer.
                 }
                 Section::Peer => {
                     if key.eq_ignore_ascii_case("publickey") {

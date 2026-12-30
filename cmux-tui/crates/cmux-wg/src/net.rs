@@ -825,7 +825,7 @@ impl Driver {
                     let cookie = kind == DatagramClass::WireGuardCookieReply;
                     if kind == DatagramClass::WireGuardResponse {
                         self.wait_for_handshake_until
-                            .get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
+                            .get_or_insert_with(|| crate::udp::after_now(Duration::from_secs(5)));
                     }
                     if !cookie {
                         self.underlay.authenticated(origin);

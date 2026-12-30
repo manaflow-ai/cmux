@@ -22,8 +22,9 @@ cmux_export_shared_helper_caches() {
   [[ "${CMUX_SHARED_HELPER_CACHES:-1}" != 0 ]] || return 0
   local _os="${CMUX_HELPER_CACHE_UNAME_S:-$(uname -s)}"
   [[ "$_os" == Darwin && -n "${HOME:-}" ]] || return 0
+  local _shared_cache="${CI_SHARED_CACHE_DIR:-${CMUX_CI_CACHE_DIR:-}}"
   local helper_cache_root="${CMUX_HOST_HELPER_CACHE_ROOT:-}"
-  if [[ -z "$helper_cache_root" && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+  if [[ -z "$helper_cache_root" && -n "$_shared_cache" ]]; then
     local _acct_home="${CMUX_HELPER_CACHE_ACCOUNT_HOME:-}"
     if [[ -z "$_acct_home" && "$(uname -s)" == Darwin ]] && command -v dscl >/dev/null 2>&1; then
       _acct_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
@@ -35,7 +36,7 @@ cmux_export_shared_helper_caches() {
       fi
     fi
     if [[ -z "$helper_cache_root" ]]; then
-      local _shared_candidate="$CI_SHARED_CACHE_DIR/host-helper-caches"
+      local _shared_candidate="${_shared_cache%/}/host-helper-caches"
       if mkdir -p "$_shared_candidate" 2>/dev/null && [[ -w "$_shared_candidate" ]]; then
         helper_cache_root="$_shared_candidate"
       fi
@@ -47,14 +48,14 @@ cmux_export_shared_helper_caches() {
   : "${CMUX_NEXT_SCREEN_HELPER_CACHE:=$helper_cache_root/screen-sharing-helper}"
   export CMUX_NEXT_OPTCHAT_CHIEF_CACHE CMUX_NEXT_MOBILE_HOST_CACHE CMUX_NEXT_SCREEN_HELPER_CACHE
 
-  if [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
-    local _cargo_root="$CI_SHARED_CACHE_DIR/helper-cargo-targets"
+  if [[ -n "$_shared_cache" ]]; then
+    local _cargo_root="${_shared_cache%/}/helper-cargo-targets"
     if mkdir -p "$_cargo_root" 2>/dev/null && [[ -w "$_cargo_root" ]]; then
       : "${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:=$_cargo_root/optchat-chief}"
       : "${CMUX_NEXT_MOBILE_HOST_TARGET_DIR:=$_cargo_root/cmux-mobile-host}"
       : "${CMUX_NEXT_SCREEN_HELPER_TARGET_DIR:=$_cargo_root/screen-sharing-helper}"
       : "${CMUX_NEXT_ACPMUX_TARGET_DIR:=$_cargo_root/acpmux}"
-      : "${CMUX_TUI_CLIENT_TARGET_DIR:=$CI_SHARED_CACHE_DIR/cmux-tui-client-target}"
+      : "${CMUX_TUI_CLIENT_TARGET_DIR:=${_shared_cache%/}/cmux-tui-client-target}"
       export CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR CMUX_NEXT_MOBILE_HOST_TARGET_DIR \
         CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_NEXT_ACPMUX_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR
     fi

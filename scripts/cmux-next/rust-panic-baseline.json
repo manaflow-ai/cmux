@@ -338,9 +338,9 @@
    "cast_possible_truncation": 18
   },
   "cmux-app-manifest": {
-      "arithmetic_side_effects": 3,
-      "deny": "yes"
-    },
+   "arithmetic_side_effects": 3,
+   "deny": "yes"
+  },
   "cmux-apps": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -1112,9 +1112,9 @@
    "cast_possible_truncation": 4
   },
   "cmux-feed-core": {
-      "arithmetic_side_effects": 1,
-      "deny": "yes"
-    },
+   "arithmetic_side_effects": 1,
+   "deny": "yes"
+  },
   "cmux-felt": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -1268,10 +1268,10 @@
    "cast_possible_truncation": 2
   },
   "cmux-host": {
-      "arithmetic_side_effects": 106,
-      "cast_possible_truncation": 12,
-      "deny": "yes"
-    },
+   "arithmetic_side_effects": 106,
+   "cast_possible_truncation": 12,
+   "deny": "yes"
+  },
   "cmux-host-budget": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -2480,6 +2480,19 @@
    "arithmetic_side_effects": 936,
    "cast_possible_truncation": 89
   },
+  "cmux-tui-customize-cli": {
+   "unwrap_used": 0,
+   "expect_used": 0,
+   "panic": 0,
+   "unreachable": 0,
+   "todo": 0,
+   "unimplemented": 0,
+   "indexing_slicing": 6,
+   "string_slice": 0,
+   "panic_in_result_fn": 0,
+   "arithmetic_side_effects": 52,
+   "cast_possible_truncation": 8
+  },
   "cmux-tui-git": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -2539,25 +2552,17 @@
    "unreachable": 30,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 829,
+   "indexing_slicing": 823,
    "string_slice": 91,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1849,
-   "cast_possible_truncation": 232
+   "arithmetic_side_effects": 1797,
+   "cast_possible_truncation": 224
   },
   "cmux-tui-link-sync": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 37,
-   "string_slice": 6,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 160,
-   "cast_possible_truncation": 2
-  },
+      "arithmetic_side_effects": 160,
+      "cast_possible_truncation": 2,
+      "deny": "yes"
+    },
   "cmux-tui-machine-agent-protocol": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -2866,9 +2871,9 @@
    "cast_possible_truncation": 0
   },
   "cmux-worktree-care": {
-      "arithmetic_side_effects": 31,
-      "deny": "yes"
-    },
+   "arithmetic_side_effects": 31,
+   "deny": "yes"
+  },
   "desktop-lease": {
    "unwrap_used": 0,
    "expect_used": 0,

@@ -69,8 +69,8 @@ impl HandshakeRetry {
     }
 
     fn wait(&self, srtt: Option<Duration>) -> Duration {
-        let base = srtt.map_or(MIN_WAIT, |srtt| (srtt * 2).max(MIN_WAIT));
-        base * 2u32.pow(self.resends)
+        let base = srtt.map_or(MIN_WAIT, |srtt| srtt.saturating_mul(2).max(MIN_WAIT));
+        base.saturating_mul(2u32.saturating_pow(self.resends))
     }
 
     /// When the next resend is due, while data waits and resends are left.
@@ -84,7 +84,7 @@ impl HandshakeRetry {
         // during the outage) had its time: resend at once if its answer is
         // already overdue, else when it is.
         let anchor = self.last_initiation.unwrap_or(waiting);
-        Some(anchor + wait)
+        anchor.checked_add(wait)
     }
 
     /// Whether to send the initiation again now. The caller sends it and
@@ -93,7 +93,7 @@ impl HandshakeRetry {
         if self.deadline(srtt).is_none_or(|deadline| now < deadline) {
             return false;
         }
-        self.resends += 1;
+        self.resends = self.resends.saturating_add(1);
         true
     }
 }

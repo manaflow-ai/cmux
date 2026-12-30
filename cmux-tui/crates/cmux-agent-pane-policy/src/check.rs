@@ -18,8 +18,8 @@ use crate::error::Refusal;
 use crate::frame::{Refused, allowlist_check, contains, raw_id, with_local_app_token};
 use crate::gesture::{Gesture, PermissionOptions, is_click_only, needs_click, needs_gesture};
 use crate::params::{
-    params_rule_violation, requested_setting, session_refusal, stripping_initialize_opt_ins,
-    stripping_prompt_meta, stripping_unknown_params, take_gesture_ticket,
+    params_rule_violation, requested_setting, session_refusal, strip_prompt_meta_in_place,
+    strip_unknown_params_in_place, stripping_initialize_opt_ins, take_gesture_ticket_in_place,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -434,10 +434,7 @@ fn check_frame_inner(
     }
     // P0: any other key this host's lists do not name is dropped, not refused
     // ([`stripping_unknown_params`]): a newer page never loses its chat to it.
-    let (object, mut dropped) = match stripping_unknown_params(&object, state.mode_fields) {
-        Some((stripped, dropped)) => (stripped, dropped),
-        None => (object, Vec::new()),
-    };
+    let mut dropped = strip_unknown_params_in_place(&mut object, state.mode_fields);
     notes.unknown_params.clone_from(&dropped);
     if !opt_ins.is_empty() {
         dropped.extend(opt_ins);
@@ -487,7 +484,8 @@ fn check_frame_inner(
         };
         return Checked::Refuse { refused, spend: carried };
     }
-    let mut frame = stripping_prompt_meta(&object).unwrap_or_else(|| object.clone());
+    let mut frame = object;
+    strip_prompt_meta_in_place(&mut frame);
     let mut facts = Facts {
         is_first: state.is_first,
         method: method.clone(),
@@ -496,13 +494,14 @@ fn check_frame_inner(
         ..Facts::default()
     };
     if !state.is_first {
-        let taken = take_gesture_ticket(&frame);
-        frame = taken.object;
+        let taken = take_gesture_ticket_in_place(&mut frame);
         facts.other_meta = taken.other_meta;
         facts.other_meta_keys = taken.other_meta_keys;
+        let frame_params = frame.get("params").and_then(Value::as_object).unwrap_or(&empty);
         if taken.ticket.is_some() {
-            facts.pick = Some(GesturePick::new(method.as_deref(), params));
-            facts.session_id = params.get("sessionId").and_then(Value::as_str).map(str::to_owned);
+            facts.pick = Some(GesturePick::new(method.as_deref(), frame_params));
+            facts.session_id =
+                frame_params.get("sessionId").and_then(Value::as_str).map(str::to_owned);
         }
         facts.ticket = taken.ticket;
         facts.needs_gesture = needs_gesture(&frame, |p, o| options.is_deny(p, o));
@@ -530,14 +529,16 @@ fn check_frame_inner(
                 session_id: facts.session_id.as_deref(),
             });
             let question_allow = method.as_deref() == Some("_acpmux/permission_respond")
-                && params.get("answers").is_some_and(Value::is_object)
-                && params.get("permissionId").and_then(Value::as_str).is_some_and(|permission| {
-                    options.question_keys(permission).is_some()
-                        && params
-                            .get("optionId")
-                            .and_then(Value::as_str)
-                            .is_some_and(|option| options.is_known_allow(permission, option))
-                });
+                && frame_params.get("answers").is_some_and(Value::is_object)
+                && frame_params.get("permissionId").and_then(Value::as_str).is_some_and(
+                    |permission| {
+                        options.question_keys(permission).is_some()
+                            && frame_params
+                                .get("optionId")
+                                .and_then(Value::as_str)
+                                .is_some_and(|option| options.is_known_allow(permission, option))
+                    },
+                );
             facts.redeemed_answer =
                 origin.filter(|origin| *origin == AnswerTicketOrigin::Click || question_allow);
         }
@@ -552,17 +553,18 @@ fn check_frame_inner(
         }
         facts.needs_path_check = needs_path_check(&frame);
         if method.as_deref() == Some("_acpmux/attach")
-            && let Some(session) = params.get("sessionId").and_then(Value::as_str)
+            && let Some(session) = frame_params.get("sessionId").and_then(Value::as_str)
             && !state.scope.contains(session)
         {
             facts.attach_session = Some(session.to_owned());
         }
         if let Some(m) = method.as_deref()
             && contains(&p.source_scoped, m)
-            && !state.scope.holds_source(params)
+            && !state.scope.holds_source(frame_params)
         {
             facts.foreign_source = true;
-            facts.handoff_id = params.get("handoffId").and_then(Value::as_str).map(str::to_owned);
+            facts.handoff_id =
+                frame_params.get("handoffId").and_then(Value::as_str).map(str::to_owned);
         }
         facts.harness_enable = method.as_deref() == Some("_acpmux/harness_enable");
         facts.starts_local_session = method.as_deref() == Some("session/new") && !state.remote_wire;
@@ -612,7 +614,10 @@ pub fn needs_path_check(object: &Map<String, Value>) -> bool {
 pub fn config_value_text(object: &Map<String, Value>) -> String {
     match object.get("params").and_then(|p| p.get("value")) {
         None => String::new(),
-        Some(value) => serde_json::to_string(value).unwrap_or_default().replace('/', "\\/"),
+        Some(value) => {
+            let encoded = serde_json::to_string(value).unwrap_or_default();
+            if encoded.contains('/') { encoded.replace('/', "\\/") } else { encoded }
+        }
     }
 }
 
@@ -621,10 +626,11 @@ pub fn config_value_text(object: &Map<String, Value>) -> String {
 /// None when it does not encode: the host refuses the frame
 /// ([`Refusal::InvalidFrame`], as Swift's `sendNow`), never sends an empty one.
 pub fn encode(frame: &Map<String, Value>, relay_id: Option<i64>) -> Option<String> {
+    let Some(id) = relay_id else {
+        return serde_json::to_string(frame).ok();
+    };
     let mut copy = frame.clone();
-    if let Some(id) = relay_id {
-        copy.insert("id".into(), Value::from(id));
-    }
+    copy.insert("id".into(), Value::from(id));
     serde_json::to_string(&copy).ok()
 }
 

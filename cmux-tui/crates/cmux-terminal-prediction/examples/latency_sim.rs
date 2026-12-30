@@ -43,8 +43,9 @@ impl Random {
 
     /// Uniform in `low..=high`.
     fn range(&mut self, low: i64, high: i64) -> i64 {
-        let span = u64::try_from(high - low + 1).unwrap_or(1);
-        low + i64::try_from(self.next() % span).unwrap_or(0)
+        let span = u64::try_from(high.saturating_sub(low).saturating_add(1)).unwrap_or(1).max(1);
+        let offset = i64::try_from(self.next().checked_rem(span).unwrap_or(0)).unwrap_or(0);
+        low.saturating_add(offset)
     }
 }
 
@@ -79,25 +80,30 @@ fn simulate(rtt_ms: i64, jitter_ms: i64, loss_percent: u64, seed: u64) -> Outcom
     let mut word_left = random.range(4, 8);
     let mut last_echo: u64 = 0;
     for _ in 0..KEYS {
-        clock += u64::try_from(random.range(80_000, 160_000)).unwrap_or(120_000);
+        clock =
+            clock.saturating_add(u64::try_from(random.range(80_000, 160_000)).unwrap_or(120_000));
         let byte = if word_left == 0 {
             word_left = random.range(4, 8);
             b' '
         } else {
-            word_left -= 1;
-            b'a' + u8::try_from(random.range(0, 25)).unwrap_or(0)
+            word_left = word_left.saturating_sub(1);
+            b'a'.wrapping_add(u8::try_from(random.range(0, 25)).unwrap_or(0))
         };
-        let mut trip =
-            (rtt_ms * 1000 + random.range(-jitter_ms * 1000, jitter_ms * 1000)).max(1000);
-        let retransmit = (rtt_ms * 2000).max(200_000);
+        let jitter_us = jitter_ms.saturating_mul(1000);
+        let mut trip = rtt_ms
+            .saturating_mul(1000)
+            .saturating_add(random.range(jitter_us.saturating_neg(), jitter_us))
+            .max(1000);
+        let retransmit = rtt_ms.saturating_mul(2000).max(200_000);
         for _leg in 0..2 {
-            while random.next() % 100 < loss_percent {
-                trip += retransmit;
+            while random.next().checked_rem(100).unwrap_or(0) < loss_percent {
+                trip = trip.saturating_add(retransmit);
             }
         }
         // The remote reads and replies in order: an echo never overtakes the
         // one before it.
-        let arrival = (clock + u64::try_from(trip).unwrap_or(0)).max(last_echo + 1);
+        let arrival =
+            clock.saturating_add(u64::try_from(trip).unwrap_or(0)).max(last_echo.saturating_add(1));
         last_echo = arrival;
         typed_at.push(clock);
         bytes.push(byte);
@@ -105,37 +111,42 @@ fn simulate(rtt_ms: i64, jitter_ms: i64, loss_percent: u64, seed: u64) -> Outcom
     }
 
     let mut events: Vec<(u64, u8, Event)> = Vec::new();
-    for key in 0..KEYS {
-        events.push((typed_at[key], 1, Event::Key(key)));
-        events.push((echo_at[key], 0, Event::Echo(key)));
+    for (key, (&t_in, &t_echo)) in typed_at.iter().zip(&echo_at).enumerate() {
+        events.push((t_in, 1, Event::Key(key)));
+        events.push((t_echo, 0, Event::Echo(key)));
     }
-    let end = last_echo + 2_000_000;
+    let end = last_echo.saturating_add(2_000_000);
     let mut frame = FRAME_US;
     while frame < end {
         events.push((frame, 2, Event::Frame));
-        frame += FRAME_US;
+        frame = frame.saturating_add(FRAME_US);
     }
     events.sort_by_key(|&(time, order, _)| (time, order));
 
     let mut engine = TerminalPredictionEngine::new(PredictionConfiguration::default(), true, true);
     let mut shown_at: Vec<Option<u64>> = vec![None; KEYS];
-    let mut withdrawals = 0;
+    let mut withdrawals = 0usize;
     for &(time, _, event) in &events {
         let before = speculative_count(&engine);
         let confirmed = match event {
             Event::Key(key) => {
-                if engine.typed(Some(bytes[key]), us(time)) {
+                if let Some(&b) = bytes.get(key)
+                    && engine.typed(Some(b), us(time))
+                {
                     let newest = engine.glyphs().last().copied();
-                    if newest.is_some_and(|g| {
-                        g.standing == Standing::Speculative && g.character == bytes[key]
-                    }) {
-                        shown_at[key] = Some(time);
+                    if newest
+                        .is_some_and(|g| g.standing == Standing::Speculative && g.character == b)
+                        && let Some(slot) = shown_at.get_mut(key)
+                    {
+                        *slot = Some(time);
                     }
                 }
                 0
             }
             Event::Echo(key) => {
-                engine.observed_output(&[bytes[key]], us(time));
+                if let Some(&b) = bytes.get(key) {
+                    engine.observed_output(&[b], us(time));
+                }
                 1
             }
             Event::Frame => {
@@ -143,16 +154,19 @@ fn simulate(rtt_ms: i64, jitter_ms: i64, loss_percent: u64, seed: u64) -> Outcom
                 0
             }
         };
-        if speculative_count(&engine) + confirmed < before {
-            withdrawals += 1;
+        if speculative_count(&engine).saturating_add(confirmed) < before {
+            withdrawals = withdrawals.saturating_add(1);
         }
     }
 
     let frame = FRAME_US as f64 / 1000.0;
-    let ms = |from: u64, to: u64| (to - from) as f64 / 1000.0 + frame;
-    let without: Vec<f64> = (0..KEYS).map(|k| ms(typed_at[k], echo_at[k])).collect();
-    let with: Vec<f64> = (0..KEYS)
-        .map(|k| ms(typed_at[k], shown_at[k].unwrap_or(echo_at[k]).min(echo_at[k])))
+    let ms = |from: u64, to: u64| to.saturating_sub(from) as f64 / 1000.0 + frame;
+    let without: Vec<f64> = typed_at.iter().zip(&echo_at).map(|(&t, &e)| ms(t, e)).collect();
+    let with: Vec<f64> = typed_at
+        .iter()
+        .zip(&echo_at)
+        .zip(&shown_at)
+        .map(|((&t, &e), &s)| ms(t, s.unwrap_or(e).min(e)))
         .collect();
     Outcome {
         without,
@@ -162,9 +176,13 @@ fn simulate(rtt_ms: i64, jitter_ms: i64, loss_percent: u64, seed: u64) -> Outcom
     }
 }
 
-fn percentile(sorted: &[f64], p: f64) -> f64 {
-    let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
-    sorted[rank.clamp(1, sorted.len()) - 1]
+fn percentile(sorted: &[f64], p_scaled: usize) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let rank = sorted.len().saturating_mul(p_scaled).div_ceil(100);
+    let idx = rank.clamp(1, sorted.len()).saturating_sub(1);
+    sorted.get(idx).copied().unwrap_or(0.0)
 }
 
 fn summary(values: &[f64]) -> String {
@@ -172,10 +190,10 @@ fn summary(values: &[f64]) -> String {
     sorted.sort_by(f64::total_cmp);
     format!(
         "{:>7.1} {:>7.1} {:>7.1} {:>7.1}",
-        percentile(&sorted, 50.0),
-        percentile(&sorted, 95.0),
-        percentile(&sorted, 99.0),
-        sorted[sorted.len() - 1]
+        percentile(&sorted, 50),
+        percentile(&sorted, 95),
+        percentile(&sorted, 99),
+        sorted.last().copied().unwrap_or(0.0)
     )
 }
 
@@ -187,25 +205,28 @@ fn cost(count: usize) -> ((u128, u128), (u128, u128)) {
     let mut output = Vec::with_capacity(count);
     let mut now: u64 = 1_000_000_000;
     for index in 0..count {
-        let byte = b'a' + u8::try_from(index % 26).unwrap_or(0);
-        now += 120_000_000;
+        let byte = b'a'.wrapping_add(u8::try_from(index.checked_rem(26).unwrap_or(0)).unwrap_or(0));
+        now = now.saturating_add(120_000_000);
         let started = Instant::now();
         // SAFETY: `handle` is live; the byte outlives the call.
         unsafe { cmux_terminal_prediction_sent(handle, &byte, 1, now) };
         input.push(started.elapsed().as_nanos());
-        now += 70_000_000;
+        now = now.saturating_add(70_000_000);
         let started = Instant::now();
         // SAFETY: as above.
         unsafe { cmux_terminal_prediction_output(handle, &byte, 1, now) };
         output.push(started.elapsed().as_nanos());
         // SAFETY: as above.
-        unsafe { cmux_terminal_prediction_presented_frame(handle, now + 1_000_000) };
+        unsafe { cmux_terminal_prediction_presented_frame(handle, now.saturating_add(1_000_000)) };
     }
     // SAFETY: from `cmux_terminal_prediction_new`, freed once.
     unsafe { cmux_terminal_prediction_free(handle) };
     let quantiles = |mut samples: Vec<u128>| {
         samples.sort_unstable();
-        (samples[samples.len() / 2], samples[samples.len() * 99 / 100])
+        let p50 = samples.get(samples.len() >> 1).copied().unwrap_or(0);
+        let p99_idx = samples.len().saturating_mul(99).checked_div(100).unwrap_or(0);
+        let p99 = samples.get(p99_idx).copied().unwrap_or(0);
+        (p50, p99)
     };
     (quantiles(input), quantiles(output))
 }
@@ -219,8 +240,9 @@ fn main() {
         "{:<12} {:<13} {:>7} {:>7} {:>7} {:>7}  {:>9} {:>11}",
         "rtt", "mode", "p50", "p95", "p99", "max", "predicted", "withdrawals"
     );
-    for (rtt, jitter, loss) in
-        [20, 50, 150, 300].into_iter().flat_map(|rtt| [0, 2, 5].map(|loss| (rtt, rtt / 10, loss)))
+    for (rtt, jitter, loss) in [20i64, 50, 150, 300]
+        .into_iter()
+        .flat_map(|rtt| [0u64, 2, 5].map(|loss| (rtt, rtt.checked_div(10).unwrap_or(0), loss)))
     {
         let outcome = simulate(rtt, jitter, loss, 0x5EED ^ u64::try_from(rtt).unwrap_or(0));
         let label = format!("{rtt}±{jitter} {loss}%");
