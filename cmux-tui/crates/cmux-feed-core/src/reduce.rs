@@ -151,9 +151,9 @@ impl Feed {
                 .get(index)
                 .is_some_and(|item| item.state == ItemState::Open && item.is_unread())
         });
-        let outcome = match target {
-            Some(index) => {
-                let item = Arc::make_mut(&mut self.items[index]);
+        let outcome = match target.and_then(|index| self.items.get_mut(index)) {
+            Some(slot) => {
+                let item = Arc::make_mut(slot);
                 // A program's own notice (OSC 9/777/7501) for the event its agent's hook just
                 // posted is the same event told twice (Claude Code reports both): the hook's
                 // text, which names the agent and carries its details, stays.

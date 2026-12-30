@@ -163,5 +163,92 @@ class RunAllTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
 
 
+
+class ParallelIsolatedTests(unittest.TestCase):
+    def test_parallel_jobs_runs_concurrently_and_collects_failures(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            core_root = root / "crates" / "cmux-tui-core"
+            (core_root / "src").mkdir(parents=True)
+            ran = root / "ran.log"
+            binary = root / "cmux_tui_core-fake"
+            binary.write_text(
+                "#!/usr/bin/env bash\n"
+                'if [ "$1" = --list ]; then\n'
+                '  [ "$2" = --ignored ] && exit 0\n'
+                '  printf "t1: test\\nt2: test\\nt3: test\\nt4: test\\n"\n'
+                '  exit 0\n'
+                'fi\n'
+                "sleep 0.25\n"
+                f'echo "$1" >> "{ran}"\n'
+                'if [ "$1" = t2 ]; then echo "test t2 ... FAILED"; exit 101; fi\n'
+                'echo "test $1 ... ok"\n',
+                encoding="utf-8",
+            )
+            binary.chmod(0o755)
+            messages = root / "messages.jsonl"
+            messages.write_text(
+                json.dumps({
+                    "reason": "compiler-artifact",
+                    "profile": {"test": True},
+                    "target": {"kind": ["lib"], "src_path": str(core_root / "src" / "lib.rs")},
+                    "executable": str(binary),
+                }) + "\n",
+                encoding="utf-8",
+            )
+            t0 = time.monotonic()
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "--jobs", "4", str(messages), str(core_root)],
+                check=False, capture_output=True, text=True,
+            )
+            elapsed = time.monotonic() - t0
+            self.assertEqual(result.returncode, 101, result.stdout + result.stderr)
+            self.assertEqual(sorted(ran.read_text().split()), ["t1", "t2", "t3", "t4"])
+            self.assertLess(elapsed, 0.85, f"expected 4x parallel speedup, took {elapsed:.2f}s")
+            self.assertIn("Passed 3 isolated cmux-tui-core tests", result.stdout)
+            self.assertIn("Failed 1 isolated cmux-tui-core tests", result.stderr)
+
+    def test_parallel_jobs_stops_submitting_after_cancel(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            core_root = root / "crates" / "cmux-tui-core"
+            (core_root / "src").mkdir(parents=True)
+            ran = root / "ran.log"
+            binary = root / "cmux_tui_core-fake"
+            binary.write_text(
+                "#!/usr/bin/env bash\n"
+                'if [ "$1" = --list ]; then\n'
+                '  [ "$2" = --ignored ] && exit 0\n'
+                '  printf "t1: test\\nt2: test\\nt3: test\\nt4: test\\nt5: test\\nt6: test\\n"\n'
+                '  exit 0\n'
+                'fi\n'
+                f'echo "$1" >> "{ran}"\n'
+                'if [ "$1" = t1 ]; then exit 143; fi\n'
+                "sleep 0.1\n"
+                'echo "test $1 ... ok"\n',
+                encoding="utf-8",
+            )
+            binary.chmod(0o755)
+            messages = root / "messages.jsonl"
+            messages.write_text(
+                json.dumps({
+                    "reason": "compiler-artifact",
+                    "profile": {"test": True},
+                    "target": {"kind": ["lib"], "src_path": str(core_root / "src" / "lib.rs")},
+                    "executable": str(binary),
+                }) + "\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "--jobs", "2", str(messages), str(core_root)],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
+            ran_tests = ran.read_text().split()
+            self.assertIn("t1", ran_tests)
+            self.assertLessEqual(len(ran_tests), 2, f"submitted past cancel: {ran_tests}")
+
 if __name__ == "__main__":
     unittest.main()

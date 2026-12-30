@@ -24,7 +24,7 @@ class MemoryStore:
         self.records = {}
         self.before_write = None
 
-    def read(self, key):
+    def read(self, key, *, timeout=None, attempts=None):
         return self.records.get(key, (None, b"", 0))
 
     def put(self, key, body, *, etag, **_kwargs):
@@ -257,7 +257,7 @@ class GithubJsonPagingTests(unittest.TestCase):
             jobs = [{"id": i} for i in range(sizes[len(calls) - 1])]
             return Mock(stdout=json.dumps({"total_count": 0, "jobs": jobs}).encode())
 
-        with patch.dict(admission.os.environ, {"GH_TOKEN": "t"}), patch.object(admission.subprocess, "run", fake_run):
+        with patch.dict(admission.os.environ, {"GH_TOKEN": "t"}), patch.object(admission, "run_bounded", fake_run):
             pages = admission.github_json(f"{REPO}/actions/runs/1/attempts/1/jobs?per_page=100", paginate=True)
         return calls, pages
 
@@ -271,6 +271,27 @@ class GithubJsonPagingTests(unittest.TestCase):
     def test_a_list_past_the_page_cap_is_an_error_not_a_short_answer(self):
         with self.assertRaises(admission.AdmissionError):
             self.run_pages([100] * (admission.PUBLIC_MAX_JOB_PAGES + 1))
+
+    def test_pages_past_first_run_concurrently_when_total_count_is_known(self):
+        import threading
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_run(args, **_kwargs):
+            page = int(args[-1].rsplit("page=", 1)[1])
+            if page > 1:
+                barrier.wait()
+            count = 100 if page < 3 else 15
+            start = (page - 1) * 100
+            return Mock(stdout=json.dumps({
+                "total_count": 215,
+                "jobs": [{"id": start + i} for i in range(count)],
+            }).encode())
+
+        with patch.dict(admission.os.environ, {"GH_TOKEN": "t"}), patch.object(admission, "run_bounded", fake_run):
+            pages = admission.github_json(f"{REPO}/actions/runs/1/attempts/1/jobs?per_page=100", paginate=True)
+        self.assertEqual([len(p["jobs"]) for p in pages], [100, 100, 15])
+        self.assertEqual([j["id"] for p in pages for j in p["jobs"]], list(range(215)))
 
 
 class KeyTests(unittest.TestCase):
@@ -327,6 +348,25 @@ class PublicStatusTests(unittest.TestCase):
         for record in ({}, [], {"id": 100, "run_attempt": 2, "status": "completed", "conclusion": "success"}):
             with self.subTest(record=record), patch.object(admission, "public_owner_json", return_value=record):
                 self.assertIsNone(admission.public_terminal(FIRST))
+
+    def test_public_owner_response_uses_keepalive_pool_and_falls_back_anonymously_on_403(self):
+        pool = admission._public_pool()
+        self.assertIsNotNone(pool)
+        auth_headers: list[str | None] = []
+
+        def fake_req(request, timeout, follow_redirects=False):
+            self.assertFalse(follow_redirects)
+            auth = request.get_header("Authorization")
+            auth_headers.append(auth)
+            if auth:
+                return 403, b'{"message":"rate limited"}', {}
+            return 200, b'{"id":100}', {"Link": '<https://api.github.com/next>; rel="next"'}
+
+        with patch.dict(admission.os.environ, {"GH_TOKEN": "tok"}), patch.object(pool, "request", side_effect=fake_req):
+            payload, link = admission.public_owner_response(self.PATH)
+        self.assertEqual(payload, {"id": 100})
+        self.assertIn('rel="next"', link)
+        self.assertEqual(auth_headers, ["Bearer tok", None])
 
 
 if __name__ == "__main__":

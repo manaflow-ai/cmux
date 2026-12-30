@@ -26,5 +26,14 @@ export function drawTicksAfterPaint(draw: () => void): () => void {
 
 /// Draws every rail's waiting ticks now, as their frame would.
 export function drawWaitingTicksForTests(): void {
-  for (const run of [...waiting]) run();
+  const size = waiting.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const run of waiting) {
+      run();
+      return;
+    }
+  }
+  const snapshot = Array.from(waiting);
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }

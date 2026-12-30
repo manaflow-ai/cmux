@@ -8,27 +8,71 @@ import { translate } from "./i18n";
 /// The card opens Settings > Cloud > Cloud models for that family (`cloud.setUp {key, action, family}`). Once
 /// the host finds a connection, the start goes again on the click it kept, with no retyping.
 
-const setupNames = {
-  claude: "Claude",
-  codex: "Codex",
-  gemini: "Gemini",
-  antigravity: "Antigravity",
-  grok: "Grok",
-  cursor: "Cursor",
-  "github-copilot": "GitHub Copilot",
-  openrouter: "OpenRouter",
-} as const;
-
 export function cloudSetupName(family: string): string {
-  return Object.hasOwn(setupNames, family) ? setupNames[family as keyof typeof setupNames] : family;
+  switch (family) {
+    case "claude":
+      return "Claude";
+    case "codex":
+      return "Codex";
+    case "gemini":
+      return "Gemini";
+    case "antigravity":
+      return "Antigravity";
+    case "grok":
+      return "Grok";
+    case "cursor":
+      return "Cursor";
+    case "github-copilot":
+      return "GitHub Copilot";
+    case "openrouter":
+      return "OpenRouter";
+    default:
+      return family;
+  }
 }
 
 function setupFamily(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length <= 128 &&
-    value.split("/").every((part) => part.length > 0 && !/[^a-zA-Z0-9._:@-]/.test(part))
-  );
+  if (typeof value !== "string") return false;
+  const len = value.length;
+  if (len === 0 || len > 128) return false;
+  let partLen = 0;
+  for (let i = 0; i < len; i += 1) {
+    const c = value.charCodeAt(i);
+    if (c === 47) {
+      if (partLen === 0) return false;
+      partLen = 0;
+      continue;
+    }
+    if (
+      (c >= 97 && c <= 122) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 48 && c <= 57) ||
+      c === 45 ||
+      c === 46 ||
+      c === 58 ||
+      c === 64 ||
+      c === 95
+    ) {
+      partLen += 1;
+      continue;
+    }
+    return false;
+  }
+  return partLen > 0;
+}
+
+function isSetupMachine(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const len = value.length;
+  if (len === 0 || len > 128) return false;
+  for (let i = 0; i < len; i += 1) {
+    const c = value.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95 || c === 45) {
+      continue;
+    }
+    return false;
+  }
+  return true;
 }
 
 /// What the card names: the picker's agent family and its model id, when the host said one.
@@ -51,7 +95,8 @@ export const CLOUD_SETUP_LIMIT_MS = 600_000;
 
 /// The refusal's details (`{family, model}`) as the card's need; undefined for anything else.
 export function readCloudSetupNeed(details: unknown): CloudSetupNeed | undefined {
-  const raw = (details && typeof details === "object" ? details : {}) as {
+  if (!details || typeof details !== "object") return undefined;
+  const raw = details as {
     family?: unknown;
     model?: unknown;
     machine?: unknown;
@@ -59,17 +104,18 @@ export function readCloudSetupNeed(details: unknown): CloudSetupNeed | undefined
     error?: unknown;
   };
   if (!setupFamily(raw.family)) return undefined;
-  const model = typeof raw.model === "string" && raw.model.trim() ? raw.model.trim().slice(0, 128) : undefined;
-  const machine =
-    typeof raw.machine === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(raw.machine) ? raw.machine : undefined;
-  const error = typeof raw.error === "string" && raw.error.trim() ? raw.error.trim().slice(0, 240) : undefined;
-  return {
-    family: raw.family,
-    ...(model ? { model } : {}),
-    ...(machine ? { machine } : {}),
-    ...(raw.timedOut === true ? { timedOut: true } : {}),
-    ...(error ? { error } : {}),
-  };
+  const out: CloudSetupNeed = { family: raw.family };
+  if (typeof raw.model === "string") {
+    const trimmed = raw.model.trim();
+    if (trimmed) out.model = trimmed.length > 128 ? trimmed.slice(0, 128) : trimmed;
+  }
+  if (isSetupMachine(raw.machine)) out.machine = raw.machine;
+  if (raw.timedOut === true) out.timedOut = true;
+  if (typeof raw.error === "string") {
+    const trimmed = raw.error.trim();
+    if (trimmed) out.error = trimmed.length > 240 ? trimmed.slice(0, 240) : trimmed;
+  }
+  return out;
 }
 
 /// The card's single way in: open Settings > Cloud > Cloud models for the family so the person

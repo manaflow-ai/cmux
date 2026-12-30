@@ -163,7 +163,8 @@ impl ConversationStore {
                 urls.clear();
             }
         }
-        urls.insert(key.to_string(), (url.to_string(), Instant::now() + URL_REUSE));
+        let now = Instant::now();
+        urls.insert(key.to_string(), (url.to_string(), now.checked_add(URL_REUSE).unwrap_or(now)));
     }
 
     pub fn forget_cloud_url(&mut self, key: &str) {

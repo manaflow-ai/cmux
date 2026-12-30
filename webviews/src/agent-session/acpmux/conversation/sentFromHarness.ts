@@ -63,7 +63,7 @@ export function sentFrom(msg: unknown): SentFrom | undefined {
   const harness = field(claimed?.harness);
   if (!harness) return undefined;
   const raw = typeof record.checked === "object" && record.checked !== null ? record.checked : undefined;
-  let checked: { harness?: string; app?: string; signedBy?: string } | undefined;
+  let checked: SentFrom["checked"];
   if (raw) {
     const checkedHarness = field(raw.harness);
     const checkedApp = field(raw.app);
