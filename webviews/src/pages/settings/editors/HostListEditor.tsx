@@ -7,6 +7,16 @@ import { t, text } from "../strings";
 import { isHost } from "../validate";
 import type { EditorProps } from "./types";
 
+const EMPTY_HOSTS: string[] = [];
+
+function toHostList(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) return EMPTY_HOSTS;
+  for (let i = 0; i < value.length; i += 1) {
+    if (typeof value[i] !== "string") return value.map(String);
+  }
+  return value as string[];
+}
+
 /** Host tokens: Return or comma adds, Backspace in an empty field removes the last one. A free-text
  * `string_list` (URL rules such as `re:^https://a,b`) takes any text and only Return adds. The empty
  * field shows the row's own placeholder; without one a host list shows its host example and a
@@ -19,12 +29,13 @@ export function HostListEditor({ row, value, disabled, labelId }: EditorProps) {
     : freeText
       ? undefined
       : t("settingsPage.hostPlaceholder");
-  const hosts = Array.isArray(value) ? value.map(String) : [];
+  const hosts = toHostList(value);
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
   const write = (next: string[]) => void store.set(row.key, next);
   const add = () => {
-    const host = freeText ? draft.trim() : draft.trim().replace(/,$/, "");
+    const trimmed = draft.trim();
+    const host = freeText || !trimmed.endsWith(",") ? trimmed : trimmed.slice(0, -1);
     if (host === "") return;
     if (!freeText && !isHost(host)) return setInvalid(true);
     setInvalid(false);

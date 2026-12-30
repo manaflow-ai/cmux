@@ -13,6 +13,7 @@ workspace = true
 # staticlib: linked into the Cloud Tunnel system extension
 # (scripts/cmux-next/build-wg-tun.sh). rlib: the crate's own tests.
 [lib]
+doctest = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]

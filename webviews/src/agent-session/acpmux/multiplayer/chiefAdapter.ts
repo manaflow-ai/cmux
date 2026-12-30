@@ -25,18 +25,82 @@ export function chiefPresence(
   typing: readonly string[],
   viewing: readonly string[] = [],
 ): ChatPresence {
-  const pick = (ids: readonly string[]) => {
-    const seen = new Set<string>();
-    const out: Participant[] = [];
-    for (const id of ids) {
-      if (id === me || seen.has(id)) continue;
-      seen.add(id);
+  const typingLen = typing.length;
+  const viewingLen = viewing.length;
+  if (typingLen === 0 && viewingLen === 0) return { viewing: [], typing: [] };
+
+  const typers: Participant[] = [];
+  let typerRawIds: string[] | undefined;
+  let typerById: Map<string, Participant> | undefined;
+  let singleTyperId: string | undefined;
+  let singleTyper: Participant | undefined;
+
+  if (typingLen === 1) {
+    const id = typing[0]!;
+    if (id !== me) {
       const person = chiefParticipant(members.get(id));
-      if (person) out.push(person);
+      if (person) {
+        typers.push(person);
+        singleTyperId = id;
+        singleTyper = person;
+      }
     }
-    return out;
-  };
-  const typers = pick(typing);
-  const here = pick([...viewing, ...typing]);
+  } else if (typingLen > 1) {
+    const seenTyping = new Set<string>();
+    for (let i = 0; i < typingLen; i += 1) {
+      const id = typing[i]!;
+      if (id === me || seenTyping.has(id)) continue;
+      seenTyping.add(id);
+      const person = chiefParticipant(members.get(id));
+      if (person) {
+        typers.push(person);
+        if (viewingLen > 0) {
+          if (!typerById) {
+            typerById = new Map();
+            typerRawIds = [];
+          }
+          typerById.set(id, person);
+          typerRawIds!.push(id);
+        }
+      }
+    }
+  }
+
+  if (viewingLen === 0) {
+    return { viewing: typers.length === 0 ? [] : typers.slice(), typing: typers };
+  }
+
+  const here: Participant[] = [];
+  if (viewingLen === 1 && typers.length === 0) {
+    const id = viewing[0]!;
+    if (id !== me) {
+      const person = chiefParticipant(members.get(id));
+      if (person) here.push(person);
+    }
+    return { viewing: here, typing: typers };
+  }
+
+  const seenHere = new Set<string>();
+  for (let i = 0; i < viewingLen; i += 1) {
+    const id = viewing[i]!;
+    if (id === me || seenHere.has(id)) continue;
+    seenHere.add(id);
+    const reused = typerById ? typerById.get(id) : id === singleTyperId ? singleTyper : undefined;
+    const person = reused ?? chiefParticipant(members.get(id));
+    if (person) here.push(person);
+  }
+  if (singleTyper !== undefined && singleTyperId !== undefined) {
+    if (!seenHere.has(singleTyperId)) {
+      here.push(singleTyper);
+    }
+  } else if (typerRawIds) {
+    for (let i = 0; i < typerRawIds.length; i += 1) {
+      const rawId = typerRawIds[i]!;
+      if (!seenHere.has(rawId)) {
+        seenHere.add(rawId);
+        here.push(typers[i]!);
+      }
+    }
+  }
   return { viewing: here, typing: typers };
 }

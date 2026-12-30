@@ -100,15 +100,27 @@ enum PaneToolbarHeaderGlyph {
         let box: CGFloat
     }
 
-    @MainActor private final class ButtonGlyphCache {
-        private static let maxEntries = 16
+    @MainActor final class ButtonGlyphCache {
+        private let maxEntries: Int
         private var entries: [CacheKey: NSImage] = [:]
+        private var order: [CacheKey] = []
+        private(set) var missCount = 0
+        var count: Int { entries.count }
+
+        init(maxEntries: Int = 16) {
+            self.maxEntries = max(1, maxEntries)
+        }
 
         func resolve(name: String, box: CGFloat, make: (String, CGFloat) -> NSImage?) -> NSImage? {
             let key = CacheKey(name: name, box: box)
             if let cached = entries[key] { return cached }
+            missCount += 1
             guard let made = make(name, box) else { return nil }
-            if entries.count >= Self.maxEntries { entries.removeAll(keepingCapacity: true) }
+            if order.count >= maxEntries {
+                let evicted = order.removeFirst()
+                entries.removeValue(forKey: evicted)
+            }
+            order.append(key)
             entries[key] = made
             return made
         }

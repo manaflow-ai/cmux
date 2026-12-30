@@ -22,6 +22,7 @@ binding field. Otherwise the file says why, and the crops still printed are for 
 
 Prints `HOST_CROP VIEWER_CROP` (each X,Y,W,H) and exits 0 when verified; exits 1 when not.
 """
+from __future__ import annotations
 
 import importlib.util
 import json

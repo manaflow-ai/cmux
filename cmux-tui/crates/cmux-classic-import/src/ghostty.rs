@@ -100,7 +100,7 @@ impl Snapshot<'_> {
             return Err(io::Error::other("expected a regular Ghostty configuration file or asset"));
         }
         let limit = if config { self.remaining.min(4 * 1024 * 1024) } else { self.remaining };
-        let mut reader = file.take(limit + 1);
+        let mut reader = file.take(limit.saturating_add(1));
         let target = self.stage.join(name);
         if !config {
             let copied = io::copy(&mut reader, &mut File::create(target)?)?;
@@ -170,7 +170,7 @@ impl Snapshot<'_> {
         if size > limit {
             return Err(io::Error::other("Classic terminal settings exceed the import size limit"));
         }
-        self.remaining -= size;
+        self.remaining = self.remaining.saturating_sub(size);
         Ok(())
     }
 

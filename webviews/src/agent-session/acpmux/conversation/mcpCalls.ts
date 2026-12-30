@@ -151,16 +151,58 @@ const VERBS: Record<string, McpAction> = {
   close: "delete",
 };
 
+function isWordSeparator(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  return c === 95 || c === 46 || c === 45 || c === 47 || c === 58 || isWsChar(text, index);
+}
+
+function isCamelBreak(prev: number, cur: number): boolean {
+  return cur >= 65 && cur <= 90 && ((prev >= 97 && prev <= 122) || (prev >= 48 && prev <= 57));
+}
+
 function words(tool: string): string[] {
-  return tool
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .split(/[\s_.\-/:]+/)
-    .filter(Boolean)
-    .map((word) => word.toLowerCase());
+  const out: string[] = [];
+  const len = tool.length;
+  let i = 0;
+  while (i < len) {
+    while (i < len && isWordSeparator(tool, i)) i += 1;
+    if (i >= len) break;
+    const start = i;
+    let prev = tool.charCodeAt(i);
+    i += 1;
+    while (i < len) {
+      if (isWordSeparator(tool, i)) break;
+      const cur = tool.charCodeAt(i);
+      if (isCamelBreak(prev, cur)) break;
+      prev = cur;
+      i += 1;
+    }
+    out.push(tool.slice(start, i).toLowerCase());
+  }
+  return out;
+}
+
+function firstWord(tool: string): string {
+  const len = tool.length;
+  let i = 0;
+  while (i < len && isWordSeparator(tool, i)) i += 1;
+  if (i >= len) return "";
+  const start = i;
+  let prev = tool.charCodeAt(i);
+  i += 1;
+  while (i < len) {
+    if (isWordSeparator(tool, i)) break;
+    const cur = tool.charCodeAt(i);
+    if (isCamelBreak(prev, cur)) break;
+    prev = cur;
+    i += 1;
+  }
+  return tool.slice(start, i).toLowerCase();
 }
 
 export function mcpAction(call: McpCall): McpAction {
-  return VERBS[words(call.tool)[0] ?? ""] ?? "call";
+  const head = firstWord(call.tool);
+  return (Object.hasOwn(VERBS, head) ? VERBS[head] : undefined) ?? "call";
 }
 
 /// Whether a parsed MCP call is explicitly observational, regardless of its generic ACP kind. The first verb supplies the parsed
@@ -202,12 +244,16 @@ const MCP_MUTATING_WORDS = new Set([
 
 export function mcpIsObservational(call: McpCall): boolean {
   const tokens = words(call.tool);
-  const action = mcpAction(call);
-  return (
-    (action === "read" || action === "list" || action === "search") &&
-    !tokens.slice(1).some((token) => MCP_MUTATING_WORDS.has(token) || VERBS[token] === "message") &&
-    !tokens.slice(1).some((token) => VERBS[token] !== undefined && !["read", "list", "search"].includes(VERBS[token]!))
-  );
+  const head = tokens[0] ?? "";
+  const action = (Object.hasOwn(VERBS, head) ? VERBS[head] : undefined) ?? "call";
+  if (action !== "read" && action !== "list" && action !== "search") return false;
+  for (let i = 1; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (MCP_MUTATING_WORDS.has(token)) return false;
+    const verb = Object.hasOwn(VERBS, token) ? VERBS[token] : undefined;
+    if (verb !== undefined && verb !== "read" && verb !== "list" && verb !== "search") return false;
+  }
+  return true;
 }
 
 /// Arguments that name what a call acts on, in the order they are tried.
@@ -234,43 +280,59 @@ const ID_KEY = /^(?:id|[a-zA-Z]+_id|[a-z]+Id)$/;
 /// Ids to titles, from objects in the run's MCP requests and responses that carry both
 /// (`{"id": "01a1…", "title": "Coordination hub"}`), so a call that names only an id reads by title.
 export type McpNames = ReadonlyMap<string, string>;
-export const McpNamesContext = createContext<McpNames>(new Map());
+const EMPTY_MCP_NAMES: McpNames = new Map();
+export const McpNamesContext = createContext<McpNames>(EMPTY_MCP_NAMES);
 
 const namesCache = new WeakMap<Tool, [string, string][]>();
 /// Responses larger than this are not searched for names: a label must stay cheap to draw.
 const NAMES_MAX_CHARS = 256_000;
 
+function collectMcpPairs(pairs: [string, string][], value: unknown, depth: number): void {
+  if (depth > 6 || pairs.length > 200) return;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) collectMcpPairs(pairs, value[i], depth + 1);
+  } else if (isRecord(value)) {
+    const id = value.id ?? value.threadId ?? value.thread_id;
+    const title = value.title ?? value.name;
+    if (typeof id === "string" && typeof title === "string" && title.trim()) {
+      pairs.push([id, cleanText(title).trim()]);
+    }
+    for (const key in value) {
+      if (Object.hasOwn(value, key)) collectMcpPairs(pairs, value[key], depth + 1);
+    }
+  }
+}
+
 export function mcpNames(items: readonly AcpmuxActivity[] | undefined): McpNames {
-  const names = new Map<string, string>();
-  for (const item of items ?? []) {
-    const tool = item.tool;
+  if (!items || items.length === 0) return EMPTY_MCP_NAMES;
+  let names: Map<string, string> | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
     if (!tool) continue;
     let found = namesCache.get(tool);
     if (!found) {
       found = [];
-      if (mcpCall(tool)) {
-        const pairs = found;
-        const collect = (value: unknown, depth: number) => {
-          if (depth > 6 || pairs.length > 200) return;
-          if (Array.isArray(value)) for (const entry of value) collect(entry, depth + 1);
-          else if (isRecord(value)) {
-            const id = value.id ?? value.threadId ?? value.thread_id;
-            const title = value.title ?? value.name;
-            if (typeof id === "string" && typeof title === "string" && title.trim())
-              pairs.push([id, cleanText(title).trim()]);
-            for (const entry of Object.values(value)) collect(entry, depth + 1);
-          }
-        };
-        if ((tool.output?.length ?? 0) <= NAMES_MAX_CHARS) collect(deepClean(mcpValue(tool.output)), 0);
-        collect(mcpCall(tool)!.args, 0);
+      const parsed = mcpCall(tool);
+      if (parsed) {
+        if ((tool.output?.length ?? 0) <= NAMES_MAX_CHARS) collectMcpPairs(found, deepClean(mcpValue(tool.output)), 0);
+        collectMcpPairs(found, parsed.args, 0);
       }
       namesCache.set(tool, found);
     }
-    for (const [id, title] of found) if (!names.has(id)) names.set(id, title);
+    if (found.length === 0) continue;
+    names ??= new Map<string, string>();
+    for (let j = 0; j < found.length; j += 1) {
+      const pair = found[j]!;
+      if (!names.has(pair[0])) names.set(pair[0], pair[1]);
+    }
   }
+  if (!names) return EMPTY_MCP_NAMES;
   // A run whose names did not change gets the same map back: a chunk streamed to one call leaves
   // the context every MCP row reads (McpNamesContext) as it was, so no other row draws again.
-  for (const prior of recentNames) if (sameNames(prior, names)) return prior;
+  for (let i = 0; i < recentNames.length; i += 1) {
+    const prior = recentNames[i]!;
+    if (sameNames(prior, names)) return prior;
+  }
   recentNames.unshift(names);
   if (recentNames.length > RECENT_NAMES) recentNames.pop();
   return names;
@@ -312,7 +374,8 @@ export function mcpRawName(tool: Tool, call: McpCall): string {
 
 /// An MCP server's name in plain words: `codex_apps` reads "codex apps".
 const SERVER_UNDERSCORES_RE = /_+/g;
-const EMPTY_MCP_NAMES: McpNames = new Map();
+const WHITESPACE_RUN_RE = /\s+/g;
+const TRAILING_NEWLINE_RE = /\n\s*$/;
 
 function serverWords(server: string): string {
   return server.replace(SERVER_UNDERSCORES_RE, " ").trim() || server;
@@ -337,7 +400,7 @@ export function mcpTitleName(title: string): string | undefined {
 /// A call no friendlier line names, as Claude Code words it: "Using repo: repo grep" while it runs,
 /// "Used repo: repo grep" once done (Leo, 2026-11-03: "comparing claude code's to ours, we're not
 /// faithfully following how they're doing stuff"). The tool part is its words and what it acts on.
-export function mcpUsing(t: Translate, call: McpCall, running: boolean, names: McpNames = new Map()): string {
+export function mcpUsing(t: Translate, call: McpCall, running: boolean, names: McpNames = EMPTY_MCP_NAMES): string {
   const target = mcpTarget(call, names);
   const tool = `${words(call.tool).join(" ") || call.tool}${target ? ` ${target}` : ""}`;
   return t(running ? "tools.mcp.using" : "tools.mcp.used", { server: serverWords(call.server), tool });
@@ -358,12 +421,20 @@ const QUERY_KEYS = ["query", "q", "pattern", "regex", "search", "text"];
 /// A call's tool words without the server's name it repeats (`repo` + `repo_grep` reads "grep"),
 /// and what those words do (`PLAIN_VERBS`).
 function plainWords(call: McpCall): { words: string[]; action: McpAction } {
-  const server = new Set(words(call.server));
+  const serverTokens = words(call.server);
   const all = words(call.tool);
   let at = 0;
-  while (at < all.length - 1 && server.has(all[at]!)) at += 1;
-  const rest = all.slice(at);
-  return { words: rest, action: PLAIN_VERBS[rest[0] ?? ""] ?? "call" };
+  if (serverTokens.length <= 2) {
+    const s0 = serverTokens[0];
+    const s1 = serverTokens[1];
+    while (at < all.length - 1 && (all[at] === s0 || all[at] === s1)) at += 1;
+  } else {
+    const server = new Set(serverTokens);
+    while (at < all.length - 1 && server.has(all[at]!)) at += 1;
+  }
+  const rest = at === 0 ? all : all.slice(at);
+  const head = rest[0] ?? "";
+  return { words: rest, action: (Object.hasOwn(PLAIN_VERBS, head) ? PLAIN_VERBS[head] : undefined) ?? "call" };
 }
 
 /// The plain arm of tool-row-words: a verb and what it acted on, the server named once: "Searched
@@ -379,16 +450,30 @@ function plainLabel(t: Translate, calls: readonly McpCall[], names: McpNames): s
   const n = calls.length;
   const times = (line: string) => (n > 1 ? `${line} ×${n}` : line);
   if (action === "search") {
-    const queries = new Set(
-      calls.map((call) => {
-        const callArgs = isRecord(call.args) ? call.args : {};
-        const key = QUERY_KEYS.find(
-          (name) => typeof callArgs[name] === "string" && String(callArgs[name]).trim() !== "",
-        );
-        return key ? String(callArgs[key]).replace(/\s+/g, " ").trim() : undefined;
-      }),
-    );
-    const query = queries.size === 1 ? [...queries][0] : undefined;
+    let query: string | undefined;
+    for (let i = 0; i < n; i += 1) {
+      const callArgs = calls[i]!.args;
+      let found: string | undefined;
+      if (isRecord(callArgs)) {
+        for (let k = 0; k < QUERY_KEYS.length; k += 1) {
+          const raw = callArgs[QUERY_KEYS[k]!];
+          if (typeof raw === "string" && raw.trim() !== "") {
+            found = raw.replace(WHITESPACE_RUN_RE, " ").trim();
+            break;
+          }
+        }
+      }
+      if (found === undefined) {
+        query = undefined;
+        break;
+      }
+      if (i === 0) {
+        query = found;
+      } else if (found !== query) {
+        query = undefined;
+        break;
+      }
+    }
     if (query && query.length <= 120) return times(t("tools.mcp.searchedFor", { server, query }));
     return times(t("tools.mcp.search", { target: server }));
   }
@@ -456,7 +541,7 @@ export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpName
 export function mcpDescription(call: McpCall): string | undefined {
   const value = call.description?.trim() || (isRecord(call.args) ? call.args.description : undefined);
   if (typeof value !== "string") return undefined;
-  const line = value.replace(/\s+/g, " ").trim();
+  const line = value.replace(WHITESPACE_RUN_RE, " ").trim();
   return line || undefined;
 }
 
@@ -574,7 +659,7 @@ export function cleanText(text: string): string {
     for (let found = true; found;) {
       const end = TRAILING_BLOCK.exec(out);
       found = Boolean(end);
-      if (end) out = `${out.slice(0, end.index)}${/\n\s*$/.test(end[0]) ? "\n" : ""}`;
+      if (end) out = `${out.slice(0, end.index)}${TRAILING_NEWLINE_RE.test(end[0]) ? "\n" : ""}`;
     }
   }
   return out;
@@ -591,22 +676,56 @@ function deepClean(value: unknown, depth = 0): unknown {
     }
     return cleanText(value);
   }
-  if (Array.isArray(value)) return value.map((entry) => deepClean(entry, depth + 1));
-  if (isRecord(value)) {
-    const out: Record<string, unknown> = {};
-    for (const key in value) {
-      if (Object.hasOwn(value, key)) out[key] = deepClean(value[key], depth + 1);
+  if (Array.isArray(value)) {
+    let out: unknown[] | undefined;
+    for (let i = 0; i < value.length; i += 1) {
+      const entry = value[i];
+      const cleaned = deepClean(entry, depth + 1);
+      if (out) {
+        out.push(cleaned);
+      } else if (cleaned !== entry) {
+        out = value.slice(0, i);
+        out.push(cleaned);
+      }
     }
-    return out;
+    return out ?? value;
+  }
+  if (isRecord(value)) {
+    let out: Record<string, unknown> | undefined;
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue;
+      const entry = value[key];
+      const cleaned = deepClean(entry, depth + 1);
+      if (!out && cleaned !== entry) {
+        out = {};
+        for (const prevKey in value) {
+          if (prevKey === key) break;
+          if (Object.hasOwn(value, prevKey)) out[prevKey] = value[prevKey];
+        }
+      }
+      if (out) out[key] = cleaned;
+    }
+    return out ?? value;
   }
   return value;
 }
 
 function unwrapMcpEnvelope(parsed: unknown, peeled: ReturnType<typeof peelEnvelope>): unknown {
   if (!peeled || peeled.rest.length) return parsed;
-  const texts = peeled.texts.filter((text) => text.trim());
-  if (!texts.length) return parsed;
-  return texts.length === 1 ? texts[0] : texts;
+  let first: string | undefined;
+  let texts: string[] | undefined;
+  for (let i = 0; i < peeled.texts.length; i += 1) {
+    const text = peeled.texts[i]!;
+    if (!text.trim()) continue;
+    if (first === undefined) {
+      first = text;
+    } else {
+      if (!texts) texts = [first];
+      texts.push(text);
+    }
+  }
+  if (first === undefined) return parsed;
+  return texts ?? first;
 }
 
 /// An MCP response as a value: an envelope that says only text unwrapped to its texts.

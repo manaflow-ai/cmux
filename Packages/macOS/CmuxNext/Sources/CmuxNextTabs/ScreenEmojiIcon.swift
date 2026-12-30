@@ -13,16 +13,38 @@ public final class ScreenEmojiIcon {
     }
 
     private var cache: [CacheKey: TabImage] = [:]
+    private var order: [CacheKey] = []
+    private var orderHead = 0
+    private let maxEntries: Int
+    private(set) var renderCount = 0
 
-    public init() {}
+    public init() {
+        self.maxEntries = 64
+    }
+
+    init(maxEntries: Int) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    var cachedCount: Int { cache.count }
 
     public func icon(_ emoji: String) -> TabIcon {
         let scale = WindowlessScale.current ?? 2
         let key = CacheKey(emoji: emoji, scale: scale)
         if let image = cache[key] { return .image(image) }
         guard let image = Self.render(emoji, scale: scale) else { return .none }
-        if cache.count >= 64 { cache.removeAll(keepingCapacity: true) }
+        renderCount += 1
+        while cache.count >= maxEntries, orderHead < order.count {
+            let evicted = order[orderHead]
+            orderHead += 1
+            cache.removeValue(forKey: evicted)
+        }
+        if orderHead >= 32, orderHead * 2 >= order.count {
+            order.removeFirst(orderHead)
+            orderHead = 0
+        }
         cache[key] = image
+        order.append(key)
         return .image(image)
     }
 

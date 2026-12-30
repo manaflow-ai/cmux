@@ -11,6 +11,7 @@ Design: plans/cmux-next/nightly-builder-DESIGN.md.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import json
 import math
@@ -19,8 +20,31 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
+    return _HTTP_POOL
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 WORKFLOW = ".github/workflows/nightly.yml"
@@ -145,7 +169,7 @@ def _free_bytes(path: Path) -> int:
 
 
 def _heads() -> dict:
-    out = subprocess.run(["git", "ls-remote", f"https://github.com/{REPO}.git",
+    out = run_bounded(["git", "ls-remote", f"https://github.com/{REPO}.git",
                           "refs/heads/feat-cmux-next", "refs/heads/nightly-next"],
                          capture_output=True, text=True, timeout=60, check=True).stdout
     heads = {}
@@ -158,8 +182,14 @@ def _heads() -> dict:
 def _runs() -> list[dict]:
     url = f"https://api.github.com/repos/{REPO}/actions/workflows/nightly.yml/runs?branch=nightly-next&event=push&per_page=10"
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "nightly-builder"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        data = json.load(resp)
+    opener = urllib.request.urlopen
+    pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+    if pool is not None:
+        _, raw, _ = pool.request(req, 30, raise_errors=True)
+        data = json.loads(raw)
+    else:
+        with opener(req, timeout=30) as resp:
+            data = json.load(resp)
     keep = ("id", "status", "conclusion", "head_sha", "created_at", "updated_at", "html_url")
     return [{k: r.get(k) for k in keep} for r in data.get("workflow_runs", [])]
 
@@ -181,7 +211,7 @@ def _last_jobs(limit: int = 6) -> list[str]:
 
 
 def _notify(text: str) -> None:
-    subprocess.run(["osascript", "-e", f'display notification {json.dumps(text)} with title "cmux-next nightly builder"'],
+    run_bounded(["osascript", "-e", f'display notification {json.dumps(text)} with title "cmux-next nightly builder"'],
                    capture_output=True, timeout=10)
 
 
@@ -197,21 +227,26 @@ def tick() -> dict:
     prev = json.loads(status_path.read_text()) if status_path.exists() else {}
     now = dt.datetime.now(dt.timezone.utc)
     state = {"time": now.isoformat(), "host": os.uname().nodename, "runner_dir": str(RUNNER_DIR)}
-    try:
-        state["heads"] = _heads()
-    except Exception as error:  # network blips must not stop the loop
-        state["heads"] = prev.get("heads", {})
-        state["heads_error"] = str(error)
-    state["nightly_next_moved_at"] = track_moves(prev, state["heads"], now)
     runs_at = prev.get("runs_at")
-    if not runs_at or (now - _parse(runs_at)).total_seconds() >= RUNS_EVERY_S:
+    need_runs = not runs_at or (now - _parse(runs_at)).total_seconds() >= RUNS_EVERY_S
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3 if need_runs else 2) as pool:
+        heads_fut = pool.submit(_heads)
+        alive_fut = pool.submit(_runner_alive)
+        runs_fut = pool.submit(_runs) if need_runs else None
         try:
-            state["runs"], state["runs_at"] = _runs(), now.isoformat()
-        except Exception as error:
-            state["runs"], state["runs_at"], state["runs_error"] = prev.get("runs", []), runs_at, str(error)
-    else:
-        state["runs"], state["runs_at"] = prev.get("runs", []), runs_at
-    state["runner_alive"] = _runner_alive()
+            state["heads"] = heads_fut.result()
+        except Exception as error:  # network blips must not stop the loop
+            state["heads"] = prev.get("heads", {})
+            state["heads_error"] = str(error)
+        state["nightly_next_moved_at"] = track_moves(prev, state["heads"], now)
+        if runs_fut is not None:
+            try:
+                state["runs"], state["runs_at"] = runs_fut.result(), now.isoformat()
+            except Exception as error:
+                state["runs"], state["runs_at"], state["runs_error"] = prev.get("runs", []), runs_at, str(error)
+        else:
+            state["runs"], state["runs_at"] = prev.get("runs", []), runs_at
+        state["runner_alive"] = alive_fut.result()
     state["free_bytes"] = _free_bytes(HOME)
     state["last_jobs"] = _last_jobs()
     state["pruned"] = len(prune(RUNNER_DIR, time.time()))

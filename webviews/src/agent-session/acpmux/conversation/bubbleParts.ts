@@ -38,12 +38,17 @@ export function attachmentOnly(parts: readonly PromptContentPart[] | undefined, 
 /// `attachmentOnly` of a row's text and recorded parts as UserBubble.tsx reads them (less its
 /// images' retained originals).
 export function attachmentOnlyPrompt(row: Pick<AcpmuxRow, "text" | "inlineParts" | "retryAttachments">): boolean {
-  if (!row.inlineParts?.length || row.text?.trim()) return false;
+  const inlineParts = row.inlineParts;
+  if (!inlineParts || inlineParts.length === 0 || row.text?.trim()) return false;
   const originals = imageOriginals(row);
-  return attachmentOnly(
-    row.inlineParts.filter((part) => !isImageOriginal(part, originals)),
-    row.text,
-  );
+  let hasPart = false;
+  for (let i = 0; i < inlineParts.length; i += 1) {
+    const part = inlineParts[i]!;
+    if (isImageOriginal(part, originals)) continue;
+    if (readsAsText(part)) return false;
+    hasPart = true;
+  }
+  return hasPart;
 }
 
 /// The parts a recorded prompt's bubble draws in their order in the pane's attachment view
@@ -104,8 +109,12 @@ export function inlineOrder(
   inline: readonly PromptContentPart[],
 ): PromptContentPart[] {
   const inlineSet = inline.length > 0 ? new Set(inline) : undefined;
-  const unplaced = parts.filter((part) => isStripMedia(part) && !inlineSet?.has(part));
-  return unplaced.length ? [...inline, ...unplaced] : [...inline];
+  const out = inline.slice();
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (isStripMedia(part) && !inlineSet?.has(part)) out.push(part);
+  }
+  return out;
 }
 
 /// The attachments an attachment-only prompt draws in its strip (UserBubble.tsx `stripMedia`), in

@@ -110,16 +110,26 @@ pub const PLATFORM_KEYS_DIR: &str = "/etc/ssh/cmux-authorized-keys";
 /// (`expiry-time`, enforced by sshd) and the platform revokes it by removing
 /// its line. Any certificate, other method, or key the file does not list
 /// answers false, so session open still refuses it.
+fn key_listed_in(keys: &str, target_kind: &str, target_blob: &str) -> bool {
+    if !(target_kind.starts_with("ssh-") || target_kind.starts_with("ecdsa-")) {
+        return false;
+    }
+    for line in keys.lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let mut prev: Option<&str> = None;
+        for word in line.split_whitespace() {
+            if prev == Some(target_kind) && word == target_blob {
+                return true;
+            }
+            prev = Some(word);
+        }
+    }
+    false
+}
+
 pub fn platform_key_session(auth_info: &str, keys: &str) -> bool {
-    let listed: Vec<(&str, &str)> = keys
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .flat_map(|line| {
-            let words: Vec<&str> = line.split_whitespace().collect();
-            (1..words.len()).map(move |i| (words[i - 1], words[i])).collect::<Vec<_>>()
-        })
-        .filter(|(kind, _)| kind.starts_with("ssh-") || kind.starts_with("ecdsa-"))
-        .collect();
     let mut any = false;
     for line in auth_info.lines().filter(|line| !line.is_empty()) {
         let mut parts = line.split(' ');
@@ -128,7 +138,7 @@ pub fn platform_key_session(auth_info: &str, keys: &str) -> bool {
         else {
             return false;
         };
-        if kind.ends_with("-cert-v01@openssh.com") || !listed.contains(&(kind, blob)) {
+        if kind.ends_with("-cert-v01@openssh.com") || !key_listed_in(keys, kind, blob) {
             return false;
         }
         any = true;

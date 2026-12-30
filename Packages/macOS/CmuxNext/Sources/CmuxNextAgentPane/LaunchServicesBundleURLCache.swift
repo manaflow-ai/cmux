@@ -17,17 +17,37 @@ nonisolated final class LaunchServicesBundleURLCache: Sendable {
         var refreshing = false
     }
 
-    private let state = Mutex<[String: Entry]>([:])
+    private struct Store {
+        var map: [String: Entry] = [:]
+        var order: [String] = []
+
+        mutating func insert(_ entry: Entry, for bundleID: String, maxEntries: Int) {
+            if map[bundleID] == nil {
+                if order.count >= maxEntries {
+                    let evicted = order.removeFirst()
+                    map.removeValue(forKey: evicted)
+                }
+                order.append(bundleID)
+            }
+            map[bundleID] = entry
+        }
+    }
+
+    private let maxEntries: Int
+    private let state = Mutex<Store>(Store())
     private let ttl: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
     private let lookup: @Sendable (String) -> URL?
+    var count: Int { state.withLock { $0.map.count } }
 
     init(
         ttl: Duration = LaunchServicesBundleURLCache.defaultTTL,
+        maxEntries: Int = LaunchServicesBundleURLCache.maxEntries,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         lookup: @escaping @Sendable (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
     ) {
         self.ttl = ttl
+        self.maxEntries = max(1, maxEntries)
         self.now = now
         self.lookup = lookup
     }
@@ -40,15 +60,15 @@ nonisolated final class LaunchServicesBundleURLCache: Sendable {
         }
 
         let current = now()
-        let decision = state.withLock { entries -> Decision in
-            guard var entry = entries[bundleID] else { return .missing }
+        let decision = state.withLock { store -> Decision in
+            guard var entry = store.map[bundleID] else { return .missing }
             if entry.refreshedAt.duration(to: current) < ttl {
                 return .fresh(entry.url)
             }
             let shouldRefresh = !entry.refreshing
             if shouldRefresh {
                 entry.refreshing = true
-                entries[bundleID] = entry
+                store.map[bundleID] = entry
             }
             return .stale(entry.url, shouldRefresh: shouldRefresh)
         }
@@ -62,11 +82,8 @@ nonisolated final class LaunchServicesBundleURLCache: Sendable {
                 Task.detached(priority: .utility) { [self] in
                     let fresh = lookup(bundleID)
                     let stamp = now()
-                    state.withLock { entries in
-                        if entries[bundleID] == nil, entries.count >= Self.maxEntries {
-                            entries.removeAll(keepingCapacity: true)
-                        }
-                        entries[bundleID] = Entry(url: fresh, refreshedAt: stamp, refreshing: false)
+                    state.withLock { store in
+                        store.insert(Entry(url: fresh, refreshedAt: stamp, refreshing: false), for: bundleID, maxEntries: maxEntries)
                     }
                 }
             }
@@ -74,11 +91,8 @@ nonisolated final class LaunchServicesBundleURLCache: Sendable {
         case .missing:
             let resolved = lookup(bundleID)
             let stamp = now()
-            state.withLock { entries in
-                if entries[bundleID] == nil, entries.count >= Self.maxEntries {
-                    entries.removeAll(keepingCapacity: true)
-                }
-                entries[bundleID] = Entry(url: resolved, refreshedAt: stamp, refreshing: false)
+            state.withLock { store in
+                store.insert(Entry(url: resolved, refreshedAt: stamp, refreshing: false), for: bundleID, maxEntries: maxEntries)
             }
             return resolved
         }

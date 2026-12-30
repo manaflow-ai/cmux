@@ -37,3 +37,44 @@ fn an_insert_moves_only_nearby_boundaries() {
     let new = ib.difference(&ia).count();
     assert!(new <= 3, "{new} new chunks of {}", ib.len());
 }
+
+#[test]
+fn matches_naive_byte_by_byte_gear() {
+    fn naive_cut(data: &[u8]) -> usize {
+        let n = data.len();
+        if n <= MIN {
+            return n;
+        }
+        let end = n.min(MAX);
+        let normal = end.min(AVG);
+        let mut hash = 0u64;
+        for (offset, &byte) in data[MIN..normal].iter().enumerate() {
+            hash = (hash << 1).wrapping_add(gear_entry(byte));
+            if hash & MASK_S == 0 {
+                return MIN + offset + 1;
+            }
+        }
+        for (offset, &byte) in data[normal..end].iter().enumerate() {
+            hash = (hash << 1).wrapping_add(gear_entry(byte));
+            if hash & MASK_L == 0 {
+                return normal + offset + 1;
+            }
+        }
+        end
+    }
+
+    let mut state = 0x1234_5678_9abc_def0u64;
+    let mut data = Vec::with_capacity(512 * 1024 + 17);
+    for _ in 0..(512 * 1024 + 17) {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        data.push((state >> 56) as u8);
+    }
+    let mut at = 0usize;
+    while at < data.len() {
+        let slice = &data[at..];
+        let got = cut(slice);
+        let want = naive_cut(slice);
+        assert_eq!(got, want, "cut mismatch at offset {at}");
+        at += got;
+    }
+}
