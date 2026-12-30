@@ -92,24 +92,59 @@ public struct WorkspaceHostLabel: Hashable, Sendable {
         guard isRemote, !label.isEmpty else { return title }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return label }
-        if Self.title(trimmed, namesHost: label) { return trimmed }
+        let isIPv6 = kind == .ssh && label.firstIndex(of: ":") != label.lastIndex(of: ":")
+        if Self.title(trimmed, namesHost: label, isIPv6: isIPv6) { return trimmed }
         return "\(trimmed) · \(label)"
     }
 
     /// Whether `title` already contains `host` as a whole word, so
     /// `cmux ssh big-red --name "build @big-red"` does not become
     /// `build @big-red · big-red`.
-    static func title(_ title: String, namesHost host: String) -> Bool {
+    static func title(_ title: String, namesHost host: String, isIPv6: Bool) -> Bool {
         var searchRange = title.startIndex..<title.endIndex
         while let match = title.range(of: host, options: [.caseInsensitive], range: searchRange) {
             let beforeIsBoundary = match.lowerBound == title.startIndex
-                || !isHostCharacter(title[title.index(before: match.lowerBound)])
+                || !isHostContinuation(
+                    in: title, at: title.index(before: match.lowerBound), isIPv6: isIPv6, beforeMatch: true
+                )
             let afterIsBoundary = match.upperBound == title.endIndex
-                || !isHostCharacter(title[match.upperBound])
+                || !isHostContinuation(in: title, at: match.upperBound, isIPv6: isIPv6, beforeMatch: false)
             if beforeIsBoundary && afterIsBoundary { return true }
             searchRange = match.upperBound..<title.endIndex
         }
         return false
+    }
+
+    private static func isHostContinuation(
+        in title: String, at index: String.Index, isIPv6: Bool, beforeMatch: Bool
+    ) -> Bool {
+        let character = title[index]
+        if isIPv6 && character == "%" { return true }
+        // A colon can extend an address or serve as title punctuation.
+        if isIPv6 && character == ":" {
+            let adjacent: String.Index
+            if beforeMatch {
+                guard index != title.startIndex else { return false }
+                adjacent = title.index(before: index)
+            } else {
+                adjacent = title.index(after: index)
+                guard adjacent != title.endIndex else { return false }
+            }
+            if title[adjacent] == ":" { return true }
+            // Inspect the whole component, not just the first character:
+            // "build:" is title punctuation even though it ends in a hex digit.
+            let token = beforeMatch
+                ? String(title[...adjacent].reversed().prefix(while: isHostCharacter).reversed())
+                : String(title[adjacent...].prefix(while: isHostCharacter))
+            let component = token.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            if !component.isEmpty && component.count <= 4 && component.allSatisfy(\.isHexDigit) {
+                return true
+            }
+            // An IPv4 tail is also a possible IPv6 address continuation.
+            let octets = component.split(separator: ".", omittingEmptySubsequences: false)
+            return octets.count == 4 && octets.allSatisfy { UInt8($0) != nil }
+        }
+        return isHostCharacter(character)
     }
 
     private static func isHostCharacter(_ character: Character) -> Bool {
