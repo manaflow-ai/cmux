@@ -499,6 +499,49 @@ for (const working of [true, false]) {
   });
 }
 
+for (const named of [false, true]) {
+  test(`an interrupted upgrade cannot resume after a rejected prefix (named: ${named})`, () => {
+    const turn = named ? { id: "p1" } : {};
+    const history = [
+      user, record(2, { t: "turn_start", ...turn }), ...steered.slice(2), stopped[0]!,
+      record(10, { t: "turn_end", stop: "end_turn", ...turn }), stopped[2]!,
+      record(12, { t: "user", id: "next", text: "more" }),
+      record(13, { t: "turn_start", id: "next" }),
+      record(14, { t: "text", text: "résumé " }), record(15, { t: "text", text: "✓" }),
+      record(16, { t: "turn_end", id: "next", stop: "end_turn" }), record(17, { t: "status", status: "idle" }),
+    ];
+    const cache = oldCache(false);
+    const before = cache.get(legacyKey);
+    const p = page(cache);
+    const preview = p.view().items;
+    p.snapshot(history.slice(0, 9), 17);
+    expect(p.view().loaded).toBe(false);
+    expect(cache.get(legacyKey)).toBe(before);
+    p.reconnect();
+    const sub: ToControl = { op: "sub", threadId: thread.id, since: 0 };
+    expect(p.wire).toEqual([sub, sub]);
+
+    // Reaching the saved cursor alone doesn't cover the advertised snapshot.
+    p.snapshot(history.slice(0, 11), 17);
+    p.event(user);
+    expect(p.view().items).toEqual(preview);
+    expect(cache.get(legacyKey)).toBe(before);
+    p.reconnect();
+    expect(p.wire).toEqual([sub, sub, sub]);
+    p.snapshot(history);
+    const fresh = page();
+    fresh.snapshot(history);
+    expect(cache.get(legacyKey)).toBe(fresh.cache.get(legacyKey));
+    expect(p.view().items.at(-1)).toMatchObject({ k: "text", text: "résumé ✓" });
+    const tail = { ...sub, since: 17 };
+    p.reconnect();
+    expect(p.wire).toEqual([sub, sub, sub, tail]);
+    const reopened = page(cache);
+    expect(reopened.wire).toEqual([tail]);
+    expect(reopened.view().items).toEqual(fresh.view().items);
+  });
+}
+
 test("an old working cache may receive its first card only after reconnect", () => {
   const cache = oldCache(true);
   const { items } = JSON.parse(cache.get(legacyKey)!);
