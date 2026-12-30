@@ -680,10 +680,12 @@ function shellStepParts(command: string): { text: string; pipesNext: boolean }[]
 function echoedText(words: readonly string[] | undefined): string | undefined {
   if (words?.[0] !== "echo" && words?.[0] !== "printf") return undefined;
   let out = "";
+  let hasArg = false;
   for (let i = 1; i < words.length; i += 1) {
     const word = words[i]!;
     if (FLAG_WORD_RE.test(word)) continue;
-    out = out ? `${out} ${word}` : word;
+    out = hasArg ? `${out} ${word}` : word;
+    hasArg = true;
   }
   return out;
 }
