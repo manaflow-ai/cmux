@@ -248,7 +248,29 @@ extension RemoteTmuxControlConnection {
             "list-panes -t @\(windowId) -F \"\(Self.paneRectsFormat)\"",
             kind: .paneRects(windowId, generation)
         )
-        if !sent { paneTitleMetadataSnapshotRevisions[snapshotKey] = nil }
+        if sent {
+            rectsQueries.recordWindowQuerySent()
+        } else {
+            paneTitleMetadataSnapshotRevisions[snapshotKey] = nil
+        }
+        return sent
+    }
+
+    /// Fetches the rects of every pane in the attached session in one command, each
+    /// line behind its window id, for ``handleSessionPaneRectsReply(titleRevision:lines:)``.
+    /// Used when one read of the stream staged many windows (see ``flushOwedPaneRects(afterStreamRead:)``).
+    @discardableResult
+    func requestSessionPaneRects(stagedWindows: Int) -> Bool {
+        #if DEBUG
+        cmuxDebugLog(
+            "remote.rects.request.session windows=\(stagedWindows) of=\(max(windowsByID.count, windowOrder.count))"
+        )
+        #endif
+        let sent = sendInternal(
+            "list-panes -s -F \"#{window_id} \(Self.paneRectsFormat)\"",
+            kind: .sessionPaneRects(titleRevision: paneTitleMetadataRevision)
+        )
+        rectsQueries.recordSessionQuerySent(sent)
         return sent
     }
 

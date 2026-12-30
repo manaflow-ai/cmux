@@ -2665,6 +2665,12 @@ private final class FuzzPeer {
             }
             feed(block(Self.rectLines(for: window)))
             return "pane-rects(@\(windowId))"
+        case .sessionPaneRects:
+            // `list-panes -s`: every pane of the session, each line behind its window id.
+            feed(block(model.flatMap { window in
+                Self.rectLines(for: window).map { "@\(window.id) \($0)" }
+            }))
+            return "session-pane-rects(\(model.count))"
         case .listWindowOrder:
             feed(block(model.map { "@\($0.id)" }))
             return "list-window-order"

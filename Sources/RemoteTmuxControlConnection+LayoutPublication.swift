@@ -55,11 +55,22 @@ extension RemoteTmuxControlConnection {
             ?? initialBatchStaged[windowId]?.name
             ?? ""
         let visibleNode = visibleLayout.flatMap { RemoteTmuxRawLayoutParser.parse($0) }
+        let rawKey = RemoteTmuxRawLayoutKey(
+            layout: layout, visibleLayout: visibleLayout ?? "", zoomed: zoomed && visibleNode != nil
+        )
+        // tmux announces every window of the session after any `refresh-client -C`, even a
+        // size claim for one other window, and most of those announcements repeat the
+        // layout this window already has. The published (or pending) tree came from this
+        // exact layout, so there is nothing new to verify.
+        let hasTree = pendingLayouts[windowId] != nil || windowsByID[windowId] != nil
+            || initialBatchStaged[windowId] != nil
+        if rectsQueries.isRepeat(rawKey, windowId: windowId, hasTree: hasTree) { return }
         stagePendingLayout(
             windowId: windowId,
             node: node, visibleNode: visibleNode,
-            zoomed: zoomed && visibleNode != nil,
-            name: existingName
+            zoomed: rawKey.zoomed,
+            name: existingName,
+            rawKey: rawKey
         )
     }
 
@@ -73,7 +84,8 @@ extension RemoteTmuxControlConnection {
         node: RemoteTmuxLayoutNode,
         visibleNode: RemoteTmuxLayoutNode?,
         zoomed: Bool,
-        name: String
+        name: String,
+        rawKey: RemoteTmuxRawLayoutKey? = nil
     ) {
         // Every window that ever has a layout passes through here, so this is the
         // one place that covers attach, %window-add, and a reconnect's restage:
@@ -92,21 +104,131 @@ extension RemoteTmuxControlConnection {
         pending.name = name
         pending.generation += 1
         pending.retriesRemaining = 1
-        if pending.inFlight {
-            pending.dirty = true
+        let owesQuery = rectsQueries.stage(
+            windowId: windowId, layout: rawKey, windowQueryInFlight: pending.inFlight
+        )
+        if !owesQuery {
+            // A rects reply that is still on its way already covers this layout. tmux
+            // writes a command's reply after every notification it emitted before running
+            // the command, and a notification describes the window as it was when it was
+            // written, so a reply that follows this %layout-change in the stream reflects
+            // this layout or something newer. Asking again would fetch the same rects.
+            if pending.inFlight { pending.dirty = true }
             pendingLayouts[windowId] = pending
             return
         }
-        pending.inFlight = requestPaneRects(windowId: windowId, generation: pending.generation)
-        // Send failure leaves inFlight false. Backpressure already began
-        // reconnecting; the not-connected/no-writer case is recovered the
-        // same way — the next (re)connect's spawn resets this table and the
-        // attach list-windows restages every window. The raw tree stays
-        // quarantined either way.
         pendingLayouts[windowId] = pending
+        // The fetch goes out when the current read of the stream ends, together with
+        // every other window that read staged (see ``flushOwedPaneRects(afterStreamRead:)``).
+        if !isIngestingStream { flushOwedPaneRects(afterStreamRead: false) }
+    }
+
+    /// Asks for the rects of every window staged since the last flush: one
+    /// `list-panes -s` for many windows, one `list-panes -t` each for a few.
+    ///
+    /// A client resize makes tmux re-lay out every window of the session and announce
+    /// each one, and the announcements reach cmux spread over many reads of the stream.
+    /// One session query answers all of them: its reply covers every window staged before
+    /// it arrives, including those staged after it was sent. Each reply also republishes
+    /// its windows and rebuilds the mirrors, so a query per window costs a round trip and
+    /// a rebuild per window.
+    ///
+    /// While earlier rects queries are out, newly staged windows wait for their replies
+    /// and then go out together: when a resize changes only some windows (the rest hold
+    /// their own size claims), each read carries a few changed windows, and asking for
+    /// them read by read would cost a query and a rebuild each.
+    ///
+    /// Outside a read of the stream (a caller staging a layout directly) there is no
+    /// read end to wait for, so `afterStreamRead` is false and the windows go out now.
+    func flushOwedPaneRects(afterStreamRead: Bool = true) {
+        let request = rectsQueries.planOwedQueries(afterStreamRead: afterStreamRead) {
+            self.pendingLayouts[$0].map { !$0.inFlight } ?? false
+        }
+        switch request {
+        case nil:
+            return
+        case let .session(windows):
+            // A send failure leaves every window quarantined; the reconnect it implies
+            // restages them all.
+            requestSessionPaneRects(stagedWindows: windows.count)
+        case let .windows(windows):
+            requestPaneRects(forWindows: windows)
+        }
+    }
+
+    /// Sends one `list-panes -t` for each window, in order.
+    private func requestPaneRects(forWindows windows: [Int]) {
+        for windowId in windows {
+            guard var pending = pendingLayouts[windowId] else { continue }
+            pending.inFlight = requestPaneRects(windowId: windowId, generation: pending.generation)
+            // Send failure leaves inFlight false. Backpressure already began
+            // reconnecting; the not-connected/no-writer case is recovered the
+            // same way — the next (re)connect's spawn resets this table and the
+            // attach list-windows restages every window. The raw tree stays
+            // quarantined either way.
+            pendingLayouts[windowId] = pending
+            #if DEBUG
+            cmuxDebugLog("remote.rects.stage @\(windowId) gen=\(pending.generation) sent=\(pending.inFlight ? 1 : 0)")
+            #endif
+        }
+    }
+
+    /// Publishes every window staged before a `list-panes -s` reply arrived, with one
+    /// topology notification for all of them.
+    func handleSessionPaneRectsReply(titleRevision: UInt64, lines: [String]) {
+        rectsQueries.recordSessionQueryResolved()
+        var linesByWindow: [Int: [String]] = [:]
+        for line in lines {
+            guard let space = line.firstIndex(of: " "),
+                  let windowId = RemoteTmuxControlStreamParser.id(line[..<space], sigil: "@")
+            else { continue }
+            linesByWindow[windowId, default: []].append(String(line[line.index(after: space)...]))
+        }
         #if DEBUG
-        cmuxDebugLog("remote.rects.stage @\(windowId) gen=\(pending.generation) sent=\(pending.inFlight ? 1 : 0)")
+        cmuxDebugLog(
+            "remote.rects.reply.session windows=\(linesByWindow.count) pending=\(pendingLayouts.count) lines=\(lines.count)"
+        )
         #endif
+        var batch = RemoteTmuxRectsPublicationBatch()
+        for windowId in pendingLayouts.keys.sorted() {
+            guard var pending = pendingLayouts[windowId] else { continue }
+            let windowLines = linesByWindow[windowId]
+            let step = rectsQueries.sessionReplyStep(
+                windowId: windowId, inReply: windowLines != nil, windowQueryInFlight: pending.inFlight
+            )
+            guard step == .publish, let windowLines else {
+                // Not in the session's reply (it closed or left the session in the
+                // meantime): ask for it on its own, which retries once and then drops.
+                if step == .askAlone {
+                    pending.inFlight = requestPaneRects(windowId: windowId, generation: pending.generation)
+                    pendingLayouts[windowId] = pending
+                }
+                continue
+            }
+            applyPaneRectsReply(
+                windowId: windowId,
+                generation: pending.generation,
+                lines: windowLines,
+                titleRevision: titleRevision,
+                into: &batch
+            )
+        }
+        finishPaneRectsPublication(batch)
+    }
+
+    /// A failed session query falls back to one query per staged window, each with its
+    /// own retry budget.
+    func handleSessionPaneRectsFailure() {
+        rectsQueries.recordSessionQueryResolved()
+        for windowId in pendingLayouts.keys.sorted() {
+            guard var pending = pendingLayouts[windowId],
+                  rectsQueries.sessionReplyStep(
+                      windowId: windowId, inReply: false, windowQueryInFlight: pending.inFlight
+                  ) == .askAlone
+            else { continue }
+            pending.inFlight = requestPaneRects(windowId: windowId, generation: pending.generation)
+            pendingLayouts[windowId] = pending
+        }
     }
 
 
@@ -165,6 +287,28 @@ extension RemoteTmuxControlConnection {
         #endif
         let snapshotKey = RemoteTmuxPaneTitleSnapshotKey(windowId: windowId, generation: generation)
         let snapshotRevision = paneTitleMetadataSnapshotRevisions.removeValue(forKey: snapshotKey) ?? 0
+        var batch = RemoteTmuxRectsPublicationBatch()
+        applyPaneRectsReply(
+            windowId: windowId,
+            generation: generation,
+            lines: lines,
+            titleRevision: snapshotRevision,
+            into: &batch
+        )
+        finishPaneRectsPublication(batch)
+    }
+
+    /// Verifies one window's rects reply against its pending tree and publishes it into
+    /// `windowsByID`, leaving the topology notification and the follow-up repaints to
+    /// ``finishPaneRectsPublication(_:)`` so a session reply notifies once for all of
+    /// its windows.
+    func applyPaneRectsReply(
+        windowId: Int,
+        generation: Int,
+        lines: [String],
+        titleRevision snapshotRevision: UInt64,
+        into batch: inout RemoteTmuxRectsPublicationBatch
+    ) {
         guard var pending = pendingLayouts[windowId] else {
             // Window closed while the fetch was in flight; nothing to publish.
             return
@@ -251,6 +395,8 @@ extension RemoteTmuxControlConnection {
                 pendingLayouts[windowId] = pending
             } else {
                 pendingLayouts[windowId] = nil
+                // The published tree did not come from this layout.
+                rectsQueries.forgetLayout(windowId: windowId)
                 record("pane-rects-dropped @\(windowId)")
                 finishInitialBatchMember(windowId)
                 // The drop RESOLVES the pending layout (observers keep the
@@ -258,7 +404,7 @@ extension RemoteTmuxControlConnection {
                 // verdict to "this window's pending layout resolved" needs
                 // the resolution edge even when nothing published — notify
                 // so its reconcile runs and judges against the kept tree.
-                observers.notifyTopologyChanged()
+                batch.resolvedWithoutPublishing = true
             }
             return
         }
@@ -294,16 +440,12 @@ extension RemoteTmuxControlConnection {
             visibleLayout: pending.visibleNode?.patchingLeafRects(rects),
             zoomed: pending.zoomed
         )
-        if pending.dirty || isStaleReply {
-            // A newer layout superseded this one mid-flight: publish this
-            // verified state now (it is true as of this reply) and fetch the
-            // newer generation once.
-            pending.dirty = false
-            pending.inFlight = requestPaneRects(windowId: windowId, generation: pending.generation)
-            pendingLayouts[windowId] = pending
-        } else {
-            pendingLayouts[windowId] = nil
-        }
+        // A layout that arrived while this fetch was in flight is covered by it: the
+        // reply came after that %layout-change in the stream, so it already reflects
+        // that layout or a newer one, and a second fetch would return the same rects.
+        // Anything newer than this reply announces itself with a %layout-change of its
+        // own, which stages a fetch.
+        pendingLayouts[windowId] = nil
         record("pane-rects @\(windowId)")
         if initialBatchAwaiting != nil {
             // First population: hold verified windows in staging and publish
@@ -319,11 +461,22 @@ extension RemoteTmuxControlConnection {
             paneIds: published.paneIDsInOrder
         )
         if !windowOrder.contains(windowId) { windowOrder.append(windowId) }
+        batch.published.append(RemoteTmuxRectsPublicationBatch.Entry(previous: previous, window: published))
+    }
+
+    /// Announces what one rects reply (or one session reply's windows) published.
+    func finishPaneRectsPublication(_ batch: RemoteTmuxRectsPublicationBatch) {
+        guard !batch.published.isEmpty else {
+            if batch.resolvedWithoutPublishing { observers.notifyTopologyChanged() }
+            return
+        }
         prunePaneState(keeping: paneIDsForStatePruning())
         observers.notifyTopologyChanged()
         // Publish first so every mirror surface adopts the verified grid before
         // capture-pane repaints what that grid newly exposed or rewrapped.
-        repaintPanesTmuxRedrew(from: previous, to: published)
+        for entry in batch.published {
+            repaintPanesTmuxRedrew(from: entry.previous, to: entry.window)
+        }
         // First-connect coverage for the attach redraw kick: if the grid was
         // computed before `.enter`, no post-connect `setClientSize` may ever
         // fire (layout settled + same-size dedupe upstream), so the
@@ -385,6 +538,9 @@ extension RemoteTmuxControlConnection {
             pendingLayouts[windowId] = pending
         } else {
             pendingLayouts[windowId] = nil
+            // The published tree did not come from this layout, so the next announcement
+            // of it is not a repeat.
+            rectsQueries.forgetLayout(windowId: windowId)
             record("pane-rects-dropped @\(windowId)")
             finishInitialBatchMember(windowId)
             // Same resolution edge as the garbled-reply drop above: a mirror
@@ -424,4 +580,17 @@ extension RemoteTmuxControlConnection {
         paneColors = paneColors.filter { paneIDs.contains($0.key) }
         sentPaneColors = sentPaneColors.filter { paneIDs.contains($0.key) }
     }
+}
+
+/// What one rects reply, or one session reply, did to the published topology.
+struct RemoteTmuxRectsPublicationBatch {
+    struct Entry {
+        var previous: RemoteTmuxWindow?
+        var window: RemoteTmuxWindow
+    }
+    /// Windows published into `windowsByID`, in reply order.
+    var published: [Entry] = []
+    /// A pending layout ended without publishing (dropped after its retry); observers
+    /// still need the resolution edge.
+    var resolvedWithoutPublishing = false
 }

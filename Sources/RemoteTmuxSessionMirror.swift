@@ -371,7 +371,7 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
         reconcileControlPaneIdentities(livePaneIDs: livePanes.union(pendingPanes))
         windowIdByPane = connection.publishedWindowIdByPane
         for windowId in connection.windowOrder {
-            guard let window = connection.windowsByID[windowId],
+            guard let window = connection.window(id: windowId),
                   let firstPaneId = window.paneIDsInOrder.first else { continue }
             let title = Self.tabTitle(for: window)
             let panelId: UUID
@@ -515,8 +515,8 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
     /// pane, else tmux's active pane, else the window's first pane.
     private func activePane(inWindow windowId: Int) -> Int? {
         windowMirrorByWindowId[windowId]?.activePaneId
-            ?? connection.activePaneByWindow[windowId]
-            ?? connection.windowsByID[windowId]?.paneIDsInOrder.first
+            ?? connection.activePane(windowId: windowId)
+            ?? connection.window(id: windowId)?.paneIDsInOrder.first
     }
 
     /// Applies a pane's reflow classification to its mirror surface (suppress
