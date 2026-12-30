@@ -32,6 +32,7 @@ Env: ACTIONS_RUNTIME_TOKEN, ACTIONS_RESULTS_URL.
 from __future__ import annotations
 
 import argparse
+import atexit
 import base64
 import hashlib
 import json
@@ -53,6 +54,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 from prepared_artifact import prepared_archive  # noqa: E402
 from runtime_artifact_lan import RuntimeLan, auto_local_cache  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+atexit.register(_HTTP_POOL.close)
 
 CHUNK = 1 << 20
 MIN_PART = 16 << 20
@@ -113,7 +118,10 @@ class Api:
                                                   "Content-Type": "application/json",
                                                   "User-Agent": "cmux-fetch-run-artifact"})
         try:
-            _, body, _ = deadline_http.request(request, timeout, raise_errors=True)
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                _, body, _ = _HTTP_POOL.request(request, timeout, raise_errors=True)
+            else:
+                _, body, _ = deadline_http.request(request, timeout, raise_errors=True)
             return json.loads(body)
         except urllib.error.HTTPError as error:
             raise Failed(f"artifact service {method} answered HTTP {error.code}") from error

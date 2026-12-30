@@ -22,6 +22,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ZERO_SHA = "0" * 40
 BASE_BRANCHES = ("feat-cmux-next", "main")
@@ -37,7 +40,7 @@ ADVICE = ("Merge the base once, right before landing, or when GitHub says the PR
 
 def git(repo: Path, *args: str) -> str:
     try:
-        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=TIMEOUT)
+        done = run_bounded(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout.strip() if done.returncode == 0 else ""
@@ -45,7 +48,7 @@ def git(repo: Path, *args: str) -> str:
 
 def is_ancestor(repo: Path, commit: str, ref: str) -> bool:
     try:
-        return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", commit, ref],
+        return run_bounded(["git", "-C", str(repo), "merge-base", "--is-ancestor", commit, ref],
                               capture_output=True, timeout=TIMEOUT).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -53,7 +56,7 @@ def is_ancestor(repo: Path, commit: str, ref: str) -> bool:
 
 def gh(*args: str) -> str | None:
     try:
-        done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=TIMEOUT)
+        done = run_bounded(["gh", *args], capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() if done.returncode == 0 else None
@@ -76,16 +79,24 @@ def clean_base_merges(repo: Path, old: str, new: str) -> list[str]:
     """The branch's own merges in old..new (first parent, none already on a base branch) whose second parent
     is on a base branch and whose tree is exactly what merging the parents gives (no conflict resolution, no
     other change). A base merge brings in the base's own merge commits; those are not the branch's."""
-    bases = [ref for ref in (f"refs/remotes/origin/{name}" for name in BASE_BRANCHES)
-             if git(repo, "rev-parse", "-q", "--verify", ref)]
+    base_refs = [f"refs/remotes/origin/{name}" for name in BASE_BRANCHES]
+    bases = [ref for ref in git(repo, "for-each-ref", "--format=%(refname)", *base_refs).splitlines() if ref]
+    if not bases:
+        return []
     found = []
-    for merge in git(repo, "rev-list", "--first-parent", "--merges", f"{old}..{new}", "--not", *bases).split():
-        parents = git(repo, "rev-list", "--parents", "-n", "1", merge).split()[1:]
+    for row in git(repo, "log", "--first-parent", "--merges", "--format=%H%x09%T%x09%P",
+                   f"{old}..{new}", "--not", *bases).splitlines():
+        fields = row.split("\t")
+        if len(fields) != 3:
+            continue
+        merge, tree, parents_text = fields
+        parents = parents_text.split()
         if len(parents) != 2:
             continue
-        on_base = any(is_ancestor(repo, parents[1], ref) for ref in bases)
+        if not any(is_ancestor(repo, parents[1], ref) for ref in bases):
+            continue
         merged = git(repo, "merge-tree", "--write-tree", *parents).splitlines()
-        if on_base and merged and merged[0] == git(repo, "rev-parse", f"{merge}^{{tree}}"):
+        if merged and merged[0] == tree:
             found.append(merge)
             break  # one is enough to warn
     return found

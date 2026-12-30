@@ -13,7 +13,11 @@ measured="$task_root/source"
 evidence="$task_root/evidence"
 mkdir -p "$evidence/traces"
 cleanup() {
-  git -C "$snapshot" worktree remove --force "$measured" >/dev/null 2>&1 || true
+  if [[ -d "$measured" ]]; then
+    find "$measured" -mindepth 2 -maxdepth 2 -print0 2>/dev/null | xargs -0 -P 8 -n 8 rm -rf -- 2>/dev/null || true
+    rm -rf -- "$measured" 2>/dev/null || true
+    git -C "$snapshot" worktree prune >/dev/null 2>&1 || true
+  fi
   rm -rf "$task_root"
 }
 trap cleanup EXIT
@@ -21,7 +25,7 @@ trap cleanup EXIT
 depth=()
 [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
 git fetch --no-recurse-submodules --no-tags "${depth[@]}" origin "$head_sha" "$base_sha"
-git worktree add --detach "$measured" "$head_sha"
+git -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false worktree add --detach "$measured" "$head_sha"
 cd "$measured/webviews"
 test "$(git rev-parse HEAD)" = "$head_sha"
 bun install --frozen-lockfile
@@ -41,7 +45,11 @@ fi
 set -e
 printf 'head=%s\nbase=%s\nharness_status=%s\nbootstrap_status=%s\n' \
   "$head_sha" "$base_sha" "$harness_status" "$bootstrap_status" > "$evidence/status.txt"
-tar -C "$evidence" -czf "$task_root/evidence.tar.gz" .
+if command -v pigz >/dev/null 2>&1; then
+  tar -C "$evidence" -cf - . | pigz -1 > "$task_root/evidence.tar.gz"
+else
+  GZIP=-1 tar -C "$evidence" -czf "$task_root/evidence.tar.gz" .
+fi
 if [[ -n "${FAST_CHECKS_OUT:-}" ]]; then
   # fast-checks uploads FAST_CHECKS_OUT as its fast-checks-output artifact, which a long log can't truncate.
   cp "$task_root/evidence.tar.gz" "$FAST_CHECKS_OUT/web-perf-evidence.tar.gz"

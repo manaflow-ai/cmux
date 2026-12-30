@@ -52,7 +52,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Collection
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 try:
@@ -497,6 +497,105 @@ class _PrismUnixConn(http.client.HTTPConnection):
         self.sock = s
 
 
+class _PrismUnixSession:
+    """Reusable HTTP/1.1 keep-alive connection over AF_UNIX to prismd (auto-reconnects once on EOF)."""
+
+    def __init__(self, sock_path: str, timeout: float = _PRISM_GUARDS_IO_TIMEOUT_S) -> None:
+        self._sock_path = sock_path
+        self._timeout = timeout
+        self._conn: _PrismUnixConn | None = None
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._conn = None
+
+    def __enter__(self) -> "_PrismUnixSession":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        max_read: int = 65536,
+    ) -> tuple[int, bytes] | None:
+        req_headers = dict(headers) if headers else {}
+        req_headers.setdefault("Connection", "keep-alive")
+        for attempt in range(2):
+            conn = self._conn
+            reused = conn is not None
+            if conn is None:
+                conn = _PrismUnixConn(self._sock_path, timeout=self._timeout)
+                self._conn = conn
+            try:
+                conn.request(method, path, body=body, headers=req_headers)
+                resp = conn.getresponse()
+                raw = resp.read(max_read + 1)
+                if len(raw) > max_read or resp.will_close:
+                    self.close()
+                return resp.status, raw[:max_read]
+            except (
+                http.client.RemoteDisconnected,
+                http.client.BadStatusLine,
+                http.client.CannotSendRequest,
+                http.client.ResponseNotReady,
+                BrokenPipeError,
+                ConnectionResetError,
+                EOFError,
+            ):
+                self.close()
+                if reused and attempt == 0:
+                    continue
+                return None
+            except Exception:  # noqa: BLE001
+                self.close()
+                return None
+        return None
+
+
+class _PrismUnixSessionPool:
+    """Thread-safe pool of per-thread HTTP/1.1 keep-alive sessions over AF_UNIX."""
+
+    def __init__(self, sock_path: str, timeout: float = _PRISM_GUARDS_IO_TIMEOUT_S) -> None:
+        self._sock_path = sock_path
+        self._timeout = timeout
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._sessions: list[_PrismUnixSession] = []
+
+    def get(self) -> _PrismUnixSession:
+        sess = getattr(self._local, "session", None)
+        if sess is None:
+            sess = _PrismUnixSession(self._sock_path, timeout=self._timeout)
+            self._local.session = sess
+            with self._lock:
+                self._sessions.append(sess)
+        return sess
+
+    def close_all(self) -> None:
+        with self._lock:
+            sessions = list(self._sessions)
+            self._sessions.clear()
+        for sess in sessions:
+            sess.close()
+
+    def __enter__(self) -> "_PrismUnixSessionPool":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close_all()
+
+
+
 def _prism_is_disabled(env: dict[str, str] | None = None) -> bool:
     e = os.environ if env is None else env
     if e.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
@@ -552,51 +651,63 @@ def _prism_resolve_socket(env: dict[str, str] | None = None) -> str:
     return ""
 
 
-def _prism_ac_has_batch(sock_path: str, digests: list[str]) -> set[str] | None:
+def _prism_ac_has_batch(
+    sock_path: str,
+    digests: list[str],
+    *,
+    session: _PrismUnixSession | None = None,
+) -> set[str] | None:
     if not sock_path or not digests:
         return set()
     prefix = f"{_PRISM_GUARDS_AC_SCOPE}/"
     present: set[str] = set()
-    for i in range(0, len(digests), _PRISM_GUARDS_HAS_BATCH_SIZE):
-        chunk = digests[i : i + _PRISM_GUARDS_HAS_BATCH_SIZE]
-        body = json.dumps({"keys": [prefix + d for d in chunk]}, separators=(",", ":")).encode("utf-8")
-        conn = _PrismUnixConn(sock_path, timeout=_PRISM_GUARDS_IO_TIMEOUT_S)
-        try:
-            conn.request(
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_GUARDS_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
+    try:
+        for i in range(0, len(digests), _PRISM_GUARDS_HAS_BATCH_SIZE):
+            chunk = digests[i : i + _PRISM_GUARDS_HAS_BATCH_SIZE]
+            body = json.dumps({"keys": [prefix + d for d in chunk]}, separators=(",", ":")).encode("utf-8")
+            res = active.request(
                 "POST",
                 "/v1/ac/has",
                 body=body,
                 headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
+                max_read=262144,
             )
-            resp = conn.getresponse()
-            raw = resp.read(262144)
-            if resp.status != 200:
+            if res is None or res[0] != 200:
                 return None
-            data = json.loads(raw.decode("utf-8"))
+            try:
+                data = json.loads(res[1].decode("utf-8"))
+            except Exception:  # noqa: BLE001
+                return None
             if not isinstance(data, dict) or not isinstance(data.get("present"), list):
                 return None
             for k in data["present"]:
                 if isinstance(k, str):
                     present.add(k[len(prefix):] if k.startswith(prefix) else k)
-        except Exception:  # noqa: BLE001 - fail-open local cache
-            return None
-        finally:
-            try:
-                conn.close()
-            except Exception:  # noqa: BLE001
-                pass
-    return present
+        return present
+    finally:
+        if own_session is not None:
+            own_session.close()
 
 
-def _prism_ac_get(sock_path: str, digest_hex: str) -> dict | None:
-    conn = _PrismUnixConn(sock_path, timeout=_PRISM_GUARDS_IO_TIMEOUT_S)
+def _prism_ac_get(
+    sock_path: str,
+    digest_hex: str,
+    *,
+    session: _PrismUnixSession | None = None,
+) -> dict | None:
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_GUARDS_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
     try:
-        conn.request("GET", f"/v1/ac/{_PRISM_GUARDS_AC_SCOPE}/{digest_hex}")
-        resp = conn.getresponse()
-        raw = resp.read(_PRISM_GUARDS_MAX_BODY_BYTES + 16384)
-        if resp.status != 200:
+        res = active.request(
+            "GET",
+            f"/v1/ac/{_PRISM_GUARDS_AC_SCOPE}/{digest_hex}",
+            max_read=_PRISM_GUARDS_MAX_BODY_BYTES + 16384,
+        )
+        if res is None or res[0] != 200:
             return None
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(res[1].decode("utf-8"))
         if not isinstance(data, dict):
             return None
         if data.get("schema") != _PRISM_GUARDS_AC_SCHEMA or data.get("ok") is not True:
@@ -607,22 +718,27 @@ def _prism_ac_get(sock_path: str, digest_hex: str) -> dict | None:
     except Exception:  # noqa: BLE001 - fail-open local cache
         return None
     finally:
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
+        if own_session is not None:
+            own_session.close()
 
 
-def _prism_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
+def _prism_ac_put(
+    sock_path: str,
+    digest_hex: str,
+    payload: dict,
+    *,
+    session: _PrismUnixSession | None = None,
+) -> bool:
     try:
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError):
         return False
     if len(body) > _PRISM_GUARDS_MAX_BODY_BYTES:
         return False
-    conn = _PrismUnixConn(sock_path, timeout=_PRISM_GUARDS_IO_TIMEOUT_S)
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_GUARDS_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
     try:
-        conn.request(
+        res = active.request(
             "PUT",
             f"/v1/ac/{_PRISM_GUARDS_AC_SCOPE}/{digest_hex}",
             body=body,
@@ -631,17 +747,14 @@ def _prism_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
                 "Content-Length": str(len(body)),
                 "X-Prism-TTL-Seconds": str(_PRISM_GUARDS_AC_TTL_S),
             },
+            max_read=4096,
         )
-        resp = conn.getresponse()
-        resp.read(4096)
-        return 200 <= resp.status < 300
+        return res is not None and 200 <= res[0] < 300
     except Exception:  # noqa: BLE001 - fail-open local cache
         return False
     finally:
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
+        if own_session is not None:
+            own_session.close()
 
 
 def _git_optional(*args: str) -> str:
@@ -672,9 +785,11 @@ def _prism_is_pycache_rel(rel: str) -> bool:
     return "__pycache__" in parts or parts[-1].endswith((".pyc", ".pyo"))
 
 
-def _prism_repo_overlay_digest(repo: Path) -> str | None:
-    """Return '' when clean, a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`)
-    are modified/untracked/deleted (regular files only, no symlinks), or None on any other dirty path/error."""
+def _prism_overlay_scan(repo: Path) -> dict[str, tuple[str, Path | None, str]] | None:
+    """Validate repo cleanliness (only `_PRISM_OVERLAY_ROOTS` dirty, zero symlinks/special files).
+
+    Returns `{rel: (code, full_path_or_None_if_deleted, mode_str)}` without hashing all file bytes.
+    """
     try:
         proc = subprocess.run(
             ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=all"],
@@ -688,7 +803,7 @@ def _prism_repo_overlay_digest(repo: Path) -> str | None:
     if proc.returncode != 0:
         return None
     if not proc.stdout:
-        return ""
+        return {}
     records: dict[str, str] = {}
     tokens = proc.stdout.split(b"\0")
     idx = 0
@@ -715,13 +830,13 @@ def _prism_repo_overlay_digest(repo: Path) -> str | None:
                 return None
             records.setdefault(orig, code)
     if not records:
-        return ""
+        return {}
     try:
         repo_real = os.path.realpath(str(repo))
     except OSError:
         return None
     verified_parents: set[str] = set()
-    h = hashlib.sha256()
+    scanned: dict[str, tuple[str, Path | None, str]] = {}
     for rel in sorted(records):
         code = records[rel]
         parent_rel = os.path.dirname(rel)
@@ -738,17 +853,45 @@ def _prism_repo_overlay_digest(repo: Path) -> str | None:
         try:
             st = os.lstat(full)
         except FileNotFoundError:
-            h.update(rel.encode("utf-8") + b"\0" + code.encode("ascii") + b"\0deleted\n")
+            scanned[rel] = (code, None, "")
             continue
         except OSError:
             return None
         if not stat.S_ISREG(st.st_mode):
             return None
-        try:
-            file_dig = hashlib.sha256(full.read_bytes()).hexdigest()
-        except OSError:
-            return None
-        mode_str = f"{stat.S_IMODE(st.st_mode):04o}"
+        scanned[rel] = (code, full, f"{stat.S_IMODE(st.st_mode):04o}")
+    return scanned
+
+
+def _prism_overlay_digest_from_scan(
+    scanned: dict[str, tuple[str, Path | None, str]],
+    *,
+    relevant_paths: Collection[str] | None = None,
+    file_digest_cache: dict[str, str] | None = None,
+) -> str | None:
+    if not scanned:
+        return ""
+    relevant_set = None if relevant_paths is None else frozenset(relevant_paths)
+    hashed_any = False
+    h = hashlib.sha256()
+    for rel in sorted(scanned):
+        if relevant_set is not None and rel not in relevant_set:
+            continue
+        code, full, mode_str = scanned[rel]
+        if full is None:
+            hashed_any = True
+            h.update(rel.encode("utf-8") + b"\0" + code.encode("ascii") + b"\0deleted\n")
+            continue
+        if file_digest_cache is not None and rel in file_digest_cache:
+            file_dig = file_digest_cache[rel]
+        else:
+            try:
+                file_dig = hashlib.sha256(full.read_bytes()).hexdigest()
+            except OSError:
+                return None
+            if file_digest_cache is not None:
+                file_digest_cache[rel] = file_dig
+        hashed_any = True
         h.update(
             rel.encode("utf-8")
             + b"\0"
@@ -759,7 +902,20 @@ def _prism_repo_overlay_digest(repo: Path) -> str | None:
             + file_dig.encode("ascii")
             + b"\n"
         )
-    return h.hexdigest()
+    return h.hexdigest() if hashed_any else ""
+
+
+def _prism_repo_overlay_digest(
+    repo: Path,
+    *,
+    relevant_paths: Collection[str] | None = None,
+) -> str | None:
+    """Return '' when clean, a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`)
+    are modified/untracked/deleted (regular files only, no symlinks), or None on any other dirty path/error."""
+    scanned = _prism_overlay_scan(repo)
+    if scanned is None:
+        return None
+    return _prism_overlay_digest_from_scan(scanned, relevant_paths=relevant_paths)
 
 
 def _prism_step_reads_diff_or_history(unit: Unit, step: Step, effective_run: str, base_sha: str, head_sha: str) -> bool:
@@ -887,7 +1043,12 @@ def run_steps(
             if cache_key and prism_ctx is not None:
                 present = prism_ctx["present"]
                 if present is None or cache_key in present:
-                    cached_doc = _prism_ac_get(prism_ctx["sock"], cache_key)
+                    sess_pool = prism_ctx.get("session_pool")
+                    cached_doc = _prism_ac_get(
+                        prism_ctx["sock"],
+                        cache_key,
+                        session=sess_pool.get() if sess_pool is not None else None,
+                    )
                     if cached_doc is not None:
                         cached_checks = {str(k): bool(v) for k, v in cached_doc["checks"].items()}
                         result = StepResult(
@@ -1369,10 +1530,20 @@ def main(argv: list[str]) -> int:
                 safe_print(f"  - {step.name}{note}")
         return 0
 
-    # Single clean/overlay probe at start: "" when completely clean, a 64-char
-    # sha256 when only regular files under scripts/ci or tests are overlaid
-    # (RFD 0284 ci-stable), or None on any non-overlay dirty path / symlink.
-    overlay_start = _prism_repo_overlay_digest(ROOT)
+    # Single clean/overlay scan at start: validates zero dirty non-overlay paths
+    # and zero symlinks without eagerly hashing every overlaid file's bytes.
+    overlay_scan_start = _prism_overlay_scan(ROOT)
+    ov_file_cache: dict[str, str] = {}
+    full_overlay_start_box: list[str | None] = [None]
+
+    def _get_full_overlay_start() -> str | None:
+        if overlay_scan_start is None:
+            return None
+        if full_overlay_start_box[0] is None:
+            full_overlay_start_box[0] = _prism_overlay_digest_from_scan(
+                overlay_scan_start, file_digest_cache=ov_file_cache
+            )
+        return full_overlay_start_box[0]
     env = dict(os.environ)
     env.setdefault("CI", "true")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -1413,8 +1584,9 @@ def main(argv: list[str]) -> int:
         deadline.daemon = True
         deadline.start()
     prism_ctx: dict | None = None
-    prism_overlay_start: str | None = None if args.no_prism_cache else overlay_start
-    if prism_overlay_start is not None and not args.no_prism_cache:
+    prism_used_overlay_rels: set[str] = set()
+    prism_used_full_overlay = False
+    if overlay_scan_start is not None and not args.no_prism_cache:
         prism_sock = _prism_resolve_socket(env)
         if prism_sock:
             with concurrent.futures.ThreadPoolExecutor(max_workers=3) as git_pool:
@@ -1432,11 +1604,49 @@ def main(argv: list[str]) -> int:
             today_key = {"cmux_now_epoch": cmux_now} if cmux_now else {
                 "utc_date": datetime.now(timezone.utc).strftime("%Y-%m-%d")
             }
+            gsi_mod = None
+            gsi_tree = None
+            if overlay_scan_start:
+                try:
+                    import guard_step_inputs as _gsi  # noqa: PLC0415
+
+                    gsi_mod = _gsi
+                    gsi_tree = _gsi.Tree(ROOT)
+                except Exception:  # noqa: BLE001 - fail safe to full overlay digest
+                    gsi_mod = None
+                    gsi_tree = None
             prism_keys: dict[tuple[str, str], str] = {}
             for unit, task_steps in tasks:
                 if is_stateful(unit) or len(task_steps) != 1 or needs_clean_tree(task_steps):
                     continue
                 step = task_steps[0]
+                step_ov: str | None = ""
+                if overlay_scan_start:
+                    scoped_rels: set[str] | None = None
+                    if gsi_mod is not None and gsi_tree is not None:
+                        eff_run = step.run
+                        if sys.platform != "linux" and step.name in PORTABLE_SUBSTITUTES:
+                            eff_run = PORTABLE_SUBSTITUTES[step.name]
+                        try:
+                            inp = gsi_mod.step_inputs(gsi_tree, eff_run, step.working_directory, frozenset())
+                        except Exception:  # noqa: BLE001
+                            inp = None
+                        if inp is not None and not inp.whole and not inp.opaque:
+                            scoped_rels = {
+                                rel
+                                for rel in overlay_scan_start
+                                if rel == "scripts/ci/run_ci_guards.py" or inp.reaches(rel)
+                            }
+                    if scoped_rels is not None:
+                        step_ov = _prism_overlay_digest_from_scan(
+                            overlay_scan_start, relevant_paths=scoped_rels, file_digest_cache=ov_file_cache
+                        )
+                        prism_used_overlay_rels.update(scoped_rels)
+                    else:
+                        prism_used_full_overlay = True
+                        step_ov = _get_full_overlay_start()
+                if step_ov is None:
+                    continue
                 ck = _prism_guard_step_cache_key(
                     unit,
                     step,
@@ -1446,19 +1656,21 @@ def main(argv: list[str]) -> int:
                     base_tree=base_tree,
                     parent_tree=parent_tree,
                     today_key=today_key,
-                    overlay_digest=prism_overlay_start,
+                    overlay_digest=step_ov,
                 )
                 if ck:
                     prism_keys[(unit.label, step.name)] = ck
             if prism_keys:
                 ordered_digests = list(dict.fromkeys(prism_keys.values()))
-                present = _prism_ac_has_batch(prism_sock, ordered_digests)
+                sess_pool = _PrismUnixSessionPool(prism_sock, timeout=_PRISM_GUARDS_IO_TIMEOUT_S)
+                present = _prism_ac_has_batch(prism_sock, ordered_digests, session=sess_pool.get())
                 prism_ctx = {
                     "sock": prism_sock,
                     "keys": prism_keys,
                     "present": present,
                     "pending_writes": [],
                     "lock": threading.Lock(),
+                    "session_pool": sess_pool,
                 }
 
     _ACTIVE_PRISM_CTX = prism_ctx
@@ -1518,6 +1730,8 @@ def main(argv: list[str]) -> int:
         return 130
     finally:
         _ACTIVE_PRISM_CTX = None
+        if prism_ctx is not None and prism_ctx.get("session_pool") is not None:
+            prism_ctx["session_pool"].close_all()
     if deadline is not None:
         deadline.cancel()
     pool.shutdown()
@@ -1530,7 +1744,7 @@ def main(argv: list[str]) -> int:
         prism_ctx is not None
         and prism_ctx["pending_writes"]
         and not STOPPING.is_set()
-        and prism_overlay_start is not None
+        and overlay_scan_start is not None
     )
     want_stamp = not (
         failed
@@ -1541,36 +1755,50 @@ def main(argv: list[str]) -> int:
         or args.feat_routes
         or args.affected is not None
     )
+    overlay_start: str | None = _get_full_overlay_start() if (want_stamp or prism_used_full_overlay) else ""
     overlay_end: str | None = None
+    prism_overlay_unchanged = False
     end_head = ""
-    if (want_prism_write or want_stamp) and overlay_start is not None:
+    if (want_prism_write or want_stamp) and overlay_scan_start is not None:
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as end_pool:
-            ov_fut = end_pool.submit(_prism_repo_overlay_digest, ROOT)
+            scan_fut = end_pool.submit(_prism_overlay_scan, ROOT)
             hd_fut = end_pool.submit(_git_optional, "rev-parse", "HEAD")
-            overlay_end = ov_fut.result()
+            overlay_scan_end = scan_fut.result()
             end_head = hd_fut.result()
-    if want_prism_write and overlay_end == prism_overlay_start and end_head == head_sha:
+        if overlay_scan_end is not None:
+            if want_stamp or prism_used_full_overlay:
+                overlay_end = _prism_overlay_digest_from_scan(overlay_scan_end)
+                prism_overlay_unchanged = overlay_end is not None and overlay_end == overlay_start
+            else:
+                end_sub = _prism_overlay_digest_from_scan(overlay_scan_end, relevant_paths=prism_used_overlay_rels)
+                start_sub = _prism_overlay_digest_from_scan(
+                    overlay_scan_start, relevant_paths=prism_used_overlay_rels, file_digest_cache=ov_file_cache
+                )
+                prism_overlay_unchanged = end_sub is not None and end_sub == start_sub
+    if want_prism_write and prism_overlay_unchanged and end_head == head_sha:
         pending_writes = prism_ctx["pending_writes"]
         sock_path = prism_ctx["sock"]
 
-        def _put_one(item: tuple[str, str, dict[str, bool]]) -> None:
-            cache_key, out_text, step_checks = item
-            _prism_ac_put(
-                sock_path,
-                cache_key,
-                {
-                    "schema": _PRISM_GUARDS_AC_SCHEMA,
-                    "ok": True,
-                    "output": out_text,
-                    "checks": step_checks,
-                },
-            )
+        with _PrismUnixSessionPool(sock_path, timeout=_PRISM_GUARDS_IO_TIMEOUT_S) as put_sessions:
+            def _put_one(item: tuple[str, str, dict[str, bool]]) -> None:
+                cache_key, out_text, step_checks = item
+                _prism_ac_put(
+                    sock_path,
+                    cache_key,
+                    {
+                        "schema": _PRISM_GUARDS_AC_SCHEMA,
+                        "ok": True,
+                        "output": out_text,
+                        "checks": step_checks,
+                    },
+                    session=put_sessions.get(),
+                )
 
-        if len(pending_writes) > 1:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pending_writes))) as put_pool:
-                list(put_pool.map(_put_one, pending_writes))
-        else:
-            _put_one(pending_writes[0])
+            if len(pending_writes) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pending_writes))) as put_pool:
+                    list(put_pool.map(_put_one, pending_writes))
+            else:
+                _put_one(pending_writes[0])
     if args.results:
         write_step_results(Path(args.results), results, ROOT)
     cached_note = f", {cached_count} cached (prismd)" if cached_count else ""

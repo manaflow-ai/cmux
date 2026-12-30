@@ -21,42 +21,69 @@ within a few lines of a refusal (`Err(`, `bail!`, `too many`, `refus`, `limit`).
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import json
+import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+try:
+    from ci_process_tree import usable_cpus as _slot_usable_cpus  # noqa: E402
+except ImportError:
+    _slot_usable_cpus = None
 
 ROOT = Path(__file__).resolve().parents[2]
 SCAN = ("cmux-tui/crates",)
 CONST = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z0-9_]+)\s*:\s*(?:usize|u8|u16|u32|u64|i32|i64)\s*=\s*([0-9_]+|[0-9_]+\s*<<\s*[0-9]+)\s*;"
 )
+_CONST_ML = re.compile(
+    r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?const[ \t]+([A-Z0-9_]+)[ \t]*:[ \t]*(?:usize|u8|u16|u32|u64|i32|i64)[ \t]*=[ \t]*([0-9_]+|[0-9_]+[ \t]*<<[ \t]*[0-9]+)[ \t]*;",
+    re.MULTILINE,
+)
+_CONST_BYTES_ML = re.compile(
+    rb"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?const[ \t]+([A-Z0-9_]+)[ \t]*:[ \t]*(?:usize|u8|u16|u32|u64|i32|i64)[ \t]*=[ \t]*([0-9_]+|[0-9_]+[ \t]*<<[ \t]*[0-9]+)[ \t]*;",
+    re.MULTILINE,
+)
 LIMIT_NAME = re.compile(r"(^MAX_|_MAX$|_MAX_|LIMIT|_CAP$|^CAP_|CAPACITY|SLOTS)")
+_LIMIT_NAME_BYTES = re.compile(rb"(^MAX_|_MAX$|_MAX_|LIMIT|_CAP$|^CAP_|CAPACITY|SLOTS)")
 # Names that are not count caps, by class (the 2026-11-22 sweep decided each by hand first):
-NOT_COUNT = re.compile(
-    "|".join(
-        (
-            # byte, size and length bounds
-            r"BYTES|_LEN|LENGTH|_SIZE|_BUF|BUFFER|_CHARS|_KIB|_MIB|_TAIL|_DATA$|_OUTPUT|OUTPUT_LIMIT|_INPUT$|_FILE$",
-            r"MAX_(LINE|FRAME|STREAM_FRAME|PAYLOAD|MESSAGE|REPLY|HEADER|TEXT|TITLE|QUERY|TOKEN|PATCH|CLAIM|PROLOGUE|COMPONENT|NAME|ENTRY|TICKET|SIDE)$",
-            r"NAME_MAX|_MESSAGE$|DIMENSION|CURSOR|CLIPBOARD_TEXT|TEXT_UNITS",
-            # time and unit constants
-            r"_MS$|_SECS|_SECONDS|_NS$|KBPS|TIMEOUT|_WAIT$|MAX_SAFE_INTEGER",
-            # retry, loop and depth bounds
-            r"DEPTH|RETRY|RETRIES|ATTEMPTS|RESTARTS|REPEATS|CONTINUATIONS|HOPS|SYMLINK|EXPANSIONS",
-            # page and window limits: the most one read returns, or a clamp on a requested limit
-            r"DEFAULT_LIMIT|READ_LIMIT|PAGE_MAX|_ROWS$|^MAX_(\w+_)?LIMIT$",
-            # per-request argument validation
-            r"ARGS$|ARGUMENTS|ENVIRONMENT|_ENV$|SEGMENTS",
-        )
+_NOT_COUNT_PATTERN = "|".join(
+    (
+        # byte, size and length bounds
+        r"BYTES|_LEN|LENGTH|_SIZE|_BUF|BUFFER|_CHARS|_KIB|_MIB|_TAIL|_DATA$|_OUTPUT|OUTPUT_LIMIT|_INPUT$|_FILE$",
+        r"MAX_(LINE|FRAME|STREAM_FRAME|PAYLOAD|MESSAGE|REPLY|HEADER|TEXT|TITLE|QUERY|TOKEN|PATCH|CLAIM|PROLOGUE|COMPONENT|NAME|ENTRY|TICKET|SIDE)$",
+        r"NAME_MAX|_MESSAGE$|DIMENSION|CURSOR|CLIPBOARD_TEXT|TEXT_UNITS",
+        # time and unit constants
+        r"_MS$|_SECS|_SECONDS|_NS$|KBPS|TIMEOUT|_WAIT$|MAX_SAFE_INTEGER",
+        # retry, loop and depth bounds
+        r"DEPTH|RETRY|RETRIES|ATTEMPTS|RESTARTS|REPEATS|CONTINUATIONS|HOPS|SYMLINK|EXPANSIONS",
+        # page and window limits: the most one read returns, or a clamp on a requested limit
+        r"DEFAULT_LIMIT|READ_LIMIT|PAGE_MAX|_ROWS$|^MAX_(\w+_)?LIMIT$",
+        # per-request argument validation
+        r"ARGS$|ARGUMENTS|ENVIRONMENT|_ENV$|SEGMENTS",
     )
 )
+NOT_COUNT = re.compile(_NOT_COUNT_PATTERN)
+_NOT_COUNT_BYTES = re.compile(_NOT_COUNT_PATTERN.encode("ascii"))
 REFUSAL = re.compile(r"(Err\(|bail!|too many|refus|limit|already|at most|stop one)", re.IGNORECASE)
 # A compare that makes room (drops the oldest) and returns no error is an eviction ring, not a refusal.
 EVICTS = re.compile(r"(pop_front|pop_back|remove\(0\)|\.drain\(|\.clear\(\)|truncate\(|evict|forget|make_room)")
 HARD_REFUSAL = re.compile(r"(Err\(|bail!|refus)")
 WINDOW = 8
+_FORK_MIN_ITEMS = 8
+
+
+def _usable_cpus() -> int:
+    if _slot_usable_cpus is not None:
+        return max(1, int(_slot_usable_cpus()))
+    return 1
 
 
 def is_test_path(path: Path) -> bool:
@@ -74,19 +101,53 @@ def doc_above(lines: list[str], index: int) -> str:
 
 
 def caps_in(path: Path, text: str) -> list[dict]:
-    lines = text.splitlines()
+    if "const" not in text:
+        return []
+    # Fast whole-file scan: skip splitting lines on files with no candidate limit constant.
+    # Fall back to line-by-line matching if exotic vertical whitespace (\f, \v, \r) is present.
+    fast_ok = "\r" not in text and "\x0b" not in text and "\x0c" not in text
+    candidates: list[tuple[int, str, str]] = []
+    lines: list[str] | None = None
+    if fast_ok:
+        for match in _CONST_ML.finditer(text):
+            name, value = match.group(1), match.group(2)
+            if LIMIT_NAME.search(name) and not NOT_COUNT.search(name):
+                candidates.append((match.start(), name, value))
+        if not candidates:
+            return []
+        lines = text.splitlines()
+        if len(lines) == text.count("\n") + (0 if text.endswith("\n") else 1):
+            indexed: list[tuple[int, str, str]] = []
+            prev_pos = 0
+            prev_line = 0
+            for pos, name, value in candidates:
+                prev_line += text.count("\n", prev_pos, pos)
+                prev_pos = pos
+                indexed.append((prev_line, name, value))
+        else:
+            fast_ok = False
+    if not fast_ok:
+        if lines is None:
+            lines = text.splitlines()
+        indexed = []
+        for index, line in enumerate(lines):
+            match = CONST.match(line)
+            if not match:
+                continue
+            name, value = match.group(1), match.group(2)
+            if LIMIT_NAME.search(name) and not NOT_COUNT.search(name):
+                indexed.append((index, name, value))
+        if not indexed:
+            return []
+
+    assert lines is not None
     found = []
-    for index, line in enumerate(lines):
-        match = CONST.match(line)
-        if not match:
-            continue
-        name, value = match.group(1), match.group(2)
-        if not LIMIT_NAME.search(name) or NOT_COUNT.search(name):
-            continue
+    file_str = str(path)
+    for index, name, value in indexed:
         compare = re.compile(rf"(>=|>|==)\s*(?:Self::|self::|super::)?{name}\b")
         refuses = False
         for at, other in enumerate(lines):
-            if at == index or not compare.search(other):
+            if at == index or name not in other or not compare.search(other):
                 continue
             near = "\n".join(lines[max(0, at - 2) : at + WINDOW])
             if REFUSAL.search(near) and (HARD_REFUSAL.search(near) or not EVICTS.search(near)):
@@ -97,7 +158,7 @@ def caps_in(path: Path, text: str) -> list[dict]:
         doc = doc_above(lines, index)
         found.append(
             {
-                "file": str(path),
+                "file": file_str,
                 "line": index + 1,
                 "name": name,
                 "value": value.replace("_", ""),
@@ -107,19 +168,146 @@ def caps_in(path: Path, text: str) -> list[dict]:
     return found
 
 
+def _can_fork() -> bool:
+    return (
+        "fork" in multiprocessing.get_all_start_methods()
+        and not multiprocessing.current_process().daemon
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_subtree_chunk", None) is _scan_subtree_chunk
+    )
+
+
+def _scan_one_path(full_path: str, rel_str: str) -> list[dict]:
+    try:
+        with open(full_path, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return []
+    if b"const" not in raw:
+        return []
+    # Bytes prefilter skips UTF-8 decoding for files with no candidate limit constant.
+    if b"\r" not in raw and b"\x0b" not in raw and b"\x0c" not in raw:
+        has_candidate = False
+        for m in _CONST_BYTES_ML.finditer(raw):
+            name = m.group(1)
+            if _LIMIT_NAME_BYTES.search(name) and not _NOT_COUNT_BYTES.search(name):
+                has_candidate = True
+                break
+        if not has_candidate:
+            return []
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return []
+    return caps_in(Path(rel_str), text)
+
+
+def _walk_and_scan_entry(root_prefix_len: int, entry_path: str, is_dir: bool) -> list[dict]:
+    if not is_dir:
+        return _scan_one_path(entry_path, entry_path[root_prefix_len:])
+    rs_paths: list[str] = []
+    stack = [entry_path]
+    while stack:
+        cur = stack.pop()
+        try:
+            it = os.scandir(cur)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                name = e.name
+                try:
+                    d = e.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if d:
+                    if name != "tests" and name != "target":
+                        stack.append(e.path)
+                elif name.endswith(".rs") and not name.endswith("_tests.rs") and name != "tests.rs":
+                    rs_paths.append(e.path)
+    # Match sorted(base.rglob("*.rs")) Path.parts ordering within this subtree.
+    rs_paths.sort(key=lambda p: p.split(os.sep))
+    found: list[dict] = []
+    for p in rs_paths:
+        caps = _scan_one_path(p, p[root_prefix_len:])
+        if caps:
+            found.extend(caps)
+    return found
+
+
+def _scan_subtree_chunk(args: tuple[int, list[tuple[int, str, bool]]]) -> list[tuple[int, list[dict]]]:
+    root_prefix_len, items = args
+    out: list[tuple[int, list[dict]]] = []
+    for idx, entry_path, is_dir in items:
+        found = _walk_and_scan_entry(root_prefix_len, entry_path, is_dir)
+        if found:
+            out.append((idx, found))
+    return out
+
+
 def scan(root: Path) -> list[dict]:
-    caps = []
+    root_str = str(root)
+    root_prefix_len = len(root_str) if root_str.endswith(os.sep) else len(root_str) + 1
+    work: list[tuple[int, str, bool]] = []
     for top in SCAN:
         base = root / top
-        for path in sorted(base.rglob("*.rs")):
-            if is_test_path(path.relative_to(base)) or "/target/" in str(path):
-                continue
+        if not base.is_dir() or "/target/" in f"{base}/":
+            continue
+        # Expand two levels (crate/ and crate/src/) so large crates (acpmux, cmux-tui) fan out across workers.
+        top_entries: list[tuple[str, bool]] = []
+        def _expand(directory: str, depth: int) -> None:
             try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            for cap in caps_in(path.relative_to(root), text):
-                caps.append(cap)
+                it = os.scandir(directory)
+            except OSError:
+                return
+            with it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if is_dir:
+                        if name == "tests" or name == "target":
+                            continue
+                        if depth > 0:
+                            _expand(entry.path, depth - 1)
+                        else:
+                            top_entries.append((entry.path, True))
+                    elif name.endswith(".rs") and not name.endswith("_tests.rs") and name != "tests.rs":
+                        top_entries.append((entry.path, False))
+        _expand(str(base), 2)
+        # Preserve sorted(base.rglob("*.rs")) Path.parts order across expanded work items.
+        top_entries.sort(key=lambda item: item[0].split(os.sep))
+        for entry_path, is_dir in top_entries:
+            work.append((len(work), entry_path, is_dir))
+    if not work:
+        return []
+    workers = min(8, _usable_cpus(), len(work)) if (len(work) >= _FORK_MIN_ITEMS and _can_fork()) else 1
+    if workers >= 2:
+        chunk_count = min(len(work), workers * 6)
+        chunks: list[list[tuple[int, str, bool]]] = [[] for _ in range(chunk_count)]
+        for i, item in enumerate(work):
+            chunks[i % chunk_count].append(item)
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            parts = pool.map(_scan_subtree_chunk, [(root_prefix_len, chunk) for chunk in chunks])
+            pool.close()
+            pool.join()  # bounded: finite crate subtree chunks
+        except BaseException:
+            pool.terminate()
+            pool.join()  # bounded: worker pool shutdown
+            raise
+        ordered = [entry for part in parts for entry in part]
+        ordered.sort(key=lambda entry: entry[0])
+        caps: list[dict] = []
+        for _idx, found in ordered:
+            caps.extend(found)
+        return caps
+    caps = []
+    for _idx, entry_path, is_dir in work:
+        caps.extend(_walk_and_scan_entry(root_prefix_len, entry_path, is_dir))
     return caps
 
 

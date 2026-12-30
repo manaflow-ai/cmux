@@ -570,7 +570,13 @@ def rerun_outcome(failure: Mapping, sha_runs: Iterable[Mapping], later_jobs: Ite
 def enrich(src: Source, failures: list[dict], jobs_by_run: Mapping[int, list[dict]], lookup_prs: bool) -> None:
     """Add job links, re-run outcomes, main/PR labels and PR numbers."""
     unique_shas = list(dict.fromkeys(str(item["sha"]) for item in failures if item.get("sha")))
+    pr_branches = list(dict.fromkeys(
+        str(item.get("branch") or "")
+        for item in failures
+        if lookup_prs and not (item.get("branch") == "main" and not item.get("fork")) and not item.get("fork")
+    ))
     sha_runs_map: dict[str, tuple[list[dict], RuntimeError | None]] = {}
+    pr_map: dict[str, int | None] = {}
 
     def _get_sha_runs(sha: str) -> tuple[list[dict], RuntimeError | None]:
         try:
@@ -578,30 +584,24 @@ def enrich(src: Source, failures: list[dict], jobs_by_run: Mapping[int, list[dic
         except RuntimeError as error:
             return [], error
 
-    if len(unique_shas) > 1:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(unique_shas))) as pool:
-            futs = {sha: pool.submit(_get_sha_runs, sha) for sha in unique_shas}
+    total_meta = len(unique_shas) + len(pr_branches)
+    if total_meta > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, total_meta)) as pool:
+            sha_futs = {sha: pool.submit(_get_sha_runs, sha) for sha in unique_shas}
+            pr_futs = {br: pool.submit(src.pr_for_branch, br) for br in pr_branches}
             for sha in unique_shas:
-                sha_runs_map[sha] = futs[sha].result()
+                sha_runs_map[sha] = sha_futs[sha].result()
+            for br in pr_branches:
+                pr_map[br] = pr_futs[br].result()
     else:
         for sha in unique_shas:
             sha_runs_map[sha] = _get_sha_runs(sha)
-
-    pr_branches = list(dict.fromkeys(
-        str(item.get("branch") or "")
-        for item in failures
-        if lookup_prs and not (item.get("branch") == "main" and not item.get("fork")) and not item.get("fork")
-    ))
-    pr_map: dict[str, int | None] = {}
-    if len(pr_branches) > 1:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pr_branches))) as pool:
-            pfuts = {br: pool.submit(src.pr_for_branch, br) for br in pr_branches}
-            for br in pr_branches:
-                pr_map[br] = pfuts[br].result()
-    else:
         for br in pr_branches:
             pr_map[br] = src.pr_for_branch(br)
 
+    # Check SHA errors in deterministic failure order and gather unique runs missing jobs.
+    resolved_runs: list[tuple[dict, int, list[dict], dict]] = []
+    missing_runs: dict[int, dict] = {}
     for item in failures:
         run_id = int(item["run_id"])
         if item.get("sha"):
@@ -612,13 +612,34 @@ def enrich(src: Source, failures: list[dict], jobs_by_run: Mapping[int, list[dic
         else:
             sha_runs = []
         run = next((r for r in sha_runs if r.get("id") == run_id), {"id": run_id, "status": "completed"})
+        resolved_runs.append((item, run_id, sha_runs, run))
+        if jobs_by_run.get(run_id) is None and (not item.get("job_url") or int(run.get("run_attempt") or 1) > int(item["attempt"])):
+            missing_runs.setdefault(run_id, run)
+
+    fetched_jobs: dict[int, tuple[list[dict] | None, RuntimeError | None]] = {}
+
+    def _get_jobs(run: dict) -> tuple[list[dict] | None, RuntimeError | None]:
+        try:
+            return src.jobs(run), None
+        except RuntimeError as error:
+            return None, error
+
+    if len(missing_runs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(missing_runs))) as pool:
+            jfuts = {rid: pool.submit(_get_jobs, run) for rid, run in missing_runs.items()}
+            for rid in missing_runs:
+                fetched_jobs[rid] = jfuts[rid].result()
+    else:
+        for rid, run in missing_runs.items():
+            fetched_jobs[rid] = _get_jobs(run)
+
+    for item, run_id, sha_runs, _run in resolved_runs:
         jobs = jobs_by_run.get(run_id)
-        if jobs is None and (not item.get("job_url") or int(run.get("run_attempt") or 1) > int(item["attempt"])):
-            try:
-                jobs = src.jobs(run)
-            except RuntimeError as error:
-                stop_if_rate_limited(error)
-                print(f"warning: run {run_id}: {error}", file=sys.stderr)
+        if jobs is None and run_id in fetched_jobs:
+            jobs, job_err = fetched_jobs[run_id]
+            if job_err is not None:
+                stop_if_rate_limited(job_err)
+                print(f"warning: run {run_id}: {job_err}", file=sys.stderr)
         jobs = jobs or []
         if not item.get("job_url"):
             job = next((j for j in jobs if shard_of(str(j.get("name"))) == item["shard"]
