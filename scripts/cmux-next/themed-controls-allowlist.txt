@@ -1,7 +1,7 @@
 # check-themed-controls.py: files that still draw a system control or a system press, each with its reason.
 # Leo 2026-12-10: "the ellipsis is not themed. this seems like a common occurnece, so let's see where other oddieis occur".
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/NativeNewTab/NativeNewTabView.swift system  # NSSegmentedControl: no themed segmented control yet
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/FileExplorer/FindSectionView.swift system  # NSSearchField (text-focus-allow); move to ThemedFieldBox
+Packages/macOS/CmuxNext/Sources/CmuxNextFilePages/FileExplorer/FindSectionView.swift system  # NSSearchField (text-focus-allow); move to ThemedFieldBox
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Automations/AutomationFormView.swift system  # SwiftUI segmented Picker and DatePicker in the automation form
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/EnvSecretsPlayground/EnvInspectorDirection.swift system  # playground only
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/Playground/CmuxKeycapPlaygroundView.swift system  # playground only

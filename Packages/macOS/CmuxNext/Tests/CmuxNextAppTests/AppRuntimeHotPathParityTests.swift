@@ -1,3 +1,4 @@
+@testable import CmuxNextFilePages
 @testable import CmuxNextApp
 import CmuxNextAgentPane
 import CmuxNextBrowser

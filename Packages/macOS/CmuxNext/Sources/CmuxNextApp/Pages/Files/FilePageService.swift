@@ -1,4 +1,4 @@
-import CmuxNextFiles; import CmuxNextFilesUI
+import CmuxNextFilePages; import CmuxNextFiles; import CmuxNextFilesUI
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane

@@ -1,3 +1,4 @@
+import CmuxNextFilePages
 import CmuxNextActions
 import CmuxNextDaemon
 import Foundation

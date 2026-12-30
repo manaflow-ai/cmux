@@ -151,11 +151,11 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Extensions.xcstrings": {
       "needs_review": 80
     },
-    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/FilePages.xcstrings": {
+    "Packages/macOS/CmuxNext/Sources/CmuxNextFilePages/Resources/FilePages.xcstrings": {
       "identical": 10,
       "needs_review": 190
     },
-    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/FindInDirectory.xcstrings": {
+    "Packages/macOS/CmuxNext/Sources/CmuxNextFilePages/Resources/FindInDirectory.xcstrings": {
       "needs_review": 7
     },
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/FloatingChat.xcstrings": {

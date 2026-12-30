@@ -5,7 +5,7 @@
 1 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/BrowserDownloadsMenu.swift
 3 Packages/macOS/CmuxNext/Sources/CmuxNextApp/MainMenu.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/Panel/NotificationsPanelController.swift
-1 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/MarkdownShare/MarkdownMenuAction.swift
+1 Packages/macOS/CmuxNext/Sources/CmuxNextFilePages/FilePages/MarkdownShare/MarkdownMenuAction.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextBookmarks/UI/BookmarkFolderMenu.swift
 2 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFDevToolsDivider.swift
 2 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressBarView+Display.swift
