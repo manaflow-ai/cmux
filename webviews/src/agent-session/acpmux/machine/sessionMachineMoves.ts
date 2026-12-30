@@ -2,6 +2,7 @@
 // app actions the composer's chip runs through the pane (`cloudMove`, `cloudBringBack`, `pane.moveToMachine`), bound
 // to the chat, and the moves the app offers now from `pane.tabState` (`moves`, `moveReasons`, `moveTargets`), as
 // App.tsx reads them.
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { actionRefusal, sayActionRefusal } from "../actionRefusal";
 import { callNative } from "../callNative";
 import type { CloudMachine } from "../cloudMachines";
@@ -33,8 +34,25 @@ export function offloadsOf(moves: readonly string[]): OffloadKind[] {
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
+/// A host push can end an attempt before its RPC returns. Retire the response on that
+/// transition or on unmount, and give each click its own identity even in the same chat.
+export function useSessionMoveAttempt(pending: boolean) {
+  const current = useRef<symbol | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!pending) return;
+    return () => {
+      current.current = undefined;
+    };
+  }, [pending]);
+  return useCallback(() => {
+    const attempt = Symbol();
+    current.current = attempt;
+    return () => current.current === attempt;
+  }, []);
+}
+
 export type SessionMachineMoveHooks = {
-  onStart?: ((direction: "toCloud" | "toLocal") => void) | undefined;
+  onStart?: ((direction: "toCloud" | "toLocal") => void | (() => boolean)) | undefined;
   onSettled?: (() => void) | undefined;
   onError?: ((message: string) => void) | undefined;
 };
@@ -49,63 +67,47 @@ export function sessionMachineMoves(
 ): Pick<MachineChipActions, "move" | "moveTo"> {
   const moveReplyCompleted = (reply: unknown): boolean =>
     Boolean(reply && typeof reply === "object" && (reply as { completed?: unknown }).completed === true);
-  const reportFailure = (
+  const start = (
+    direction: "toCloud" | "toLocal",
     key: "composer.moveToCloud" | "machineChip.moveToLocal" | "composer.moveToMenu",
-    error: unknown,
   ) => {
-    const fallback = translate("composer.offloadNotRun", { action: translate(key) });
-    const safeRefusal = actionRefusal(error);
-    const message = safeRefusal ?? fallback;
-    if (!safeRefusal) console.warn("[sessionMachineMoves] move failed", error);
-    hooks?.onError?.(message);
-    if (say) sayActionRefusal(say, () => fallback)(error);
+    const current = hooks?.onStart?.(direction);
+    const completed = (reply: unknown) => {
+      // Immediate acceptance ({ ran: true }) still needs a host update.
+      if (moveReplyCompleted(reply) && (!current || current())) hooks?.onSettled?.();
+    };
+    const failed = (error: unknown) => {
+      if (current && !current()) return;
+      const fallback = translate("composer.offloadNotRun", { action: translate(key) });
+      const safeRefusal = actionRefusal(error);
+      const message = safeRefusal ?? fallback;
+      if (!safeRefusal) console.warn("[sessionMachineMoves] move failed", error);
+      hooks?.onError?.(message);
+      if (say) sayActionRefusal(say, () => fallback)(error);
+      hooks?.onSettled?.();
+    };
+    return { current, completed, failed };
   };
   return {
     move: (kind) => {
-      const direction: "toCloud" | "toLocal" = kind === "move" ? "toCloud" : "toLocal";
+      const direction = kind === "move" ? "toCloud" : "toLocal";
       const key = kind === "move" ? "composer.moveToCloud" : "machineChip.moveToLocal";
-      hooks?.onStart?.(direction);
-      const runApp = () =>
-        call("action.run", { id: CONNECT_ACTIONS[kind], session }).then(
-          (reply) => {
-            if (moveReplyCompleted(reply)) hooks?.onSettled?.();
-          },
-          (error: unknown) => {
-            reportFailure(key, error);
-            hooks?.onSettled?.();
-          },
-        );
+      const { current, completed, failed } = start(direction, key);
+      const runApp = () => call("action.run", { id: CONNECT_ACTIONS[kind], session }).then(completed, failed);
       // Cloud v2 (cloudV2Place.ts): the bridge's move first; one that is not its own is the app's.
       const v2 = cloudV2Mover();
       void (v2
-        ? v2.move(kind, session).then(
-            (took) => {
-              if (took) hooks?.onSettled?.();
-              else return runApp();
-            },
-            (error: unknown) => {
-              reportFailure(key, error);
-              hooks?.onSettled?.();
-            },
-          )
+        ? v2.move(kind, session).then((took) => {
+            if (!took) return runApp();
+            if (!current || current()) hooks?.onSettled?.();
+          }, failed)
         : runApp());
     },
     moveTo: (machine) => {
-      const direction: "toCloud" | "toLocal" = machine === "local" ? "toLocal" : "toCloud";
+      const direction = machine === "local" ? "toLocal" : "toCloud";
       const key = machine === "local" ? "machineChip.moveToLocal" : "composer.moveToMenu";
-      hooks?.onStart?.(direction);
-      void call("pane.moveToMachine", { machine, session }).then(
-        (reply) => {
-          // Only clear pending when the host awaited completion (`completed: true`). An immediate
-          // acceptance reply (`{ ran: true }`) means host work (e.g. SSHChatMoveRun) is still in
-          // flight, so controls stay pending until host state reports completion or failure.
-          if (moveReplyCompleted(reply)) hooks?.onSettled?.();
-        },
-        (error: unknown) => {
-          reportFailure(key, error);
-          hooks?.onSettled?.();
-        },
-      );
+      const { completed, failed } = start(direction, key);
+      void call("pane.moveToMachine", { machine, session }).then(completed, failed);
     },
   };
 }
@@ -116,6 +118,8 @@ export function runMachineMoveItem(
   actions: Pick<MachineChipActions, "move" | "moveTo">,
   choices?: Pick<MachineChoices, "setPin">,
 ): void {
+  // A native click queued before the host updated its menu can still carry this action ID.
+  if (item.disabled) return;
   switch (item.runKind) {
     case "offload-move":
       actions.move("move");

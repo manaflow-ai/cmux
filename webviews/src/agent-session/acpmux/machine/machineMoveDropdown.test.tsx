@@ -144,6 +144,206 @@ const MOVING_TO_CLOUD: MoveView = {
   canRetry: false,
 };
 
+const renderNative = (peer?: string, sessionId = "sess-p1") => (
+  <NativeSessionInfo
+    shown
+    width={320}
+    top={28}
+    side={0}
+    label="Session Info"
+    summary={{
+      sessionId,
+      hostKind: "local",
+      ...(peer ? { peer } : {}),
+      cwd: "/Users/demo/Projects/cmux",
+    }}
+    peerKinds={peer ? { [peer]: "ssh" } : undefined}
+    machineName="studio-mac"
+    links={[]}
+    produced={[]}
+    artifacts={0}
+    documents={[]}
+    rows={[]}
+    agents={[]}
+    waiting={new Set()}
+    statuses={{}}
+    processes={[]}
+    listed
+    transcriptTasks={[]}
+    agentSide={[]}
+    sessions={[]}
+    workflows={[]}
+  />
+);
+
+async function delayedMoves(surface: "web" | "native") {
+  const published: NativeSessionInfoModel[] = [];
+  const requests: { params: unknown; finish: (refused?: boolean) => void }[] = [];
+  setNativeHost(async (method, params) => {
+    if (method === "pane.sessionInfo") {
+      const info = (params as { info?: NativeSessionInfoModel }).info;
+      if (info) published.push(info);
+    }
+    if (method === "pane.moveToMachine") {
+      await new Promise<void>((resolve, reject) => {
+        requests.push({
+          params,
+          finish: (refused) =>
+            refused
+              ? reject(
+                  new NativeError({
+                    code: "unavailable",
+                    userMessage: "Old refusal",
+                    details: { reason: "Old refusal" },
+                    origin: "native",
+                  }),
+                )
+              : resolve(),
+        });
+      });
+      return { ran: true, completed: true };
+    }
+    if (method === "cloudMachine.list") return { signedIn: true, loaded: true, machines: [] };
+    return {};
+  });
+  const targets = [{ id: "peer:box", label: "box", kind: "ssh" }];
+  let version = 1;
+  setHeaderState({ version, moveTargets: targets });
+  root = createRoot(installDom());
+  const render = async (sessionId: string) => {
+    await act(async () =>
+      root!.render(
+        surface === "native" ? (
+          renderNative(undefined, sessionId)
+        ) : (
+          <EnvironmentSection
+            summary={{ sessionId, hostKind: "local", cwd: "/Users/demo/Projects/cmux" }}
+            machineName="studio-mac"
+          />
+        ),
+      ),
+    );
+    await settle();
+  };
+  const push = async (update: object) => {
+    await act(async () => setHeaderState({ version: ++version, ...update }));
+    await settle();
+  };
+  const press = async () => {
+    let disabled: boolean;
+    if (surface === "web") {
+      if (!document.querySelector(".acpmux-machine-menu")) await openMenu();
+      const item = document.querySelector<HTMLElement>('[data-value="machine-move-cloud:peer:box"]')!;
+      expect(document.querySelector(".acpmux-machine-menu")?.textContent).not.toContain("Old refusal");
+      disabled = item.getAttribute("aria-disabled") === "true";
+      await act(async () => item.click());
+    } else {
+      const row = published
+        .at(-1)
+        ?.sections.find((s) => s.id === "environment")
+        ?.rows.find((r) => r.id === "machine");
+      expect(row?.menu?.map((entry) => entry.label)).not.toContain("Old refusal");
+      const item = row!.menu![0]!;
+      disabled = item.disabled === true;
+      expect(Boolean(row?.working)).toBe(disabled);
+      // Even a queued click from the old menu must not run a now-disabled action.
+      await act(async () => {
+        runNativeSessionInfoAction({ id: item.action });
+      });
+    }
+    await settle();
+    return disabled;
+  };
+  const finish = async (index: number, refused = false) => {
+    await act(async () => requests[index]!.finish(refused));
+    await settle();
+  };
+  await render("chat-a");
+  expect(await press()).toBe(false);
+  expect(requests).toHaveLength(1);
+  return { targets, requests, push, press, finish, render };
+}
+
+for (const surface of ["web", "native"] as const) {
+  for (const end of ["completion", "refusal"] as const) {
+    test(`${surface}: late ${end} after cancellation cannot unlock the next move`, async () => {
+      const { requests, push, press, finish } = await delayedMoves(surface);
+      await push({
+        place: {
+          mode: "local",
+          at: "local",
+          move: { ...MOVING_TO_CLOUD, session: "chat-a", to: "box", state: "cancelled", canCancel: false },
+        },
+      });
+      expect(await press()).toBe(false);
+      expect(requests).toHaveLength(2);
+      await finish(0, end === "refusal");
+      const disabled = await press();
+      expect(requests).toHaveLength(2);
+      expect(disabled).toBe(true);
+      await finish(1);
+      expect(await press()).toBe(false);
+      expect(requests).toHaveLength(3);
+      await finish(2);
+    });
+  }
+
+  test(`${surface}: changing sessions retires the old request without unlocking the new chat`, async () => {
+    const { requests, render, press, finish } = await delayedMoves(surface);
+    await render("chat-b");
+    expect(await press()).toBe(false);
+    expect(requests[1]?.params).toEqual({ session: "chat-b", machine: "peer:box" });
+    await finish(0, true);
+    expect(await press()).toBe(true);
+    await finish(1);
+    await render("chat-a");
+    expect(await press()).toBe(false);
+    expect(requests).toHaveLength(3);
+    await finish(2);
+  });
+
+  test(`${surface}: losing the only target keeps the in-flight move`, async () => {
+    const { targets, requests, push, press, finish } = await delayedMoves(surface);
+    await push({ moveTargets: [] });
+    if (surface === "web") expect(document.querySelector('button[data-menu="Machine"]')).toBeNull();
+    await push({ moveTargets: targets });
+    const disabled = await press();
+    expect(requests).toHaveLength(1);
+    expect(disabled).toBe(true);
+    await finish(0);
+    expect(await press()).toBe(false);
+    expect(requests).toHaveLength(2);
+    await finish(1);
+  });
+
+  test(`${surface}: an identical unstamped cancellation replay waits for explicit completion`, async () => {
+    const { requests, push, press, finish } = await delayedMoves(surface);
+    const update = {
+      place: {
+        mode: "local",
+        at: "local",
+        move: {
+          ...MOVING_TO_CLOUD,
+          session: "chat-a",
+          to: "box",
+          startedMs: undefined,
+          state: "cancelled",
+          canCancel: false,
+        },
+      },
+    };
+    await push(update);
+    expect(await press()).toBe(false);
+    await push(update);
+    expect(await press()).toBe(true);
+    await finish(1);
+    expect(await press()).toBe(false);
+    expect(requests).toHaveLength(3);
+    await finish(0);
+    await finish(2);
+  });
+}
+
 describe("machineMoveItems pure model", () => {
   test("local chat with single Cloud Home shows Move to Cloud (cloud-home)", () => {
     const items = machineMoveItems(
@@ -462,6 +662,53 @@ describe("Session Info top-right machine dropdown (web component)", () => {
       method: "pane.moveToMachine",
       params: { machine: "peer:cloud-home", session: "sess-1" },
     });
+  });
+
+  test("a previous completed return must not enable a second move while the new request is in flight", async () => {
+    const requests: unknown[] = [];
+    setNativeHost(async (method, params) => {
+      if (method === "pane.moveToMachine") requests.push(params);
+      return { ran: true };
+    });
+    const place = {
+      mode: "local",
+      at: "local",
+      move: {
+        ...MOVING_TO_CLOUD,
+        session: "sess-1",
+        direction: "toLocal",
+        from: "cloud-home",
+        to: "studio-mac",
+        state: "live",
+        canCancel: false,
+      },
+    };
+    setHeaderState({
+      version: 1,
+      place,
+      moveTargets: [{ id: "peer:cloud-home", label: "cloud-home", kind: "cloud" }],
+    });
+    root = createRoot(installDom());
+    await act(async () =>
+      root!.render(
+        <EnvironmentSection
+          summary={{ sessionId: "sess-1", hostKind: "local", cwd: "/Users/demo/Projects/cmux" }}
+          machineName="studio-mac"
+        />,
+      ),
+    );
+    await settle();
+    const move = () => document.querySelector<HTMLElement>('[data-value="machine-move-cloud:peer:cloud-home"]')!;
+    await openMenu();
+    await act(async () => move().click());
+    await settle();
+    await act(async () => setHeaderState({ version: 2, place }));
+    await openMenu();
+    const disabled = move().getAttribute("aria-disabled");
+    await act(async () => move().click());
+    await settle();
+    expect(requests).toEqual([{ machine: "peer:cloud-home", session: "sess-1" }]);
+    expect(disabled).toBe("true");
   });
 
   test("EnvironmentSection + Cloud v2 mover handles bidirectional Move to Cloud and Move to Local", async () => {
@@ -928,6 +1175,8 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
     expect(settled).toBe(0);
 
     // 2. NativeSessionInfo: immediate { ran: true } keeps row working and menu disabled until machine changes.
+    const requests: unknown[] = [];
+    let disconnected = false;
     const published: NativeSessionInfoModel[] = [];
     setNativeHost(async (method, params) => {
       if (method === "pane.sessionInfo") {
@@ -935,7 +1184,18 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
         if (info) published.push(info);
         return {};
       }
-      if (method === "pane.moveToMachine") return { ran: true };
+      if (method === "pane.moveToMachine") {
+        requests.push(params);
+        if (disconnected) {
+          throw new NativeError({
+            code: "unavailable",
+            userMessage: "The machine is disconnected.",
+            details: { reason: "The machine is disconnected." },
+            origin: "native",
+          });
+        }
+        return { ran: true };
+      }
       if (method === "cloudMachine.list") return { signedIn: true, loaded: true, machines: [] };
       return {};
     });
@@ -944,43 +1204,14 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
       moveTargets: [{ id: "peer:cloud-box", label: "cloud-box", kind: "ssh" }],
     });
     root = createRoot(installDom());
-    const renderNative = (peer?: string) => (
-      <NativeSessionInfo
-        shown
-        width={320}
-        top={28}
-        side={0}
-        label="Session Info"
-        summary={{
-          sessionId: "sess-p1",
-          hostKind: "local",
-          ...(peer ? { peer } : {}),
-          cwd: "/Users/demo/Projects/cmux",
-        }}
-        peerKinds={peer ? { [peer]: "ssh" } : undefined}
-        machineName="studio-mac"
-        links={[]}
-        produced={[]}
-        artifacts={0}
-        documents={[]}
-        rows={[]}
-        agents={[]}
-        waiting={new Set()}
-        statuses={{}}
-        processes={[]}
-        listed
-        transcriptTasks={[]}
-        agentSide={[]}
-        sessions={[]}
-        workflows={[]}
-      />
-    );
     await act(async () => root!.render(renderNative()));
     await settle();
-    const before = published
-      .at(-1)
-      ?.sections.find((s) => s.id === "environment")
-      ?.rows.find((r) => r.id === "machine");
+    const machineRow = () =>
+      published
+        .at(-1)
+        ?.sections.find((s) => s.id === "environment")
+        ?.rows.find((r) => r.id === "machine");
+    const before = machineRow();
     const actionId = before!.menu![0]!.action;
 
     // Trigger move: pane.moveToMachine resolves immediately with { ran: true } (work still unfinished).
@@ -989,28 +1220,84 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
     });
     await settle();
 
-    const stillPending = published
-      .at(-1)
-      ?.sections.find((s) => s.id === "environment")
-      ?.rows.find((r) => r.id === "machine");
+    const stillPending = machineRow();
     expect(stillPending?.working).toBe(true);
     expect(stillPending?.menu?.every((m) => m.disabled === true)).toBe(true);
 
-    // Once the host moves the chat to cloud-box, pending clears and Move to Local is enabled.
-    setHeaderState({
-      version: 2,
-      moveTargets: [{ id: "local", label: "", kind: "local" }],
+    // The host can coalesce moving and cancelled into one terminal push. A retry sees the
+    // previous cancellation again on refresh, then a distinct attempt cancels at the same step.
+    const cancel = async (version: number, startedMs: number) => {
+      await act(async () =>
+        setHeaderState({
+          version,
+          place: {
+            mode: "local",
+            at: "local",
+            move: {
+              ...MOVING_TO_CLOUD,
+              session: "sess-p1",
+              to: "cloud-box",
+              startedMs,
+              state: "cancelled",
+              canCancel: false,
+            },
+          },
+        }),
+      );
+      await settle();
+    };
+    const retry = async () => {
+      expect(machineRow()?.working).toBeUndefined();
+      expect(machineRow()?.menu?.[0]?.disabled).toBeUndefined();
+      await act(async () => {
+        runNativeSessionInfoAction({ id: machineRow()!.menu![0]!.action });
+      });
+      await settle();
+      expect(machineRow()?.working).toBe(true);
+    };
+    await cancel(2, 1100);
+    await retry();
+    await cancel(3, 1100);
+    expect(machineRow()?.working).toBe(true);
+    await cancel(4, 3200);
+    expect(machineRow()?.working).toBeUndefined();
+    disconnected = true;
+    await act(async () => {
+      runNativeSessionInfoAction({ id: machineRow()!.menu![0]!.action });
     });
-    await act(async () => root!.render(renderNative("cloud-box")));
     await settle();
-    const moved = published
-      .at(-1)
-      ?.sections.find((s) => s.id === "environment")
-      ?.rows.find((r) => r.id === "machine");
+    expect(machineRow()?.working).toBeUndefined();
+    expect(machineRow()?.menu?.map((item) => item.label)).toContain("The machine is disconnected.");
+    disconnected = false;
+    await retry();
+    expect(machineRow()?.menu?.map((item) => item.label)).not.toContain("The machine is disconnected.");
+    expect(requests).toEqual(Array(4).fill({ machine: "peer:cloud-box", session: "sess-p1" }));
+
+    // Once the host moves the chat to cloud-box, pending clears and Move to Local is enabled.
+    await act(async () => {
+      setHeaderState({
+        version: 5,
+        place: null,
+        moveTargets: [{ id: "local", label: "", kind: "local" }],
+      });
+      root!.render(renderNative("cloud-box"));
+    });
+    await settle();
+    const moved = machineRow();
     expect(moved?.working).toBeUndefined();
     expect(moved?.menu?.map((m) => ({ label: m.label, disabled: m.disabled === true }))).toEqual([
       { label: "Move to Local", disabled: false },
     ]);
+    await act(async () => {
+      runNativeSessionInfoAction({ id: moved!.menu![0]!.action });
+    });
+    await settle();
+    expect(requests.at(-1)).toEqual({ machine: "local", session: "sess-p1" });
+    expect(machineRow()?.working).toBe(true);
+    await act(async () => root!.render(renderNative()));
+    await settle();
+    expect(machineRow()?.working).toBeUndefined();
+    expect(machineRow()?.trailing).toBe(translate("composer.envLocal"));
   });
 
   test("Greptile P2: unrecognized move errors show localized fallback and never expose internal action names", async () => {

@@ -345,11 +345,13 @@ export type PendingMachineMove = {
   readonly fromKind: MachineChipWhere["kind"];
   readonly fromName: string | undefined;
   readonly sawHostMoving: boolean;
+  readonly priorMove: MoveView | undefined;
+  readonly priorFailed: boolean;
 };
 
 /// Advances or clears `pending` from host `place` and `machine` state so immediate-acceptance replies
 /// (`{ ran: true }` without `completed: true`) keep controls pending until the host reports completion,
-/// failure, or a machine change.
+/// failure, cancellation, or a machine change.
 export function reconcilePendingMachineMove(
   pending: PendingMachineMove | undefined,
   session: string | undefined,
@@ -360,9 +362,17 @@ export function reconcilePendingMachineMove(
   if (machine.kind !== pending.fromKind || (machine.name ?? undefined) !== pending.fromName) return undefined;
   const hostMoving = place?.move?.state === "moving" || place?.status?.phase === "moving";
   if (hostMoving) return pending.sawHostMoving ? pending : { ...pending, sawHostMoving: true };
-  if (place?.move?.state === "failed" || place?.status?.phase === "move_failed") return undefined;
-  if (place?.move?.state === "live") return undefined;
   if (pending.sawHostMoving) return undefined;
+  // A refresh can repeat the last result before the host starts this request. Conversely a
+  // fast cancellation can arrive without a moving frame, even on two consecutive attempts.
+  const move = place?.move;
+  const prior = pending.priorMove;
+  if (
+    move &&
+    (move.state !== prior?.state || move.hostStartedMs !== prior.hostStartedMs || move.direction !== prior.direction)
+  )
+    return undefined;
+  if (place?.status?.phase === "move_failed" && !pending.priorFailed) return undefined;
   return pending;
 }
 
