@@ -103,7 +103,7 @@ public enum AgentLaunchSanitizer {
             return [replayExecutable] + preserved
         case "rovodev":
             guard let preserved = preservedArguments(kind: fallbackKind, args: tail) else { return nil }
-            return [executable, "rovodev", "run"] + preserved
+            return [executable] + RovoDevExecutableName(executable).runArguments + preserved
         default:
             guard let preserved = preservedArguments(kind: fallbackKind, args: tail) else { return nil }
             return [executable] + preserved

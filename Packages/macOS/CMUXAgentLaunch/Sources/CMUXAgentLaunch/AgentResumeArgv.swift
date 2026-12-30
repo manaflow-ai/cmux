@@ -537,7 +537,8 @@ public struct AgentResumeArgv: Sendable, Equatable {
         case "rovodev":
             let parts = commandParts(executablePath: executablePath, arguments: arguments, fallbackExecutable: "acli")
             guard let preserved = AgentLaunchSanitizer.preservedArguments(kind: "rovodev", args: parts.tail) else { return nil }
-            return [parts.executable, "rovodev", "run", "--restore", sessionId] + preserved
+            return [parts.executable] + RovoDevExecutableName(parts.executable).runArguments
+                + ["--restore", sessionId] + preserved
         case "hermes-agent":
             let parts = commandParts(executablePath: executablePath, arguments: arguments, fallbackExecutable: "hermes")
             guard let preserved = AgentLaunchSanitizer.preservedArguments(kind: "hermes-agent", args: parts.tail) else { return nil }
