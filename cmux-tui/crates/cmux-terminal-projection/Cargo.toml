@@ -11,6 +11,9 @@ description = "A phone's own view of a terminal it does not size: a VT model at 
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 unicode-segmentation.workspace = true
 

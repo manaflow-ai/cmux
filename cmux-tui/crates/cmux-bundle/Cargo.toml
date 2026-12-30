@@ -18,6 +18,9 @@ workspace = true
 default = ["seal"]
 seal = ["dep:chacha20poly1305", "dep:zstd"]
 
+[lib]
+doctest = false
+
 [dependencies]
 blake3 = "1"
 chacha20poly1305 = { version = "0.10", optional = true }

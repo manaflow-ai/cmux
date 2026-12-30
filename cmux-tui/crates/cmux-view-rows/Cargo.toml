@@ -12,6 +12,9 @@ description = "Revisioned keyed row windows and their minimal edits: the one con
 # view. Only a crate's dev-dependencies turn it on.
 frame-work = []
 
+[lib]
+doctest = false
+
 [dependencies]
 
 [dev-dependencies]

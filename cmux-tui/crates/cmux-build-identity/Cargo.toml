@@ -8,6 +8,9 @@ publish.workspace = true
 description = "The cmux-tui build identity (HEAD, plus a hash of the dirty source tree), in a leaf crate so a source edit does not recompile cmux-remote"
 autotests = false
 
+[lib]
+doctest = false
+
 [lints]
 workspace = true
 

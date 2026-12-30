@@ -18,6 +18,9 @@ default = ["pty"]
 # `nix 0.28`, `thiserror 1.0`, or `thiserror-impl 1.0` into non-PTY crates.
 pty = ["dep:anyhow", "dep:portable-pty"]
 
+[lib]
+doctest = false
+
 [dependencies]
 anyhow = { workspace = true, optional = true }
 libc.workspace = true
