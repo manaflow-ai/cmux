@@ -75,6 +75,17 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
+async function waitForEditor(host: HTMLElement): Promise<HTMLElement> {
+  for (let turn = 0; turn < 200; turn += 1) {
+    const editor = host.querySelector<HTMLElement>("[contenteditable]");
+    if (editor) return editor;
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+  }
+  throw new Error("MarkdownField contenteditable did not mount");
+}
+
 describe("Wave 191 120Hz perf regressions", () => {
   test("MarkdownField drop ignores file drags via zero-alloc DataTransfer check", async () => {
     const ref = createRef<import("../src/agent-session/acpmux/MarkdownField").MarkdownFieldHandle>();
@@ -94,11 +105,7 @@ describe("Wave 191 120Hz perf regressions", () => {
         />,
       );
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 15));
-    });
-    const editor = mountedHost.querySelector<HTMLElement>("[contenteditable]");
-    expect(editor).not.toBeNull();
+    const editor = await waitForEditor(mountedHost);
 
     const dropEvent = new Event("drop", { bubbles: true, cancelable: true });
     Object.defineProperty(dropEvent, "dataTransfer", {
@@ -108,7 +115,7 @@ describe("Wave 191 120Hz perf regressions", () => {
         getData: () => "ignored-file-text",
       },
     });
-    editor!.dispatchEvent(dropEvent);
+    editor.dispatchEvent(dropEvent);
     expect(latest).toBe("");
   });
 
@@ -130,13 +137,9 @@ describe("Wave 191 120Hz perf regressions", () => {
         />,
       );
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 15));
-    });
-    const editor = mountedHost.querySelector<HTMLElement>("[contenteditable]");
-    expect(editor).not.toBeNull();
-    expect(editor!.textContent).toContain("line1");
-    expect(editor!.textContent).toContain("line2");
+    const editor = await waitForEditor(mountedHost);
+    expect(editor.textContent).toContain("line1");
+    expect(editor.textContent).toContain("line2");
     expect(seen.length).toBeGreaterThanOrEqual(0);
   });
 
