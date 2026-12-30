@@ -14,6 +14,8 @@ Fix a failure by giving the job the fork branch every Linux job leads with (scri
 from __future__ import annotations
 
 import sys
+import atexit
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,6 +66,7 @@ class ForkReachableOwnedLabels(unittest.TestCase):
 
 def _tree(workflow: str) -> Path:
     root = Path(tempfile.mkdtemp())
+    atexit.register(shutil.rmtree, root, True)
     (root / ".github/workflows").mkdir(parents=True)
     (root / ".github/workflows/w.yml").write_text(workflow, encoding="utf-8")
     return root

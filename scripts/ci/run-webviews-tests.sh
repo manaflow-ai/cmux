@@ -813,6 +813,55 @@ if ! command -v bun > /dev/null 2>&1; then
   echo "::error::run-webviews-tests.sh: no bun on PATH (did Setup Bun fail on this runner?); ran none of the $count files and recorded no verdicts"
   exit 3
 fi
+# Fail-open cross-commit prismd L1 Action Cache check (1-RTT POST /v1/ac/has preflight) BEFORE
+# starting shared Chromium/Vite servers, R2 transform cache restore, or any bun test worker.
+prism_repo_root=""
+prism_state="$results/prism-state.json"
+prism_hits_summary="$results/prism-hits-summary"
+prism_hits_list="$results/prism-hits-list"
+prism_hit_count=0
+: > "$prism_hits_summary"
+: > "$prism_hits_list"
+if [ -f "$ci_dir/webviews_prism_cache.py" ] && [ "${CMUX_WEB_TEST_NO_PRISM_CACHE:-0}" != 1 ] && [ "${CMUX_PRISMD_DISABLE:-0}" != 1 ]; then
+  prism_repo_root="$(git rev-parse --show-toplevel 2> /dev/null || true)"
+  if [ -n "$prism_repo_root" ]; then
+    python3 -I "$ci_dir/webviews_prism_cache.py" check \
+      --repo "$prism_repo_root" \
+      --files "$results/files" \
+      --state "$prism_state" \
+      --hits-summary "$prism_hits_summary" \
+      --hits-list "$prism_hits_list" \
+      --log-dir "$results" || true
+    if [ -s "$prism_hits_list" ]; then
+      prism_hit_count="$(grep -c . "$prism_hits_list" || true)"
+      echo "prismd L1 AC: reused $prism_hit_count of $count webviews test file(s)"
+      sed 's/^/  PRISM HIT /' "$prism_hits_list"
+      if [ -n "${CMUX_WEB_TEST_PASSED_OUT:-}" ]; then
+        cat "$prism_hits_list" >> "$CMUX_WEB_TEST_PASSED_OUT"
+      fi
+    fi
+  fi
+fi
+run_count="$(tr -cd '\0' < "$results/files" | wc -c | tr -d ' ')"
+if [ "$run_count" -eq 0 ] && [ "$prism_hit_count" -gt 0 ]; then
+  cp "$prism_hits_summary" "$results/summary"
+  if [ -n "${CMUX_WEB_TEST_RAW_LOG_DIR:-}" ]; then
+    mkdir -p "$CMUX_WEB_TEST_RAW_LOG_DIR"
+    for log in "$results"/*.log; do
+      [ -f "$log" ] || continue
+      cp "$log" "$CMUX_WEB_TEST_RAW_LOG_DIR/$(basename "$log")"
+    done
+    cp "$results/summary" "$CMUX_WEB_TEST_RAW_LOG_DIR/summary"
+  fi
+  if [ -n "${CMUX_WEB_TEST_RESULTS:-}" ]; then
+    python3 "$(dirname "$self")/webviews_test_results.py" "$results/summary" "$CMUX_WEB_TEST_RESULTS"
+  fi
+  if [ "${TAP_CI_ENABLED:-1}" != 0 ]; then
+    python3 "$(dirname "$self")/webviews_test_results.py" --tap-markers "$results/summary"
+  fi
+  echo "### webviews tests: $count files, 0 failed or timed out (0 retried alone, 0 passed alone; $prism_hit_count cached via prismd)"
+  exit 0
+fi
 # Only monitor network changes for the parent test-execution run (never inside --one workers or LIST_* queries).
 start_netmon
 xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/serial" || true
@@ -946,7 +995,7 @@ elif [ "$plain_jobs" -ge 1 ]; then
 else
   pool_note="$plain_alone_jobs at a time, then $browser browser files $browser_alone_jobs at a time"
 fi
-echo "running $count webviews test files${shard_note}, $pool_note ($serial dev server files after, $dev_jobs at a time), ${timeout_seconds}s each"
+echo "running $run_count webviews test files${shard_note}, $pool_note ($serial dev server files after, $dev_jobs at a time), ${timeout_seconds}s each"
 if [ "$plain_pure_batches" -gt 0 ]; then
   echo "pure unit test batching: $plain_pure_count pure files in $plain_pure_batches batches (up to $pure_batch_size/batch), $plain_dom_count plain files isolated per-file"
 fi
@@ -1619,6 +1668,22 @@ while read -r result file log; do
   fi
 done < "$first"
 
+# Record clean first-pass passes (excluding retried, ran-none, and annotation-emitting files) in prismd L1 AC,
+# then merge any prismd L1 AC hits into $results/summary so downstream parsers see every file in the shard.
+if [ -n "$prism_repo_root" ] && [ -s "$prism_state" ] && [ -f "$ci_dir/webviews_prism_cache.py" ] \
+  && [ "${CMUX_WEB_TEST_NO_PRISM_CACHE:-0}" != 1 ] && [ "${CMUX_PRISMD_DISABLE:-0}" != 1 ]; then
+  python3 -I "$ci_dir/webviews_prism_cache.py" record \
+    --repo "$prism_repo_root" \
+    --state "$prism_state" \
+    --summary "$results/summary" \
+    --retry-passed "$results/retry-passed" \
+    --ran-none "$results/ran-none" \
+    --already-hit "$prism_hits_list" || true
+fi
+if [ -s "$prism_hits_summary" ]; then
+  cat "$prism_hits_summary" >> "$results/summary"
+fi
+
 # Keep complete attempts in the existing head-results artifact directory. This runs before the
 # parser and final display, so raw files remain available even when a named failure is enormous.
 if [ -n "${CMUX_WEB_TEST_RAW_LOG_DIR:-}" ]; then
@@ -1665,7 +1730,11 @@ if [ "${TAP_CI_ENABLED:-1}" != 0 ]; then
   python3 "$(dirname "$self")/webviews_test_results.py" --tap-markers "$results/summary"
 fi
 
-echo "### webviews tests: $count files, $failed failed or timed out ($((retried + timeout_retried)) retried alone, $(wc -l < "$results/retry-passed" | tr -d ' ') passed alone)"
+if [ "$prism_hit_count" -gt 0 ]; then
+  echo "### webviews tests: $count files, $failed failed or timed out ($((retried + timeout_retried)) retried alone, $(wc -l < "$results/retry-passed" | tr -d ' ') passed alone; $prism_hit_count cached via prismd)"
+else
+  echo "### webviews tests: $count files, $failed failed or timed out ($((retried + timeout_retried)) retried alone, $(wc -l < "$results/retry-passed" | tr -d ' ') passed alone)"
+fi
 if [ -s "$results/not-run" ]; then
   echo "not run by CMUX_WEB_TEST_STOP_AT (no verdict, so the run fails): $(grep -c . "$results/not-run")"
   sed 's/^/  NOT RUN /' "$results/not-run"

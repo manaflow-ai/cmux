@@ -29,35 +29,64 @@ if __name__ == "__main__":
 '''
 
 
+def _git_env():
+    return {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
 class PendingTreeWalkTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q")
-        self.git("config", "user.name", "Fixture")
-        self.git("config", "user.email", "fixture@example.invalid")
-        self.git("config", "core.hooksPath", "/dev/null")
+        self.git("init", "-q", "-b", "main")
         (self.root / "scripts/ci").mkdir(parents=True)
         (self.root / "scripts/ci/cmux_tui_tree_key.py").write_text(FAKE_KEY)
         (self.root / "scripts/cmux-next").mkdir()
         (self.root / "scripts/cmux-next/pin-cmux-tui.sh").write_text('exit "${VERIFY_RC:-1}"\n')
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+        return subprocess.check_output(
+            ["git", "-c", "core.hooksPath=/dev/null", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args],
+            cwd=self.root,
+            env=_git_env(),
+            text=True,
+        ).strip()
 
-    def commit(self, payload):
-        path = self.root / "payload"
-        if payload is None:
-            path.unlink(missing_ok=True)
-        else:
-            path.write_text(payload)
-        self.git("add", "-A")
-        self.git("commit", "--allow-empty", "-qm", "fixture")
-        return self.git("rev-parse", "HEAD")
+    def commit_chain(self, payloads):
+        """Build a linear commit chain in one git fast-import call (identical trees/commits to serial git commit)."""
+        script_bytes = (self.root / "scripts/ci/cmux_tui_tree_key.py").read_bytes()
+        pin_bytes = (self.root / "scripts/cmux-next/pin-cmux-tui.sh").read_bytes()
+        stream = bytearray()
+        base_ts = 1700000000
+        for idx, payload in enumerate(payloads, 1):
+            ts = base_ts + idx
+            stream.extend(f"commit refs/heads/main\nmark :{idx}\n".encode())
+            stream.extend(f"committer Fixture <fixture@example.invalid> {ts} +0000\n".encode())
+            stream.extend(b"data 7\nfixture\n")
+            if idx == 1:
+                stream.extend(f"M 100644 inline scripts/ci/cmux_tui_tree_key.py\ndata {len(script_bytes)}\n".encode())
+                stream.extend(script_bytes + b"\n")
+                stream.extend(f"M 100644 inline scripts/cmux-next/pin-cmux-tui.sh\ndata {len(pin_bytes)}\n".encode())
+                stream.extend(pin_bytes + b"\n")
+            if payload is None:
+                stream.extend(b"D payload\n")
+            else:
+                pb = payload.encode("utf-8")
+                stream.extend(f"M 100644 inline payload\ndata {len(pb)}\n".encode())
+                stream.extend(pb + b"\n")
+        stream.extend(b"done\n")
+        subprocess.run(
+            ["git", "-c", "core.hooksPath=/dev/null", "-c", "maintenance.auto=false", "-c", "gc.auto=0", "fast-import", "--quiet", "--done"],
+            cwd=self.root,
+            env=_git_env(),
+            input=bytes(stream),
+            capture_output=True,
+            check=True,
+        )
+        return self.git("rev-list", "--reverse", "HEAD").splitlines()
 
     def resolve(self, **overrides):
-        env = {**os.environ, "TIP_SHA": self.git("rev-parse", "HEAD"),
+        env = {**_git_env(), "TIP_SHA": self.git("rev-parse", "HEAD"),
                "TRACK": "nightly-next", "GITHUB_REF": "refs/heads/nightly-next",
                "NIGHTLY_COMPILE_ARCHS": "arm64", "CMUX_TUI_TREE_REQUIRE_X86_64": "0",
                "VERIFY_RC": "1", "GITHUB_OUTPUT": str(self.root / "out"),
@@ -70,7 +99,7 @@ class PendingTreeWalkTests(unittest.TestCase):
         return result, calls
 
     def test_long_same_key_walk_uses_one_ancestry_process(self):
-        commits = [self.commit("same") for _ in range(42)]
+        commits = self.commit_chain(["same"] * 42)
         result, calls = self.resolve()
         self.assertEqual(result["candidates"].split(), commits[-40:])
         self.assertEqual(result["source_commit"], commits[-1])
@@ -79,31 +108,26 @@ class PendingTreeWalkTests(unittest.TestCase):
         self.assertEqual(len({pid for pid, _ in calls}), 2)
 
     def test_stops_at_first_different_key(self):
-        self.commit("same")
-        different = self.commit("different")
-        first = self.commit("same")
-        tip = self.commit("same")
+        _, different, first, tip = self.commit_chain(["same", "different", "same", "same"])
         result, calls = self.resolve()
         self.assertEqual(result["candidates"].split(), [first, tip])
         self.assertEqual([sha for _, sha in calls], [tip, first, different])
 
     def test_failed_key_keeps_only_verified_prefix(self):
-        self.commit("same")
-        absent = self.commit(None)
-        tip = self.commit("same")
+        _, absent, tip = self.commit_chain(["same", None, "same"])
         result, calls = self.resolve(VERIFY_RC="2")
         self.assertEqual(result["candidates"], tip)
         self.assertEqual([sha for _, sha in calls], [tip, absent])
         self.assertEqual(result["tree_pending"], "true")
 
     def test_published_tip_skips_walk(self):
-        tip = self.commit("same")
+        [tip] = self.commit_chain(["same"])
         result, calls = self.resolve(VERIFY_RC="0")
         self.assertEqual(result, {"tree_pending": "false"})
         self.assertEqual([sha for _, sha in calls], [tip])
 
     def test_intel_rc_dry_run_skips_walk(self):
-        tip = self.commit("same")
+        [tip] = self.commit_chain(["same"])
         result, calls = self.resolve(TRACK="rc", GITHUB_REF="refs/heads/rc-dry/fixture")
         self.assertEqual(result, {"tree_pending": "false"})
         self.assertEqual([sha for _, sha in calls], [tip])

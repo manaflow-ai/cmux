@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,7 @@ def report(*diagnostics):
 class GateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.baseline = os.path.join(self.tmp, "baseline.json")
         self.reports = os.path.join(self.tmp, "reports")
         os.makedirs(self.reports)
@@ -49,8 +51,9 @@ class GateTest(unittest.TestCase):
 
     def run_lenient(self, *args):
         out = io.StringIO()
+        extra = () if "--out-dir" in args else ("--out-dir", os.path.join(self.tmp, "out"))
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = gate.main(["--from-json-dir", self.reports, "--project", "webviews", *args])
+            code = gate.main(["--from-json-dir", self.reports, "--project", "webviews", *extra, *args])
         return code, out.getvalue()
 
     def test_old_errors_pass_and_a_new_one_fails(self):

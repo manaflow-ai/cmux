@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +32,7 @@ WORKFLOW = ROOT / ".github/workflows/cmux-tui-build-package.yml"
 class PoolMakeRoom(unittest.TestCase):
     def run_script(self, need: int, hook: str | None, exit_code: int = 0, room: bool = False) -> tuple[subprocess.CompletedProcess, Path]:
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         record = tmp / "record"
         env = dict(os.environ)
         env["CMUX_POOL_MAKE_ROOM_PATH"] = str(tmp)

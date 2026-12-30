@@ -19,6 +19,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import atexit
+import shutil
 import tempfile
 
 import yaml
@@ -90,6 +92,7 @@ def test_github_publisher_checks_the_tested_digest_on_both_download_paths() -> N
 
 def run_script(dmg_bytes: bytes, tested_digest: str, feed: dict[str, bytes]) -> subprocess.CompletedProcess:
     tmp = Path(tempfile.mkdtemp(prefix="variant-from-r2-"))
+    atexit.register(shutil.rmtree, tmp, True)
     (tmp / "feed").mkdir()
     (tmp / "tested").mkdir()
     for name, data in feed.items():

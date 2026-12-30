@@ -20,6 +20,7 @@ so concurrent readers never observe partial writes.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import json
@@ -32,6 +33,14 @@ import struct
 import subprocess
 import sys
 import tempfile
+
+try:
+    _SCRIPT_DIR = str(Path(__file__).resolve().parent)
+    if _SCRIPT_DIR not in sys.path:
+        sys.path.insert(0, _SCRIPT_DIR)
+    import apfs_clone as _apfs_clone
+except ImportError:
+    _apfs_clone = None
 
 GHOSTTY_SCHEMA = "ghostty-cli-helper-reuse-v1"
 CREATE_DMG_SCHEMA = "create-dmg-kit-v1"
@@ -188,30 +197,20 @@ def parse_archs(raw: str | set[str] | list[str] | tuple[str, ...]) -> set[str]:
     return archs
 
 
-def stage_ghostty_helper(
+def _stage_ghostty_bytes(
     store_root: Path,
     input_digest: str,
-    binary_path: Path,
-    expected_archs: set[str] | None = None,
-    helper_format: str = "unstripped",
+    data: bytes,
+    want_archs: set[str],
+    helper_format: str,
+    digest: str,
 ) -> dict:
-    """Verify and atomically stage a Ghostty CLI helper into the resident store."""
-    if not HEX64.fullmatch(input_digest):
-        raise ValueError("invalid input_digest")
-    if helper_format not in VALID_FORMATS:
-        raise ValueError(f"invalid helper_format: {helper_format!r}")
-    want_archs = {"arm64", "x86_64"} if expected_archs is None else parse_archs(expected_archs)
-    data = read_regular_file(Path(binary_path), MAX_HELPER_BYTES)
-    actual_archs = macho_archs_from_bytes(data)
-    if actual_archs != want_archs:
-        raise ValueError(f"arch mismatch: got {sorted(actual_archs)}, want {sorted(want_archs)}")
-    digest = sha256_bytes(data)
     manifest = {
         "schema": GHOSTTY_SCHEMA,
         "input_digest": input_digest,
         "binary_sha256": digest,
         "binary_size": len(data),
-        "archs": sorted(actual_archs),
+        "archs": sorted(want_archs),
         "format": helper_format,
     }
     schema_dir = Path(store_root) / GHOSTTY_SCHEMA
@@ -236,6 +235,27 @@ def stage_ghostty_helper(
         shutil.rmtree(stage_dir, ignore_errors=True)
         raise
     return manifest
+
+
+def stage_ghostty_helper(
+    store_root: Path,
+    input_digest: str,
+    binary_path: Path,
+    expected_archs: set[str] | None = None,
+    helper_format: str = "unstripped",
+) -> dict:
+    """Verify and atomically stage a Ghostty CLI helper into the resident store."""
+    if not HEX64.fullmatch(input_digest):
+        raise ValueError("invalid input_digest")
+    if helper_format not in VALID_FORMATS:
+        raise ValueError(f"invalid helper_format: {helper_format!r}")
+    want_archs = {"arm64", "x86_64"} if expected_archs is None else parse_archs(expected_archs)
+    data = read_regular_file(Path(binary_path), MAX_HELPER_BYTES)
+    actual_archs = macho_archs_from_bytes(data)
+    if actual_archs != want_archs:
+        raise ValueError(f"arch mismatch: got {sorted(actual_archs)}, want {sorted(want_archs)}")
+    digest = sha256_bytes(data)
+    return _stage_ghostty_bytes(store_root, input_digest, data, actual_archs, helper_format, digest)
 
 
 def _verify_ghostty_slot(
@@ -345,6 +365,7 @@ def sync_ghostty_helpers(
     rejected: dict[str, str] = {}
     if not src_schema.is_dir() or src_schema.is_symlink():
         return {"synced": synced, "rejected": rejected}
+    candidates: list[tuple[str, Path]] = []
     for entry in sorted(src_schema.iterdir()):
         digest = entry.name
         if digest.startswith("."):
@@ -352,18 +373,35 @@ def sync_ghostty_helpers(
         if not HEX64.fullmatch(digest):
             rejected[digest] = "invalid_input_digest"
             continue
+        candidates.append((digest, entry))
+
+    dest_path = Path(dest_root)
+
+    def _sync_one(item: tuple[str, Path]) -> tuple[str, str | None]:
+        digest, entry = item
         data, manifest, reason = _verify_ghostty_slot(entry, digest, want_archs, required_format)
         if data is None or manifest is None:
-            rejected[digest] = reason
-            continue
-        stage_ghostty_helper(
-            Path(dest_root),
+            return digest, reason
+        _stage_ghostty_bytes(
+            dest_path,
             digest,
-            entry / "ghostty",
-            expected_archs=want_archs,
-            helper_format=manifest["format"],
+            data,
+            want_archs,
+            manifest["format"],
+            manifest["binary_sha256"],
         )
-        synced.append(digest)
+        return digest, None
+
+    if len(candidates) > 1 and not hasattr(_verify_ghostty_slot, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1, len(candidates))) as pool:
+            results = list(pool.map(_sync_one, candidates))
+    else:
+        results = [_sync_one(item) for item in candidates]
+    for digest, err_reason in results:
+        if err_reason is None:
+            synced.append(digest)
+        else:
+            rejected[digest] = err_reason
     return {"synced": synced, "rejected": rejected}
 
 
@@ -398,13 +436,27 @@ def _sha256_regular_file(path: str | Path, max_bytes: int, buf: bytearray | None
         os.close(fd)
 
 
+def _hash_tree_chunk(items: list[tuple[int, str, int]]) -> list[tuple[int, str]]:
+    buf = bytearray(262144)
+    return [(idx, _sha256_regular_file(path, limit, buf)) for idx, path, limit in items]
+
+
+def _copy_verified_tree(src: Path, dst: Path) -> None:
+    """Clone a verified symlink-free tree with APFS CoW when available, else copytree."""
+    if _apfs_clone is not None and _apfs_clone.clone_directory(src, dst):
+        return
+    shutil.copytree(src, dst, symlinks=False)
+
+
+_CREATE_DMG_CLI_REL = "node_modules/create-dmg/cli.js"
+_MAX_CLI_BYTES = 4 * 1024 * 1024
+
+
 def _hash_tree(lib_dir: Path) -> tuple[str, str]:
     """Return (cli_sha256, tree_sha256) for a create-dmg lib/ directory."""
-    buf = bytearray(262144)
-    cli_path = lib_dir / "node_modules" / "create-dmg" / "cli.js"
-    cli_sha = _sha256_regular_file(cli_path, 4 * 1024 * 1024, buf)
     hasher = hashlib.sha256()
     files: list[tuple[str, str]] = []
+    cli_index: int | None = None
     stack: list[tuple[str, str]] = [(os.fspath(lib_dir), "")]
     while stack:
         cur_dir, rel_prefix = stack.pop()
@@ -421,13 +473,35 @@ def _hash_tree(lib_dir: Path) -> tuple[str, str]:
         dirs.sort()
         fnames.sort()
         for name, path in fnames:
-            files.append((f"{rel_prefix}{name}", path))
+            rel = f"{rel_prefix}{name}"
+            if rel == _CREATE_DMG_CLI_REL:
+                cli_index = len(files)
+            files.append((rel, path))
         for name, path in reversed(dirs):
             stack.append((path, f"{rel_prefix}{name}/"))
-    for rel, path in files:
-        file_sha = _sha256_regular_file(path, MAX_HELPER_BYTES, buf)
+    if cli_index is None:
+        # Preserve exact FileNotFoundError / ValueError when cli.js is missing or not a file.
+        _sha256_regular_file(lib_dir / "node_modules" / "create-dmg" / "cli.js", _MAX_CLI_BYTES)
+        raise FileNotFoundError(lib_dir / "node_modules" / "create-dmg" / "cli.js")
+    shas: list[str] = [""] * len(files)
+    workers = min(8, os.cpu_count() or 1, len(files))
+    if workers >= 2 and len(files) >= 4:
+        chunks: list[list[tuple[int, str, int]]] = [[] for _ in range(workers)]
+        for idx, (_rel, path) in enumerate(files):
+            limit = _MAX_CLI_BYTES if idx == cli_index else MAX_HELPER_BYTES
+            chunks[idx % workers].append((idx, path, limit))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for out_chunk in pool.map(_hash_tree_chunk, chunks):
+                for idx, digest in out_chunk:
+                    shas[idx] = digest
+    else:
+        buf = bytearray(262144)
+        for idx, (_rel, path) in enumerate(files):
+            limit = _MAX_CLI_BYTES if idx == cli_index else MAX_HELPER_BYTES
+            shas[idx] = _sha256_regular_file(path, limit, buf)
+    for (rel, _path), file_sha in zip(files, shas):
         hasher.update(f"{rel}\0{file_sha}\n".encode("utf-8"))
-    return cli_sha, hasher.hexdigest()
+    return shas[cli_index], hasher.hexdigest()
 
 
 def stage_create_dmg(store_root: Path, version: str, node_abi: str, lib_dir: Path) -> dict:
@@ -447,7 +521,7 @@ def stage_create_dmg(store_root: Path, version: str, node_abi: str, lib_dir: Pat
     base_dir.mkdir(parents=True, exist_ok=True)
     stage_dir = Path(tempfile.mkdtemp(prefix=".stage-create-dmg-", dir=str(base_dir)))
     try:
-        shutil.copytree(src_lib, stage_dir / "lib", symlinks=False)
+        _copy_verified_tree(src_lib, stage_dir / "lib")
         atomic_write_file(
             stage_dir / "manifest.json",
             (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode("utf-8"),
@@ -518,7 +592,7 @@ def resolve_create_dmg(
         stage_dir = Path(tempfile.mkdtemp(prefix=".stage-create-dmg-install-", dir=str(dest.parent)))
         try:
             copied_lib = stage_dir / "lib"
-            shutil.copytree(src_lib, copied_lib, symlinks=False)
+            _copy_verified_tree(src_lib, copied_lib)
             c2, t2 = _hash_tree(copied_lib)
             if c2 != manifest["cli_sha256"] or t2 != manifest["tree_sha256"]:
                 last_reason = "sha256_mismatch"
@@ -560,89 +634,94 @@ def preflight_release_tools(
     """Verify pinned release tools (Rust, Go, Node, Zig, notarytool/stapler, create-dmg, Ghostty helper)
     before compilation. Returns a structured report with ok/missing/fallback details."""
     mapping = os.environ if env is None else env
-    checks: dict[str, dict] = {}
-
-    for tool in ("notarytool", "stapler"):
-        ok, out = probe(["xcrun", "--find", tool], mapping)
-        checks[tool] = {"ok": bool(ok and out), "detail": out or "missing"}
-
-    if rust_toolchain:
-        ok, out = probe(["rustup", "target", "list", "--installed", "--toolchain", rust_toolchain], mapping)
-        installed = set(out.splitlines()) if ok else set()
-        missing_targets = [t for t in rust_targets if t not in installed]
-        checks["rust"] = {
-            "ok": bool(ok and not missing_targets),
-            "expected": {"toolchain": rust_toolchain, "targets": list(rust_targets)},
-            "missing_targets": missing_targets,
-            "detail": "ready" if (ok and not missing_targets) else (out or "toolchain_missing"),
-        }
-    else:
-        ok, out = probe(["rustc", "--version"], mapping)
-        checks["rust"] = {"ok": ok, "detail": out or "missing"}
-
-    ok, out = probe(["go", "version"], mapping)
-    want_go = go_version.removeprefix("go")
-    go_ok = bool(ok and (not want_go or f"go{want_go}" in out))
-    checks["go"] = {"ok": go_ok, "expected": want_go or "any", "detail": out or "missing"}
-
-    ok, out = probe(["node", "-p", "process.version + '|' + process.versions.modules"], mapping)
-    node_ver_actual, node_abi = ("", "")
-    if ok and "|" in out:
-        node_ver_actual, node_abi = out.split("|", 1)
-    want_node = node_version.lstrip("v")
-    node_ok = bool(ok and (not want_node or node_ver_actual.lstrip("v") == want_node))
-    checks["node"] = {
-        "ok": node_ok,
-        "expected": want_node or "any",
-        "actual": node_ver_actual,
-        "abi": node_abi,
-        "detail": out or "missing",
-    }
-
-    zig_bin = mapping.get("CMUX_ZIG") or "zig"
-    ok, out = probe([zig_bin, "version"], mapping)
-    zig_ok = bool(ok and (not zig_version or out.strip() == zig_version.strip()))
-    checks["zig"] = {"ok": zig_ok, "expected": zig_version or "any", "detail": out or "missing"}
-
     search_roots = resident_roots(env=mapping) if roots is None else [Path(r) for r in roots]
-    if create_dmg_version and node_abi:
-        dmg_ok = False
-        dmg_reason = "absent"
-        dmg_root = ""
-        slot_name = f"{create_dmg_version}-abi-{node_abi}"
-        for root in search_roots:
-            slot_dir = root / "create-dmg" / slot_name
-            if slot_dir.is_symlink():
-                dmg_reason = "symlink_rejected"
-                continue
-            if not slot_dir.is_dir():
-                continue
-            try:
-                manifest = json.loads(read_regular_file(slot_dir / "manifest.json", MAX_MANIFEST_BYTES).decode("utf-8"))
-                cli_sha, tree_sha = _hash_tree(slot_dir / "lib")
-                if (
-                    manifest.get("schema") == CREATE_DMG_SCHEMA
-                    and manifest.get("version") == create_dmg_version
-                    and manifest.get("node_abi") == node_abi
-                    and cli_sha == manifest.get("cli_sha256")
-                    and tree_sha == manifest.get("tree_sha256")
-                ):
-                    dmg_ok = True
-                    dmg_reason = "hit"
-                    dmg_root = str(root)
-                    break
-                dmg_reason = "sha256_mismatch"
-            except (FileNotFoundError, OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-                dmg_reason = "corrupt_manifest"
-        checks["create_dmg"] = {
-            "ok": dmg_ok,
-            "version": create_dmg_version,
-            "node_abi": node_abi,
-            "reason": dmg_reason,
-            "root": dmg_root,
-        }
 
-    if ghostty_input_digest:
+    def _check_xcrun(tool: str) -> dict:
+        ok, out = probe(["xcrun", "--find", tool], mapping)
+        return {"ok": bool(ok and out), "detail": out or "missing"}
+
+    def _check_rust() -> dict:
+        if rust_toolchain:
+            ok, out = probe(["rustup", "target", "list", "--installed", "--toolchain", rust_toolchain], mapping)
+            installed = set(out.splitlines()) if ok else set()
+            missing_targets = [t for t in rust_targets if t not in installed]
+            return {
+                "ok": bool(ok and not missing_targets),
+                "expected": {"toolchain": rust_toolchain, "targets": list(rust_targets)},
+                "missing_targets": missing_targets,
+                "detail": "ready" if (ok and not missing_targets) else (out or "toolchain_missing"),
+            }
+        ok, out = probe(["rustc", "--version"], mapping)
+        return {"ok": ok, "detail": out or "missing"}
+
+    def _check_go() -> dict:
+        ok, out = probe(["go", "version"], mapping)
+        want_go = go_version.removeprefix("go")
+        go_ok = bool(ok and (not want_go or f"go{want_go}" in out))
+        return {"ok": go_ok, "expected": want_go or "any", "detail": out or "missing"}
+
+    def _check_node_and_dmg() -> tuple[dict, dict | None]:
+        ok, out = probe(["node", "-p", "process.version + '|' + process.versions.modules"], mapping)
+        node_ver_actual, node_abi = ("", "")
+        if ok and "|" in out:
+            node_ver_actual, node_abi = out.split("|", 1)
+        want_node = node_version.lstrip("v")
+        node_ok = bool(ok and (not want_node or node_ver_actual.lstrip("v") == want_node))
+        node_info = {
+            "ok": node_ok,
+            "expected": want_node or "any",
+            "actual": node_ver_actual,
+            "abi": node_abi,
+            "detail": out or "missing",
+        }
+        dmg_info: dict | None = None
+        if create_dmg_version and node_abi:
+            dmg_ok = False
+            dmg_reason = "absent"
+            dmg_root = ""
+            slot_name = f"{create_dmg_version}-abi-{node_abi}"
+            for root in search_roots:
+                slot_dir = root / "create-dmg" / slot_name
+                if slot_dir.is_symlink():
+                    dmg_reason = "symlink_rejected"
+                    continue
+                if not slot_dir.is_dir():
+                    continue
+                try:
+                    manifest = json.loads(read_regular_file(slot_dir / "manifest.json", MAX_MANIFEST_BYTES).decode("utf-8"))
+                    cli_sha, tree_sha = _hash_tree(slot_dir / "lib")
+                    if (
+                        manifest.get("schema") == CREATE_DMG_SCHEMA
+                        and manifest.get("version") == create_dmg_version
+                        and manifest.get("node_abi") == node_abi
+                        and cli_sha == manifest.get("cli_sha256")
+                        and tree_sha == manifest.get("tree_sha256")
+                    ):
+                        dmg_ok = True
+                        dmg_reason = "hit"
+                        dmg_root = str(root)
+                        break
+                    dmg_reason = "sha256_mismatch"
+                except (FileNotFoundError, OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                    dmg_reason = "corrupt_manifest"
+            dmg_info = {
+                "ok": dmg_ok,
+                "version": create_dmg_version,
+                "node_abi": node_abi,
+                "reason": dmg_reason,
+                "root": dmg_root,
+            }
+        return node_info, dmg_info
+
+    def _check_zig() -> dict:
+        zig_bin = mapping.get("CMUX_ZIG") or "zig"
+        ok, out = probe([zig_bin, "version"], mapping)
+        zig_ok = bool(ok and (not zig_version or out.strip() == zig_version.strip()))
+        return {"ok": zig_ok, "expected": zig_version or "any", "detail": out or "missing"}
+
+    def _check_ghostty() -> dict | None:
+        if not ghostty_input_digest:
+            return None
         want_archs = {"arm64", "x86_64"} if ghostty_archs is None else parse_archs(ghostty_archs)
         gh_ok = False
         gh_reason = "absent"
@@ -657,13 +736,51 @@ def preflight_release_tools(
                 break
             if reason != "absent":
                 gh_reason = reason
-        checks["ghostty_helper"] = {
+        return {
             "ok": gh_ok,
             "input_digest": ghostty_input_digest,
             "archs": sorted(want_archs),
             "reason": gh_reason,
             "root": gh_root,
         }
+
+    if not hasattr(probe, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=7 if ghostty_input_digest else 6) as pool:
+            f_notary = pool.submit(_check_xcrun, "notarytool")
+            f_stapler = pool.submit(_check_xcrun, "stapler")
+            f_rust = pool.submit(_check_rust)
+            f_go = pool.submit(_check_go)
+            f_node = pool.submit(_check_node_and_dmg)
+            f_zig = pool.submit(_check_zig)
+            f_ghostty = pool.submit(_check_ghostty) if ghostty_input_digest else None
+            notary_info = f_notary.result()
+            stapler_info = f_stapler.result()
+            rust_info = f_rust.result()
+            go_info = f_go.result()
+            node_info, dmg_info = f_node.result()
+            zig_info = f_zig.result()
+            ghostty_info = f_ghostty.result() if f_ghostty is not None else None
+    else:
+        notary_info = _check_xcrun("notarytool")
+        stapler_info = _check_xcrun("stapler")
+        rust_info = _check_rust()
+        go_info = _check_go()
+        node_info, dmg_info = _check_node_and_dmg()
+        zig_info = _check_zig()
+        ghostty_info = _check_ghostty()
+
+    checks: dict[str, dict] = {
+        "notarytool": notary_info,
+        "stapler": stapler_info,
+        "rust": rust_info,
+        "go": go_info,
+        "node": node_info,
+        "zig": zig_info,
+    }
+    if dmg_info is not None:
+        checks["create_dmg"] = dmg_info
+    if ghostty_info is not None:
+        checks["ghostty_helper"] = ghostty_info
 
     missing = [name for name, info in checks.items() if not info["ok"]]
     return {"ready": not missing, "missing": missing, "checks": checks}

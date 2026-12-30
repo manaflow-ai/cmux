@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import shutil
 import tempfile
 import textwrap
 import unittest
@@ -40,6 +41,7 @@ PACKAGE = textwrap.dedent("""\
 class Bundles(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         (self.tmp / "Package.swift").write_text(PACKAGE)
         self.stays = self.tmp / "stays.txt"
 

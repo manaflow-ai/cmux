@@ -18,6 +18,7 @@ import json
 import os
 import subprocess
 import sys
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -99,6 +100,7 @@ class FakeGitHub:
 class CacheCase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.gh = FakeGitHub()
 
     def pack(self, tag: str = TAG, sha: str = SHA, xcode: str = XCODE, recipe: str = RECIPE) -> Path:
@@ -297,6 +299,7 @@ class WorkflowWiringTest(unittest.TestCase):
 
     def test_a_fetched_base_app_is_used_without_building(self) -> None:
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         out = tmp / "output"
         env = dict(os.environ, BASE_APP=str(tmp / "app"), GITHUB_OUTPUT=str(out), RUNNER_TEMP=str(tmp),
                    GITHUB_WORKSPACE=str(tmp / "no-checkout"), TOUR_TAG="ci-media-slot0", RUNNER_NAME="r")
@@ -343,6 +346,7 @@ echo "$4=/built/$2" >> "$GITHUB_OUTPUT"
 
     def test_a_nightly_base_is_the_previous_tours_head_and_the_head_takes_the_free_tag(self) -> None:
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         ci = self.fake_ci(tmp, "ci-media-slot0-head")
         out, calls = self.run_step("Reuse the base app another tour built", tmp, ci)
         self.assertEqual(out, "app=/fetched/ci-media-slot0-head\nhead_tag=ci-media-slot0-base\n")
@@ -355,15 +359,18 @@ echo "$4=/built/$2" >> "$GITHUB_OUTPUT"
 
     def test_a_base_hit_keeps_the_head_tag_and_a_miss_builds(self) -> None:
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         out, _ = self.run_step("Reuse the base app another tour built", tmp, self.fake_ci(tmp, "ci-media-slot0-base"))
         self.assertEqual(out, "app=/fetched/ci-media-slot0-base\n")
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         out, calls = self.run_step("Reuse the base app another tour built", tmp, self.fake_ci(tmp, None))
         self.assertEqual(out, "")
         self.assertEqual(len(calls.splitlines()), 2)
 
     def test_only_a_nightly_tour_packs_its_head_and_never_its_base(self) -> None:
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         ci = self.fake_ci(tmp, None)
         out, calls = self.run_step("Build the head app", tmp, ci, EVENT_NAME="pull_request")
         self.assertIn("ci-media-slot0-head", calls)

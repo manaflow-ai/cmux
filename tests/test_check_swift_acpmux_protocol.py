@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import tempfile
 import textwrap
 import unittest
@@ -69,6 +70,7 @@ class CheckTests(unittest.TestCase):
     def tree(self, *, client: str = "", extra_request: str = "", extra_param: str = "", allow: str = "",
              initialize: str = "initialize", peers_param: str = "", extra_meta: str = "", pane_extra: str = "") -> Path:
         root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
         (root / check.PROTOCOL).parent.mkdir(parents=True)
         (root / check.PROTOCOL).write_text(json.dumps(PROTOCOL))
         pane = root / check.PANE

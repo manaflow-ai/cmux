@@ -190,6 +190,7 @@ class SameHeadInFlightTests(unittest.TestCase):
              patch.object(head_tier, "statuses_at", side_effect=status_seq), \
              patch.object(head_tier, "runs_at", return_value=runs), \
              patch.object(head_tier, "checks_at", return_value=checks), \
+             patch.object(head_tier, "head_facts", return_value=None), \
              own_sleep(head_tier, side_effect=fake_sleep), \
              patch.object(head_tier.time, "time", side_effect=lambda: now[0]):
             decided, facts = head_tier.decide_with_facts("pull_request", ev)
@@ -235,6 +236,7 @@ class SameHeadInFlightTests(unittest.TestCase):
              patch.object(head_tier, "statuses_at", side_effect=status_seq), \
              patch.object(head_tier, "runs_at", return_value=runs), \
              patch.object(head_tier, "checks_at", return_value=checks), \
+             patch.object(head_tier, "head_facts", return_value=None), \
              own_sleep(head_tier, side_effect=fake_sleep), \
              patch.object(head_tier.time, "time", side_effect=lambda: now[0]):
             decided, facts = head_tier.decide_with_facts("pull_request", ev)

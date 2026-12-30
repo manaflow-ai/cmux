@@ -1296,6 +1296,216 @@ class E2eWarmDerivedDataWave151Tests(unittest.TestCase):
             self.assertEqual(tracked_calls, 1)
 
 
+class ReuseReleaseProductWave153Tests(unittest.TestCase):
+    """Wave 153: reuse_release_product.py streaming pigz/gzip pack & unpack, parallel product_digest, overlapped contract & restore."""
+
+    @staticmethod
+    def _load():
+        return _load_script("reuse_release_product_w153", "reuse_release_product.py")
+
+    def test_pack_and_streaming_unpack_zero_copy_both_native_and_python_fallback(self) -> None:
+        import tarfile
+        import zipfile
+
+        rr = self._load()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            derived = root / "producer"
+            app = derived / Path(rr.APP_REL)
+            (app / "Contents/MacOS").mkdir(parents=True)
+            (app / "Contents/Resources").mkdir(parents=True)
+            for idx in range(12):
+                p = app / "Contents/Resources" / f"res-{idx:02d}.bin"
+                p.write_bytes(f"payload-{idx}-".encode() * 512)
+            (app / "Contents/MacOS/cmux").write_bytes(b"\xcf\xfa\xed\xfe" + b"x" * 2048)
+            (app / "Contents/MacOS/cmux").chmod(0o755)
+            (app / "Contents/CurrentLink").symlink_to("MacOS/cmux")
+            receipt_path = derived / Path(rr.RECEIPT_REL)
+            receipt_path.parent.mkdir(parents=True, exist_ok=True)
+            digest_expected = rr.product_digest(app)
+            receipt_path.write_text(json.dumps({"schema_version": 1, "product_sha256": digest_expected}), encoding="utf-8")
+
+            # Verify parallel product_digest matches serial Path.lstat fallback bit-for-bit.
+            real_lstat = Path.lstat
+            with mock.patch.object(Path, "lstat", autospec=True, side_effect=real_lstat):
+                self.assertEqual(rr.product_digest(app), digest_expected)
+
+            for disable_pigz in ("0", "1"):
+                with self.subTest(disable_pigz=disable_pigz):
+                    env = {"CMUX_DISABLE_PIGZ": disable_pigz}
+                    inner = root / f"release-{disable_pigz}.tar.gz"
+                    outer = root / f"artifact-{disable_pigz}.zip"
+                    staging = root / f"staging-{disable_pigz}"
+                    staging.mkdir()
+                    with mock.patch.dict(os.environ, env, clear=False):
+                        rr.pack(derived, inner)
+                        with zipfile.ZipFile(outer, "w") as zf:
+                            zf.write(inner, rr.ARCHIVE_NAME)
+                        art_digest = "sha256:" + rr.sha256_file(outer)
+                        rr.unpack(outer, staging, art_digest)
+                    # Streaming unpack must never materialize the intermediate .tar.gz on disk.
+                    self.assertFalse((staging / rr.ARCHIVE_NAME).exists())
+                    self.assertEqual(rr.product_digest(staging / Path(rr.APP_REL)), digest_expected)
+                    self.assertTrue((staging / Path(rr.APP_REL) / "Contents/CurrentLink").is_symlink())
+
+                    # Corrupt gzip payload must raise tarfile.ReadError in both modes.
+                    bad_zip = root / f"bad-{disable_pigz}.zip"
+                    with zipfile.ZipFile(bad_zip, "w") as zf:
+                        zf.writestr(rr.ARCHIVE_NAME, b"not-a-valid-gzip-stream")
+                    bad_digest = "sha256:" + rr.sha256_file(bad_zip)
+                    bad_stage = root / f"bad-stage-{disable_pigz}"
+                    bad_stage.mkdir()
+                    with mock.patch.dict(os.environ, env, clear=False):
+                        with self.assertRaises(tarfile.ReadError):
+                            rr.unpack(bad_zip, bad_stage, bad_digest)
+
+    def test_contract_and_restore_overlap_independent_probes(self) -> None:
+        import shutil
+        import zipfile
+
+        rr = self._load()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. contract() overlaps app_host_reuse.contract(), 2 git rev-parse calls, and sha256_file.
+            pkg_rel = Path("cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+            (root / pkg_rel).parent.mkdir(parents=True)
+            (root / pkg_rel).write_text('{"version": 3}\n', encoding="utf-8")
+            contract_barrier = threading.Barrier(4, timeout=5.0)
+            real_sha = rr.sha256_file
+
+            def fake_base_contract():
+                contract_barrier.wait()
+                return {"xcode": "Xcode 26.3", "sdk": "26C123"}
+
+            def fake_read(*args):
+                if args == ("git", "rev-parse", "HEAD^{tree}"):
+                    contract_barrier.wait()
+                    return "c" * 40
+                if args == ("git", "-C", "ghostty", "rev-parse", "HEAD"):
+                    contract_barrier.wait()
+                    return "b" * 40
+                raise AssertionError(f"unexpected read: {args}")
+
+            def spy_sha(p: Path) -> str:
+                contract_barrier.wait()
+                return real_sha(p)
+
+            env = {
+                "CMUX_RELEASE_ARCHS": "arm64 x86_64",
+                "CMUX_RELEASE_SOURCE_REVISION": "a" * 40,
+                "CMUX_RELEASE_GHOSTTY_HELPER_SHA256": "e" * 64,
+                "CMUX_RELEASE_GHOSTTY_HELPER_TOOLCHAIN_SHA256": "f" * 64,
+                "CMUX_RELEASE_GHOSTTY_HELPER_SDK": "15.5",
+                "CMUX_RELEASE_TUI_COMMIT": "1" * 40,
+                "CMUX_RELEASE_TUI_MANIFEST_SHA256": "2" * 64,
+            }
+            old_cwd = os.getcwd()
+            os.chdir(root)
+            try:
+                with mock.patch.dict(os.environ, env, clear=False), \
+                        mock.patch.object(rr.app_host_reuse, "contract", new=fake_base_contract), \
+                        mock.patch.object(rr.app_host_reuse, "read", new=fake_read), \
+                        mock.patch.object(rr, "sha256_file", new=spy_sha):
+                    got = rr.contract()
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(got["tree"], "c" * 40)
+            self.assertEqual(got["ghostty_revision"], "b" * 40)
+
+            # 2. restore() overlaps candidate producer_for checks and commit/digest/HEAD verification.
+            producer = root / "prod"
+            consumer = root / "cons"
+            app = producer / Path(rr.APP_REL)
+            (app / "Contents/MacOS").mkdir(parents=True)
+            (app / "Contents/MacOS/cmux").write_bytes(b"app-bin")
+            receipt = {
+                "schema_version": 1,
+                "contract": got,
+                "revision": "a" * 40,
+                "run_id": "12",
+                "run_attempt": "1",
+                "product_sha256": rr.product_digest(app),
+            }
+            rpath = producer / Path(rr.RECEIPT_REL)
+            rpath.parent.mkdir(parents=True, exist_ok=True)
+            rpath.write_text(json.dumps(receipt), encoding="utf-8")
+            inner = root / "prod.tar.gz"
+            rr.pack(producer, inner)
+            outer = root / "prod.zip"
+            with zipfile.ZipFile(outer, "w") as zf:
+                zf.write(inner, rr.ARCHIVE_NAME)
+            key = rr.app_host_reuse.key(got)
+            good_art = {
+                "id": 101,
+                "name": rr.PREFIX + key + "-1",
+                "size_in_bytes": outer.stat().st_size,
+                "expired": False,
+                "workflow_run": {"id": 12},
+                "digest": "sha256:" + rr.sha256_file(outer),
+            }
+            bad_art = {
+                "id": 102,
+                "name": rr.PREFIX + key + "-1",
+                "size_in_bytes": outer.stat().st_size,
+                "expired": False,
+                "workflow_run": {"id": 13},
+                "digest": "sha256:" + rr.sha256_file(outer),
+            }
+            prod_barrier = threading.Barrier(2, timeout=5.0)
+            verify_barrier = threading.Barrier(3, timeout=5.0)
+            wf_path = ".git" + "hub/workflows/ci.yml"
+            real_digest = rr.product_digest
+
+            class _Api:
+                repository = "manaflow-ai/cmux"
+
+                def get(self, path: str):
+                    if path.startswith("actions/runs/99/artifacts?"):
+                        return {"artifacts": [good_art, bad_art]}
+                    if path.startswith("actions/artifacts?"):
+                        return {"artifacts": []}
+                    if path == "actions/runs/12":
+                        prod_barrier.wait()
+                        return {
+                            "id": 12, "path": wf_path, "event": "pull_request",
+                            "head_repository": {"full_name": self.repository},
+                            "run_attempt": 1, "head_sha": "a" * 40,
+                            "html_url": "https://example.invalid/12",
+                        }
+                    if path == "actions/runs/13":
+                        prod_barrier.wait()
+                        return {
+                            "id": 13, "path": wf_path, "event": "pull_request",
+                            "head_repository": {"full_name": self.repository},
+                            "run_attempt": 1, "head_sha": "9" * 40,
+                            "html_url": "https://example.invalid/13",
+                        }
+                    if path.startswith("actions/runs/12/attempts/1/jobs"):
+                        return {"jobs": [{"name": "release-build", "status": "completed", "conclusion": "success"}]}
+                    if path == "git/commits/" + "a" * 40:
+                        verify_barrier.wait()
+                        return {"tree": {"sha": "c" * 40}}
+                    raise AssertionError(path)
+
+                def download(self, _aid, target: Path):
+                    shutil.copyfile(outer, target)
+
+            def spy_digest(p: Path) -> str:
+                verify_barrier.wait()
+                return real_digest(p)
+
+            def spy_head(*args) -> str:
+                self.assertEqual(args, ("git", "rev-parse", "HEAD"))
+                verify_barrier.wait()
+                return "d" * 40
+
+            with mock.patch.object(rr, "product_digest", new=spy_digest), \
+                    mock.patch.object(rr.app_host_reuse, "read", new=spy_head):
+                res = rr.restore(_Api(), got, consumer, "99", 1)
+            self.assertTrue(res["hit"], res)
+            self.assertEqual(res["outcome"], "exact_restore")
+
+
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False
 

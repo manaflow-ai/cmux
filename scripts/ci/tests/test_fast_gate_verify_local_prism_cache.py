@@ -22,12 +22,49 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 import fast_gate_verify_local as mod  # noqa: E402
 
 
+_GIT_ENV_ON = False
+_GIT_ENV_PATCH = None
+
+
+def _git_env() -> dict[str, str]:
+    return {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = True
+    _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    _GIT_ENV_PATCH.start()
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    if _GIT_ENV_PATCH is not None:
+        _GIT_ENV_PATCH.stop()
+        _GIT_ENV_PATCH = None
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         [
             "git",
             "-C",
             str(repo),
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
             "-c",
             "user.name=t",
             "-c",
@@ -36,6 +73,7 @@ def _git(repo: Path, *args: str) -> str:
             "commit.gpgsign=false",
             *args,
         ],
+        env=_git_env(),
         check=True,
         capture_output=True,
         text=True,
@@ -99,7 +137,7 @@ class _FakePrismdVerifyLocalServer:
             daemon_threads = True
 
         self._srv = _UnixHTTPServer(sock_path, _Handler)
-        self._thread = threading.Thread(target=self._srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        self._thread = threading.Thread(target=self._srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self._thread.start()
 
     def close(self) -> None:
@@ -314,5 +352,101 @@ class VerifyLocalPrismCacheTests(unittest.TestCase):
             self.assertNotIn("cached (prismd)", out_d.getvalue())
 
 
+
+def _run_one_parallel_case(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _maybe_run_parallel():
+    import concurrent.futures as _cf
+    import multiprocessing as _mp
+    import os as _os
+    import sys as _sys
+    import threading as _th
+    import time as _time
+
+    if (
+        len(_sys.argv) != 1
+        or _os.environ.get('CMUX_TEST_VERIFY_LOCAL_PRISM_CACHE_SERIAL') == "1"
+        or _th.active_count() != 1
+        or _mp.current_process().daemon
+        or not hasattr(_os, "fork")
+    ):
+        return
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            if obj.__module__ != __name__:
+                continue
+            for method in loader.getTestCaseNames(obj):
+                work.append((name, method))
+    workers = min(_os.cpu_count() or 1, 8, len(work))
+    if workers <= 1 or len(work) < 2:
+        return
+    started = _time.monotonic()
+    setup_mod = globals().get("setUpModule")
+    teardown_mod = globals().get("tearDownModule")
+    if callable(setup_mod):
+        setup_mod()
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = total_xfail = total_xpass = 0
+    try:
+        ctx = _mp.get_context("fork")
+        with _cf.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+            for ran, fails, errs, sk, xf, xp in pool.map(_run_one_parallel_case, work):
+                total_run += ran
+                all_failures.extend(fails)
+                all_errors.extend(errs)
+                total_skipped += sk
+                total_xfail += xf
+                total_xpass += xp
+    finally:
+        if callable(teardown_mod):
+            teardown_mod()
+    elapsed = _time.monotonic() - started
+    out = _sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\nERROR: " + desc + "\n" + "-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\nFAIL: " + desc + "\n" + "-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    _sys.exit(0 if ok else 1)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main()

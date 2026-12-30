@@ -1328,6 +1328,205 @@ class NodeProductCacheWave152Tests(unittest.TestCase):
 
 
 
+class SeedDerivedDataAndResidentHelpersWave154Tests(unittest.TestCase):
+    """Wave 154: seed_derived_data.py parallel tree_bytes/prune/adopt & resident_release_helpers.py parallel _hash_tree/preflight/sync."""
+
+    @staticmethod
+    def _load(mod_name: str, filename: str):
+        spec = importlib.util.spec_from_file_location(mod_name, CI / filename)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_seed_derived_data_bounded_tree_bytes_parallel_prune_and_overlapped_adopt(self) -> None:
+        sdd = self._load("seed_derived_data_w154", "seed_derived_data.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dd = root / "DerivedData"
+            for sub in ("Build/Products/Debug", "Build/Intermediates.noindex/A", "Build/Intermediates.noindex/B", "SourcePackages/checkouts"):
+                d = dd / sub
+                d.mkdir(parents=True)
+                for idx in range(4):
+                    (d / f"f{idx}.bin").write_bytes(b"x" * 1024)
+            (dd / "Logs").mkdir()
+            (dd / "Logs/build.log").write_bytes(b"L" * 8192)
+            (dd / "Index.noindex").mkdir()
+            (dd / "Index.noindex/idx.db").write_bytes(b"I" * 8192)
+            (dd / sdd.MANIFEST).write_text("{}", encoding="utf-8")
+
+            # Parallel tree_bytes matches exact sum and honors limit short-circuit.
+            expected_kept = 4 * 4 * 1024 + len("{}")
+            self.assertEqual(sdd.tree_bytes(dd, skip_top=frozenset(sdd.UNREAD)), expected_kept)
+            self.assertGreater(sdd.tree_bytes(dd, limit=2048), 2048)
+
+            # prune() removes Logs & Index.noindex concurrently with tree_bytes() and reports exact kept bytes.
+            pruned = sdd.prune(dd)
+            self.assertEqual(pruned["save"], "true")
+            self.assertEqual(int(pruned["bytes"]), expected_kept)
+            self.assertFalse((dd / "Logs").exists())
+            self.assertFalse((dd / "Index.noindex").exists())
+
+            # adopt() atomically moves old derived aside and overlaps discard rmtree, stash(), and warm.replay().
+            source = root / "src"
+            source.mkdir()
+            target_dd = root / "active-dd"
+            target_dd.mkdir()
+            (target_dd / "stale.txt").write_text("old", encoding="utf-8")
+            staging = sdd.beside(target_dd, ".seed")
+            staging.mkdir()
+            (staging / sdd.MANIFEST).write_text("{}", encoding="utf-8")
+            (staging / "fresh.txt").write_text("new", encoding="utf-8")
+            local_store = root / "seeds"
+            local_store.mkdir()
+
+            barrier = threading.Barrier(3, timeout=5.0)
+            real_rmtree = sdd.shutil.rmtree
+
+            def spy_rmtree(path, ignore_errors=False):
+                if ".discard-" in str(path):
+                    barrier.wait()
+                return real_rmtree(path, ignore_errors=ignore_errors)
+
+            def spy_stash(derived_path, key):
+                self.assertTrue((derived_path / "fresh.txt").is_file())
+                barrier.wait()
+
+            def spy_replay(src_path, recorded):
+                barrier.wait()
+                return (42, 3)
+
+            with mock.patch.dict(os.environ, {"CMUX_SEED_LOCAL_CACHE": str(local_store)}, clear=False), \
+                    mock.patch.object(sdd, "cached", return_value=None), \
+                    mock.patch.object(sdd, "await_download", return_value="seed-k1"), \
+                    mock.patch.object(sdd, "stash", new=spy_stash), \
+                    mock.patch.object(sdd.warm, "replay", new=spy_replay), \
+                    mock.patch.object(sdd.shutil, "rmtree", new=spy_rmtree), \
+                    mock.patch.object(sdd.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+                res = sdd.adopt(source, target_dd, "seed-k1", "prefix-")
+            self.assertEqual(res["hit"], "true")
+            self.assertEqual(res["local"], "true")
+            self.assertEqual((res["unchanged_inputs"], res["changed_inputs"]), ("42", "3"))
+            self.assertTrue((target_dd / "fresh.txt").is_file())
+            self.assertFalse((target_dd / "stale.txt").exists())
+            self.assertFalse(any(".discard-" in p.name for p in root.iterdir()))
+
+    def test_resident_release_helpers_parallel_hash_tree_preflight_and_sync(self) -> None:
+        import struct
+
+        res_mod = self._load("resident_release_helpers_w154", "resident_release_helpers.py")
+
+        def fat_bin(payload: bytes) -> bytes:
+            hdr = b"\xca\xfe\xba\xbe" + struct.pack(">I", 2)
+            entries = struct.pack(">IIIII", 0x0100000C, 0, 0, 0, 0) + struct.pack(">IIIII", 0x01000007, 0, 0, 0, 0)
+            return hdr + entries + payload
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Single-pass parallel _hash_tree hashes cli.js exactly once and matches reference digest.
+            lib_dir = root / "create-dmg-lib"
+            (lib_dir / "node_modules/create-dmg/sub").mkdir(parents=True)
+            cli = lib_dir / "node_modules/create-dmg/cli.js"
+            cli.write_text("console.log('cli');\n", encoding="utf-8")
+            for idx in range(16):
+                (lib_dir / "node_modules/create-dmg/sub" / f"m{idx:02d}.js").write_text(f"export const v={idx};\n", encoding="utf-8")
+
+            hashed_paths: list[str] = []
+            hashed_lock = threading.Lock()
+            real_hash_file = res_mod._sha256_regular_file
+
+            def spy_hash(path, max_bytes, buf=None):
+                with hashed_lock:
+                    hashed_paths.append(os.fspath(path))
+                return real_hash_file(path, max_bytes, buf)
+
+            with mock.patch.object(res_mod, "_sha256_regular_file", new=spy_hash):
+                cli_sha, tree_sha = res_mod._hash_tree(lib_dir)
+            self.assertEqual(cli_sha, hashlib.sha256(cli.read_bytes()).hexdigest())
+            self.assertEqual(len(hashed_paths), 17)  # 16 modules + cli.js hashed ONCE, not twice
+            self.assertEqual(sum(1 for p in hashed_paths if p.endswith("cli.js")), 1)
+
+            store = root / "store"
+            res_mod.stage_create_dmg(store, "8.0.0", "127", lib_dir)
+            dest_lib = root / "installed/lib"
+            resolved = res_mod.resolve_create_dmg("8.0.0", "127", dest_lib, roots=[store])
+            self.assertTrue(resolved.hit)
+            self.assertEqual(res_mod._hash_tree(dest_lib), (cli_sha, tree_sha))
+
+            # 2. preflight_release_tools overlaps all 6 CLI probes + ghostty_helper verification.
+            d_good = hashlib.sha256(b"slot-good").hexdigest()
+            g_bin = root / "ghostty.universal"
+            g_bin.write_bytes(fat_bin(b"payload-good"))
+            res_mod.stage_ghostty_helper(store, d_good, g_bin)
+
+            preflight_barrier = threading.Barrier(7, timeout=5.0)
+            real_verify = res_mod._verify_ghostty_slot
+
+            def barrier_probe(cmd, _env):
+                preflight_barrier.wait()
+                if cmd == ["xcrun", "--find", "notarytool"]:
+                    return True, "/usr/bin/notarytool"
+                if cmd == ["xcrun", "--find", "stapler"]:
+                    return True, "/usr/bin/stapler"
+                if cmd[:4] == ["rustup", "target", "list", "--installed"]:
+                    return True, "aarch64-apple-darwin\nx86_64-apple-darwin"
+                if cmd == ["go", "version"]:
+                    return True, "go version go1.26.2 darwin/arm64"
+                if cmd[:2] == ["node", "-p"]:
+                    return True, "v22.23.4|127"
+                if cmd[1:] == ["version"]:
+                    return True, "0.16.0"
+                return False, "unexpected"
+
+            def barrier_verify(slot_dir, input_digest, want_archs, req_fmt):
+                preflight_barrier.wait()
+                return real_verify(slot_dir, input_digest, want_archs, req_fmt)
+
+            with mock.patch.object(res_mod, "_verify_ghostty_slot", new=barrier_verify):
+                report = res_mod.preflight_release_tools(
+                    rust_toolchain="1.95.0",
+                    go_version="go1.26.2",
+                    node_version="22.23.4",
+                    zig_version="0.16.0",
+                    create_dmg_version="8.0.0",
+                    ghostty_input_digest=d_good,
+                    roots=[store],
+                    probe=barrier_probe,
+                )
+            self.assertTrue(report["ready"], report)
+            self.assertEqual(
+                list(report["checks"].keys()),
+                ["notarytool", "stapler", "rust", "go", "node", "zig", "create_dmg", "ghostty_helper"],
+            )
+
+            # 3. sync_ghostty_helpers verifies & stages multiple slots concurrently without double-reading source binary.
+            d2 = hashlib.sha256(b"slot-two").hexdigest()
+            g_bin2 = root / "ghostty2.universal"
+            g_bin2.write_bytes(fat_bin(b"payload-two"))
+            res_mod.stage_ghostty_helper(store, d2, g_bin2)
+            dest_store = root / "dest-store"
+
+            sync_barrier = threading.Barrier(2, timeout=5.0)
+            src_reads: list[str] = []
+            read_lock = threading.Lock()
+            real_read = res_mod.read_regular_file
+
+            def spy_read(path: Path, max_bytes: int) -> bytes:
+                if str(path).startswith(str(store)) and path.name == "ghostty":
+                    with read_lock:
+                        src_reads.append(str(path))
+                    sync_barrier.wait()
+                return real_read(path, max_bytes)
+
+            with mock.patch.object(res_mod, "read_regular_file", new=spy_read):
+                sync_report = res_mod.sync_ghostty_helpers(store, dest_store)
+            self.assertEqual(sync_report["synced"], sorted([d_good, d2]))
+            self.assertEqual(sync_report["rejected"], {})
+            # Each source ghostty binary is read ONCE (not twice via stage_ghostty_helper).
+            self.assertEqual(len(src_reads), 2)
+
+
 def _run_pool_case(item):
     cls_name, method_name = item
     cls = globals()[cls_name]

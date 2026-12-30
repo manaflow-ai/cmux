@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import atexit
+import shutil
 import tempfile
 import unittest
 
@@ -38,6 +40,7 @@ def prepare_step_and_env() -> tuple[str, dict[str, str]]:
 
 def run_prepare(state_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
     temp = Path(tempfile.mkdtemp())
+    atexit.register(shutil.rmtree, temp, True)
     # The step runs from the repository root in nightly.yml and calls
     # ./scripts/ci/archive-recovery-app.sh; give the fixture folder the same scripts.
     (temp / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)

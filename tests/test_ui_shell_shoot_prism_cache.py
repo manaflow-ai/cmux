@@ -4,7 +4,9 @@ and fail-open prismd L1 AC on ui-shell-shoot.sh --build-all (Wave 34)."""
 from __future__ import annotations
 
 import json
+import multiprocessing.util
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -12,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 CI = Path(__file__).resolve().parents[1] / "scripts" / "ci"
 sys.path.insert(0, str(CI))
@@ -101,9 +104,34 @@ class _FakePrismd:
         self._thread.join(timeout=2.0)
 
 
+_GIT_ENV_ON = False
+_GIT_ENV_PATCH = None
+_UISH_TPL: Path | None = None
+
+
+def _git_env() -> dict[str, str]:
+    return {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
+            *args,
+        ],
+        env=_git_env(),
         capture_output=True,
         text=True,
         check=True,
@@ -112,63 +140,97 @@ def _git(repo: Path, *args: str) -> str:
 
 def _commit(repo: Path, msg: str) -> str:
     _git(repo, "add", "-A")
-    _git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", msg)
+    _git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", msg)
     return _git(repo, "rev-parse", "HEAD")
+
+
+def _ensure_uish_tpl() -> Path:
+    global _UISH_TPL
+    if _UISH_TPL is not None and _UISH_TPL.is_dir():
+        return _UISH_TPL
+    tpl = Path(tempfile.mkdtemp(prefix="uish-prism-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None, lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True), exitpriority=0
+    )
+    (tpl / "Prototypes" / "UiLayerHost" / "Sources" / "Layer").mkdir(parents=True)
+    (tpl / "Packages" / "Shared" / "DepA" / "Sources" / "DepA").mkdir(parents=True)
+    (tpl / "Packages" / "Shared" / "DepB" / "Sources" / "DepB").mkdir(parents=True)
+    (tpl / "cmux-next-ios" / "CmuxMobileKit" / "Sources" / "Kit").mkdir(parents=True)
+    (tpl / "scripts" / "ci").mkdir(parents=True)
+    (tpl / "docs").mkdir(parents=True)
+
+    (tpl / "Prototypes" / "UiLayerHost" / "Package.swift").write_text(
+        '// swift-tools-version: 6.0\n'
+        'let package = Package(\n'
+        '  name: "UiLayerHost",\n'
+        '  products: [\n'
+        '    .executable(name: "cmux-ui-layer", targets: ["Layer"]),\n'
+        '  ],\n'
+        '  dependencies: [\n'
+        '    .package(path: "../../Packages/Shared/DepA"),\n'
+        '  ],\n'
+        '  targets: [\n'
+        '    .executableTarget(name: "Layer", dependencies: ["UiShellShootKit"], path: "Sources/Layer"),\n'
+        '  ]\n'
+        ')\n',
+        encoding="utf-8",
+    )
+    (tpl / "Prototypes" / "UiLayerHost" / "Sources" / "Layer" / "main.swift").write_text("print(1)\n", encoding="utf-8")
+
+    (tpl / "Packages" / "Shared" / "DepA" / "Package.swift").write_text(
+        'let package = Package(name: "DepA", dependencies: [.package(path: "../DepB")])\n',
+        encoding="utf-8",
+    )
+    (tpl / "Packages" / "Shared" / "DepA" / "Sources" / "DepA" / "a.swift").write_text("let a = 1\n", encoding="utf-8")
+    (tpl / "Packages" / "Shared" / "DepB" / "Package.swift").write_text(
+        'let package = Package(name: "DepB")\n',
+        encoding="utf-8",
+    )
+    (tpl / "Packages" / "Shared" / "DepB" / "Sources" / "DepB" / "b.swift").write_text("let b = 1\n", encoding="utf-8")
+
+    (tpl / "cmux-next-ios" / "CmuxMobileKit" / "Package.swift").write_text(
+        'let package = Package(name: "CmuxMobileKit", dependencies: [.package(path: "../../Packages/Shared/DepB")])\n',
+        encoding="utf-8",
+    )
+    (tpl / "cmux-next-ios" / "CmuxMobileKit" / "Sources" / "Kit" / "k.swift").write_text("let k = 1\n", encoding="utf-8")
+
+    for name in ("ui-shell-shoot.sh", "reuse_package_results.py", "ci_process_tree.py"):
+        src = CI / name
+        dst = tpl / "scripts" / "ci" / name
+        dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        dst.chmod(0o755)
+    (tpl / "docs" / "note.md").write_text("v1\n", encoding="utf-8")
+    (tpl / ".gitignore").write_text(".build/\n__pycache__/\n*.pyc\n", encoding="utf-8")
+    _git(tpl, "init", "-q")
+    _commit(tpl, "init")
+    _UISH_TPL = tpl
+    return tpl
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = True
+    _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    _GIT_ENV_PATCH.start()
+    _ensure_uish_tpl()
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    if _GIT_ENV_PATCH is not None:
+        _GIT_ENV_PATCH.stop()
+        _GIT_ENV_PATCH = None
 
 
 class UiShellShootPrismCacheTests(unittest.TestCase):
     def _init_swift_repo(self, repo: Path) -> None:
-        (repo / "Prototypes" / "UiLayerHost" / "Sources" / "Layer").mkdir(parents=True)
-        (repo / "Packages" / "Shared" / "DepA" / "Sources" / "DepA").mkdir(parents=True)
-        (repo / "Packages" / "Shared" / "DepB" / "Sources" / "DepB").mkdir(parents=True)
-        (repo / "cmux-next-ios" / "CmuxMobileKit" / "Sources" / "Kit").mkdir(parents=True)
-        (repo / "scripts" / "ci").mkdir(parents=True)
-        (repo / "docs").mkdir(parents=True)
-
-        (repo / "Prototypes" / "UiLayerHost" / "Package.swift").write_text(
-            '// swift-tools-version: 6.0\n'
-            'let package = Package(\n'
-            '  name: "UiLayerHost",\n'
-            '  products: [\n'
-            '    .executable(name: "cmux-ui-layer", targets: ["Layer"]),\n'
-            '  ],\n'
-            '  dependencies: [\n'
-            '    .package(path: "../../Packages/Shared/DepA"),\n'
-            '  ],\n'
-            '  targets: [\n'
-            '    .executableTarget(name: "Layer", dependencies: ["UiShellShootKit"], path: "Sources/Layer"),\n'
-            '  ]\n'
-            ')\n',
-            encoding="utf-8",
-        )
-        (repo / "Prototypes" / "UiLayerHost" / "Sources" / "Layer" / "main.swift").write_text("print(1)\n", encoding="utf-8")
-
-        (repo / "Packages" / "Shared" / "DepA" / "Package.swift").write_text(
-            'let package = Package(name: "DepA", dependencies: [.package(path: "../DepB")])\n',
-            encoding="utf-8",
-        )
-        (repo / "Packages" / "Shared" / "DepA" / "Sources" / "DepA" / "a.swift").write_text("let a = 1\n", encoding="utf-8")
-        (repo / "Packages" / "Shared" / "DepB" / "Package.swift").write_text(
-            'let package = Package(name: "DepB")\n',
-            encoding="utf-8",
-        )
-        (repo / "Packages" / "Shared" / "DepB" / "Sources" / "DepB" / "b.swift").write_text("let b = 1\n", encoding="utf-8")
-
-        (repo / "cmux-next-ios" / "CmuxMobileKit" / "Package.swift").write_text(
-            'let package = Package(name: "CmuxMobileKit", dependencies: [.package(path: "../../Packages/Shared/DepB")])\n',
-            encoding="utf-8",
-        )
-        (repo / "cmux-next-ios" / "CmuxMobileKit" / "Sources" / "Kit" / "k.swift").write_text("let k = 1\n", encoding="utf-8")
-
-        for name in ("ui-shell-shoot.sh", "reuse_package_results.py", "ci_process_tree.py"):
-            src = CI / name
-            dst = repo / "scripts" / "ci" / name
-            dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
-            dst.chmod(0o755)
-        (repo / "docs" / "note.md").write_text("v1\n", encoding="utf-8")
-        (repo / ".gitignore").write_text(".build/\n__pycache__/\n*.pyc\n", encoding="utf-8")
-        _git(repo, "init", "-q")
-        _commit(repo, "init")
+        shutil.copytree(_ensure_uish_tpl(), repo, dirs_exist_ok=True)
 
     def test_overlay_digest_ignores_untracked_pycache_even_without_gitignore(self) -> None:
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="uish-pyc-") as td:
@@ -452,5 +514,100 @@ print("Build complete! (0.10 sec)")
             self.assertEqual(len(build_log.read_text(encoding="utf-8").splitlines()), 2)
 
 
+def _run_one_parallel_case(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _maybe_run_parallel():
+    import concurrent.futures as _cf
+    import multiprocessing as _mp
+    import os as _os
+    import sys as _sys
+    import threading as _th
+    import time as _time
+
+    if (
+        len(_sys.argv) != 1
+        or _os.environ.get('CMUX_TEST_UI_SHELL_SHOOT_PRISM_CACHE_SERIAL') == "1"
+        or _th.active_count() != 1
+        or _mp.current_process().daemon
+        or not hasattr(_os, "fork")
+    ):
+        return
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            if obj.__module__ != __name__:
+                continue
+            for method in loader.getTestCaseNames(obj):
+                work.append((name, method))
+    workers = min(_os.cpu_count() or 1, 8, len(work))
+    if workers <= 1 or len(work) < 2:
+        return
+    started = _time.monotonic()
+    setup_mod = globals().get("setUpModule")
+    teardown_mod = globals().get("tearDownModule")
+    if callable(setup_mod):
+        setup_mod()
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = total_xfail = total_xpass = 0
+    try:
+        ctx = _mp.get_context("fork")
+        with _cf.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+            for ran, fails, errs, sk, xf, xp in pool.map(_run_one_parallel_case, work):
+                total_run += ran
+                all_failures.extend(fails)
+                all_errors.extend(errs)
+                total_skipped += sk
+                total_xfail += xf
+                total_xpass += xp
+    finally:
+        if callable(teardown_mod):
+            teardown_mod()
+    elapsed = _time.monotonic() - started
+    out = _sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\nERROR: " + desc + "\n" + "-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\nFAIL: " + desc + "\n" + "-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    _sys.exit(0 if ok else 1)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main()

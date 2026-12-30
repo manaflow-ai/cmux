@@ -91,17 +91,22 @@ exit 0
 """,
         )
 
-        wait_block = f"""marker = Path("{active_dir}") / str(os.getpid())
+        wait_block = f"""active_path = Path("{active_dir}")
+marker = active_path / f"p-{{os.getpid()}}"
+done_flag = active_path / "peak_reached"
 marker.write_text("1", encoding="utf-8")
 peak = 1
 deadline = time.monotonic() + 2.0
 while time.monotonic() < deadline:
-    n = len(list(Path("{active_dir}").iterdir()))
+    n = sum(1 for p in active_path.iterdir() if p.name.startswith("p-"))
     if n > peak:
         peak = n
     if peak >= 2:
+        done_flag.write_text("1", encoding="utf-8")
         break
-    time.sleep(0.02)
+    if done_flag.exists():
+        break
+    time.sleep(0.01)
 with open("{peak_log}", "a", encoding="utf-8") as fh:
     fh.write(f"{{peak}}\\n")
 """ if wait_for_concurrency else ""
@@ -369,7 +374,9 @@ if "--tour" in args:
         if any(p.name.startswith("shoot-") for p in ov.iterdir()):
             saw_shoot = True
             break
-        time.sleep(0.02)
+        time.sleep(0.01)
+    if saw_shoot:
+        (ov / "overlap.done").write_text("1", encoding="utf-8")
     Path("{overlap_seen}").write_text("1" if saw_shoot else "0", encoding="utf-8")
     (tour_out / "tour.mp4").write_bytes(b"mp4-fixture")
     marker.unlink(missing_ok=True)
@@ -377,15 +384,14 @@ if "--tour" in args:
 out = Path(args[args.index("--shoot") + 1])
 out.mkdir(parents=True, exist_ok=True)
 scenes = args[args.index("--scene") + 1].split(",") if "--scene" in args else ["default"]
+if os.environ.get("STUB_ZERO_PNGS") == "1":
+    sys.exit(0)
 marker = ov / f"shoot-{{os.getpid()}}"
 marker.write_text("1", encoding="utf-8")
 deadline = time.monotonic() + 2.0
-while time.monotonic() < deadline and not (ov / "tour.active").exists():
-    time.sleep(0.02)
-time.sleep(0.05)
+while time.monotonic() < deadline and not (ov / "overlap.done").exists():
+    time.sleep(0.01)
 marker.unlink(missing_ok=True)
-if os.environ.get("STUB_ZERO_PNGS") == "1":
-    sys.exit(0)
 shots = []
 for sc in scenes:
     name = f"{{sc}}-dark.png"
