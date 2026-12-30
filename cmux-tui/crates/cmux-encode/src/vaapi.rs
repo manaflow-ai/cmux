@@ -141,7 +141,7 @@ impl Display {
     fn choose(&self, node: &Path, baseline: bool) -> Result<Probe, String> {
         let api = self.api;
         // SAFETY: an initialized display.
-        let max = unsafe { (api.max_num_profiles)(self.dpy) }.max(0) as usize;
+        let max = usize::try_from(unsafe { (api.max_num_profiles)(self.dpy) }).unwrap_or(0);
         let mut profiles = vec![0i32; max.max(1)];
         let mut n = 0;
         // SAFETY: room for vaMaxNumProfiles entries.
@@ -149,14 +149,14 @@ impl Display {
             unsafe { (api.query_config_profiles)(self.dpy, profiles.as_mut_ptr(), &mut n) },
             "vaQueryConfigProfiles",
         )?;
-        profiles.truncate(n.max(0) as usize);
+        profiles.truncate(usize::try_from(n).unwrap_or(0));
         let wanted: &[i32] = if baseline {
             &[VA_PROFILE_H264_CONSTRAINED_BASELINE]
         } else {
             &[VA_PROFILE_H264_HIGH, VA_PROFILE_H264_MAIN, VA_PROFILE_H264_CONSTRAINED_BASELINE]
         };
         // SAFETY: an initialized display.
-        let max_ep = unsafe { (api.max_num_entrypoints)(self.dpy) }.max(0) as usize;
+        let max_ep = usize::try_from(unsafe { (api.max_num_entrypoints)(self.dpy) }).unwrap_or(0);
         for &profile in wanted.iter().filter(|p| profiles.contains(p)) {
             let mut eps = vec![0i32; max_ep.max(1)];
             let mut n = 0;
@@ -167,7 +167,7 @@ impl Display {
             if status != VA_STATUS_SUCCESS {
                 continue;
             }
-            eps.truncate(n.max(0) as usize);
+            eps.truncate(usize::try_from(n).unwrap_or(0));
             let Some(&entrypoint) = [VA_ENTRYPOINT_ENC_SLICE_LP, VA_ENTRYPOINT_ENC_SLICE]
                 .iter()
                 .find(|e| eps.contains(e))
@@ -187,7 +187,7 @@ impl Display {
                         profile,
                         entrypoint,
                         attribs.as_mut_ptr(),
-                        attribs.len() as c_int,
+                        c_int::try_from(attribs.len()).unwrap_or(c_int::MAX),
                     )
                 },
                 "vaGetConfigAttributes",
@@ -359,7 +359,7 @@ impl Vaapi {
                     enc.probe.profile,
                     enc.probe.entrypoint,
                     attribs.as_mut_ptr(),
-                    attribs.len() as c_int,
+                    c_int::try_from(attribs.len()).unwrap_or(c_int::MAX),
                     &mut enc.config,
                 )
             },
@@ -390,8 +390,8 @@ impl Vaapi {
                 (api.create_context)(
                     dpy,
                     enc.config,
-                    cfg.width as c_int,
-                    cfg.height as c_int,
+                    c_int::try_from(cfg.width).unwrap_or(c_int::MAX),
+                    c_int::try_from(cfg.height).unwrap_or(c_int::MAX),
                     VA_PROGRESSIVE,
                     surfaces.as_mut_ptr(),
                     3,
@@ -401,7 +401,11 @@ impl Vaapi {
             "vaCreateContext",
         )?;
         // A coded frame is never larger than the raw picture (384 bytes per macroblock) plus headers.
-        let coded_size = enc.mbs_wide() * enc.mbs_high() * 384 + 64 * 1024;
+        let coded_size = enc
+            .mbs_wide()
+            .saturating_mul(enc.mbs_high())
+            .saturating_mul(384)
+            .saturating_add(64 * 1024);
         // SAFETY: a coded buffer with no initial data, one id to write.
         api.check(
             unsafe {
@@ -506,8 +510,8 @@ impl Vaapi {
                 (self.api.create_image)(
                     self.dpy(),
                     &mut format,
-                    self.width as c_int,
-                    self.height as c_int,
+                    c_int::try_from(self.width).unwrap_or(c_int::MAX),
+                    c_int::try_from(self.height).unwrap_or(c_int::MAX),
                     &mut image,
                 )
             },
@@ -571,8 +575,12 @@ impl Vaapi {
         let size = image.data_size as usize;
         let fits = y_pitch >= w
             && uv_pitch >= w
-            && y_off + y_pitch * (h - 1) + w <= size
-            && uv_off + uv_pitch * (h / 2 - 1) + w <= size;
+            && y_off.saturating_add(y_pitch.saturating_mul(h.saturating_sub(1))).saturating_add(w)
+                <= size
+            && uv_off
+                .saturating_add(uv_pitch.saturating_mul((h >> 1).saturating_sub(1)))
+                .saturating_add(w)
+                <= size;
         if fits {
             // SAFETY: the mapping covers data_size bytes (checked against every row written).
             let data = unsafe { std::slice::from_raw_parts_mut(base.cast::<u8>(), size) };
@@ -581,7 +589,9 @@ impl Vaapi {
                 data.get_mut(start..).and_then(|d| d.get_mut(..w))
             }
             for (row, src) in pic.y.chunks_exact(w).take(h).enumerate() {
-                if let Some(dst) = row_at(data, y_off + row * y_pitch, w) {
+                if let Some(dst) =
+                    row_at(data, y_off.saturating_add(row.saturating_mul(y_pitch)), w)
+                {
                     dst.copy_from_slice(src);
                 }
             }
@@ -589,7 +599,11 @@ impl Vaapi {
             for (row, (u, v)) in
                 pic.u.chunks_exact(cw).zip(pic.v.chunks_exact(cw)).take(h / 2).enumerate()
             {
-                let Some(dst) = row_at(data, uv_off + row * uv_pitch, w) else { continue };
+                let Some(dst) =
+                    row_at(data, uv_off.saturating_add(row.saturating_mul(uv_pitch)), w)
+                else {
+                    continue;
+                };
                 for ((pair, &u), &v) in dst.chunks_exact_mut(2).zip(u).zip(v) {
                     if let [cb, cr] = pair {
                         *cb = u;
@@ -613,10 +627,10 @@ impl Vaapi {
             intra_period: u32::from(u16::MAX),
             intra_idr_period: u32::from(u16::MAX),
             ip_period: 1,
-            bits_per_second: self.kbps * 1000,
+            bits_per_second: self.kbps.saturating_mul(1000),
             max_num_ref_frames: 1,
-            picture_width_in_mbs: self.mbs_wide() as u16,
-            picture_height_in_mbs: self.mbs_high() as u16,
+            picture_width_in_mbs: u16::try_from(self.mbs_wide()).unwrap_or(u16::MAX),
+            picture_height_in_mbs: u16::try_from(self.mbs_high()).unwrap_or(u16::MAX),
             seq_fields: 1 | (1 << 2) | (1 << 5) | (LOG2_MAX_FRAME_NUM_MINUS4 << 6) | (2 << 10),
             bit_depth_luma_minus8: 0,
             bit_depth_chroma_minus8: 0,
@@ -641,7 +655,7 @@ impl Vaapi {
     }
 
     fn rate_control_params(&self) -> (VAEncMiscParameterRateControl, VAEncMiscParameterHRD) {
-        let bps = self.kbps * 1000;
+        let bps = self.kbps.saturating_mul(1000);
         // A quarter second of buffer: no frame takes longer than that to send at the rate.
         let buffer = bps / 4;
         let rc = VAEncMiscParameterRateControl {
@@ -669,7 +683,7 @@ impl Vaapi {
                     self.dpy(),
                     self.context,
                     kind,
-                    data.len() as c_uint,
+                    c_uint::try_from(data.len()).unwrap_or(c_uint::MAX),
                     1,
                     data.as_ptr().cast_mut().cast(),
                     &mut id,
@@ -689,7 +703,7 @@ impl Vaapi {
     fn packed(&self, kind: u32, header: &[u8], bufs: &mut Vec<VAId>) -> Result<(), String> {
         let param = VAEncPackedHeaderParameterBuffer {
             kind,
-            bit_length: (header.len() * 8) as u32,
+            bit_length: u32::try_from(header.len().saturating_mul(8)).unwrap_or(u32::MAX),
             has_emulation_bytes: 1,
             va_reserved: [0; 4],
         };
@@ -721,7 +735,7 @@ impl Vaapi {
             self.packed(VA_ENC_PACKED_HEADER_TYPE_SEQUENCE, &self.sps, bufs)?;
             self.packed(VA_ENC_PACKED_HEADER_TYPE_PICTURE, &self.pps, bufs)?;
         }
-        let poc = (frame as i32).wrapping_mul(2);
+        let poc = frame.cast_signed().wrapping_mul(2);
         let current = VAPictureH264 {
             picture_id: self.recon(false),
             frame_idx: frame % (1 << (LOG2_MAX_FRAME_NUM_MINUS4 + 4)),
@@ -731,7 +745,7 @@ impl Vaapi {
             va_reserved: [0; 4],
         };
         let reference = (!idr).then(|| {
-            let poc = (frame.wrapping_sub(1) as i32).wrapping_mul(2);
+            let poc = frame.wrapping_sub(1).cast_signed().wrapping_mul(2);
             VAPictureH264 {
                 picture_id: self.recon(true),
                 frame_idx: frame.wrapping_sub(1) % (1 << (LOG2_MAX_FRAME_NUM_MINUS4 + 4)),
@@ -752,7 +766,7 @@ impl Vaapi {
             pic_parameter_set_id: 0,
             seq_parameter_set_id: 0,
             last_picture: 0,
-            frame_num: current.frame_idx as u16,
+            frame_num: u16::try_from(current.frame_idx).unwrap_or(u16::MAX),
             pic_init_qp: 26,
             num_ref_idx_l0_active_minus1: 0,
             num_ref_idx_l1_active_minus1: 0,
@@ -768,7 +782,7 @@ impl Vaapi {
         bufs.push(self.buffer(VA_ENC_PICTURE_PARAMETER_BUFFER_TYPE, bytes_of(&pic))?);
         // SAFETY: an all-zero slice parameter struct is valid (plain integers).
         let mut slice: VAEncSliceParameterBufferH264 = unsafe { std::mem::zeroed() };
-        slice.num_macroblocks = self.mbs_wide() * self.mbs_high();
+        slice.num_macroblocks = self.mbs_wide().saturating_mul(self.mbs_high());
         slice.macroblock_info = VA_INVALID_ID;
         slice.slice_type = if idr { SLICE_I } else { SLICE_P };
         slice.idr_pic_id = self.idr_pic_id;
@@ -813,7 +827,9 @@ impl Vaapi {
         out: &mut Vec<u8>,
     ) -> Result<bool, String> {
         out.clear();
-        if pic.width != self.width as usize || pic.y.len() != pic.width * self.height as usize {
+        if pic.width != self.width as usize
+            || pic.y.len() != pic.width.saturating_mul(self.height as usize)
+        {
             return Err(format!("picture is not {}x{}", self.width, self.height));
         }
         let idr = force_idr || self.since_idr.is_none();
@@ -831,7 +847,12 @@ impl Vaapi {
             // SAFETY: as above.
             let rendered = api.check(
                 unsafe {
-                    (api.render_picture)(dpy, self.context, bufs.as_mut_ptr(), bufs.len() as c_int)
+                    (api.render_picture)(
+                        dpy,
+                        self.context,
+                        bufs.as_mut_ptr(),
+                        c_int::try_from(bufs.len()).unwrap_or(c_int::MAX),
+                    )
                 },
                 "vaRenderPicture",
             );
@@ -852,8 +873,9 @@ impl Vaapi {
         }
         if idr {
             if !crate::annexb_nals(out).any(|n| n.first().is_some_and(|b| b & 0x1f == 7)) {
-                let mut with_headers =
-                    Vec::with_capacity(self.sps.len() + self.pps.len() + out.len());
+                let mut with_headers = Vec::with_capacity(
+                    self.sps.len().saturating_add(self.pps.len()).saturating_add(out.len()),
+                );
                 with_headers.extend_from_slice(&self.sps);
                 with_headers.extend_from_slice(&self.pps);
                 with_headers.append(out);
