@@ -114,6 +114,12 @@ for _suite in ("relaunch", "wake"):
 if "--suite=chat-size" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat-size-ratio.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=chat-size"])
+# `--suite=native-120`: scroll (sidebar, vertical tabs, agent chat, palette, popup), live window resize and divider drag;
+# tracking-area churn per view class, display frames over 8.33 ms and main-thread hot frames per phase
+# (scripts/cmux-next/native-120-bench.py; cmux-bench native-120).
+if "--suite=native-120" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native-120-bench.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=native-120"])
 # `--suite=chat-snappy`: Enter to the sent row's frame, the reserved turn in that frame, layout shifts per send, first
 # token and chat switch, plain and under duress (scripts/measure/snappy-bench.py; the perf cron's chat-snappy part).
 if "--suite=chat-snappy" in sys.argv:
