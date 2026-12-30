@@ -33,6 +33,7 @@ import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
@@ -182,12 +183,15 @@ def check_workflow(root: Path, path: str, budget: Budget) -> list[str]:
             return [f"{where}: the YAML does not parse ({problem}); GitHub will not run this workflow."]
     if not path.startswith(".github/workflows/"):
         return []
-    now = actionlint_messages(root, path, text, budget)
-    if not now:
-        return []
-    # Only what this change added: a local actionlint older or newer than CI's pinned one, or a
-    # finding already on the base, must not warn about lines the edit never touched.
-    before_text = head_text(root, path, budget)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_now = pool.submit(actionlint_messages, root, path, text, budget)
+        f_head = pool.submit(head_text, root, path, budget)
+        now = f_now.result()
+        if not now:
+            return []
+        # Only what this change added: a local actionlint older or newer than CI's pinned one, or a
+        # finding already on the base, must not warn about lines the edit never touched.
+        before_text = f_head.result()
     if before_text is UNKNOWN:
         return []  # no base to compare with: every pre-existing finding would look new
     before = actionlint_messages(root, path, before_text, budget) if before_text is not ABSENT else []
@@ -263,24 +267,38 @@ def check_god_file(root: Path, path: str, budget: Budget) -> list[str]:
     return found
 
 
+def _check_one_path(root: Path, path: str, budget: Budget) -> list[str]:
+    out: list[str] = []
+    try:
+        if WORKFLOW.match(path):
+            out += check_workflow(root, path, budget)
+        if NEW_TEST.match(path):
+            out += check_test_registration(root, path, budget)
+        out += check_god_file(root, path, budget)
+    except (OSError, UnicodeError, subprocess.SubprocessError) as error:
+        out.append(f"{path}: post-edit check could not finish ({error}); CI still checks it.")
+    return out
+
+
 def run(root: Path, paths: set[str], cwd: str | None, budget: Budget) -> list[str]:
-    found: list[str] = []
+    resolved: list[str] = []
     for raw in sorted(paths):
         if budget.left() <= 0.5:
             # stderr only: a timeout is not something the agent can fix in its change.
             print("post-edit checks ran out of time; CI still checks the remaining files.", file=sys.stderr)
             break
         path = relative(root, raw, cwd)
-        if path is None:
-            continue
-        try:
-            if WORKFLOW.match(path):
-                found += check_workflow(root, path, budget)
-            if NEW_TEST.match(path):
-                found += check_test_registration(root, path, budget)
-            found += check_god_file(root, path, budget)
-        except (OSError, UnicodeError, subprocess.SubprocessError) as error:
-            found.append(f"{path}: post-edit check could not finish ({error}); CI still checks it.")
+        if path is not None:
+            resolved.append(path)
+    if not resolved:
+        return []
+    if len(resolved) == 1:
+        return _check_one_path(root, resolved[0], budget)
+    found: list[str] = []
+    with ThreadPoolExecutor(max_workers=min(4, len(resolved))) as pool:
+        futs = [pool.submit(_check_one_path, root, path, budget) for path in resolved]
+        for fut in futs:
+            found += fut.result()
     return found
 
 

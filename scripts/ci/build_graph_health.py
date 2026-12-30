@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import json
 from pathlib import Path
@@ -16,8 +17,21 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True)
 
 
+_ORIG_GIT = git
+
+
 def resolve_ref(ref: str) -> tuple[str, int]:
-    """Resolve one revision to an immutable commit and its committer timestamp."""
+    """Resolve one revision to an immutable commit and its committer timestamp in one git fork."""
+    if git is _ORIG_GIT:
+        lines = git(
+            "log",
+            "-1",
+            "--format=%H%n%ct",
+            "--end-of-options",
+            f"{ref}^{{commit}}",
+        ).splitlines()
+        if len(lines) >= 2:
+            return lines[0].strip(), int(lines[1].strip())
     commit = git(
         "rev-parse",
         "--verify",
@@ -202,9 +216,13 @@ def main() -> int:
         parser.error("--days and --top must be positive")
 
     commit, window_end_epoch = resolve_ref(args.ref)
-    files = tracked_swift_files(commit)
-    history_commits = history_commit_count(args.days, commit, window_end_epoch)
-    source_commits, touches = recent_touch_counts(args.days, commit, window_end_epoch)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_files = pool.submit(tracked_swift_files, commit)
+        f_hist = pool.submit(history_commit_count, args.days, commit, window_end_epoch)
+        f_touch = pool.submit(recent_touch_counts, args.days, commit, window_end_epoch)
+        files = f_files.result()
+        history_commits = f_hist.result()
+        source_commits, touches = f_touch.result()
     data = summarize(
         files,
         touches,

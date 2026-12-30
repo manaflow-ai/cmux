@@ -72,7 +72,9 @@ import datetime as dt
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 import subprocess
+import threading
 import sys
 import tempfile
 import time
@@ -149,8 +151,14 @@ def in_flight(runs: Sequence[Mapping[str, Any]], jobs_of: Callable[[int], Sequen
             continue
         if str(run.get("id")) != own_run and age < dt.timedelta(minutes=IN_FLIGHT_MINUTES):
             recent.append(run)
-    for run in recent[:IN_FLIGHT_RUNS]:
-        for job in jobs_of(int(run["id"])):
+    top_runs = recent[:IN_FLIGHT_RUNS]
+    if len(top_runs) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(top_runs))) as pool:
+            all_jobs = list(pool.map(lambda r: jobs_of(int(r["id"])), top_runs))
+    else:
+        all_jobs = [jobs_of(int(r["id"])) for r in top_runs]
+    for jobs in all_jobs:
+        for job in jobs:
             if job.get("name") != COMPILE_JOB:
                 continue
             if job.get("status") in ("queued", "waiting", "pending", "requested"):
@@ -218,11 +226,16 @@ def choose(roots: Sequence[str], sides: Sequence[str], side_label: str,
            distance_of: Callable[[str], tuple[str, int | None]], busy_hosts: set[str] = frozenset()) -> dict[str, str] | None:
     """The owned placement for this read, or None when no owned runner is free."""
     root_label = side_label.replace("glaeda-side-", "glaeda-root-", 1)
+    eligible = [name for name in roots if host_of(name) not in busy_hosts]
+    unique_hosts = list(dict.fromkeys(host_of(name) for name in eligible))
+    if len(unique_hosts) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(unique_hosts))) as pool:
+            dist_by_host = dict(zip(unique_hosts, pool.map(distance_of, unique_hosts)))
+    else:
+        dist_by_host = {h: distance_of(h) for h in unique_hosts}
     scored = []
-    for name in roots:
-        if host_of(name) in busy_hosts:
-            continue
-        holder, distance = distance_of(host_of(name))
+    for name in eligible:
+        holder, distance = dist_by_host[host_of(name)]
         if distance is not None:
             scored.append((distance, host_of(name), name, holder))
     if scored:
@@ -261,16 +274,21 @@ def place(env: Mapping[str, str], read_runners: Callable[[], Sequence[Mapping[st
     gap_repo, gap_remote = env.get("GAP_REPO", ""), env.get("GAP_REMOTE", "")
     wait, poll = float(env.get("WAIT_SECONDS") or 120), max(1.0, float(env.get("POLL_SECONDS") or 30))
     holders: dict[str, tuple[str, int | None]] = {}
+    holders_lock = threading.Lock()
 
     def distance_of(host: str) -> tuple[str, int | None]:
-        if host not in holders:
-            try:
-                sha = holder_sha(read_holders(host), host, repo_id)
-            except Exception as error:  # noqa: BLE001 - an unreadable record is a cold host
-                print(f"dev_landing_place: holder record of {host} unreadable: {error}", file=sys.stderr)
-                sha = ""
-            holders[host] = (sha, git_distance(gap_repo, sha, head, gap_remote) if sha else None)
-        return holders[host]
+        with holders_lock:
+            if host in holders:
+                return holders[host]
+        try:
+            sha = holder_sha(read_holders(host), host, repo_id)
+        except Exception as error:  # noqa: BLE001 - an unreadable record is a cold host
+            print(f"dev_landing_place: holder record of {host} unreadable: {error}", file=sys.stderr)
+            sha = ""
+        val = (sha, git_distance(gap_repo, sha, head, gap_remote) if sha else None)
+        with holders_lock:
+            holders.setdefault(host, val)
+            return holders[host]
 
     if fresh_label:
         return place_daily(side_label, fresh_label, read_runners, distance_of, overflow,

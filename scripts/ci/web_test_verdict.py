@@ -120,10 +120,30 @@ def safe(text: object, limit: int = 160) -> str:
     return f"`{value}`"
 
 
+def _missing_commits(repo: Path, shas: list[str]) -> list[str]:
+    """Return commits in `shas` absent from `repo` using one `git cat-file --batch-check` fork."""
+    unique = [s for s in dict.fromkeys(shas) if s]
+    if not unique:
+        return []
+    if len(unique) == 1:
+        return [s for s in unique if subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{s}^{{commit}}"],
+                                                    capture_output=True).returncode]
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch-check=%(objecttype)"],
+        input="".join(f"{s}^{{commit}}\n" for s in unique),
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return [s for s in unique if subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{s}^{{commit}}"],
+                                                    capture_output=True).returncode]
+    lines = proc.stdout.splitlines()
+    return [s for i, s in enumerate(unique) if i >= len(lines) or lines[i].strip() != "commit"]
+
+
 def fetch(repo: Path, shas: Iterable[str], pr: int) -> None:
     """Make the head and base commits local. A fork's head is reachable as pull/<n>/head."""
-    missing = [s for s in shas if subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{s}^{{commit}}"],
-                                                 capture_output=True).returncode]
+    missing = _missing_commits(repo, list(shas))
     if missing:
         refs = [*missing, f"pull/{pr}/head"]
         subprocess.run(["git", "-C", str(repo), "fetch", "--quiet", "--no-tags", "origin", *refs], check=True)

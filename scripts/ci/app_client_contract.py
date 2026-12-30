@@ -175,9 +175,27 @@ def serves(repo: Path, binary: Path) -> int:
 
 def at_rev(repo: Path, rev: str) -> bytes | None:
     """The list file at REV; None when REV has none. Raises CalledProcessError when REV is not here."""
-    subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True, check=True)
-    shown = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{SPEC}"], capture_output=True)
-    return shown.stdout if shown.returncode == 0 else None
+    cmd = ["git", "-C", str(repo), "cat-file", "--batch"]
+    proc = subprocess.run(cmd, input=f"{rev}^{{commit}}\n{rev}:{SPEC}\n".encode("utf-8"), capture_output=True)
+    if proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, proc.stdout, proc.stderr)
+    buf = proc.stdout
+    nl1 = buf.find(b"\n")
+    if nl1 < 0:
+        raise subprocess.CalledProcessError(1, cmd, proc.stdout, proc.stderr)
+    p1 = buf[:nl1].split(b" ")
+    if len(p1) != 3 or p1[1] != b"commit" or not p1[2].isdigit():
+        raise subprocess.CalledProcessError(1, cmd, proc.stdout, proc.stderr)
+    pos = nl1 + 1 + int(p1[2]) + 1
+    nl2 = buf.find(b"\n", pos)
+    if nl2 < 0:
+        return None
+    p2 = buf[pos:nl2].split(b" ")
+    if len(p2) == 3 and p2[1] == b"blob" and p2[2].isdigit():
+        sz = int(p2[2])
+        start = nl2 + 1
+        return buf[start : start + sz]
+    return None
 
 
 def covers(repo: Path, commit: str) -> int:
