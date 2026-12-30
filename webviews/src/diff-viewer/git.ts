@@ -27,12 +27,11 @@ const REQUIRED_DIFF_GIT_OPS: readonly string[] = [
   DIFF_GIT_OPS.diff,
   DIFF_GIT_OPS.commit,
   DIFF_GIT_OPS.push,
-  DIFF_GIT_OPS.stage,
-  DIFF_GIT_OPS.unstage,
 ];
 const EMPTY_PATHS: ReadonlySet<string> = new Set();
 
-/** The viewer's git, when the host lists every op it needs; undefined otherwise. */
+/** The viewer's git, when the host lists every op it needs; undefined otherwise.
+ *  Stage/unstage are optional so remote diffs can offer Commit and Push without local staging. */
 export function diffGitSource(page: PageClient | null, ops: readonly string[] | undefined): ChangesSource | undefined {
   if (!page || !ops) return undefined;
   for (let i = 0; i < REQUIRED_DIFF_GIT_OPS.length; i += 1) {
@@ -40,13 +39,16 @@ export function diffGitSource(page: PageClient | null, ops: readonly string[] | 
   }
   installGitStrings();
   const call = (op: string, params: Record<string, unknown> = {}) => page.call<unknown>(op, params);
+  const canStage = ops.includes(DIFF_GIT_OPS.stage) && ops.includes(DIFF_GIT_OPS.unstage);
   return {
     diff: (scope) => call(DIFF_GIT_OPS.diff, { scope }),
     status: () => call(DIFF_GIT_OPS.status),
     commit: (params) => call(DIFF_GIT_OPS.commit, params),
     push: (params) => call(DIFF_GIT_OPS.push, params),
-    stage: (paths, unstage) => call(unstage ? DIFF_GIT_OPS.unstage : DIFF_GIT_OPS.stage, { paths }),
-    ...(ops?.includes(DIFF_GIT_OPS.pullRequest) ? { pullRequest: () => call(DIFF_GIT_OPS.pullRequest) } : {}),
+    ...(canStage
+      ? { stage: (paths, unstage) => call(unstage ? DIFF_GIT_OPS.unstage : DIFF_GIT_OPS.stage, { paths }) }
+      : {}),
+    ...(ops.includes(DIFF_GIT_OPS.pullRequest) ? { pullRequest: () => call(DIFF_GIT_OPS.pullRequest) } : {}),
   };
 }
 

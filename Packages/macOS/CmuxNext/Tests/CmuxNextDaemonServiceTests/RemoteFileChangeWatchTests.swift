@@ -243,7 +243,7 @@ struct RemoteFileChangeWatchTests {
     @Test func watchRegistryRoutesEventsAndDisconnectsCleanly() async throws {
         let registry = RemoteFileWatchRegistry()
         let stream = registry.register(watchID: "w-9", path: Self.path)
-        #expect(registry.count == 1)
+        #expect(registry.entries.count == 1)
 
         var received: [RemoteFileWatchEvent] = []
         var caughtDisconnect = false
@@ -273,6 +273,6 @@ struct RemoteFileChangeWatchTests {
         await reader.value
         #expect(received == [.changed(revision: "r5"), .resync])
         #expect(caughtDisconnect)
-        #expect(registry.count == 0)
+        #expect(registry.entries.isEmpty)
     }
 }
