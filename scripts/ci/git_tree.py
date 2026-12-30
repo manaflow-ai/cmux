@@ -25,6 +25,7 @@ thousands of files costs two processes.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import posixpath
 import signal
@@ -132,9 +133,11 @@ class GitTree:
                 if not record:
                     continue
                 meta, _, name = record.partition(b"\t")
-                mode, _kind, oid = meta.decode().split(" ")
+                mode_b, _, rest = meta.partition(b" ")
+                oid_b = rest.partition(b" ")[2]
+                mode = mode_b.decode("ascii")
                 path = name.decode("utf-8", "surrogateescape")
-                entries[path] = (mode, oid)
+                entries[path] = (mode, oid_b.decode("ascii"))
                 if mode == SYMLINK:
                     symlink_roots.add(path.split("/", 1)[0])
             self._entries = entries
@@ -186,11 +189,16 @@ class GitTree:
             self._promisor = True
             return True
         try:
-            cfg = run_bounded(
-                ["git", "-C", str(self.root), "config", "--get-regexp",
-                 r"^(remote\..*\.promisor|extensions\.partialclone)$"],
-                capture_output=True, env=_env(), stdin=subprocess.DEVNULL, timeout=GIT_SECONDS,
-            )
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_cfg = pool.submit(
+                    run_bounded,
+                    ["git", "-C", str(self.root), "config", "--get-regexp",
+                     r"^(remote\..*\.promisor|extensions\.partialclone)$"],
+                    capture_output=True, env=_env(), stdin=subprocess.DEVNULL, timeout=GIT_SECONDS,
+                )
+                f_common = pool.submit(self._repo_common_dir)
+                cfg = f_cfg.result()
+                raw_common_dir = f_common.result()
         except (OSError, subprocess.SubprocessError):
             self._promisor = True
             return True
@@ -198,7 +206,6 @@ class GitTree:
         if cfg.returncode != 1:
             self._promisor = True
             return True
-        raw_common_dir = self._repo_common_dir()
         if raw_common_dir is None:
             self._promisor = True
             return True
@@ -288,7 +295,13 @@ class GitTree:
             if not self._has_promisor():
                 self._missing = set()
                 return self._missing
-            oids = sorted({oid for mode, oid in self.entries().values() if mode in REGULAR or mode == SYMLINK})
+            all_oids = {oid for mode, oid in self.entries().values() if mode in REGULAR or mode == SYMLINK}
+            if not all_oids:
+                self._missing = set()
+                return self._missing
+            common_dir = self._repo_common_dir()
+            known_present = _PRESENT_OIDS.get(common_dir) if common_dir is not None else None
+            oids = sorted(all_oids - known_present) if known_present is not None else sorted(all_oids)
             if not oids:
                 self._missing = set()
                 return self._missing
@@ -313,7 +326,6 @@ class GitTree:
                                  + err.decode(errors="replace").strip()[:500])
             present = {line.split()[0] for line in out.decode(errors="replace").splitlines()
                        if line and not line.startswith("?")}
-            common_dir = self._repo_common_dir()
             if common_dir is not None and present:
                 _PRESENT_OIDS.setdefault(common_dir, set()).update(present)
             self._missing = {oid for oid in oids if oid not in present}

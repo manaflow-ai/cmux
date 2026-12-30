@@ -363,5 +363,156 @@ class Wave145ReleasePipelineParallelTests(unittest.TestCase):
             self.assertIn("BUILD=49801", out.getvalue())
 
 
+class PeerProductGitTreeLangBoundariesWave165Tests(unittest.TestCase):
+    """Wave 165 (#150): peer_product_source inline SHA-256 & parallel probe, git_tree OID cache, language_boundaries single TOML parse."""
+
+    @staticmethod
+    def _load(mod_name: str, filename: str):
+        import importlib.util  # noqa: PLC0415
+        path = Path(__file__).resolve().parents[1] / "scripts/ci" / filename
+        spec = importlib.util.spec_from_file_location(mod_name, path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_peer_product_source_parallel_probe_deterministic_order_and_inline_sha256(self) -> None:
+        import threading  # noqa: PLC0415
+
+        pps = self._load("peer_product_source_w165", "peer_product_source.py")
+        payload = b"compiled-product-archive-bytes" * 64
+        digest = hashlib.sha256(payload).hexdigest()
+        ident = pps.cache.Identity(
+            repository="manaflow-ai/cmux",
+            producer_run_id=1,
+            producer_run_attempt=1,
+            artifact_id=2,
+            source_revision="a" * 40,
+            product_contract="b" * 64,
+            provider_digest=digest,
+            archive_digest=digest,
+        )
+        offer = pps.PeerAvailability(
+            object_key=ident.key(),
+            schema_generation=pps.cache.SCHEMA_GENERATION,
+            size_bytes=len(payload),
+            content_digest=digest,
+        )
+        # 1. Multiple peers are probed concurrently via Barrier(2) and selected in preference order.
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_probe(source, _key, _tok):
+            barrier.wait()
+            return offer if source.url.endswith("peer-b.example") else None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "dest"
+            sha_calls = 0
+
+            def spy_sha(p: Path) -> str:
+                nonlocal sha_calls
+                sha_calls += 1
+                return hashlib.sha256(p.read_bytes()).hexdigest()
+
+            def fake_inline_transfer(_src, _key, _tok, target: Path, _size: int) -> str:
+                target.write_bytes(payload)
+                return digest
+
+            with mock.patch.object(pps, "_transfer_http_with_digest", new=fake_inline_transfer), \
+                    mock.patch.object(pps, "_sha256", new=spy_sha):
+                res = pps.fetch_exact(
+                    ident,
+                    dest,
+                    [pps.PeerSource("https://peer-a.example"), pps.PeerSource("https://peer-b.example")],
+                    probe=fake_probe,
+                    token_loader=lambda _: "x" * 32,
+                )
+            self.assertTrue(res["hit"])
+            self.assertEqual(res["source_index"], 1)
+            # Inline SHA-256 during streaming transfer -> 0 second-pass _sha256 disk reads!
+            self.assertEqual(sha_calls, 0)
+            self.assertEqual((dest / pps.cache.ARCHIVE_NAME).read_bytes(), payload)
+            # Default SSLContext is cached across calls.
+            self.assertIs(pps._default_ssl_context(), pps._default_ssl_context())
+
+    def test_git_tree_overlaps_promisor_checks_and_reuses_present_oids_in_missing(self) -> None:
+        import subprocess  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+
+        gt = self._load("git_tree_w165", "git_tree.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+            subprocess.run(["git", "-C", tmp, "init", "-q", "-b", "main"], env=env, check=True)
+            (repo / "a.txt").write_text("hello\n", encoding="utf-8")
+            subprocess.run(["git", "-C", tmp, "add", "-A"], env=env, check=True)
+            subprocess.run(
+                ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
+                env=env, check=True,
+            )
+
+            # 1. _has_promisor overlaps git config with _repo_common_dir via Barrier(2).
+            barrier = threading.Barrier(2, timeout=5.0)
+            real_run = gt.run_bounded
+
+            def spy_run(cmd, *a, **kw):
+                if "config" in cmd:
+                    barrier.wait()
+                return real_run(cmd, *a, **kw)
+
+            with gt.GitTree(repo, "HEAD") as tree:
+                real_common = tree._repo_common_dir
+
+                def spy_common():
+                    barrier.wait()
+                    return real_common()
+
+                with mock.patch.object(gt, "run_bounded", new=spy_run), \
+                        mock.patch.object(tree, "_repo_common_dir", new=spy_common):
+                    self.assertFalse(tree._has_promisor())
+                self.assertEqual(tree.text("a.txt"), "hello\n")
+
+            # 2. missing() skips rev-list when all OIDs are already in _PRESENT_OIDS for common_dir.
+            with gt.GitTree(repo, "HEAD") as tree2:
+                entries = tree2.entries()
+                oid = entries["a.txt"][1]
+                cdir = tree2._repo_common_dir()
+                assert cdir is not None
+                gt._PRESENT_OIDS.setdefault(cdir, set()).add(oid)
+                tree2._promisor = True
+                with mock.patch.object(gt.subprocess, "Popen", side_effect=AssertionError("must not spawn rev-list")):
+                    self.assertEqual(tree2.missing(), set())
+
+    def test_language_boundaries_single_toml_parse_and_fast_language_lookup(self) -> None:
+        lb = self._load("language_boundaries_w165", "language_boundaries.py")
+        manifest = (
+            '[[area]]\nname = "chat"\nlanguage = "web"\npolicy = "keep"\npaths = ["webviews/chat/**", "web/chat/**"]\n'
+            '[[react_port]]\nlabel = "react-port-ok"\napprovers = ["alice"]\nweb = ["webviews/**"]\n'
+        )
+        loads_calls = 0
+        real_loads = lb.tomllib.loads
+
+        def spy_loads(s: str):
+            nonlocal loads_calls
+            loads_calls += 1
+            return real_loads(s)
+
+        with mock.patch.object(lb.tomllib, "loads", new=spy_loads):
+            areas, port = lb._parse_all(manifest)
+        self.assertEqual(loads_calls, 1)
+        self.assertEqual(len(areas), 1)
+        self.assertTrue(areas[0].covers("webviews/chat/App.tsx"))
+        self.assertTrue(areas[0].covers("web/chat/index.ts"))
+        self.assertFalse(areas[0].covers("Packages/Foo.swift"))
+        assert port is not None
+        self.assertTrue(port.covers("webviews/a.tsx"))
+        self.assertEqual(lb.language_of("a/b/Foo.SWIFT"), "swift")
+        self.assertEqual(lb.language_of("a/b/lib.rs"), "rust")
+        self.assertEqual(lb.language_of("a/b/App.tsx"), "web")
+        self.assertIsNone(lb.language_of(".gitignore"))
+        self.assertIsNone(lb.language_of("Makefile"))
+
+
 if __name__ == "__main__":
     unittest.main()

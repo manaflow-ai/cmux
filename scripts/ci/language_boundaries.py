@@ -52,7 +52,9 @@ same file with.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
+import os
 import re
 import sys
 import tomllib
@@ -85,6 +87,7 @@ SELF_PATHS = (".github/language-boundaries.toml", "scripts/ci/language_boundarie
               ".github/workflows/language-boundaries.yml")
 
 
+@functools.lru_cache(maxsize=None)
 def glob_regex(pattern: str) -> re.Pattern[str]:
     """`**` crosses directories, `*` and `?` stay within one path segment (classic_frozen_guard.py's globs)."""
     out = []
@@ -109,6 +112,14 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(r"\A" + "".join(out) + r"\Z", re.DOTALL)
 
 
+def _combine_regexes(regexes: list[re.Pattern[str]]) -> re.Pattern[str] | None:
+    if not regexes:
+        return None
+    if len(regexes) == 1:
+        return regexes[0]
+    return re.compile("|".join(f"(?:{rx.pattern})" for rx in regexes), re.DOTALL)
+
+
 @dataclass
 class Area:
     name: str
@@ -116,18 +127,24 @@ class Area:
     policy: str
     paths: list[str]
     regexes: list[re.Pattern[str]] = field(default_factory=list, repr=False)
+    _combined: re.Pattern[str] | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._combined = _combine_regexes(self.regexes)
 
     def covers(self, path: str) -> bool:
+        if self._combined is not None:
+            return self._combined.match(path) is not None
         return any(rx.match(path) for rx in self.regexes)
 
 
-def parse(text: str) -> list[Area]:
-    """The manifest's areas. Anything malformed raises ValueError: a typo never opens a boundary."""
+def _parse_all(text: str) -> tuple[list[Area], ReactPort | None]:
+    """Parse both [[area]] and [[react_port]] tables in one TOML load."""
     data = tomllib.loads(text)
     unknown = set(data) - {"area", "react_port"}
     if unknown:
         raise ValueError(f"unknown top-level keys {sorted(unknown)}; want only [[area]] and [[react_port]] tables")
-    parse_react_port(text)
+    port = _parse_react_port_data(data)
     areas = []
     for index, raw in enumerate(data.get("area") or [], 1):
         if not isinstance(raw, dict):
@@ -151,7 +168,12 @@ def parse(text: str) -> list[Area]:
     names = [a.name for a in areas]
     if len(set(names)) != len(names):
         raise ValueError(f"duplicate area names in {names}")
-    return areas
+    return areas, port
+
+
+def parse(text: str) -> list[Area]:
+    """The manifest's areas. Anything malformed raises ValueError: a typo never opens a boundary."""
+    return _parse_all(text)[0]
 
 
 def load(path: Path = DEFAULT_MANIFEST) -> list[Area]:
@@ -166,17 +188,22 @@ class ReactPort:
     approvers: list[str]
     web: list[str]
     regexes: list[re.Pattern[str]] = field(default_factory=list, repr=False)
+    _combined: re.Pattern[str] | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._combined = _combine_regexes(self.regexes)
 
     def covers(self, path: str) -> bool:
+        if self._combined is not None:
+            return self._combined.match(path) is not None
         return any(rx.match(path) for rx in self.regexes)
 
 
 PORT_FIELDS = ("label", "approvers", "web")
 
 
-def parse_react_port(text: str) -> ReactPort | None:
-    """The manifest's one `[[react_port]]` table, or None when it has none. Malformed raises ValueError."""
-    tables = tomllib.loads(text).get("react_port")
+def _parse_react_port_data(data: dict) -> ReactPort | None:
+    tables = data.get("react_port")
     if tables is None:
         return None
     if not isinstance(tables, list) or len(tables) != 1 or not isinstance(tables[0], dict):
@@ -195,16 +222,26 @@ def parse_react_port(text: str) -> ReactPort | None:
     return ReactPort(label, list(approvers), list(web), [glob_regex(p) for p in web])
 
 
+def parse_react_port(text: str) -> ReactPort | None:
+    """The manifest's one `[[react_port]]` table, or None when it has none. Malformed raises ValueError."""
+    return _parse_react_port_data(tomllib.loads(text))
+
+
 def load_react_port(path: Path = DEFAULT_MANIFEST) -> ReactPort | None:
     return parse_react_port(path.read_text())
 
 
+_SUFFIX_TO_LANGUAGE: dict[str, str] = {
+    suffix: language for language, suffixes in LANGUAGES.items() for suffix in suffixes
+}
+
+
 def language_of(path: str) -> str | None:
-    suffix = Path(path).suffix.lower()
-    for language, suffixes in LANGUAGES.items():
-        if suffix in suffixes:
-            return language
-    return None
+    name = path.rsplit("/", 1)[-1]
+    dot = name.rfind(".")
+    if dot <= 0:
+        return None
+    return _SUFFIX_TO_LANGUAGE.get(name[dot:].lower())
 
 
 @dataclass(frozen=True)
@@ -564,8 +601,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--author-type", default=None, help="the author's account type (User, Bot)")
     args = parser.parse_args(argv)
     try:
-        areas = load(args.manifest)
-        port = load_react_port(args.manifest)
+        areas, port = _parse_all(args.manifest.read_text())
     except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
         print(f"::error::Could not read the language-boundaries manifest: {exc}")
         print("next: fix .github/language-boundaries.toml on the base branch (its header is the schema)")

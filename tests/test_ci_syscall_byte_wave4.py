@@ -2159,6 +2159,112 @@ class NextRouteAndJobFingerprintWave162Tests(unittest.TestCase):
             self.assertIn("scripts/ci/nightly_pr_build.py", v2["inputs"])
 
 
+class AffectedTestsAndSwiftLinuxTargetsWave164Tests(unittest.TestCase):
+    """Wave 164: affected_tests.py parallel plan/ci_jobs/browser-scan & swift_linux_targets.py parallel dump/classify."""
+
+    def test_affected_tests_plan_overlaps_focused_workspaces_and_ci_jobs(self) -> None:
+        at = _load_file("affected_tests_w164", CI / "affected_tests.py")
+        top_barrier = threading.Barrier(3, timeout=5.0)
+        sub_barrier = threading.Barrier(4, timeout=5.0)
+
+        def fake_focused(_root, _files):
+            top_barrier.wait()
+            return {"cargo": {"changed": False}, "swift": [], "swift_deferred": "", "web": [], "python": [], "native": [], "unmapped": [], "docs": []}
+
+        def fake_workspaces(_root, _files):
+            top_barrier.wait()
+            return set()
+
+        def fake_ci_jobs(_root, _base, _head, _files):
+            top_barrier.wait()
+            return [{"workflow": "w", "job": "j", "run": False, "why": "ok"}]
+
+        def fake_rust_may_read(_root, _files):
+            sub_barrier.wait()
+            return False
+
+        def fake_naming(_root, _docs):
+            sub_barrier.wait()
+            return {}, [], []
+
+        def fake_web_app(_root, _files):
+            sub_barrier.wait()
+            return []
+
+        def fake_extra(_root, _files):
+            sub_barrier.wait()
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Also exercise parallel is_browser_test (> 8 files) in Planner.web.
+            (root / "webviews/test").mkdir(parents=True)
+            web_files = []
+            for i in range(10):
+                rel = f"test/t{i:02d}.test.ts"
+                body = "requireBrowserLane();\n" if i == 3 else "expect(1).toBe(1);\n"
+                (root / "webviews" / rel).write_text(body, encoding="utf-8")
+                web_files.append(rel)
+            planner = at.Planner(root, "a" * 40, "b" * 40, 2)
+            planner.web(web_files)
+            kinds = {u["name"]: u["env"] if "env" in u else u["argv"] for u in planner.units}
+            self.assertTrue(any(k.startswith("web-browser") for k in kinds))
+            self.assertTrue(any(k.startswith("web-") or k == "web" for k in kinds))
+
+            with mock.patch.object(at.focused_tests, "plan", new=fake_focused), \
+                    mock.patch.object(at, "rust_workspaces", new=fake_workspaces), \
+                    mock.patch.object(at, "ci_jobs", new=fake_ci_jobs), \
+                    mock.patch.object(at, "rust_may_read", new=fake_rust_may_read), \
+                    mock.patch.object(at, "tests_naming", new=fake_naming), \
+                    mock.patch.object(at, "web_app_reached", new=fake_web_app), \
+                    mock.patch.object(at, "extra_python", new=fake_extra), \
+                    mock.patch.object(at, "python_lane_tests", return_value={}):
+                out = at.plan(root, "a" * 40, "b" * 40, ["docs/note.md"], 2, False)
+            self.assertFalse(out["all"])
+            self.assertEqual(out["ci_jobs"], [{"workflow": "w", "job": "j", "run": False, "why": "ok"}])
+
+    def test_swift_linux_targets_parallelizes_dump_targets_and_classify(self) -> None:
+        slt = _load_file("swift_linux_targets_w164", CI / "swift_linux_targets.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx in range(2):
+                pdir = root / f"Packages/Pkg{idx}"
+                (pdir / f"Sources/Lib{idx}").mkdir(parents=True)
+                (pdir / "Package.swift").write_text(
+                    f'// swift-tools-version: 6.0\nlet p = Package(targets: [.target(name: "Lib{idx}")])\n',
+                    encoding="utf-8",
+                )
+                (pdir / f"Sources/Lib{idx}/A.swift").write_text("import Foundation\n", encoding="utf-8")
+
+            # 1. classify() runs scan_imports across targets concurrently via Barrier(2).
+            scan_barrier = threading.Barrier(2, timeout=5.0)
+            real_scan = slt.scan_imports
+
+            def spy_scan(t):
+                scan_barrier.wait()
+                return real_scan(t)
+
+            with mock.patch.object(slt, "ROOT", root), \
+                    mock.patch.object(slt, "linux_packages", return_value={}), \
+                    mock.patch.object(slt, "read_list", return_value=set()), \
+                    mock.patch.object(slt, "scan_imports", new=spy_scan):
+                targets = slt.classify()
+            self.assertEqual({t.name for t in targets}, {"Lib0", "Lib1"})
+
+            # 2. main(--verify) runs dump_targets across packages concurrently via Barrier(2).
+            dump_barrier = threading.Barrier(2, timeout=5.0)
+
+            def fake_dump(pkg, _env, _swift):
+                dump_barrier.wait()
+                return {"Lib0"} if pkg.endswith("Pkg0") else {"Lib1"}
+
+            with mock.patch.object(slt, "linux_packages", return_value={"Packages/Pkg0": {}, "Packages/Pkg1": {}}), \
+                    mock.patch.object(slt, "read_list", return_value={("Packages/Pkg0", "Lib0"), ("Packages/Pkg1", "Lib1")}), \
+                    mock.patch.object(slt, "dump_targets", new=fake_dump), \
+                    mock.patch.object(sys, "argv", ["swift_linux_targets.py", "--verify"]):
+                self.assertEqual(slt.main(), 0)
+
+
 def _run_pool_case(item):
     cls_name, method_name = item
     cls = globals()[cls_name]

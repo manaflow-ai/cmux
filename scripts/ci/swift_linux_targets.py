@@ -40,6 +40,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -407,14 +408,23 @@ def classify() -> list[Target]:
     targets: list[Target] = []
     products: dict[str, dict[str, list[str]]] = {}
     locals_: dict[str, dict[str, str]] = {}
-    for path in manifests():
-        ts, prods, local = parse_manifest(path)
+    manifest_paths = manifests()
+    if len(manifest_paths) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(manifest_paths))) as pool:
+            parsed = list(pool.map(parse_manifest, manifest_paths))
+    else:
+        parsed = [parse_manifest(p) for p in manifest_paths]
+    for path, (ts, prods, local) in zip(manifest_paths, parsed):
         pkg = path.parent.relative_to(ROOT).as_posix()
         products[pkg], locals_[pkg] = prods, local
         targets.extend(ts)
     by_key = {(t.package, t.name): t for t in targets}
-    for t in targets:
-        scan_imports(t)
+    if len(targets) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+            list(pool.map(scan_imports, targets))
+    else:
+        for t in targets:
+            scan_imports(t)
 
     def resolve(t: Target, dep: str) -> list[Target]:
         if dep.startswith("product:"):
@@ -556,7 +566,12 @@ def main() -> int:
     swift = os.environ.get("SWIFT", "swift")
     if args.verify or args.write_list:
         linux, listed = linux_packages(), read_list()
-        dumped = {pkg: dump_targets(pkg, env, swift) for pkg, env in sorted(linux.items())}
+        pkg_items = sorted(linux.items())
+        if len(pkg_items) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(pkg_items))) as pool:
+                dumped = dict(pool.map(lambda item: (item[0], dump_targets(item[0], item[1], swift)), pkg_items))
+        else:
+            dumped = {pkg: dump_targets(pkg, env, swift) for pkg, env in pkg_items}
         if args.write_list:
             rows = sorted((pkg, n) for pkg, names in dumped.items() for n in names)
             TARGETS.write_text(
