@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52706409623",
+  "recorded_at": "2026-12-30T08:06:45Z",
+  "reason": "cmux-tui 04e0233975d4 changes the image's cmux-tui (pinned 0753c7ad4144)",
+  "dry_run": false,
+  "cmux_tui": "04e0233975d4e8eb84c7febd4bb60afd8540b306",
+  "fixes": [
+    {
+      "sha": "04e0233975d4e8eb84c7febd4bb60afd8540b306",
+      "mergedAt": "2026-12-30T01:49:36Z",
+      "subject": "perf(cmux-classic-import): 3.09x Cow+SWAR replay, 2.23x zero-alloc Preview, branchless escaped_len, tzcnt JSON scan, and 88->0 panic-ratchet (Wave 103) (#91630)"
+    },
+    {
+      "sha": "62c31dfd61c95f852ca96fc34316a8d7a11ab76a",
+      "mergedAt": "2026-12-29T17:47:15-08:00",
+      "subject": "perf(cmux-terminal-projection): inline sync/cell eq, register digest, deferred-clone moves, scratch paint/wrap reuse, and 383->0 panic-ratchet (Wave 99) (#91576)"
+    },
+    {
+      "sha": "b04b638e5e76db37c64da159d51f7f1c95364eae",
+      "mergedAt": "2026-12-30T01:40:00Z",
+      "subject": "perf(cmux-tui-core): zero-alloc JSON hashing for workspace deltas/tree wire/page digests, O(log N) delta ring, and LUT hex (#91624)"
+    },
+    {
+      "sha": "a6a8c12f46804186da419e70730bb9dce5907816",
+      "mergedAt": "2026-12-30T01:38:09Z",
+      "subject": "perf(cmux-holder): 7.26x pread/pwrite ring probes, bitmask ring, zero-alloc codecs/signals, and 117->0 panic-ratchet (Wave 101) (#91590)"
+    },
+    {
+      "sha": "0d19ae563a4d59e1d71dbc796109fdc7d6b4c2fb",
+      "mergedAt": "2026-12-30T01:29:12Z",
+      "subject": "perf(cmux-app-manifest,cmux-host,cmux-worktree-care,cmux-feed-core): RegexSet scope_info, zero-alloc platform_key_session & 20->0 panic-ratchet to deny=yes (Wave 173) (#91589)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T08:06:45Z",
+    "snapshot_id": "sh-b306105b2f96496295805b90c8c3acaa",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52706409623): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "70203685890f2d76f8bf363b2a457170427b345f",
+    "image": "cloud-native-auto-04e02339-52706409623-1",
+    "revision": "ci-52706409623-1",
+    "at": "2026-12-30T08:06:45Z"
+  },
+  "rolled_back": false
+}
