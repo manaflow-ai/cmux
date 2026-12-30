@@ -235,12 +235,11 @@ export function SessionInfoPanel({
     setFootWas(foot);
     setFootRises(foot !== undefined && footWas !== undefined && foot > footWas);
   }
-  const [footSettled, setFootSettled] = useState(false);
+  const [footSettledState, setFootSettled] = useState(false);
+  if (!footKnown && footSettledState) setFootSettled(false);
+  const footSettled = footKnown && footSettledState;
   useEffect(() => {
-    if (!footKnown) {
-      setFootSettled(false);
-      return;
-    }
+    if (!footKnown) return;
     const doc = frame.current?.ownerDocument ?? document;
     let frameId: number | undefined;
     const schedule = () => {

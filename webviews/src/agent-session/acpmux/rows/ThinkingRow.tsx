@@ -1,4 +1,4 @@
-import { memo, useContext, useEffect } from "react";
+import { memo, useContext, useLayoutEffect } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { cloudStartQuietLook } from "../cloudStart.experiment";
 import { CloudAgentStartContext, CloudAgentStartLine } from "../conversation/CloudAgentStartLine";
@@ -28,7 +28,7 @@ export const ThinkingRow = memo(
       liveState: row.liveState,
     });
     const live = row.id === LIVE_THINKING;
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (live) setLiveGlyphTrigger(trigger);
     }, [live, trigger]);
     if (

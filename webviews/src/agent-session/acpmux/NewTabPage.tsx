@@ -460,8 +460,12 @@ export function NewTabPage({
         : [],
     [open, query, kind, omnibar, recent],
   );
-  useEffect(() => setSelected(defaultRow(rows, kind, query)), [rows, kind, query]);
-  useEffect(() => {
+  const [prevRowScope, setPrevRowScope] = useState(() => ({ rows, kind, query }));
+  if (prevRowScope.rows !== rows || prevRowScope.kind !== kind || prevRowScope.query !== query) {
+    setPrevRowScope({ rows, kind, query });
+    setSelected(defaultRow(rows, kind, query));
+  }
+  useLayoutEffect(() => {
     // Rows past the window's edge draw in the host; the invisible list never scrolls the page.
     if (list.current?.hasAttribute("data-escaped")) return;
     if (isPageHidden(list.current?.ownerDocument)) return;
