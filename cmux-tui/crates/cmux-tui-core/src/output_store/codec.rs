@@ -102,8 +102,10 @@ pub(super) fn gzip_decompress_into_bounded(
     out: &mut Vec<u8>,
 ) -> bool {
     out.clear();
-    if input.len() >= GZIP_MIN_BYTES && input.get(..4) == Some(&[0x1f, 0x8b, 8, 0]) {
-        if let Some(deflate_and_trailer) = input.get(10..) {
+    if input.len() >= GZIP_MIN_BYTES
+        && input.get(..4) == Some(&[0x1f, 0x8b, 8, 0])
+        && let Some(deflate_and_trailer) = input.get(10..)
+    {
             match decompress_raw_single_member(deflate_and_trailer, max_bytes, out) {
                 SingleMember::Ok => return true,
                 SingleMember::CorruptOrTooLarge => {
@@ -114,7 +116,6 @@ pub(super) fn gzip_decompress_into_bounded(
                     out.clear();
                 }
             }
-        }
     }
     let limit = (max_bytes as u64).saturating_add(1);
     GzDecoder::new(input).take(limit).read_to_end(out).is_ok() && out.len() <= max_bytes
@@ -244,5 +245,52 @@ pub(super) fn open_create_in_dir<T>(
             open()
         }
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn hex_8_matches_format_lowercase() {
+        assert_eq!(hex_8_string([0x00, 0x0a, 0x1f, 0x8b, 0xde, 0xad, 0xbe, 0xef]), "000a1f8bdeadbeef");
+        assert_eq!(
+            hex_8_string([0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14]),
+            "e3b0c44298fc1c14"
+        );
+    }
+
+    #[test]
+    fn gzip_roundtrip_bounds_crc_and_multimember_fallback() {
+        let mut gz = Vec::new();
+        gzip_compress_into(b"", &mut gz).unwrap();
+        let mut out = Vec::new();
+        assert!(gzip_decompress_into_bounded(&gz, 16, &mut out));
+        assert!(out.is_empty());
+
+        let sample = b"hello terminal output ".repeat(512);
+        gz.clear();
+        gzip_compress_into(&sample, &mut gz).unwrap();
+        assert!(gzip_decompress_into_bounded(&gz, sample.len(), &mut out));
+        assert_eq!(out, sample);
+        // Reject payload exceeding max_bytes.
+        assert!(!gzip_decompress_into_bounded(&gz, sample.len() - 1, &mut out));
+        // Reject corrupted CRC.
+        let mut bad = gz.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 0xff;
+        assert!(!gzip_decompress_into_bounded(&bad, sample.len(), &mut out));
+        // Multi-member gzip falls back to GzDecoder and decodes both members.
+        let mut multi = Vec::new();
+        let mut e1 = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        e1.write_all(b"part1-").unwrap();
+        multi.extend_from_slice(&e1.finish().unwrap());
+        let mut e2 = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        e2.write_all(b"part2").unwrap();
+        multi.extend_from_slice(&e2.finish().unwrap());
+        assert!(gzip_decompress_into_bounded(&multi, 64, &mut out));
+        assert_eq!(out, b"part1-part2");
     }
 }

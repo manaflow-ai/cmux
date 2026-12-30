@@ -199,9 +199,18 @@ pub(super) fn low_disk(directory: &Path, min_free: u64) -> bool {
         if unsafe { libc::statvfs(cpath.as_ptr(), &mut stat) } != 0 {
             return false;
         }
-        let unit = u64::from(stat.f_frsize);
-        let available = u64::from(stat.f_bavail).saturating_mul(unit);
-        let capacity = u64::from(stat.f_blocks).saturating_mul(unit);
+        #[allow(
+            clippy::useless_conversion,
+            reason = "libc::statvfs fields are u32 on macOS and u64 on Linux"
+        )]
+        let (unit, available, capacity) = {
+            let unit = u64::from(stat.f_frsize);
+            (
+                unit,
+                u64::from(stat.f_bavail).saturating_mul(unit),
+                u64::from(stat.f_blocks).saturating_mul(unit),
+            )
+        };
         disk_low(available, capacity, min_free)
     }
     #[cfg(not(unix))]
