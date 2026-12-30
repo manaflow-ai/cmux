@@ -347,7 +347,7 @@ export function useNativeWorkflowPhases(workflows: readonly WorkflowSummary[]) {
     let out: Record<string, boolean> | undefined;
     for (const key in next) {
       if (!Object.hasOwn(next, key)) continue;
-      out ??= {};
+      if (!out) out = {};
       out[key] = next[key]!.open;
     }
     return out ?? EMPTY_PHASE_MAP;

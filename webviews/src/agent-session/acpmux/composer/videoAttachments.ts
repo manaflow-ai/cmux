@@ -357,7 +357,10 @@ export function useVideoInfo(
       }
     }
     if (!enabled || attachments.length === 0) return;
-    const getReads = () => (out.current ??= new Map<symbol, Read>());
+    const getReads = () => {
+      if (!out.current) out.current = new Map<symbol, Read>();
+      return out.current;
+    };
     for (let i = 0; i < attachments.length; i += 1) {
       const chip = attachments[i]!;
       if (!isVideoAttachment(chip)) continue;
@@ -390,7 +393,7 @@ export function useVideoInfo(
               for (let j = 0; j < current.length; j += 1) {
                 const staged = current[j]!;
                 if (staged.id === chip.id && staged.video === video) {
-                  updated ??= current.slice();
+                  if (!updated) updated = current.slice();
                   updated[j] = { ...staged, video: next };
                 }
               }
@@ -432,7 +435,7 @@ export function useVideoInfo(
               for (let j = 0; j < current.length; j += 1) {
                 const staged = current[j]!;
                 if (staged.id === chip.id && staged.video === video) {
-                  updated ??= current.slice();
+                  if (!updated) updated = current.slice();
                   updated[j] = { ...staged, video: next };
                 }
               }
@@ -510,7 +513,7 @@ export function useVideoInfo(
             for (let j = 0; j < current.length; j += 1) {
               const staged = current[j]!;
               if (staged.id === chip.id && staged.video && answerOf(staged.video) === video) {
-                updated ??= current.slice();
+                if (!updated) updated = current.slice();
                 updated[j] = { ...staged, transcript };
               }
             }

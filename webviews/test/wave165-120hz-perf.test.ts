@@ -113,8 +113,8 @@ describe("Wave 165: 120Hz hot-path allocation cuts", () => {
   });
 
   test("pages/tasks/model single-pass status updates, scoped, assigneeChoices, intentWire, prototype-safe agentName", () => {
-    const s1: Status = { id: "st-1", name: "Backlog", category: "backlog", position: 1, color: "gray" };
-    const s2: Status = { id: "st-2", name: "Done", category: "completed", position: 2, color: "gray" };
+    const s1: Status = { id: "st-1", name: "Backlog", category: "backlog", position: 1, color: 0 };
+    const s2: Status = { id: "st-2", name: "Done", category: "completed", position: 2, color: 0 };
     const t1: Task = {
       id: "task-1",
       number: 1,
