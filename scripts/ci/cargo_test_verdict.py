@@ -1254,6 +1254,19 @@ _PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/ci/git_tree.py",
         "scripts/ci/test_reds.py",
     ),
+    "lib-tests-pkg": (
+        "cmux-tui/Cargo.toml",
+        "cmux-tui/Cargo.lock",
+        "cmux-tui/rust-toolchain.toml",
+        "cmux-tui/rust-toolchain",
+        "cmux-tui/.cargo",
+        ".cargo/config.toml",
+        "ghostty-next",
+        "scripts/ci/cargo-lib-tests-at-once.sh",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/git_tree.py",
+        "scripts/ci/test_reds.py",
+    ),
 }
 # Per-mode overlay script closures under `_PRISM_OVERLAY_ROOTS` so unrelated `cmux-infra`
 # overlay churn (bumps to `CI_INFRA_SHA` touching unrelated scripts/tests) does not
@@ -1308,6 +1321,9 @@ _PRISM_MODE_OVERLAY_EXTRA: dict[str, tuple[str, ...]] = {
         "scripts/ci/cargo-test-selected.sh",
         "scripts/ci/cargo-test-wine.sh",
     ),
+    "lib-tests-pkg": (
+        "scripts/ci/cargo-lib-tests-at-once.sh",
+    ),
     "notices": ("scripts/ci/r2-cache.sh",),
     "web": ("scripts/ci/ensure-web-bundles.sh", "scripts/ci/r2-cache.sh"),
 }
@@ -1346,6 +1362,8 @@ def _prism_is_disabled(env: Mapping[str, str] | None = None) -> bool:
     if (e.get("CMUX_FEAT_PARITY_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
         return True
     if (e.get("CMUX_SELECTED_TEST_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if (e.get("CMUX_LIB_TESTS_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
         return True
     return False
 
@@ -2127,6 +2145,40 @@ def _prism_parity_key(
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+def _prism_ac_has_batch(sock_path: str, digest_hexes: list[str]) -> set[str]:
+    unique = list(dict.fromkeys(d for d in digest_hexes if d))
+    if not unique:
+        return set()
+    scoped_keys = [f"{_PRISM_RUST_PARITY_SCOPE}/{d}" for d in unique]
+    body = json.dumps({"keys": scoped_keys}, separators=(",", ":")).encode("utf-8")
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "POST",
+            "/v1/ac/has",
+            body=body,
+            headers={"Content-Type": "application/json", "Content-Length": str(len(body)), "Connection": "close"},
+        )
+        resp = conn.getresponse()
+        raw = resp.read(262144)
+        if resp.status != 200:
+            return set()
+        data = json.loads(raw.decode("utf-8"))
+        present = data.get("present") if isinstance(data, dict) else None
+        if not isinstance(present, list):
+            return set()
+        present_set = set(present)
+        prefix = f"{_PRISM_RUST_PARITY_SCOPE}/"
+        return {d for d in unique if (prefix + d) in present_set or d in present_set}
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return set()
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _prism_ac_has_one(sock_path: str, digest_hex: str) -> bool:
     key = f"{_PRISM_RUST_PARITY_SCOPE}/{digest_hex}"
     body = json.dumps({"keys": [key]}, separators=(",", ":")).encode("utf-8")
@@ -2307,6 +2359,310 @@ def prism_parity_record(
     return _prism_ac_put(sock_path, key, mode, expected_overlay, verdict_line)
 
 
+
+_PRISM_LIB_TESTS_OK_LINE_RE = re.compile(
+    r"^test result: ok\. \d+ passed; 0 failed; \d+ ignored; \d+ measured; \d+ filtered out;"
+)
+_PRISM_LIB_TESTS_FORBIDDEN_ENV = (
+    "CMUX_TUI_PREVIOUS_BIN",
+    "CMUX_TUI_BIN",
+    "CMUX_GHOSTTY_SRC",
+    "CARGO_UNSTABLE_BUILD_STD",
+    "RED_CRASH",
+)
+
+
+def _prism_lib_tests_parse_args(
+    cargo_args: list[str],
+    binary_args: list[str],
+) -> dict[str, object] | None:
+    if any(a in ("--ignored", "--include-ignored") for a in cargo_args) or any(
+        a in ("--ignored", "--include-ignored") for a in binary_args
+    ):
+        return None
+    features: list[str] = []
+    target = ""
+    i = 0
+    n = len(cargo_args)
+    while i < n:
+        arg = cargo_args[i]
+        if (
+            arg in ("--all-features", "--manifest-path", "-Z", "--config")
+            or arg.startswith(("--manifest-path=", "-Z", "--config="))
+        ):
+            return None
+        if arg in ("-F", "--features"):
+            if i + 1 >= n:
+                return None
+            features.extend(tok for tok in re.split(r"[,\s]+", cargo_args[i + 1]) if tok)
+            i += 2
+            continue
+        if arg.startswith("--features="):
+            features.extend(tok for tok in re.split(r"[,\s]+", arg.split("=", 1)[1]) if tok)
+            i += 1
+            continue
+        if arg == "--target":
+            if i + 1 >= n or not cargo_args[i + 1]:
+                return None
+            target = cargo_args[i + 1]
+            i += 2
+            continue
+        if arg.startswith("--target="):
+            target = arg.split("=", 1)[1]
+            if not target:
+                return None
+            i += 1
+            continue
+        if arg in ("-p", "--package") or arg in _PRISM_SELECTED_VALUE_FLAGS:
+            if i + 1 >= n:
+                return None
+            i += 2
+            continue
+        i += 1
+    return {
+        "cargo_args": list(cargo_args),
+        "binary_args": list(binary_args),
+        "features": sorted(set(features)),
+        "target": target,
+    }
+
+
+def _prism_lib_tests_env_fingerprint(e: Mapping[str, str], target: str) -> dict[str, object] | None:
+    if (e.get("CMUX_LIB_TESTS_SERIAL") or "").strip() == "1":
+        return None
+    for key in _PRISM_LIB_TESTS_FORBIDDEN_ENV:
+        if (e.get(key) or "").strip():
+            return None
+    for key, val in e.items():
+        if key.startswith(_PRISM_SELECTED_FORBIDDEN_ENV_PREFIXES) and (val or "").strip():
+            return None
+        if key.startswith("CARGO_TARGET_") and key.endswith("_RUNNER") and (val or "").strip():
+            return None
+    try:
+        cproc = run_bounded(["cargo", "--version"], capture_output=True, text=True, timeout=5, check=False)
+        cver = cproc.stdout.splitlines()[0].strip() if (cproc.returncode == 0 and cproc.stdout.strip()) else ""
+    except (OSError, subprocess.SubprocessError):
+        cver = ""
+    if not re.match(r"^cargo\s+\d+\.\d+\.\d+", cver):
+        return None
+    try:
+        rproc = run_bounded(["rustc", "--version"], capture_output=True, text=True, timeout=5, check=False)
+        rver = rproc.stdout.splitlines()[0].strip() if (rproc.returncode == 0 and rproc.stdout.strip()) else ""
+    except (OSError, subprocess.SubprocessError):
+        rver = ""
+    if not re.match(r"^rustc\s+\d+\.\d+\.\d+", rver):
+        return None
+    mac_ver = platform.mac_ver()[0] if platform.system() == "Darwin" else ""
+    return {
+        "platform": [platform.system(), platform.machine()],
+        "mac_ver": mac_ver,
+        "cargo_version": cver,
+        "rustc_version": rver,
+        "target": target or (e.get("CARGO_BUILD_TARGET") or "").strip(),
+        "rustflags": (e.get("RUSTFLAGS") or "").strip(),
+        "cargo_encoded_rustflags": (e.get("CARGO_ENCODED_RUSTFLAGS") or "").strip(),
+        "rustdocflags": (e.get("RUSTDOCFLAGS") or "").strip(),
+        "zig_cpu": (e.get("CMUX_GHOSTTY_VT_ZIG_CPU") or "baseline").strip(),
+        "dev_debug": (e.get("CARGO_PROFILE_DEV_DEBUG") or "").strip(),
+        "fast_test_debug": (e.get("CARGO_PROFILE_FAST_TEST_DEBUG") or "").strip(),
+    }
+
+
+def prism_lib_tests_check(
+    repo: Path,
+    cwd: Path,
+    list_file: Path,
+    logdir: Path,
+    state_file: Path,
+    cargo_args: list[str],
+    binary_args: list[str],
+    *,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, object] | None:
+    """Batch-probe prismd L1 AC for each library test binary listed by cargo-lib-tests-at-once.sh."""
+    e = os.environ if env is None else env
+    sock_path = _prism_resolve_socket(e)
+    if not sock_path:
+        return None
+    try:
+        rel_cwd = cwd.resolve().relative_to(repo.resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
+    if rel_cwd != WORKSPACE:
+        return None
+    parsed = _prism_lib_tests_parse_args(cargo_args, binary_args)
+    if parsed is None:
+        return None
+    env_fp = _prism_lib_tests_env_fingerprint(e, str(parsed["target"]))
+    if env_fp is None:
+        return None
+    mode = "lib-tests-pkg"
+    overlay_digest = _prism_repo_overlay_digest(repo, relevant_paths=_prism_mode_overlay_paths(mode))
+    if overlay_digest is None:
+        return None
+    try:
+        raw_rows = list_file.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    rows: list[tuple[int, str, str, str]] = []
+    repo_resolved = repo.resolve()
+    for idx, line in enumerate(raw_rows):
+        parts = line.split("\t")
+        if len(parts) < 5:
+            return None
+        _name, _exe, root_raw, src_rel, pkg = parts[0], parts[1], parts[2], parts[3], parts[4]
+        try:
+            rel_dir = Path(root_raw).resolve().relative_to(repo_resolved).as_posix()
+        except (OSError, ValueError):
+            return None
+        if not (rel_dir == WORKSPACE or rel_dir.startswith(f"{WORKSPACE}/")):
+            return None
+        rows.append((idx, pkg, rel_dir, src_rel))
+    if not rows:
+        return None
+
+    static_inputs = list(_PRISM_PARITY_INPUTS[mode])
+    closures: dict[int, list[str]] = {}
+    all_paths: set[str] = set(static_inputs)
+    features = list(parsed["features"])
+    try:
+        with git_tree.GitTree(repo, "HEAD") as tree:
+            for idx, _pkg, rel_dir, _src_rel in rows:
+                cset = set(tested_crate_inputs(tree, rel_dir, features=features, references=True, binaries=False))
+                for extra_path in READ_AT_TEST_TIME.get(rel_dir, ()):
+                    cset.add(extra_path.rstrip("/"))
+                collapsed = _prism_collapse_paths(cset)
+                if not collapsed:
+                    return None
+                closures[idx] = collapsed
+                all_paths.update(collapsed)
+    except Exception:  # noqa: BLE001 - fail-closed on unreadable repo/manifests/promisor blobs
+        return None
+
+    sorted_paths = sorted(all_paths)
+    specs = ["HEAD^{commit}"] + [f"HEAD:{p}" for p in sorted_paths]
+    resolved = _prism_resolve_git_specs(repo, specs)
+    if resolved is None or not resolved[0].startswith("commit:"):
+        return None
+    oid_map = dict(zip(sorted_paths, resolved[1:]))
+    static_oids = [[p, oid_map[p]] for p in static_inputs]
+
+    entries: dict[str, dict[str, object]] = {}
+    all_keys: list[str] = []
+    for idx, pkg, rel_dir, src_rel in rows:
+        crate_oids = [[p, oid_map[p]] for p in closures[idx]]
+        doc = {
+            "schema": _PRISM_RUST_PARITY_SCHEMA,
+            "mode": mode,
+            "pkg": pkg,
+            "crate_dir": rel_dir,
+            "src_rel": src_rel,
+            "cargo_args": parsed["cargo_args"],
+            "binary_args": parsed["binary_args"],
+            "head_inputs": static_oids,
+            "crate_closure": crate_oids,
+            "overlay_digest": overlay_digest,
+            "env": env_fp,
+        }
+        key = hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        entries[str(idx)] = {"pkg": pkg, "key": key, "hit": False}
+        all_keys.append(key)
+
+    present = _prism_ac_has_batch(sock_path, all_keys)
+    hits_count = 0
+    for idx, pkg, _rel_dir, _src_rel in rows:
+        entry = entries[str(idx)]
+        key = str(entry["key"])
+        if key not in present:
+            continue
+        hit_doc = _prism_ac_get(sock_path, key, mode, overlay_digest)
+        if hit_doc is None:
+            continue
+        verdict_line = hit_doc.get("verdict_line")
+        if not isinstance(verdict_line, str) or not _PRISM_LIB_TESTS_OK_LINE_RE.match(verdict_line.strip()):
+            continue
+        vline = verdict_line.strip()
+        hit_log = logdir / f"prism-hit-{idx}.log"
+        try:
+            hit_log.write_text(
+                f"cargo-lib-tests-at-once ({pkg}): prismd L1 AC hit (key={key[:12]})\n\n{vline}\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            continue
+        entry["hit"] = True
+        hits_count += 1
+
+    state_doc = {
+        "schema": _PRISM_RUST_PARITY_SCHEMA,
+        "mode": mode,
+        "overlay_digest": overlay_digest,
+        "entries": entries,
+    }
+    try:
+        state_file.write_text(
+            json.dumps(state_doc, sort_keys=True, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        return None
+    return {"checked": len(rows), "hits": hits_count}
+
+
+def prism_lib_tests_record(
+    repo: Path,
+    logdir: Path,
+    state_file: Path,
+    passed_indices: list[int],
+    *,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    """Record verified green per-package library test results in prismd L1 AC."""
+    if not passed_indices or not _prism_write_allowed(env):
+        return 0
+    sock_path = _prism_resolve_socket(env)
+    if not sock_path:
+        return 0
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    mode = "lib-tests-pkg"
+    if not isinstance(state, dict) or state.get("schema") != _PRISM_RUST_PARITY_SCHEMA or state.get("mode") != mode:
+        return 0
+    expected_overlay = state.get("overlay_digest")
+    entries = state.get("entries")
+    if not isinstance(expected_overlay, str) or not isinstance(entries, dict):
+        return 0
+    current_overlay = _prism_repo_overlay_digest(repo, relevant_paths=_prism_mode_overlay_paths(mode))
+    if current_overlay is None or current_overlay != expected_overlay:
+        return 0
+    recorded = 0
+    for idx in passed_indices:
+        entry = entries.get(str(idx))
+        if not isinstance(entry, dict) or entry.get("hit") is True:
+            continue
+        key = entry.get("key")
+        if not isinstance(key, str) or not key:
+            continue
+        log_path = logdir / f"{idx}.log"
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        if any(ln.startswith("test result: FAILED.") for ln in lines):
+            continue
+        ok_lines = [ln.strip() for ln in lines if _PRISM_LIB_TESTS_OK_LINE_RE.match(ln.strip())]
+        if not ok_lines:
+            continue
+        verdict_line = ok_lines[-1]
+        if len(verdict_line.encode("utf-8")) > _PRISM_MAX_VERDICT_BYTES:
+            continue
+        if _prism_ac_put(sock_path, key, mode, expected_overlay, verdict_line):
+            recorded += 1
+    return recorded
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -2333,6 +2689,19 @@ def main(argv: list[str] | None = None) -> int:
     prec.add_argument("--repo", type=Path, default=Path("."))
     prec.add_argument("--state", required=True, type=Path)
     prec.add_argument("--verdict-file", type=Path)
+    plchk = sub.add_parser("prism-lib-check", help="batch-probe prismd L1 AC for cargo-lib-tests-at-once packages")
+    plchk.add_argument("--repo", type=Path, default=Path("."))
+    plchk.add_argument("--cwd", required=True, type=Path)
+    plchk.add_argument("--list", required=True, type=Path)
+    plchk.add_argument("--logdir", required=True, type=Path)
+    plchk.add_argument("--state", required=True, type=Path)
+    plchk.add_argument("--cargo-args-json", required=True)
+    plchk.add_argument("--binary-args-json", required=True)
+    plrec = sub.add_parser("prism-lib-record", help="record verified green cargo-lib-tests-at-once packages")
+    plrec.add_argument("--repo", type=Path, default=Path("."))
+    plrec.add_argument("--logdir", required=True, type=Path)
+    plrec.add_argument("--state", required=True, type=Path)
+    plrec.add_argument("--passed-indices", default="")
     args = parser.parse_args(argv)
     if args.command == "prism-check":
         return (
@@ -2349,6 +2718,31 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.command == "prism-record":
         prism_parity_record(args.repo, args.state, verdict_file=args.verdict_file)
+        return 0
+    if args.command == "prism-lib-check":
+        try:
+            cargs = json.loads(args.cargo_args_json)
+            bargs = json.loads(args.binary_args_json)
+        except ValueError:
+            return 0
+        if isinstance(cargs, list) and isinstance(bargs, list):
+            prism_lib_tests_check(
+                args.repo,
+                args.cwd,
+                args.list,
+                args.logdir,
+                args.state,
+                [str(x) for x in cargs],
+                [str(x) for x in bargs],
+            )
+        return 0
+    if args.command == "prism-lib-record":
+        indices: list[int] = []
+        for tok in args.passed_indices.split(","):
+            tok = tok.strip()
+            if tok.isdigit():
+                indices.append(int(tok))
+        prism_lib_tests_record(args.repo, args.logdir, args.state, indices)
         return 0
     if args.command == "touches":
         hits = touches(args.repo, args.crate, [line.strip() for line in sys.stdin if line.strip()])
