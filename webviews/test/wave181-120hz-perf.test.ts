@@ -83,7 +83,7 @@ describe("Wave 181 120Hz perf regressions", () => {
             to: 20,
             height: 80,
             delay: 0,
-            ms: 240,
+            ms: 200 + 40,
             easing: "cubic-bezier(0.34, 1.56, 0.64, 1)",
             mode: "move",
             clip: [
@@ -99,7 +99,7 @@ describe("Wave 181 120Hz perf regressions", () => {
             to: 100,
             height: 80,
             delay: 0,
-            ms: 80,
+            ms: 100 - 20,
             easing: "linear",
             mode: "start",
             clip: [],
@@ -125,7 +125,7 @@ describe("Wave 181 120Hz perf regressions", () => {
       const out = retainedFoldCover(groups);
       const envA = out.get(moverA);
       expect(envA).toBeDefined();
-      expect(envA!.duration).toBe(240);
+      expect(envA!.duration).toBe(200 + 40);
       expect(envA!.easing).toBe("linear");
       expect(envA!.frames.length).toBe(34);
       expect(envA!.frames[0]!.offset).toBe(0);
