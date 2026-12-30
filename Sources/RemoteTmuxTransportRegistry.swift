@@ -235,6 +235,23 @@ protocol RemoteTmuxTransportProfile: Sendable {
     /// the login existed.
     var authenticationIsSSHShaped: Bool { get }
 
+    /// Whether the transport carries the same stream across a network outage by itself, so a
+    /// stream that stops answering should be waited on rather than replaced.
+    ///
+    /// ssh cannot: once its TCP connection is gone the client is useless, and only a new one
+    /// brings tmux back. et can, and replacing it costs more than waiting. Its client keeps
+    /// retrying until the network returns, then resumes the session and replays whatever either
+    /// side wrote in between. A new client, by contrast, is a new login, and behind a broker that
+    /// wants a security-key tap each one is a tap. An et port-forward to the same hosts measured
+    /// outages of 4, 13 and 68 minutes that each ended in `Reconnect complete` with no new login,
+    /// while the mirrors next to it, replaced after 30 seconds to a few minutes of silence,
+    /// prompted for a login over and over once the network came back.
+    ///
+    /// When this is true, silence and unanswered queries leave the process alone. The process
+    /// exiting still ends the stream and starts the usual reconnect, and et does exit when the
+    /// session cannot come back (its server restarted and no longer knows the client).
+    var keepsStreamAcrossNetworkOutages: Bool { get }
+
     /// The environment the control-stream process runs with, given the app's own.
     ///
     /// A GUI app's PATH is launchd's `/usr/bin:/bin:/usr/sbin:/sbin`, and the transport's child
@@ -254,6 +271,9 @@ extension RemoteTmuxTransportProfile {
 
     /// cmux's own ssh invocation is the default shape.
     var authenticationIsSSHShaped: Bool { true }
+
+    /// A stream that stops answering is replaced unless the transport says it resumes by itself.
+    var keepsStreamAcrossNetworkOutages: Bool { false }
 }
 
 /// What end-of-stream on the control connection means.
@@ -902,6 +922,10 @@ struct RemoteTmuxETTransportProfile: RemoteTmuxTransportProfile {
     /// would park the connection behind an edge that does not describe it, and with the master
     /// already up that edge fires at once: park, resume, fail, park again, as fast as et can fail.
     var authenticationIsSSHShaped: Bool { false }
+
+    /// et's client reconnects and replays on its own; see
+    /// ``RemoteTmuxTransportProfile/keepsStreamAcrossNetworkOutages``.
+    var keepsStreamAcrossNetworkOutages: Bool { true }
 
     /// et types its command into a canonical-mode pty, so an over-long line is never delivered.
     /// The budget is ``deliverableCommandBytes``, which sits below where delivery was measured to
