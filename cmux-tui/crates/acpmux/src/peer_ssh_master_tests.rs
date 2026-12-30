@@ -359,3 +359,173 @@ esac
         "repointing to a newly discovered listener port must read fresh peer tokens before dialing"
     );
 }
+
+#[tokio::test]
+async fn open_ssh_skips_doomed_tunnel_when_listener_absent_but_old_peer_token_remains() {
+    let dir = tempfile::Builder::new().prefix("fr-stale").tempdir_in("/tmp").unwrap();
+    let log = dir.path().join("log");
+    let program = dir.path().join("ssh");
+    let script = format!(
+        r#"#!/bin/sh
+log={log}
+prev=
+for a in "$@"; do
+  if [ "$prev" = "-W" ]; then
+    echo "tunnel:$a" >> "$log"
+    echo "channel 0: open failed: connect failed: Connection refused" >&2
+    echo "stdio forwarding failed" >&2
+    exit 255
+  fi
+  prev="$a"
+done
+echo "read" >> "$log"
+printf %s000%s000 {{websocket:{{token:dash}}}} {PEER_TOKEN}
+"#,
+        log = log.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let (tx, _notices) = mpsc::channel(16);
+    let peer = Peer::new("p", "ssh://box", None, None, tx);
+    peer.ssh_mux_override
+        .set(SshMux { program: program.into(), dir: None, channels: false })
+        .unwrap();
+    // Previously saw a recorded listener and already saw forward_refused; now shutdown dropped
+    // listener.json before removing the dying daemon's run/peer.token.
+    peer.note_remote_listener(Some("127.0.0.1:39815".parse().unwrap()));
+    peer.note_remote_listener(None);
+    peer.set_forward_refused(true);
+
+    let err = peer.open_ssh(None).await.err().expect("shutting-down daemon must fail");
+    assert_eq!(err.fail, Some(crate::protocol::peer_state::DialFail::Refused));
+    assert!(err.text.contains(crate::peer::ssh_errors::FORWARD_REFUSED), "{err:?}");
+    assert!(peer.is_forward_refused());
+    assert!(
+        peer.read_tokens.get().is_none(),
+        "stale peer token read while listener.json was absent must not be cached"
+    );
+
+    let calls: Vec<String> =
+        std::fs::read_to_string(&log).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(
+        calls,
+        vec!["read"],
+        "must not dial default port 47811 or reread listener when listener.json is absent"
+    );
+}
+
+#[tokio::test]
+async fn remote_tokens_settled_waits_for_listener_record_instead_of_taking_shutdown_token() {
+    let dir = tempfile::Builder::new().prefix("settle-listen").tempdir_in("/tmp").unwrap();
+    let count = dir.path().join("count");
+    let program = dir.path().join("ssh");
+    let old_tok = "1".repeat(64);
+    let new_tok = "2".repeat(64);
+    let script = format!(
+        r#"#!/bin/sh
+count={count}
+n=0
+if [ -f "$count" ]; then n=$(cat "$count"); fi
+n=$((n + 1))
+echo "$n" > "$count"
+if [ "$n" -eq 1 ]; then
+  printf %s000%s000 {{websocket:{{token:dash}}}} {old_tok}
+else
+  printf %s000%s000%s {{websocket:{{token:dash}}}} {new_tok} 127.0.0.1:39815
+fi
+"#,
+        count = count.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let (tx, _notices) = mpsc::channel(16);
+    let peer = Peer::new("p", "ssh://box", None, None, tx);
+    peer.ssh_mux_override
+        .set(SshMux { program: program.into(), dir: None, channels: false })
+        .unwrap();
+    peer.note_remote_listener(Some("127.0.0.1:39815".parse().unwrap()));
+
+    let (dash, tok) = peer.remote_tokens_settled().await.unwrap();
+    assert_eq!(dash, "dash");
+    assert_eq!(
+        tok.as_deref(),
+        Some(new_tok.as_str()),
+        "must reread until listener.json is back instead of returning the dying daemon's token"
+    );
+    assert_eq!(std::fs::read_to_string(&count).unwrap().trim(), "2");
+}
+
+#[tokio::test]
+async fn open_ssh_repoint_reads_fresh_peer_token_even_when_prior_read_had_stale_token() {
+    let dir = tempfile::Builder::new().prefix("rp-stale").tempdir_in("/tmp").unwrap();
+    let log = dir.path().join("log");
+    let program = dir.path().join("ssh");
+    let old_tok = "1".repeat(64);
+    let new_tok = "2".repeat(64);
+    let script = format!(
+        r#"#!/bin/sh
+log={log}
+prev=
+for a in "$@"; do
+  if [ "$prev" = "-W" ]; then
+    echo "tunnel:$a" >> "$log"
+    echo "channel 0: open failed: connect failed: Connection refused" >&2
+    echo "stdio forwarding failed" >&2
+    exit 255
+  fi
+  prev="$a"
+done
+last=""
+for a in "$@"; do last="$a"; done
+case "$last" in
+  *config.json*)
+    echo "read" >> "$log"
+    printf %s000%s000%s {{websocket:{{token:dash}}}} {new_tok} 127.0.0.1:39815
+    ;;
+  *)
+    echo "listener" >> "$log"
+    printf 127.0.0.1:39815
+    ;;
+esac
+"#,
+        log = log.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let (tx, _notices) = mpsc::channel(16);
+    let peer = Peer::new("p", "ssh://box", None, None, tx);
+    peer.ssh_mux_override
+        .set(SshMux { program: program.into(), dir: None, channels: false })
+        .unwrap();
+
+    // Even when the initial attempt carried a non-kept peer token (e.g., read right before the
+    // remote daemon restarted onto port 39815), repointing must read fresh tokens before dialing.
+    let _ = peer.open_ssh(Some((("dash".to_owned(), Some(old_tok)), false))).await;
+    let calls: Vec<String> =
+        std::fs::read_to_string(&log).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(
+        calls,
+        vec!["tunnel:127.0.0.1:47811", "listener", "read", "tunnel:127.0.0.1:39815"],
+        "repointing to a moved port must always reread peer tokens instead of reusing stale ones"
+    );
+    assert_eq!(
+        peer.read_tokens.get().and_then(|(_, t)| t).as_deref(),
+        Some(new_tok.as_str()),
+        "repoint read must refresh cached peer token"
+    );
+}
