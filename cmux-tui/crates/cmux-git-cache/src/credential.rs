@@ -109,21 +109,32 @@ enum Ran {
     TimedOut,
 }
 
-/// `git ARGS` with INPUT on stdin, in a process group of its own, for at most BOUND.
-fn bounded_git(args: &[&OsStr], input: &str, bound: std::time::Duration) -> Ran {
-    let mut cmd = Command::new("git");
-    cmd.args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_ASKPASS")
-        .env_remove("SSH_ASKPASS");
+/// Whether `bounded_git` should set `GIT_CONFIG_NOSYSTEM=1` to avoid reading system-level
+/// credential helpers (such as `/opt/homebrew/etc/gitconfig`'s `osxkeychain`) when the caller
+/// isolated global config to `/dev/null` without explicitly specifying `GIT_CONFIG_NOSYSTEM`.
+fn should_suppress_system_config(global: Option<&OsStr>, nosystem: Option<&OsStr>) -> bool {
+    global.is_some_and(|v| v == OsStr::new("/dev/null")) && nosystem.is_none()
+}
+
+fn configure_git_env(cmd: &mut Command, global: Option<&OsStr>, nosystem: Option<&OsStr>) {
+    cmd.env("GIT_TERMINAL_PROMPT", "0").env_remove("GIT_ASKPASS").env_remove("SSH_ASKPASS");
     // If a caller cleared global config (`/dev/null`) without setting GIT_CONFIG_NOSYSTEM, git
     // skips `~/.gitconfig`'s `[credential] helper =` while still reading `/opt/homebrew/etc/gitconfig`
     // (`helper = osxkeychain`), popping a macOS Keychain modal. Suppress system config in that case.
-    if std::env::var_os("GIT_CONFIG_GLOBAL").is_some_and(|v| v == "/dev/null")
-        && std::env::var_os("GIT_CONFIG_NOSYSTEM").is_none()
-    {
+    if should_suppress_system_config(global, nosystem) {
         cmd.env("GIT_CONFIG_NOSYSTEM", "1");
     }
+}
+
+/// `git ARGS` with INPUT on stdin, in a process group of its own, for at most BOUND.
+fn bounded_git(args: &[&OsStr], input: &str, bound: std::time::Duration) -> Ran {
+    let mut cmd = Command::new("git");
+    cmd.args(args);
+    configure_git_env(
+        &mut cmd,
+        std::env::var_os("GIT_CONFIG_GLOBAL").as_deref(),
+        std::env::var_os("GIT_CONFIG_NOSYSTEM").as_deref(),
+    );
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

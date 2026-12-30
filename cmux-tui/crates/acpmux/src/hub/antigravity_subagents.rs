@@ -188,9 +188,10 @@ fn reconcile_children(
     parent_id: Option<&str>,
     children: Vec<(String, String, Option<u64>)>,
     now_ms: u64,
-) -> (Vec<Ended>, bool) {
+) -> (Vec<Ended>, Vec<(String, u64)>, bool) {
     let roots = open_verified_roots(homes);
     let mut ended = Vec::new();
+    let mut refreshed = Vec::new();
     let mut still_running = false;
     for (id, conv_id, started_at) in children {
         let snap = inspect_transcript_with_roots(&roots, &conv_id, parent_id);
@@ -211,6 +212,12 @@ fn reconcile_children(
                         started_at,
                     });
                 } else {
+                    if let Some(last) = snap.last_activity_ms {
+                        let clamped = last.min(now_ms);
+                        if clamped > 0 {
+                            refreshed.push((id, clamped));
+                        }
+                    }
                     still_running = true;
                 }
             }
@@ -243,7 +250,7 @@ fn reconcile_children(
             }
         }
     }
-    (ended, still_running)
+    (ended, refreshed, still_running)
 }
 
 impl Hub {
@@ -449,8 +456,9 @@ impl Hub {
         let parent_for_tail = parent_id.clone();
         // Sample Tokio's clock on the async thread so paused-time tests are deterministic.
         let poll_now = tokio::time::Instant::now();
-        let (updated_tails, deltas) = tokio::task::spawn_blocking(move || {
+        let (updated_tails, deltas, refreshed_activity) = tokio::task::spawn_blocking(move || {
             let mut deltas = Vec::new();
+            let mut refreshed_activity: Vec<(String, u64)> = Vec::new();
             let mut cached_files = work.values().filter(|e| e.open_file.is_some()).count();
             let mut verified_roots: Option<Vec<(usize, super::super::media_read::VerifiedRoot)>> =
                 None;
@@ -477,6 +485,12 @@ impl Hub {
                     continue;
                 }
                 let snap = entry.tail.snapshot().clone();
+                if snap.state == ChildState::Running
+                    && let Some(at) = snap.last_activity_ms
+                    && at > 0
+                {
+                    refreshed_activity.push((subagent_id.clone(), at));
+                }
                 if snap.tokens == 0
                     && snap.tool_uses == 0
                     && snap.action.is_none()
@@ -526,12 +540,19 @@ impl Hub {
                     entry.pending_telemetry = true;
                 }
             }
-            (work, deltas)
+            (work, deltas, refreshed_activity)
         })
         .await
         .unwrap_or_default();
         *tails = updated_tails;
 
+        if !refreshed_activity.is_empty() {
+            let now = crate::store::now_ms();
+            let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, at) in refreshed_activity {
+                tree.refresh_expiry_activity(&id, at.min(now));
+            }
+        }
         if !newly_bound.is_empty() {
             let covered: HashSet<&str> = deltas.iter().map(|d| d.subagent_id.as_str()).collect();
             let remaining: Vec<(String, String)> =
@@ -567,11 +588,17 @@ impl Hub {
         let homes = self.antigravity_homes_for(session).await;
         let parent_id = session.read_meta(|m| m.agent_session_id.clone());
         let now_ms = crate::store::now_ms();
-        let (ended, still_running) = tokio::task::spawn_blocking(move || {
+        let (ended, refreshed, still_running) = tokio::task::spawn_blocking(move || {
             reconcile_children(&homes, parent_id.as_deref(), children, now_ms)
         })
         .await
-        .unwrap_or((Vec::new(), true));
+        .unwrap_or((Vec::new(), Vec::new(), true));
+        if !refreshed.is_empty() {
+            let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, at) in refreshed {
+                tree.refresh_expiry_activity(&id, at);
+            }
+        }
         if !ended.is_empty() {
             self.end_subagents(session, ended);
         }
@@ -597,8 +624,14 @@ impl Hub {
             return false;
         }
         let parent_id = session.read_meta(|m| m.agent_session_id.clone());
-        let (ended, still_running) =
+        let (ended, refreshed, still_running) =
             reconcile_children(homes, parent_id.as_deref(), children, crate::store::now_ms());
+        if !refreshed.is_empty() {
+            let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, at) in refreshed {
+                tree.refresh_expiry_activity(&id, at);
+            }
+        }
         if !ended.is_empty() {
             self.end_subagents(session, ended);
         }

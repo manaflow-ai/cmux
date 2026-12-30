@@ -47,6 +47,6 @@ pub(super) fn relay(
     packs_dir == "tool-packs" && sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "tool_pack_tests.rs"]
 mod tests;

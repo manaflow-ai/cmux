@@ -1001,7 +1001,7 @@ async fn reconcile_expires_silent_running_antigravity_transcript_past_age_out()
     )?;
 
     let mut cfg = Config::default();
-    cfg.store.mode = StoreMode::Memory;
+    cfg.store.mode = crate::config::StoreMode::Memory;
     let store = crate::store::open(&cfg.store, Path::new("/nonexistent"))?;
     let hub = Hub::new(cfg, store);
     let session = hub.new_session(NewRequest::default()).await?;
@@ -1035,6 +1035,85 @@ async fn reconcile_expires_silent_running_antigravity_transcript_past_age_out()
     assert!(!still_running, "stale silent transcript must not remain running");
     assert_eq!(session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(), 0);
     assert!(hub.idle_eligible(&session), "expired subagent must unblock idle hibernation");
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reconcile_refreshes_expiry_activity_for_active_child_with_stale_last_event()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home = std::env::temp_dir().join(format!(
+        "acpmux-agy-active-refresh-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let conv_id = "8e60fa41-52a4-420e-b8da-617f18f3e06b";
+    let tdir = home.join("brain").join(conv_id).join(".system_generated/logs");
+    std::fs::create_dir_all(&tdir)?;
+    let now_ms = crate::store::now_ms();
+    let recent_ts = chrono::DateTime::from_timestamp_millis(now_ms as i64)
+        .ok_or("valid current timestamp")?
+        .to_rfc3339();
+    // Timestamp-only SYSTEM_MESSAGE emits no progress record, so expiry.last_event can stay
+    // older than AGE_OUT_MS even though the child transcript just saw activity.
+    std::fs::write(
+        tdir.join("transcript.jsonl"),
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 1,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "created_at": recent_ts,
+                "content": "Recent timestamp-only activity"
+            })
+        ),
+    )?;
+
+    let mut cfg = Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent"))?;
+    let hub = Hub::new(cfg, store);
+    let session = hub.new_session(NewRequest::default()).await?;
+    {
+        let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+        meta.harness = "antigravity".into();
+        meta.family = Some("antigravity".into());
+    }
+    let call_id = "call_active_agy_1";
+    let mut spawn_params = json!({
+        "sessionId": session.id,
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": call_id,
+            "name": "invoke_subagent",
+            "status": "completed",
+            "rawOutput": {"conversationId": conv_id}
+        }
+    });
+    let stale_clock = now_ms.saturating_sub(crate::subagents::expiry::AGE_OUT_MS + 60_000);
+    {
+        let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        tree.set_clock(stale_clock);
+        tree.annotate_live(&mut spawn_params, true);
+    }
+    hub.refresh_work_below(&session);
+
+    // Reconcile followed immediately by aged-out sweep must keep the active child running.
+    let still_running = hub.reconcile_antigravity_subagents_in(&session, &[home.clone()]);
+    assert!(still_running, "child with recent transcript activity must remain running");
+    hub.finish_sweep_aged_subagents(&session, true);
+    assert_eq!(
+        session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(),
+        1,
+        "aged-out sweep must not expire child whose transcript activity was refreshed"
+    );
+    assert!(
+        !hub.idle_eligible(&session),
+        "active background subagent must still hold harness awake"
+    );
 
     let _ = std::fs::remove_dir_all(&home);
     Ok(())
