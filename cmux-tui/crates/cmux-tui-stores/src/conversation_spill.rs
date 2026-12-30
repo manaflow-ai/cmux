@@ -36,7 +36,7 @@ fn oversized_text(parts: &[Part]) -> Option<String> {
     for part in parts {
         if let Part::Text { text, .. } = part {
             total = total.saturating_add(text.len());
-            count += 1;
+            count = count.saturating_add(1);
         }
     }
     if total <= MAX_TEXT_BYTES {
@@ -63,17 +63,18 @@ fn push_grouped(out: &mut String, mut n: usize) {
     let mut digits = 0usize;
     loop {
         if digits > 0 && digits.is_multiple_of(3) {
-            pos -= 1;
+            pos = pos.saturating_sub(1);
             if let Some(slot) = buf.get_mut(pos) {
                 *slot = b',';
             }
         }
-        pos -= 1;
+        pos = pos.saturating_sub(1);
+        let digit = u8::try_from(n % 10).unwrap_or(0);
         if let Some(slot) = buf.get_mut(pos) {
-            *slot = b'0' + (n % 10) as u8;
+            *slot = b'0'.saturating_add(digit);
         }
         n /= 10;
-        digits += 1;
+        digits = digits.saturating_add(1);
         if n == 0 {
             break;
         }
@@ -103,20 +104,183 @@ fn clipped(text: &str, max: usize, from_end: bool) -> &str {
     // Each range is on character boundaries, so `get` gives it; a range that
     // it refused would give no excerpt, never more than `max` bytes.
     let excerpt = if from_end {
-        text.get(text.ceil_char_boundary(text.len() - max)..)
+        text.get(text.ceil_char_boundary(text.len().saturating_sub(max))..)
     } else {
         text.get(..text.floor_char_boundary(max))
     };
     excerpt.unwrap_or_default()
 }
 
+/// Baseline-SIMD (SSE2 on x86_64, NEON on aarch64) byte counter with SWAR fallback.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn swar_count_byte(bytes: &[u8], needle: u8) -> usize {
+    use std::arch::x86_64::{
+        _mm_cmpeq_epi8, _mm_cvtsi128_si64, _mm_loadu_si128, _mm_sad_epu8, _mm_set1_epi8,
+        _mm_setzero_si128, _mm_srli_si128, _mm_sub_epi8,
+    };
+    let mut total = 0usize;
+    let mut rest = bytes;
+    // SAFETY: SSE2 is baseline on x86_64; every chunk has exact length 64 / 16.
+    unsafe {
+        let target = _mm_set1_epi8(needle.cast_signed());
+        let zero = _mm_setzero_si128();
+        // Process up to 63 * 64 = 4032 bytes per outer flush: 4 matches per lane
+        // per 64-byte iter => max lane count 252 <= 255 (no u8 wrap).
+        let outer = rest.chunks_exact(63 * 64);
+        rest = outer.remainder();
+        for superblock in outer {
+            let mut acc = zero;
+            for block in superblock.chunks_exact(64) {
+                let p = block.as_ptr();
+                let c0 = _mm_cmpeq_epi8(_mm_loadu_si128(p.cast()), target);
+                let c1 = _mm_cmpeq_epi8(_mm_loadu_si128(p.add(16).cast()), target);
+                let c2 = _mm_cmpeq_epi8(_mm_loadu_si128(p.add(32).cast()), target);
+                let c3 = _mm_cmpeq_epi8(_mm_loadu_si128(p.add(48).cast()), target);
+                // Subtracting 0xff adds +1 to each matching byte lane.
+                acc = _mm_sub_epi8(acc, c0);
+                acc = _mm_sub_epi8(acc, c1);
+                acc = _mm_sub_epi8(acc, c2);
+                acc = _mm_sub_epi8(acc, c3);
+            }
+            let sad = _mm_sad_epu8(acc, zero);
+            let lo = usize::try_from(_mm_cvtsi128_si64(sad).cast_unsigned()).unwrap_or(0);
+            let hi = usize::try_from(_mm_cvtsi128_si64(_mm_srli_si128::<8>(sad)).cast_unsigned())
+                .unwrap_or(0);
+            total = total.saturating_add(lo).saturating_add(hi);
+        }
+        let mut acc = zero;
+        let blocks = rest.chunks_exact(16);
+        rest = blocks.remainder();
+        for block in blocks {
+            let c = _mm_cmpeq_epi8(_mm_loadu_si128(block.as_ptr().cast()), target);
+            acc = _mm_sub_epi8(acc, c);
+        }
+        let sad = _mm_sad_epu8(acc, zero);
+        let lo = usize::try_from(_mm_cvtsi128_si64(sad).cast_unsigned()).unwrap_or(0);
+        let hi = usize::try_from(_mm_cvtsi128_si64(_mm_srli_si128::<8>(sad)).cast_unsigned())
+            .unwrap_or(0);
+        total = total.saturating_add(lo).saturating_add(hi);
+    }
+    for &b in rest {
+        if b == needle {
+            total = total.saturating_add(1);
+        }
+    }
+    total
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline]
+fn swar_count_byte(bytes: &[u8], needle: u8) -> usize {
+    use std::arch::aarch64::{vaddlvq_u8, vceqq_u8, vdupq_n_u8, vld1q_u8, vsubq_u8};
+    let mut total = 0usize;
+    let mut rest = bytes;
+    // SAFETY: NEON is baseline on aarch64; every chunk has exact length 64 / 16.
+    unsafe {
+        let target = vdupq_n_u8(needle);
+        let zero = vdupq_n_u8(0);
+        let outer = rest.chunks_exact(63 * 64);
+        rest = outer.remainder();
+        for superblock in outer {
+            let mut acc = zero;
+            for block in superblock.chunks_exact(64) {
+                let p = block.as_ptr();
+                acc = vsubq_u8(acc, vceqq_u8(vld1q_u8(p), target));
+                acc = vsubq_u8(acc, vceqq_u8(vld1q_u8(p.add(16)), target));
+                acc = vsubq_u8(acc, vceqq_u8(vld1q_u8(p.add(32)), target));
+                acc = vsubq_u8(acc, vceqq_u8(vld1q_u8(p.add(48)), target));
+            }
+            total = total.saturating_add(usize::from(vaddlvq_u8(acc)));
+        }
+        let mut acc = zero;
+        let blocks = rest.chunks_exact(16);
+        rest = blocks.remainder();
+        for block in blocks {
+            acc = vsubq_u8(acc, vceqq_u8(vld1q_u8(block.as_ptr()), target));
+        }
+        total = total.saturating_add(usize::from(vaddlvq_u8(acc)));
+    }
+    for &b in rest {
+        if b == needle {
+            total = total.saturating_add(1);
+        }
+    }
+    total
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[inline]
+fn swar_count_byte(bytes: &[u8], needle: u8) -> usize {
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const MASK7F: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    let target = ONES.wrapping_mul(u64::from(needle));
+    let mut total = 0usize;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let x = u64::from_ne_bytes(arr) ^ target;
+            let mask = !(((x & MASK7F).wrapping_add(MASK7F)) | x) & HI;
+            total = total.saturating_add(mask.count_ones() as usize);
+        }
+    }
+    for &b in chunks.remainder() {
+        if b == needle {
+            total = total.saturating_add(1);
+        }
+    }
+    total
+}
+
+/// True when any byte in `bytes` equals `needle`, scanning 8 bytes at a time.
+#[inline]
+fn swar_contains_byte(bytes: &[u8], needle: u8) -> bool {
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    let target = ONES.wrapping_mul(u64::from(needle));
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let x = u64::from_ne_bytes(arr) ^ target;
+            if x.wrapping_sub(ONES) & !x & HI != 0 {
+                return true;
+            }
+        }
+    }
+    chunks.remainder().contains(&needle)
+}
+
 /// Length of a backtick fence longer than any backtick run in `text`.
 fn fence_len(text: &str) -> usize {
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const TICKS: u64 = ONES.wrapping_mul(b'`' as u64);
     let mut longest = 0usize;
     let mut run = 0usize;
-    for b in text.bytes() {
+    let mut chunks = text.as_bytes().chunks_exact(8);
+    for chunk in &mut chunks {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let x = u64::from_ne_bytes(arr) ^ TICKS;
+            if x.wrapping_sub(ONES) & !x & HI == 0 {
+                run = 0;
+                continue;
+            }
+        }
+        for &b in chunk {
+            if b == b'`' {
+                run = run.saturating_add(1);
+                if run > longest {
+                    longest = run;
+                }
+            } else {
+                run = 0;
+            }
+        }
+    }
+    for &b in chunks.remainder() {
         if b == b'`' {
-            run += 1;
+            run = run.saturating_add(1);
             if run > longest {
                 longest = run;
             }
@@ -124,7 +288,7 @@ fn fence_len(text: &str) -> usize {
             run = 0;
         }
     }
-    (longest + 1).max(3)
+    longest.saturating_add(1).max(3)
 }
 
 fn push_fence(out: &mut String, len: usize) {
@@ -136,7 +300,13 @@ fn push_fence(out: &mut String, len: usize) {
 fn push_block(out: &mut String, label: &str, excerpt: &str) {
     let flen = fence_len(excerpt);
     let body = excerpt.trim_end_matches('\n');
-    out.reserve(label.len() + body.len() + flen * 2 + 3);
+    out.reserve(
+        label
+            .len()
+            .saturating_add(body.len())
+            .saturating_add(flen.saturating_mul(2))
+            .saturating_add(3),
+    );
     out.push_str(label);
     out.push('\n');
     push_fence(out, flen);
@@ -151,7 +321,25 @@ fn count_lines(text: &str) -> usize {
         return 0;
     }
     let body = text.strip_suffix('\n').unwrap_or(text);
-    1 + body.bytes().filter(|&b| b == b'\n').count()
+    swar_count_byte(body.as_bytes(), b'\n').saturating_add(1)
+}
+
+/// Returns the prefix of `text` containing its first `n` lines in O(head) time.
+fn head_lines_slice(text: &str, n: usize) -> &str {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    if n == 0 {
+        return "";
+    }
+    let mut seen = 0usize;
+    for (idx, b) in body.bytes().enumerate() {
+        if b == b'\n' {
+            seen = seen.saturating_add(1);
+            if seen == n {
+                return body.get(..idx).unwrap_or(body);
+            }
+        }
+    }
+    body
 }
 
 /// Collects up to `EXCERPT_LINES` lines joined by `\n` without an intermediate `Vec`.
@@ -172,9 +360,9 @@ fn tail_lines_slice(text: &str, n: usize) -> &str {
     let mut seen = 0usize;
     for (idx, b) in body.bytes().enumerate().rev() {
         if b == b'\n' {
-            seen += 1;
+            seen = seen.saturating_add(1);
             if seen == n {
-                return text.get(idx + 1..).unwrap_or(text);
+                return text.get(idx.saturating_add(1)..).unwrap_or(text);
             }
         }
     }
@@ -194,7 +382,9 @@ fn render_prompt(text: &str, name: &str, sender: Option<&str>) -> String {
         }
         None => INSTRUCTION,
     };
-    let mut out = String::with_capacity(512 + text.len().min(EXCERPT_BYTES * 2));
+    let mut out = String::with_capacity(
+        512usize.saturating_add(text.len().min(EXCERPT_BYTES.saturating_mul(2))),
+    );
     match sender {
         Some(sender) => {
             out.push_str("[from ");
@@ -213,15 +403,27 @@ fn render_prompt(text: &str, name: &str, sender: Option<&str>) -> String {
     out.push_str(instruction);
     out.push_str("\n\n");
 
-    if count > 2 * EXCERPT_LINES {
-        let head_joined = collect_lines(text.lines().take(EXCERPT_LINES));
-        let head = clipped(&head_joined, EXCERPT_BYTES, false);
-        let tail_joined = collect_lines(tail_lines_slice(text, EXCERPT_LINES).lines());
-        let tail = clipped(&tail_joined, EXCERPT_BYTES, true);
+    if count > EXCERPT_LINES.saturating_mul(2) {
+        let head_raw = head_lines_slice(text, EXCERPT_LINES);
+        let head_owned;
+        let head = if swar_contains_byte(head_raw.as_bytes(), b'\r') {
+            head_owned = collect_lines(text.lines().take(EXCERPT_LINES));
+            clipped(&head_owned, EXCERPT_BYTES, false)
+        } else {
+            clipped(head_raw, EXCERPT_BYTES, false)
+        };
+        let tail_raw = tail_lines_slice(text, EXCERPT_LINES);
+        let tail_owned;
+        let tail = if swar_contains_byte(tail_raw.as_bytes(), b'\r') {
+            tail_owned = collect_lines(tail_raw.lines());
+            clipped(&tail_owned, EXCERPT_BYTES, true)
+        } else {
+            clipped(tail_raw.strip_suffix('\n').unwrap_or(tail_raw), EXCERPT_BYTES, true)
+        };
         const _: () = assert!(EXCERPT_LINES == 40);
         push_block(&mut out, "Its first 40 lines:", head);
         out.push_str("\n\n[");
-        push_grouped(&mut out, count - 2 * EXCERPT_LINES);
+        push_grouped(&mut out, count.saturating_sub(EXCERPT_LINES.saturating_mul(2)));
         out.push_str(" lines not shown]\n\n");
         push_block(&mut out, "Its last 40 lines:", tail);
     } else {
@@ -239,7 +441,9 @@ pub fn file_of(text: &str) -> (String, String) {
     let hash = crate::sqlite_open::hex_sha256(digest);
     // The first 12 digits of the hash.
     let short = hash.get(..12).unwrap_or(&hash);
-    let mut name = String::with_capacity("message-".len() + short.len() + ".txt".len());
+    let mut name = String::with_capacity(
+        "message-".len().saturating_add(short.len()).saturating_add(".txt".len()),
+    );
     name.push_str("message-");
     name.push_str(short);
     name.push_str(".txt");
@@ -296,7 +500,9 @@ impl ConversationStore {
         let Some(text) = oversized_text(parts) else { return Ok(None) };
         let others: Vec<Part> =
             parts.iter().filter(|part| !matches!(part, Part::Text { .. })).cloned().collect();
-        if others.len() + 2 > MAX_PARTS || !is_person(&self.connection, conversation, actor)? {
+        if others.len().saturating_add(2) > MAX_PARTS
+            || !is_person(&self.connection, conversation, actor)?
+        {
             return Ok(None);
         }
         let (hash, name) = file_of(&text);
@@ -448,6 +654,41 @@ mod tests {
         let prompt = prompt(&text, "message-0.txt");
         assert!(prompt.contains("Its start:\n```\nline 1\nline 2\nline 3\n```"), "{prompt}");
         assert!(prompt.ends_with("Its end:\n```\nline 1\nline 2\nline 3\n```"), "{prompt}");
+    }
+
+    #[test]
+    fn swar_count_lines_and_fence_len_match_naive_across_alignments() {
+        for len in 0..=40usize {
+            let mut s = String::with_capacity(len);
+            for i in 0..len {
+                s.push(if i % 4 == 0 {
+                    '\n'
+                } else if i % 5 == 0 {
+                    '`'
+                } else {
+                    'a'
+                });
+            }
+            let expected_lines = if s.is_empty() {
+                0
+            } else {
+                1 + s.strip_suffix('\n').unwrap_or(&s).bytes().filter(|&b| b == b'\n').count()
+            };
+            assert_eq!(count_lines(&s), expected_lines, "len={len}");
+            let mut max_run = 0usize;
+            let mut run = 0usize;
+            for b in s.bytes() {
+                if b == b'`' {
+                    run += 1;
+                    max_run = max_run.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+            assert_eq!(fence_len(&s), (max_run + 1).max(3), "fence len={len}");
+        }
+        // Backtick run spanning an 8-byte SWAR chunk boundary.
+        assert_eq!(fence_len("123456``````78"), 7);
     }
 
     #[test]
