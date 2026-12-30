@@ -38,9 +38,11 @@ import argparse
 import concurrent.futures
 import hashlib
 import importlib.util
+import math
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -165,12 +167,18 @@ def input_key(repo: str, sha: str, token: str) -> str:
     if local_key is not None:
         return local_key
     quote = urllib.parse.quote
-    ghostty = download.api_json(f"/repos/{repo}/contents/ghostty?ref={sha}", token)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1 + len(INPUT_FILES)) as pool:
+        ghostty_fut = pool.submit(download.api_json, f"/repos/{repo}/contents/ghostty?ref={sha}", token)
+        blob_futs = [
+            (path, pool.submit(download.api_json, f"/repos/{repo}/contents/{quote(path)}?ref={sha}", token))
+            for path in INPUT_FILES
+        ]
+        ghostty = ghostty_fut.result()
+        blobs = [(path, fut.result()) for path, fut in blob_futs]
     if ghostty.get("type") != "submodule" or not SHA.fullmatch(ghostty.get("sha", "")):
         raise SystemExit(f"ghostty is not a submodule at {sha}")
     lines = [SCHEMA, f"ghostty={ghostty['sha']}"]
-    for path in INPUT_FILES:
-        blob = download.api_json(f"/repos/{repo}/contents/{quote(path)}?ref={sha}", token)
+    for path, blob in blobs:
         if blob.get("type") != "file" or not SHA.fullmatch(blob.get("sha", "")):
             raise SystemExit(f"{path} is missing at {sha}")
         lines.append(f"{path}={blob['sha']}")
@@ -178,7 +186,9 @@ def input_key(repo: str, sha: str, token: str) -> str:
 
 
 def macho_archs(path: Path) -> set[str]:
-    data = path.read_bytes()
+    # Fat header needs at most 8 + 20 * 4 = 88 bytes; thin Mach-O header needs 8 bytes.
+    with path.open("rb") as fh:
+        data = fh.read(4096)
     if len(data) < 8:
         return set()
     if data[:4] == b"\xca\xfe\xba\xbe":
@@ -285,10 +295,21 @@ def _load_trusted_run_jobs(repo: str, run_id: int, token: str) -> list[dict] | N
     jobs = list(first.get("jobs", []))
     total = int(first.get("total_count", 0) or 0)
     if len(jobs) < total:
-        for page in range(2, 4):
-            listed = download.api_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}", token)
+        last_page = min(3, math.ceil(total / 100))
+        pages = list(range(2, last_page + 1))
+        if len(pages) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(pages)) as pool:
+                rest = list(pool.map(
+                    lambda p: download.api_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={p}", token),
+                    pages,
+                ))
+        else:
+            rest = [
+                download.api_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={pages[0]}", token)
+            ] if pages else []
+        for listed in rest:
             jobs += listed.get("jobs", [])
-            if len(jobs) >= listed.get("total_count", 0):
+            if len(jobs) >= listed.get("total_count", total):
                 break
     return jobs
 
@@ -368,7 +389,7 @@ def fetch(artifact: dict, token: str, out: Path, archs: set[str]) -> bool:
             print(f"artifact {artifact.get('id')} has architectures {sorted(found)}, not {sorted(archs)}; skipping")
             return False
         out.mkdir(parents=True, exist_ok=True)
-        (out / "ghostty").write_bytes(helper.read_bytes())
+        shutil.copyfile(helper, out / "ghostty")
         (out / "ghostty").chmod(0o755)
         return True
 

@@ -222,17 +222,26 @@ def earlier_head_run(api: Api, branch: str, head: str, mine: str, prefix: str,
             ready_flags = [fut.result() for fut in [pool.submit(artifacts_ready, api, run["id"], prefix) for run in candidates]]
     else:
         ready_flags = [artifacts_ready(api, candidates[0]["id"], prefix)]
-    keyed: dict[str, bool] = {}
-    for run, ready in zip(candidates, ready_flags):
-        if not ready:
-            continue
+    ready_runs = [run for run, ready in zip(candidates, ready_flags) if ready]
+    distinct_shas: list[str] = []
+    for run in ready_runs:
         other = run.get("head_sha") or ""
-        if keyed.get(other) is False:
-            continue
-        if other not in keyed:
-            if len(keyed) >= EARLIER_KEY_READS:
+        if other and other not in distinct_shas:
+            distinct_shas.append(other)
+            if len(distinct_shas) >= EARLIER_KEY_READS:
                 break
-            keyed[other] = key(other) == mine
+    keyed: dict[str, bool] = {}
+    if len(distinct_shas) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(distinct_shas)) as pool:
+            futs = {other: pool.submit(key, other) for other in distinct_shas}
+            for other in distinct_shas:
+                keyed[other] = futs[other].result() == mine
+    elif distinct_shas:
+        keyed[distinct_shas[0]] = key(distinct_shas[0]) == mine
+    for run in ready_runs:
+        other = run.get("head_sha") or ""
+        if other not in keyed:
+            break
         if keyed[other]:
             log(f"run {run['id']} built earlier head {other} of {branch} (tree key {mine})")
             return int(run["id"])
