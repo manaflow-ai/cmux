@@ -315,9 +315,19 @@ export class AppsStore {
         installedIds.add(row.id);
       }
       const acceptUpdates = updatesGeneration === this.updatesGeneration;
-      const rawUpdates = acceptUpdates
-        ? (updateResponse.result?.updates ?? installedRows.flatMap(updateFromInstalled))
-        : this.snapshot.updates;
+      let rawUpdates: readonly AppUpdate[];
+      if (!acceptUpdates) {
+        rawUpdates = this.snapshot.updates;
+      } else if (updateResponse.result?.updates) {
+        rawUpdates = updateResponse.result.updates;
+      } else {
+        const derived: AppUpdate[] = [];
+        for (let i = 0; i < installedRows.length; i += 1) {
+          const item = updateFromInstalled(installedRows[i]!);
+          for (let j = 0; j < item.length; j += 1) derived.push(item[j]!);
+        }
+        rawUpdates = derived;
+      }
       const updates: AppUpdate[] = [];
       const updatesByApp = new Map<string, AppUpdate>();
       for (let i = 0; i < rawUpdates.length; i += 1) {
@@ -650,9 +660,13 @@ export class AppsStore {
 
   /** The screenshots of `detail` already loaded, in order; undefined while none are. */
   private loadedShots(detail: AppDetail): string[] | undefined {
-    const urls = detail.screenshots.map((path) => this.icons.get(`${detail.id}\u0000${path}`));
-    if (urls.some((url) => url === undefined)) return undefined;
-    return urls.filter((url): url is string => !!url);
+    const out: string[] = [];
+    for (let i = 0; i < detail.screenshots.length; i += 1) {
+      const url = this.icons.get(`${detail.id}\u0000${detail.screenshots[i]!}`);
+      if (url === undefined) return undefined;
+      if (url) out.push(url);
+    }
+    return out;
   }
 
   /** Loads the selected app's screenshots and shows them on its page. */
