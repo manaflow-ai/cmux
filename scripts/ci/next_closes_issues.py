@@ -26,6 +26,7 @@ each one names, with the same comment. A pull request a later commit reverted (R
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -166,8 +167,12 @@ def read_log(ref: str, since: str) -> str:
 def run(the_plan: Plan, github: Any, dry_run: bool) -> List[int]:
     """Close each open issue in the plan; return the numbers closed (or that would be, on a dry run)."""
     closed: List[int] = []
-    for number in the_plan.issues:
-        item = github.issue(number)
+    if len(the_plan.issues) <= 1:
+        items = [github.issue(number) for number in the_plan.issues]
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(the_plan.issues))) as pool:
+            items = list(pool.map(github.issue, the_plan.issues))
+    for number, item in zip(the_plan.issues, items):
         if item is None:
             print(f"#{number}: no such issue, skipped")
             continue

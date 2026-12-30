@@ -682,6 +682,187 @@ class SyscallBatchAndScandirTests(unittest.TestCase):
             self.assertEqual(focused_tests.python_tests(root), {"tests/test_alpha.py": "print(1)\n"})
 
 
+class Wave154AdoptShadowAndReceiptParallelTests(unittest.TestCase):
+    @staticmethod
+    def _load(mod_name: str, filename: str):
+        import importlib.util as _iu
+
+        spec = _iu.spec_from_file_location(mod_name, ROOT / "scripts" / "ci" / filename)
+        assert spec and spec.loader
+        mod = _iu.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_adopt_cmux_tui_commit_overlaps_metadata_and_downloads_binaries_concurrently(self):
+        adopt_mod = self._load("wave154_adopt_cmux_tui", "adopt_cmux_tui_commit.py")
+        sha = "a" * 40
+        tree_key = "b" * 40
+        pub = "c" * 40
+        bin1 = b"binary-one-bytes"
+        bin2 = b"binary-two-bytes"
+        d1 = hashlib.sha256(bin1).hexdigest()
+        d2 = hashlib.sha256(bin2).hexdigest()
+        base = adopt_mod.BASE
+        tree = f"{base}/tree/{tree_key}"
+
+        meta_barrier = threading.Barrier(2)
+        manifest_barrier = threading.Barrier(2)
+        bin_barrier = threading.Barrier(2)
+
+        objects = {
+            f"{tree}/completion.json": json.dumps({"key": tree_key}).encode(),
+            f"{tree}/source.json": json.dumps({"key": tree_key, "commit": pub}).encode(),
+            f"{base}/{pub}/manifest.json": json.dumps({
+                "commit": pub,
+                "sourceCommit": pub,
+                "binaries": {"cmux-tui-a": d1, "cmux-tui-b": d2},
+            }).encode(),
+            f"{base}/{pub}/cmux-tui-a": bin1,
+            f"{base}/{pub}/cmux-tui-b": bin2,
+        }
+
+        def fake_fetch(url: str) -> bytes:
+            if url in (f"{tree}/completion.json", f"{tree}/source.json"):
+                meta_barrier.wait(timeout=5.0)
+            elif url in (f"{base}/{pub}/manifest.json", f"{tree}/completion-linux-aarch64.json"):
+                manifest_barrier.wait(timeout=5.0)
+                if url.endswith("completion-linux-aarch64.json"):
+                    raise adopt_mod.NotPublished("404")
+            elif url in (f"{base}/{pub}/cmux-tui-a", f"{base}/{pub}/cmux-tui-b"):
+                bin_barrier.wait(timeout=5.0)
+            return objects[url]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "adopted"
+            manifest = adopt_mod.adopt(
+                sha,
+                tree_key,
+                out,
+                commit_time="2026-12-30T00:00:00+00:00",
+                run_url="https://github.com/manaflow-ai/cmux/actions/runs/1",
+                fetch=fake_fetch,
+            )
+            self.assertEqual(manifest["commit"], sha)
+            self.assertEqual((out / "cmux-tui-a").read_bytes(), bin1)
+            self.assertEqual((out / "cmux-tui-b").read_bytes(), bin2)
+
+    def test_cmux_tui_tree_linux_streams_and_hashes_binaries_concurrently(self):
+        import types
+
+        ttl = self._load("wave154_cmux_tui_tree_linux", "cmux_tui_tree_linux.py")
+        b1, b2 = b"arm64-main-bin" * 2048, b"arm64-host-bin" * 2048
+        fake_pub = types.SimpleNamespace(
+            companion_names=lambda _arch: ("cmux-tui-app-host-aarch64-unknown-linux-musl",),
+            ACPMUX_NAMES=(),
+            RELEASE_NAMES=("cmux-tui-aarch64-unknown-linux-musl",),
+        )
+        barrier = threading.Barrier(2)
+        real_hash = ttl._sha256_file
+
+        def synced_hash(path: Path) -> str:
+            barrier.wait(timeout=5.0)
+            return real_hash(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp)
+            (assets / "cmux-tui-aarch64-unknown-linux-musl").write_bytes(b1)
+            (assets / "cmux-tui-app-host-aarch64-unknown-linux-musl").write_bytes(b2)
+            with mock.patch.object(ttl, "_publisher", return_value=fake_pub), \
+                    mock.patch.object(ttl, "_sha256_file", side_effect=synced_hash):
+                manifest = ttl.addon_manifest(assets, "a" * 40)
+        self.assertEqual(
+            manifest["binaries"],
+            {
+                "cmux-tui-aarch64-unknown-linux-musl": hashlib.sha256(b1).hexdigest(),
+                "cmux-tui-app-host-aarch64-unknown-linux-musl": hashlib.sha256(b2).hexdigest(),
+            },
+        )
+
+    def test_pr_context_shadow_overlaps_runs_and_checks_and_parallelizes_shas(self):
+        pcs = self._load("wave154_pr_context_shadow", "pr_context_shadow.py")
+        inner_barrier = threading.Barrier(2)
+
+        def fake_gh_json(args: list[str]):
+            inner_barrier.wait(timeout=5.0)
+            if "/actions/runs?" in args[0]:
+                return {"workflow_runs": [{"check_suite_id": 1, "path": "w.yml"}]}
+            return {"check_runs": [{"name": "a", "conclusion": "success", "check_suite": {"id": 1}}]}
+
+        with mock.patch.object(pcs, "gh_json", side_effect=fake_gh_json):
+            row = pcs.head("o/r", "1" * 40)
+        self.assertEqual(row["ran"], 1)
+
+        sha_barrier = threading.Barrier(2)
+
+        def fake_head(_repo: str, sha: str) -> dict:
+            sha_barrier.wait(timeout=5.0)
+            return {
+                "sha": sha, "created": 1, "skipped": 0, "ran": 1,
+                "whole_run_skipped": 0, "whole_runs": 0, "inner_skipped": 0,
+                "other_skipped": 0, "would_create": 1, "skipped_by_workflow": {},
+            }
+
+        with mock.patch.object(pcs, "head", side_effect=fake_head), mock.patch("builtins.print") as mp:
+            rc = pcs.main(["heads", "--repo", "o/r", "1" * 40, "2" * 40])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(mp.call_args_list[0][0][0])["sha"], "1" * 40)
+        self.assertEqual(json.loads(mp.call_args_list[1][0][0])["sha"], "2" * 40)
+
+    def test_receipt_shadow_rate_reuses_pool_and_fetches_verdicts_concurrently(self):
+        rsr = self._load("wave154_receipt_shadow_rate", "receipt_shadow_rate.py")
+
+        def feed_handler(method, path, headers, body):
+            if "since=100" in path:
+                payload = {"records": [{"id": 1, "attempt": 1, "workflow": rsr.WORKFLOW, "job": rsr.JOB, "at": "2026-12-30T00:02:00Z", "seconds": 60}], "more": True}
+            else:
+                payload = {"records": [{"id": 2, "attempt": 1, "workflow": rsr.WORKFLOW, "job": rsr.JOB, "at": "2026-12-30T00:03:00Z", "seconds": 120}], "more": False}
+            return 200, {"Content-Type": "application/json"}, json.dumps(payload).encode()
+
+        srv = _KeepAliveServer(feed_handler)
+        self.addCleanup(srv.stop)
+        rsr._HTTP_POOL.close()
+        self.addCleanup(rsr._HTTP_POOL.close)
+
+        with mock.patch.object(rsr, "FEED", f"{srv.url}/records"):
+            got = rsr.jobs("o/r", 100)
+        self.assertEqual(len(got), 2)
+        self.assertEqual(srv.stats["accepts"], 1)
+
+        verdict_barrier = threading.Barrier(2)
+
+        def fake_verdict(_repo: str, job_id: int) -> str:
+            verdict_barrier.wait(timeout=5.0)
+            return "true" if job_id == 1 else "false"
+
+        with mock.patch.object(rsr, "jobs", return_value=got), \
+                mock.patch.object(rsr, "verdict", side_effect=fake_verdict), \
+                mock.patch("builtins.print") as mp:
+            rc = rsr.main(["--since", "2026-12-30T00:00:00Z", "--repo", "o/r"])
+        self.assertEqual(rc, 0)
+        summary = json.loads(mp.call_args[0][0])
+        self.assertEqual((summary["eligible"], summary["would_skip"]), (2, 1))
+
+    def test_next_closes_issues_reads_multiple_issues_concurrently(self):
+        nci = self._load("wave154_next_closes_issues", "next_closes_issues.py")
+        barrier = threading.Barrier(2)
+        closed_order = []
+
+        class FakeGH:
+            def issue(self, number: int):
+                barrier.wait(timeout=5.0)
+                return {"number": number, "state": "open"}
+
+            def close(self, number: int, _comment: str):
+                closed_order.append(number)
+
+        plan = nci.Plan(pull=10, sha="a" * 40, issues=[101, 202])
+        with mock.patch("builtins.print"):
+            got = nci.run(plan, FakeGH(), dry_run=False)
+        self.assertEqual(got, [101, 202])
+        self.assertEqual(closed_order, [101, 202])
+
+
 
 def _run_pool_case(item):
     cls_name, method_name = item
