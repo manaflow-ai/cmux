@@ -19,6 +19,7 @@ export type AgentSignatureSource = {
 export const AgentSignatureContext = createContext<AgentSignatureSource | null>(null);
 
 const HEX_ACCENT_RE = /^#[0-9a-fA-F]{6}$/;
+const SWALLOW = () => undefined;
 
 let on = false;
 let paneSource: AgentSignatureSource | null = null;
@@ -34,7 +35,7 @@ function notifyListeners(): void {
   }
   let snapshot = listenersSnapshot;
   if (snapshot === null) {
-    snapshot = [...listeners];
+    snapshot = Array.from(listeners);
     listenersSnapshot = snapshot;
   }
   for (let i = 0; i < snapshot.length; i += 1) {
@@ -134,7 +135,7 @@ function ask(source: AgentSignatureSource): Promise<SignatureGlyph | null> {
       const signatures = (result as { signatures?: Record<string, unknown> } | null)?.signatures;
       return signatures && Object.hasOwn(signatures, sessionId) ? readGlyph(signatures[sessionId]) : undefined;
     })
-    .catch(() => undefined)
+    .catch(SWALLOW)
     .then((glyph) => {
       if (asking.get(sessionId) === request) asking.delete(sessionId);
       if (epoch === signatureEpoch) rememberGlyph(sessionId, glyph ?? null);

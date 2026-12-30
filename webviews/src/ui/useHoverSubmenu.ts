@@ -16,6 +16,11 @@ const defaultTimers: HoverSubmenuTimers = {
   clear: (id) => window.clearTimeout(id),
 };
 
+const NOOP = () => {};
+const EMPTY_OPTIONS: UseHoverSubmenuOptions = {};
+const CAPTURE_ONCE: AddEventListenerOptions = { capture: true, once: true };
+const ONCE_ONLY: AddEventListenerOptions = { once: true };
+
 export type UseHoverSubmenuOptions = {
   graceMs?: number;
   timers?: HoverSubmenuTimers;
@@ -30,7 +35,7 @@ export type UseHoverSubmenuOptions = {
  *   scrollable submenu's scrollbar thumb outside its bounds does not dismiss it mid-drag.
  * - Exposes immediate `openNow`, `closeNow`, and `toggle` for keyboard and click actions.
  */
-export function useHoverSubmenu(options: UseHoverSubmenuOptions = {}) {
+export function useHoverSubmenu(options: UseHoverSubmenuOptions = EMPTY_OPTIONS) {
   const graceMs = options.graceMs ?? HOVER_SUBMENU_CLOSE_GRACE_MS;
   const timers = options.timers ?? defaultTimers;
   const timersRef = useRef(timers);
@@ -69,7 +74,7 @@ export function useHoverSubmenu(options: UseHoverSubmenuOptions = {}) {
         timerId = null;
       }
     };
-    let unsubscribe = () => {};
+    let unsubscribe: () => void = NOOP;
     const finish = () => {
       if (done) return;
       done = true;
@@ -133,7 +138,7 @@ export function useHoverSubmenu(options: UseHoverSubmenuOptions = {}) {
       // Keep open while a mouse button is held (e.g. dragging a scrollbar thumb outside the popup).
       if (event.buttons !== 0) {
         let attached = false;
-        let unsubscribe = () => {};
+        let unsubscribe: () => void = NOOP;
         const detachDrag = () => {
           if (!attached) return;
           attached = false;
@@ -151,9 +156,9 @@ export function useHoverSubmenu(options: UseHoverSubmenuOptions = {}) {
         const attachDrag = () => {
           if (attached) return;
           attached = true;
-          window.addEventListener("pointerup", finishDrag, { capture: true, once: true });
-          window.addEventListener("mouseup", finishDrag, { capture: true, once: true });
-          window.addEventListener("blur", finishDrag, { once: true });
+          window.addEventListener("pointerup", finishDrag, CAPTURE_ONCE);
+          window.addEventListener("mouseup", finishDrag, CAPTURE_ONCE);
+          window.addEventListener("blur", finishDrag, ONCE_ONLY);
         };
         unsubscribe = onPageVisibilityChange((hidden) => {
           if (hidden) detachDrag();

@@ -108,20 +108,25 @@ export class ScheduledBook {
   private put(entry: HomeScheduled): void {
     if (entry.conversation !== this.watched) return;
     const current = this.list(entry.conversation);
-    const next: HomeScheduled[] = [];
-    for (let i = 0; i < current.length; i += 1) {
-      const held = current[i]!;
-      if (held.id !== entry.id) next.push(held);
+    let next: HomeScheduled[];
+    if (current.length === 0) {
+      next = [entry];
+    } else {
+      next = [];
+      for (let i = 0; i < current.length; i += 1) {
+        const held = current[i]!;
+        if (held.id !== entry.id) next.push(held);
+      }
+      // `next` is already sorted by `byTime`; binary-insert `entry` instead of re-sorting.
+      let low = 0;
+      let high = next.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (byTime(next[mid]!, entry) <= 0) low = mid + 1;
+        else high = mid;
+      }
+      next.splice(low, 0, entry);
     }
-    // `next` is already sorted by `byTime`; binary-insert `entry` instead of re-sorting.
-    let low = 0;
-    let high = next.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if (byTime(next[mid]!, entry) <= 0) low = mid + 1;
-      else high = mid;
-    }
-    next.splice(low, 0, entry);
     this.supersedeReads(entry.conversation);
     this.lists.set(entry.conversation, next);
     this.notify();
@@ -137,9 +142,15 @@ export class ScheduledBook {
       }
     }
     if (idx < 0) return;
-    const next: HomeScheduled[] = [];
-    for (let i = 0; i < list.length; i += 1) {
-      if (i !== idx) next.push(list[i]!);
+    let next: readonly HomeScheduled[];
+    if (list.length === 1) {
+      next = NONE;
+    } else {
+      const kept: HomeScheduled[] = [];
+      for (let i = 0; i < list.length; i += 1) {
+        if (i !== idx) kept.push(list[i]!);
+      }
+      next = kept;
     }
     this.supersedeReads(entry.conversation);
     this.lists.set(entry.conversation, next);
@@ -190,7 +201,7 @@ export class ScheduledBook {
     }
     let snapshot = this.listenersSnapshot;
     if (snapshot === null) {
-      snapshot = [...this.listeners];
+      snapshot = Array.from(this.listeners);
       this.listenersSnapshot = snapshot;
     }
     for (let i = 0; i < snapshot.length; i += 1) {

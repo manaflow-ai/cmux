@@ -16,6 +16,47 @@ import { buildPickerCatalog, type PickerCatalog } from "../modelCatalogData";
 import { useModelCatalogState } from "../modelCatalogHost";
 import { defaultHarness, type ScreenAgent } from "./screenModel";
 
+function findById<T extends { id: string }>(list: readonly T[] | undefined, id: string | undefined): T | undefined {
+  if (!list || id === undefined) return undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i]!.id === id) return list[i];
+  }
+  return undefined;
+}
+
+function resolveModelName(
+  acpmuxEntry: AcpmuxSnapshot["catalog"][number] | undefined,
+  pickerEntry: PickerCatalog["harnesses"][number] | undefined,
+  summaryModel: string | undefined,
+  model: string | undefined,
+): string | undefined {
+  const acpmuxModels = acpmuxEntry?.models;
+  const pickerModels = pickerEntry?.models;
+  if (summaryModel !== undefined) {
+    const direct = findById(acpmuxModels, summaryModel);
+    if (direct !== undefined) return direct.name;
+  }
+  if (model !== undefined) {
+    const fromAcpmux = findById(acpmuxModels, model);
+    if (fromAcpmux !== undefined) return fromAcpmux.name;
+    const fromPicker = findById(pickerModels, model);
+    if (fromPicker !== undefined) return fromPicker.name;
+  }
+  return undefined;
+}
+
+function findPickerHarness(
+  harnesses: PickerCatalog["harnesses"] | undefined,
+  harness: string | undefined,
+): PickerCatalog["harnesses"][number] | undefined {
+  if (!harnesses || harness === undefined) return undefined;
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const candidate = harnesses[i]!;
+    if ((candidate.acpmuxHarness ?? candidate.id) === harness) return candidate;
+  }
+  return undefined;
+}
+
 /// The New Tab page's agent and model before a pick: the chip's pick (drawn into the summary), else
 /// the harness and model picked last in `folder` or anywhere (lastPick.ts, Leo 2026-10-11), else
 /// the remembered agent or the first installed with its default model; none while acpmux names no
@@ -41,14 +82,19 @@ export function newTabStart(
   // and the effort popped in a moment after the page showed).
   const picked = remembered?.harness;
   // An empty list acpmux answered is a listing too: the remembered harness is gone (Add harness shows).
-  const listed = harnessesListed || snapshot.catalog.some((candidate) => !candidate.folder);
-  const entry = snapshot.catalog.find((candidate) => candidate.id === picked);
+  let listed = harnessesListed;
+  let entry: AcpmuxSnapshot["catalog"][number] | undefined;
+  for (let i = 0; i < snapshot.catalog.length; i += 1) {
+    const candidate = snapshot.catalog[i]!;
+    if (!listed && !candidate.folder) listed = true;
+    if (picked !== undefined && entry === undefined && candidate.id === picked) entry = candidate;
+  }
   const runs = entry !== undefined && (!entry.unavailable || entry.probeFailed === true);
   const kept = picked !== undefined && !listed;
   const harness =
-    picked && ((runs && agents.some((agent) => agent.id === picked)) || kept)
+    picked && ((runs && findById(agents, picked) !== undefined) || kept)
       ? picked
-      : listedNoDefault(snapshot.catalog) && !agents.some((agent) => agent.id === lastAgent)
+      : listedNoDefault(snapshot.catalog) && findById(agents, lastAgent) === undefined
         ? undefined
         : defaultHarness(agents, lastAgent);
   if (!harness) return { harness, snapshot };
@@ -119,14 +165,14 @@ export function newTabChipSnapshot(snapshot: AcpmuxSnapshot, catalog: PickerCata
   const summary = snapshot.summary;
   const harness = summary?.harness;
   if (!summary || !harness || (summary.model && !isDefaultChoice({ id: summary.model }))) return snapshot;
-  const entry = catalog?.harnesses.find((candidate) => (candidate.acpmuxHarness ?? candidate.id) === harness);
+  const entry = findPickerHarness(catalog?.harnesses, harness);
   const model = entry?.defaultModel;
   if (!model) return snapshot;
-  const name = entry.models.find((choice) => choice.id === model)?.name ?? model;
+  const name = findById(entry.models, model)?.name ?? model;
   let sessionCatalog = snapshot.catalog;
   for (let i = 0; i < snapshot.catalog.length; i += 1) {
     const agent = snapshot.catalog[i]!;
-    if (agent.id === harness && !agent.models.some((choice) => choice.id === model)) {
+    if (agent.id === harness && findById(agent.models, model) === undefined) {
       if (sessionCatalog === snapshot.catalog) sessionCatalog = snapshot.catalog.slice();
       sessionCatalog[i] = { ...agent, models: [...agent.models, { id: model, name }] };
     }
@@ -173,12 +219,9 @@ export function useNewTabChipPick(snapshot: AcpmuxSnapshot): NewTabChipPick {
     const cloud = resolveCloudPick(thisMac, picker.harnesses, picked);
     const harness = cloud.harness;
     const model = cloud.model && !isDefaultChoice({ id: cloud.model }) ? cloud.model : undefined;
-    const acpmuxEntry = snapshot.catalog.find((entry) => entry.id === harness);
-    const pickerEntry = picker.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness);
-    const modelName = model
-      ? (acpmuxEntry?.models.find((option) => option.id === model)?.name ??
-        pickerEntry?.models.find((option) => option.id === model)?.name)
-      : undefined;
+    const acpmuxEntry = findById(snapshot.catalog, harness);
+    const pickerEntry = findPickerHarness(picker.harnesses, harness);
+    const modelName = resolveModelName(acpmuxEntry, pickerEntry, undefined, model);
     return {
       onCloud: true,
       harness,
@@ -191,14 +234,9 @@ export function useNewTabChipPick(snapshot: AcpmuxSnapshot): NewTabChipPick {
   const harness = snapshot.summary?.harness;
   const resolved = newTabChipSnapshot(snapshot, picker).summary?.model;
   const model = resolved && !isDefaultChoice({ id: resolved }) ? resolved : undefined;
-  const acpmuxEntry = harness ? snapshot.catalog.find((entry) => entry.id === harness) : undefined;
-  const pickerEntry = harness
-    ? picker.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness)
-    : undefined;
-  const modelName =
-    acpmuxEntry?.models.find((option) => option.id === snapshot.summary?.model)?.name ??
-    (model ? acpmuxEntry?.models.find((option) => option.id === model)?.name : undefined) ??
-    (model ? pickerEntry?.models.find((option) => option.id === model)?.name : undefined);
+  const acpmuxEntry = findById(snapshot.catalog, harness);
+  const pickerEntry = findPickerHarness(picker.harnesses, harness);
+  const modelName = resolveModelName(acpmuxEntry, pickerEntry, snapshot.summary?.model, model);
   return {
     onCloud: false,
     harness,

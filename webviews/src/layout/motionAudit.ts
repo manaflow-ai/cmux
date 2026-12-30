@@ -32,6 +32,13 @@ const INPUT_MS = 500;
 /** Undeclared moves kept for `report()`. */
 const KEEP = 50;
 const ACTS_CAP = 32;
+const PASSIVE_ONLY: AddEventListenerOptions = { passive: true };
+const CAPTURE_PASSIVE: AddEventListenerOptions = { capture: true, passive: true };
+const CAPTURE_ONLY: EventListenerOptions = { capture: true };
+const MUTATION_OPTS: MutationObserverInit = { subtree: true, childList: true, attributes: true, characterData: true };
+const LAYOUT_SHIFT_OPTS: PerformanceObserverInit = { type: "layout-shift", buffered: false };
+const HIDDEN_ATTRS = [PAGE_HIDDEN_ATTRIBUTE];
+const EMPTY_ELEMENTS: Element[] = [];
 
 export type MotionAudit = { stop(): void; report(): UndeclaredMove[] };
 
@@ -80,7 +87,9 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
         by: declaration.by,
       });
     }
-    const samples = sampleBoxes(doc, targets, Array.from(doc.querySelectorAll(MEDIA_SELECTOR)));
+    const mediaNodes = doc.querySelectorAll(MEDIA_SELECTOR);
+    const media = mediaNodes.length > 0 ? Array.from(mediaNodes) : EMPTY_ELEMENTS;
+    const samples = sampleBoxes(doc, targets, media);
     frames.push({ samples, declared });
   };
 
@@ -119,7 +128,7 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
       return;
     }
     read();
-    quiet = still(frames.at(-2), frames.at(-1)) ? quiet + 1 : 0;
+    quiet = frames.length >= 2 && still(frames[frames.length - 2], frames[frames.length - 1]) ? quiet + 1 : 0;
     if (quiet >= QUIET_FRAMES || win.performance.now() - started > CAP_MS) {
       const verdict = judgeMotion(frames);
       for (let i = 0; i < verdict.moves.length; i += 1) {
@@ -144,7 +153,7 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
   };
 
   const mutations = new MutationObserver(arm);
-  mutations.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  mutations.observe(doc.documentElement, MUTATION_OPTS);
   const onResize = () => {
     act("resize");
     arm();
@@ -187,18 +196,18 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
     frames = [];
     arm();
   };
-  win.addEventListener("resize", onResize, { passive: true });
-  win.addEventListener("wheel", onInput, { capture: true, passive: true });
-  win.addEventListener("scroll", onScroll, { capture: true, passive: true });
-  win.addEventListener("pointermove", onDrag, { capture: true, passive: true });
-  win.addEventListener("touchmove", onDrag, { capture: true, passive: true });
-  win.addEventListener("pointerdown", onPress, { capture: true, passive: true });
-  win.addEventListener("keydown", onPress, { capture: true, passive: true });
+  win.addEventListener("resize", onResize, PASSIVE_ONLY);
+  win.addEventListener("wheel", onInput, CAPTURE_PASSIVE);
+  win.addEventListener("scroll", onScroll, CAPTURE_PASSIVE);
+  win.addEventListener("pointermove", onDrag, CAPTURE_PASSIVE);
+  win.addEventListener("touchmove", onDrag, CAPTURE_PASSIVE);
+  win.addEventListener("pointerdown", onPress, CAPTURE_PASSIVE);
+  win.addEventListener("keydown", onPress, CAPTURE_PASSIVE);
   // A drop or a paste is the person's act too: what it adds (an attachment's chip) grows the composer.
-  win.addEventListener("drop", onPress, { capture: true, passive: true });
-  win.addEventListener("paste", onPress, { capture: true, passive: true });
+  win.addEventListener("drop", onPress, CAPTURE_PASSIVE);
+  win.addEventListener("paste", onPress, CAPTURE_PASSIVE);
   doc.addEventListener("visibilitychange", onVisible);
-  const stopHidden = observeRootAttributes(doc, [PAGE_HIDDEN_ATTRIBUTE], onVisible);
+  const stopHidden = observeRootAttributes(doc, HIDDEN_ATTRS, onVisible);
   let shifts: PerformanceObserver | undefined;
   try {
     if (
@@ -206,7 +215,7 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
       PerformanceObserver.supportedEntryTypes?.includes("layout-shift")
     ) {
       const observer = new PerformanceObserver(arm);
-      observer.observe({ type: "layout-shift", buffered: false });
+      observer.observe(LAYOUT_SHIFT_OPTS);
       shifts = observer;
     }
   } catch {
@@ -234,14 +243,14 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
       actsHead = 0;
       actsCount = 0;
       win.removeEventListener("resize", onResize);
-      win.removeEventListener("wheel", onInput, { capture: true });
-      win.removeEventListener("scroll", onScroll, { capture: true });
-      win.removeEventListener("pointermove", onDrag, { capture: true });
-      win.removeEventListener("touchmove", onDrag, { capture: true });
-      win.removeEventListener("pointerdown", onPress, { capture: true });
-      win.removeEventListener("keydown", onPress, { capture: true });
-      win.removeEventListener("drop", onPress, { capture: true });
-      win.removeEventListener("paste", onPress, { capture: true });
+      win.removeEventListener("wheel", onInput, CAPTURE_ONLY);
+      win.removeEventListener("scroll", onScroll, CAPTURE_ONLY);
+      win.removeEventListener("pointermove", onDrag, CAPTURE_ONLY);
+      win.removeEventListener("touchmove", onDrag, CAPTURE_ONLY);
+      win.removeEventListener("pointerdown", onPress, CAPTURE_ONLY);
+      win.removeEventListener("keydown", onPress, CAPTURE_ONLY);
+      win.removeEventListener("drop", onPress, CAPTURE_ONLY);
+      win.removeEventListener("paste", onPress, CAPTURE_ONLY);
       stopHidden();
       doc.removeEventListener("visibilitychange", onVisible);
     },

@@ -33,17 +33,18 @@ function byLabel(item: Item): Map<string, string> {
 
 /// The selection the labels name: each option's id, the rest as Other text. Absent when empty.
 function selectionOf(item: Item, labels: string[]): Selection | undefined {
+  if (labels.length === 0) return undefined;
   const ids = byLabel(item);
   const optionIDs: string[] = [];
-  const seenIds = new Set<string>();
+  const seenIds = labels.length > 1 ? new Set<string>() : undefined;
   const other: string[] = [];
   for (let i = 0; i < labels.length; i += 1) {
     const label = labels[i]!.trim();
     if (!label) continue;
     const id = ids.get(label);
     if (id !== undefined) {
-      if (!seenIds.has(id)) {
-        seenIds.add(id);
+      if (!seenIds || !seenIds.has(id)) {
+        seenIds?.add(id);
         optionIDs.push(id);
       }
     } else {
@@ -96,7 +97,13 @@ function claudeLabels(item: Item, value: Json): string[] {
 
 function codexLabels(value: Json): string[] {
   const answers = isObject(value) ? value.answers : undefined;
-  return Array.isArray(answers) ? answers.filter((entry): entry is string => typeof entry === "string") : [];
+  if (!Array.isArray(answers) || answers.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < answers.length; i += 1) {
+    const entry = answers[i];
+    if (typeof entry === "string") out.push(entry);
+  }
+  return out;
 }
 
 /// The answer an outcome carries, or undefined when the question was cancelled or declined.
@@ -108,7 +115,15 @@ export function answerFromOutcome(question: AgentQuestion, outcome: Json): Answe
   if (harness === "acp") {
     // One item; its options are the permission options, the one picked the answer.
     const item = question.items[0];
-    if (!item || optionId === undefined || !item.options.some((option) => option.id === optionId)) return undefined;
+    if (!item || optionId === undefined) return undefined;
+    let foundOption = false;
+    for (let i = 0; i < item.options.length; i += 1) {
+      if (item.options[i]!.id === optionId) {
+        foundOption = true;
+        break;
+      }
+    }
+    if (!foundOption) return undefined;
     selections[item.id] = { optionIDs: [optionId] };
   } else {
     if (optionId !== undefined && optionId === rejectOption) return undefined;

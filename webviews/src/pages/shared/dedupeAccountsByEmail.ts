@@ -127,7 +127,8 @@ export function accountKindOfPlan(plan: string | null | undefined): string | nul
 }
 
 function buildGroup<T>(email: string, entries: RankedEntry<T>[]): MergedAccountGroup<T> {
-  const ranked = entries.length > 1 ? [...entries].sort(compareEntries) : entries;
+  if (entries.length > 1) entries.sort(compareEntries);
+  const ranked = entries;
   const members: T[] = [];
   let anyActive = false;
   let anySignedIn = false;
@@ -170,6 +171,23 @@ function buildGroup<T>(email: string, entries: RankedEntry<T>[]): MergedAccountG
  * group, preserving first-appearance visual order across distinct accounts.
  */
 export function dedupeAccountsByEmail<T>(entries: readonly AccountDedupeInput<T>[]): MergedAccountGroup<T>[] {
+  if (entries.length === 0) return [];
+  if (entries.length === 1) {
+    const input = entries[0]!;
+    const email = input.mergeable === false ? null : normalizeAccountEmail(input.email);
+    const trimmedPlan = input.plan?.trim() ?? "";
+    return [
+      {
+        email,
+        primary: input.item,
+        members: [input.item],
+        anyActive: input.active === true,
+        anySignedIn: input.signedIn === true,
+        anyEnabled: input.enabled !== false,
+        bestPlan: trimmedPlan || null,
+      },
+    ];
+  }
   type Slot =
     | { kind: "singleton"; entry: RankedEntry<T> }
     | { kind: "group"; email: string; entries: RankedEntry<T>[] };
