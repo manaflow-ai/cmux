@@ -636,7 +636,7 @@ impl Hub {
             {
                 continue;
             }
-            self.session_log(&session).await;
+            self.session_log_if_warm(&session).await;
             {
                 let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
                 mark_credentials_changed(&mut meta, now_ms());
@@ -657,7 +657,7 @@ impl Hub {
     ) -> Result<SessionAuthResult, RpcError> {
         // A chat whose log is not read yet (a deferred start) has only its summary.
         if let Some(session) = session {
-            self.session_log(session).await;
+            self.session_log_if_warm(session).await;
         }
         let meta = session.map(|s| s.meta());
         // Validate on the destination daemon, after peer forwarding. Never substitute this
@@ -900,7 +900,7 @@ impl Hub {
                 continue;
             }
             // A chat whose log is not read yet (a deferred start) has only its summary.
-            self.session_log(&s).await;
+            self.session_log_if_warm(&s).await;
             let meta = s.meta();
             let Some(turn) = session_evidence(&meta) else { continue };
             if best.as_ref().is_some_and(|(_, b)| b.at >= turn.at) {

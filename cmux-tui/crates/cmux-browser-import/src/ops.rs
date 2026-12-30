@@ -73,17 +73,54 @@ pub const PROTECTED: [&str; 4] = [
 /// (a link elsewhere into Safari's folder is refused too). The written path is checked first, so
 /// a protected one is refused before anything under it is looked at. Case is ignored, as on the
 /// Mac's default volume.
+const PROTECTED_SUBDIRS: [&[u8]; 4] =
+    [b"Safari", b"SafariTechnologyPreview", b"Containers", b"Group Containers"];
+
+fn component_eq_ascii_ci(a: std::path::Component<'_>, b: std::path::Component<'_>) -> bool {
+    match (a, b) {
+        (std::path::Component::Normal(x), std::path::Component::Normal(y)) => {
+            x.as_encoded_bytes().eq_ignore_ascii_case(y.as_encoded_bytes())
+        }
+        (x, y) => x == y,
+    }
+}
+
+fn under_protected_ascii(path: &Path, home: &Path) -> bool {
+    let mut path_it = path.components();
+    for home_comp in home.components() {
+        let Some(path_comp) = path_it.next() else { return false };
+        if !component_eq_ascii_ci(path_comp, home_comp) {
+            return false;
+        }
+    }
+    let Some(std::path::Component::Normal(lib)) = path_it.next() else { return false };
+    if !lib.as_encoded_bytes().eq_ignore_ascii_case(b"Library") {
+        return false;
+    }
+    let Some(std::path::Component::Normal(sub)) = path_it.next() else { return false };
+    let sub_bytes = sub.as_encoded_bytes();
+    PROTECTED_SUBDIRS.iter().any(|dir| sub_bytes.eq_ignore_ascii_case(dir))
+}
+
+fn under_protected(path: &Path, home: &Path) -> bool {
+    if path.to_str().is_some_and(str::is_ascii) && home.to_str().is_some_and(str::is_ascii) {
+        return under_protected_ascii(path, home);
+    }
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    let path_lower = lower(path);
+    PROTECTED.iter().any(|folder| path_lower.starts_with(lower(&home.join(folder))))
+}
+
 pub fn protected(path: &Path, home: &Path) -> bool {
-    let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
-    let under = |path: &Path, home: &Path| {
-        let path = lower(path);
-        PROTECTED.iter().any(|folder| path.starts_with(lower(&home.join(folder))))
-    };
-    if under(path, home) {
+    if under_protected(path, home) {
         return true;
     }
-    let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-    under(path, &home) || std::fs::canonicalize(path).is_ok_and(|path| under(&path, &home))
+    let canon_home = std::fs::canonicalize(home);
+    let effective_home = canon_home.as_deref().unwrap_or(home);
+    if effective_home != home && under_protected(path, effective_home) {
+        return true;
+    }
+    std::fs::canonicalize(path).is_ok_and(|resolved| under_protected(&resolved, effective_home))
 }
 
 fn field<'a>(request: &'a Value, key: &str) -> Result<&'a str, OpError> {

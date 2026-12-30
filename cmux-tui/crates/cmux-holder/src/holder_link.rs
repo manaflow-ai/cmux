@@ -42,13 +42,14 @@ pub(super) struct Link {
 
 impl Link {
     pub(super) fn push(&mut self, chan: u32, bytes: Vec<u8>, fds: Vec<Arc<OwnedFd>>) {
-        self.out_bytes += bytes.len();
+        self.out_bytes = self.out_bytes.saturating_add(bytes.len());
         let urgent = bytes.len() <= URGENT_FRAME_BYTES && !self.bulk_per_chan.contains_key(&chan);
         let frame = OutFrame { chan, bytes, fds, written: 0 };
         if urgent {
             self.urgent.push_back(frame);
         } else {
-            *self.bulk_per_chan.entry(chan).or_default() += 1;
+            let entry = self.bulk_per_chan.entry(chan).or_default();
+            *entry = entry.saturating_add(1);
             self.bulk.push_back(frame);
         }
     }
@@ -59,7 +60,7 @@ impl Link {
         }
         let frame = self.bulk.pop_front()?;
         if let Some(count) = self.bulk_per_chan.get_mut(&frame.chan) {
-            *count -= 1;
+            *count = count.saturating_sub(1);
             if *count == 0 {
                 self.bulk_per_chan.remove(&frame.chan);
             }
@@ -79,7 +80,7 @@ impl Link {
         if !self.has_output() && parts.len() <= 3 {
             let payload_len: usize = parts.iter().map(|p| p.len()).sum();
             let header = wire::encode_header(kind, 0, chan, payload_len, 0);
-            let total = wire::HEADER + payload_len;
+            let total = wire::HEADER.saturating_add(payload_len);
             let mut iovs = [MaybeUninit::<libc::iovec>::uninit(); 4];
             let mut count = 0usize;
             if let Some(slot) = iovs.get_mut(0) {
@@ -97,7 +98,7 @@ impl Link {
                         iov_base: part.as_ptr() as *mut libc::c_void,
                         iov_len: part.len(),
                     });
-                    count += 1;
+                    count = count.saturating_add(1);
                 }
             }
             // SAFETY: the first `count` elements of `iovs` were initialized above.
@@ -107,7 +108,7 @@ impl Link {
                 Ok(n) if n == total => return true,
                 Ok(n) => {
                     let bytes = wire::encode_parts(kind, 0, chan, parts);
-                    self.out_bytes += total - n;
+                    self.out_bytes = self.out_bytes.saturating_add(total.saturating_sub(n));
                     self.current = Some(OutFrame { chan, bytes, fds: Vec::new(), written: n });
                     return true;
                 }
@@ -134,7 +135,7 @@ impl Link {
                 for f in &cur.fds {
                     if let Some(slot) = raw_fds.get_mut(fd_count) {
                         *slot = f.as_raw_fd();
-                        fd_count += 1;
+                        fd_count = fd_count.saturating_add(1);
                     }
                 }
                 match wire::send_with_fds(
@@ -146,8 +147,8 @@ impl Link {
                         if n > 0 {
                             cur.fds.clear();
                         }
-                        cur.written += n;
-                        self.out_bytes -= n;
+                        cur.written = cur.written.saturating_add(n);
+                        self.out_bytes = self.out_bytes.saturating_sub(n);
                         if cur.written < cur.bytes.len() {
                             return true;
                         }
@@ -165,8 +166,8 @@ impl Link {
                 let rest = cur.bytes.get(cur.written..).unwrap_or_default();
                 match wire::send_with_fds(fd, rest, &[]) {
                     Ok(n) => {
-                        cur.written += n;
-                        self.out_bytes -= n;
+                        cur.written = cur.written.saturating_add(n);
+                        self.out_bytes = self.out_bytes.saturating_sub(n);
                         if cur.written < cur.bytes.len() {
                             return true;
                         }
@@ -199,8 +200,8 @@ impl Link {
                         iov_base: frame.bytes.as_ptr() as *mut libc::c_void,
                         iov_len: frame.bytes.len(),
                     });
-                    iov_count += 1;
-                    planned += frame.bytes.len();
+                    iov_count = iov_count.saturating_add(1);
+                    planned = planned.saturating_add(frame.bytes.len());
                 }
             }
             // SAFETY: the first `iov_count` elements of `iovs` were initialized above.
@@ -209,19 +210,19 @@ impl Link {
             };
             match wire::send_iovecs_with_fds(fd, slice, &[]) {
                 Ok(mut rem) => {
-                    self.out_bytes -= rem;
+                    self.out_bytes = self.out_bytes.saturating_sub(rem);
                     let partial = rem < planned;
                     while rem > 0 {
                         if self.current.is_none() {
                             self.current = self.next();
                         }
                         let Some(frame) = self.current.as_mut() else { break };
-                        let avail = frame.bytes.len() - frame.written;
+                        let avail = frame.bytes.len().saturating_sub(frame.written);
                         if rem >= avail {
-                            rem -= avail;
+                            rem = rem.saturating_sub(avail);
                             self.current = None;
                         } else {
-                            frame.written += rem;
+                            frame.written = frame.written.saturating_add(rem);
                             rem = 0;
                         }
                     }
@@ -234,4 +235,111 @@ impl Link {
             }
         }
     }
+}
+
+/// A link ended while its daemon can hear why: superseded (ERROR SUPERSEDED, so two daemons
+/// don't trade the holder), or unreadable (ERROR on [`wire::STREAM_FAULT`]: no descriptors or
+/// bad frames). Queued frames drop; the partial frame finishes, then ERROR. Polled for
+/// POLLOUT until written (a DATA chunk plus header at most) or the daemon is gone.
+pub(super) struct Retiring {
+    pub(super) stream: UnixStream,
+    bytes: Vec<u8>,
+    written: usize,
+}
+
+impl Retiring {
+    /// Rest of the partial frame, then ERROR on channel 0.
+    pub(super) fn new(link: Link, request_kind: u16, code: u16, message: &str) -> Self {
+        let mut bytes = link
+            .current
+            .filter(|frame| frame.written > 0)
+            .map(|frame| frame.bytes.get(frame.written..).unwrap_or_default().to_vec())
+            .unwrap_or_default();
+        let rk = request_kind.to_le_bytes();
+        let cd = code.to_le_bytes();
+        bytes.extend_from_slice(&wire::encode_parts(
+            Kind::Error,
+            0,
+            0,
+            &[&rk, &cd, message.as_bytes()],
+        ));
+        Self { stream: link.stream, bytes, written: 0 }
+    }
+
+    /// Writes what fits; true when all written or daemon gone.
+    pub(super) fn write(&mut self) -> bool {
+        while self.written < self.bytes.len() {
+            let rest = self.bytes.get(self.written..).unwrap_or_default();
+            match wire::send_with_fds(self.stream.as_raw_fd(), rest, &[]) {
+                Ok(0) => return false,
+                Ok(n) => self.written = self.written.saturating_add(n),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return false,
+                Err(_) => return true,
+            }
+        }
+        true
+    }
+}
+
+/// [`wire::FLAG_RING`] when `fds` carries a ring segment after the master.
+pub(super) fn ring_flag(fds: &[Arc<OwnedFd>]) -> u16 {
+    if fds.len() > 1 { wire::FLAG_RING } else { 0 }
+}
+
+pub(super) fn pollfd(fd: RawFd, events: libc::c_short) -> libc::pollfd {
+    libc::pollfd { fd, events, revents: 0 }
+}
+
+/// Non-blocking check: bytes or closed slaves.
+pub(super) fn readable_now(master: RawFd) -> bool {
+    let mut fds = [pollfd(master, libc::POLLIN)];
+    loop {
+        // SAFETY: polls one live pollfd with a zero timeout.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) };
+        if ready >= 0 {
+            return ready > 0
+                && fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            // Let the read say what is wrong.
+            return true;
+        }
+    }
+}
+
+pub(super) fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// The peer runs as this process's user (the threat model: other users only).
+pub(super) fn same_user(stream: &UnixStream) -> bool {
+    peer_uid(stream.as_raw_fd()).is_some_and(|uid| {
+        // SAFETY: getuid has no failure mode.
+        uid == unsafe { libc::getuid() }
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "freebsd"))]
+pub(super) fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: out-pointers to live locals.
+    (unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0).then_some(uid)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
+    // SAFETY: zeroed ucred is a valid out-buffer.
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = libc::socklen_t::try_from(size_of::<libc::ucred>()).unwrap_or(0);
+    // SAFETY: SO_PEERCRED fills one ucred.
+    let ok = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast(),
+            &mut len,
+        )
+    } == 0;
+    ok.then_some(cred.uid)
 }

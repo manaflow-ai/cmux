@@ -18,6 +18,7 @@ import plistlib
 import re
 import tempfile
 import sys
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -78,6 +79,26 @@ class DmgTests(unittest.TestCase):
 
     def test_another_key_fails(self) -> None:
         self.assertEqual(self.run_check(SIGNED, key=base64.b64encode(bytes(32)).decode())[0], 1)
+
+    def test_check_dmg_overlaps_ed25519_verify_and_sha256(self) -> None:
+        dmg = Path(self.dir.name) / "cmux-nightly-next-macos-arm64-200.dmg"
+        dmg.write_bytes(SIGNED)
+        barrier = threading.Barrier(2)
+        real_verify = check._ed25519_verify()
+        real_sha = check.file_sha256
+
+        def synced_verify(pub, sig, path):
+            barrier.wait(timeout=5.0)
+            return real_verify(pub, sig, path)
+
+        def synced_sha(path):
+            barrier.wait(timeout=5.0)
+            return real_sha(path)
+
+        with mock.patch.object(check, "_ed25519_verify", return_value=synced_verify), \
+                mock.patch.object(check, "file_sha256", side_effect=synced_sha):
+            got = check.check_dmg(dmg, "1", SIGNATURE, PUBLIC)
+        self.assertEqual(got, hashlib.sha256(SIGNED).hexdigest())
 
     def test_the_default_key_is_the_one_nightly_pins(self) -> None:
         nightly = (ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
@@ -207,6 +228,17 @@ class ExpectedCommitTests(unittest.TestCase):
         self.assertEqual(commit, OTHER)
         self.assertIn("signed release notes", source)
         self.assertEqual(self.api_calls, [])
+
+    def test_signed_notes_head_fetches_json_and_sig_in_parallel(self) -> None:
+        served = self.notes(OTHER)
+        barrier = threading.Barrier(2)
+
+        def parallel_fetch(url: str):
+            barrier.wait(timeout=5.0)
+            return served.get(url.split("?", 1)[0])
+
+        got = check.signed_notes_head(BUILD, NOTES, parallel_fetch)
+        self.assertEqual(got, OTHER)
 
     def test_notes_signed_with_another_key_are_not_trusted(self) -> None:
         with self.assertRaisesRegex(check.Unknown, "does not verify"):

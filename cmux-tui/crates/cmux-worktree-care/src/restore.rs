@@ -100,7 +100,7 @@ pub fn restore_within(
             } else {
                 notes.push(format!(
                     "{name} moved since the archive; HEAD is detached at the archived commit {}",
-                    &head[..head.len().min(12)]
+                    head.get(..12).unwrap_or(&head)
                 ));
                 args.extend(detached);
             }

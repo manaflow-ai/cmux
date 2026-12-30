@@ -120,12 +120,16 @@ const callText = (command: string) =>
       const value = quoted.slice(1, -1);
       return quotedTarget(value) ? value : "__quoted_data__";
     })
-    .replace(/(^|[ \t;&|])#.*$/gm, "$1");
+    .replace(SHELL_COMMENT_RE, "$1");
 
 /// Both consumers use the same executed branches and exclude quoted payloads.
 export const pullRequestSourceCommand = (command: string): string => shellCommands(callText(command)).join("\n");
 
 /// Only explicit JSON title fields or a `.title` query are title evidence.
+const SHELL_COMMENT_RE = /(^|[ \t;&|])#.*$/gm;
+const PR_WS_RE = /\s+/;
+const HELP_FLAG_RE = /(?:^|\s)(?:--help|-h)(?=\s|$)/;
+const UNESCAPE_CHAR_RE = /\\(.)/g;
 const JQ_TITLE_RE = /(?:--jq|-q)(?:=|\s+)["']?\.title["']?(?=\s|$)/;
 
 function outputTitle(tool: Tool): string | undefined {
@@ -165,7 +169,7 @@ type Finding =
 /// The pull request a call names: its first argument, after the flags and their values.
 function callTarget(rest: string): { ref: Ref; number: number } | undefined {
   const repoFlag = REPO_FLAG.exec(rest)?.[1];
-  const words = rest.trim().split(/\s+/);
+  const words = rest.trim().split(PR_WS_RE);
   for (let index = 0; index < words.length; index++) {
     const word = words[index]!;
     if (!word) continue;
@@ -201,20 +205,27 @@ function toolFindings(tool: Tool): Finding[] {
     return NO_FINDINGS;
   // Strip body/title payloads before URL and shorthand scans; those are data, not activity.
   const scanPlain = pullRequestSourceCommand(command);
-  const calls = scanPlain
-    .split("\n")
-    .filter((part) => isPullRequestCommand(part) && !/(?:^|\s)(?:--help|-h)(?=\s|$)/.test(part));
+  const calls = scanPlain.split("\n").filter((part) => isPullRequestCommand(part) && !HELP_FLAG_RE.test(part));
   const found: Finding[] = [];
-  const createCount = calls.filter((call) => CREATE.test(call)).length;
+  let createCount = 0;
+  for (let i = 0; i < calls.length; i += 1) {
+    if (CREATE.test(calls[i]!)) createCount += 1;
+  }
   if (createCount > 0) {
     const title = createCount === 1 ? TITLE.exec(command) : null;
-    const text = title ? (title[1] ?? title[2] ?? title[3])?.replace(/\\(.)/g, "$1") : undefined;
+    const text = title ? (title[1] ?? title[2] ?? title[3])?.replace(UNESCAPE_CHAR_RE, "$1") : undefined;
     // Shell output has no per-command boundary. Exclude explicit targets of other
     // calls, then require one distinct remaining URL per create. Ambiguous output
     // stays unclassified instead of attributing every viewed PR to a create.
-    const otherTargets = calls.flatMap((call) =>
-      CREATE.test(call) ? [] : [...call.matchAll(CALL)].flatMap((match) => callTarget(match[3] ?? "") ?? []),
-    );
+    const otherTargets: { ref: Ref; number: number }[] = [];
+    for (let i = 0; i < calls.length; i += 1) {
+      const call = calls[i]!;
+      if (CREATE.test(call)) continue;
+      for (const match of call.matchAll(CALL)) {
+        const target = callTarget(match[3] ?? "");
+        if (target) otherTargets.push(target);
+      }
+    }
     const candidates = new Map<string, RegExpMatchArray>();
     for (const match of (tool.output ?? "").matchAll(PR_URL)) {
       if (
@@ -280,7 +291,7 @@ function toolFindings(tool: Tool): Finding[] {
       if (!target) continue;
       const titleMatch = action === "edit" ? TITLE.exec(command) : undefined;
       const title = (action === "edit" && calls.length === 1 ? titleMatch : undefined)
-        ? (titleMatch![1] ?? titleMatch![2] ?? titleMatch![3])?.replace(/\\(.)/g, "$1")
+        ? (titleMatch![1] ?? titleMatch![2] ?? titleMatch![3])?.replace(UNESCAPE_CHAR_RE, "$1")
         : action === "view" && calls.length === 1
           ? outputTitle(tool)
           : undefined;
@@ -554,12 +565,12 @@ export function transcriptPullRequestKey(rows: readonly AcpmuxRow[], replies = f
   const version = (replies ? activityVersions : commandVersions).get(rows);
   if (version !== undefined) return version;
   // Static/gallery rows have no producer. Their fallback keeps the same parsing semantics.
-  return rows
-    .flatMap((row, index) => {
-      const fingerprint = pullRequestRowKey(row, replies);
-      return fingerprint ? [`${index}:${fingerprint}`] : [];
-    })
-    .join("\n");
+  const parts: string[] = [];
+  for (let index = 0; index < rows.length; index += 1) {
+    const fingerprint = pullRequestRowKey(rows[index]!, replies);
+    if (fingerprint) parts.push(`${index}:${fingerprint}`);
+  }
+  return parts.join("\n");
 }
 
 export type TranscriptPullRequestOptions = {

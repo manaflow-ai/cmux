@@ -262,7 +262,7 @@ pub fn job_is_non_interactive(harness: &str, argv: &[String], env: &[(String, St
     let Some(args) = harness_args(harness, argv, env) else { return false };
     let mut index = 0;
     while let Some(argument) = args.get(index).map(String::as_str) {
-        index += 1;
+        index = index.saturating_add(1);
         if argument == "--" {
             return false; // Everything after `--` is a prompt.
         }
@@ -290,12 +290,12 @@ pub fn job_is_non_interactive(harness: &str, argv: &[String], env: &[(String, St
             Some(Takes::Nothing) => {}
             Some(Takes::One) | None => {
                 if args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
             }
             Some(Takes::Many) => {
                 while args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
             }
         }
@@ -319,7 +319,7 @@ fn harness_args<'a>(
         .and_then(|(_, json)| serde_json::from_str::<Vec<String>>(json).ok());
     Some(match given {
         Some(args) => Cow::Owned(args),
-        None => Cow::Borrowed(argv.get(at + 1..).unwrap_or_default()),
+        None => Cow::Borrowed(argv.get(at.saturating_add(1)..).unwrap_or_default()),
     })
 }
 
@@ -579,7 +579,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
     let mut index = 0;
     let mut first_word = true;
     while let Some(argument) = args.get(index).map(String::as_str) {
-        index += 1;
+        index = index.saturating_add(1);
         if argument == "--" {
             break; // Everything after `--` is a prompt.
         }
@@ -591,7 +591,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                     // <id>`: the session is picked anew.
                     ("codex", "resume" | "fork") => {
                         if args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                            index += 1;
+                            index = index.saturating_add(1);
                         }
                         continue;
                     }
@@ -600,7 +600,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                     // `muse resume <session-ref>` or `muse resume --last`.
                     ("muse", "resume") => {
                         if args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                            index += 1;
+                            index = index.saturating_add(1);
                         }
                         continue;
                     }
@@ -620,7 +620,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
             | ("antigravity", "-p" | "--print" | "--prompt" | "-h" | "--help") => return None,
             ("claude", "--resume" | "-r" | "--session-id" | "--from-pr") => {
                 if inline.is_none() && args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
                 continue;
             }
@@ -637,7 +637,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                 "--conversation" | "-r" | "--resume" | "-i" | "--prompt-interactive",
             ) => {
                 if inline.is_none() && args.get(index).is_some() {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
                 continue;
             }
@@ -651,7 +651,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                     && takes(harness, flag) == Some(Takes::One)
                     && args.get(index).is_some_and(|next| !next.starts_with('-'))
                 {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
                 continue;
             }
@@ -664,13 +664,13 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
             (Some(Takes::One), None) => {
                 if let Some(value) = args.get(index) {
                     values.push(value.clone());
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
             }
             (Some(Takes::Many), None) => {
                 while let Some(value) = args.get(index).filter(|value| !value.starts_with('-')) {
                     values.push(value.clone());
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
             }
             (None, Some(_)) => {}
@@ -679,7 +679,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                 // of the resume command instead: drop it with that value. One
                 // followed by a flag (or nothing) is a boolean and is kept.
                 if args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                    index += 1;
+                    index = index.saturating_add(1);
                     continue;
                 }
             }

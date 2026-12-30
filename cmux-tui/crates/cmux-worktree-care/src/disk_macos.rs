@@ -174,10 +174,10 @@ pub fn scan_dir_sizes(
             let Some(rec_len) = read_unaligned::<u32>(buf, pos) else { break };
             let rec_len = rec_len as usize;
             let Some(rec_end) = pos.checked_add(rec_len) else { break };
-            if rec_len < 4 + std::mem::size_of::<AttributeSet>() || rec_end > buf.len() {
+            if rec_len < 4 + size_of::<AttributeSet>() {
                 break;
             }
-            let rec = &buf[pos..rec_end];
+            let Some(rec) = buf.get(pos..rec_end) else { break };
             pos = rec_end;
             stats += 1;
 
@@ -193,8 +193,10 @@ pub fn scan_dir_sizes(
                 if let Some(alloc) = read_unaligned::<i64>(rec, 40) {
                     let bytes = alloc.max(0) as u64;
                     total += bytes;
-                    if let Some(idx) = owner {
-                        part_totals[idx] += bytes;
+                    if let Some(idx) = owner
+                        && let Some(slot) = part_totals.get_mut(idx)
+                    {
+                        *slot += bytes;
                     }
                 }
                 continue;
@@ -215,9 +217,7 @@ pub fn scan_dir_sizes(
                 if nr.dataoffset >= 0 && nr.length > 0 {
                     let nstart = off + nr.dataoffset as usize;
                     let nlen = (nr.length as usize).saturating_sub(1);
-                    if nstart.checked_add(nlen).is_some_and(|e| e <= rec.len()) {
-                        name_slice = Some(&rec[nstart..nstart + nlen]);
-                    }
+                    name_slice = nstart.checked_add(nlen).and_then(|end| rec.get(nstart..end));
                 }
                 off += std::mem::size_of::<AttrReference>();
             }
@@ -285,8 +285,10 @@ pub fn scan_dir_sizes(
             };
 
             total += bytes;
-            if let Some(idx) = entry_owner {
-                part_totals[idx] += bytes;
+            if let Some(idx) = entry_owner
+                && let Some(slot) = part_totals.get_mut(idx)
+            {
+                *slot += bytes;
             }
 
             if objtype == VDIR
@@ -386,11 +388,14 @@ pub fn activity_walk(
                     aborted = true;
                     break;
                 };
-                if rec_len < 4 + std::mem::size_of::<AttributeSet>() || rec_end > buf.len() {
+                if rec_len < 4 + size_of::<AttributeSet>() {
                     aborted = true;
                     break;
                 }
-                let rec = &buf[pos..rec_end];
+                let Some(rec) = buf.get(pos..rec_end) else {
+                    aborted = true;
+                    break;
+                };
                 pos = rec_end;
 
                 seen += 1;
@@ -425,9 +430,7 @@ pub fn activity_walk(
                     if nr.dataoffset >= 0 && nr.length > 0 {
                         let nstart = off + nr.dataoffset as usize;
                         let nlen = (nr.length as usize).saturating_sub(1);
-                        if nstart.checked_add(nlen).is_some_and(|e| e <= rec.len()) {
-                            name_slice = Some(&rec[nstart..nstart + nlen]);
-                        }
+                        name_slice = nstart.checked_add(nlen).and_then(|end| rec.get(nstart..end));
                     }
                     off += std::mem::size_of::<AttrReference>();
                 }

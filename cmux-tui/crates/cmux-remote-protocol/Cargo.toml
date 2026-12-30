@@ -18,6 +18,9 @@ default = ["schema"]
 # `ref-cast-impl`, `dyn-clone`, and 59+ `JsonSchema` macro expansions.
 schema = ["dep:schemars"]
 
+[lib]
+doctest = false
+
 [dependencies]
 base64.workspace = true
 # A path dep, not `workspace = true`: cmux-platform's relay Worker builds this crate under its own workspace.

@@ -21,6 +21,14 @@ export type MachineCardComputer = {
 };
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+type MachineCardResult = {
+  card?: PickerCard;
+  dot?: { live: boolean; sleep?: "paused" | "resuming"; words: string };
+  model?: MachineCardModel;
+  wake?: () => void;
+};
+const EMPTY_MACHINE_CARD_RESULT: MachineCardResult = {};
+const EMPTY_WAKE_ACTIONS: NonNullable<PickerCard["actions"]> = [];
 
 /// The card and chip dot for a started chat on a Cloud machine (`computer`), nothing for any other
 /// chat. The account's record of the machine is its own row's, else the one named as the chat's
@@ -32,12 +40,7 @@ export function useMachineCard(
   computer: MachineCardComputer | undefined,
   enabled: boolean,
   call: Call = cloudMachinesHost,
-): {
-  card?: PickerCard;
-  dot?: { live: boolean; sleep?: "paused" | "resuming"; words: string };
-  model?: MachineCardModel;
-  wake?: () => void;
-} {
+): MachineCardResult {
   const t = useT();
   const machines = useCloudMachines();
   const cloud = enabled && computer?.kind === "cloud" ? computer : undefined;
@@ -46,15 +49,14 @@ export function useMachineCard(
     : undefined;
   const model = useMemo(() => {
     if (!cloud) return undefined;
-    const card = machineCard({
-      name: cloud.label,
-      ...(machine ? { machine } : {}),
-      ...(cloud.connected !== undefined ? { connected: cloud.connected } : {}),
-      ...(cloud.resources ? { resources: cloud.resources } : {}),
-    });
+    const input: Parameters<typeof machineCard>[0] = { name: cloud.label };
+    if (machine) input.machine = machine;
+    if (cloud.connected !== undefined) input.connected = cloud.connected;
+    if (cloud.resources) input.resources = cloud.resources;
+    const card = machineCard(input);
     return cloud.noReadings && card.usage.kind === "unread" ? { ...card, usage: { kind: "asleep" as const } } : card;
   }, [cloud, machine]);
-  if (!model) return {};
+  if (!model) return EMPTY_MACHINE_CARD_RESULT;
   const dot = machineCardDot(model.status);
   const wake =
     machine && model.status === "paused"
@@ -66,13 +68,14 @@ export function useMachineCard(
             run: () => void runCloudMachine(machine, call),
           },
         ]
-      : [];
-  return {
+      : EMPTY_WAKE_ACTIONS;
+  const result: MachineCardResult = {
     card: { header: <MachineCard model={model} />, actions: wake, continueOn: t("machineCard.continueOn") },
     model,
-    ...(wake[0] ? { wake: wake[0].run } : {}),
-    ...(dot && model.status ? { dot: { ...dot, words: machineStatusWord(model.status, t) } } : {}),
   };
+  if (wake[0]) result.wake = wake[0].run;
+  if (dot && model.status) result.dot = { ...dot, words: machineStatusWord(model.status, t) };
+  return result;
 }
 
 /// The name a machine shows (machineCardText.ts `machineDisplayName`): a Cloud machine whose name is a raw id reads as

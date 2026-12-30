@@ -375,7 +375,8 @@ pub fn reset_path_token(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
 
     let bytes = path.as_os_str().as_bytes();
-    let mut out = String::with_capacity("unix-hex:".len() + bytes.len().saturating_mul(2));
+    let mut out =
+        String::with_capacity("unix-hex:".len().saturating_add(bytes.len().saturating_mul(2)));
     out.push_str("unix-hex:");
     crate::sqlite_open::push_hex_lower(&mut out, bytes);
     out

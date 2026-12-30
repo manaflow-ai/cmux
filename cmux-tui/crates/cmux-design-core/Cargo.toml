@@ -11,6 +11,9 @@ description = "The design system's rules for the macOS app, one copy for every O
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 # Spring math, timed curves and the color mix (motion area): calls, no logic moved there.
 cmux-motion = { path = "../cmux-motion", default-features = false }

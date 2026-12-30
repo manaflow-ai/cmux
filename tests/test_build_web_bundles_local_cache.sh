@@ -151,4 +151,12 @@ if bad_out="$(TEST_STALE_INSPECTOR=1 "$SCRIPT" 2>&1)"; then
 fi
 echo "$bad_out" | grep -q "generated file is stale" || { echo "FAIL: missing stale inspector error: $bad_out"; exit 1; }
 
+# 7. When CMUX_WEB_BUNDLES_CACHE_DIR and CI_SHARED_CACHE_DIR are unset on a ci-step worker,
+# local_cache_dir falls back to $CMUX_CI_CACHE_DIR/cmux-web-bundles.
+resolved_cmux_ci="$(
+  env -u CMUX_WEB_BUNDLES_CACHE_DIR -u CI_SHARED_CACHE_DIR HOME="/tmp/ephem-home" CMUX_CI_CACHE_DIR="/fleet/cmux-ci/" \
+    bash -c 'set -euo pipefail; eval "$(awk '\''/^local_cache_dir\(\) \{/ {p=1} p {print} p && /^\}/ {exit}'\'' "$1")"; local_cache_dir' _ "$SCRIPT"
+)"
+[ "$resolved_cmux_ci" = "/fleet/cmux-ci/cmux-web-bundles" ] || { echo "FAIL: expected CMUX_CI_CACHE_DIR fallback, got: $resolved_cmux_ci"; exit 1; }
+
 echo "PASS: build-web-bundles.sh local cache hit, LRU pruning, opt-out, and parallel inspector check"

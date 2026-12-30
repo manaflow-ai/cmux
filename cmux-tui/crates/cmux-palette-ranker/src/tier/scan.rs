@@ -14,6 +14,11 @@ pub(super) struct TokenMatch {
     pub end: usize,
 }
 
+#[inline]
+fn start_penalty(start: usize) -> i64 {
+    i64::try_from(start.min(12)).unwrap_or(12)
+}
+
 /// Copies an all-ASCII `&[char]` token into a stack buffer; `None` if any char is non-ASCII.
 #[inline]
 pub(super) fn chars_to_ascii(token: &[char]) -> Option<SmallVec<[u8; 32]>> {
@@ -37,24 +42,50 @@ pub(super) fn substring_start_chars(
     if needle.len() > folded.len() {
         return None;
     }
-    let limit = folded.len() - needle.len() + 1;
+    let limit = folded.len().saturating_sub(needle.len()).saturating_add(1);
     if require_boundary {
         for (start, (&ch, &b)) in folded.iter().zip(bonuses).take(limit).enumerate() {
             if bonus_val(b) >= 7
                 && ch == first
-                && folded.get(start + 1..start + needle.len()) == Some(tail)
+                && folded.get(start.saturating_add(1)..start.saturating_add(needle.len()))
+                    == Some(tail)
             {
                 return Some(start);
             }
         }
     } else {
         for (start, &ch) in folded.iter().take(limit).enumerate() {
-            if ch == first && folded.get(start + 1..start + needle.len()) == Some(tail) {
+            if ch == first
+                && folded.get(start.saturating_add(1)..start.saturating_add(needle.len()))
+                    == Some(tail)
+            {
                 return Some(start);
             }
         }
     }
     None
+}
+
+/// Specialized score for a contiguous match of length `len` at `start`: every position matches
+/// consecutively, avoiding per-character equality checks and `token` reads.
+#[inline]
+fn contiguous_window_score(bonuses: &[u8], start: usize, len: usize) -> i64 {
+    let Some(bonus_win) = bonuses.get(start..start.saturating_add(len).min(bonuses.len())) else {
+        return start_penalty(start).saturating_neg();
+    };
+    let Some((&first_raw, rest)) = bonus_win.split_first() else {
+        return start_penalty(start).saturating_neg();
+    };
+    let first_bonus = i64::from(bonus_val(first_raw));
+    let run_bonus = first_bonus;
+    // First matched character gets 2x bonus + 16 base.
+    let mut score = 16i64.saturating_add(first_bonus.saturating_mul(2));
+    for &raw_bonus in rest {
+        let bonus = i64::from(bonus_val(raw_bonus)).max(run_bonus);
+        // Each consecutive match adds +5 run bonus + 16 base + bonus.
+        score = score.saturating_add(21i64.saturating_add(bonus));
+    }
+    score.saturating_sub(start_penalty(start))
 }
 
 #[inline]
@@ -65,51 +96,51 @@ fn window_score<T: Copy + Eq>(
     start: usize,
     end: usize,
 ) -> i64 {
-    let mut score = 0;
-    let mut token_index = 0;
-    let mut previous_match: i64 = -2;
-    let mut run_bonus = 0;
     let slice_end = end.saturating_add(1).min(folded.len()).min(bonuses.len());
     let (Some(folded_win), Some(bonus_win)) =
         (folded.get(start..slice_end), bonuses.get(start..slice_end))
     else {
-        return -(start.min(12) as i64);
+        return start_penalty(start).saturating_neg();
     };
-    for (offset, (&ch, &raw_bonus)) in folded_win.iter().zip(bonus_win).enumerate() {
+    let mut score = 0i64;
+    let mut token_index = 0usize;
+    let mut prev_matched = false;
+    let mut run_bonus = 0i64;
+    for (&ch, &raw_bonus) in folded_win.iter().zip(bonus_win) {
         let Some(&want) = token.get(token_index) else {
             break;
         };
-        let index = start + offset;
         if ch == want {
             let mut bonus = i64::from(bonus_val(raw_bonus));
-            if index as i64 == previous_match + 1 {
+            if prev_matched {
                 bonus = bonus.max(run_bonus);
-                score += 5;
+                score = score.saturating_add(5);
             } else {
                 run_bonus = bonus;
             }
             if token_index == 0 {
-                bonus *= 2;
+                bonus = bonus.saturating_mul(2);
             }
-            score += 16 + bonus;
-            previous_match = index as i64;
-            token_index += 1;
+            score = score.saturating_add(16i64.saturating_add(bonus));
+            prev_matched = true;
+            token_index = token_index.saturating_add(1);
         } else {
-            score -= if index as i64 == previous_match + 1 { 3 } else { 1 };
+            score = score.saturating_sub(if prev_matched { 3 } else { 1 });
+            prev_matched = false;
         }
     }
-    score - start.min(12) as i64
+    score.saturating_sub(start_penalty(start))
 }
 
 fn forward_window_end_chars(token: &[char], folded: &[char], start: usize) -> Option<usize> {
-    let mut token_index = 0;
+    let mut token_index = 0usize;
     let mut want = *token.first()?;
     for (offset, &scalar) in folded.get(start..)?.iter().enumerate() {
         if scalar == want {
-            token_index += 1;
+            token_index = token_index.saturating_add(1);
             match token.get(token_index) {
                 Some(&next) => want = next,
-                None => return Some(start + offset),
+                None => return Some(start.saturating_add(offset)),
             }
         }
     }
@@ -130,9 +161,9 @@ pub(super) fn token_score_bytes(
     }
     let has_word_start = text.word_start_mask & first_mask == first_mask;
     if has_word_start && let Some(start) = substring_start_bytes(token, bytes, &text.bonus, true) {
-        let end = start + token.len() - 1;
+        let end = start.saturating_add(token.len()).saturating_sub(1);
         return Some(TokenMatch {
-            score: window_score(token, bytes, &text.bonus, start, end),
+            score: contiguous_window_score(&text.bonus, start, token.len()),
             start,
             end,
         });
@@ -140,19 +171,23 @@ pub(super) fn token_score_bytes(
     let end = forward_window_end_bytes(token, bytes, 0)?;
     let mut start = reverse_window_start_bytes(token, bytes, end);
     let mut end = end;
-    let mut best = window_score(token, bytes, &text.bonus, start, end);
+    let mut best = if end.saturating_sub(start).saturating_add(1) == token.len() {
+        contiguous_window_score(&text.bonus, start, token.len())
+    } else {
+        window_score(token, bytes, &text.bonus, start, end)
+    };
     if has_word_start && text.bonus.get(start).is_some_and(|&b| bonus_val(b) < 9) {
-        let mut pos = 0;
+        let mut pos = 0usize;
         let mut alt_index = None;
         while pos < bytes.len() {
             let Some(tail) = bytes.get(pos..) else { break };
             let Some(rel) = memchr(first, tail) else { break };
-            let idx = pos + rel;
+            let idx = pos.saturating_add(rel);
             if idx != start && text.bonus.get(idx).is_some_and(|&b| bonus_val(b) >= 7) {
                 alt_index = Some(idx);
                 break;
             }
-            pos = idx + 1;
+            pos = idx.saturating_add(1);
         }
         if let Some(index) = alt_index
             && let Some(alternate_end) = forward_window_end_bytes(token, bytes, index)
@@ -193,15 +228,15 @@ pub(super) fn token_score(
             if has_word_start
                 && let Some(start) = substring_start_chars(token, chars, &text.bonus, true)
             {
-                let end = start + token.len() - 1;
+                let end = start.saturating_add(token.len()).saturating_sub(1);
                 return Some(TokenMatch {
-                    score: window_score(token, chars, &text.bonus, start, end),
+                    score: contiguous_window_score(&text.bonus, start, token.len()),
                     start,
                     end,
                 });
             }
             let end = forward_window_end_chars(token, chars, 0)?;
-            let mut token_index = token.len() - 1;
+            let mut token_index = token.len().saturating_sub(1);
             let mut start = end;
             if let Some(prefix) = chars.get(..=end) {
                 let mut want = token.get(token_index).copied();
@@ -211,7 +246,7 @@ pub(super) fn token_score(
                             start = index;
                             break;
                         }
-                        token_index -= 1;
+                        token_index = token_index.saturating_sub(1);
                         want = token.get(token_index).copied();
                     }
                 }
@@ -262,9 +297,12 @@ pub(super) fn has_substring(
             let Some((&first, tail)) = token.split_first() else {
                 return true;
             };
-            let limit = chars.len() - token.len() + 1;
+            let limit = chars.len().saturating_sub(token.len()).saturating_add(1);
             for (start, &ch) in chars.iter().take(limit).enumerate() {
-                if ch == first && chars.get(start + 1..start + token.len()) == Some(tail) {
+                if ch == first
+                    && chars.get(start.saturating_add(1)..start.saturating_add(token.len()))
+                        == Some(tail)
+                {
                     return true;
                 }
             }
@@ -281,20 +319,23 @@ fn keyword_level_bytes(needle: &[u8], haystack: &[u8], bonuses: &[u8], can_start
     if !can_start_word {
         return if has_substring_bytes(needle, haystack) { 2 } else { 0 };
     }
-    let limit = haystack.len() - needle.len() + 1;
+    let limit = haystack.len().saturating_sub(needle.len()).saturating_add(1);
     let mut contiguous = false;
-    let mut pos = 0;
+    let mut pos = 0usize;
     while pos < limit {
         let Some(search) = haystack.get(pos..limit) else { break };
         let Some(rel) = memchr(first, search) else { break };
-        let start = pos + rel;
-        if tail.is_empty() || haystack.get(start + 1..start + needle.len()) == Some(tail) {
+        let start = pos.saturating_add(rel);
+        if tail.is_empty()
+            || haystack.get(start.saturating_add(1)..start.saturating_add(needle.len()))
+                == Some(tail)
+        {
             if bonuses.get(start).is_some_and(|&b| bonus_val(b) >= 7) {
                 return 3;
             }
             contiguous = true;
         }
-        pos = start + 1;
+        pos = start.saturating_add(1);
     }
     if contiguous { 2 } else { 0 }
 }
@@ -327,10 +368,13 @@ pub(super) fn keyword_level(
             let Some((&first, tail)) = token.split_first() else {
                 return 3;
             };
-            let limit = chars.len() - token.len() + 1;
+            let limit = chars.len().saturating_sub(token.len()).saturating_add(1);
             if !can_start_word {
                 for (start, &ch) in chars.iter().take(limit).enumerate() {
-                    if ch == first && chars.get(start + 1..start + token.len()) == Some(tail) {
+                    if ch == first
+                        && chars.get(start.saturating_add(1)..start.saturating_add(token.len()))
+                            == Some(tail)
+                    {
                         return 2;
                     }
                 }
@@ -338,7 +382,10 @@ pub(super) fn keyword_level(
             }
             let mut contiguous = false;
             for (start, (&ch, &b)) in chars.iter().zip(&text.bonus).take(limit).enumerate() {
-                if ch == first && chars.get(start + 1..start + token.len()) == Some(tail) {
+                if ch == first
+                    && chars.get(start.saturating_add(1)..start.saturating_add(token.len()))
+                        == Some(tail)
+                {
                     if bonus_val(b) >= 7 {
                         return 3;
                     }
@@ -359,17 +406,17 @@ fn token_level_bytes(needle: &[u8], haystack: &[u8], bonuses: &[u8], can_start_w
     let Some(&first) = needle.first() else {
         return 3;
     };
-    let mut pos = 0;
+    let mut pos = 0usize;
     while pos < haystack.len() {
         let Some(search) = haystack.get(pos..) else { break };
         let Some(rel) = memchr(first, search) else { break };
-        let start = pos + rel;
+        let start = pos.saturating_add(rel);
         if bonuses.get(start).is_some_and(|&b| bonus_val(b) >= 7)
             && forward_window_end_bytes(needle, haystack, start).is_some()
         {
             return 1;
         }
-        pos = start + 1;
+        pos = start.saturating_add(1);
     }
     0
 }
@@ -428,13 +475,18 @@ pub(super) fn is_transposition_3<T: Copy + Eq>(token: &[T], word: &[T]) -> bool 
     (t0 == w1 && t1 == w0 && t2 == w2 && t0 != t1) || (t0 == w0 && t1 == w2 && t2 == w1 && t1 != t2)
 }
 
+#[inline]
+fn common_prefix_len<T: Eq>(a: &[T], b: &[T]) -> usize {
+    a.iter().zip(b).position(|(x, y)| x != y).unwrap_or_else(|| a.len().min(b.len()))
+}
+
 /// Whether `token` (length >= 4) is within one edit of `word`, `word[..token.len()]`, or
 /// `word[..token.len() + 1]` — computed in a single common-prefix pass.
 #[inline]
 pub(super) fn within_one_edit_of_word<T: Copy + Eq>(token: &[T], word: &[T]) -> bool {
     let tlen = token.len();
     let wlen = word.len();
-    if wlen + 1 < tlen {
+    if wlen.saturating_add(1) < tlen {
         return false;
     }
     if let (Some(&t0), Some(&t1), Some(&w0), Some(&w1)) =
@@ -446,11 +498,7 @@ pub(super) fn within_one_edit_of_word<T: Copy + Eq>(token: &[T], word: &[T]) -> 
     {
         return false;
     }
-    let mut i = 0;
-    let min_len = tlen.min(wlen);
-    while i < min_len && token.get(i) == word.get(i) {
-        i = i.saturating_add(1);
-    }
+    let i = common_prefix_len(token, word);
     if i == tlen {
         return true;
     }
@@ -491,11 +539,7 @@ pub(super) fn near_a_word_start<T: Copy + Eq>(token: &[T], word: &[T]) -> bool {
     {
         return false;
     }
-    let mut i = 0usize;
-    let min_len = tlen.min(wlen);
-    while i < min_len && token.get(i) == word.get(i) {
-        i = i.saturating_add(1);
-    }
+    let i = common_prefix_len(token, word);
     if i == tlen {
         return true;
     }
@@ -566,7 +610,7 @@ pub(super) fn push_matched_positions<T: Copy + Eq>(
     found: TokenMatch,
     positions: &mut SmallVec<[usize; 32]>,
 ) {
-    let mut matched = 0;
+    let mut matched = 0usize;
     if let Some(window) = haystack.get(found.start..=found.end) {
         for (offset, &ch) in window.iter().enumerate() {
             let Some(&want) = token.get(matched) else { break };

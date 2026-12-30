@@ -142,20 +142,28 @@ function slotLefts(chips: ReadonlyMap<string, HTMLElement>): Map<string, number>
 
 /// `ids` with `id` moved to `index` (counted without it).
 export function moved(ids: readonly string[], id: string, index: number): string[] {
-  const rest = ids.filter((other) => other !== id);
-  if (rest.length === ids.length) return [...ids];
+  const rest: string[] = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const other = ids[i]!;
+    if (other !== id) rest.push(other);
+  }
+  if (rest.length === ids.length) return rest;
   rest.splice(Math.max(0, Math.min(index, rest.length)), 0, id);
   return rest;
 }
 
 /// `list` with the attachment `id` moved to `index`: what a strip's `onReorder` does to the chips.
 export function reordered<T extends { id: string }>(list: readonly T[], id: string, index: number): T[] {
-  const byId = new Map(list.map((item) => [item.id, item]));
-  return moved(
-    list.map((item) => item.id),
-    id,
-    index,
-  ).map((key) => byId.get(key)!);
+  const rest: T[] = [];
+  let target: T | undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i]!;
+    if (item.id === id) target = item;
+    else rest.push(item);
+  }
+  if (target === undefined) return rest;
+  rest.splice(Math.max(0, Math.min(index, rest.length)), 0, target);
+  return rest;
 }
 
 /// Wires the strip's drag to reorder. `onReorder(id, index)` moves a chip (unset: chips stay put).
