@@ -194,6 +194,7 @@ fn parses_this_repository_setup_manifest() {
     assert_eq!(hint.prefer, Some(PlacementPreference::Devbox));
     assert!(hint.local_git_fetch_restricted);
 }
+
 #[test]
 fn parse_hint_supports_default_machine_and_fallback_machines() {
     let hint = parse_hint(

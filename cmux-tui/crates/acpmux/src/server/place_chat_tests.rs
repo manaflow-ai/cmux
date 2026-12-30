@@ -536,6 +536,7 @@ fn place_chat_ignores_peers_with_expired_or_failed_health_readings() {
         })
     );
 }
+
 #[test]
 fn place_chat_default_machine_and_fallback_machines_failover_in_order() {
     let repo = tempfile::tempdir().unwrap();
@@ -705,16 +706,11 @@ fn place_chat_local_builds_blocked_steers_idle_host_to_healthy_peer_or_cloud() {
         LocalBuildGuard, PlacementPreference, RepoPlacementHint,
     };
 
-    let guard_env = LocalBuildGuard {
-        blocked: true,
-        reason: Some("CMUX_LOCAL_BUILD_GUARD_ACTIVE=1".into()),
-        source: Some("env"),
-    };
-    let guard_caps = LocalBuildGuard {
-        blocked: true,
-        reason: Some("devbox0: interactive personal workstation".into()),
-        source: Some("host_capabilities"),
-    };
+    let guard_env = LocalBuildGuard::blocked("env", Some("CMUX_LOCAL_BUILD_GUARD_ACTIVE=1".into()));
+    let guard_caps = LocalBuildGuard::blocked(
+        "host_capabilities",
+        Some("devbox0: interactive personal workstation".into()),
+    );
 
     let params = json!({"where": "auto", "targets": [{"place": "cloud", "headroom": "room"}]});
     let steered = super::place_chat_decision_with_context(

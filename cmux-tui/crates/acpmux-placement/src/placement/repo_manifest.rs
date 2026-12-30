@@ -137,6 +137,13 @@ pub struct LocalBuildGuard {
     pub source: Option<&'static str>,
 }
 
+impl LocalBuildGuard {
+    /// Construct an active build guard from `source` with an optional detail `reason`.
+    pub fn blocked(source: &'static str, reason: Option<String>) -> Self {
+        Self { blocked: true, reason, source: Some(source) }
+    }
+}
+
 fn parse_machine_name(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_MACHINE_NAME_BYTES {
@@ -333,7 +340,7 @@ pub fn parse_host_capabilities(text: &str, current_host: &str) -> Option<LocalBu
                 s[..end].to_owned()
             }
         });
-    Some(LocalBuildGuard { blocked: true, reason, source: Some("host_capabilities") })
+    Some(LocalBuildGuard::blocked("host_capabilities", reason))
 }
 
 /// Resolve whether local builds are blocked on `current_host` from `CMUX_LOCAL_BUILD_GUARD_ACTIVE`
@@ -351,11 +358,7 @@ pub fn load_local_build_guard_from(
     env: impl Fn(&str) -> Option<String>,
 ) -> LocalBuildGuard {
     if env(LOCAL_BUILD_GUARD_ENV).as_deref().is_some_and(is_truthy_env) {
-        return LocalBuildGuard {
-            blocked: true,
-            reason: Some(format!("{LOCAL_BUILD_GUARD_ENV}=1")),
-            source: Some("env"),
-        };
+        return LocalBuildGuard::blocked("env", Some(format!("{LOCAL_BUILD_GUARD_ENV}=1")));
     }
 
     let candidate_paths = host_capabilities_paths(home, &env);
