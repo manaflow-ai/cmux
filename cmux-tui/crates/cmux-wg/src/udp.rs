@@ -11,6 +11,12 @@ const UDP: u8 = 17;
 const HOP_LIMIT: u8 = 64;
 
 #[inline]
+fn add_ones_complement(a: u64, b: u64) -> u64 {
+    let (sum, carry) = a.overflowing_add(b);
+    sum.wrapping_add(u64::from(carry))
+}
+
+#[inline]
 fn checksum_add(mut sum: u64, bytes: &[u8]) -> u64 {
     let (chunks, rem) = bytes.as_chunks::<8>();
     for chunk in chunks {
@@ -81,7 +87,7 @@ pub(crate) fn packet(source: SocketAddr, destination: SocketAddr, payload: &[u8]
         }
         _ => return Vec::new(),
     }
-    pseudo = pseudo.wrapping_add(u64::from(UDP).wrapping_add(u64::from(udp_len_u32)));
+    pseudo = add_ones_complement(pseudo, u64::from(UDP).wrapping_add(u64::from(udp_len_u32)));
     let udp_sum = checksum_add(checksum_add(pseudo, &udp_hdr), payload);
     let sum = match checksum_finish(udp_sum) {
         0 => 0xFFFF,

@@ -102,6 +102,16 @@ fn udp_packet_matches_legacy_bit_for_bit() {
     let zz = vec![0u8; 1024];
     assert_eq!(udp::packet(v4_src, v4_dst, &zz), legacy_udp_packet(v4_src, v4_dst, &zz));
     assert_eq!(udp::packet(v6_src, v6_dst, &zz), legacy_udp_packet(v6_src, v6_dst, &zz));
+    // IPv6 address pair whose 64-bit word sum equals u64::MAX (tests carry wrap on pseudo-header add).
+    let carry_src = SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1)), 1);
+    let carry_dst = SocketAddr::new(
+        IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0x05ff, 0xffff, 0xffff, 0xfffd)),
+        2,
+    );
+    assert_eq!(
+        udp::packet(carry_src, carry_dst, &[]),
+        legacy_udp_packet(carry_src, carry_dst, &[])
+    );
 }
 
 #[test]

@@ -4,6 +4,12 @@
 use super::TCP;
 
 #[inline]
+fn add_ones_complement(a: u64, b: u64) -> u64 {
+    let (sum, carry) = a.overflowing_add(b);
+    sum.wrapping_add(u64::from(carry))
+}
+
+#[inline]
 fn checksum_add_u64(mut sum: u64, bytes: &[u8]) -> u64 {
     let (chunks, rem) = bytes.as_chunks::<8>();
     for chunk in chunks {
@@ -62,7 +68,7 @@ pub(super) fn pure_ack(template: &[u8], seq: u32, ack: u32, window: u16) -> Opti
         ip_hdr.get_mut(4..6)?.copy_from_slice(&20u16.to_be_bytes());
         sum = checksum_add_u64(sum, ip_hdr.get(8..40)?);
     }
-    sum = sum.wrapping_add(u64::from(TCP).wrapping_add(20));
+    sum = add_ones_complement(sum, u64::from(TCP).wrapping_add(20));
     tcp.get_mut(4..8)?.copy_from_slice(&seq.to_be_bytes());
     tcp.get_mut(8..12)?.copy_from_slice(&ack.to_be_bytes());
     *tcp.get_mut(12)? = 5 << 4;
