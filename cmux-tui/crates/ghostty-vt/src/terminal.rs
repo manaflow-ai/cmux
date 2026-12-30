@@ -854,12 +854,18 @@ pub struct Terminal {
     prompt_semantic: PromptSemanticTracker,
     // Heap-pinned so the userdata pointer stays valid for the terminal's
     // lifetime.
-    callbacks: Box<Callbacks>,
+    callbacks: Box<CallbackState>,
+    clipboard_generation: Option<u64>,
     cursor_override: CursorOverrideTracker,
     palette_override: Box<PaletteOverrideTracker>,
     color_overrides: ColorOverrideTracker,
     c1_normalizer: C1Normalizer,
     empty_kitty_probe_filter: EmptyKittyProbeFilter,
+}
+
+struct CallbackState {
+    handlers: Callbacks,
+    clipboard: Option<String>,
 }
 
 enum PendingSequenceReplay<'a> {
@@ -1126,16 +1132,26 @@ struct C1Normalizer {
 }
 
 impl C1Normalizer {
+    // Track byte framing, not Unicode validity. Even malformed continuations
+    // must be treated identically by normalization and boundary probing.
+    fn advance(&mut self, byte: u8) -> bool {
+        if self.utf8_remaining != 0 && matches!(byte, 0x80..=0xbf) {
+            self.utf8_remaining -= 1;
+            return true;
+        }
+        self.utf8_remaining = match byte {
+            0xc2..=0xdf => 1,
+            0xe0..=0xef => 2,
+            0xf0..=0xf4 => 3,
+            _ => 0,
+        };
+        false
+    }
+
     fn normalize<'a>(&mut self, data: &'a [u8]) -> Cow<'a, [u8]> {
         let mut output: Option<Vec<u8>> = None;
         for (index, &byte) in data.iter().enumerate() {
-            let continuation = if self.utf8_remaining != 0 && matches!(byte, 0x80..=0xbf) {
-                self.utf8_remaining -= 1;
-                true
-            } else {
-                self.utf8_remaining = 0;
-                false
-            };
+            let continuation = self.advance(byte);
             let replacement = (!continuation).then_some(byte).and_then(|byte| match byte {
                 0x90 => Some(b'P'),
                 0x98 => Some(b'X'),
@@ -1154,14 +1170,6 @@ impl C1Normalizer {
                 output.extend_from_slice(&[0x1b, replacement]);
             } else if let Some(output) = output.as_mut() {
                 output.push(byte);
-            }
-            if !continuation {
-                self.utf8_remaining = match byte {
-                    0xc2..=0xdf => 1,
-                    0xe0..=0xef => 2,
-                    0xf0..=0xf4 => 3,
-                    _ => 0,
-                };
             }
         }
         output.map(Cow::Owned).unwrap_or(Cow::Borrowed(data))
@@ -2019,7 +2027,7 @@ unsafe extern "C" fn write_pty_trampoline(
     data: *const u8,
     len: usize,
 ) {
-    let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
+    let callbacks = unsafe { &mut (*(userdata as *mut CallbackState)).handlers };
     if let Some(f) = callbacks.on_pty_write.as_mut() {
         let bytes = if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
         f(bytes);
@@ -2030,17 +2038,47 @@ unsafe extern "C" fn title_changed_trampoline(
     _terminal: sys::GhosttyTerminal,
     userdata: *mut c_void,
 ) {
-    let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
+    let callbacks = unsafe { &mut (*(userdata as *mut CallbackState)).handlers };
     if let Some(f) = callbacks.on_title_changed.as_mut() {
         f();
     }
 }
 
 unsafe extern "C" fn bell_trampoline(_terminal: sys::GhosttyTerminal, userdata: *mut c_void) {
-    let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
+    let callbacks = unsafe { &mut (*(userdata as *mut CallbackState)).handlers };
     if let Some(f) = callbacks.on_bell.as_mut() {
         f();
     }
+}
+
+// Ghostty handles split sequences, decodes base64 and never forwards reads.
+// The borrowed representation is only valid during this synchronous call.
+unsafe extern "C" fn clipboard_write_trampoline(
+    _terminal: sys::GhosttyTerminal,
+    userdata: *mut c_void,
+    write: *const sys::GhosttyClipboardWrite,
+) -> sys::GhosttyClipboardWriteResult {
+    let write = unsafe { &*write };
+    if write.location != sys::GHOSTTY_CLIPBOARD_LOCATION_STANDARD || write.contents_len != 1 {
+        return sys::GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
+    }
+    let content = unsafe { &*write.contents };
+    if content.mime.len != b"text/plain".len()
+        || content.data.len == 0
+        || content.data.len > 1024 * 1024
+    {
+        return sys::GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
+    }
+    let mime = unsafe { std::slice::from_raw_parts(content.mime.ptr, content.mime.len) };
+    if mime != b"text/plain" {
+        return sys::GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
+    }
+    let data = unsafe { std::slice::from_raw_parts(content.data.ptr, content.data.len) };
+    let Ok(text) = std::str::from_utf8(data) else {
+        return sys::GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA;
+    };
+    unsafe { (*userdata.cast::<CallbackState>()).clipboard = Some(text.to_owned()) };
+    sys::GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS
 }
 
 impl Terminal {
@@ -2071,14 +2109,15 @@ impl Terminal {
             mouse_mode_change_detector: MouseModeChangeDetector::default(),
             vt_boundary: VtBoundaryTracker::default(),
             prompt_semantic: PromptSemanticTracker::default(),
-            callbacks: Box::new(callbacks),
+            callbacks: Box::new(CallbackState { handlers: callbacks, clipboard: None }),
+            clipboard_generation: None,
             cursor_override: CursorOverrideTracker::default(),
             palette_override: Box::default(),
             color_overrides: ColorOverrideTracker::default(),
             c1_normalizer: C1Normalizer::default(),
             empty_kitty_probe_filter: EmptyKittyProbeFilter,
         };
-        let userdata = &mut *term.callbacks as *mut Callbacks as *mut c_void;
+        let userdata = &mut *term.callbacks as *mut CallbackState as *mut c_void;
         unsafe {
             sys::ghostty_terminal_set(raw, sys::GHOSTTY_TERMINAL_OPT_USERDATA, userdata);
             sys::ghostty_terminal_set(
@@ -2149,6 +2188,28 @@ impl Terminal {
         self.ensure_history_anchor();
     }
 
+    /// Only join live clipboard fragments from the same uninterrupted authorization.
+    pub fn write_live_output(&mut self, data: &[u8], generation: u64) -> Option<String> {
+        let _ = self.feed_vt(data, Some(generation));
+        self.callbacks.clipboard.take()
+    }
+
+    fn feed_clipboard_enabled(&mut self, data: &[u8]) {
+        unsafe {
+            sys::ghostty_terminal_set(
+                self.raw,
+                sys::GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+                clipboard_write_trampoline as *const c_void,
+            );
+            sys::ghostty_terminal_vt_write(self.raw, data.as_ptr(), data.len());
+            sys::ghostty_terminal_set(
+                self.raw,
+                sys::GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+                ptr::null(),
+            );
+        }
+    }
+
     /// Feed VT-encoded bytes (pty output) into the terminal.
     pub fn vt_write(&mut self, data: &[u8]) {
         let _ = self.vt_write_with_normalized(data);
@@ -2162,6 +2223,10 @@ impl Terminal {
     /// Process hosts should publish this returned stream so every frontend
     /// parses the same bytes as the authoritative terminal.
     pub fn vt_write_with_normalized<'a>(&mut self, data: &'a [u8]) -> Cow<'a, [u8]> {
+        self.feed_vt(data, None)
+    }
+
+    fn feed_vt<'a>(&mut self, data: &'a [u8], generation: Option<u64>) -> Cow<'a, [u8]> {
         if data.is_empty() {
             return Cow::Borrowed(data);
         }
@@ -2170,6 +2235,17 @@ impl Terminal {
         let history_anchor_missing = previous_history_rows > 0 && self.history_anchor.is_null();
         let normalized = self.c1_normalizer.normalize(data);
         let normalized = self.empty_kitty_probe_filter.write(normalized);
+        // An ESC dispatches any pending OSC and starts a new escape. Feed it
+        // with capture off after replay or a focus change, then allow the rest of
+        // this same frame. C1 introducers have already been normalized to ESC.
+        let capture_from = generation.and_then(|current| {
+            if self.clipboard_generation == Some(current) || self.vt_boundary.is_safe() {
+                Some(0)
+            } else {
+                normalized.iter().position(|&byte| byte == 0x1b).map(|i| i + 1)
+            }
+        });
+        self.clipboard_generation = capture_from.and(generation);
         self.kitty_inflight.write(&normalized);
         self.vt_boundary.feed(&normalized);
         self.prompt_semantic.feed(&normalized);
@@ -2177,7 +2253,13 @@ impl Terminal {
         self.palette_override.write(&normalized);
         self.color_overrides.write(&normalized);
         let mouse_modes_may_have_changed = self.mouse_mode_change_detector.write(&normalized);
-        unsafe { sys::ghostty_terminal_vt_write(self.raw, normalized.as_ptr(), normalized.len()) };
+        let (plain, capture) = normalized.split_at(capture_from.unwrap_or(normalized.len()));
+        if !plain.is_empty() {
+            unsafe { sys::ghostty_terminal_vt_write(self.raw, plain.as_ptr(), plain.len()) };
+        }
+        if !capture.is_empty() {
+            self.feed_clipboard_enabled(capture);
+        }
         let history_rows = self.scrollback_rows();
         let history_anchor_evicted = !self.history_anchor.is_null()
             && !unsafe { sys::ghostty_tracked_grid_ref_has_value(self.history_anchor) };
@@ -2194,6 +2276,33 @@ impl Terminal {
             self.refresh_mouse_mode_revision();
         }
         normalized
+    }
+
+    /// Stop at ground or the ESC that interrupts a sequence. In the latter
+    /// case the caller must preserve that ESC for the next command.
+    pub fn vt_prefix_to_boundary(&self, bytes: &[u8]) -> usize {
+        if self.vt_stream_is_ground() {
+            return 0;
+        }
+        // Advance only a copy of the parser state, not the pending replay buffer.
+        let mut probe = VtBoundaryTracker {
+            state: self.vt_boundary.state,
+            utf8_remaining: self.vt_boundary.utf8_remaining,
+            utf8_next: self.vt_boundary.utf8_next,
+            ..Default::default()
+        };
+        let mut normalizer = C1Normalizer { utf8_remaining: self.c1_normalizer.utf8_remaining };
+        for (index, &byte) in bytes.iter().enumerate() {
+            if byte == 0x1b {
+                return index + 1 + usize::from(bytes.get(index + 1) == Some(&b'\\'));
+            }
+            normalizer.advance(byte);
+            probe.feed_byte(byte);
+            if probe.is_safe() && normalizer.utf8_remaining == 0 {
+                return index + 1;
+            }
+        }
+        bytes.len()
     }
 
     /// Whether the persistent VT stream has no incomplete control sequence or
@@ -4793,6 +4902,11 @@ impl Drop for Terminal {
                 ptr::null(),
             );
             sys::ghostty_terminal_set(self.raw, sys::GHOSTTY_TERMINAL_OPT_BELL, ptr::null());
+            sys::ghostty_terminal_set(
+                self.raw,
+                sys::GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+                ptr::null(),
+            );
             sys::ghostty_terminal_free(self.raw);
         }
     }

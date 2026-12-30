@@ -10387,6 +10387,7 @@ impl App {
             self.machine_selection_generation =
                 self.machine_selection_generation.wrapping_add(1).max(1);
             self.machine_selection_intent = Some(machine);
+            self.sync_clipboard_surface();
             // A fresh aim starts with a fresh interstitial, not the last
             // attempt's progress message.
             if let Some(ui) = self.machine_ui.as_mut() {
@@ -11221,6 +11222,7 @@ impl App {
     }
 
     fn shutdown_background_workers(&mut self) {
+        self.clear_clipboard_surface();
         if let Some(stop) = self.status_command_worker_stop.take() {
             stop.raise();
         }
@@ -12056,6 +12058,7 @@ impl App {
         }
         let notice = update.notice.clone();
         self.machine_ui = Some(update);
+        self.sync_clipboard_surface();
         self.machine_pointer_context_cache = None;
         self.reconcile_workspace_rail_selection();
         if let Some(error) = guard_error {
@@ -12219,12 +12222,19 @@ impl App {
         self.pty_input.activate_session_generation(generation);
         self.session_generation = generation;
         self.last_frontend_presentation = None;
+        // Pooled sessions keep receiving PTY output after their worker stops.
+        // Revoke synchronously, not through the ordered config mutation queue.
+        self.clear_clipboard_surface();
         let previous_session = std::mem::replace(&mut self.session, session);
         let previous_worker = self.session_event_worker.replace(event_worker);
         self.mux_titles = mux_titles;
         self.mux_recovery_generation = mux_recovery_generation;
         self.session_label = label;
+        self.clear_clipboard_surface();
         self.reset_session_presentation(tree);
+        if session_available {
+            self.sync_clipboard_surface();
+        }
         if let Some(worker) = self.session_event_worker.as_ref() {
             worker.activate();
         }
@@ -12358,6 +12368,7 @@ impl App {
         // reuses the same selection intent, so select_machine_intent
         // will not clear it.
         machine.clear_connection_progress(active);
+        self.clear_clipboard_surface();
         true
     }
 
@@ -14497,6 +14508,7 @@ impl App {
         self.session.apply_config(config.clone());
         self.sidebar_view = config.sidebar.view;
         self.config = config;
+        self.sync_clipboard_surface();
         let valid_view_ids =
             self.config.sidebar.views.iter().map(|view| view.id.clone()).collect::<HashSet<_>>();
         self.projection_rails.retain(|id, _| valid_view_ids.contains(id));
@@ -15834,6 +15846,20 @@ impl App {
                 Ok(RenderAction::Draw)
             }
             AppEvent::Mux(MuxEvent::SurfaceOutput(id)) => {
+                if self.config.pane.allow_clipboard_write
+                    && let Session::Remote(remote) = &self.session.inner
+                {
+                    if self.host_focused
+                        && self.session_available()
+                        && self.active_surface() == Some(id)
+                    {
+                        if let Some(text) = remote.take_clipboard_write(id) {
+                            self.copy_text_to_clipboard(&text);
+                        }
+                    } else {
+                        self.sync_clipboard_surface();
+                    }
+                }
                 self.graphics_dirty_surfaces.insert(id);
                 if self.sidebar_plugin_surface == Some(id) {
                     return Ok(RenderAction::Paint);
@@ -16352,6 +16378,7 @@ impl App {
                 // The layout frame below acks a done agent tab the person
                 // now sees (done-until-seen).
                 self.host_focused = true;
+                self.sync_clipboard_surface();
                 self.advance_pointer_focus_generation();
                 self.reassert_scoped_host_terminal_state();
                 self.reassert_visible_surface_sizes();
@@ -16359,6 +16386,7 @@ impl App {
             }
             TerminalInput::FocusLost => {
                 self.host_focused = false;
+                self.clear_clipboard_surface();
                 let action = if self.cancel_pointer_interaction() {
                     RenderAction::Draw
                 } else {
@@ -17132,8 +17160,24 @@ impl App {
         }
     }
 
+    fn clear_clipboard_surface(&self) {
+        if let Session::Remote(remote) = &self.session.inner {
+            remote.set_clipboard_surface(None);
+        }
+    }
+
+    fn sync_clipboard_surface(&self) {
+        if let Session::Remote(remote) = &self.session.inner {
+            let enabled = self.config.pane.allow_clipboard_write
+                && self.host_focused
+                && self.session_available();
+            remote.set_clipboard_surface(if enabled { self.active_surface() } else { None });
+        }
+    }
+
     fn claim_active_terminal_geometry(&mut self, force: bool) {
         self.report_client_focus();
+        self.sync_clipboard_surface();
         let terminal = self.tree.active_screen().and_then(|screen| {
             let pane = screen.panes.iter().find(|pane| pane.id == screen.active_pane)?;
             let tab = pane.tabs.get(pane.active_tab)?;
@@ -46435,6 +46479,51 @@ mod tests {
             format!("{}: candidate refused", localization::catalog().sidebar.machine_action_failed);
         assert_eq!(app.status_message.as_deref(), Some(expected.as_str()));
         assert!(!app.quit);
+    }
+
+    #[test]
+    fn clipboard_write_cannot_survive_a_cached_machine_switch() {
+        let (session, _) = crate::session::test_remote_session_with_unleased_view_surface(7);
+        let Session::Remote(remote) = session.clone() else { unreachable!() };
+        let mut app = test_app(session);
+        app.config.pane.allow_clipboard_write = true;
+        app.tree = notify_tree(7, false);
+        app.claim_active_terminal_geometry(false);
+        remote.test_clipboard_output(7, "before switch");
+        assert_eq!(remote.take_clipboard_write(7).as_deref(), Some("before switch"));
+        remote.test_clipboard_output(7, "queued");
+        let next = pending_machine_replacement(&app, 1, "second");
+        app.install_prepared_machine_session(next.action.session, false);
+        assert_eq!(remote.take_clipboard_write(7), None);
+        remote.test_clipboard_output(7, "while cached");
+        assert_eq!(remote.take_clipboard_write(7), None);
+
+        let generation = app.session_generation + 1;
+        let (session, event_worker, mux_titles, mux_recovery_generation) = prepare_ordered_session(
+            Session::Remote(remote.clone()),
+            app.pty_input.sender(),
+            app.app_events.clone(),
+            generation,
+            None,
+        )
+        .unwrap();
+        app.install_prepared_machine_session(
+            super::PreparedMachineSession {
+                session,
+                event_worker,
+                generation,
+                mux_titles,
+                mux_recovery_generation,
+                tree: notify_tree(7, false),
+                label: "first".into(),
+                session_available: true,
+                machine: None,
+            },
+            false,
+        );
+        assert_eq!(remote.take_clipboard_write(7), None);
+        remote.test_clipboard_output(7, "fresh");
+        assert_eq!(remote.take_clipboard_write(7).as_deref(), Some("fresh"));
     }
 
     #[test]
