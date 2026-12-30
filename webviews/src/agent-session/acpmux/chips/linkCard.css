@@ -25,6 +25,11 @@
 .cv-link-preview__target{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--agent-muted);font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing)}
 /* Every link's hover card is the shared liquid glass (.ui-glass) with the tooltip's shadow. */
 .cv-link-preview.ui-card{border:var(--cmux-hairline) solid transparent;--glass-elevation:var(--tooltip-shadow,var(--elevation-2))}
+/* Every link's card fades in and out (Leo, 2026-12-16: "help! our hover previews for links and such are slower + dont have animation"): opacity only, so the blur under it stays put (LinkHoverCard.tsx). It arrives on the micro step and leaves on the quick one; motion off draws it at once. */
+.ui-tooltip.ui-card.cv-link-preview{transition:opacity var(--cmux-motion-micro,120ms) var(--cmux-ease-out,ease-out)}
+.ui-tooltip.ui-card.cv-link-preview[data-starting-style]{opacity:0}
+.ui-tooltip.ui-card.cv-link-preview[data-ending-style]{opacity:0;transition-duration:var(--cmux-motion-quick,80ms);transition-timing-function:var(--cmux-ease-in,ease-in)}
+:root:is([data-agent-motion="off"],[data-cmux-motion="off"]) .ui-tooltip.ui-card.cv-link-preview{transition:none}
 .acpmux-pr-card__body{display:grid;gap:calc(var(--ds-space-2) + var(--grid-half-step));font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing);font-variant-numeric:tabular-nums}
 .acpmux-pr-card__titleRow{display:flex;align-items:flex-start;gap:var(--ds-space-2);min-width:0}
 .acpmux-pr-card__titleRow>.acpmux-pr-card__glyph{margin-top:4px}

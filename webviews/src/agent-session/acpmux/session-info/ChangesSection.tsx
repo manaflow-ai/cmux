@@ -18,7 +18,7 @@ import { Tooltip } from "../../../ui/Tooltip";
 import { GitHubMark } from "../conversation/icons";
 import { LinkHoverCard } from "../chips/LinkHoverCard";
 import { useSiteInfo } from "../chips/linkStore";
-import { useHoverCard } from "../chips/useHoverCard";
+import { useLinkHoverCard } from "../chips/useHoverCard";
 import type { SummaryPullRequest } from "../summary/sessionSummary";
 import { PullRequestGlyph } from "./PullRequestGlyph";
 import type { PullRequestGlyphState } from "./pullRequestGlyphModel";
@@ -127,7 +127,7 @@ function PullRequestRow({
   onDismiss?: (url: string) => void;
 }) {
   const t = useT();
-  const hover = useHoverCard();
+  const hover = useLinkHoverCard();
   const site = useSiteInfo(pr.url);
   const [anchor, setAnchor] = useState<HTMLAnchorElement | null>(null);
   const card = useId();
