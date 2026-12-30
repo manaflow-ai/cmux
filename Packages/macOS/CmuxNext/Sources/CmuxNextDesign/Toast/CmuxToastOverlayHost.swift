@@ -35,6 +35,8 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         var entries: [Entry] = []
         /// Toasts fading out, still drawn: the room under them is kept until their fade ends.
         var fading: [ObjectIdentifier: CmuxToastView] = [:]
+        /// Where the views under the toasts last heard the toasts rest (``settled(_:in:duration:)``); nil inside: none.
+        var told: NSRect?? = .none
 
         init(window: NSWindow) { self.window = window }
     }
@@ -368,6 +370,11 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
 
     private func settled(_ stack: Stack, in window: NSWindow, duration: TimeInterval) {
         let rect = toastsRect(in: window)
+        // The views under the toasts already know this rest: a live resize relayouts the toasts twice a frame (the
+        // window's geometry, then the composer's move), and each pass walked the whole view tree to tell them again.
+        // A view that comes into the window later hears through `CmuxToastAvoidance.reservingViewMoved`.
+        if case .some(let told) = stack.told, told == rect { return }
+        stack.told = .some(rect)
         CmuxToastAvoidance.reservingViews(in: window).forEach { $0.toastsSettled(in: rect, duration: duration) }
     }
 
@@ -379,6 +386,8 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
     /// as a restack does (``CmuxToastAvoidance/avoidanceChanged(in:)`` calls it for its window).
     public func reanchor(in window: NSWindow) {
         guard let stack = stacks[ObjectIdentifier(window)], stack.window === window else { return }
-        relayout(stack, in: window, sizing: false, animated: true)
+        // In a live resize the toasts follow the window frame by frame (the geometry relayout places them too); a slide
+        // started every frame only lags them.
+        relayout(stack, in: window, sizing: false, animated: !window.inLiveResize)
     }
 }

@@ -413,6 +413,30 @@ struct CmuxToastOverlayHostTests {
         #expect(late.reports.last == shown)
         handle.dismiss()
     }
+
+    /// A relayout that leaves the toasts where they rest tells no one again (a live resize relayouts them twice a
+    /// frame, and each telling walked the window's whole view tree); a move that changes their rest still does.
+    @Test func aRelayoutThatLeavesTheToastsInPlaceTellsNoOne() throws {
+        let host = CmuxToastOverlayHost()
+        let center = CmuxToastCenter(host: host)
+        let window = Self.window()
+        defer { Self.close(window) }
+        let chat = ReservingSpy(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        try #require(window.contentView).addSubview(chat)
+        let handle = center.show(CmuxToast(id: "saved", message: "Saved", duration: CmuxToast.untilClosed), in: window)
+        let told = chat.reports.count
+        #expect(told > 0)
+        host.reanchor(in: window)
+        host.reanchor(in: window)
+        #expect(chat.reports.count == told)
+
+        let composer = AvoidedView(frame: NSRect(x: 150, y: 0, width: 300, height: 60))
+        try #require(window.contentView).addSubview(composer)
+        host.reanchor(in: window)
+        #expect(chat.reports.count == told + 1)
+        #expect(chat.reports.last == host.toastsRect(in: window))
+        handle.dismiss()
+    }
 }
 
 @MainActor
