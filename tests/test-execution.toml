@@ -2367,6 +2367,10 @@ path = "tests/test_compose_stable_appcast.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_restore_stable_appcast.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_stable_candidate_preview.py"
 lane = "linux-guard"
 

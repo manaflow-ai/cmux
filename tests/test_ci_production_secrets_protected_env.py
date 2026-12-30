@@ -62,6 +62,7 @@ RELEASE_JOBS = {
     "repair-v0-64-25-helper-rpaths.yml": ["repair"],
     "iroh-release-gate.yml": ["simulator-e2e"],
     "repair-nightly-appcast-content-types.yml": ["repair"],
+    "restore-stable-appcast.yml": ["restore"],
     "update-homebrew.yml": ["update-cask"],
 }
 
