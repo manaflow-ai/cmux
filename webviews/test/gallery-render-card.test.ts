@@ -11,6 +11,7 @@ import {
   assembleCardHtml,
   buildGalleryCard,
   detectGalleryHost,
+  parseOmitLazyDeps,
   parseRenderCardArgs,
   readCardSourceState,
   resolveHostModulePath,
@@ -160,6 +161,36 @@ describe("gallery render-card CLI and HTML assembler", () => {
     expect(result.html).toStartWith("<!doctype html>");
     expect(result.html).not.toMatch(/<script[^>]+src=/i);
     expect(result.html).not.toMatch(/<link[^>]+href=/i);
+  }, 30_000);
+
+  test("parseOmitLazyDeps defaults to empty and parses explicit gallery-card-omit directives", () => {
+    expect([...parseOmitLazyDeps('export default componentEntry({ id: "x" })')]).toEqual([]);
+    expect([
+      ...parseOmitLazyDeps(
+        "// gallery-card-omit: katex, shiki, chat-fonts, emoji, model-catalog, github-refs\nexport default {};",
+      ),
+    ]).toEqual(["katex", "shiki", "chat-fonts", "emoji", "model-catalog", "github-refs"]);
+    expect([...parseOmitLazyDeps("// gallery-card-omit: katex, unknown\nexport default {};")]).toEqual(["katex"]);
+  });
+
+  test("buildGalleryCard bundles agent-pane.queued-bubbles-replay with real UserBubble under 1 MiB", async () => {
+    const result = await buildGalleryCard(parseRenderCardArgs(["agent-pane.queued-bubbles-replay/pr-82619"]));
+    expect(result.entry).toBe("agent-pane.queued-bubbles-replay");
+    expect(result.variant).toBe("pr-82619");
+    expect(result.host).toBe("component");
+    expect(result.bytes).toBeLessThanOrEqual(DEFAULT_MAX_HTML_BYTES);
+    const b64 = /atob\("([^"]+)"\)/.exec(result.html)?.[1];
+    expect(b64).toBeTruthy();
+    const payload = JSON.parse(gunzipSync(Buffer.from(b64!, "base64")).toString("utf8")) as {
+      css: string;
+      js: string;
+    };
+    expect(payload.css).toContain(".cv-user__bubble");
+    expect(payload.css).toContain(".cv-annotation-layer");
+    expect(payload.js).toContain("cv-user__stop-send");
+    expect(payload.js).toContain("PR #82619");
+    expect(payload.js).toContain("PR #82709");
+    expect(payload.js).toContain("Before (#82219)");
   }, 30_000);
 
   test("resolveHostModulePath resolves every non-component host module inside webviews/src", () => {
