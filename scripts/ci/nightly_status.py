@@ -20,6 +20,7 @@ GitHub reads go through `gh api` (about 6 calls); nothing is written to GitHub.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -114,11 +115,12 @@ def culprit(klass: str, published: str, failed_sha: str) -> dict:
     if klass == FFI_DRIFT and (ROOT / "scripts/cmux-next/check-app-ffi-pin.sh").exists():
         specs = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/check-app-ffi-pin.sh"), "--list-inputs"],
                                capture_output=True, text=True).stdout.split()
-        sha = git("log", "-1", "--format=%H", failed_sha, "--", *specs) if specs else ""
-        if sha:
-            line = git("log", "-1", "--format=%h|%an|%cI|%s", sha).split("|", 3)
-            return {"sha": sha, "short": line[0], "author": line[1], "date": line[2], "subject": line[3][:90],
-                    "why": "the newest change to the app FFI inputs, whose release the build needs"}
+        raw = git("log", "-1", "--format=%H|%h|%an|%cI|%s", failed_sha, "--", *specs) if specs else ""
+        if raw:
+            line = raw.split("|", 4)
+            if len(line) == 5:
+                return {"sha": line[0], "short": line[1], "author": line[2], "date": line[3], "subject": line[4][:90],
+                        "why": "the newest change to the app FFI inputs, whose release the build needs"}
     rows = git("log", "--first-parent", "--format=%h|%an|%cI|%s", f"{published}..{failed_sha}").splitlines()
     authors = sorted({r.split("|")[1] for r in rows if "|" in r})
     return {"range": f"{published[:12]}..{failed_sha[:12]}", "commits": len(rows), "authors": authors,
@@ -127,14 +129,18 @@ def culprit(klass: str, published: str, failed_sha: str) -> dict:
 
 def status(repo: str, gh: Gh = gh_json, text: Gh = gh_text, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
-    release = gh(f"repos/{repo}/releases/tags/nightly-next")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        release_fut = pool.submit(gh, f"repos/{repo}/releases/tags/nightly-next")
+        tip_fut = pool.submit(gh, f"repos/{repo}/branches/feat-cmux-next")
+        runs_fut = pool.submit(gh, f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch=nightly-next&per_page=15")
+        release = release_fut.result()
+        tip = tip_fut.result()["commit"]
+        runs = runs_fut.result()["workflow_runs"]
     found = PUBLISHED_RE.search(release.get("body") or "")
     published = found.group(1) if found else ""
     dmgs = sorted(((a["updated_at"], m.group(1)) for a in release.get("assets", []) if (m := DMG_RE.search(a["name"]))))
     published_at, build = dmgs[-1] if dmgs else ("", "")
-    tip = gh(f"repos/{repo}/branches/feat-cmux-next")["commit"]
     waiting = gh(f"repos/{repo}/compare/{published}...{tip['sha']}").get("ahead_by") if published else None
-    runs = gh(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch=nightly-next&per_page=15")["workflow_runs"]
     out: dict[str, Any] = {
         "published": {"build": build, "sha": published, "at": published_at,
                       "age_h": round((now - parse(published_at)).total_seconds() / 3600, 1) if published_at else None},

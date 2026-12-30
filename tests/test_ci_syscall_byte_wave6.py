@@ -273,5 +273,194 @@ class MigratedKeepAlivePoolTests(unittest.TestCase):
         self.assertEqual(train.http_get(f"{base}/verdict.json"), b'{"ok":true}')
 
 
+class Wave153NightlyAndIosSimParallelTests(unittest.TestCase):
+    def test_nightly_next_ring_retag_and_legacy_fetch_verdicts_concurrently(self):
+        ring = _load("wave153_nightly_next_ring", "nightly_next_ring.py")
+        feed_xml = (
+            '<?xml version="1.0"?><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>'
+            "<item><sparkle:version>200</sparkle:version><sparkle:channel>cmux-next-dev</sparkle:channel></item>"
+            "<item><sparkle:version>100</sparkle:version><sparkle:channel>cmux-next-dev</sparkle:channel></item>"
+            "</channel></rss>"
+        )
+        retag_barrier = threading.Barrier(2)
+
+        def retag_verdict(build: str):
+            retag_barrier.wait(timeout=5.0)
+            return "pass" if build == "100" else None
+
+        new_xml, summary = ring.retag(feed_xml, "on", retag_verdict)
+        self.assertEqual(summary["channels"], {"200": "cmux-next-dev", "100": "cmux-next"})
+        self.assertTrue(summary["changed"])
+        self.assertIn("<sparkle:channel>cmux-next</sparkle:channel>", new_xml)
+
+        legacy_barrier = threading.Barrier(2)
+
+        def legacy_verdict(build: str):
+            legacy_barrier.wait(timeout=5.0)
+            return "pass" if build == "100" else None
+
+        new_item = (
+            '<?xml version="1.0"?><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>'
+            "<item><sparkle:version>200</sparkle:version></item></channel></rss>"
+        )
+        cur_item = (
+            '<?xml version="1.0"?><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>'
+            "<item><sparkle:version>100</sparkle:version></item></channel></rss>"
+        )
+        _, leg_summary = ring.legacy(new_item, cur_item, "on", legacy_verdict)
+        self.assertEqual(leg_summary["channels"], {"200": "cmux-next-dev", "100": "cmux-next"})
+
+    def test_nightly_status_overlaps_three_initial_reads_and_folds_ffi_git_log(self):
+        import datetime as dt
+
+        ns = _load("wave153_nightly_status", "nightly_status.py")
+        pub = "a" * 40
+        tip = "b" * 40
+        barrier = threading.Barrier(3)
+
+        def fake_gh(path: str):
+            if path.endswith("/releases/tags/nightly-next"):
+                barrier.wait(timeout=5.0)
+                return {
+                    "body": f"cmux-published-sha: {pub}",
+                    "assets": [{"name": "cmux-nightly-next-macos-arm64-77.dmg", "updated_at": "2026-12-29T10:00:00Z"}],
+                }
+            if path.endswith("/branches/feat-cmux-next"):
+                barrier.wait(timeout=5.0)
+                return {"commit": {"sha": tip, "commit": {"committer": {"date": "2026-12-29T12:00:00Z"}}}}
+            if "/actions/workflows/" in path:
+                barrier.wait(timeout=5.0)
+                return {"workflow_runs": []}
+            if "/compare/" in path:
+                return {"ahead_by": 2}
+            raise AssertionError(f"unexpected gh path: {path}")
+
+        res = ns.status("o/r", gh=fake_gh, text=lambda _p: "", now=dt.datetime(2026, 12, 29, 13, tzinfo=dt.timezone.utc))
+        self.assertEqual(res["published"]["build"], "77")
+        self.assertEqual(res["waiting_commits"], 2)
+
+        # FFI_DRIFT culprit fetches sha + metadata in a single git log invocation.
+        git_calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            check = root / "scripts/cmux-next/check-app-ffi-pin.sh"
+            check.parent.mkdir(parents=True)
+            check.write_text("#!/bin/sh\necho Cargo.toml\n")
+            check.chmod(0o755)
+
+            def fake_git(*args):
+                git_calls.append(args)
+                return f"{tip}|{tip[:7]}|Alice|2026-12-29T11:00:00Z|bump ffi"
+
+            with mock.patch.object(ns, "ROOT", root), mock.patch.object(ns, "git", side_effect=fake_git):
+                info = ns.culprit(ns.FFI_DRIFT, pub, tip)
+        self.assertEqual(len(git_calls), 1)
+        self.assertEqual(info["sha"], tip)
+        self.assertEqual(info["author"], "Alice")
+
+    def test_nightly_deltas_yield_overlaps_feed_and_batched_ls_remote(self):
+        import datetime as dt
+        import subprocess
+
+        ndy = _load("wave153_nightly_deltas_yield", "nightly_deltas_yield.py")
+        sha_a, sha_b = "1" * 40, "2" * 40
+        ls_calls = []
+
+        def fake_run_bounded(argv, **_kw):
+            ls_calls.append(argv)
+            out = f"{sha_a}\trefs/heads/nightly-next\n{sha_b}\trefs/heads/feat-cmux-next\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+        with mock.patch.object(ndy, "run_bounded", side_effect=fake_run_bounded):
+            got = ndy.ls_remotes("o/r", ("nightly-next", "feat-cmux-next"))
+        self.assertEqual(got, (sha_a, sha_b))
+        self.assertEqual(len(ls_calls), 1)
+
+        barrier = threading.Barrier(2)
+        feed_xml = '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:version>99</sparkle:version></item></channel></rss>'
+
+        def fake_feed(_url: str) -> str:
+            barrier.wait(timeout=5.0)
+            return feed_xml
+
+        def fake_ref(_repo: str, branch: str) -> str:
+            if branch == "nightly-next":
+                barrier.wait(timeout=5.0)
+                return sha_a
+            return sha_b
+
+        now = dt.datetime(2026, 12, 30, tzinfo=dt.timezone.utc)
+        rc = ndy.main(
+            ["--repo", "o/r", "--build", "50", "--feed", "https://f.example/appcast.xml", "--signers", "1"],
+            feed=fake_feed,
+            ref=fake_ref,
+            clock=lambda: now,
+            sleep=lambda _s: None,
+        )
+        self.assertEqual(rc, 0)
+
+    def test_nightly_next_retry_guard_overlaps_compile_check_and_run_jobs(self):
+        rg = _load("wave153_nightly_retry_guard", "nightly_next_retry_guard.py")
+        sha, tip = "a" * 40, "b" * 40
+        barrier = threading.Barrier(2)
+
+        def fake_cc(_repo, _sha):
+            barrier.wait(timeout=5.0)
+            return False
+
+        def fake_det(_repo, _run):
+            barrier.wait(timeout=5.0)
+            return "Build nightly app (Release)"
+
+        with mock.patch.object(rg, "compile_check_failed", side_effect=fake_cc), \
+                mock.patch.object(rg, "deterministic_build_failure", side_effect=fake_det):
+            reason = rg.doomed_reason("o/r", sha, "123", tip)
+        self.assertIn("Build nightly app (Release)", reason)
+
+    def test_ios_sim_public_reuses_keepalive_socket_across_token_and_calls(self):
+        isp = _load("wave153_ios_sim_public", "ios_sim_public.py")
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                with self.server.stats["lock"]:
+                    self.server.stats["requests"] += 1
+                body = b'{"value":"tok-1"}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                with self.server.stats["lock"]:
+                    self.server.stats["requests"] += 1
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                body = b'{"simsdk":true}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server, base, stats = _start_keepalive_server(Handler)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        isp._HTTP_POOL.close()
+        self.addCleanup(isp._HTTP_POOL.close)
+
+        env = {
+            "ACTIONS_ID_TOKEN_REQUEST_URL": f"{base}/oidc",
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "bearer",
+        }
+        with mock.patch.dict(os.environ, env), mock.patch.object(isp, "ROUTE", f"{base}/ios-sim"):
+            for _ in range(3):
+                self.assertEqual(isp.call("capabilities", tries=1), {"simsdk": True})
+        self.assertEqual(stats["requests"], 6)
+        self.assertEqual(stats["accepts"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

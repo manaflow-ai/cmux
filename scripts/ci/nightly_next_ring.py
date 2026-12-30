@@ -45,10 +45,12 @@ side that never shows Nightly an unpromoted build.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
 import sys
+import threading
 import urllib.error
 import urllib.request
 
@@ -128,10 +130,17 @@ def retag(text: str, mode: str, verdict_of) -> tuple[str, dict]:
     found = list(ITEM.finditer(text))
     if not found:
         raise Refused("the feed has no items")
-    for match in found:
-        item = match.group(0)
-        build = item_build(item)
-        channel = NIGHTLY if mode == "off" or verdict_of(build) == "pass" else DEV
+    parsed = [(match, match.group(0), item_build(match.group(0))) for match in found]
+    verdicts: dict[str, str | None] = {}
+    if mode != "off":
+        unique_builds = list(dict.fromkeys(build for _, _, build in parsed))
+        if len(unique_builds) == 1:
+            verdicts[unique_builds[0]] = verdict_of(unique_builds[0])
+        else:
+            with ThreadPoolExecutor(max_workers=min(8, len(unique_builds))) as pool:
+                verdicts = dict(zip(unique_builds, pool.map(verdict_of, unique_builds)))
+    for match, item, build in parsed:
+        channel = NIGHTLY if mode == "off" or verdicts.get(build) == "pass" else DEV
         channels[build] = channel
         out.append(text[last:match.start()])
         out.append(set_channel(item, channel))
@@ -168,7 +177,15 @@ def legacy(new: str, current: str | None, mode: str, verdict_of) -> tuple[str, d
     by_build: dict[str, str] = {}
     for item in [m.group(0) for m in ITEM.finditer(current or "")] + fresh:
         by_build[item_build(item)] = item
-    channels = {build: NIGHTLY if mode == "off" or verdict_of(build) == "pass" else DEV for build in by_build}
+    if mode == "off":
+        channels = {build: NIGHTLY for build in by_build}
+    elif len(by_build) <= 1:
+        channels = {build: NIGHTLY if verdict_of(build) == "pass" else DEV for build in by_build}
+    else:
+        builds = list(by_build)
+        with ThreadPoolExecutor(max_workers=min(8, len(builds))) as pool:
+            verdicts = dict(zip(builds, pool.map(verdict_of, builds)))
+        channels = {build: NIGHTLY if verdicts[build] == "pass" else DEV for build in builds}
     ordered = sorted(by_build, key=int, reverse=True)
     nightly = next((build for build in ordered if channels[build] == NIGHTLY), None)
     above = [build for build in ordered if channels[build] == DEV and (nightly is None or int(build) > int(nightly))]
@@ -204,10 +221,12 @@ def legacy(new: str, current: str | None, mode: str, verdict_of) -> tuple[str, d
 def verdict_reader(base: str):
     """verdict_of(build) from BASE/verdicts/<build>.json (an https URL or a directory)."""
     cache: dict[str, str | None] = {}
+    lock = threading.Lock()
 
     def read(build: str) -> str | None:
-        if build in cache:
-            return cache[build]
+        with lock:
+            if build in cache:
+                return cache[build]
         verdict = None
         try:
             if re.match(r"https?://", base):
@@ -242,7 +261,8 @@ def verdict_reader(base: str):
                 print(f"warning: verdict of {build}: HTTP {error.code}; counted as none", file=sys.stderr)
         except (OSError, ValueError) as error:
             print(f"warning: verdict of {build}: {error}; counted as none", file=sys.stderr)
-        cache[build] = verdict
+        with lock:
+            cache[build] = verdict
         return verdict
 
     return read

@@ -44,6 +44,7 @@ Writes skip=true|false to $GITHUB_OUTPUT.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import os
 import subprocess
@@ -57,6 +58,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 QUIET_MINUTES = 2.0
 MAX_MINUTES = 40.0
@@ -105,7 +109,10 @@ def verdict(build: int, live: int | None, next_head: str, tip: str, live_commit:
 
 def read_feed(url: str) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-delta-yield/1"})
-    _, body, _ = deadline_http.request(request, 30, raise_errors=True)
+    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+        _, body, _ = _HTTP_POOL.request(request, 30, raise_errors=True)
+    else:
+        _, body, _ = deadline_http.request(request, 30, raise_errors=True)
     return body.decode("utf-8", "replace")
 
 
@@ -113,6 +120,19 @@ def ls_remote(repo: str, branch: str) -> str:
     out = run_bounded(["git", "ls-remote", f"https://github.com/{repo}", f"refs/heads/{branch}"],
                          check=True, capture_output=True, text=True, timeout=60).stdout
     return out.split()[0] if out.split() else ""
+
+
+def ls_remotes(repo: str, branches: tuple[str, ...]) -> tuple[str, ...]:
+    """Read multiple branch heads in a single `git ls-remote` invocation."""
+    refs = [f"refs/heads/{branch}" for branch in branches]
+    out = run_bounded(["git", "ls-remote", f"https://github.com/{repo}", *refs],
+                         check=True, capture_output=True, text=True, timeout=60).stdout
+    by_ref: dict[str, str] = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            by_ref[parts[1]] = parts[0]
+    return tuple(by_ref.get(r, "") for r in refs)
 
 
 def main(argv: list[str], feed=read_feed, ref=ls_remote,
@@ -131,19 +151,34 @@ def main(argv: list[str], feed=read_feed, ref=ls_remote,
     start = clock()
     quiet_since = None
     answer = "go"
-    while True:
+
+    def _read_live() -> tuple[int | None, str]:
         try:
-            live, live_commit = newest_item(feed(args.feed))
+            return newest_item(feed(args.feed))
         except Exception as error:  # noqa: BLE001 - an unreadable feed never skips
             print(f"could not read {args.feed} ({error!r})")
-            live, live_commit = None, ""
+            return None, ""
+
+    def _read_refs() -> tuple[str, str]:
         try:
-            # Two signers decide on the feed alone.
-            next_head, tip = ("", "") if args.signers >= 2 else (ref(args.repo, "nightly-next"),
-                                                                  ref(args.repo, "feat-cmux-next"))
+            if ref is ls_remote:
+                return ls_remotes(args.repo, ("nightly-next", "feat-cmux-next"))
+            return ref(args.repo, "nightly-next"), ref(args.repo, "feat-cmux-next")
         except Exception as error:  # noqa: BLE001 - an unreadable ref reads as quiet
             print(f"could not read nightly-next or feat-cmux-next ({error!r})")
-            next_head = tip = ""
+            return "", ""
+
+    while True:
+        if args.signers >= 2:
+            # Two signers decide on the feed alone.
+            live, live_commit = _read_live()
+            next_head, tip = "", ""
+        else:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                live_fut = pool.submit(_read_live)
+                refs_fut = pool.submit(_read_refs)
+                live, live_commit = live_fut.result()
+                next_head, tip = refs_fut.result()
         look = verdict(args.build, live, next_head, tip, live_commit, args.signers)
         now = clock()
         if look == "quiet" and args.signers >= 2:

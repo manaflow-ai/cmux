@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import json
 import os
@@ -126,12 +127,20 @@ def doomed_reason(repo, sha, own_run, tip):
     """Returns a non-empty reason to skip retrying `sha` when `tip` has moved ahead and `sha` is broken."""
     if not tip or not re.fullmatch(r"[0-9a-f]{40}", tip) or tip == sha:
         return None
-    if compile_check_failed(repo, sha):
+
+    def _safe_deterministic():
+        try:
+            return deterministic_build_failure(repo, own_run)
+        except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        cc_fut = pool.submit(compile_check_failed, repo, sha)
+        det_fut = pool.submit(_safe_deterministic)
+        cc_failed = cc_fut.result()
+        failed_step = det_fut.result()
+    if cc_failed:
         return f"compile-checks recorded state=fail for {sha[:12]} while feat-cmux-next is at {tip[:12]}"
-    try:
-        failed_step = deterministic_build_failure(repo, own_run)
-    except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
-        return None
     if failed_step:
         return f"run {own_run} failed deterministically at '{failed_step}' while feat-cmux-next is at {tip[:12]}"
     return None
