@@ -79,7 +79,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
       openingRef.current = false;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     openSeqRef.current += 1;
     openingRef.current = false;
     loads.current = 0;

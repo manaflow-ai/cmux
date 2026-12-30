@@ -6,7 +6,7 @@
 // painted its lines. Same metrics, so nothing moves; only the colors arrive.
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
-import { isPageHidden } from "../../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CodeBlock } from "./CodeBlock";
 import { CodeHeader } from "./CodeHeader";
@@ -206,17 +206,36 @@ function CodeHandoffFade({ code, lang, actions, artifactIdentity, artifactRevisi
         );
       else frame = requestAnimationFrame(check);
     };
+    const stopVis = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      cancelAnimationFrame(frame);
+      setStage("done");
+    }, document);
     check();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      stopVis();
+      cancelAnimationFrame(frame);
+    };
   }, [stage, closedAway]);
-  // `ui.animationSpeed: off` removes CSS animations globally, so a card already fading never gets
-  // its animationend event. Finish when the setting turns off mid-fade (the root's
-  // data-agent-motion changes), so the plain card does not stay mounted under the highlighted one.
+  // `ui.animationSpeed: off` removes CSS animations globally, and a hidden page pauses them, so a
+  // card already fading may never get its animationend event. Finish when either occurs mid-fade,
+  // so the plain card does not stay mounted under the highlighted one.
   useEffect(() => {
     if (stage !== "fading") return;
-    return observeRootAttributes(document, ["data-agent-motion"], () => {
+    if (isAgentMotionOff() || isPageHidden(document)) {
+      setStage("done");
+      return;
+    }
+    const stopAttr = observeRootAttributes(document, ["data-agent-motion"], () => {
       if (isAgentMotionOff()) setStage("done");
     });
+    const stopVis = onPageVisibilityChange((hidden) => {
+      if (hidden) setStage("done");
+    }, document);
+    return () => {
+      stopAttr();
+      stopVis();
+    };
   }, [stage]);
   return (
     <div ref={ref} className={`cv-code-handoff is-${stage}`}>
