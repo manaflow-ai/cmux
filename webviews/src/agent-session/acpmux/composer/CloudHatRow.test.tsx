@@ -97,8 +97,11 @@ class FakeAdapter implements CloudV3WebviewSnapshotSource {
 }
 
 describe("CloudHatRow React component", () => {
-  test("renders nothing when row is null (healthy)", async () => {
-    const { container } = await renderNode(<CloudHatRow row={null} />);
+  test("renders nothing when healthy on WSS or transparent SSE fallback", async () => {
+    const { container, rerender } = await renderNode(<CloudHatRow row={deriveCloudHatRow(makeSnapshot())} />);
+    expect(container.innerHTML).toBe("");
+
+    await rerender(<CloudHatRow row={deriveCloudHatRow(makeSnapshot({ transportMode: "sse_fallback" }))} />);
     expect(container.innerHTML).toBe("");
   });
 
@@ -189,21 +192,10 @@ describe("CloudHatRow React component", () => {
     });
     expect(reloads).toBe(1);
   });
-
-  test("renders sse_fallback subtly with no action buttons", async () => {
-    const row = deriveCloudHatRow(makeSnapshot({ transportMode: "sse_fallback" }));
-    const { container } = await renderNode(<CloudHatRow row={row} onRetry={() => undefined} />);
-
-    const section = container.querySelector<HTMLElement>(".acpmux-cloud-hat")!;
-    expect(section.getAttribute("data-kind")).toBe("sse_fallback");
-    expect(section.getAttribute("data-tone")).toBe("subtle");
-    expect(section.textContent).toContain("HTTPS fallback");
-    expect(container.querySelector("button")).toBeNull();
-  });
 });
 
 describe("useCloudHatRow React hook", () => {
-  test("triggers zero re-renders on healthy streaming snapshot updates and updates on state transitions", async () => {
+  test("triggers zero re-renders on healthy streaming updates (WSS or SSE fallback) and updates on transitions", async () => {
     const adapter = new FakeAdapter(makeSnapshot());
     let renders = 0;
 
@@ -217,10 +209,10 @@ describe("useCloudHatRow React hook", () => {
     expect(renders).toBe(1);
     expect(container.innerHTML).toBe("");
 
-    // Emit fresh healthy snapshot objects (simulating lastSeenSeq streaming ticks).
+    // Emit fresh healthy snapshot objects (simulating lastSeenSeq streaming ticks + transparent SSE fallback).
     await act(async () => {
       adapter.emit(makeSnapshot());
-      adapter.emit(makeSnapshot());
+      adapter.emit(makeSnapshot({ transportMode: "sse_fallback" }));
       adapter.emit(makeSnapshot());
     });
     expect(renders).toBe(1);

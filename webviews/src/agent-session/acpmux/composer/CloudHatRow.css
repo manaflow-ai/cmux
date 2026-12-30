@@ -1,6 +1,7 @@
 /* Cloud v3 composer-hat status row (CloudHatRow.tsx): sits quietly in the composer column like
-   ApprovedPlanBand and TaskGoalStrip, returning nothing when healthy so zero layout shifts occur
-   during normal Cloud operation or sub-500 ms UFFD wakes. */
+   ApprovedPlanBand and TaskGoalStrip, returning nothing when healthy so zero extra chrome or
+   layout shifts occur during normal Cloud operation (WSS, transparent SSE fallback, or <500 ms
+   UFFD wakes). */
 .acpmux-cloud-hat {
   position: relative;
   box-sizing: border-box;
@@ -16,10 +17,6 @@
   color: var(--agent-soft);
   font-size: var(--text-detail);
   letter-spacing: var(--text-detail--letter-spacing);
-}
-
-.acpmux-cloud-hat[data-tone="subtle"] {
-  color: var(--agent-muted);
 }
 
 .acpmux-cloud-hat__copy {
@@ -51,10 +48,6 @@
 .acpmux-cloud-hat__label {
   flex: none;
   color: var(--agent-text);
-}
-
-.acpmux-cloud-hat[data-tone="subtle"] .acpmux-cloud-hat__label {
-  color: var(--agent-muted);
 }
 
 .acpmux-cloud-hat__detail {

@@ -1,5 +1,7 @@
-// l10n-allow-file: unit tests for Cloud v3 composer-hat status derivation and hysteresis.
+// l10n-allow-file: unit tests for Cloud v3 composer-hat status derivation, hysteresis, and Cloud Home hat parity.
 import { describe, expect, test } from "bun:test";
+import { chatProcessesHere, opensProcessTerminal } from "../processTerminal";
+import { childAsks } from "../subagents/childAsks";
 import {
   CLOUD_WAKE_MIN_DWELL_MS,
   CLOUD_WAKE_SHOW_DELAY_MS,
@@ -27,11 +29,29 @@ function makeSnapshot(overrides: Partial<CloudV3WebviewSnapshot> = {}): CloudV3W
   };
 }
 
-describe("deriveCloudHatRow — healthy & all 7 priority states", () => {
-  test("returns null when healthy on WSS with 0 queued messages and no slow wake", () => {
+describe("deriveCloudHatRow — zero extra chrome when connected & prioritized recovery states", () => {
+  test("returns null when connected normally (WSS or transparent SSE fallback) with 0 queued messages", () => {
     expect(deriveCloudHatRow(makeSnapshot())).toBeNull();
+    expect(deriveCloudHatRow(makeSnapshot({ transportMode: "sse_fallback" }))).toBeNull();
     expect(deriveCloudHatRow(null)).toBeNull();
     expect(deriveCloudHatRow(undefined)).toBeNull();
+  });
+
+  test("sse_fallback with queued messages shows calm outbox reassurance without transport jargon", () => {
+    const row = deriveCloudHatRow(makeSnapshot({ transportMode: "sse_fallback", pendingOutboxCount: 2 }));
+    expect(row).toEqual({
+      kind: "outbox_flushing",
+      label: "Sending 2 queued messages…",
+      detail: null,
+      tone: "neutral",
+      dismissible: false,
+      pendingOutboxCount: 2,
+      portalUrl: null,
+      portalHost: null,
+      loggedOut: false,
+      actionKind: null,
+      actionLabel: null,
+    });
   });
 
   test("1. session_superseded emits actionable Reattach error row", () => {
@@ -148,28 +168,7 @@ describe("deriveCloudHatRow — healthy & all 7 priority states", () => {
     expect(queued?.detail).toBe("3 messages queued");
   });
 
-  test("6. sse_fallback renders quiet subtle indicator without alarming tone or retry button", () => {
-    const row = deriveCloudHatRow(makeSnapshot({ transportMode: "sse_fallback" }));
-    expect(row).toEqual({
-      kind: "sse_fallback",
-      label: "HTTPS fallback",
-      detail: null,
-      tone: "subtle",
-      dismissible: false,
-      pendingOutboxCount: 0,
-      portalUrl: null,
-      portalHost: null,
-      loggedOut: false,
-      actionKind: null,
-      actionLabel: null,
-    });
-
-    const withOutbox = deriveCloudHatRow(makeSnapshot({ transportMode: "sse_fallback", pendingOutboxCount: 2 }));
-    expect(withOutbox?.kind).toBe("sse_fallback");
-    expect(withOutbox?.detail).toBe("Sending 2 queued messages…");
-  });
-
-  test("7. outbox_flushing pluralizes queued messages and clamps invalid counts", () => {
+  test("6. outbox_flushing pluralizes queued messages and clamps invalid counts", () => {
     const one = deriveCloudHatRow(makeSnapshot({ pendingOutboxCount: 1 }));
     expect(one?.kind).toBe("outbox_flushing");
     expect(one?.label).toBe("Sending 1 queued message…");
@@ -182,7 +181,7 @@ describe("deriveCloudHatRow — healthy & all 7 priority states", () => {
     expect(deriveCloudHatRow(makeSnapshot({ pendingOutboxCount: Number.NaN }))).toBeNull();
   });
 
-  test("enforces strict 7-tier priority order", () => {
+  test("enforces strict priority order across all states", () => {
     const portal = {
       visible: true as const,
       message: "Waiting for Wi-Fi sign-in…",
@@ -206,7 +205,7 @@ describe("deriveCloudHatRow — healthy & all 7 priority states", () => {
       )?.kind,
     ).toBe("session_superseded");
 
-    // 2. captive_portal > offline, waking, reconnecting, sse_fallback, outbox_flushing
+    // 2. captive_portal > offline, waking, reconnecting, outbox_flushing
     expect(
       deriveCloudHatRow(
         makeSnapshot({ captivePortalBanner: portal, transportMode: "offline", isOnline: false, pendingOutboxCount: 2 }),
@@ -214,13 +213,13 @@ describe("deriveCloudHatRow — healthy & all 7 priority states", () => {
       )?.kind,
     ).toBe("captive_portal");
 
-    // 3. offline > waking, reconnecting, sse_fallback, outbox_flushing
+    // 3. offline > waking, reconnecting, outbox_flushing
     expect(
       deriveCloudHatRow(makeSnapshot({ transportMode: "offline", isOnline: false, pendingOutboxCount: 2 }), wakeOpts)
         ?.kind,
     ).toBe("offline");
 
-    // 4. waking (>= 500 ms) > reconnecting, sse_fallback, outbox_flushing
+    // 4. waking (>= 500 ms) > reconnecting, outbox_flushing
     expect(
       deriveCloudHatRow(makeSnapshot({ transportMode: "reconnecting", pendingOutboxCount: 2 }), wakeOpts)?.kind,
     ).toBe("waking");
@@ -235,11 +234,6 @@ describe("deriveCloudHatRow — healthy & all 7 priority states", () => {
         nowMs: 1_050,
       })?.kind,
     ).toBe("reconnecting");
-
-    // 6. sse_fallback > outbox_flushing
-    expect(deriveCloudHatRow(makeSnapshot({ transportMode: "sse_fallback", pendingOutboxCount: 2 }))?.kind).toBe(
-      "sse_fallback",
-    );
   });
 });
 
@@ -448,5 +442,43 @@ describe("security: captive-portal URL sanitization & secret non-leakage", () =>
     expect(row.label).not.toContain("cmux_secret_token_999");
     expect(row.detail).not.toContain("sk-live-secret-12345");
     expect(row.detail).not.toContain("session_secret_abc");
+  });
+});
+
+describe("Cloud Home existing composer-hat parity", () => {
+  test("runningTray process terminal opens on Cloud Homes while inline local process/tail stays gated", () => {
+    const cloudHome = { host: "home-prod-1", hostKind: "cloud" };
+    const localMac = { hostKind: "local" };
+    const remotePeer = { peer: "workstation-2", host: "workstation-2", hostKind: "cloud" };
+
+    expect(opensProcessTerminal(localMac)).toBe(true);
+    expect(opensProcessTerminal(cloudHome)).toBe(true);
+    expect(opensProcessTerminal(remotePeer)).toBe(false);
+
+    expect(chatProcessesHere(localMac)).toBe(true);
+    expect(chatProcessesHere(cloudHome)).toBe(false);
+  });
+
+  test("childAsks surfaces direct Cloud Home sub-session asks identically to local chats", () => {
+    const asks = [
+      {
+        sessionId: "cloud-child-1",
+        at: 100,
+        permission: {
+          permissionId: "perm-1",
+          title: "Run migration?",
+          pending: true,
+          options: [],
+        },
+      },
+    ];
+    const sessions = [
+      { sessionId: "cloud-root", name: "Main" },
+      { sessionId: "cloud-child-1", startedBy: "cloud-root", shortName: "tests", harness: "claude" },
+    ];
+    const result = childAsks(asks, sessions, "cloud-root");
+    expect(result).toHaveLength(1);
+    expect(result[0]?.name).toBe("tests");
+    expect(result[0]?.direct).toBe(true);
   });
 });

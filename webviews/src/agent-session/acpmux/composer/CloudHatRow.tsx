@@ -1,6 +1,6 @@
 // Compact, calm Cloud v3 composer-hat status row.
-// Renders `null` when healthy so normal WSS sessions and sub-500 ms UFFD wakes cause zero DOM
-// churn and zero layout shift.
+// Renders `null` when healthy (WSS, transparent SSE fallback, and < 500 ms UFFD wakes) so Cloud
+// Homes share the exact same composer hat with zero extra chrome during normal use.
 import type { MouseEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { cx } from "../../../ui/cx";
@@ -26,7 +26,6 @@ function StatusGlyph({ kind }: { readonly kind: CloudHatRowKind }) {
     case "offline":
       return <AlertCircle size={14} />;
     case "captive_portal":
-    case "sse_fallback":
       return <Globe size={14} />;
     case "reconnecting":
       return <Retry size={14} />;

@@ -1,8 +1,18 @@
 // Pure Cloud v3 composer-hat status model, slow-wake hysteresis, and React store hook.
 //
-// Consumes `CloudV3WebviewAdapter` snapshots (`clients/ts/cloud/src/v3/uiAdapter.ts`) and derives
-// at most one calm, prioritized status row for the composer hat — returning `null` whenever Cloud
-// is healthy on WSS with zero queued prompts and no slow wake in progress.
+// Product invariant: the Cloud composer hat is NOT a separate UI — when connected normally
+// (including WSS, transparent corporate-proxy SSE fallback, and normal < 500 ms UFFD wakes),
+// this model returns `null` so Cloud renders zero extra chrome, identical to local chats.
+//
+// Only surfaces a single calm, existing-style hat row when user action or reassurance is genuinely
+// needed:
+//  1. `session_superseded` (fencing epoch conflict — actionable Reattach)
+//  2. `captive_portal` ("Waiting for Wi-Fi sign-in…" + sanitized link + Retry + non-logout cue)
+//  3. `offline` ("Offline" + pluralized queued prompt reassurance + Retry)
+//  4. `waking` ("Waking Cloud…" — only rare >= 500 ms slow wakes, with 350 ms minimum dwell)
+//  5. `reconnecting` ("Reconnecting to Cloud…" + queued prompt count if any + Retry)
+//  6. `outbox_flushing` ("Sending N queued message(s)…" while flushing over WSS or SSE fallback)
+//  7. `null` when healthy (WSS or transparent SSE fallback, 0 queued prompts, no slow wake)
 //
 // Hysteresis discipline:
 // - Normal ~105-200 ms UFFD wakes stay completely invisible (`CLOUD_WAKE_SHOW_DELAY_MS = 500`).
@@ -20,6 +30,8 @@ export const CLOUD_WAKE_SHOW_DELAY_MS = 500;
 export const CLOUD_WAKE_MIN_DWELL_MS = 350;
 
 const MAX_PORTAL_URL_LENGTH = 2048;
+const WHITESPACE_RE = /\s/;
+
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
@@ -27,7 +39,6 @@ function hasControlChar(value: string): boolean {
   }
   return false;
 }
-const WHITESPACE_RE = /\s/;
 
 export type CloudV3TransportMode = "wss" | "sse_fallback" | "reconnecting" | "captive_portal" | "offline";
 
@@ -95,10 +106,9 @@ export type CloudHatRowKind =
   | "offline"
   | "waking"
   | "reconnecting"
-  | "sse_fallback"
   | "outbox_flushing";
 
-export type CloudHatRowTone = "error" | "warning" | "neutral" | "subtle";
+export type CloudHatRowTone = "error" | "warning" | "neutral";
 
 export type CloudHatRowActionKind = "reload" | "retry";
 
@@ -313,15 +323,9 @@ export class CloudWakeHysteresis {
 /**
  * Derives the single prioritized Cloud v3 composer-hat row (`null` when healthy).
  *
- * Priority order:
- *  1. `session_superseded` (fencing epoch conflict — actionable Reattach)
- *  2. `captive_portal` (Wi-Fi sign-in wall — sanitized link, Retry, explicit non-logout cue)
- *  3. `offline` (offline + queued prompt pluralization)
- *  4. `waking` (only when wake elapsed >= 500 ms or within 350 ms minimum visible dwell)
- *  5. `reconnecting` (reconnecting + queued prompt count if any)
- *  6. `sse_fallback` (quiet subtle "HTTPS fallback" indicator)
- *  7. `outbox_flushing` (flushing queued messages over healthy link)
- *  8. `null` (healthy WSS with 0 queued messages and no slow wake)
+ * Connected transports (`wss` and transparent corporate-proxy `sse_fallback`) with 0 queued
+ * prompts and no slow wake render **zero extra UI (`null`)** — keeping the composer hat identical
+ * to local chats during normal use.
  */
 export function deriveCloudHatRow(
   snapshot: CloudV3WebviewSnapshot | null | undefined,
@@ -426,24 +430,7 @@ export function deriveCloudHatRow(
     };
   }
 
-  // 6. Corporate-proxy HTTPS/SSE fallback (quiet, non-alarming)
-  if (snapshot.transportMode === "sse_fallback") {
-    return {
-      kind: "sse_fallback",
-      label: "HTTPS fallback",
-      detail: pendingCount > 0 ? formatQueuedSendingLabel(pendingCount) : null,
-      tone: "subtle",
-      dismissible: false,
-      pendingOutboxCount: pendingCount,
-      portalUrl: null,
-      portalHost: null,
-      loggedOut: false,
-      actionKind: null,
-      actionLabel: null,
-    };
-  }
-
-  // 7. Outbox flushing over healthy WSS
+  // 6. Outbox flushing over connected transport (WSS or transparent SSE fallback)
   if (pendingCount > 0) {
     return {
       kind: "outbox_flushing",
@@ -460,7 +447,7 @@ export function deriveCloudHatRow(
     };
   }
 
-  // 8. Healthy on WSS with 0 queued messages and no slow wake
+  // 7. Healthy on WSS or transparent corporate-proxy SSE fallback with 0 queued messages -> null
   return null;
 }
 
@@ -506,7 +493,7 @@ const noopSubscribe = () => () => undefined;
 const nullRowSnapshot = (): CloudHatRowModel | null => null;
 
 // Per-adapter memoized projection so high-frequency streaming ticks (`lastSeenSeq`) never re-render
-// React when the derived composer-hat row is unchanged (e.g. `null` on healthy WSS).
+// React when the derived composer-hat row is unchanged (e.g. `null` on healthy WSS / SSE fallback).
 const transportRowGetters = new WeakMap<CloudV3WebviewSnapshotSource, () => CloudHatRowModel | null>();
 
 function getCachedTransportRowSnapshot(source: CloudV3WebviewSnapshotSource): () => CloudHatRowModel | null {
