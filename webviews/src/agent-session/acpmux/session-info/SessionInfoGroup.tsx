@@ -15,12 +15,13 @@
 //   pointer cancel, Escape and window blur end it). Reduce Motion or the host's motion switch
 //   (`data-agent-motion="off"`) moves everything in one frame.
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { isAgentMotionOff } from "../../shared/motion";
 import { watchPress } from "../../../ui/pressRelease";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
+import { useStableHandlers } from "../stableHandlers";
 import { useFoldMotion } from "./foldMotion";
 import { heldPlace } from "./heldPlace";
 import { SessionInfoFold } from "./SessionInfoSection";
@@ -45,16 +46,36 @@ function motionOn(): boolean {
   return !prefersReducedMotion();
 }
 
+const MATRIX_RE = /^matrix(?:3d)?\((.+)\)$/;
+const EMPTY_SECTION_SET: ReadonlySet<SessionInfoSectionId> = new Set();
+const EMPTY_SECTIONS: readonly SessionInfoSectionId[] = [];
+const REORDER_HANDLER_KEYS = ["start", "step"] as const;
+
+function nthCsvNumber(raw: string, target: number): number {
+  let start = 0;
+  for (let index = 0; index < target; index += 1) {
+    const comma = raw.indexOf(",", start);
+    if (comma < 0) return Number.NaN;
+    start = comma + 1;
+  }
+  const end = raw.indexOf(",", start);
+  return Number(end < 0 ? raw.slice(start) : raw.slice(start, end));
+}
+
+function ensureMap<K, V>(ref: { current: Map<K, V> | null }): Map<K, V> {
+  if (!ref.current) ref.current = new Map();
+  return ref.current;
+}
+
 /// The vertical shift a section is drawn with now (a running slide included).
 function drawnShift(element: HTMLElement): number {
   if (isPageHidden(element.ownerDocument)) return 0;
   const transform = getComputedStyle(element).transform;
   if (!transform || transform === "none") return 0;
-  const match = /^matrix(?:3d)?\((.+)\)$/.exec(transform);
+  const match = MATRIX_RE.exec(transform);
   if (!match) return 0;
-  const values = match[1]!.split(",").map(Number);
-  const y = transform.startsWith("matrix3d") ? values[13] : values[5];
-  return Number.isFinite(y) ? (y as number) : 0;
+  const y = nthCsvNumber(match[1]!, transform.startsWith("matrix3d") ? 13 : 5);
+  return Number.isFinite(y) ? y : 0;
 }
 
 /// Slides `node` from `from` px above or below its place into it; none where Web Animations is missing.
@@ -112,7 +133,7 @@ export function SessionInfoSectionList({
   const [draft, setDraft] = useState<SessionInfoSectionId[]>();
   const [dragging, setDragging] = useState<SessionInfoSectionId>();
   // `capped`: the sections whose own Show more is open.
-  const [uncapped, setUncapped] = useState<ReadonlySet<SessionInfoSectionId>>(new Set());
+  const [uncapped, setUncapped] = useState<ReadonlySet<SessionInfoSectionId>>(EMPTY_SECTION_SET);
   let base: readonly SessionInfoSectionId[];
   if (draft) {
     const draftSet = new Set(draft);
@@ -127,8 +148,13 @@ export function SessionInfoSectionList({
   }
   // The Show more line is an item of the order (sectionOrder.ts `MORE_LINE`); drawn only while a
   // section is under it, and only in the `more` look.
-  const present = base.filter((id) => (id === MORE_LINE ? look === "more" && !!onMoreChange : sections[id]));
-  const tucked = look === "more" ? tuckedSections(present, base) : [];
+  const present: SessionInfoSectionId[] = [];
+  const allowMoreLine = look === "more" && !!onMoreChange;
+  for (let i = 0; i < base.length; i += 1) {
+    const id = base[i]!;
+    if (id === MORE_LINE ? allowMoreLine : sections[id]) present.push(id);
+  }
+  const tucked = look === "more" ? tuckedSections(present, base) : EMPTY_SECTIONS;
   const list = useRef<HTMLDivElement>(null);
   // Show more opens the sections under the line in place, and Show less closes the list over them, as
   // one motion with the panel's edge; they stay drawn until it has (foldMotion.ts).
@@ -152,9 +178,9 @@ export function SessionInfoSectionList({
   }
   const drag = useRef<Drag | undefined>(undefined);
   // Each section's layout top at the last commit, the order then, and the slides running.
-  const places = useRef(new Map<SessionInfoSectionId, number>());
+  const places = useRef<Map<SessionInfoSectionId, number> | null>(null);
   const lastOrder = useRef<string>("");
-  const slides = useRef(new Map<SessionInfoSectionId, Animation>());
+  const slides = useRef<Map<SessionInfoSectionId, Animation> | null>(null);
   // The section to settle into its place (from where it is drawn), and the handle to keep focused.
   const settle = useRef<{ id: SessionInfoSectionId; top: number } | undefined>(undefined);
   const focus = useRef<SessionInfoSectionId | undefined>(undefined);
@@ -168,8 +194,11 @@ export function SessionInfoSectionList({
     const moved = order !== lastOrder.current;
     lastOrder.current = order;
     if (isPageHidden(root.ownerDocument)) {
-      for (const slide of slides.current.values()) slide.cancel();
-      slides.current.clear();
+      const activeSlides = slides.current;
+      if (activeSlides) {
+        for (const slide of activeSlides.values()) slide.cancel();
+        activeSlides.clear();
+      }
       if (settle.current) {
         const settlingNode = findSlot(root, settle.current.id);
         if (settlingNode) {
@@ -177,18 +206,20 @@ export function SessionInfoSectionList({
           delete settlingNode.dataset.settling;
         }
       }
-      places.current.clear();
+      places.current?.clear();
       settle.current = undefined;
       focus.current = undefined;
       return;
     }
     const animate = motionOn();
-    if (moved) {
+    const placeMap = ensureMap(places);
+    if (moved && placeMap.size > 0) {
       // A section that left keeps no place: shown again, it appears where it lands.
       const shownSet = new Set(shown);
-      for (const id of places.current.keys()) if (!shownSet.has(id)) places.current.delete(id);
+      for (const id of placeMap.keys()) if (!shownSet.has(id)) placeMap.delete(id);
     }
     const held = drag.current;
+    const slideMap = slides.current;
     // Read scroll offset and every section's layout place and drawn shift before any DOM write so
     // neither settling nor following triggers a second synchronous layout (cmux-perf/layout-thrash-in-loop).
     const heldScrolled = held ? (held.scroller?.scrollTop ?? 0) - held.startScroll : 0;
@@ -203,18 +234,19 @@ export function SessionInfoSectionList({
         shift:
           moved &&
           animate &&
-          (slides.current.has(node.dataset.slot as SessionInfoSectionId) ||
+          (slideMap?.has(node.dataset.slot as SessionInfoSectionId) ||
             held?.id === node.dataset.slot ||
             node.style.transform !== "")
             ? drawnShift(node)
             : 0,
       });
     }
-    for (const { node, top, shift } of measured) {
+    for (let i = 0; i < measured.length; i += 1) {
+      const { node, top, shift } = measured[i]!;
       const id = node.dataset.slot as SessionInfoSectionId | undefined;
       if (!id) continue;
-      const was = places.current.get(id);
-      places.current.set(id, top);
+      const was = placeMap.get(id);
+      placeMap.set(id, top);
       if (held?.id === id) {
         node.style.transform = `translateY(${held.grabTop + (held.y - held.startY) + heldScrolled - top}px)`;
         continue;
@@ -223,7 +255,7 @@ export function SessionInfoSectionList({
         const from = settle.current.top - top;
         settle.current = undefined;
         node.style.transform = "";
-        slides.current.get(id)?.cancel();
+        slides.current?.get(id)?.cancel();
         if (!animate || from === 0) {
           delete node.dataset.settling;
           continue;
@@ -234,9 +266,10 @@ export function SessionInfoSectionList({
           continue;
         }
         node.dataset.settling = "";
-        slides.current.set(id, slide);
+        const runningSlides = ensureMap(slides);
+        runningSlides.set(id, slide);
         const done = () => {
-          if (slides.current.get(id) === slide) slides.current.delete(id);
+          if (runningSlides.get(id) === slide) runningSlides.delete(id);
           delete node.dataset.settling;
         };
         slide.onfinish = done;
@@ -246,13 +279,14 @@ export function SessionInfoSectionList({
       if (!moved || !animate || was === undefined || was === top) continue;
       // From where it is drawn now (its old place plus any slide still running) to its new place.
       const from = was + shift - top;
-      slides.current.get(id)?.cancel();
+      slides.current?.get(id)?.cancel();
       if (from === 0) continue;
       const slide = slideFrom(node, from);
       if (!slide) continue;
-      slides.current.set(id, slide);
+      const runningSlides = ensureMap(slides);
+      runningSlides.set(id, slide);
       slide.onfinish = () => {
-        if (slides.current.get(id) === slide) slides.current.delete(id);
+        if (runningSlides.get(id) === slide) runningSlides.delete(id);
       };
     }
     // React moves a section's node to reorder it, which drops the focus of its handle.
@@ -263,9 +297,10 @@ export function SessionInfoSectionList({
   });
 
   useEffect(() => {
-    const running = slides.current;
     const doc = list.current?.ownerDocument ?? document;
     const cancelSlides = () => {
+      const running = slides.current;
+      if (!running) return;
       for (const slide of running.values()) slide.cancel();
       running.clear();
     };
@@ -339,7 +374,7 @@ export function SessionInfoSectionList({
       // Batch every layout read (scrollTop, offsetTop, offsetHeight) before writing the dragged
       // section's transform so 120Hz pointer/scroll updates never trigger write-then-read thrash.
       const scrolled = (held.scroller?.scrollTop ?? 0) - held.startScroll;
-      const order: SessionInfoSectionId[] = [];
+      const withoutHeld: SessionInfoSectionId[] = [];
       const boxes: { top: number; height: number }[] = [];
       let heldIndex = -1;
       let heldNode: HTMLElement | undefined;
@@ -351,11 +386,12 @@ export function SessionInfoSectionList({
         if (!id) continue;
         const top = other.offsetTop;
         if (id === held.id) {
-          heldIndex = order.length;
+          heldIndex = boxes.length;
           heldNode = other;
           heldTop = top;
+        } else {
+          withoutHeld.push(id);
         }
-        order.push(id);
         boxes.push({ top, height: other.offsetHeight });
       }
       const targetY = held.grabTop + (held.y - held.startY) + scrolled;
@@ -364,11 +400,7 @@ export function SessionInfoSectionList({
       }
       if (heldIndex < 0) return undefined;
       const at = heldPlace(boxes, heldIndex, targetY, cachedGap);
-      const next = moveTo(
-        order.filter((id) => id !== held.id),
-        held.id,
-        at,
-      );
+      const next = moveTo(withoutHeld, held.id, at);
       setDraft((current) => (sameOrder(current, next) ? current : next));
       return next;
     };
@@ -409,36 +441,42 @@ export function SessionInfoSectionList({
     };
   }, [dragging]);
 
-  const reorder: Reorder = {
-    dragging,
-    start: (id, event) => {
-      if (event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
-      const node = slot(id);
-      if (!node) return;
-      event.preventDefault();
-      slides.current.get(id)?.cancel();
-      const scroller = node.closest<HTMLElement>(".acpmux-session-info__body");
-      drag.current = {
-        id,
-        startY: event.clientY,
-        y: event.clientY,
-        grabTop: node.offsetTop,
-        startScroll: scroller?.scrollTop ?? 0,
-        scroller,
-        before: shown,
-      };
-      setDraft(shown);
-      setDragging(id);
+  const { start: reorderStart, step: reorderStep } = useStableHandlers(
+    {
+      start: (id: SessionInfoSectionId, event: Parameters<Reorder["start"]>[1]) => {
+        if (event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
+        const node = slot(id);
+        if (!node) return;
+        event.preventDefault();
+        slides.current?.get(id)?.cancel();
+        const scroller = node.closest<HTMLElement>(".acpmux-session-info__body");
+        drag.current = {
+          id,
+          startY: event.clientY,
+          y: event.clientY,
+          grabTop: node.offsetTop,
+          startScroll: scroller?.scrollTop ?? 0,
+          scroller,
+          before: shown,
+        };
+        setDraft(shown);
+        setDragging(id);
+      },
+      step: (id: SessionInfoSectionId, by: -1 | 1) => {
+        const at = shown.indexOf(id);
+        const to = at + by;
+        // A pointer drag owns the order until it drops or Escape puts it back.
+        if (drag.current || at < 0 || to < 0 || to >= shown.length) return;
+        focus.current = id;
+        setSectionOrder(moveTo(shown, id, to), saved);
+      },
     },
-    step: (id, by) => {
-      const at = shown.indexOf(id);
-      const to = at + by;
-      // A pointer drag owns the order until it drops or Escape puts it back.
-      if (drag.current || at < 0 || to < 0 || to >= shown.length) return;
-      focus.current = id;
-      setSectionOrder(moveTo(shown, id, to), saved);
-    },
-  };
+    REORDER_HANDLER_KEYS,
+  );
+  const reorder: Reorder = useMemo(
+    () => ({ dragging, start: reorderStart, step: reorderStep }),
+    [dragging, reorderStart, reorderStep],
+  );
 
   return (
     <div ref={list} className="acpmux-session-info-sections" data-dragging={dragging ? "" : undefined}>

@@ -103,6 +103,73 @@ const META_LINE_RE = /^(?:Session:|Commits named:)/i;
 const SKIP_BODY_RE = /^Session:|^Commits named:|^\(?(?:acpmux sends this)/i;
 const IDLE_RE = /^idle$/i;
 
+function collapseSpaces(text: string): string {
+  const len = text.length;
+  if (len === 0) return "";
+  const first = text.charCodeAt(0);
+  const last = text.charCodeAt(len - 1);
+  if (first > 32 && first < 128 && last > 32 && last < 128) {
+    let prevSpace = false;
+    let clean = true;
+    for (let i = 0; i < len; i += 1) {
+      const c = text.charCodeAt(i);
+      if (c === 32) {
+        if (prevSpace) {
+          clean = false;
+          break;
+        }
+        prevSpace = true;
+      } else if (c < 32 || c >= 128) {
+        if ((c >= 9 && c <= 13) || c >= 128) {
+          clean = false;
+          break;
+        }
+        prevSpace = false;
+      } else {
+        prevSpace = false;
+      }
+    }
+    if (clean) return text;
+  }
+  return text.trim().replace(MULTI_SPACE_RE, " ");
+}
+
+function isMetaOrFooterLine(line: string): boolean {
+  const len = line.length;
+  if (len === 0) return false;
+  const c0 = line.charCodeAt(0);
+  if ((c0 | 32) === 115 || (c0 | 32) === 99) {
+    if (META_LINE_RE.test(line)) return true;
+  }
+  let p = 0;
+  while (p < len) {
+    const c = line.charCodeAt(p);
+    if (c === 32 || c === 9) {
+      p += 1;
+      continue;
+    }
+    if (c >= 128) return FOOTER.test(line);
+    return (c === 40 || (c | 32) === 97) && FOOTER.test(line);
+  }
+  return false;
+}
+
+function stripLastMessagePrefix(line: string): string {
+  const len = line.length;
+  let p = 0;
+  while (p < len) {
+    const c = line.charCodeAt(p);
+    if (c === 32 || c === 9) {
+      p += 1;
+      continue;
+    }
+    if (c >= 128) return line.replace(LAST_MSG_RE, "");
+    if ((c | 32) !== 108) return line; // 'l'
+    return line.includes(":") ? line.replace(LAST_MSG_RE, "") : line;
+  }
+  return line;
+}
+
 function firstSentence(text: string): string {
   let line = "";
   const len = text.length;
@@ -119,7 +186,7 @@ function firstSentence(text: string): string {
     start = nl + 1;
   }
   const sentence = FIRST_SENTENCE_RE.exec(line)?.[1] ?? line;
-  const compact = sentence.trim().replace(MULTI_SPACE_RE, " ");
+  const compact = collapseSpaces(sentence);
   if (compact.length <= 120) return compact;
   return compact.slice(0, 120).replace(LAST_WORD_RE, "").trim() || compact.slice(0, 120);
 }
@@ -132,18 +199,29 @@ function firstSentence(text: string): string {
 function detailsText(value: unknown, legacy: string[], sessionId: string | undefined): string | undefined {
   if (typeof value === "string" && value.trim()) return value.trim();
   if (value && typeof value === "object" && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
     const lines: string[] = [];
-    for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue;
+      const field = record[key];
       if (field === null || field === undefined || field === "" || field === false) continue;
       if (Array.isArray(field) && !field.length) continue;
       // The lane's session is the line's chip: acpmux sends the sender's own id here.
       if ((key === "session" || key === "sessionId") && sessionId !== undefined) continue;
       const label = DETAIL_LABEL[key] ?? key;
-      const shown = Array.isArray(field)
-        ? field.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join(" ")
-        : typeof field === "object"
-          ? JSON.stringify(field)
-          : String(field);
+      let shown: string;
+      if (Array.isArray(field)) {
+        shown = "";
+        for (let i = 0; i < field.length; i += 1) {
+          const item = field[i];
+          const part = typeof item === "string" ? item : JSON.stringify(item);
+          shown = i === 0 ? part : `${shown} ${part}`;
+        }
+      } else if (typeof field === "object") {
+        shown = JSON.stringify(field);
+      } else {
+        shown = String(field);
+      }
       lines.push(`${label}: ${shown}`);
     }
     return lines.length ? lines.join("\n") : undefined;
@@ -154,20 +232,48 @@ function detailsText(value: unknown, legacy: string[], sessionId: string | undef
 // l10n-allow: the daemon's protocol field names, as its older text named them, not translated UI labels.
 const DETAIL_LABEL: Record<string, string> = { session: "Session", sessionId: "Session", commits: "Commits" };
 
+function matchNewVerdict(text: string): RegExpExecArray | null {
+  let start = 0;
+  const tag = LEADING_TAG_RE.exec(text);
+  if (tag) start = tag[0].length;
+  const len = text.length;
+  while (start < len && (text.charCodeAt(start) === 32 || text.charCodeAt(start) === 9)) start += 1;
+  if (start >= len) return null;
+  const c = text.charCodeAt(start) | 32;
+  if (c !== 115 && c !== 98 && c !== 102 && c !== 104 && c < 128) return null; // s, b, f, h
+  return NEW_VERDICT.exec(start === 0 ? text : text.slice(start));
+}
+
 function reportNotice(message: LaneNoticePayload, legacy: boolean): LaneNotice {
   const text = message.text;
-  const lines = text.split("\n");
-  const review = REVIEW.exec(text) ?? NEW_VERDICT.exec(text.replace(LEADING_TAG_RE, ""));
+  const len = text.length;
+  const review = (text.includes("(") ? REVIEW.exec(text) : null) ?? matchNewVerdict(text);
   const verdict = review?.[1]?.toUpperCase() as LaneNotice["verdict"] | undefined;
   const sha = review?.[2]?.slice(0, 12);
+
+  const firstNl = text.indexOf("\n");
+  const header = firstNl < 0 ? text : text.slice(0, firstNl);
+  const signature = header.charCodeAt(0) === 91 ? HEADER_SIG_RE.exec(header) : null;
+  const title = signature?.[1] === message.name ? header.slice(signature[0].length) : header;
+
+  const state = legacy ? undefined : title.includes("·") ? NEW_TURN_STATE.exec(title)?.[1]?.trim() : undefined;
+  const nonLegacyPreview = legacy ? "" : title.includes("·") ? title.replace(NEW_TURN_TAIL, "").trim() : title.trim();
+  const normalizedPreview = legacy ? "" : collapseSpaces(nonLegacyPreview);
+
   let p1 = 0;
   let p2 = 0;
   let p3 = 0;
   let lastMessage: string | undefined;
   let firstBody: string | undefined;
   const legacyDetails: string[] = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
+  const bodyLines: string[] = [];
+
+  let lineIndex = 0;
+  let start = 0;
+  while (true) {
+    const nl = lineIndex === 0 ? firstNl : text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const line = lineIndex === 0 ? header : text.slice(start, end);
     if (legacy && verdict && line.includes("[")) {
       const m = FINDING.exec(line);
       if (m) {
@@ -177,64 +283,72 @@ function reportNotice(message: LaneNoticePayload, legacy: boolean): LaneNotice {
         else if (level === "3") p3 += 1;
       }
     }
+    let strippedLine: string | undefined;
     if (legacy && !verdict) {
-      if (lastMessage === undefined && LAST_MSG_RE.test(line)) {
-        lastMessage = line.replace(LAST_MSG_RE, "");
+      if (lastMessage === undefined) {
+        strippedLine = stripLastMessagePrefix(line);
+        if (strippedLine !== line) lastMessage = strippedLine;
       }
-      if (i > 0 && firstBody === undefined) {
+      if (lineIndex > 0 && firstBody === undefined) {
         const trimmed = line.trim();
         if (trimmed && !SKIP_BODY_RE.test(trimmed) && !FOOTER.test(trimmed)) firstBody = line;
       }
     }
-    if (META_LINE_RE.test(line) || FOOTER.test(line)) legacyDetails.push(line);
+    const lineIsMetaOrFooter = isMetaOrFooterLine(line);
+    if (lineIsMetaOrFooter) legacyDetails.push(line);
+
+    let mapped: string;
+    if (lineIndex === 0) {
+      mapped = legacy
+        ? ""
+        : state === undefined
+          ? title
+          : IDLE_RE.test(state)
+            ? ""
+            : `${state.charAt(0).toUpperCase()}${state.slice(1)}.`;
+    } else {
+      mapped = strippedLine ?? stripLastMessagePrefix(line);
+    }
+    const skipDup = !legacy && lineIndex > 0 && collapseSpaces(mapped) === normalizedPreview;
+    if (!skipDup) {
+      const mappedIsMetaOrFooter = mapped === line ? lineIsMetaOrFooter : isMetaOrFooterLine(mapped);
+      if (!mappedIsMetaOrFooter) bodyLines.push(mapped);
+    }
+
+    if (nl < 0) break;
+    start = nl + 1;
+    lineIndex += 1;
   }
+
   let countText = "";
   if (p1) countText = `${p1} P1`;
   if (p2) countText = countText ? `${countText}, ${p2} P2` : `${p2} P2`;
   if (p3) countText = countText ? `${countText}, ${p3} P3` : `${p3} P3`;
 
-  const header = lines[0] ?? "";
-  const signature = HEADER_SIG_RE.exec(header);
-  const title = signature?.[1] === message.name ? header.slice(signature[0].length) : header;
   // These are the daemon's protocol tokens, not translated UI labels.
   const preview =
     legacy && verdict
       ? `${verdict} at ${sha}${countText ? ` · ${countText}` : ""}`
       : legacy
         ? firstSentence(lastMessage ?? firstBody ?? title)
-        : title.replace(NEW_TURN_TAIL, "").trim();
+        : nonLegacyPreview;
   // acpmux's report (hub/lane_reports.rs `Report::text`): its first line is the line's preview and
   // its turn and state, its next the reply's excerpt. Opened, the card says each once: no header
   // again, no excerpt that only repeats the headline, and the state only when it is news (a lane
   // that is not just idle).
-  const state = legacy ? undefined : NEW_TURN_STATE.exec(title)?.[1]?.trim();
-  const normalizedPreview = legacy ? "" : preview.replace(MULTI_SPACE_RE, " ").trim();
-  const bodyLines: string[] = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const mapped =
-      i === 0
-        ? legacy
-          ? ""
-          : state === undefined
-            ? title
-            : IDLE_RE.test(state)
-              ? ""
-              : `${state.charAt(0).toUpperCase()}${state.slice(1)}.`
-        : lines[i]!.replace(LAST_MSG_RE, "");
-    if (!legacy && i > 0 && mapped.replace(MULTI_SPACE_RE, " ").trim() === normalizedPreview) continue;
-    if (META_LINE_RE.test(mapped) || FOOTER.test(mapped)) continue;
-    bodyLines.push(mapped);
-  }
   // A report of its headline alone says it once in its card too.
   const body = bodyLines.join("\n").trim() || (legacy ? "" : preview);
   const details = detailsText(message.details, legacyDetails, message.sessionId);
-  return {
-    kind: "report",
-    preview,
-    body,
-    ...(verdict ? { verdict } : {}),
-    ...(details ? { details } : {}),
-  };
+  const out: {
+    kind: "report";
+    preview: string;
+    body: string;
+    verdict?: LaneNoticeVerdict;
+    details?: string;
+  } = { kind: "report", preview, body };
+  if (verdict) out.verdict = verdict;
+  if (details) out.details = details;
+  return out;
 }
 
 const INBOX_LINE_RE =
@@ -243,10 +357,15 @@ const COMMA_OUTSIDE_PARENS_RE = /,\s*(?![^()]*\))/;
 const NEXT_BULLET_RE = /^\s*-\s+/;
 const QUOTE_BODY_RE = /^\s*>\s?(.*)$/;
 const SIGNED_LINE_RE = /^([^:]+):\s+(.+)$/;
-const THREAD_ID_PREFIX_RE = /^(?:from|declared):/;
+
+function stripThreadIdPrefix(id: string): string {
+  if (id.startsWith("from:")) return id.slice(5);
+  if (id.startsWith("declared:")) return id.slice(9);
+  return id;
+}
 
 function inboxNotice(message: LaneNoticePayload): LaneNotice {
-  const threads: LaneNoticeThread[] = [...(message.noticeThreads ?? [])];
+  const threads: LaneNoticeThread[] = message.noticeThreads ? [...message.noticeThreads] : [];
   const threadIndex = new Map<string, number>();
   const structuredIds = new Set<string>();
   for (let i = 0; i < threads.length; i += 1) {
@@ -258,7 +377,7 @@ function inboxNotice(message: LaneNoticePayload): LaneNotice {
   const lines = message.text.split("\n");
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]!.trim();
-    if (!line.startsWith("-")) continue;
+    if (line.charCodeAt(0) !== 45) continue;
     const match = INBOX_LINE_RE.exec(line);
     if (!match) continue;
     const [, countText, , fromText, inlinePreview, rawId] = match;
@@ -266,18 +385,25 @@ function inboxNotice(message: LaneNoticePayload): LaneNotice {
     // An older acpmux wrote what it could not verify into the name ("lane (self-declared,
     // unauthenticated)"): the line names it bare and marks it (senderIdentity.ts). That suffix
     // holds a comma, so the senders split only on a comma outside parentheses.
-    const rawNames = fromText!.split(COMMA_OUTSIDE_PARENS_RE);
     const senderNames: string[] = [];
     let lastDeclared = false;
-    for (let i = 0; i < rawNames.length; i += 1) {
-      const parsedSender = bareSender(rawNames[i]!);
+    if (fromText!.includes(",")) {
+      const rawNames = fromText!.split(COMMA_OUTSIDE_PARENS_RE);
+      for (let i = 0; i < rawNames.length; i += 1) {
+        const parsedSender = bareSender(rawNames[i]!);
+        if (parsedSender.name) {
+          senderNames.push(parsedSender.name);
+          lastDeclared = Boolean(parsedSender.declared);
+        }
+      }
+    } else {
+      const parsedSender = bareSender(fromText!);
       if (parsedSender.name) {
         senderNames.push(parsedSender.name);
         lastDeclared = Boolean(parsedSender.declared);
       }
     }
     const senderSet = senderNames.length > 4 ? new Set(senderNames) : undefined;
-    const unverified = lastDeclared ? ({ unverified: true } as const) : {};
     // A thread acpmux named (`noticeThreads`) keeps its sender; the line only repeats it for older
     // clients, so a name read back from it never replaces it.
     const at = threadIndex.get(id);
@@ -289,35 +415,52 @@ function inboxNotice(message: LaneNoticePayload): LaneNotice {
     // alone, or nothing when the cut left none of it (relayEnvelope.ts).
     const inline = withoutRelayHead(inlinePreview?.trim() ?? "");
     if (inline) {
-      deliveries.push({ sender: lineSender, text: inline, ...unverified });
+      deliveries.push(
+        lastDeclared ? { sender: lineSender, text: inline, unverified: true } : { sender: lineSender, text: inline },
+      );
     } else {
-      let current: LaneNoticeDelivery | undefined;
+      let hasCurrent = false;
+      let currentSender = "";
+      let currentText = "";
+      let currentUnverified = false;
       const flush = () => {
         // A quoted message the broker relayed: the message alone (relayEnvelope.ts).
-        if (current) deliveries.push({ ...current, text: withoutRelayLabel(current.text) });
-        current = undefined;
+        if (hasCurrent) {
+          const cleaned = withoutRelayLabel(currentText);
+          deliveries.push(
+            currentUnverified
+              ? { sender: currentSender, text: cleaned, unverified: true }
+              : { sender: currentSender, text: cleaned },
+          );
+          hasCurrent = false;
+        }
       };
       for (let next = index + 1; next < lines.length && !NEXT_BULLET_RE.test(lines[next]!); next += 1) {
-        const body = QUOTE_BODY_RE.exec(lines[next]!);
+        const nextLine = lines[next]!;
+        if (!nextLine.includes(">")) continue;
+        const body = QUOTE_BODY_RE.exec(nextLine);
         if (!body) continue;
         const content = body[1]!.trimEnd();
         if (!content.trim()) {
-          if (current) current = { ...current, text: `${current.text}\n` };
+          if (hasCurrent) currentText += "\n";
           continue;
         }
-        const signed = SIGNED_LINE_RE.exec(content.trimStart());
+        const trimmedStart = content.trimStart();
+        const signed = trimmedStart.includes(":") ? SIGNED_LINE_RE.exec(trimmedStart) : null;
         const signer = signed ? bareSender(signed[1]!) : undefined;
         if (signed && signer && (senderSet ? senderSet.has(signer.name) : senderNames.includes(signer.name))) {
           flush();
-          current = {
-            sender: signer.name,
-            text: signed[2]!.trim(),
-            ...(signer.declared && ({ unverified: true } as const)),
-          };
-        } else if (current) {
-          current = { ...current, text: `${current.text}\n${content}` };
+          hasCurrent = true;
+          currentSender = signer.name;
+          currentText = signed[2]!.trim();
+          currentUnverified = Boolean(signer.declared);
+        } else if (hasCurrent) {
+          currentText += `\n${content}`;
         } else {
-          current = { sender: lineSender, text: content.trim(), ...unverified };
+          hasCurrent = true;
+          currentSender = lineSender;
+          currentText = trimmedStart;
+          currentUnverified = lastDeclared;
         }
       }
       flush();
@@ -328,15 +471,18 @@ function inboxNotice(message: LaneNoticePayload): LaneNotice {
       messages?.[messages.length - 1]?.sender ??
       senderNames[senderNames.length - 1] ??
       existing?.sender ??
-      id.replace(THREAD_ID_PREFIX_RE, "");
+      stripThreadIdPrefix(id);
     const preview = messages?.[messages.length - 1]?.text ?? existing?.preview;
-    const next: LaneNoticeThread = {
-      id,
-      sender,
-      ...(preview ? { preview } : {}),
-      ...(messages?.length ? { messages } : {}),
-      ...unverified,
-    };
+    const next: {
+      id: string;
+      sender: string;
+      preview?: string;
+      messages?: readonly LaneNoticeDelivery[];
+      unverified?: true;
+    } = { id, sender };
+    if (preview) next.preview = preview;
+    if (messages?.length) next.messages = messages;
+    if (lastDeclared) next.unverified = true;
     if (at !== undefined) threads[at] = { ...threads[at], ...next };
     else {
       threadIndex.set(id, threads.length);
@@ -346,28 +492,49 @@ function inboxNotice(message: LaneNoticePayload): LaneNotice {
     // single preview. Keep that one delivery; the count remains in the wrapper text.
     void countText;
   }
-  if (!threads.length) {
+  if (!threads.length && message.text.includes("(thread")) {
     for (const match of message.text.matchAll(THREAD)) {
       const id = match[1]!;
       if (threadIndex.has(id)) continue;
-      const sender = id.replace(THREAD_ID_PREFIX_RE, "").split("/pr:")[0]!;
+      const stripped = stripThreadIdPrefix(id);
+      const prIdx = stripped.indexOf("/pr:");
+      const sender = prIdx < 0 ? stripped : stripped.slice(0, prIdx);
       threadIndex.set(id, threads.length);
       threads.push({ id, sender });
     }
   }
   // The batch head supplies its localized count. A member previews who wrote, not the harness's instructions.
   let preview: string;
-  if (threads.length) {
+  if (threads.length === 1) {
+    preview = threads[0]!.sender || "";
+  } else if (threads.length > 1) {
     const uniqueSenders = new Set<string>();
+    let joined = "";
     for (let i = 0; i < threads.length; i += 1) {
       const s = threads[i]!.sender;
-      if (s) uniqueSenders.add(s);
+      if (s && !uniqueSenders.has(s)) {
+        uniqueSenders.add(s);
+        joined = joined ? `${joined}, ${s}` : s;
+      }
     }
-    preview = [...uniqueSenders].join(", ");
+    preview = joined;
   } else {
     preview = firstSentence(message.text);
   }
-  return { kind: "inbox", preview, body: message.text.trim(), ...(threads.length ? { threads } : {}) };
+  const out: { kind: "inbox"; preview: string; body: string; threads?: readonly LaneNoticeThread[] } = {
+    kind: "inbox",
+    preview,
+    body: message.text.trim(),
+  };
+  if (threads.length) out.threads = threads;
+  return out;
+}
+
+function matchesInboxHead(text: string): boolean {
+  if (text.length < 25) return false;
+  const c0 = text.charCodeAt(0);
+  if (c0 !== 91 && (c0 | 32) !== 110) return false; // '[' or 'n'/'N'
+  return INBOX_HEAD.test(text);
 }
 
 export function laneNotice(message: LaneNoticePayload): LaneNotice | undefined {
@@ -380,10 +547,21 @@ export function laneNotice(message: LaneNoticePayload): LaneNotice | undefined {
   const cached = parsed.get(message as object);
   if (cached !== undefined || parsed.has(message as object)) return cached;
   const text = message.text.trim();
-  const legacy = REPORT_HEAD.exec(text);
-  const report = Boolean(message.report) || Boolean(legacy) || NEW_TURN_TAIL.test(text.split("\n", 1)[0] ?? "");
-  const isInbox = INBOX_HEAD.test(text) || INBOX_HEAD.test(message.raw.trim()) || message.name === "inbox";
-  const result = isInbox ? inboxNotice(message) : report ? reportNotice(message, Boolean(legacy)) : undefined;
+  const isInbox = message.name === "inbox" || matchesInboxHead(text) || matchesInboxHead(message.raw.trim());
+  let result: LaneNotice | undefined;
+  if (isInbox) {
+    result = inboxNotice(message);
+  } else {
+    const c0 = text.charCodeAt(0);
+    const legacy = (c0 === 91 || (c0 | 32) === 108) && REPORT_HEAD.test(text);
+    let report = Boolean(message.report) || legacy;
+    if (!report && text.includes("·")) {
+      const nl = text.indexOf("\n");
+      const firstLine = nl < 0 ? text : text.slice(0, nl);
+      report = NEW_TURN_TAIL.test(firstLine);
+    }
+    result = report ? reportNotice(message, legacy) : undefined;
+  }
   parsed.set(message as object, result);
   return result;
 }

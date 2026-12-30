@@ -106,10 +106,14 @@ export function pickTip(
 ): { tip: FeatureTipEntry } | { block: TipBlock } {
   const block = momentBlock(moment);
   if (block) return { block };
-  const open = tips.filter((tip) => !isDone(tip, state));
-  if (open.length === 0) return { block: "done" };
-  const tip = open.find((entry) => anchorVisible(entry.anchor));
-  return tip ? { tip } : { block: "no-anchor" };
+  let hasOpen = false;
+  for (let i = 0; i < tips.length; i += 1) {
+    const entry = tips[i]!;
+    if (isDone(entry, state)) continue;
+    hasOpen = true;
+    if (anchorVisible(entry.anchor)) return { tip: entry };
+  }
+  return hasOpen ? { block: "no-anchor" } : { block: "done" };
 }
 
 /** Whether every tip is done, so the host stops listening for good. */

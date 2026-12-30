@@ -174,3 +174,26 @@ fn scrolling_up_walks_the_new_lines_not_all_loaded() {
     }
     assert!(steps >= 9, "{steps} steps");
 }
+
+#[test]
+fn wrap_line_cells_trailing_blanks_matches_wrap_line_at_every_column() {
+    for prefix_len in [0usize, 1, 7, 8, 9, 15, 16, 17] {
+        let mut term = Terminal::new(40, 4, 100);
+        let text = "a".repeat(prefix_len);
+        for &b in text.as_bytes() {
+            term.advance(b);
+        }
+        let row = &term.primary_rows()[0];
+        let targets: Vec<(usize, usize)> = (0..40).map(|x| (0, x)).collect();
+        for compact in [false, true] {
+            let mapped = wrap_line_cells(&term, &[row], 40, 8, compact, &targets);
+            for (&target, got) in targets.iter().zip(mapped) {
+                let want = wrap_line(&term, &[row], 40, 8, Some(target), compact).cursor;
+                assert_eq!(
+                    got, want,
+                    "prefix_len={prefix_len} compact={compact} target={target:?}"
+                );
+            }
+        }
+    }
+}
