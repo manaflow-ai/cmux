@@ -16,6 +16,8 @@ struct RemoteDiffParityTests {
         var branchesFailure: AgentPaneGitFailure?
         var writeReply: JSONValue = ["commit": "abc1234"]
         var writeFailure: AgentPaneGitFailure?
+        var diffReply: JSONValue = ["files": []]
+        var diffCalls: [(String, AgentPaneGitScope, AgentPaneGitDiffOptions)] = []
         var branchRequests: [(String, Int?)] = []
         var writes: [(AgentPaneGitWrite, String)] = []
         var stages: [AgentPaneGitStage] = []
@@ -33,7 +35,14 @@ struct RemoteDiffParityTests {
         }
 
         func diff(_ repository: String, scope: AgentPaneGitScope, includePatch: Bool) async throws(AgentPaneGitFailure) -> JSONValue {
-            ["files": []]
+            diffCalls.append((repository, scope, AgentPaneGitDiffOptions()))
+            return diffReply
+        }
+
+        func diff(_ repository: String, scope: AgentPaneGitScope, includePatch: Bool,
+                  options: AgentPaneGitDiffOptions) async throws(AgentPaneGitFailure) -> JSONValue {
+            diffCalls.append((repository, scope, options))
+            return diffReply
         }
 
         func write(_ request: AgentPaneGitWrite, in repository: String) async throws(AgentPaneGitFailure) -> JSONValue {
@@ -208,6 +217,32 @@ struct RemoteDiffParityTests {
             }
         }
         #expect(git.stages.isEmpty)
+        await provider.close()
+    }
+
+    @Test func remoteBranchChangeForwardsSelectedBaseToDiffAndFileContents() async throws {
+        #expect(AgentPaneGitRequest.branches(cwd: Self.repository, limit: 100).requiredCapability == "git-branches-v1")
+        let (grant, root) = try Self.makeGrant()
+        defer { grant.remove(); try? FileManager.default.removeItem(at: root) }
+        let git = RemoteMachineGit()
+        git.diffReply = ["files": [[
+            "path": "src/a.ts",
+            "status": "modified",
+            "patch": "@@ -1,1 +1,1 @@\n-old\n+new\n",
+        ]]]
+        let provider = DiffPageProvider(ready: Task { DiffTabReady(grant: grant, config: [:]) }, sidecar: nil, languages: nil,
+                                        git: git, machine: Self.machine)
+        let changed = try await Self.call(provider, "cmux.diff.branchChange", ["baseRef": "release/v2"])
+        let sessionID = try #require(changed["value"]?["sessionId"]?.stringValue)
+        #expect(git.diffCalls.count == 1)
+        #expect(git.diffCalls[0].1 == .branch)
+        #expect(git.diffCalls[0].2.base == "release/v2")
+
+        _ = try await Self.call(provider, "cmux.diff.fileContents", ["sessionId": .string(sessionID), "path": "src/a.ts"])
+        #expect(git.diffCalls.count == 2)
+        #expect(git.diffCalls[1].1 == .branch)
+        #expect(git.diffCalls[1].2.base == "release/v2")
+        #expect(git.diffCalls[1].2.paths == ["src/a.ts"])
         await provider.close()
     }
 }

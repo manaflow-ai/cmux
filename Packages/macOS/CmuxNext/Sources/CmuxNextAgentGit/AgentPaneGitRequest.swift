@@ -38,6 +38,14 @@ public nonisolated enum AgentPaneGitRequest: Equatable, Sendable {
         }
     }
 
+    /// Daemon capability required before sending this read; nil when every supported host serves it.
+    public var requiredCapability: String? {
+        switch self {
+        case .branches: "git-branches-v1"
+        default: nil
+        }
+    }
+
     /// The session's folder. Absolute: the session host would resolve a
     /// relative path against its own directory, not the chat's.
     public var cwd: String {
