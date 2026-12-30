@@ -105,9 +105,11 @@ export function ViewerSendDock({
   const [moved, setMoved] = useState<{ left: number; top: number } | null>(null);
   // A send the pane refused: said above the dock for a moment; the annotations stay.
   const [failed, setFailed] = useState(false);
-  useEffect(() => {
+  const [prevFailedTick, setPrevFailedTick] = useState(failedTick);
+  if (prevFailedTick !== failedTick) {
+    setPrevFailedTick(failedTick);
     if (failedTick) setFailed(true);
-  }, [failedTick]);
+  }
   useEffect(() => {
     if (!failed) return;
     const deadline = Date.now() + 3000;
