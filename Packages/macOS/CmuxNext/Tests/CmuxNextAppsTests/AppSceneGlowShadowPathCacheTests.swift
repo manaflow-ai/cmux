@@ -5,7 +5,7 @@ import Testing
 @MainActor @Suite struct AppSceneGlowShadowPathCacheTests {
     @Test func layoutGlowPathReusesShadowPathWhenBoundsAndRadiusMatch() throws {
         let node = AppSceneNode(
-            type: .vstack,
+            type: .vStack,
             props: [
                 "background": .string("surface"),
                 "cornerRadius": .number(10),
