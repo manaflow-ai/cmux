@@ -22,6 +22,7 @@ PR from the batch.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import fnmatch
 import importlib.util
@@ -44,6 +45,7 @@ import gh_pages  # noqa: E402
 import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
 import merge_main_resolver as mmr  # noqa: E402
 import next_batch_groups as groups  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 TOOLS_ROOT = Path(__file__).resolve().parents[2]
 BASE = "feat-cmux-next"
@@ -695,7 +697,7 @@ def freeze_check(repo: str, number: int, env: dict[str, str]) -> tuple[int, str]
 
     A freeze opened after the PR's own `merge freeze` check ran still stops it here."""
     try:
-        done = subprocess.run([sys.executable, str(TOOLS_ROOT / "scripts/ci/merge_freeze.py"), "check", "--repo", repo,
+        done = run_bounded([sys.executable, str(TOOLS_ROOT / "scripts/ci/merge_freeze.py"), "check", "--repo", repo,
                                "--pr", str(number), "--base", BASE], capture_output=True, text=True, env=env, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as error:
         return 2, str(error)
@@ -772,9 +774,15 @@ def admit_reviewed(eligible: list[PullRequest], gh: "GitHub | None", landing: bo
     A receipt-only batch lands nothing and validates everything."""
     if not landing:
         return eligible, {}
-    admitted = [pr for pr in eligible if reviewed(pr, gh)]
+    if len(eligible) > 1 and gh is not None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(eligible))) as pool:
+            flags = list(pool.map(lambda pr: reviewed(pr, gh), eligible))
+        admitted = [pr for pr, ok in zip(eligible, flags) if ok]
+    else:
+        admitted = [pr for pr in eligible if reviewed(pr, gh)]
+    admitted_numbers = {pr.number for pr in admitted}
     return admitted, {pr.number: "waiting for an independent review at this head"
-                      for pr in eligible if pr not in admitted}
+                      for pr in eligible if pr.number not in admitted_numbers}
 
 
 def reviewed(pr: PullRequest, gh: "GitHub | None" = None) -> bool:
@@ -1515,7 +1523,7 @@ class Controller:
         # strips ANSI in Python; use its compatible flag-first request here too.
         route = f"repos/{self.args.repo}/actions/jobs/{job_id}/logs"
         kept = base_red_excuse.glaeda_log.cached_job_log(self.args.repo, job_id) \
-            if base_red_excuse.glaeda_log is not None else None  # this host's glaeda-gh kept it: no API call
+            if base_red_excuse.glaeda_log is not None else None  # this host's cmux-gh kept it: no API call
         if kept is not None:
             return kept
         got = self.gh.gh("api", base_red_excuse.ESCAPE_FLAG, route, check=False)

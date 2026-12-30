@@ -707,16 +707,21 @@ function sameButRows(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean {
   if (previous === next) return true;
   const before = previous as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
-  const keys = Object.keys(after);
-  return (
-    keys.length === Object.keys(before).length &&
-    keys.every(
-      (key) =>
-        key === "rows" ||
-        (key in before &&
-          (Object.is(before[key], after[key]) || (key === "connection" && sameLink(before[key], after[key])))),
-    )
-  );
+  let afterCount = 0;
+  for (const key in after) {
+    if (!Object.hasOwn(after, key)) continue;
+    afterCount += 1;
+    if (key === "rows") continue;
+    if (!Object.hasOwn(before, key)) return false;
+    if (!Object.is(before[key], after[key]) && !(key === "connection" && sameLink(before[key], after[key]))) {
+      return false;
+    }
+  }
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.hasOwn(before, key)) beforeCount += 1;
+  }
+  return afterCount === beforeCount;
 }
 
 /// Closes Session Info from Esc and focuses its header toggle, so focus isn't dropped on the page.

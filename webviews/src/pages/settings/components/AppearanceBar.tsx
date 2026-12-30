@@ -7,7 +7,7 @@
 // customizations"), leaving the others as they are; each runs on the pick and is itself one Undo
 // step, so none asks first. Cmd-Z and Shift-Cmd-Z run Undo and Redo while no text field has focus.
 import { Button } from "../../../ui/Button";
-import { useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore } from "react";
 import { isTypingTarget } from "../../../ui/focusRoute";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../../ui/Menu";
 import { Tooltip } from "../../../ui/Tooltip";
@@ -41,10 +41,9 @@ export function AppearanceBar({ section }: { section: string }) {
     deepEqual,
   );
   const history = store.appearance;
-  useSyncExternalStore(
-    (listener) => history.subscribe(listener),
-    () => history.version,
-  );
+  const subscribeHistory = useCallback((listener: () => void) => history.subscribe(listener), [history]);
+  const readHistoryVersion = useCallback(() => history.version, [history]);
+  useSyncExternalStore(subscribeHistory, readHistoryVersion);
   const [busy, setBusy] = useState(false);
   // The opened-with snapshot: the first time Appearance shows with the owner's values.
   useEffect(() => {
@@ -58,7 +57,13 @@ export function AppearanceBar({ section }: { section: string }) {
   const redoLabel = redo ? t("settingsPage.history.redoNamed", redo.label) : t("settingsPage.history.redo");
   const canRestore = store.appearanceChangedSinceOpened();
   const canReset = store.appearanceCustomized();
-  const canResetArea = areas.map((area) => store.appearanceAreaCustomized(area));
+  const canResetArea: boolean[] = [];
+  let anyAreaCustomized = false;
+  for (let i = 0; i < areas.length; i += 1) {
+    const customized = store.appearanceAreaCustomized(areas[i]!);
+    canResetArea.push(customized);
+    if (customized) anyAreaCustomized = true;
+  }
   const run = (work: () => Promise<unknown>) => {
     setBusy(true);
     return work().finally(() => setBusy(false));
@@ -163,7 +168,7 @@ export function AppearanceBar({ section }: { section: string }) {
           className="button appearance-bar-reset"
           label={t("settingsPage.history.resetMenu")}
           data-menu="appearance-reset"
-          disabled={!live || (!canRestore && !canReset && !canResetArea.includes(true))}
+          disabled={!live || (!canRestore && !canReset && !anyAreaCustomized)}
           aria-haspopup="menu"
         >
           <Icon name="reset" />

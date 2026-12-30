@@ -17,7 +17,16 @@ final class SidePanelHeaderView: NSView {
     private lazy var moreInfo = ChromeIconButton(icon: .browserToolbarMore, label: Strings.sidePanelMoreInfo,
                                                  action: #selector(pressMoreInfo), target: self)
     private lazy var close = ChromeIconButton(icon: .browserToolbarClose, label: Strings.sidePanelClose, action: #selector(pressClose), target: self)
+    struct PaintState: Equatable {
+        let backgroundColor: CGColor
+        let textColor: CGColor
+    }
+
     private let stack = NSStackView()
+    private(set) var appliedState: CEFSidePanelState?
+    private var appliedIconData: Data?
+    private var hasAppliedIcon = false
+    private(set) var appliedPaintState: PaintState?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -52,14 +61,26 @@ final class SidePanelHeaderView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func apply(_ state: CEFSidePanelState) {
-        title.stringValue = state.title
-        setAccessibilityLabel(state.title)
-        icon.image = state.icon.flatMap(NSImage.init(data:))
-        icon.isHidden = icon.image == nil
-        pin.isHidden = !state.showsPin
+        guard appliedState != state else { return }
+        appliedState = state
+        if title.stringValue != state.title {
+            title.stringValue = state.title
+            setAccessibilityLabel(state.title)
+        }
+        if !hasAppliedIcon || appliedIconData != state.icon {
+            hasAppliedIcon = true
+            appliedIconData = state.icon
+            icon.image = state.icon.flatMap(NSImage.init(data:))
+        }
+        let hideIcon = icon.image == nil
+        if icon.isHidden != hideIcon { icon.isHidden = hideIcon }
+        let hidePin = !state.showsPin
+        if pin.isHidden != hidePin { pin.isHidden = hidePin }
         pin.setIcon(state.isPinned ? .browserToolbarUnpin : .browserToolbarPin, label: state.isPinned ? Strings.sidePanelUnpin : Strings.sidePanelPin)
-        openInNewTab.isHidden = !state.showsOpenInNewTab
-        moreInfo.isHidden = !state.showsMoreInfo
+        let hideOpen = !state.showsOpenInNewTab
+        if openInNewTab.isHidden != hideOpen { openInNewTab.isHidden = hideOpen }
+        let hideMore = !state.showsMoreInfo
+        if moreInfo.isHidden != hideMore { moreInfo.isHidden = hideMore }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -75,8 +96,13 @@ final class SidePanelHeaderView: NSView {
     /// In this view's theme scope (a room or workspace may have its own theme).
     private func updateColors() {
         performWithTheme {
-            layer?.backgroundColor = Palette.pageBackground.cgColor
-            title.textColor = Palette.textPrimary
+            let bgCG = Palette.pageBackground.cgColor
+            let text = Palette.textPrimary
+            let nextState = PaintState(backgroundColor: bgCG, textColor: text.cgColor)
+            if appliedPaintState == nextState, layer?.backgroundColor == bgCG, title.textColor != nil { return }
+            if layer?.backgroundColor != bgCG { layer?.backgroundColor = bgCG }
+            title.textColor = text
+            appliedPaintState = nextState
         }
     }
 

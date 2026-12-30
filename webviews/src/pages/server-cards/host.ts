@@ -53,11 +53,13 @@ export function useCardSize(client: PageClient | null, card: string, ref: RefObj
     });
   };
   const latestRead = useRef(readSize);
-  latestRead.current = readSize;
   const latestSend = useRef(sendSize);
-  latestSend.current = sendSize;
   // A step change may resize the card before the observer runs.
-  useLayoutEffect(() => latestSend.current(latestRead.current()));
+  useLayoutEffect(() => {
+    latestRead.current = readSize;
+    latestSend.current = sendSize;
+    latestSend.current(latestRead.current());
+  });
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;

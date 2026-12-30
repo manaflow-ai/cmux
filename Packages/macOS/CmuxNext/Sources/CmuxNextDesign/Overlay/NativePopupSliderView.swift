@@ -12,8 +12,17 @@ final class NativePopupSliderView: NSView {
     /// Its parts span the popup row's padded box (``PopupRowView/contentGuide``): the row layout
     /// of ``NativePopupContent``'s other rows owns the inset, so the slider moves with them.
     private let rowLayout = PopupRowView.Layout()
+    struct AppliedStopState: Equatable {
+        let index: Int
+        let label: String
+        let description: String?
+        let accessibilityValue: String
+    }
+
     private var descriptor: NativePopupSlider
     private var lastEmittedValue: String?
+    private(set) var lastLayoutBounds: NSRect?
+    private(set) var appliedStopState: AppliedStopState?
     var change: (String) -> Void = { _ in }
     var commit: () -> Void = {}
     var prepareCommit: (() -> (() -> Void)?)?
@@ -92,10 +101,13 @@ final class NativePopupSliderView: NSView {
         super.layout()
         let start = rowLayout.leading
         let width = max(0, bounds.width - rowLayout.leading - rowLayout.trailing)
+        let sliderFrame = NSRect(x: start, y: 29, width: width, height: 24)
+        if lastLayoutBounds == bounds, slider.frame == sliderFrame { return }
+        lastLayoutBounds = bounds
         let half = width / 2
         place(heading, NSRect(x: start, y: 5, width: half, height: 20))
         place(currentLabel, NSRect(x: start + half, y: 5, width: half, height: 20))
-        place(slider, NSRect(x: start, y: 29, width: width, height: 24))
+        place(slider, sliderFrame)
         place(minimumLabel, NSRect(x: start, y: 56, width: half, height: 18))
         place(maximumLabel, NSRect(x: start + half, y: 56, width: half, height: 18))
         place(recommendedLabel, NSRect(x: start, y: 80, width: width, height: 18))
@@ -105,12 +117,21 @@ final class NativePopupSliderView: NSView {
 
     private func refreshValue() {
         let index = min(max(0, Int(slider.doubleValue.rounded())), max(0, descriptor.stops.count - 1))
-        slider.doubleValue = Double(index)
+        if slider.doubleValue != Double(index) { slider.doubleValue = Double(index) }
         guard descriptor.stops.indices.contains(index) else { return }
         let stop = descriptor.stops[index]
-        currentLabel.stringValue = stop.label
-        slider.themedToolTip = stop.description
-        slider.setAccessibilityValueDescription(stop.accessibilityLabel ?? stop.label)
+        let accessibilityValue = stop.accessibilityLabel ?? stop.label
+        let nextState = AppliedStopState(
+            index: index,
+            label: stop.label,
+            description: stop.description,
+            accessibilityValue: accessibilityValue
+        )
+        if appliedStopState == nextState, currentLabel.stringValue == stop.label { return }
+        if currentLabel.stringValue != stop.label { currentLabel.stringValue = stop.label }
+        if slider.themedToolTip != stop.description { slider.themedToolTip = stop.description }
+        slider.setAccessibilityValueDescription(accessibilityValue)
+        appliedStopState = nextState
     }
 
     private func publishValue() {
@@ -188,6 +209,7 @@ private final class NativePopupDiscreteSliderCell: NSSliderCell {
     var stopCount = 0
     var recommendedIndex: Int?
     private var cachedTrackPath: (rect: CGRect, radius: CGFloat, path: CGPath)?
+    private var cachedFillPath: (rect: CGRect, radius: CGFloat, path: CGPath)?
 
     override func drawBar(inside rect: NSRect, flipped: Bool) {
         if let view = controlView { view.performWithTheme { drawTrack(rect) } }
@@ -214,8 +236,16 @@ private final class NativePopupDiscreteSliderCell: NSSliderCell {
         if fillWidth > 0 {
             let fillRect = CGRect(x: track.minX, y: track.minY, width: fillWidth, height: track.height)
             let fillRadius = max(0, min(radius, fillWidth / 2))
+            let fillPath: CGPath
+            if let cached = cachedFillPath, cached.rect == fillRect, cached.radius == fillRadius {
+                fillPath = cached.path
+            } else {
+                let built = CGPath(roundedRect: fillRect, cornerWidth: fillRadius, cornerHeight: fillRadius, transform: nil)
+                cachedFillPath = (fillRect, fillRadius, built)
+                fillPath = built
+            }
             ctx.setFillColor(Palette.accentFill.withAlphaComponent(isEnabled ? (minimal ? 0.35 : 0.8) : 0.2).cgColor)
-            ctx.addPath(CGPath(roundedRect: fillRect, cornerWidth: fillRadius, cornerHeight: fillRadius, transform: nil))
+            ctx.addPath(fillPath)
             ctx.fillPath()
         }
         guard stopCount > 0 else { return }

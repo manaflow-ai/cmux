@@ -219,24 +219,26 @@ function piecesOf(row: AcpmuxRow, parts: readonly InlinePart[]): AcpmuxRow[] {
   const { assistantPhase: _phase, textComplete: _complete, text: _text, ...rest } = row;
   return parts.map((part, index) => {
     const streaming = row.streaming === true && index === parts.length - 1;
-    if (!part.thought)
-      return {
+    if (!part.thought) {
+      const next: AcpmuxRow = {
         ...row,
         id: index === lastSaid ? row.id : `${row.id}:said-${index}`,
         text: part.text,
-        // Only the last of a final answer's words is the answer; the words before its reasoning are not.
-        ...(index !== lastSaid && {
-          assistantPhase: row.assistantPhase === "final_answer" ? "commentary" : row.assistantPhase,
-        }),
-        ...(row.streaming !== undefined && { streaming }),
       };
-    return {
+      // Only the last of a final answer's words is the answer; the words before its reasoning are not.
+      if (index !== lastSaid)
+        next.assistantPhase = row.assistantPhase === "final_answer" ? "commentary" : row.assistantPhase;
+      if (row.streaming !== undefined) next.streaming = streaming;
+      return next;
+    }
+    const thoughtRow: AcpmuxRow = {
       ...rest,
       id: `${row.id}:thought-${index}`,
       kind: "activity",
       toolCount: 0,
       items: [{ kind: "thought", text: part.text }],
-      ...(row.streaming !== undefined && { streaming }),
     };
+    if (row.streaming !== undefined) thoughtRow.streaming = streaming;
+    return thoughtRow;
   });
 }

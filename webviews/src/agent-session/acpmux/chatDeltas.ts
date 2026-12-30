@@ -170,13 +170,13 @@ export class ChatDeltas {
     const msgParams = msg.params as Json;
     const update = msgParams.update as Json;
     // `prev` (acpmux `Conn::stream_prev`) is this frame's own, never its template's (stripped on template save).
-    const event = {
+    const event: Json = {
       ...template.params,
       seq,
       at,
-      ...(isCount(prev) ? { prev } : {}),
       msg: { ...msg, params: { ...msgParams, update: { ...update, content: { ...(update.content as Json), text } } } },
     };
+    if (isCount(prev)) event.prev = prev;
     return { method: "_acpmux/event", params: event } as unknown as F;
   }
 

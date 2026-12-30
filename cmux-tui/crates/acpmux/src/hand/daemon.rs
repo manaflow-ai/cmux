@@ -24,7 +24,7 @@ pub(super) fn key() -> &'static str {
         if getrandom::fill(&mut raw).is_err() {
             return String::new();
         }
-        raw.iter().map(|b| format!("{b:02x}")).collect()
+        crate::sha256::hex_lower(&raw)
     })
 }
 

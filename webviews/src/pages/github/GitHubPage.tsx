@@ -790,7 +790,13 @@ function Files({ pr, store, strings }: { pr: LinkedPullRequest; store: GitHubSto
     >
       <ul className="gh-files" style={{ "--gh-digits": `${digits + 1}ch` } as CSSProperties}>
         {files.map((file) => (
-          <FileRow key={file.path} file={file} patch={patches[file.path]} store={store} strings={strings} />
+          <FileRow
+            key={file.path}
+            file={file}
+            patch={Object.hasOwn(patches, file.path) ? patches[file.path] : undefined}
+            store={store}
+            strings={strings}
+          />
         ))}
       </ul>
       {total > files.length && (

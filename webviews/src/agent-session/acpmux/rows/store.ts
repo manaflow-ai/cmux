@@ -525,14 +525,46 @@ class SidRows {
         return;
       }
       case "queue": {
-        let entries = this.queue.entries;
-        if (op.head) entries = op.head.entries;
-        if (op.removed !== undefined) entries = entries.filter((item) => item.id !== op.removed);
+        let entries = op.head ? op.head.entries : this.queue.entries;
+        let copied = false;
+        if (op.removed !== undefined) {
+          const removedId = op.removed;
+          let removedAt = -1;
+          for (let i = 0; i < entries.length; i += 1) {
+            if (entries[i]!.id === removedId) {
+              removedAt = i;
+              break;
+            }
+          }
+          if (removedAt >= 0) {
+            const next: typeof entries = [];
+            for (let i = 0; i < entries.length; i += 1) {
+              if (entries[i]!.id !== removedId) next.push(entries[i]!);
+            }
+            entries = next;
+            copied = true;
+          }
+        }
         if (op.entry) {
           const entry = op.entry;
-          const at = entries.findIndex((item) => item.id === entry.id);
-          if (at >= 0) entries = entries.map((item, index) => (index === at ? entry : item));
-          else if (entries.length < QUEUE_HEAD_MAX) entries = [...entries, entry];
+          let at = -1;
+          for (let i = 0; i < entries.length; i += 1) {
+            if (entries[i]!.id === entry.id) {
+              at = i;
+              break;
+            }
+          }
+          if (at >= 0) {
+            const next = copied ? entries : entries.slice();
+            next[at] = entry;
+            entries = next;
+          } else if (entries.length < QUEUE_HEAD_MAX) {
+            if (copied) {
+              entries.push(entry);
+            } else {
+              entries = [...entries, entry];
+            }
+          }
         }
         this.queue = { entries, count: op.count };
         this.changed = true;
@@ -741,7 +773,19 @@ class SidRows {
       }
     }
     let apartList = was?.apart ?? NO_ENTRIES;
-    if (apart) apartList = this.apart.size ? [...this.apart.values()].sort((a, b) => a.id - b.id) : NO_ENTRIES;
+    if (apart) {
+      const apartSize = this.apart.size;
+      if (apartSize === 0) {
+        apartList = NO_ENTRIES;
+      } else if (apartSize === 1) {
+        apartList = [this.apart.values().next().value!];
+      } else {
+        const built: ChatRowEntry[] = [];
+        for (const entry of this.apart.values()) built.push(entry);
+        built.sort(compareRowId);
+        apartList = built;
+      }
+    }
     let bodyMap = was?.bodies ?? NO_BODIES;
     if (bodies) {
       if (this.bodies.size) {
@@ -768,6 +812,10 @@ class SidRows {
   }
 }
 
+function compareRowId(a: ChatRowEntry, b: ChatRowEntry): number {
+  return a.id - b.id;
+}
+
 function openEntry(open: ChatOpenRow): ChatRowEntry {
   return entryOf(open.row, open.bodyLen);
 }
@@ -784,6 +832,7 @@ export class StorePart {
 export class ChatRowStore {
   private sids = new Map<string, SidRows>();
   private listeners = new Map<string, Set<Listener>>();
+  private listenerSnapshots = new Map<string, Listener[]>();
   private onFall: (fall: ChatFall) => void;
 
   constructor(options: { onFall?: (fall: ChatFall) => void } = {}) {
@@ -848,8 +897,9 @@ export class ChatRowStore {
     let set = this.listeners.get(sid);
     if (!set) this.listeners.set(sid, (set = new Set()));
     set.add(listener);
+    this.listenerSnapshots.delete(sid);
     return () => {
-      set.delete(listener);
+      if (set.delete(listener)) this.listenerSnapshots.delete(sid);
       if (!set.size) this.listeners.delete(sid);
     };
   }
@@ -892,16 +942,35 @@ export class ChatRowStore {
 
   /// Tells each sid `part` changed, once, with its new snapshot.
   commit(part: StorePart): void {
-    if (!part.touched.size) return;
-    const touched = [...part.touched];
+    const size = part.touched.size;
+    if (size === 0) return;
+    if (size === 1) {
+      const rows = part.touched.values().next().value!;
+      part.touched.clear();
+      if (this.sids.get(rows.sid) === rows) this.notify(rows);
+      return;
+    }
+    const touched: SidRows[] = [];
+    for (const rows of part.touched) touched.push(rows);
     part.touched.clear();
     // A sid closed between a part and the commit (a batch spans slices) tells no one.
-    for (const rows of touched) if (this.sids.get(rows.sid) === rows) this.notify(rows);
+    for (let i = 0; i < touched.length; i += 1) {
+      const rows = touched[i]!;
+      if (this.sids.get(rows.sid) === rows) this.notify(rows);
+    }
   }
 
   private notify(rows: SidRows): void {
     const snapshot = rows.settle();
     if (!snapshot) return;
-    for (const listener of this.listeners.get(rows.sid) ?? []) listener(snapshot);
+    const set = this.listeners.get(rows.sid);
+    if (!set || set.size === 0) return;
+    let snap = this.listenerSnapshots.get(rows.sid);
+    if (!snap) {
+      snap = [];
+      for (const listener of set) snap.push(listener);
+      this.listenerSnapshots.set(rows.sid, snap);
+    }
+    for (let i = 0; i < snap.length; i += 1) snap[i]!(snapshot);
   }
 }

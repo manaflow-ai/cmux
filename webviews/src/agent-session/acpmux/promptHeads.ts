@@ -52,38 +52,72 @@ function joined(values: readonly string[]): { text: string; starts: Uint32Array 
   return { text: values.join(""), starts };
 }
 
-function of(heads: readonly PromptHead[]): PromptHeads {
-  const seqs = new Float64Array(heads.length);
-  const ats = new Float64Array(heads.length);
-  heads.forEach((head, index) => {
-    seqs[index] = head.seq;
-    ats[index] = head.at;
-  });
-  const texts = joined(heads.map((head) => head.text));
-  const seen = new Set<string>();
-  const ids = heads.map((head) => {
-    const id = head.promptId ?? "";
-    if (!id || seen.has(id)) return "";
-    seen.add(id);
-    return id;
-  });
-  const promptIds = seen.size ? joined(ids) : undefined;
-  const others = heads.some((head) => head.others)
-    ? Uint8Array.from(heads, (head) => (head.others ? 1 : 0))
-    : undefined;
-  const replies = heads.some((head) => head.reply)
-    ? joined(heads.map((head) => (head.reply ?? "").slice(0, REPLY_HEAD_CHARS)))
-    : undefined;
-  return {
-    length: heads.length,
+function buildHeads(
+  length: number,
+  seqs: Float64Array,
+  ats: Float64Array,
+  texts: { text: string; starts: Uint32Array },
+  promptIds: { text: string; starts: Uint32Array } | undefined,
+  others: Uint8Array | undefined,
+  replies: { text: string; starts: Uint32Array } | undefined,
+): PromptHeads {
+  const out: { -readonly [K in keyof PromptHeads]: PromptHeads[K] } = {
+    length,
     seqs,
     ats,
     texts: texts.text,
     textStarts: texts.starts,
-    ...(promptIds ? { promptIds: promptIds.text, promptIdStarts: promptIds.starts } : {}),
-    ...(others ? { others } : {}),
-    ...(replies ? { replies: replies.text, replyStarts: replies.starts } : {}),
   };
+  if (promptIds) {
+    out.promptIds = promptIds.text;
+    out.promptIdStarts = promptIds.starts;
+  }
+  if (others) out.others = others;
+  if (replies) {
+    out.replies = replies.text;
+    out.replyStarts = replies.starts;
+  }
+  return out;
+}
+
+function of(heads: readonly PromptHead[]): PromptHeads {
+  const count = heads.length;
+  const seqs = new Float64Array(count);
+  const ats = new Float64Array(count);
+  const textValues: string[] = [];
+  const idValues: string[] = [];
+  const seen = new Set<string>();
+  let hasOthers = false;
+  let hasReplies = false;
+  for (let i = 0; i < count; i += 1) {
+    const head = heads[i]!;
+    seqs[i] = head.seq;
+    ats[i] = head.at;
+    textValues.push(head.text);
+    const id = head.promptId ?? "";
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      idValues.push(id);
+    } else {
+      idValues.push("");
+    }
+    if (head.others) hasOthers = true;
+    if (head.reply) hasReplies = true;
+  }
+  const texts = joined(textValues);
+  const promptIds = seen.size ? joined(idValues) : undefined;
+  let others: Uint8Array | undefined;
+  if (hasOthers) {
+    others = new Uint8Array(count);
+    for (let i = 0; i < count; i += 1) if (heads[i]!.others) others[i] = 1;
+  }
+  let replies: { text: string; starts: Uint32Array } | undefined;
+  if (hasReplies) {
+    const replyValues: string[] = [];
+    for (let i = 0; i < count; i += 1) replyValues.push((heads[i]!.reply ?? "").slice(0, REPLY_HEAD_CHARS));
+    replies = joined(replyValues);
+  }
+  return buildHeads(count, seqs, ats, texts, promptIds, others, replies);
 }
 
 const isOthers = (heads: PromptHeads, index: number): boolean => heads.others?.[index] === 1;
@@ -193,16 +227,7 @@ function spliced(
       ? splicedColumn(heads.replies, heads.replyStarts, start, end, fillList, tailReplies)
       : undefined;
   promptHeadsStats.mergedHeads += tail.length;
-  return {
-    length,
-    seqs,
-    ats,
-    texts: texts.text,
-    textStarts: texts.starts,
-    ...(promptIds ? { promptIds: promptIds.text, promptIdStarts: promptIds.starts } : {}),
-    ...(others ? { others } : {}),
-    ...(replies ? { replies: replies.text, replyStarts: replies.starts } : {}),
-  };
+  return buildHeads(length, seqs, ats, texts, promptIds, others, replies);
 }
 
 /// `persons` of each view it was asked for: a view's columns never change.
@@ -255,15 +280,15 @@ export const PromptHeads = {
   of,
   /// The index of rows as a reader holds them (`user-<seq>` ids): tests and galleries.
   fromRows(rows: readonly AcpmuxRow[]): PromptHeads {
-    return of(
-      rows.map((row) => ({
-        seq: Number(row.id.slice("user-".length)),
-        at: row.at,
-        text: row.text ?? "",
-        ...(row.promptId ? { promptId: row.promptId } : {}),
-        ...(sentByPerson(row) ? {} : { others: true as const }),
-      })),
-    );
+    const items: PromptHead[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      const item: PromptHead = { seq: Number(row.id.slice("user-".length)), at: row.at, text: row.text ?? "" };
+      if (row.promptId) item.promptId = row.promptId;
+      if (!sentByPerson(row)) item.others = true;
+      items.push(item);
+    }
+    return of(items);
   },
   seq: (heads: PromptHeads, index: number): number => heads.seqs[index]!,
   id: (heads: PromptHeads, index: number): string => `user-${heads.seqs[index]!}`,
@@ -289,27 +314,26 @@ export const PromptHeads = {
   /// The prompt as a row (direct.ts `indexedPromptPlaceholders`).
   row(heads: PromptHeads, index: number): AcpmuxRow {
     const id = promptId(heads, index);
-    return {
+    const out: AcpmuxRow = {
       id: `user-${heads.seqs[index]!}`,
       version: 1,
       at: heads.ats[index]!,
       kind: "user",
       text: text(heads, index),
-      ...(id ? { promptId: id } : {}),
-      ...(isOthers(heads, index) ? { untyped: true } : {}),
     };
+    if (id) out.promptId = id;
+    if (isOthers(heads, index)) out.untyped = true;
+    return out;
   },
   /// The prompt at `index` as one head.
   head(heads: PromptHeads, index: number): PromptHead {
     const id = promptId(heads, index);
-    return {
-      seq: heads.seqs[index]!,
-      at: heads.ats[index]!,
-      text: text(heads, index),
-      ...(id ? { promptId: id } : {}),
-      ...(isOthers(heads, index) ? { others: true as const } : {}),
-      ...(reply(heads, index) ? { reply: reply(heads, index) } : {}),
-    };
+    const out: PromptHead = { seq: heads.seqs[index]!, at: heads.ats[index]!, text: text(heads, index) };
+    if (id) out.promptId = id;
+    if (isOthers(heads, index)) out.others = true;
+    const r = reply(heads, index);
+    if (r) out.reply = r;
+    return out;
   },
   /// `heads`' prompts with seq in [from, before) and `extra`'s there, one a seq (`heads`' wins), oldest first: a
   /// window of the chat keeps the prompts it let go of beside the index's (direct.ts `shedPrompts`, `newerLeft`).

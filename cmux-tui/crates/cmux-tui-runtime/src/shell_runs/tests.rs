@@ -23,6 +23,25 @@ fn runs() -> (ShellRuns, Home) {
     (runs, home)
 }
 
+/// Wait until the login shell has finished profile startup and printed `"ready\n"`, so a
+/// signal sent next reaches the command rather than being caught by `dash -l` during
+/// `/etc/profile` sourcing.
+fn wait_ready(runs: &ShellRuns, id: &str) {
+    let mut after = 0;
+    let mut output = String::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        assert!(Instant::now() < deadline, "the run never became ready: {output:?}");
+        let chunk = runs.read(id, after, READ_WAIT).expect("read");
+        output.push_str(&chunk.output);
+        after = chunk.next;
+        if output.contains("ready\n") {
+            return;
+        }
+        assert!(chunk.exit.is_none(), "the run exited before ready: {chunk:?}");
+    }
+}
+
 /// Every chunk until the exit, its output joined.
 fn read_to_end(runs: &ShellRuns, id: &str) -> (String, Exit) {
     let mut after = 0;
@@ -86,10 +105,16 @@ fn runs_past_the_old_caps_of_four_per_scope_and_sixteen_in_all_start() {
     // The old caps were 4 running per scope and 16 on the daemon: 20 in one scope and 4 in
     // another pass both.
     let ids: Vec<_> = (0..20)
-        .map(|_| runs.run("pane", 1, "sleep 30", None).expect("run"))
-        .chain((0..4).map(|_| runs.run("other", 1, "sleep 30", None).expect("other scope")))
+        .map(|_| runs.run("pane", 1, "echo ready; sleep 30", None).expect("run"))
+        .chain(
+            (0..4)
+                .map(|_| runs.run("other", 1, "echo ready; sleep 30", None).expect("other scope")),
+        )
         .collect();
     assert_eq!(runs.kept(), 24, "running ones are never evicted");
+    for id in &ids {
+        wait_ready(&runs, id);
+    }
     for id in &ids {
         runs.stop(id).expect("stop");
     }
@@ -222,8 +247,10 @@ fn output_past_the_buffer_drops_its_start() {
 #[test]
 fn a_hangup_ends_the_runs_of_the_connection_that_left() {
     let (runs, _home) = runs();
-    let mine = runs.run("pane", 7, "sleep 30", None).expect("run");
-    let theirs = runs.run("pane", 8, "sleep 30", None).expect("run");
+    let mine = runs.run("pane", 7, "echo ready; sleep 30", None).expect("run");
+    let theirs = runs.run("pane", 8, "echo ready; sleep 30", None).expect("run");
+    wait_ready(&runs, &mine);
+    wait_ready(&runs, &theirs);
     runs.client_left(7);
     let (_, exit) = read_to_end(&runs, &mine);
     assert_eq!(exit.signal, Some(libc::SIGHUP));

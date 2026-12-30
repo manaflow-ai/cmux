@@ -15,6 +15,9 @@ final class FileColumnsView: NSObject, FileContentView, NSBrowserDelegate {
     private let lister: any DirectoryListing
     private var listings: [String: [FileColumnNode]] = [:]
     private var loading: Set<String> = []
+    /// Bounded per-instance 16x16 icon cache keyed by the provider's raw `NSImage` identity (keeping `raw` alive prevents address reuse).
+    private(set) var sizedIcons: [ObjectIdentifier: (raw: NSImage, sized: NSImage)] = [:]
+    private static let maxSizedIcons = 128
     private let root = FileColumnNode(entry: FileEntry(url: URL(fileURLWithPath: "/"), kind: .folder))
     private var showsHidden = false
     private var applying = false
@@ -47,8 +50,9 @@ final class FileColumnsView: NSObject, FileContentView, NSBrowserDelegate {
     }
 
     func show(_ entries: [FileEntry], of folder: URL, selection: Set<String>) {
-        listings[folder.standardizedFileURL.path] = FileSortOrder().sorted(entries).map(FileColumnNode.init)
-        var path = folder.standardizedFileURL.path
+        let folderPath = folder.standardizedFileURL.path
+        listings[folderPath] = FileSortOrder().sorted(entries).map(FileColumnNode.init)
+        var path = folderPath
         if selection.count == 1, let name = selection.first { path = (path as NSString).appendingPathComponent(name) }
         guard browser.path() != path else { return }
         applying = true
@@ -114,11 +118,20 @@ final class FileColumnsView: NSObject, FileContentView, NSBrowserDelegate {
         (item as? FileColumnNode)?.entry.name
     }
 
+    func sizedIcon(for entry: FileEntry) -> NSImage? {
+        let raw = icons.icon(for: entry)
+        let key = ObjectIdentifier(raw)
+        if let cached = sizedIcons[key] { return cached.sized }
+        guard let copy = raw.copy() as? NSImage else { return nil }
+        copy.size = NSSize(width: 16, height: 16)
+        if sizedIcons.count >= Self.maxSizedIcons { sizedIcons.removeAll(keepingCapacity: true) }
+        sizedIcons[key] = (raw, copy)
+        return copy
+    }
+
     func browser(_ browser: NSBrowser, willDisplayCell cell: Any, atRow row: Int, column: Int) {
         guard let cell = cell as? NSBrowserCell, let node = browser.item(ifValidRow: row, inColumn: column) as? FileColumnNode else { return }
-        let image = icons.icon(for: node.entry).copy() as? NSImage
-        image?.size = NSSize(width: 16, height: 16)
-        cell.image = image
+        cell.image = sizedIcon(for: node.entry)
     }
 }
 

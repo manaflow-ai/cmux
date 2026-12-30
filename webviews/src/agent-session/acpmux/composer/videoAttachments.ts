@@ -62,18 +62,24 @@ export function parseVideoInfo(value: unknown): VideoInfo | undefined {
   if (!raw || !positive(raw.durationMs) || !positive(raw.width) || !positive(raw.height)) return undefined;
   if (typeof raw.poster !== "string" || !raw.poster.startsWith("data:image/jpeg;base64,")) return undefined;
   const picked = raw.picked === true;
-  const frames = (Array.isArray(raw.frames) ? raw.frames : []).flatMap((frame: unknown): VideoFrame[] => {
-    const { atMs, data, scene } = (frame ?? {}) as { atMs?: unknown; data?: unknown; scene?: unknown };
-    return typeof atMs === "number" && Number.isFinite(atMs) && atMs >= 0 && typeof data === "string" && data
-      ? [{ atMs, data, ...(picked && scene === true ? { scene: true as const } : {}) }]
-      : [];
-  });
+  const maxFrames = picked ? MAX_PICKED : MAX_FRAMES;
+  const frames: VideoFrame[] = [];
+  if (Array.isArray(raw.frames)) {
+    for (let i = 0; i < raw.frames.length && frames.length < maxFrames; i += 1) {
+      const frame = raw.frames[i];
+      if (!frame || typeof frame !== "object") continue;
+      const { atMs, data, scene } = frame as { atMs?: unknown; data?: unknown; scene?: unknown };
+      if (typeof atMs === "number" && Number.isFinite(atMs) && atMs >= 0 && typeof data === "string" && data) {
+        frames.push(picked && scene === true ? { atMs, data, scene: true as const } : { atMs, data });
+      }
+    }
+  }
   return {
     durationMs: raw.durationMs,
     width: Math.round(raw.width),
     height: Math.round(raw.height),
     poster: raw.poster,
-    frames: frames.slice(0, picked ? MAX_PICKED : MAX_FRAMES),
+    frames,
     ...(picked ? { picked: true as const } : {}),
   };
 }
@@ -90,7 +96,29 @@ let busy: Readonly<Record<Kind, ReadonlyMap<string, symbol>>> = {
   transcript: new Map(),
   probes: new Map(),
 };
+const EMPTY_SCENES: ReadonlySet<number> = new Set();
+const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
+
 function setBusy(kind: Kind, id: string, token: symbol, on: boolean) {
   const reading = busy[kind];
   if (on ? reading.get(id) === token : reading.get(id) !== token) return;
@@ -98,11 +126,14 @@ function setBusy(kind: Kind, id: string, token: symbol, on: boolean) {
   if (on) next.set(id, token);
   else next.delete(id);
   busy = { ...busy, [kind]: next };
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const busyNow = () => busy;
 
@@ -123,7 +154,7 @@ function setDrawing(id: string, token: symbol, on: boolean) {
   if (on) next.set(id, token);
   else next.delete(id);
   drawing = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 const drawingNow = () => drawing;
 
@@ -174,18 +205,29 @@ const SCENE_TOLERANCE_MS = 100;
 export function withPickedFrames(
   video: VideoInfo,
   answer: unknown,
-  scenes: ReadonlySet<number> = new Set(),
+  scenes: ReadonlySet<number> = EMPTY_SCENES,
 ): VideoInfo {
   const raw = (answer as { frames?: unknown } | null | undefined)?.frames;
-  // The host answers each frame at its decoded time, within SCENE_TOLERANCE_MS of the one asked.
-  const startsScene = (atMs: number) => [...scenes].some((at) => Math.abs(at - atMs) <= SCENE_TOLERANCE_MS);
-  const frames = (Array.isArray(raw) ? raw : []).flatMap((frame: unknown): VideoFrame[] => {
-    const { atMs, data } = (frame ?? {}) as { atMs?: unknown; data?: unknown };
-    return typeof atMs === "number" && Number.isFinite(atMs) && atMs >= 0 && typeof data === "string" && data
-      ? [{ atMs, data, ...(startsScene(atMs) ? { scene: true as const } : {}) }]
-      : [];
-  });
-  const fitted = fitFrames(frames.slice(0, MAX_PICKED));
+  const frames: VideoFrame[] = [];
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length && frames.length < MAX_PICKED; i += 1) {
+      const frame = raw[i];
+      if (!frame || typeof frame !== "object") continue;
+      const { atMs, data } = frame as { atMs?: unknown; data?: unknown };
+      if (typeof atMs === "number" && Number.isFinite(atMs) && atMs >= 0 && typeof data === "string" && data) {
+        // The host answers each frame at its decoded time, within SCENE_TOLERANCE_MS of the one asked.
+        let isScene = false;
+        for (const at of scenes) {
+          if (Math.abs(at - atMs) <= SCENE_TOLERANCE_MS) {
+            isScene = true;
+            break;
+          }
+        }
+        frames.push(isScene ? { atMs, data, scene: true as const } : { atMs, data });
+      }
+    }
+  }
+  const fitted = fitFrames(frames);
   if (!fitted.length) return video;
   const next: VideoInfo = { ...video, frames: fitted, picked: true };
   pickedFrom.set(next, answerOf(video));
@@ -243,22 +285,30 @@ function createVideoInfoTracker() {
       enabled: boolean,
       shown: ReturnType<typeof busyNow>,
     ): number {
-      return attachments.filter((chip) => {
+      let pendingCount = 0;
+      for (let i = 0; i < attachments.length; i += 1) {
+        const chip = attachments[i]!;
         if (
           shown.info.has(chip.id) ||
           shown.probes.has(chip.id) ||
           shown.frames.has(chip.id) ||
           shown.transcript.has(chip.id)
-        )
-          return true;
-        if (!enabled || !isVideoAttachment(chip)) return false;
-        if (!chip.video) return !asked.has(chip);
-        if (left(chip.id) <= 0) return false;
+        ) {
+          pendingCount += 1;
+          continue;
+        }
+        if (!enabled || !isVideoAttachment(chip)) continue;
+        if (!chip.video) {
+          if (!asked.has(chip)) pendingCount += 1;
+          continue;
+        }
+        if (left(chip.id) <= 0) continue;
         const framing = !chip.video.picked && Boolean(picks.get(chip.video)?.length) && !framed.has(chip.video);
         const hearing = !chip.transcript && !heard.has(answerOf(chip.video));
         const probing = partial.has(chip.video) && !probed.has(chip.video);
-        return probing || framing || hearing;
-      }).length;
+        if (probing || framing || hearing) pendingCount += 1;
+      }
+      return pendingCount;
     },
   };
 }
@@ -292,7 +342,7 @@ export function useVideoInfo(
   // frame of the square a failed read leaves.
   useLayoutEffect(() => {
     const reads = out.current;
-    const staged = new Set(enabled ? attachments : []);
+    const staged = new Set(enabled ? attachments : EMPTY_ATTACHMENTS);
     for (const [token, read] of reads) {
       if (stillStaged(read, staged)) continue;
       drop(reads, token);
@@ -351,8 +401,14 @@ export function useVideoInfo(
           read.deadline = setTimeout(() => settle(reads, token), wait);
         }
         reads.set(token, read);
-        const scenes = new Set(times.filter((pick) => pick.scene).map((pick) => pick.atMs));
-        void callChipHost("video.frames", { src: chip.path, times: times.map((pick) => pick.atMs) }).then(
+        const scenes = new Set<number>();
+        const frameTimes: number[] = [];
+        for (let tIdx = 0; tIdx < times.length; tIdx += 1) {
+          const pick = times[tIdx]!;
+          frameTimes.push(pick.atMs);
+          if (pick.scene) scenes.add(pick.atMs);
+        }
+        void callChipHost("video.frames", { src: chip.path, times: frameTimes }).then(
           (answer) => {
             if (!reads.has(token)) return;
             drop(reads, token);

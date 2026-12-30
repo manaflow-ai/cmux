@@ -44,3 +44,16 @@ fn nist_two_block_vectors() {
         "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
     );
 }
+
+#[test]
+fn hex_lower_matches_format_across_all_bytes_and_chunk_boundaries() {
+    let all: Vec<u8> = (0u8..=255).collect();
+    for len in [0usize, 1, 16, 32, 63, 64, 65, 127, 128, 129, 256] {
+        let slice = all.get(..len).unwrap();
+        let expected: String = slice.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex_lower(slice), expected);
+        let mut buf = String::from("pre:");
+        push_hex_lower(&mut buf, slice);
+        assert_eq!(buf, format!("pre:{expected}"));
+    }
+}

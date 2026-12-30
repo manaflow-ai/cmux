@@ -45,12 +45,10 @@ export function githubSource(state: GitHubPickerState): {
     }
   }
   if (state.status.state === "not_connected")
-    return {
-      status: state.status.pendingApproval ? "source.github.needsApproval" : "composer.githubConnect",
-      action: "connect",
-      // What happens next, not only what is missing: the repositories come here once an owner approves (Leo 2026-11-25).
-      ...(state.status.pendingApproval ? { message: "source.github.approvalNext" as const } : {}),
-    };
+    // What happens next, not only what is missing: the repositories come here once an owner approves (Leo 2026-11-25).
+    return state.status.pendingApproval
+      ? { status: "source.github.needsApproval", action: "connect", message: "source.github.approvalNext" }
+      : { status: "composer.githubConnect", action: "connect" };
   if (state.error)
     return { status: state.rateLimited ? "source.github.busy" : "source.github.offline", action: "retry" };
   if (state.query === null && state.repos?.length === 0 && !state.loading)
@@ -171,15 +169,16 @@ export function cloudSourceFolders(
       if (used !== undefined && (known.at === undefined || used > known.at)) known.at = used;
       continue;
     }
-    group.set(path, {
+    const folder: CloudFolder = {
       id: path,
       label: projectLabel(path),
       peer,
       machine: machine?.label === peer ? (session.host ?? peer) : (machine?.label ?? session.host ?? peer),
       stage: machine?.detail,
-      ...(machine?.disabled ? { disabled: true } : {}),
-      ...(used !== undefined ? { at: used } : {}),
-    });
+    };
+    if (machine?.disabled) folder.disabled = true;
+    if (used !== undefined) folder.at = used;
+    group.set(path, folder);
   }
   const out: CloudFolder[] = [];
   for (const group of groups.values()) {

@@ -100,9 +100,13 @@ pub(crate) fn argv_with(
 
 pub(crate) fn command_with(has_nice: bool, has_ionice: bool, has_taskpolicy: bool) -> Command {
     let argv = argv_with(has_nice, has_ionice, has_taskpolicy);
-    let mut cmd = Command::new(argv[0]);
-    cmd.args(&argv[1..]);
-    cmd
+    if let Some((program, rest)) = argv.split_first() {
+        let mut cmd = Command::new(program);
+        cmd.args(rest);
+        cmd
+    } else {
+        Command::new("git")
+    }
 }
 
 pub(crate) fn command() -> Command {

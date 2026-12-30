@@ -519,7 +519,7 @@ impl StreamState {
                 {
                     vec![StreamAction::Emit(CloudEvent::RunChanged {
                         conversation: conversation.clone(),
-                        run: frame["run"].clone(),
+                        run: frame.get("run").cloned().unwrap_or(Value::Null),
                         steps: frame
                             .get("steps")
                             .and_then(Value::as_array)

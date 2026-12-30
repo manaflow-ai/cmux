@@ -36,6 +36,7 @@ import argparse
 import os
 import re
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -306,6 +307,53 @@ def swift_hits(text: str):
 
 
 
+_RING_ROOT = ""
+
+
+def _scan_ring_chunk(items: list[tuple[str, str]]) -> list[str]:
+    out: list[str] = []
+    root = _RING_ROOT
+    for kind, path in items:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if kind == "css":
+            if b"/*" not in raw and (
+                b":focus" not in raw or (b"outline" not in raw and b"outline" not in raw.lower())
+            ):
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            rel = None
+            for line, selector, ring in css_hits(path, text):
+                if rel is None:
+                    rel = os.path.relpath(path, root)
+                out.append(f"{rel}:{line}: `{selector}` sets `{ring}` on a focused text field")
+        elif kind == "tsx":
+            if (b"<input" not in raw and b"<textarea" not in raw) or b"focus" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            rel = None
+            for line, utility in tsx_hits(text):
+                if rel is None:
+                    rel = os.path.relpath(path, root)
+                out.append(f"{rel}:{line}: `{utility}` on a text field")
+        else:
+            if not _has_swift_needle_b(raw):
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            rel = None
+            for line, what in swift_hits(text):
+                if rel is None:
+                    rel = os.path.relpath(path, root)
+                out.append(f"{rel}:{line}: {what}")
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", default=REPO)
@@ -318,7 +366,7 @@ def main() -> int:
     if not os.path.isdir(swift_tree):
         print(f"check-text-focus-rings: no {SWIFT_TREE} under {args.root}", file=sys.stderr)
         return 2
-    hits: list[str] = []
+    items: list[tuple[str, str]] = []
     web_skip = {"node_modules", "dist", "generated"}
     stack = [tree]
     while stack:
@@ -351,34 +399,7 @@ def main() -> int:
         stack.extend(p for _, p in subdirs)
         web_entries.sort()
         for _, is_css, path in web_entries:
-            if is_css:
-                with open(path, "rb") as handle:
-                    raw = handle.read()
-                if b"/*" not in raw and (
-                    b":focus" not in raw or (b"outline" not in raw and b"outline" not in raw.lower())
-                ):
-                    continue
-                text = raw.decode("utf-8", errors="replace")
-                if "\r" in text:
-                    text = text.replace("\r\n", "\n").replace("\r", "\n")
-                rel = None
-                for line, selector, ring in css_hits(path, text):
-                    if rel is None:
-                        rel = os.path.relpath(path, args.root)
-                    hits.append(f"{rel}:{line}: `{selector}` sets `{ring}` on a focused text field")
-            else:
-                with open(path, "rb") as handle:
-                    raw = handle.read()
-                if (b"<input" not in raw and b"<textarea" not in raw) or b"focus" not in raw:
-                    continue
-                text = raw.decode("utf-8", errors="replace")
-                if "\r" in text:
-                    text = text.replace("\r\n", "\n").replace("\r", "\n")
-                rel = None
-                for line, utility in tsx_hits(text):
-                    if rel is None:
-                        rel = os.path.relpath(path, args.root)
-                    hits.append(f"{rel}:{line}: `{utility}` on a text field")
+            items.append(("css" if is_css else "tsx", path))
     swift_skip = {".build", "generated"}
     stack = [swift_tree]
     while stack:
@@ -411,18 +432,27 @@ def main() -> int:
         stack.extend(p for _, p in subdirs)
         swift_entries.sort()
         for _, path in swift_entries:
-            with open(path, "rb") as handle:
-                raw = handle.read()
-            if not _has_swift_needle_b(raw):
-                continue
-            text = raw.decode("utf-8", errors="replace")
-            if "\r" in text:
-                text = text.replace("\r\n", "\n").replace("\r", "\n")
-            rel = None
-            for line, what in swift_hits(text):
-                if rel is None:
-                    rel = os.path.relpath(path, args.root)
-                hits.append(f"{rel}:{line}: {what}")
+            items.append(("swift", path))
+    global _RING_ROOT
+    _RING_ROOT = args.root
+    workers = min(os.cpu_count() or 1, 16)
+    try:
+        if (len(items) >= 128 and workers >= 2 and sys.platform != "win32"
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_scan_ring_chunk", None) is _scan_ring_chunk):
+            import multiprocessing
+            chunk_size = max(64, (len(items) + workers * 4 - 1) // (workers * 4))
+            chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    hits = [hit for group in pool.map(_scan_ring_chunk, chunks) for hit in group]
+            except (OSError, ValueError):
+                hits = _scan_ring_chunk(items)
+        else:
+            hits = _scan_ring_chunk(items)
+    finally:
+        _RING_ROOT = ""
     for hit in hits:
         print(hit)
     if hits:

@@ -66,20 +66,15 @@ export function useWorkflowTranscript(
         ? t("workflow.historyLimited")
         : undefined;
     // The agent's rows as a chat's, with no line naming the chat it came from (Leo, 2026-11-22).
-    return [
-      ...(reader?.rows ?? []),
-      ...(notice
-        ? [
-            {
-              id: `${id}:notice`,
-              version: revision,
-              at: 0,
-              kind: "notice",
-              text: notice,
-            },
-          ]
-        : []),
-    ];
+    const base = reader?.rows ?? [];
+    if (!notice) return base;
+    return base.concat({
+      id: `${id}:notice`,
+      version: revision,
+      at: 0,
+      kind: "notice",
+      text: notice,
+    });
   }, [reader, id, request, t, revision, enabled, sessionId, stillTrying]);
   return {
     rows,
@@ -160,20 +155,15 @@ export function useSubagentTranscript(
       : reader?.truncated
         ? t("workflow.historyLimited")
         : undefined;
-    return [
-      ...(reader?.rows ?? []),
-      ...(notice
-        ? [
-            {
-              id: `${paneId}:notice`,
-              version: revision,
-              at: 0,
-              kind: "notice",
-              text: notice,
-            },
-          ]
-        : []),
-    ];
+    const base = reader?.rows ?? [];
+    if (!notice) return base;
+    return base.concat({
+      id: `${paneId}:notice`,
+      version: revision,
+      at: 0,
+      kind: "notice",
+      text: notice,
+    });
   }, [reader, paneId, request, t, revision, stillTrying]);
   const loadOlder = useCallback(() => reader?.loadOlder() ?? Promise.resolve(), [reader]);
   return {

@@ -6,7 +6,7 @@
 // the card, an approve-in-page or device code finishes by itself, an expired code says so, and a
 // finished sign-in shows "Signed in as" for a moment. The code lives in this hook's state only:
 // never a store, a log or a data attribute.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { copyTextResult } from "../../../agent-session/acpmux/conversation/clipboard";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import {
@@ -71,7 +71,9 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
   const [busy, setBusy] = useState<string | null>(null);
   // The latest transport, so the gestures stay the same functions across renders.
   const via = useRef(transport);
-  via.current = transport;
+  useLayoutEffect(() => {
+    via.current = transport;
+  });
   // The login the card belongs to: an answer for an older one (cancelled, retried) is dropped.
   const current = useRef<string | null>(null);
   // Each start's number: a start cancelled, superseded or unmounted before its host answered is no
@@ -118,19 +120,22 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
     async (run: Running, code?: string) => {
       if (!run.loginId) return;
       const loginId = run.loginId;
-      const reply = await via.current.run({ action: ACCOUNT_ACTIONS.finish, loginId, ...(code ? { code } : {}) });
+      const finishParams: AccountRunParams = { action: ACCOUNT_ACTIONS.finish, loginId };
+      if (code) finishParams.code = code;
+      const reply = await via.current.run(finishParams);
       if (current.current !== loginId) return;
       clearTimer();
       current.current = null;
       target.current = null;
       const finished = reply.ok ? parseSignInFinish(reply.value.finished) : undefined;
       if (!reply.ok || !finished || !finished.signedIn || reply.value.reason) {
-        failed(run.family, run.account, reply, {
+        const kept: Pick<Running, "requestedAccount" | "name" | "fallback" | "flow"> = {
           requestedAccount: run.requestedAccount,
-          ...(run.name ? { name: run.name } : {}),
-          ...(run.fallback ? { fallback: run.fallback } : {}),
-          ...(run.flow ? { flow: run.flow } : {}),
-        });
+        };
+        if (run.name) kept.name = run.name;
+        if (run.fallback) kept.fallback = run.fallback;
+        if (run.flow) kept.flow = run.flow;
+        failed(run.family, run.account, reply, kept);
         return;
       }
       setRunning({
@@ -200,21 +205,22 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
       const mine = ++generation.current;
       target.current = { family, account };
       const named = !account && name?.trim() ? name.trim() : undefined;
-      const kept = {
+      const kept: Pick<Running, "requestedAccount" | "name" | "fallback" | "flow"> = {
         requestedAccount: account,
-        ...(named ? { name: named } : {}),
-        ...(fallback ? { fallback } : {}),
-        ...(flow ? { flow } : {}),
       };
+      if (named) kept.name = named;
+      if (fallback) kept.fallback = fallback;
+      if (flow) kept.flow = flow;
       setRunning({ family, account, loginId: null, started: null, view: { state: "starting" }, ...kept });
-      const reply = await via.current.run({
+      const startParams: AccountRunParams = {
         action: ACCOUNT_ACTIONS.start,
         provider: family,
         family,
-        ...(account ? { account } : {}),
-        ...(named ? { name: named } : {}),
-        ...(flow ? { flow } : {}),
-      });
+      };
+      if (account) startParams.account = account;
+      if (named) startParams.name = named;
+      if (flow) startParams.flow = flow;
+      const reply = await via.current.run(startParams);
       const started = reply.ok && !reply.value.reason ? parseSignInStart(reply.value.signIn) : undefined;
       if (generation.current !== mine) {
         // Cancelled, superseded or left before the host answered: end what it started, draw nothing.

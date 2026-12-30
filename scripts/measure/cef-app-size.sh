@@ -33,7 +33,7 @@ mounted=0
 finish() {
   status=$?
   trap - EXIT
-  if [[ "$mounted" == 1 ]]; then hdiutil detach "$work/mount" >/dev/null 2>&1 || true; fi
+  if [[ "$mounted" == 1 ]]; then if declare -F measure_detach_dmg >/dev/null 2>&1; then measure_detach_dmg "$work/mount" || true; else hdiutil detach "$work/mount" >/dev/null 2>&1 || true; fi; fi
   printf '%s\n' "$status" > "$out/exit-code.txt"
   tar -czf "$root/artifacts/cef-app-size.tgz" -C "$out" . || status=1
   # WORK is this invocation's recorded directory; no shared app or cache is removed.
@@ -85,7 +85,7 @@ for arm in "${arms[@]}"; do
   mkdir -p "$work/$arm" "$out/$arm"
   ditto "$source_app" "$work/$arm/cmux NIGHTLY.app"
 done
-hdiutil detach "$work/mount"
+if declare -F measure_detach_dmg >/dev/null 2>&1; then measure_detach_dmg "$work/mount"; else hdiutil detach "$work/mount"; fi
 mounted=0
 relative='Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Chromium Embedded Framework'
 before="$work/baseline/cmux NIGHTLY.app/$relative"

@@ -61,9 +61,11 @@ export class ReaderScroll {
     }
     if (this.settle !== undefined) this.clock.clearTimer(this.settle);
     this.settle = this.clock.setTimer(this.release, this.settleMs);
-    this.stopVisibility ??= onPageVisibilityChange((hidden) => {
-      if (hidden) this.release();
-    });
+    if (!this.stopVisibility) {
+      this.stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) this.release();
+      });
+    }
     if (this.scrolling) return;
     this.scrolling = true;
     this.notify();

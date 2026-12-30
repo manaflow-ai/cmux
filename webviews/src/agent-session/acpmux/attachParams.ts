@@ -44,6 +44,44 @@ export type PlainAttach = Pick<
 /// reconnect that holds the chat through that seq) the page is the records after it instead, oldest
 /// first (acpmux requests.rs: `afterSeq` alone pages forward), so a reconnect reads only what it
 /// missed rather than the newest 400 records again (cmuxterm-hq#14027).
+const REMOTE_ATTACH_KINDS: readonly string[] = [
+  "transcript",
+  COMMANDS_KIND,
+  USAGE_KIND,
+  CONFIG_KIND,
+  BOOKMARKS_KIND,
+  ...SECRET_KINDS,
+  // The chat's sub-session records: its running limit's `limits` changes (the eighth kind).
+  SUBSESSION_KIND,
+];
+
+const LOCAL_ATTACH_KINDS: readonly string[] = [
+  ...REMOTE_ATTACH_KINDS,
+  ...QUEUE_KINDS,
+  ...ELEVATION_KINDS,
+  ...PRESET_APPROVAL_KINDS,
+];
+
+function containsSettled(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const len = value.length;
+  if (len < 7) return false;
+  const limit = len - 7;
+  for (let i = 0; i <= limit; i += 1) {
+    if ((value.charCodeAt(i) | 32) !== 115) continue;
+    if (
+      (value.charCodeAt(i + 1) | 32) === 101 &&
+      (value.charCodeAt(i + 2) | 32) === 116 &&
+      (value.charCodeAt(i + 3) | 32) === 116 &&
+      (value.charCodeAt(i + 4) | 32) === 108 &&
+      (value.charCodeAt(i + 5) | 32) === 101 &&
+      (value.charCodeAt(i + 6) | 32) === 100
+    )
+      return true;
+  }
+  return false;
+}
+
 export function plainAttach(
   sessionId: string,
   options: {
@@ -58,44 +96,35 @@ export function plainAttach(
   },
 ): PlainAttach {
   const forward = options.afterSeq !== undefined && options.afterSeq > 0;
-  return {
+  // The visible page must not wait for the daemon's restart-time full-log restoration. The
+  // attach page can read the newest records directly; queue/status restoration continues in
+  // the daemon and arrives on the attached event stream (Leo: the window must be well under 1 s).
+  // The chat's settled view first (cmuxterm-hq#9655): acpmux keys it on these page bounds, which
+  // stay the same on every open of the pane; it carries the queue a restarted acpmux has not read.
+  // A forward page asks no settled view: that view answers the chat's newest records, not the
+  // ones after the cursor.
+  // The most opening a chat downloads, however large its tool output (a remote session's open).
+  // At most 8 kinds: a remote cmux-tui before cx-kpd0v refuses more. Session offers come with
+  // "transcript" (acpmux paging.rs, since offers exist). The queue's live kinds go only to a
+  // local acpmux, which takes any number; a remote chat's queue follows its session changes.
+  // On screen (`visible`) apart from the reader's hand on it (`attending`, attention.ts): acpmux keeps
+  // unread by both, and leaves the agent's stream out while the page is not on screen at all
+  // (`quietHidden`, CMUX-571); the view that shows it again sends one `_acpmux/lagged`, and the page
+  // reads what it missed from its cursor (direct.ts `resyncAfterLag`).
+  const params: PlainAttach = {
     sessionId,
-    // The visible page must not wait for the daemon's restart-time full-log restoration. The
-    // attach page can read the newest records directly; queue/status restoration continues in
-    // the daemon and arrives on the attached event stream (Leo: the window must be well under 1 s).
     waitLogs: false,
-    // The chat's settled view first (cmuxterm-hq#9655): acpmux keys it on these page bounds, which
-    // stay the same on every open of the pane; it carries the queue a restarted acpmux has not read.
-    // A forward page asks no settled view: that view answers the chat's newest records, not the
-    // ones after the cursor.
-    ...(options.settled && !forward ? { settled: true } : {}),
-    ...(forward ? { afterSeq: options.afterSeq } : {}),
     limit: options.limit ?? 400,
-    // The most opening a chat downloads, however large its tool output (a remote session's open).
     maxBytes: options.maxBytes,
-    // At most 8 kinds: a remote cmux-tui before cx-kpd0v refuses more. Session offers come with
-    // "transcript" (acpmux paging.rs, since offers exist). The queue's live kinds go only to a
-    // local acpmux, which takes any number; a remote chat's queue follows its session changes.
-    kinds: [
-      "transcript",
-      COMMANDS_KIND,
-      USAGE_KIND,
-      CONFIG_KIND,
-      BOOKMARKS_KIND,
-      ...SECRET_KINDS,
-      // The chat's sub-session records: its running limit's `limits` changes (the eighth kind).
-      SUBSESSION_KIND,
-      ...(options.local ? [...QUEUE_KINDS, ...ELEVATION_KINDS, ...PRESET_APPROVAL_KINDS] : []),
-    ],
+    kinds: (options.local ? LOCAL_ATTACH_KINDS : REMOTE_ATTACH_KINDS).slice(),
     eventStream: true,
-    // On screen (`visible`) apart from the reader's hand on it (`attending`, attention.ts): acpmux keeps
-    // unread by both, and leaves the agent's stream out while the page is not on screen at all
-    // (`quietHidden`, CMUX-571); the view that shows it again sends one `_acpmux/lagged`, and the page
-    // reads what it missed from its cursor (direct.ts `resyncAfterLag`).
     visible: options.visible,
     attending: options.attending ?? true,
     quietHidden: true,
   };
+  if (forward) params.afterSeq = options.afterSeq;
+  else if (options.settled) params.settled = true;
+  return params;
 }
 
 /// The capability id an acpmux that keeps each chat's settled view names (cmuxterm-hq#9655 stage 1):
@@ -112,11 +141,10 @@ export const HOLD_ATTACH_CAPABILITY = "attach-hold-v1";
 /// closed) fails a plain attach too.
 export function settledAttachFailed(error: unknown): boolean {
   const failure = error as { message?: unknown; code?: unknown; reason?: unknown } | undefined;
+  if (!failure) return false;
   // A host whose params rule does not take `settled` refuses the attach as malformed (#42185).
-  if (failure?.code === "transport.intent_invalid") return true;
-  return [failure?.message, failure?.code, failure?.reason].some(
-    (said) => typeof said === "string" && /settled/i.test(said),
-  );
+  if (failure.code === "transport.intent_invalid") return true;
+  return containsSettled(failure.message) || containsSettled(failure.code) || containsSettled(failure.reason);
 }
 
 /// Whether a reconnect's forward attach (`afterSeq`) failed because the host or acpmux did not take the
@@ -124,9 +152,12 @@ export function settledAttachFailed(error: unknown): boolean {
 /// 2026-11-22 report), or an error that names it. The pane then asks the newest page, as before #47119.
 export function forwardAttachRefused(error: unknown): boolean {
   const failure = error as { message?: unknown; code?: unknown; reason?: unknown } | undefined;
-  if (failure?.code === "transport.intent_invalid") return true;
-  return [failure?.message, failure?.code, failure?.reason].some(
-    (said) => typeof said === "string" && /afterSeq/.test(said),
+  if (!failure) return false;
+  if (failure.code === "transport.intent_invalid") return true;
+  return (
+    (typeof failure.message === "string" && failure.message.includes("afterSeq")) ||
+    (typeof failure.code === "string" && failure.code.includes("afterSeq")) ||
+    (typeof failure.reason === "string" && failure.reason.includes("afterSeq"))
   );
 }
 

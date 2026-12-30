@@ -52,15 +52,16 @@ export function setupConnect(
   const open = () => {
     if (!waiting) run(action);
   };
-  return {
+  const connect: ClaudeConnect = {
     needed: true,
     brands: [need.family === "codex" ? CODEX_CONNECT_BRAND : CLAUDE_CONNECT_BRAND],
     open,
-    // Open Cloud Settings directly without popping up the floating inline connect card.
-    ...(action !== "addKey" && action !== "openSettings" && { begin: async () => open() }),
     progress: waiting ? { phase: "signing_in", error: null } : CONNECT_IDLE,
-    ...(cancel ? { cancel } : {}),
   };
+  // Open Cloud Settings directly without popping up the floating inline connect card.
+  if (action !== "addKey" && action !== "openSettings") connect.begin = async () => open();
+  if (cancel) connect.cancel = cancel;
+  return connect;
 }
 
 /// The row's muted line for the provider section.

@@ -79,7 +79,13 @@ export function gestureFields(before: HomeChief | undefined, save: ChiefSave): R
   if (!before || save.profile.instructions !== before.instructions) fields.instructions = save.profile.instructions;
   if (save.grant?.tools) fields.tools = [...save.grant.tools].sort();
   if (save.grant?.harnesses) fields.harnesses = [...save.grant.harnesses].sort();
-  if (save.engine) for (const [key, value] of Object.entries(save.engine)) fields[key] = value ?? "";
+  if (save.engine) {
+    for (const key in save.engine) {
+      if (Object.hasOwn(save.engine, key)) {
+        fields[key] = save.engine[key as keyof typeof save.engine] ?? "";
+      }
+    }
+  }
   if (save.locked !== undefined) fields.locked = save.locked;
   return fields;
 }
@@ -328,7 +334,8 @@ export function parseBackends(
   }
   const icons: Array<{ id: string; iconSpec: NonNullable<ReturnType<typeof parseHarnessIconSpec>> }> = [];
   const pickableIds: string[] = [];
-  for (const id of Object.keys(map)) {
+  for (const id in map) {
+    if (!Object.hasOwn(map, id)) continue;
     const entry = map[id] ?? {};
     const iconSpec = parseHarnessIconSpec(entry.iconSpec);
     if (iconSpec !== undefined) icons.push({ id, iconSpec });
@@ -614,7 +621,14 @@ export class HostChiefEditor implements ChiefEditorService {
       const fields: Record<string, unknown> = gestureFields(before, save);
       if (save.profile.name.trim() !== before.name) fields.display_name = save.profile.name.trim();
       if (save.profile.role.trim() !== before.role) fields.role = save.profile.role.trim();
-      if (Object.keys(fields).length > 0) await this.host.update(before.id, fields);
+      let hasFields = false;
+      for (const key in fields) {
+        if (Object.hasOwn(fields, key)) {
+          hasFields = true;
+          break;
+        }
+      }
+      if (hasFields) await this.host.update(before.id, fields);
       if (save.picture !== undefined && (save.picture !== null || before.avatar))
         await this.host.setPicture(before.id, save.picture);
       this.done(true);

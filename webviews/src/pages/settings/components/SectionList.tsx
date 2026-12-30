@@ -44,7 +44,8 @@ function sidebarMarks(state: SettingsState): ReadonlyMap<string, Mark> {
   const { diagnostics, rows, managed } = state;
   if (lastMarks && lastMarks.diagnostics === diagnostics && lastMarks.rows === rows && lastMarks.managed === managed)
     return lastMarks.marks;
-  categoryKeys ??= categories.map((category) => [category.id, categoryRows(category.id).map((row) => row.key)]);
+  if (categoryKeys === null)
+    categoryKeys = categories.map((category) => [category.id, categoryRows(category.id).map((row) => row.key)]);
   const marks = new Map<string, Mark>();
   for (let c = 0; c < categoryKeys.length; c += 1) {
     const [id, keys] = categoryKeys[c]!;

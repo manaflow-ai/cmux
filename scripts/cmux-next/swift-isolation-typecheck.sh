@@ -389,7 +389,7 @@ find_warm_umbrella() {
   [ -s "$pkg/.build/.cmux-ci-built-ref" ] || return 1
   ! has_prior_unverified_build "$pkg/.build" || return 1
   python3 -c '
-import glob, json, os, sys
+import glob, json, os, subprocess, sys
 
 NONTEST_KINDS = ("regular", "library", "executable")
 pkg = sys.argv[1]
@@ -436,8 +436,72 @@ def has_warm_module(target_name):
             return True
     return False
 
+union_cov = set()
+for t in req:
+    union_cov.add(t)
+    union_cov.update(closure(t))
+
+try:
+    max_extra_dirty = int(os.environ.get("TYPECHECK_WARM_UMBRELLA_MAX_EXTRA_DIRTY", "8"))
+except ValueError:
+    max_extra_dirty = 8
+
+staleness_checked = False
+manifest_changed = False
+dirty_all = set()
+
+def load_staleness():
+    global staleness_checked, manifest_changed, dirty_all
+    if staleness_checked:
+        return
+    staleness_checked = True
+    try:
+        built_ref = open(os.path.join(pkg, ".build", ".cmux-ci-built-ref")).read().strip().splitlines()[0].strip()
+    except Exception:
+        return
+    if not built_ref:
+        return
+    verify = subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", f"{built_ref}^{{commit}}"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if verify.returncode != 0:
+        return
+    diff = subprocess.run(
+        ["git", "diff", "--name-only", built_ref, "--",
+         os.path.join(pkg, "Package.swift"),
+         os.path.join(pkg, "Package.resolved"),
+         os.path.join(pkg, "Sources")],
+        capture_output=True, text=True,
+    )
+    if diff.returncode != 0:
+        return
+    pkg_norm = pkg.rstrip("/")
+    pkg_prefix = pkg_norm + "/"
+    sources_prefix = pkg_prefix + "Sources/"
+    direct_dirty = set()
+    for raw in diff.stdout.splitlines():
+        path = raw.strip()
+        if not path:
+            continue
+        if path in (pkg_prefix + "Package.swift", pkg_prefix + "Package.resolved"):
+            manifest_changed = True
+            return
+        if path.startswith(sources_prefix):
+            rest = path[len(sources_prefix):]
+            tgt = rest.split("/", 1)[0]
+            if tgt in targets_meta:
+                direct_dirty.add(tgt)
+    if not direct_dirty:
+        return
+    dirty_all = set(direct_dirty)
+    for name in targets_meta:
+        if closure(name) & direct_dirty:
+            dirty_all.add(name)
+
 best = None
 best_size = None
+giant_threshold = len(union_cov) + max(8, len(union_cov) // 4)
 for name, meta in targets_meta.items():
     if not isinstance(meta, dict) or meta.get("kind") not in NONTEST_KINDS:
         continue
@@ -446,6 +510,13 @@ for name, meta in targets_meta.items():
         continue
     if not has_warm_module(name):
         continue
+    if len(cov) > giant_threshold:
+        load_staleness()
+        if manifest_changed:
+            continue
+        extra_dirty = len((dirty_all & cov) - union_cov)
+        if extra_dirty > max_extra_dirty:
+            continue
     sz = len(cov)
     if best_size is None or sz < best_size or (sz == best_size and name < best):
         best = name
@@ -455,6 +526,76 @@ if best is None:
     sys.exit(1)
 print(best)
 ' "$pkg" "$@"
+}
+
+extract_failing_targets() {
+  local pkg="$1" log="$2"
+  [ -f "$pkg/ci-target-graph.json" ] && [ -s "$log" ] || return 0
+  python3 -c '
+import json, os, re, sys
+
+pkg, log_path = sys.argv[1], sys.argv[2]
+try:
+    targets_meta = json.load(open(os.path.join(pkg, "ci-target-graph.json"))).get("targets")
+except Exception:
+    sys.exit(0)
+if not isinstance(targets_meta, dict):
+    sys.exit(0)
+known = set(targets_meta.keys())
+err_re = re.compile(r"(?:^|[\s/])Sources/([A-Za-z0-9_.-]+)/[^:\s]+:\d+(?::\d+)?:\s*error:")
+found = set()
+try:
+    with open(log_path, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            m = err_re.search(line)
+            if m and m.group(1) in known:
+                found.add(m.group(1))
+except OSError:
+    sys.exit(0)
+for name in sorted(found):
+    print(name)
+' "$pkg" "$log"
+}
+
+target_blocked_by() {
+  local pkg="$1" tgt="$2"
+  shift 2
+  [ "$#" -gt 0 ] && [ -f "$pkg/ci-target-graph.json" ] || return 1
+  python3 -c '
+import json, os, sys
+
+pkg, tgt = sys.argv[1], sys.argv[2]
+failed = set(sys.argv[3:])
+try:
+    targets_meta = json.load(open(os.path.join(pkg, "ci-target-graph.json"))).get("targets")
+except Exception:
+    sys.exit(1)
+if not isinstance(targets_meta, dict):
+    sys.exit(1)
+memo = {}
+def closure(name, stack=()):
+    if name in memo:
+        return memo[name]
+    if name in stack:
+        return frozenset()
+    entry = targets_meta.get(name)
+    if not isinstance(entry, dict):
+        return frozenset()
+    deps = set()
+    for dep in entry.get("targets") or ():
+        deps.add(dep)
+        deps.update(closure(dep, stack + (name,)))
+    res = frozenset(deps)
+    memo[name] = res
+    return res
+
+cov = closure(tgt) | {tgt}
+for f in sys.argv[3:]:
+    if f in cov:
+        print(f)
+        sys.exit(0)
+sys.exit(1)
+' "$pkg" "$tgt" "$@"
 }
 
 prism_cache_helper=""
@@ -478,8 +619,10 @@ prism_record_pairs() {
   python3 -I "$prism_cache_helper" record --state "$prism_state" -- "$@" >/dev/null 2>&1 || true
 }
 
+last_failed_log=""
 run_single_target() {
   local pkg="$1" tgt="$2" t0 log
+  last_failed_log=""
   count=$((count + 1))
   t0=$SECONDS
   if [ "$tgt" = "*" ]; then
@@ -490,6 +633,7 @@ run_single_target() {
       prism_record_pairs "${pkg}:${tgt}"
     else
       fail=1
+      last_failed_log="$log"
       echo "::error title=Swift typecheck::$pkg does not compile (actor isolation, a missing await or any other Swift 6 error); fix it before the app compile has a verdict"
       grep -E 'error:' "$log" | head -20
     fi
@@ -501,6 +645,7 @@ run_single_target() {
       prism_record_pairs "${pkg}:${tgt}"
     else
       fail=1
+      last_failed_log="$log"
       echo "::error title=Swift typecheck::$tgt does not compile (actor isolation, a missing await or any other Swift 6 error); fix it before the app compile has a verdict"
       grep -E 'error:' "$log" | head -20
     fi
@@ -513,6 +658,7 @@ run_package_targets() {
   shift
   local pkg_targets=("$@")
   local t warm_min="${TYPECHECK_WARM_COLLAPSE_MIN_TARGETS:-2}" umbrella="" t0 log has_wildcard=0
+  local pkg_failed_targets=() ft blocker pair bt bb found_any
   if [ ! -f "$pkg/Package.swift" ]; then
     for t in "${pkg_targets[@]}"; do
       count=$((count + 1))
@@ -541,12 +687,68 @@ run_package_targets() {
         echo "::endgroup::"
         return 0
       fi
-      echo "::warning title=Warm umbrella fallback::$pkg: single-pass --target $umbrella failed; falling back to ${#pkg_targets[@]} targeted build(s)"
-      echo "::endgroup::"
+      local umbrella_failed=() remaining_targets=() blocked_targets=()
+      while IFS= read -r ft; do
+        [ -n "$ft" ] && umbrella_failed+=("$ft")
+      done < <(extract_failing_targets "$pkg" "$log")
+      if [ "${#umbrella_failed[@]}" -gt 0 ]; then
+        for t in "${pkg_targets[@]}"; do
+          if blocker="$(target_blocked_by "$pkg" "$t" "${umbrella_failed[@]}" 2>/dev/null)" && [ -n "$blocker" ]; then
+            blocked_targets+=("${t}:${blocker}")
+          else
+            remaining_targets+=("$t")
+          fi
+        done
+      fi
+      if [ "${#blocked_targets[@]}" -gt 0 ]; then
+        fail=1
+        for ft in "${umbrella_failed[@]}"; do
+          pkg_failed_targets+=("$ft")
+        done
+        echo "::error title=Swift typecheck::$umbrella failed in required target(s) (${umbrella_failed[*]}); fix it before the app compile has a verdict"
+        grep -E 'error:' "$log" | head -20
+        for pair in "${blocked_targets[@]}"; do
+          bt="${pair%%:*}"
+          bb="${pair#*:}"
+          if [ "$bt" = "$bb" ]; then
+            echo "typecheck failed: $bt (failed to compile in $umbrella)"
+          else
+            echo "typecheck skipped: $bt (dependency $bb already failed to compile in $umbrella)"
+          fi
+        done
+        if [ "${#remaining_targets[@]}" -eq 0 ]; then
+          echo "::endgroup::"
+          return 0
+        fi
+        echo "::warning title=Warm umbrella fallback::$pkg: single-pass --target $umbrella failed; falling back to ${#remaining_targets[@]} unblocked target(s)"
+        echo "::endgroup::"
+        pkg_targets=("${remaining_targets[@]}")
+      else
+        echo "::warning title=Warm umbrella fallback::$pkg: single-pass --target $umbrella failed; falling back to ${#pkg_targets[@]} targeted build(s)"
+        echo "::endgroup::"
+      fi
     fi
   fi
   for t in "${pkg_targets[@]}"; do
+    if [ "$t" != "*" ] && [ "${#pkg_failed_targets[@]}" -gt 0 ]; then
+      if blocker="$(target_blocked_by "$pkg" "$t" "${pkg_failed_targets[@]}" 2>/dev/null)" && [ -n "$blocker" ]; then
+        echo "typecheck skipped: $t (dependency $blocker already failed to compile)"
+        continue
+      fi
+    fi
     run_single_target "$pkg" "$t"
+    if [ -n "$last_failed_log" ] && [ "$t" != "*" ]; then
+      found_any=0
+      while IFS= read -r ft; do
+        if [ -n "$ft" ]; then
+          pkg_failed_targets+=("$ft")
+          found_any=1
+        fi
+      done < <(extract_failing_targets "$pkg" "$last_failed_log")
+      if [ "$found_any" -eq 0 ]; then
+        pkg_failed_targets+=("$t")
+      fi
+    fi
   done
 }
 

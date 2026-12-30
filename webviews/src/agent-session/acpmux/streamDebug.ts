@@ -104,7 +104,14 @@ export async function runStream(
   }
   const sorted = [...growth].sort((a, b) => a - b);
   const stats = acpmuxPerf.stats(false) as Record<string, unknown>;
-  return {
+  let growingFrames = 0;
+  for (let i = 0; i < growth.length; i += 1) if (growth[i]! > 0) growingFrames += 1;
+  let maxGap = 0;
+  for (let i = 0; i < gaps.length; i += 1) if (gaps[i]! > maxGap) maxGap = gaps[i]!;
+  const moving: number[] = [];
+  for (let i = 0; i < steps.length; i += 1) if (steps[i]! > 0) moving.push(steps[i]!);
+  moving.sort((a, b) => a - b);
+  const report: Record<string, unknown> = {
     rows: base.length + 1,
     chars: text.length,
     deltas: version - 1,
@@ -115,22 +122,22 @@ export async function runStream(
       p95: round2(percentile(sorted, 0.95)),
       max: round2(sorted.at(-1) ?? 0),
     },
-    growing_frames: growth.filter((value) => value > 0).length,
+    growing_frames: growingFrames,
     gap_px: {
       p50: round2(median(gaps)),
-      max: round2(gaps.reduce((max, gap) => (gap > max ? gap : max), 0)),
+      max: round2(maxGap),
     },
-    text_frames: steps.filter((value) => value > 0).length,
-    text_step: (() => {
-      const moving = steps.filter((value) => value > 0).sort((a, b) => a - b);
-      return { p50: percentile(moving, 0.5), p95: percentile(moving, 0.95), max: moving.at(-1) ?? 0 };
-    })(),
+    text_frames: moving.length,
+    text_step: { p50: percentile(moving, 0.5), p95: percentile(moving, 0.95), max: moving.at(-1) ?? 0 },
     // Per frame: geometry and React time (acpmuxPerf), and time outside both.
     layout_ms: stats.layout,
     react_ms: stats.react,
     other_ms: stats.other,
-    ...(options.trace
-      ? { frame_ms: timestamps.map(round2), scroll_top: scrollTops, scroll_height: scrollHeights }
-      : {}),
   };
+  if (options.trace) {
+    report.frame_ms = timestamps.map(round2);
+    report.scroll_top = scrollTops;
+    report.scroll_height = scrollHeights;
+  }
+  return report;
 }

@@ -57,7 +57,7 @@ export function copyPrompt(copy: ParentNode): HTMLElement | undefined {
   for (let i = 0; i <= COPY_PROMPT.length; i += 1) {
     const candidate = i < COPY_PROMPT.length ? copy.querySelector<HTMLElement>(COPY_PROMPT[i]!) : (box as HTMLElement);
     if (!candidate) continue;
-    prompt ??= candidate;
+    if (prompt === undefined) prompt = candidate;
     const rect = candidate.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       prompt = candidate;

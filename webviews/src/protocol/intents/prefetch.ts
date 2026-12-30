@@ -10,13 +10,14 @@ export interface PrefetchCacheOptions {
 interface Entry<V> {
   value?: V;
   ready: boolean;
-  promise: Promise<V>;
-  controller: AbortController;
+  promise?: Promise<V>;
+  controller?: AbortController;
 }
 
 export class PrefetchCache<V> {
   private readonly entries = new Map<string, Entry<V>>();
   private readonly limit: number;
+  private lastKey: string | undefined;
 
   constructor(options: PrefetchCacheOptions = {}) {
     this.limit = Math.max(1, options.limit ?? 32);
@@ -27,27 +28,33 @@ export class PrefetchCache<V> {
     const known = this.entries.get(key);
     if (known) {
       this.touch(key, known);
-      return known.promise;
+      return (known.promise ??= Promise.resolve(known.value as V));
     }
     const controller = new AbortController();
-    const entry: Entry<V> = { ready: false, controller, promise: Promise.resolve() as Promise<V> };
-    entry.promise = fetch(controller.signal).then(
+    const entry: Entry<V> = { ready: false, controller };
+    const promise = fetch(controller.signal).then(
       (value) => {
         if (this.entries.get(key) === entry) {
           entry.value = value;
           entry.ready = true;
+          entry.controller = undefined;
         }
         return value;
       },
       (error: unknown) => {
-        if (this.entries.get(key) === entry) this.entries.delete(key);
+        if (this.entries.get(key) === entry) {
+          this.entries.delete(key);
+          if (this.lastKey === key) this.lastKey = undefined;
+        }
         throw error;
       },
     );
-    entry.promise.catch(() => undefined);
+    entry.promise = promise;
+    promise.catch(() => undefined);
     this.entries.set(key, entry);
+    this.lastKey = key;
     this.evict();
-    return entry.promise;
+    return promise;
   }
 
   /** The cached value, synchronously; undefined when it is not ready. For input handlers. */
@@ -65,18 +72,33 @@ export class PrefetchCache<V> {
 
   /** Seeds a value (a result that arrived another way). */
   set(key: string, value: V): void {
-    this.entries.get(key)?.controller.abort();
-    this.entries.set(key, { value, ready: true, promise: Promise.resolve(value), controller: new AbortController() });
+    const existing = this.entries.get(key);
+    existing?.controller?.abort();
+    this.entries.set(key, { value, ready: true });
+    if (existing === undefined) this.lastKey = key;
     this.evict();
   }
 
   /** Forgets `key` (or everything), aborting fetches in flight. */
   invalidate(key?: string): void {
-    const keys = key === undefined ? Array.from(this.entries.keys()) : [key];
-    for (const k of keys) {
-      this.entries.get(k)?.controller.abort();
+    if (key !== undefined) {
+      const entry = this.entries.get(key);
+      if (entry) {
+        entry.controller?.abort();
+        this.entries.delete(key);
+        if (this.lastKey === key) this.lastKey = undefined;
+      }
+      return;
+    }
+    let remaining = this.entries.size;
+    if (remaining === 0) return;
+    for (const [k, entry] of this.entries) {
+      if (remaining <= 0) break;
+      remaining -= 1;
+      entry.controller?.abort();
       this.entries.delete(k);
     }
+    if (this.entries.size === 0) this.lastKey = undefined;
   }
 
   get size(): number {
@@ -84,15 +106,20 @@ export class PrefetchCache<V> {
   }
 
   private touch(key: string, entry: Entry<V>): void {
+    if (this.lastKey === key || this.entries.size <= 1) return;
     this.entries.delete(key);
     this.entries.set(key, entry);
+    this.lastKey = key;
   }
 
   private evict(): void {
     while (this.entries.size > this.limit) {
-      const oldest = this.entries.keys().next().value as string;
-      this.entries.get(oldest)?.controller.abort();
-      this.entries.delete(oldest);
+      const oldest = this.entries.entries().next().value;
+      if (!oldest) break;
+      const [key, entry] = oldest;
+      entry.controller?.abort();
+      this.entries.delete(key);
+      if (this.lastKey === key) this.lastKey = undefined;
     }
   }
 }

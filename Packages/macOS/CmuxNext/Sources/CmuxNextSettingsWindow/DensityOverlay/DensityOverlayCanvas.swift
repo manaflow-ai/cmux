@@ -31,7 +31,8 @@ final class DensityOverlayCanvas: NSView {
     var state = DensityOverlayCanvasState() {
         didSet {
             guard state != oldValue else { return }
-            setFrameSize(contentSize)
+            let targetSize = contentSize
+            if frame.size != targetSize { setFrameSize(targetSize) }
             needsDisplay = true
         }
     }
@@ -45,22 +46,25 @@ final class DensityOverlayCanvas: NSView {
 
     /// The images' size with the padding on every side.
     var contentSize: NSSize {
-        var width: CGFloat = 0, height: CGFloat = 0
+        let width: CGFloat
+        let height: CGFloat
         switch state.mode {
         case .sideBySide:
-            let sizes = [state.reference, state.live].compactMap { $0.map(size) }
-            width = sizes.map(\.width).max() ?? 0
-            height = sizes.map(\.height).reduce(0, +) + state.spacing * CGFloat(max(sizes.count - 1, 0))
+            let ref = state.reference.map(size)
+            let live = state.live.map(size)
+            width = max(ref?.width ?? 0, live?.width ?? 0)
+            let gap = (ref != nil && live != nil) ? state.spacing : 0
+            height = (ref?.height ?? 0) + (live?.height ?? 0) + gap
         case .flip:
-            let image = state.flipShowsReference ? state.reference : state.live
-            let shown = image.map(size) ?? .zero
+            let shown = (state.flipShowsReference ? state.reference : state.live).map(size) ?? .zero
             width = shown.width
             height = shown.height
         case .overlay, .difference:
             // As a ZStack: the larger of the two; the offset moves the reference without growing the canvas.
-            let sizes = [state.reference, state.live].compactMap { $0.map(size) }
-            width = sizes.map(\.width).max() ?? 0
-            height = sizes.map(\.height).max() ?? 0
+            let ref = state.reference.map(size)
+            let live = state.live.map(size)
+            width = max(ref?.width ?? 0, live?.width ?? 0)
+            height = max(ref?.height ?? 0, live?.height ?? 0)
         }
         return NSSize(width: width + 2 * state.padding, height: height + 2 * state.padding)
     }
@@ -76,9 +80,12 @@ final class DensityOverlayCanvas: NSView {
         switch state.mode {
         case .sideBySide:
             var y = origin.y
-            for image in [state.reference, state.live].compactMap({ $0 }) {
-                draw(image, at: CGPoint(x: origin.x, y: y), in: context)
-                y += size(image).height + state.spacing
+            if let reference = state.reference {
+                draw(reference, at: CGPoint(x: origin.x, y: y), in: context)
+                y += size(reference).height + state.spacing
+            }
+            if let live = state.live {
+                draw(live, at: CGPoint(x: origin.x, y: y), in: context)
             }
         case .flip:
             if let image = state.flipShowsReference ? state.reference : state.live { draw(image, at: origin, in: context) }

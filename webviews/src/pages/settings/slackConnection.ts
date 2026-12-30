@@ -11,22 +11,35 @@ export type SlackState = {
 
 /** What Slack accepts for an app name and for an app configuration token (the platform checks the same). */
 export const BOT_NAME_MAX = 35;
+const BOT_NAME_INVALID_RE = /[\p{Cc}<>@#*_~`]/u;
+const CONFIG_TOKEN_RE = /^xoxe\.xoxp-[A-Za-z0-9-]{10,1000}$/;
+const FAIL_PATTERNS: readonly (readonly [RegExp, NonNullable<SlackState["error"]>])[] = [
+  [/config_token_invalid/, "tokenInvalid"],
+  [/rate_limited/, "rateLimited"],
+  [/app_create_failed|app_limit/, "createFailed"],
+  [/unauthorized|signed_out|not_signed_in|http_401|authentication/, "signIn"],
+  [/not_found|not_configured|unavailable|http_404|http_501/, "unavailable"],
+];
+
 export const validBotName = (name: string): boolean =>
-  name.length >= 1 && name.length <= BOT_NAME_MAX && name.trim() === name && !/[\p{Cc}<>@#*_~`]/u.test(name);
-export const validConfigToken = (token: string): boolean => /^xoxe\.xoxp-[A-Za-z0-9-]{10,1000}$/.test(token);
+  name.length >= 1 && name.length <= BOT_NAME_MAX && name.trim() === name && !BOT_NAME_INVALID_RE.test(name);
+export const validConfigToken = (token: string): boolean => CONFIG_TOKEN_RE.test(token);
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
 
 function isSlackTeam(value: unknown): value is SlackTeam {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const team = value as Record<string, unknown>;
-  return (["slackTeamId", "name", "cmuxTeamId"] as const).every(
-    (key) => typeof team[key] === "string" && team[key].trim().length > 0,
-  );
+  return isNonEmptyString(team.slackTeamId) && isNonEmptyString(team.name) && isNonEmptyString(team.cmuxTeamId);
 }
 
 /** Only the native Cloud client sees the bearer. No credential or install URL is persisted. */
 export class SlackConnectionController {
   private state: SlackState = { phase: "loading", teams: [], error: null, confirmed: false };
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private revision = 0;
   private disposed = false;
   private refreshAfterMutation = false;
@@ -37,27 +50,32 @@ export class SlackConnectionController {
   getSnapshot = (): SlackState => this.state;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   private set(patch: Partial<SlackState>): void {
     if (this.disposed) return;
     this.state = { ...this.state, ...patch };
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    this.listenersSnapshot ??= Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 
   private fail(error: unknown): void {
     const code = (error as { code?: string } | null)?.code ?? "";
-    const known = (
-      [
-        [/config_token_invalid/, "tokenInvalid"],
-        [/rate_limited/, "rateLimited"],
-        [/app_create_failed|app_limit/, "createFailed"],
-        [/unauthorized|signed_out|not_signed_in|http_401|authentication/, "signIn"],
-        [/not_found|not_configured|unavailable|http_404|http_501/, "unavailable"],
-      ] as const
-    ).find(([pattern]) => pattern.test(code));
-    this.set({ phase: "ready", error: known ? known[1] : "failed" });
+    let mapped: NonNullable<SlackState["error"]> = "failed";
+    for (let i = 0; i < FAIL_PATTERNS.length; i += 1) {
+      const entry = FAIL_PATTERNS[i]!;
+      if (entry[0].test(code)) {
+        mapped = entry[1];
+        break;
+      }
+    }
+    this.set({ phase: "ready", error: mapped });
   }
 
   async refresh(confirm = false): Promise<void> {
@@ -100,19 +118,20 @@ export class SlackConnectionController {
   async createOwnBot(name: string, configToken: string): Promise<void> {
     const trimmed = name.trim();
     if (trimmed && !validBotName(trimmed)) return this.set({ error: "nameInvalid" });
-    if (!validConfigToken(configToken.trim())) return this.set({ error: "tokenInvalid" });
+    const trimmedToken = configToken.trim();
+    if (!validConfigToken(trimmedToken)) return this.set({ error: "tokenInvalid" });
     await this.handOff(async () => {
-      const { installUrl } = await this.client.call<{ installUrl: string }>("cmux.settings.slack.create_app", {
-        configToken: configToken.trim(),
-        ...(trimmed ? { name: trimmed } : {}),
-      });
+      const params: Record<string, unknown> = { configToken: trimmedToken };
+      if (trimmed) params.name = trimmed;
+      const { installUrl } = await this.client.call<{ installUrl: string }>("cmux.settings.slack.create_app", params);
       return installUrl;
     });
   }
 
   /** Opens the one-time Slack Allow page the platform returned, then waits for cmux://slack/connected. */
   private async handOff(install: () => Promise<string>): Promise<void> {
-    if (this.disposed || ["connecting", "disconnecting", "awaiting"].includes(this.state.phase)) return;
+    const phase = this.state.phase;
+    if (this.disposed || phase === "connecting" || phase === "disconnecting" || phase === "awaiting") return;
     const revision = ++this.revision;
     this.set({ phase: "connecting", error: null, confirmed: false });
     try {
@@ -163,5 +182,6 @@ export class SlackConnectionController {
     this.disposed = true;
     this.revision++;
     this.listeners.clear();
+    this.listenersSnapshot = null;
   }
 }

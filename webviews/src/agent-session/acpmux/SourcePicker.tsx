@@ -174,7 +174,8 @@ export function SourcePicker({
       icon: "plus",
       onAction: () => finish(onEmpty),
     });
-  const shownSources = sources.filter((row) => matchesSourceQuery(`${row.label} ${row.status ?? ""}`, query.trim()));
+  const trimmedQuery = query.trim();
+  const shownSources = sources.filter((row) => matchesSourceQuery(`${row.label} ${row.status ?? ""}`, trimmedQuery));
 
   const steps: Record<SourcePage, () => SourceStep> = {
     add: () => ({
@@ -222,13 +223,21 @@ export function SourcePicker({
   const step = steps[page]();
   const rows = step.action ? [...step.rows, step.action] : step.rows;
   // A native row's status: its own words or path, then a check on the current one ("main · ✓").
-  const nativeStatus = (status: string | undefined, current: boolean | undefined) => {
-    const parts = [status];
-    if (current) parts.push("✓");
-    const text = parts.filter(Boolean).join(" · ");
-    return text === "" ? undefined : text;
-  };
+  const nativeStatus = (status: string | undefined, current: boolean | undefined) =>
+    status ? (current ? `${status} · ✓` : status) : current ? "✓" : undefined;
   const messageEnabled = page === "url" && Boolean(typed) && !clone.cloning;
+  const nativeRows: { id: string; label: string; icon?: SourceIcon; status?: string; enabled: boolean }[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    nativeRows.push({
+      id: row.id,
+      label: row.label,
+      icon: row.icon,
+      status: nativeStatus(row.status ?? row.path, row.current),
+      enabled: !row.disabled,
+    });
+  }
+  if (step.message) nativeRows.push({ id: "\0message", label: step.message, enabled: messageEnabled });
   const native = useProjectPaletteHost(open, {
     model: {
       page,
@@ -236,16 +245,7 @@ export function SourcePicker({
       placeholder: step.placeholder,
       scope: step.scope,
       query,
-      rows: [
-        ...rows.map(({ id, label, icon, status, path, current, disabled }) => ({
-          id,
-          label,
-          icon,
-          status: nativeStatus(status ?? path, current),
-          enabled: !disabled,
-        })),
-        ...(step.message ? [{ id: "\0message", label: step.message, enabled: messageEnabled }] : []),
-      ],
+      rows: nativeRows,
     },
     onEvent(event) {
       if (event.type === "closed") {
@@ -412,13 +412,23 @@ function SourceList({
   action?: ListRow;
   message?: string;
 }) {
-  const byId = new Map([...rows, ...(action ? [action] : [])].map((row) => [row.id, row]));
+  const byId = new Map<string, ListRow>();
+  const suggestions: string[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (!byId.has(row.id)) suggestions.push(row.id);
+    byId.set(row.id, row);
+  }
+  if (action) {
+    if (!byId.has(action.id)) suggestions.push(action.id);
+    byId.set(action.id, action);
+  }
   return (
     <>
       <Combobox
         label={label}
         placeholder={label}
-        suggestions={[...byId.keys()]}
+        suggestions={suggestions}
         pinnedSuggestions={action ? [action.id] : undefined}
         pinnedPlacement="bottom"
         rootClassName="acpmux-add-project-list"
@@ -449,7 +459,8 @@ function SourceList({
         isItemCurrent={(id) => byId.get(id)?.current === true}
         itemLabel={(id) => {
           const row = byId.get(id);
-          return row ? [row.label, row.status].filter(Boolean).join(" · ") : id;
+          if (!row) return id;
+          return row.status ? (row.label ? `${row.label} · ${row.status}` : row.status) : row.label;
         }}
         renderItem={(id) => {
           const row = byId.get(id);
@@ -619,7 +630,11 @@ function cloudRows(
         id: folder.peer,
         label: folder.machine,
         // The chat the machine ran last tells it from the others; then its state, when it is not up.
-        status: [folder.note, folder.stage].filter(Boolean).join(" · ") || undefined,
+        status: folder.note
+          ? folder.stage
+            ? `${folder.note} · ${folder.stage}`
+            : folder.note
+          : folder.stage || undefined,
         icon: "folder",
         ...(folder.disabled ? { disabled: true } : {}),
         onAction: () => onMachine(folder),

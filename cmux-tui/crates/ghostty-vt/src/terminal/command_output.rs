@@ -30,7 +30,7 @@ impl Terminal {
         let scrollbar = self.scrollbar()?;
         let (_, cursor_y) = self.cursor_position()?;
         let active_top = scrollbar.total.checked_sub(u64::from(self.rows()))?;
-        let cursor_row = active_top + u64::from(cursor_y);
+        let cursor_row = active_top.saturating_add(u64::from(cursor_y));
         let cols = self.cols();
         if !self.is_shell_row(cursor_row, cols) {
             return None;
@@ -40,29 +40,36 @@ impl Terminal {
         // some shells also mark PROMPT. The finished command's own input row
         // holds input cells, which stops the walk.
         let mut prompt = cursor_row;
-        while prompt > 0
-            && self.row_semantic(prompt) != Some(sys::GHOSTTY_ROW_SEMANTIC_PROMPT)
-            && self.is_shell_row(prompt - 1, cols)
-        {
-            prompt -= 1;
+        while let Some(prev) = prompt.checked_sub(1) {
+            if self.row_semantic(prompt) == Some(sys::GHOSTTY_ROW_SEMANTIC_PROMPT)
+                || !self.is_shell_row(prev, cols)
+            {
+                break;
+            }
+            prompt = prev;
         }
-        while prompt > 0
-            && self.row_semantic(prompt - 1) == Some(sys::GHOSTTY_ROW_SEMANTIC_PROMPT)
-            && !self.has_cells(prompt - 1, cols, &[sys::GHOSTTY_CELL_SEMANTIC_INPUT])
-        {
-            prompt -= 1;
+        while let Some(prev) = prompt.checked_sub(1) {
+            if self.row_semantic(prev) != Some(sys::GHOSTTY_ROW_SEMANTIC_PROMPT)
+                || self.has_cells(prev, cols, &[sys::GHOSTTY_CELL_SEMANTIC_INPUT])
+            {
+                break;
+            }
+            prompt = prev;
         }
         let bottom = prompt.checked_sub(1)?;
         // Output rows run up to the finished command's input.
-        let lowest = bottom.saturating_sub(u64::from(max_rows.max(1)) - 1);
-        let mut top = bottom + 1;
+        let lowest = bottom.saturating_sub(u64::from(max_rows.max(1)).saturating_sub(1));
+        let mut top = bottom.saturating_add(1);
         let mut truncated = false;
-        while top > 0 && !self.is_shell_row(top - 1, cols) {
-            if top - 1 < lowest {
+        while let Some(prev) = top.checked_sub(1) {
+            if self.is_shell_row(prev, cols) {
+                break;
+            }
+            if prev < lowest {
                 truncated = true;
                 break;
             }
-            top -= 1;
+            top = prev;
         }
         let command = if truncated {
             None
@@ -91,12 +98,12 @@ impl Terminal {
     /// input cells at or above it, at most `max_rows` up.
     fn input_text_at_or_above(&mut self, row: u64, max_rows: u32) -> Option<String> {
         let cols = self.cols();
-        let (_, last_x) = self.input_span(row, cols)?;
+        let (first_x, last_x) = self.input_span(row, cols)?;
         let lowest = row.saturating_sub(u64::from(max_rows));
-        let mut first = (self.input_span(row, cols)?.0, row);
+        let mut first = (first_x, row);
         let mut above = row;
         while above > lowest {
-            above -= 1;
+            above = above.saturating_sub(1);
             match self.input_span(above, cols) {
                 Some((start, _)) => first = (start, above),
                 None => break,

@@ -854,6 +854,11 @@ function Shelf({
 }
 
 /** Few enough apps that each first-party one gets its own hero and no shelf follows. */
+const EMPTY_BROWSE_VIEW: { featured: CatalogApp[]; rest: CatalogApp[]; shelves: ReturnType<typeof categoryShelves> } = {
+  featured: [],
+  rest: [],
+  shelves: [],
+};
 const SMALL_STORE = 3;
 
 /**
@@ -877,10 +882,19 @@ function BrowseHome({
   // Once per catalog, not per render: the page draws again on each store change, and the grids
   // below are windowed (CatalogList), which keep their rows while their listings stay the same.
   const { featured, rest, shelves } = useMemo(() => {
-    if (snap.browse === "list") return { featured: [], rest: [], shelves: [] };
+    if (snap.browse === "list") return EMPTY_BROWSE_VIEW;
     const featured = featuredApps(apps, snap.browse === "pair" ? 2 : apps.length <= SMALL_STORE ? 2 : 1);
-    const ids = new Set(featured.map((app) => app.id));
-    const rest = apps.filter((app) => !ids.has(app.id));
+    let rest: CatalogApp[];
+    if (featured.length === 0) {
+      rest = apps as CatalogApp[];
+    } else if (featured.length === 1) {
+      const onlyId = featured[0]!.id;
+      rest = apps.filter((app) => app.id !== onlyId);
+    } else {
+      const ids = new Set<string>();
+      for (let i = 0; i < featured.length; i += 1) ids.add(featured[i]!.id);
+      rest = apps.filter((app) => !ids.has(app.id));
+    }
     return { featured, rest, shelves: snap.browse === "pair" ? [] : categoryShelves(rest) };
   }, [apps, snap.browse]);
   const grid = (list: readonly CatalogApp[]) => (

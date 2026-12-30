@@ -68,6 +68,34 @@ pub use cut_name_child::CutNameChild;
 #[cfg(all(unix, feature = "full", any(test, feature = "test-support")))]
 pub use read_wait::{ReadWait, read_timeout_or_ended};
 
+/// Cached `KERN_ARGMAX` on macOS so process argument/environment reads avoid a
+/// repeated `sysctl` round-trip on every inspection.
+#[cfg(all(target_os = "macos", any(feature = "full", feature = "unix-process-scope")))]
+pub(crate) fn mac_arg_max() -> Option<usize> {
+    static ARG_MAX: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *ARG_MAX.get_or_init(|| {
+        let mut argmax: libc::c_int = 0;
+        let mut size = size_of::<libc::c_int>();
+        let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
+        let mib_len = libc::c_uint::try_from(mib.len()).ok()?;
+        // SAFETY: sysctl writes at most `size` bytes into `argmax`.
+        let result = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                mib_len,
+                (&raw mut argmax).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if result != 0 {
+            return None;
+        }
+        usize::try_from(argmax).ok().filter(|max| *max > 0)
+    })
+}
+
 #[cfg(test)]
 mod feature_gate_tests {
     #[test]

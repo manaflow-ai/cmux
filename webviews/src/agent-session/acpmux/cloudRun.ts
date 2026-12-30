@@ -430,7 +430,9 @@ export function cloudStartKeys(
       const kept = read();
       const found = fresh(kept[name], at) ?? fresh(local[name], at);
       const key = found?.key ?? newKey();
-      for (const [other, entry] of Object.entries(kept)) if (!fresh(entry, at)) delete kept[other];
+      for (const other in kept) {
+        if (Object.hasOwn(kept, other) && !fresh(kept[other], at)) delete kept[other];
+      }
       kept[name] = { key, at: found?.at ?? at };
       local[name] = kept[name];
       write(kept);
@@ -467,18 +469,19 @@ export function cloudStartTeam() {
   };
 }
 
+const CLOUD_START_SAID_CODES = new Set<string>([
+  "cloud_start_failed",
+  "cloud_plan_required",
+  "cloud_chat_already_started",
+  "cloud_prompt_changed",
+  "cloud_setup_required",
+]);
+
+const CLOUD_CONNECTION_ID_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
+
 /// A failure the card already states in the host's words (with Retry if useful, or the sign-in reason), so the page adds nothing.
 export function cloudStartSaid(answer: CloudStartAnswer): boolean {
-  return (
-    !answer.ok &&
-    [
-      "cloud_start_failed",
-      "cloud_plan_required",
-      "cloud_chat_already_started",
-      "cloud_prompt_changed",
-      "cloud_setup_required",
-    ].includes(answer.code)
-  );
+  return !answer.ok && CLOUD_START_SAID_CODES.has(answer.code);
 }
 
 /// The host's cap card answered Run on This Mac (CloudMachineCap.runHereCode): no machine was made; the page sends the kept prompt to a chat on this Mac.
@@ -497,6 +500,6 @@ export function cloudPickExtras(
 } {
   const picked = machine?.effort ?? (machine && machine.harness !== summary?.harness ? undefined : summary?.effort);
   const effort = picked && picked !== "default" && picked.length <= 128 ? picked : undefined;
-  const account = summary?.route && /^[A-Za-z0-9._:@-]{1,128}$/.test(summary.route) ? summary.route : undefined;
+  const account = summary?.route && CLOUD_CONNECTION_ID_RE.test(summary.route) ? summary.route : undefined;
   return { ...(effort ? { effort } : {}), ...(account ? { account } : {}) };
 }

@@ -805,7 +805,16 @@ export class SessionPager<S extends Summary> {
       prev = session;
       kept.push(session);
     }
-    const incoming = this.changed.size > 0 ? [...this.changed.values()] : [];
+    const changedSize = this.changed.size;
+    let incoming: S[];
+    if (changedSize === 0) {
+      incoming = EMPTY_SESSIONS as unknown as S[];
+    } else if (changedSize === 1) {
+      incoming = [this.changed.values().next().value!];
+    } else {
+      incoming = [];
+      for (const session of this.changed.values()) incoming.push(session);
+    }
     return mergeNewestFirst(kept, incoming, sorted);
   }
 
@@ -820,7 +829,9 @@ export class SessionPager<S extends Summary> {
     let next = first.next;
     const seen = new Set<string>();
     // Index held rows instead of rescanning prior pages. A session_changed during paging is covered by changed/purged.
-    const known = new Set(held().map((session) => session.sessionId));
+    const known = new Set<string>();
+    const initialHeld = held();
+    for (let i = 0; i < initialHeld.length; i += 1) known.add(initialHeld[i]!.sessionId);
     while (next !== undefined) {
       if (run !== this.run) return false;
       let page: SessionPage<S>;
@@ -841,13 +852,16 @@ export class SessionPager<S extends Summary> {
         page = read ?? { sessions: await this.whole() };
       }
       if (run !== this.run) return false;
-      const fresh = page.sessions.filter(
-        (session) =>
-          !known.has(session.sessionId) && !this.changed.has(session.sessionId) && !this.purged.has(session.sessionId),
-      );
+      const fresh: S[] = [];
+      const pageSessions = page.sessions;
+      for (let i = 0; i < pageSessions.length; i += 1) {
+        const session = pageSessions[i]!;
+        const id = session.sessionId;
+        if (!known.has(id) && !this.changed.has(id) && !this.purged.has(id)) fresh.push(session);
+      }
       if (fresh.length > 0) {
         // Learn IDs only after filtering, so duplicate session IDs within one page (a local and a peer copy) behave as before.
-        for (const session of fresh) known.add(session.sessionId);
+        for (let i = 0; i < fresh.length; i += 1) known.add(fresh[i]!.sessionId);
         add(fresh);
       }
       next = page.next;
@@ -902,7 +916,11 @@ export class SessionPager<S extends Summary> {
     const digest = typeof reply?.digest === "string" ? reply.digest : undefined;
     if (digest && held && reply.unchanged === true && held.digest === digest) return held.usage;
     if (digest && reply.usage && typeof reply.usage === "object") {
-      const usage = new Map<string, unknown>(Object.entries(reply.usage));
+      const usage = new Map<string, unknown>();
+      const rawUsage = reply.usage as Record<string, unknown>;
+      for (const key in rawUsage) {
+        if (Object.hasOwn(rawUsage, key)) usage.set(key, rawUsage[key]);
+      }
       this.usageHeld = { digest, usage };
       return usage;
     }
@@ -916,6 +934,8 @@ export class SessionPager<S extends Summary> {
     this.run += 1;
   }
 }
+
+const EMPTY_SESSIONS: readonly never[] = Object.freeze([]);
 
 /** Whether two `usageStats` read the same but for when acpmux read them. */
 function sameBut(a: unknown, b: unknown): boolean {

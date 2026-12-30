@@ -6,6 +6,8 @@
 //! owned by the ranker until its next call or until it is freed.
 
 use crate::{Entry, Frecency, RankRequest, Ranker};
+use memchr::{memchr, memmem};
+use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub const ABI_VERSION: u32 = 2;
@@ -148,37 +150,62 @@ pub unsafe extern "C" fn cmux_palette_ranker_rank(
     let Some(request) = (unsafe { input(request, request_len) }) else { return ERR_NULL };
     // SAFETY: a live handle, used by one caller at a time.
     let handle = unsafe { &mut *ranker };
+    let mut out = std::mem::take(&mut handle.response);
+    out.clear();
     let result = catch_unwind(AssertUnwindSafe(|| {
         // The palette model's rules (`crate::model`), read before the rank request: their
         // fields are their own, so a name the rank request also has never clashes.
-        if let Ok(op) = serde_json::from_slice::<OperationOnly>(request)
+        // Skip the probe parse on hot rank/filter keystrokes when `"model."` cannot appear.
+        let maybe_model = memmem::find(request, crate::model::OPERATION_PREFIX.as_bytes())
+            .is_some()
+            || memchr(b'\\', request).is_some();
+        if maybe_model
+            && let Ok(op) = serde_json::from_slice::<OperationOnly<'_>>(request)
             && op.operation.starts_with(crate::model::OPERATION_PREFIX)
         {
-            return match crate::model::call(&op.operation, request) {
-                Ok(bytes) => (OK, bytes),
-                Err(error) => (ERR_INVALID, error.into_bytes()),
+            return match crate::model::call_into(&op.operation, request, &mut out) {
+                Ok(()) => (OK, out),
+                Err(error) => {
+                    out.clear();
+                    out.extend_from_slice(error.as_bytes());
+                    (ERR_INVALID, out)
+                }
             };
         }
         let request: RankRequest = match serde_json::from_slice(request) {
             Ok(request) => request,
-            Err(error) => return (ERR_INVALID, error.to_string().into_bytes()),
+            Err(error) => {
+                out.extend_from_slice(error.to_string().as_bytes());
+                return (ERR_INVALID, out);
+            }
         };
         if request.operation == "filter" {
             // The query's filter tokens alone (`crate::filter`): for the host's own searches
             // beside the ranker (agent chats), so they keep and drop the same sections.
             let names = request.section_names.as_deref().unwrap_or_default();
             let parsed = crate::filter::parse(request.query.as_deref().unwrap_or(""), names);
-            return match serde_json::to_vec(&parsed) {
-                Ok(bytes) => (OK, bytes),
-                Err(error) => (ERR_INVALID, error.to_string().into_bytes()),
+            return match serde_json::to_writer(&mut out, &parsed) {
+                Ok(()) => (OK, out),
+                Err(error) => {
+                    out.clear();
+                    out.extend_from_slice(error.to_string().as_bytes());
+                    (ERR_INVALID, out)
+                }
             };
         }
         match handle.ranker.rank(&request) {
-            Ok(sections) => match serde_json::to_vec(&sections) {
-                Ok(bytes) => (OK, bytes),
-                Err(error) => (ERR_INVALID, error.to_string().into_bytes()),
+            Ok(sections) => match serde_json::to_writer(&mut out, &sections) {
+                Ok(()) => (OK, out),
+                Err(error) => {
+                    out.clear();
+                    out.extend_from_slice(error.to_string().as_bytes());
+                    (ERR_INVALID, out)
+                }
             },
-            Err(error) => (ERR_NOT_INSTALLED, error.to_string().into_bytes()),
+            Err(error) => {
+                out.extend_from_slice(error.to_string().as_bytes());
+                (ERR_NOT_INSTALLED, out)
+            }
         }
     }));
     let (code, bytes) = result.unwrap_or_else(|_| (ERR_PANIC, b"palette ranker panicked".to_vec()));
@@ -295,14 +322,21 @@ pub unsafe extern "C" fn cmux_global_search_hits(
     let Some(query) = (unsafe { input(query, query_len) }) else { return ERR_NULL };
     // SAFETY: a live handle, used by one caller at a time.
     let handle = unsafe { &mut *search };
+    let mut out = std::mem::take(&mut handle.response);
+    out.clear();
     let result = catch_unwind(AssertUnwindSafe(|| {
         let Ok(query) = std::str::from_utf8(query) else {
-            return (ERR_INVALID, b"the query is not UTF-8".to_vec());
+            out.extend_from_slice(b"the query is not UTF-8");
+            return (ERR_INVALID, out);
         };
         let answer = handle.corpus.hits(&crate::global_search::words(query), limit);
-        match serde_json::to_vec(&answer) {
-            Ok(bytes) => (OK, bytes),
-            Err(error) => (ERR_INVALID, error.to_string().into_bytes()),
+        match serde_json::to_writer(&mut out, &answer) {
+            Ok(()) => (OK, out),
+            Err(error) => {
+                out.clear();
+                out.extend_from_slice(error.to_string().as_bytes());
+                (ERR_INVALID, out)
+            }
         }
     }));
     let (code, bytes) = result.unwrap_or_else(|_| (ERR_PANIC, b"global search panicked".to_vec()));
@@ -317,7 +351,36 @@ pub unsafe extern "C" fn cmux_global_search_hits(
 
 /// A request's `operation` alone (the rest is the op's own).
 #[derive(serde::Deserialize)]
-struct OperationOnly {
-    #[serde(default)]
-    operation: String,
+struct OperationOnly<'a> {
+    #[serde(default, borrow)]
+    operation: Cow<'a, str>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffi_reuses_response_buffer_and_handles_escaped_model_op() {
+        let ranker = cmux_palette_ranker_new();
+        assert!(!ranker.is_null());
+        let escaped = br#"{"operation":"model.moveRail","count":4,"index":1,"delta":1}"#;
+        let mut ptr = std::ptr::null();
+        let mut len = 0usize;
+        let code = unsafe {
+            cmux_palette_ranker_rank(ranker, escaped.as_ptr(), escaped.len(), &mut ptr, &mut len)
+        };
+        assert_eq!(code, OK);
+        let body = unsafe { std::slice::from_raw_parts(ptr, len) };
+        assert_eq!(body, b"2");
+
+        let filter = br#"{"operation":"filter","query":"in:tabs foo","sectionNames":[["Tabs"]]}"#;
+        let code2 = unsafe {
+            cmux_palette_ranker_rank(ranker, filter.as_ptr(), filter.len(), &mut ptr, &mut len)
+        };
+        assert_eq!(code2, OK);
+        let body2 = unsafe { std::slice::from_raw_parts(ptr, len) };
+        assert!(std::str::from_utf8(body2).unwrap().contains("foo"));
+        unsafe { cmux_palette_ranker_free(ranker) };
+    }
 }

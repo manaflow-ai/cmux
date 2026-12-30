@@ -52,11 +52,10 @@ export function usageLimitsOf(value: unknown): AcpmuxUsageLimits | undefined {
   }
   const credits = creditsOf(raw.credits);
   if (!kept.length && !credits) return undefined;
-  return {
-    windows: kept,
-    ...(nonEmpty(raw.plan) ? { plan: raw.plan.trim() } : {}),
-    ...(credits ? { credits } : {}),
-  };
+  const limits: AcpmuxUsageLimits = { windows: kept };
+  if (nonEmpty(raw.plan)) limits.plan = raw.plan.trim();
+  if (credits) limits.credits = credits;
+  return limits;
 }
 
 function windowName(id: string, t: Translate): string {

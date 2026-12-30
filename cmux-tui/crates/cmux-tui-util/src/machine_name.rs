@@ -26,7 +26,7 @@ fn host_name() -> Option<String> {
         return None;
     }
     let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
-    Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
+    Some(String::from_utf8_lossy(buffer.get(..end).unwrap_or(&buffer)).into_owned())
 }
 
 #[cfg(not(unix))]

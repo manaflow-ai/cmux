@@ -19,7 +19,7 @@ enum ChiefViewsPageTab {
             revealTab: { [weak services] in services?.revealTab($0) ?? false },
             openURL: { [weak services] in services?.home.dock.openLink($0, on: services?.daemon.connection) }, tabTitle: { TabItemMapping.shared.title($0, fallbackTitle: $1) }).followingAgentGlow { [weak services] in services?.daemon.identity?.machineName }
         services.pages.register(WebPageTab(page, symbol: ChiefViewsPage.symbol, title: ChiefViewsPage.title) { let spec = ChiefViewsPage(host: host).makePageSpec(); return PageWebView(descriptor: spec.descriptor, routes: spec.routes) })
-        registry.bind(ChiefViewsPage.actionID, unavailable: { ChiefViewsPage.unavailableReason }, invoke: { [weak services] invocation in if let services { _ = services.pages.show(page, in: services.windows.active, focus: invocation.allowsViewChange) } })
+        registry.bind(ActionID(rawValue: ChiefViewsPage.actionID), unavailable: { ChiefViewsPage.unavailableReason(devToolsEnabled: DevTools.isEnabled) }, invoke: { [weak services] invocation in if let services { _ = services.pages.show(page, in: services.windows.active, focus: invocation.allowsViewChange) } })
         bindGalleryStage(into: registry, context: context)
         bindProjection(into: registry, context: context)
     }

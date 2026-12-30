@@ -99,7 +99,7 @@ impl Pack {
     /// The segment that was the first to hold blob `n`.
     fn blob_segment(&self, n: u64) -> Result<usize> {
         let segs = &self.manifest.segments;
-        let seg = segs.partition_point(|s| s.blob + s.blobs <= n);
+        let seg = segs.partition_point(|s| s.blob.saturating_add(s.blobs) <= n);
         match segs.get(seg) {
             Some(s) if s.blob <= n => Ok(seg),
             _ => Err(format!("no blob {n}").into()),
@@ -108,7 +108,45 @@ impl Pack {
 
     fn push_blob(&self, n: u64, out: &mut Vec<u8>) -> Result<()> {
         let seg = self.blob_segment(n)?;
-        self.segment_blobs(seg)?.get((n - self.segment(seg)?.blob) as usize, out)
+        let idx = usize::try_from(n.saturating_sub(self.segment(seg)?.blob))
+            .map_err(|_| format!("blob index {n} exceeds addressable range"))?;
+        self.segment_blobs(seg)?.get(idx, out)
+    }
+
+    /// Resolves blob `n` using a local segment cache with a 1-slot last-segment fast path,
+    /// avoiding repeated binary searches and HashMap lookups for consecutive blobs in one segment.
+    fn push_blob_cached(
+        &self,
+        n: u64,
+        out: &mut Vec<u8>,
+        held: &mut HashMap<usize, (u64, u64, Arc<Blobs>)>,
+        last: &mut Option<(u64, u64, Arc<Blobs>)>,
+    ) -> Result<()> {
+        if let Some((lo, hi, b)) = last
+            && *lo <= n
+            && n < *hi
+        {
+            let idx = usize::try_from(n.saturating_sub(*lo))
+                .map_err(|_| format!("blob index {n} exceeds addressable range"))?;
+            return b.get(idx, out);
+        }
+        let seg = self.blob_segment(n)?;
+        let (lo, hi, b) = match held.get(&seg) {
+            Some((lo, hi, b)) => (*lo, *hi, b.clone()),
+            None => {
+                let s = self.segment(seg)?;
+                let lo = s.blob;
+                let hi = s.blob.saturating_add(s.blobs);
+                let b = self.segment_blobs(seg)?;
+                held.insert(seg, (lo, hi, b.clone()));
+                (lo, hi, b)
+            }
+        };
+        let idx = usize::try_from(n.saturating_sub(lo))
+            .map_err(|_| format!("blob index {n} exceeds addressable range"))?;
+        let res = b.get(idx, out);
+        *last = Some((lo, hi, b));
+        res
     }
 
     /// Blob `n`: the string, as the log has it between its quotes.
@@ -120,7 +158,7 @@ impl Pack {
 
     fn events(&self, s: &Segment) -> Result<Events> {
         let e = Events::decode(self.store.get(&unhex(&s.events)?)?)?;
-        if e.len() as u64 != s.lines {
+        if u64::try_from(e.len()).ok() != Some(s.lines) {
             return Err(format!(
                 "segment at line {} holds {} lines, not {}",
                 s.line,
@@ -135,7 +173,7 @@ impl Pack {
     /// The segments that hold lines of `range`.
     fn covering(&self, range: &Range<u64>) -> &[Segment] {
         let segs = &self.manifest.segments;
-        let first = segs.partition_point(|s| s.line + s.lines <= range.start);
+        let first = segs.partition_point(|s| s.line.saturating_add(s.lines) <= range.start);
         let last = segs.partition_point(|s| s.line < range.end);
         segs.get(first.min(last)..last).unwrap_or_default()
     }
@@ -144,13 +182,26 @@ impl Pack {
     fn load_blobs(&self, parts: &[(&Segment, Events)], range: &Range<u64>) -> Result<()> {
         let mut refs = Vec::new();
         for (s, e) in parts {
-            for l in range.start.max(s.line)..range.end.min(s.line + s.lines) {
-                e.blob_refs((l - s.line) as usize, &mut refs);
+            let hi = range.end.min(s.line.saturating_add(s.lines));
+            for l in range.start.max(s.line)..hi {
+                if let Ok(idx) = usize::try_from(l.saturating_sub(s.line)) {
+                    e.blob_refs(idx, &mut refs);
+                }
             }
         }
         let mut segs_needed = BTreeSet::new();
+        let mut last_span: Option<(u64, u64)> = None;
         for n in refs {
-            segs_needed.insert(self.blob_segment(n)?);
+            if let Some((lo, hi)) = last_span
+                && lo <= n
+                && n < hi
+            {
+                continue;
+            }
+            let seg = self.blob_segment(n)?;
+            let s = self.segment(seg)?;
+            last_span = Some((s.blob, s.blob.saturating_add(s.blobs)));
+            segs_needed.insert(seg);
         }
         let need: Vec<usize> = if let Ok(cache) = self.blobs.lock() {
             segs_needed.into_iter().filter(|seg| !cache.contains_key(seg)).collect()
@@ -192,13 +243,26 @@ impl Pack {
         let mut refs = Vec::new();
         for (s, e) in segs.iter().zip(&events) {
             ids.push(unhex(&s.events)?);
-            for l in range.start.max(s.line)..range.end.min(s.line + s.lines) {
-                e.blob_refs((l - s.line) as usize, &mut refs);
+            let hi = range.end.min(s.line.saturating_add(s.lines));
+            for l in range.start.max(s.line)..hi {
+                if let Ok(idx) = usize::try_from(l.saturating_sub(s.line)) {
+                    e.blob_refs(idx, &mut refs);
+                }
             }
         }
         let mut blob_segs = BTreeSet::new();
+        let mut last_span: Option<(u64, u64)> = None;
         for n in refs {
-            blob_segs.insert(self.blob_segment(n)?);
+            if let Some((lo, hi)) = last_span
+                && lo <= n
+                && n < hi
+            {
+                continue;
+            }
+            let seg = self.blob_segment(n)?;
+            let s = self.segment(seg)?;
+            last_span = Some((s.blob, s.blob.saturating_add(s.blobs)));
+            blob_segs.insert(seg);
         }
         for seg in blob_segs {
             if let Some((blobs, table)) = &self.segment(seg)?.blob_chunks {
@@ -222,24 +286,21 @@ impl Pack {
             .iter()
             .map(|(s, e)| {
                 let lo = range.start.max(s.line);
-                let hi = range.end.min(s.line + s.lines);
+                let hi = range.end.min(s.line.saturating_add(s.lines));
                 usize::try_from(hi.saturating_sub(lo)).unwrap_or(0).min(e.len())
             })
-            .sum();
+            .fold(0usize, usize::saturating_add);
         let mut out = Vec::with_capacity(total);
-        let mut held: HashMap<usize, Arc<Blobs>> = HashMap::new();
-        let mut blob = |n: u64, o: &mut Vec<u8>| {
-            let seg = self.blob_segment(n)?;
-            let b = match held.get(&seg) {
-                Some(b) => b,
-                None => held.entry(seg).or_insert(self.segment_blobs(seg)?),
-            };
-            b.get((n - self.segment(seg)?.blob) as usize, o)
-        };
+        let mut held: HashMap<usize, (u64, u64, Arc<Blobs>)> = HashMap::new();
+        let mut last: Option<(u64, u64, Arc<Blobs>)> = None;
+        let mut blob = |n: u64, o: &mut Vec<u8>| self.push_blob_cached(n, o, &mut held, &mut last);
         for (s, e) in &parts {
-            for l in range.start.max(s.line)..range.end.min(s.line + s.lines) {
+            let hi = range.end.min(s.line.saturating_add(s.lines));
+            for l in range.start.max(s.line)..hi {
+                let idx = usize::try_from(l.saturating_sub(s.line))
+                    .map_err(|_| "line offset exceeds addressable range")?;
                 let mut line = Vec::new();
-                e.line((l - s.line) as usize, &mut blob, &mut line)?;
+                e.line(idx, &mut blob, &mut line)?;
                 out.push(line);
             }
         }
@@ -260,19 +321,21 @@ impl Pack {
             self.load_blobs(&parts, &range)?;
             let texts = par_map(&parts, |(s, e)| {
                 // The blob chunks this segment names, held here so no lock is taken a blob.
-                let mut held: HashMap<usize, Arc<Blobs>> = HashMap::new();
-                let mut blob = |n: u64, o: &mut Vec<u8>| {
-                    let seg = self.blob_segment(n)?;
-                    let b = match held.get(&seg) {
-                        Some(b) => b,
-                        None => held.entry(seg).or_insert(self.segment_blobs(seg)?),
-                    };
-                    b.get((n - self.segment(seg)?.blob) as usize, o)
-                };
-                let mut text = Vec::new();
-                for l in range.start.max(s.line)..range.end.min(s.line + s.lines) {
-                    e.line((l - s.line) as usize, &mut blob, &mut text)?;
-                    if self.manifest.final_newline || l + 1 < self.manifest.lines {
+                let mut held: HashMap<usize, (u64, u64, Arc<Blobs>)> = HashMap::new();
+                let mut last: Option<(u64, u64, Arc<Blobs>)> = None;
+                let mut blob =
+                    |n: u64, o: &mut Vec<u8>| self.push_blob_cached(n, o, &mut held, &mut last);
+                let lo = range.start.max(s.line);
+                let hi = range.end.min(s.line.saturating_add(s.lines));
+                let full_seg = lo == s.line && hi == s.line.saturating_add(s.lines);
+                let init_cap =
+                    if full_seg { usize::try_from(s.raw).unwrap_or(0).min(8 << 20) } else { 0 };
+                let mut text = Vec::with_capacity(init_cap);
+                for l in lo..hi {
+                    let idx = usize::try_from(l.saturating_sub(s.line))
+                        .map_err(|_| "line offset exceeds addressable range")?;
+                    e.line(idx, &mut blob, &mut text)?;
+                    if self.manifest.final_newline || l.saturating_add(1) < self.manifest.lines {
                         text.push(b'\n');
                     }
                 }
@@ -301,7 +364,7 @@ impl Pack {
         let segs = &self.manifest.segments;
         let mut groups: Vec<(&Segment, Vec<u64>)> = Vec::new();
         for l in lines {
-            let i = segs.partition_point(|s| s.line + s.lines <= *l);
+            let i = segs.partition_point(|s| s.line.saturating_add(s.lines) <= *l);
             let s = segs.get(i).ok_or_else(|| format!("no line {l}"))?;
             match groups.last_mut() {
                 Some((g, ls)) if g.line == s.line => ls.push(*l),
@@ -310,12 +373,17 @@ impl Pack {
         }
         let parts = par_map(&groups, |(s, ls)| {
             let e = self.events(s)?;
-            let mut blob =
-                |n: u64, o: &mut Vec<u8>| if whole { self.push_blob(n, o) } else { Ok(()) };
+            let mut held: HashMap<usize, (u64, u64, Arc<Blobs>)> = HashMap::new();
+            let mut last: Option<(u64, u64, Arc<Blobs>)> = None;
+            let mut blob = |n: u64, o: &mut Vec<u8>| {
+                if whole { self.push_blob_cached(n, o, &mut held, &mut last) } else { Ok(()) }
+            };
             ls.iter()
                 .map(|l| {
+                    let idx = usize::try_from(l.saturating_sub(s.line))
+                        .map_err(|_| "line offset exceeds addressable range")?;
                     let mut line = Vec::new();
-                    e.line((l - s.line) as usize, &mut blob, &mut line)?;
+                    e.line(idx, &mut blob, &mut line)?;
                     Ok(line)
                 })
                 .collect::<Result<Vec<_>>>()
@@ -340,7 +408,7 @@ impl Pack {
         // Bounded LRU cache of decoded blob segments: never retains the whole chat in RAM and
         // never inserts into `self.blobs`, so a large scan with zero matches stays O(1) memory.
         const MAX_SCAN_BLOB_SEGMENTS: usize = 4;
-        let mut held: VecDeque<(usize, Arc<Blobs>)> =
+        let mut held: VecDeque<(usize, u64, u64, Arc<Blobs>)> =
             VecDeque::with_capacity(MAX_SCAN_BLOB_SEGMENTS);
         let mut line = Vec::new();
         for s in &self.manifest.segments {
@@ -378,22 +446,38 @@ impl Pack {
                 }
                 line.clear();
                 let mut blob = |n: u64, o: &mut Vec<u8>| {
-                    let seg = self.blob_segment(n)?;
-                    let b = if let Some(entry) =
-                        held.iter().position(|(id, _)| *id == seg).and_then(|pos| held.remove(pos))
+                    if let Some(&(_, blo, bhi, ref b)) = held.back()
+                        && blo <= n
+                        && n < bhi
                     {
-                        let arc = entry.1.clone();
+                        let idx = usize::try_from(n.saturating_sub(blo))
+                            .map_err(|_| format!("blob index {n} exceeds addressable range"))?;
+                        return b.get(idx, o);
+                    }
+                    let seg = self.blob_segment(n)?;
+                    let (blo, b) = if let Some(entry) = held
+                        .iter()
+                        .position(|(id, _, _, _)| *id == seg)
+                        .and_then(|pos| held.remove(pos))
+                    {
+                        let blo = entry.1;
+                        let arc = entry.3.clone();
                         held.push_back(entry);
-                        arc
+                        (blo, arc)
                     } else {
+                        let s = self.segment(seg)?;
+                        let blo = s.blob;
+                        let bhi = s.blob.saturating_add(s.blobs);
                         let decoded = self.decode_segment_blobs(seg)?;
                         if held.len() >= MAX_SCAN_BLOB_SEGMENTS {
                             held.pop_front();
                         }
-                        held.push_back((seg, decoded.clone()));
-                        decoded
+                        held.push_back((seg, blo, bhi, decoded.clone()));
+                        (blo, decoded)
                     };
-                    b.get((n - self.segment(seg)?.blob) as usize, o)
+                    let idx = usize::try_from(n.saturating_sub(blo))
+                        .map_err(|_| format!("blob index {n} exceeds addressable range"))?;
+                    b.get(idx, o)
                 };
                 e.line(i, &mut blob, &mut line)?;
                 if !visit(seq, &line) {
@@ -415,7 +499,8 @@ impl Pack {
             if let Some(i) = e.seqs.iter().position(|x| *x == Some(seq)) {
                 let mut line = Vec::new();
                 e.line(i, &mut blob, &mut line)?;
-                return Ok(Some((s.line + i as u64, line)));
+                let line_no = s.line.saturating_add(u64::try_from(i).unwrap_or(u64::MAX));
+                return Ok(Some((line_no, line)));
             }
         }
         Ok(None)
@@ -423,47 +508,94 @@ impl Pack {
 
     /// Writes the whole log to `out`, each segment checked against its hash first.
     pub fn cat(&self, out: &mut dyn std::io::Write) -> Result<()> {
-        let mut held: HashMap<usize, Arc<Blobs>> = HashMap::new();
-        let mut blob = |n: u64, o: &mut Vec<u8>| {
-            let seg = self.blob_segment(n)?;
-            let b = match held.get(&seg) {
-                Some(b) => b,
-                None => held.entry(seg).or_insert(self.segment_blobs(seg)?),
-            };
-            b.get((n - self.segment(seg)?.blob) as usize, o)
-        };
-        let segs: Vec<&Segment> = self.manifest.segments.iter().collect();
-        let mut raw = Vec::new();
-        // A few segments at a time: the whole log is never held decoded at once.
-        for group in segs.chunks(4) {
-            let events = par_map(group, |s| self.events(s))?;
-            let parts: Vec<(&Segment, Events)> = group.iter().copied().zip(events).collect();
-            self.load_blobs(&parts, &(0..self.manifest.lines))?;
-            for (s, e) in &parts {
-                raw.clear();
-                for i in 0..e.len() {
-                    e.line(i, &mut blob, &mut raw)?;
-                    if self.manifest.final_newline || s.line + (i as u64) + 1 < self.manifest.lines
-                    {
-                        raw.push(b'\n');
-                    }
-                }
-                if blake3::hash(&raw).to_hex().as_str() != s.raw_hash {
-                    return Err(format!(
-                        "segment at line {} does not read back as it was packed",
-                        s.line
-                    )
-                    .into());
-                }
-                out.write_all(&raw)?;
-            }
-        }
-        Ok(())
+        self.cat_inner(Some(out))
     }
 
     /// Reads every segment back and checks it against its hash.
     pub fn verify(&self) -> Result<()> {
-        self.cat(&mut std::io::sink())
+        self.cat_inner(None)
+    }
+
+    fn reconstruct_and_verify_segment(
+        &self,
+        s: &Segment,
+        e: &Events,
+        raw: &mut Vec<u8>,
+    ) -> Result<()> {
+        let mut held: HashMap<usize, (u64, u64, Arc<Blobs>)> = HashMap::new();
+        let mut last: Option<(u64, u64, Arc<Blobs>)> = None;
+        let mut blob = |n: u64, o: &mut Vec<u8>| self.push_blob_cached(n, o, &mut held, &mut last);
+        raw.clear();
+        let want_cap = usize::try_from(s.raw).unwrap_or(0).min(8 << 20);
+        if raw.capacity() < want_cap {
+            raw.reserve(want_cap.saturating_sub(raw.len()));
+        }
+        for i in 0..e.len() {
+            e.line(i, &mut blob, raw)?;
+            let next_line =
+                s.line.saturating_add(u64::try_from(i).unwrap_or(u64::MAX)).saturating_add(1);
+            if self.manifest.final_newline || next_line < self.manifest.lines {
+                raw.push(b'\n');
+            }
+        }
+        let want = unhex(&s.raw_hash).ok();
+        if want != Some(*blake3::hash(raw).as_bytes()) {
+            return Err(
+                format!("segment at line {} does not read back as it was packed", s.line).into()
+            );
+        }
+        Ok(())
+    }
+
+    fn cat_inner(&self, mut out: Option<&mut dyn std::io::Write>) -> Result<()> {
+        const CAT_MAX_SEGS: usize = 4;
+        const CAT_MAX_BYTES: u64 = 16 << 20;
+        let segs = &self.manifest.segments;
+        // Respect `with_encode_workers` and keep peak memory bounded independent of core count.
+        let max_segs = crate::pack::encode_workers(CAT_MAX_SEGS).clamp(1, CAT_MAX_SEGS);
+        let mut single_buf = Vec::new();
+        let mut idx = 0usize;
+        while idx < segs.len() {
+            let mut end = idx.saturating_add(1);
+            let mut batch_bytes = segs.get(idx).map_or(0, |s| s.raw);
+            while end < segs.len() && end.saturating_sub(idx) < max_segs {
+                let next_raw = segs.get(end).map_or(0, |s| s.raw);
+                if batch_bytes.saturating_add(next_raw) > CAT_MAX_BYTES {
+                    break;
+                }
+                batch_bytes = batch_bytes.saturating_add(next_raw);
+                end = end.saturating_add(1);
+            }
+            let Some(group) = segs.get(idx..end) else { break };
+            idx = end;
+            if let [s] = group {
+                let e = self.events(s)?;
+                let parts = [(s, e)];
+                self.load_blobs(&parts, &(0..self.manifest.lines))?;
+                if let Some((s, e)) = parts.first() {
+                    self.reconstruct_and_verify_segment(s, e, &mut single_buf)?;
+                    if let Some(writer) = out.as_deref_mut() {
+                        writer.write_all(&single_buf)?;
+                    }
+                }
+                continue;
+            }
+            let events = par_map(group, |s| self.events(s))?;
+            let parts: Vec<(&Segment, Events)> = group.iter().zip(events).collect();
+            self.load_blobs(&parts, &(0..self.manifest.lines))?;
+            let need_bytes = out.is_some();
+            let verified = par_map(&parts, |(s, e)| {
+                let mut raw = Vec::new();
+                self.reconstruct_and_verify_segment(s, e, &mut raw)?;
+                Ok(if need_bytes { raw } else { Vec::new() })
+            })?;
+            if let Some(writer) = out.as_deref_mut() {
+                for raw in verified {
+                    writer.write_all(&raw)?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 

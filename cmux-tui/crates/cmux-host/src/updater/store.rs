@@ -73,18 +73,24 @@ fn package_of(target: &Path) -> Option<String> {
     lower_hex(sha, 64).then(|| sha.to_owned())
 }
 
-/// The lowercase hex SHA-256 of a file.
-pub fn sha256_file(path: &Path) -> io::Result<String> {
+fn sha256_file_bytes(path: &Path) -> io::Result<[u8; 32]> {
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
     io::copy(&mut file, &mut hasher)?;
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher.finalize().into())
+}
+
+/// The lowercase hex SHA-256 of a file.
+pub fn sha256_file(path: &Path) -> io::Result<String> {
+    let digest = sha256_file_bytes(path)?;
+    Ok(crate::hex_lower(&digest))
 }
 
 /// Whether `store/<sha>/<file>` is there with that sha256.
 pub fn has_entry(paths: &Paths, sha: &str, file: &str) -> bool {
     let path = paths.at(STORE_DIR).join(sha).join(file);
-    sha256_file(&path).is_ok_and(|got| got == sha)
+    sha256_file_bytes(&path)
+        .is_ok_and(|digest| crate::hex_lower_32(&digest).as_slice() == sha.as_bytes())
 }
 
 /// Moves a downloaded, checked file into `store/<sha>/<file>` (0555, the

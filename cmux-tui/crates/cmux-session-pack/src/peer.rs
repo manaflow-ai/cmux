@@ -17,7 +17,7 @@
 //! slow or lying peer costs at most its timeout, and the floor always finishes the fetch.
 
 use crate::Result;
-use crate::store::{Id, MAX_STORED_CHUNK_BYTES, Store};
+use crate::store::{Blake3BuildHasher, Id, IdSet, MAX_STORED_CHUNK_BYTES, Store};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
@@ -72,8 +72,12 @@ pub fn answer(store: &Store, conn: TcpStream) -> Result<()> {
         out.write_all(id)?;
         match store.stored(id) {
             Ok(file) if file.len() <= MAX_FILE as usize => {
-                out.write_all(&(file.len() as u32).to_le_bytes())?;
-                out.write_all(&file)?;
+                if let Ok(len) = u32::try_from(file.len()) {
+                    out.write_all(&len.to_le_bytes())?;
+                    out.write_all(&file)?;
+                } else {
+                    out.write_all(&NOPE.to_le_bytes())?;
+                }
             }
             _ => out.write_all(&NOPE.to_le_bytes())?,
         }
@@ -109,32 +113,35 @@ pub fn fetch(
 ) -> Result<FetchStats> {
     let mut stats = FetchStats::default();
     let mut missing: Vec<Id> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = IdSet::with_capacity_and_hasher(ids.len(), Blake3BuildHasher);
     for id in ids {
         if !seen.insert(*id) {
             continue;
         }
         if store.verified(id)? {
-            stats.held += 1;
+            stats.held = stats.held.saturating_add(1);
         } else {
             missing.push(*id);
         }
     }
+    let mut received = IdSet::with_hasher(Blake3BuildHasher);
     for peer in peers {
         if missing.is_empty() {
             break;
         }
-        match ask(store, *peer, &missing, timeout, &mut stats) {
+        received.clear();
+        match ask(store, *peer, &missing, timeout, &mut stats, &mut received) {
             Ok(()) => {}
             Err(e) => stats.dropped.push((*peer, e.to_string())),
         }
-        missing.retain(|id| !store.has(id));
+        missing.retain(|id| !received.contains(id) && !store.has(id));
     }
     for id in &missing {
         let file = floor(id)?;
         store.receive(id, &file)?;
-        stats.floor_chunks += 1;
-        stats.floor_bytes += file.len() as u64;
+        stats.floor_chunks = stats.floor_chunks.saturating_add(1);
+        stats.floor_bytes =
+            stats.floor_bytes.saturating_add(u64::try_from(file.len()).unwrap_or(u64::MAX));
     }
     Ok(stats)
 }
@@ -145,14 +152,17 @@ fn ask(
     want: &[Id],
     timeout: Duration,
     stats: &mut FetchStats,
+    received: &mut IdSet,
 ) -> Result<()> {
+    let want_len = u32::try_from(want.len())
+        .map_err(|_| format!("a request for {} chunks is over {MAX_WANT}", want.len()))?;
     let conn = TcpStream::connect_timeout(&peer, timeout)?;
     conn.set_read_timeout(Some(timeout))?;
     conn.set_write_timeout(Some(timeout))?;
     conn.set_nodelay(true)?;
     let mut out = BufWriter::new(conn.try_clone()?);
     out.write_all(MAGIC)?;
-    out.write_all(&(want.len() as u32).to_le_bytes())?;
+    out.write_all(&want_len.to_le_bytes())?;
     for id in want {
         out.write_all(id)?;
     }
@@ -170,8 +180,9 @@ fn ask(
         }
         let file = crate::ship::read_bounded(&mut input, len, MAX_FILE as usize, "peer chunk")?;
         store.receive(id, &file)?;
-        stats.peer_chunks += 1;
-        stats.peer_bytes += u64::from(len);
+        received.insert(*id);
+        stats.peer_chunks = stats.peer_chunks.saturating_add(1);
+        stats.peer_bytes = stats.peer_bytes.saturating_add(u64::from(len));
     }
     Ok(())
 }

@@ -169,7 +169,9 @@ impl RdHub {
                 let event: HostEvent = parse(request)?;
                 let effects = host.apply(event);
                 let mut reply = Self::host_reply(host)?;
-                reply["effects"] = encode(effects)?;
+                if let Some(map) = reply.as_object_mut() {
+                    map.insert("effects".to_owned(), encode(effects)?);
+                }
                 Ok(reply)
             }
             "rd_hub_host_state" => {

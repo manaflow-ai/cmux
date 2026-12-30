@@ -195,7 +195,14 @@ export class PresetApprovalFold {
   }
 
   private cardsOf(key: string): PresetApprovalCardState[] {
-    return (this.shown.get(key) ?? []).flatMap((id) => this.cards.get(id) ?? []);
+    const ids = this.shown.get(key);
+    if (!ids || ids.length === 0) return [];
+    const out: PresetApprovalCardState[] = [];
+    for (let i = 0; i < ids.length; i += 1) {
+      const card = this.cards.get(ids[i]!);
+      if (card) out.push(card);
+    }
+    return out;
   }
 
   private reconcile(key: string): PresetApprovalChange {

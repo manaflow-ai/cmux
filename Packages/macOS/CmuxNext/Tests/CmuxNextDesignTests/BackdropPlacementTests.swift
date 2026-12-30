@@ -330,4 +330,26 @@ struct BackdropPlacementMathTests {
         #expect(overlay.superview == nil)
         #expect(saved.count == 1 && backdrop.previewPlacement == nil)
     }
+
+    @Test func showSkipsRedundantUnchangedPlacementUpdates() async throws {
+        let shown = try await Self.show()
+        defer { shown.close() }
+        let backdrop = shown.backdrop
+        let overlay = try #require(BackdropAdjustOverlay.begin(on: backdrop) { _, _ in })
+        defer { overlay.cancel() }
+
+        // Initial placement matches backdrop's default (.centeredFill); showing it again is a no-op.
+        #expect(backdrop.previewPlacement == nil)
+        overlay.show(.centeredFill)
+        #expect(backdrop.previewPlacement == nil)
+
+        // Changing placement writes the preview; repeating the same placement leaves state steady.
+        let fit = BackdropPlacement(mode: .fit)
+        overlay.show(fit)
+        #expect(overlay.placement == fit)
+        #expect(backdrop.previewPlacement == fit)
+        overlay.show(fit)
+        #expect(overlay.placement == fit)
+        #expect(backdrop.previewPlacement == fit)
+    }
 }

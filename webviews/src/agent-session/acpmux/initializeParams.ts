@@ -8,6 +8,17 @@ export const FRAME_CODEC = "zlib";
 /// `knownParams` (AcpmuxPaneMethods+Params.swift); an unknown key refuses all connections.
 /// `compression`: only the page's remote socket (`frameCompression`); the bridge's relay refuses it.
 export function initializeParams(options: { compression?: boolean } = {}) {
+  const acpmux: {
+    peerRowBatches: true;
+    chunkDeltas: true;
+    sessionChangedDelta: true;
+    compression?: string[];
+  } = {
+    peerRowBatches: true,
+    chunkDeltas: true,
+    sessionChangedDelta: true,
+  };
+  if (options.compression) acpmux.compression = [FRAME_CODEC];
   return {
     protocolVersion: 1,
     clientInfo: { name: "cmux-react-agent-pane", version: "1" },
@@ -16,13 +27,6 @@ export function initializeParams(options: { compression?: boolean } = {}) {
     // (`SessionPager.peerRowsChanged`). `chunkDeltas`/`sessionChangedDelta`: later ones as
     // `_acpmux/chunk`/`_acpmux/session_patch`, expanded by `receive` (chatDeltas.ts).
     // `compression`: messages >= 16 KiB as a zlib Binary frame (frame_compress.rs).
-    _meta: {
-      acpmux: {
-        peerRowBatches: true,
-        chunkDeltas: true,
-        sessionChangedDelta: true,
-        ...(options.compression ? { compression: [FRAME_CODEC] } : {}),
-      },
-    },
+    _meta: { acpmux },
   };
 }

@@ -35,7 +35,6 @@
 
 use super::*;
 use acpmux_core::chat::source::CHUNK_BYTES;
-use std::io::{Seek, SeekFrom};
 
 /// The chat's count of changes to lines already written, beside `events/` (so a cold archive,
 /// which moves `events/`, leaves it as it is).
@@ -116,7 +115,7 @@ impl LogMarks {
 
     /// How many marks are held, for tests.
     pub fn held(&self) -> usize {
-        usize::from(self.end.is_some()) + usize::from(self.found.is_some())
+        usize::from(self.end.is_some()).saturating_add(usize::from(self.found.is_some()))
     }
 
     /// The marks taken under `stamp`; the rest are dropped.
@@ -143,9 +142,9 @@ pub struct LogFilter<'a> {
 impl LogFilter<'_> {
     pub const ALL: LogFilter<'static> = LogFilter { through: u64::MAX, kinds: None };
 
-    fn keeps(&self, line: &[u8]) -> bool {
+    fn keeps_with_kind(&self, line: &[u8], pre_kind: Option<&[u8]>) -> bool {
         self.kinds.is_none_or(|kinds| {
-            record_kind(line).map_or_else(
+            pre_kind.or_else(|| record_kind(line)).map_or_else(
                 || {
                     super::log_line::parse_record(line)
                         .ok()
@@ -194,22 +193,19 @@ impl Segment {
     }
 
     fn read_at(&mut self, offset: u64, out: &mut [u8]) -> Result<usize> {
-        self.file.seek(SeekFrom::Start(offset))?;
-        let mut filled = 0;
-        while let Some(rest) = out.get_mut(filled..).filter(|rest| !rest.is_empty()) {
-            let n = self.file.read(rest)?;
-            if n == 0 {
-                break;
-            }
-            filled += n;
-        }
-        self.read += filled as u64;
+        let filled = self.file.read_at(offset, out)?;
+        self.read = self.read.saturating_add(u64::try_from(filled).unwrap_or(u64::MAX));
         Ok(filled)
     }
 
-    /// The seq of the segment's first line, from its first bytes alone; None when they do not
-    /// say (an empty segment, a blank or older first line).
+    /// The seq of the segment's first line, from its first bytes alone (or a cold segment's
+    /// chunk index without decoding); None when they do not say.
     fn first_seq(&mut self) -> Result<Option<u64>> {
+        if let super::cold_segments::SegmentFile::Cold(cold) = &self.file
+            && let Some(seq) = cold.first_seq()
+        {
+            return Ok(Some(seq));
+        }
         let mut head = [0u8; HEAD];
         let n = self.read_at(0, &mut head)?;
         Ok(head.get(..n).and_then(record_seq))
@@ -402,7 +398,7 @@ impl LocalStore {
                 let slice_end = slice_start.saturating_add(max).min(line_len);
                 out.extend_from_slice(hydrated.get(slice_start..slice_end).unwrap_or_default());
                 part.ends = slice_end == line_len;
-                part.read += segment.read;
+                part.read = part.read.saturating_add(segment.read);
                 marks.found = Some(LogMark {
                     log: id.to_owned(),
                     seq,
@@ -423,7 +419,7 @@ impl LocalStore {
             out.truncate(newline);
             part.ends = true;
         }
-        part.read += segment.read;
+        part.read = part.read.saturating_add(segment.read);
         marks.found = Some(LogMark {
             log: id.to_owned(),
             seq,
@@ -450,8 +446,8 @@ impl LocalStore {
         let mut chunk = LogChunk::default();
         let mut heads = 0;
         let started = self.start(id, seq, stamp, segments, marks, &mut chunk, &mut heads);
-        marks.heads += heads;
-        *read += chunk.read;
+        marks.heads = marks.heads.saturating_add(heads);
+        *read = read.saturating_add(chunk.read);
         let Some((mut segment, mut offset, _)) = started? else { return Ok(None) };
         let mut scanned = false;
         loop {
@@ -464,7 +460,7 @@ impl LocalStore {
                 Some(found) if found < seq && !scanned => {}
                 None if n > 0 && !scanned => {}
                 _ => {
-                    *read += segment.read;
+                    *read = read.saturating_add(segment.read);
                     return Ok(None);
                 }
             }
@@ -479,7 +475,7 @@ impl LocalStore {
         match marks.listing.take() {
             Some(listing) if listing.log == id && listing.stamp == stamp => Ok(listing),
             _ => {
-                marks.lists += 1;
+                marks.lists = marks.lists.saturating_add(1);
                 Ok(Listing { log: id.to_owned(), stamp, segments: self.segments(id)? })
             }
         }
@@ -501,7 +497,7 @@ impl LocalStore {
         let mut chunk = LogChunk { next: from, at_end: true, read: 0 };
         let mut heads = 0;
         let started = self.start(id, from, stamp, &listing.segments, marks, &mut chunk, &mut heads);
-        marks.heads += heads;
+        marks.heads = marks.heads.saturating_add(heads);
         // No log: the listing is not kept, so the read after the first append finds its segment.
         let Some((mut segment, mut offset, at_end_mark)) = started? else { return Ok(chunk) };
         if at_end_mark {
@@ -531,17 +527,19 @@ impl LocalStore {
         let session_dir = self.dir(id);
         let mut blob_cache = blob_offload::BlobReadCache::default();
         'read: loop {
-            let waiting = out.len() - kept;
+            let waiting = out.len().saturating_sub(kept);
             // The chunk's room, or a chunk more while no line is kept (one line may be larger
             // than a chunk, and lines before `from` are passed over).
             let want = match (kept, waiting) {
                 // A line larger than a chunk: the buffer doubles, never past what is left of
                 // the segment, so a line of n chunks costs O(n) copying and not O(n²).
                 (0, waiting) if waiting >= CHUNK_BYTES => {
-                    let left = segment.file.len()?.saturating_sub(offset + waiting as u64);
+                    let read_end =
+                        offset.saturating_add(u64::try_from(waiting).unwrap_or(u64::MAX));
+                    let left = segment.file.len()?.saturating_sub(read_end);
                     waiting.min(usize::try_from(left).unwrap_or(usize::MAX)).max(1)
                 }
-                (kept, waiting) => CHUNK_BYTES.saturating_sub(kept + waiting),
+                (kept, waiting) => CHUNK_BYTES.saturating_sub(kept.saturating_add(waiting)),
             };
             if want == 0 {
                 chunk.at_end = false;
@@ -551,24 +549,29 @@ impl LocalStore {
             let start = out.len();
             // Exactly: the buffer is one chunk, or one line when a line is larger.
             out.reserve_exact(want);
-            out.resize(start + want, 0);
-            let n = segment
-                .read_at(offset + waiting as u64, out.get_mut(start..).unwrap_or_default())?;
-            out.truncate(start + n);
+            out.resize(start.saturating_add(want), 0);
+            let read_off = offset.saturating_add(u64::try_from(waiting).unwrap_or(u64::MAX));
+            let n = segment.read_at(read_off, out.get_mut(start..).unwrap_or_default())?;
+            out.truncate(start.saturating_add(n));
             let mut at = kept;
             while let Some(newline) = out.get(at..).and_then(|rest| memchr::memchr(b'\n', rest)) {
-                let end = at + newline + 1;
+                let end = at.saturating_add(newline).saturating_add(1);
                 let line = out.get(at..end).unwrap_or_default();
-                let seq = line_seq(line);
+                let (seq, canonical_kind) = match super::log_line::parse_canonical_prefix(line) {
+                    Some((seq, _, _, kind)) => (Some(seq), Some(kind)),
+                    None => (line_seq(line), None),
+                };
                 if seq.is_some_and(|seq| seq > filter.through) {
                     // The view ends here: nothing after it is this reader's.
                     chunk.at_end = true;
                     break 'read;
                 }
                 let keep = seq.is_some_and(|seq| {
-                    seq >= from && last.is_none_or(|last| seq > last) && filter.keeps(line)
+                    seq >= from
+                        && last.is_none_or(|last| seq > last)
+                        && filter.keeps_with_kind(line, canonical_kind)
                 });
-                let length = end - at;
+                let length = end.saturating_sub(at);
                 let hydrated = if keep && blob_offload::BLOB_MARKER.in_line(line) {
                     blob_offload::hydrate_line_bytes(&session_dir, line, Some(&mut blob_cache))?
                         .map(|mut bytes| {
@@ -579,7 +582,7 @@ impl LocalStore {
                     None
                 };
                 let emit_len = hydrated.as_ref().map_or(length, Vec::len);
-                if keep && kept > 0 && kept + emit_len > CHUNK_BYTES {
+                if keep && kept > 0 && kept.saturating_add(emit_len) > CHUNK_BYTES {
                     chunk.at_end = false;
                     tail = at..out.len();
                     break 'read;
@@ -596,24 +599,24 @@ impl LocalStore {
                         if total > out.len() {
                             out.resize(total, 0);
                         }
-                        out.copy_within(end..end + rem_len, new_end);
+                        out.copy_within(end..end.saturating_add(rem_len), new_end);
                         if let Some(dst) = out.get_mut(kept..new_end) {
                             dst.copy_from_slice(&hydrated_bytes);
                         }
                         out.truncate(total);
                         kept = new_end;
                         last = seq;
-                        offset += length as u64;
+                        offset = offset.saturating_add(u64::try_from(length).unwrap_or(u64::MAX));
                         at = new_end;
                         continue;
                     }
                     if at != kept {
                         out.copy_within(at..end, kept);
                     }
-                    kept += length;
+                    kept = kept.saturating_add(length);
                     last = seq;
                 }
-                offset += length as u64;
+                offset = offset.saturating_add(u64::try_from(length).unwrap_or(u64::MAX));
                 at = end;
             }
             // What follows the last newline is part of a line.
@@ -621,7 +624,7 @@ impl LocalStore {
             if at != kept {
                 out.copy_within(at.., kept);
             }
-            out.truncate(kept + rem);
+            out.truncate(kept.saturating_add(rem));
             if n == want {
                 if kept > 0 && out.len() > kept {
                     // A line the chunk has no room left for: it starts the next read.
@@ -633,10 +636,11 @@ impl LocalStore {
             }
             // The segment's end. A line with no newline there is being written (the last
             // segment) or was torn (a closed one, whose writer has moved on): no line either way.
-            chunk.read += std::mem::take(&mut segment.read);
-            let length = offset + (out.len() - kept) as u64;
+            chunk.read = chunk.read.saturating_add(std::mem::take(&mut segment.read));
+            let length = offset
+                .saturating_add(u64::try_from(out.len().saturating_sub(kept)).unwrap_or(u64::MAX));
             out.truncate(kept);
-            let is_last = position + 1 == listing.segments.len();
+            let is_last = position.saturating_add(1) == listing.segments.len();
             // A full last segment, or a fork's history (`000000`, never appended to): the store
             // may have started the next one since the listing. The next one's name is its
             // index + 1, so one look at that name says, and the directory is listed only when
@@ -652,18 +656,18 @@ impl LocalStore {
                 )?
             {
                 relisted = true;
-                marks.lists += 1;
+                marks.lists = marks.lists.saturating_add(1);
                 listing.segments = self.segments(id)?;
                 position = listing
                     .segments
                     .binary_search_by_key(&segment.index, |(i, _)| *i)
                     .unwrap_or(listing.segments.len());
             }
-            let Some((index, path)) = listing.segments.get(position + 1) else {
+            let Some((index, path)) = listing.segments.get(position.saturating_add(1)) else {
                 chunk.at_end = true;
                 break;
             };
-            position += 1;
+            position = position.saturating_add(1);
             segment = Segment::open(*index, path)?;
             offset = 0;
         }
@@ -675,7 +679,7 @@ impl LocalStore {
             // larger than a chunk keeps no more than its own length.
             out.shrink_to(kept);
         }
-        chunk.read += segment.read;
+        chunk.read = chunk.read.saturating_add(segment.read);
         if let Some(last) = last.as_ref() {
             chunk.next = last.saturating_add(1);
         }
@@ -726,13 +730,13 @@ impl LocalStore {
                 // A later seq goes on from the mark only while it is in the mark's segment: the
                 // next segment's first seq says.
                 let here = mark.seq == from
-                    || match segments.get(position + 1) {
+                    || match segments.get(position.saturating_add(1)) {
                         None => true,
                         Some((next, path)) => {
                             let mut next = Segment::open(*next, path)?;
                             let first = next.first_seq()?;
-                            chunk.read += next.read;
-                            *heads += 1;
+                            chunk.read = chunk.read.saturating_add(next.read);
+                            *heads = heads.saturating_add(1);
                             first.is_none_or(|first| first > from)
                         }
                     };
@@ -741,35 +745,48 @@ impl LocalStore {
                     return Ok(Some((segment, mark.offset, at_end_mark)));
                 }
             }
-            chunk.read += segment.read;
+            chunk.read = chunk.read.saturating_add(segment.read);
         }
         // The last segment whose first seq is at or before `from` holds it (the first one holds
         // what comes before the second's), found by halves: a read at a checkpoint near the end
         // of a long log opens as few segment heads as one at the end of a short one. A head that
         // does not say its seq is passed over for the next that does, and holds nothing.
-        let (mut low, mut high) = (0, segments.len());
-        while high - low > 1 {
-            let middle = low + (high - low) / 2;
+        let (mut low, mut high) = (0usize, segments.len());
+        let mut cached_low: Option<(usize, Segment)> = None;
+        while high.saturating_sub(low) > 1 {
+            let middle = low.saturating_add(high.saturating_sub(low) >> 1);
             let mut probe = middle;
             let mut first = None;
+            let mut opened: Option<Segment> = None;
             while probe < high {
                 let Some((index, path)) = segments.get(probe) else { break };
                 let mut segment = Segment::open(*index, path)?;
                 first = segment.first_seq()?;
-                chunk.read += segment.read;
-                *heads += 1;
+                chunk.read = chunk.read.saturating_add(std::mem::take(&mut segment.read));
+                *heads = heads.saturating_add(1);
                 if first.is_some() {
+                    opened = Some(segment);
                     break;
                 }
-                probe += 1;
+                probe = probe.saturating_add(1);
             }
             match first {
-                Some(first) if first <= from => low = probe,
+                Some(first) if first <= from => {
+                    low = probe;
+                    if let Some(seg) = opened {
+                        cached_low = Some((probe, seg));
+                    }
+                }
                 _ => high = middle,
             }
         }
-        let Some((index, path)) = segments.get(low) else { return Ok(None) };
-        let mut segment = Segment::open(*index, path)?;
+        let mut segment = match cached_low {
+            Some((pos, seg)) if pos == low => seg,
+            _ => {
+                let Some((index, path)) = segments.get(low) else { return Ok(None) };
+                Segment::open(*index, path)?
+            }
+        };
         let offset = scan_to(&mut segment, 0, from)?;
         Ok(Some((segment, offset, false)))
     }
@@ -780,102 +797,110 @@ impl LocalStore {
 /// bytes are looked at; the line found is read no further than them): the segment's end when it
 /// has none. A line with no seq is passed over.
 fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
-    segment.file.seek(SeekFrom::Start(start))?;
-    let found = {
-        let mut reader = BufReader::with_capacity(64 * 1024, &mut segment.file);
-        let mut offset = start;
-        let mut head = Vec::with_capacity(HEAD);
-        let mut slow = None;
-        let mut length = 0u64;
-        'outer: loop {
-            let buffer = reader.fill_buf()?;
-            if buffer.is_empty() {
+    let start = if start == 0
+        && let super::cold_segments::SegmentFile::Cold(cold) = &segment.file
+    {
+        cold.chunk_start_for_seq(from)
+    } else {
+        start
+    };
+    // Read 64 KiB blocks directly via `segment.read_at` (`pread64` on Unix) so scanning uses
+    // zero `lseek` syscalls and accounts read bytes in `segment.read` automatically.
+    let mut raw_buf = vec![0u8; 64 * 1024];
+    let mut read_pos = start;
+    let mut offset = start;
+    let mut head = Vec::with_capacity(HEAD);
+    let mut slow: Option<Vec<u8>> = None;
+    let mut length = 0u64;
+    let mut buf_start = 0usize;
+    let mut buf_end = 0usize;
+    let found = 'outer: loop {
+        if buf_start >= buf_end {
+            let n = segment.read_at(read_pos, &mut raw_buf)?;
+            if n == 0 {
                 // A last line with no newline is not a line: the read goes on from its start.
                 break offset;
             }
+            read_pos = read_pos.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+            buf_start = 0;
+            buf_end = n;
+        }
+        let buffer = raw_buf.get(buf_start..buf_end).unwrap_or_default();
+        // Fast path: scan complete lines directly inside the 64 KiB block via SIMD `memchr`
+        // with zero per-line copies into `head`.
+        if head.is_empty() {
             let mut consumed = 0usize;
-            // Fast path: scan complete lines directly inside `BufReader`'s filled slice via SIMD
-            // `memchr` with zero per-line copies into `head`.
-            if head.is_empty() {
-                while let Some(rest) = buffer.get(consumed..).filter(|s| !s.is_empty()) {
-                    if let Some(nl) = memchr::memchr(b'\n', rest) {
-                        let line_len = nl + 1;
-                        let line = rest.get(..line_len).unwrap_or_default();
-                        let seq = record_seq(line).or_else(|| line_seq(line));
-                        if seq.is_some_and(|seq| seq >= from) {
-                            reader.consume(consumed);
-                            break 'outer offset;
-                        }
-                        offset += line_len as u64;
-                        consumed += line_len;
-                    } else {
-                        // Partial line straddling the buffer boundary: check its head in place
-                        // first, then carry only this boundary line into `head`/`slow`.
-                        let head_take = rest.len().min(HEAD);
-                        let partial_head = rest.get(..head_take).unwrap_or_default();
-                        if record_seq(partial_head).is_some_and(|seq| seq >= from) {
-                            reader.consume(consumed);
-                            break 'outer offset;
-                        }
-                        head.extend_from_slice(partial_head);
-                        if head.len() == HEAD && record_seq(&head).is_none() {
-                            slow = Some(rest.to_vec());
-                        }
-                        length = rest.len() as u64;
-                        consumed = buffer.len();
-                        break;
+            while let Some(rest) = buffer.get(consumed..).filter(|s| !s.is_empty()) {
+                if let Some(nl) = memchr::memchr(b'\n', rest) {
+                    let line_len = nl.saturating_add(1);
+                    let line = rest.get(..line_len).unwrap_or_default();
+                    let seq = record_seq(line).or_else(|| line_seq(line));
+                    if seq.is_some_and(|seq| seq >= from) {
+                        break 'outer offset;
                     }
-                }
-                reader.consume(consumed);
-                continue;
-            }
-
-            // Boundary continuation: finish the single line that straddled the previous buffer.
-            let newline = memchr::memchr(b'\n', buffer);
-            let upto = newline.map_or(buffer.len(), |at| at + 1);
-            let head_before = head.len();
-            let had_slow = slow.is_some();
-            if head.len() < HEAD {
-                let room = HEAD - head.len();
-                head.extend_from_slice(buffer.get(..upto.min(room)).unwrap_or_default());
-                if head.len() == HEAD && record_seq(&head).is_none() {
-                    slow = Some(head.clone());
-                }
-            }
-            if let Some(slow) = slow.as_mut() {
-                let start = if had_slow {
-                    0
+                    offset = offset.saturating_add(u64::try_from(line_len).unwrap_or(u64::MAX));
+                    consumed = consumed.saturating_add(line_len);
                 } else {
-                    let already = head_before.min(upto);
-                    let copied =
-                        (HEAD.saturating_sub(head_before)).min(upto.saturating_sub(already));
-                    already.saturating_add(copied)
-                };
-                slow.extend_from_slice(buffer.get(start..upto).unwrap_or_default());
+                    let head_take = rest.len().min(HEAD);
+                    let partial_head = rest.get(..head_take).unwrap_or_default();
+                    if record_seq(partial_head).is_some_and(|seq| seq >= from) {
+                        break 'outer offset;
+                    }
+                    head.extend_from_slice(partial_head);
+                    if head.len() == HEAD && record_seq(&head).is_none() {
+                        slow = Some(rest.to_vec());
+                    }
+                    length = u64::try_from(rest.len()).unwrap_or(u64::MAX);
+                    consumed = buffer.len();
+                    break;
+                }
             }
-            if record_seq(&head).is_some_and(|seq| seq >= from) {
-                break offset;
-            }
-            let seq = if newline.is_some() {
-                slow.as_deref().and_then(line_seq).or_else(|| line_seq(&head))
-            } else {
-                None
-            };
-            if seq.is_some_and(|seq| seq >= from) {
-                break offset;
-            }
-            length += upto as u64;
-            reader.consume(upto);
-            if newline.is_some() {
-                offset += length;
-                length = 0;
-                head.clear();
-                slow = None;
+            buf_start = buf_start.saturating_add(consumed);
+            continue;
+        }
+
+        // Boundary continuation: finish the single line that straddled the previous block.
+        let newline = memchr::memchr(b'\n', buffer);
+        let upto = newline.map_or(buffer.len(), |at| at.saturating_add(1));
+        let head_before = head.len();
+        let had_slow = slow.is_some();
+        if head.len() < HEAD {
+            let room = HEAD.saturating_sub(head.len());
+            head.extend_from_slice(buffer.get(..upto.min(room)).unwrap_or_default());
+            if head.len() == HEAD && record_seq(&head).is_none() {
+                slow = Some(head.clone());
             }
         }
+        if let Some(slow) = slow.as_mut() {
+            let slice_start = if had_slow {
+                0
+            } else {
+                let already = head_before.min(upto);
+                let copied = (HEAD.saturating_sub(head_before)).min(upto.saturating_sub(already));
+                already.saturating_add(copied)
+            };
+            slow.extend_from_slice(buffer.get(slice_start..upto).unwrap_or_default());
+        }
+        if record_seq(&head).is_some_and(|seq| seq >= from) {
+            break offset;
+        }
+        let seq = if newline.is_some() {
+            slow.as_deref().and_then(line_seq).or_else(|| line_seq(&head))
+        } else {
+            None
+        };
+        if seq.is_some_and(|seq| seq >= from) {
+            break offset;
+        }
+        length = length.saturating_add(u64::try_from(upto).unwrap_or(u64::MAX));
+        buf_start = buf_start.saturating_add(upto);
+        if newline.is_some() {
+            offset = offset.saturating_add(length);
+            length = 0;
+            head.clear();
+            slow = None;
+        }
     };
-    // What the scan took from the file, its read-ahead included.
-    segment.read += segment.file.stream_position()?.saturating_sub(start);
     Ok(found)
 }
 

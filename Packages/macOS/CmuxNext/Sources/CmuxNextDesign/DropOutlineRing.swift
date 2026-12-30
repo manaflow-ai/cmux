@@ -37,7 +37,13 @@ public final class DropOutlineRing {
     public private(set) var rect: CGRect?
     public private(set) var isRefused = false
     /// Opacity of the ring color filling the rect (0: no fill).
+    struct AppliedTheme: Equatable {
+        let border: CGColor
+        let background: CGColor?
+    }
+
     public private(set) var fillOpacity: CGFloat = 0
+    private(set) var appliedTheme: AppliedTheme?
 
     public init() {
         layer.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull(),
@@ -50,7 +56,10 @@ public final class DropOutlineRing {
     /// when hidden). `refused` draws it in the danger color.
     public func show(_ rect: CGRect, cornerRadius: CGFloat, refused: Bool = false, animated: Bool,
                      spring: MotionSpring = .track, appearInset: CGFloat = 0.03, fillOpacity: CGFloat = 0) {
-        Motion.withoutAnimation { layer.borderWidth = DropOutlineTunables.width.value }
+        let borderWidth = DropOutlineTunables.width.value
+        if layer.borderWidth != borderWidth {
+            Motion.withoutAnimation { layer.borderWidth = borderWidth }
+        }
         if refused != isRefused || self.rect == nil || fillOpacity != self.fillOpacity {
             isRefused = refused
             self.fillOpacity = fillOpacity
@@ -73,7 +82,9 @@ public final class DropOutlineRing {
     /// on an unanimated hide (a drop or a cancel after a refused target).
     public func hide(animated: Bool) {
         guard rect != nil else {
-            if !animated { setNow("opacity", NSNumber(value: 0)) }
+            if !animated, layer.opacity != 0 || layer.animation(forKey: "opacity") != nil {
+                setNow("opacity", NSNumber(value: 0))
+            }
             return
         }
         rect = nil
@@ -89,10 +100,15 @@ public final class DropOutlineRing {
     /// Re-reads the colors; call inside the host view's theme scope.
     public func applyTheme() {
         let color = isRefused ? Palette.danger : Palette.tunable(DropOutlineTunables.color.value)
+        let border = color.cgColor
+        let background = fillOpacity > 0 ? color.withAlphaComponent(color.alphaComponent * fillOpacity).cgColor : nil
+        let next = AppliedTheme(border: border, background: background)
+        if appliedTheme == next, layer.borderColor == border, layer.backgroundColor == background { return }
         Motion.withoutAnimation {
-            layer.borderColor = color.cgColor
-            layer.backgroundColor = fillOpacity > 0 ? color.withAlphaComponent(color.alphaComponent * fillOpacity).cgColor : nil
+            if layer.borderColor != border { layer.borderColor = border }
+            if layer.backgroundColor != background { layer.backgroundColor = background }
         }
+        appliedTheme = next
     }
 
     private static func geometry(for rect: CGRect, radius: CGFloat) -> (bounds: NSValue, position: NSValue, corner: NSNumber) {

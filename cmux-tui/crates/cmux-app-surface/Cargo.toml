@@ -8,6 +8,7 @@ publish.workspace = true
 description = "App pane surface handoff: cmux makes the IOSurfaces, a cooperating app draws into them, cmux shows them with no copy and no capture (C ABI for the app, Rust for the host)"
 
 [lib]
+doctest = false
 crate-type = ["staticlib", "rlib"]
 
 [lints]

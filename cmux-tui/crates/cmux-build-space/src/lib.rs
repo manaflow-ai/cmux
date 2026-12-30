@@ -24,6 +24,7 @@
 //! ([`insert`], [`headers`]), never from its own read of the environment.
 
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
 
 use cmux_agent_pane_policy::build_identity::{BuildIdentity, BuildKind};
@@ -38,23 +39,79 @@ pub const MOBILE_ENV: &str = "CMUX_MOBILE_BUILD_SPACE";
 /// The longest slug the backends accept.
 const MAX_SLUG: usize = 64;
 
+/// 0 = invalid, 1 = interior hyphen (`-`), 2 = valid edge/interior (`a-z` / `0-9`).
+const SLUG_BYTE: [u8; 256] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+#[inline]
+fn slug_class(byte: u8) -> u8 {
+    SLUG_BYTE.get(usize::from(byte)).copied().unwrap_or(0)
+}
+
 /// A valid build space value (`dev:<slug>`, the backends' pattern
 /// `^dev:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct BuildSpace(String);
+///
+/// Backed directly by a pre-validated [`http::HeaderValue`] so [`Self::header_value`]
+/// and [`Clone`] are O(1) reference-count bumps with zero allocation or re-validation.
+#[derive(Clone)]
+pub struct BuildSpace(http::HeaderValue);
+
+impl fmt::Debug for BuildSpace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("BuildSpace").field(&self.as_str()).finish()
+    }
+}
+
+impl PartialEq for BuildSpace {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_bytes() == other.0.as_bytes()
+    }
+}
+
+impl Eq for BuildSpace {}
+
+impl Hash for BuildSpace {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
 
 impl BuildSpace {
+    #[cfg(feature = "testing")]
+    pub(crate) fn from_raw(raw: &str) -> Self {
+        let header =
+            http::HeaderValue::from_str(raw).unwrap_or_else(|_| http::HeaderValue::from_static(""));
+        Self(header)
+    }
+
     /// `value` when it matches the backends' pattern; `None` otherwise.
     pub fn parse(value: &str) -> Option<Self> {
         let slug = value.strip_prefix("dev:")?;
         let bytes = slug.as_bytes();
-        let edge = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-        let valid = !bytes.is_empty()
-            && bytes.len() <= MAX_SLUG
-            && bytes.first().is_some_and(edge)
-            && bytes.last().is_some_and(edge)
-            && bytes.iter().all(|b| edge(b) || *b == b'-');
-        valid.then(|| Self(value.to_owned()))
+        if bytes.is_empty() || bytes.len() > MAX_SLUG {
+            return None;
+        }
+        let (&first, rest) = bytes.split_first()?;
+        if slug_class(first) != 2 {
+            return None;
+        }
+        if let Some((&last, middle)) = rest.split_last()
+            && (slug_class(last) != 2 || middle.iter().any(|&b| slug_class(b) == 0))
+        {
+            return None;
+        }
+        let header = http::HeaderValue::from_str(value).ok()?;
+        Some(Self(header))
     }
 
     /// [`Self::parse`] of an optional value (an unset or blank value is no space).
@@ -65,19 +122,21 @@ impl BuildSpace {
     }
 
     /// The header value, `dev:<slug>`.
+    #[inline]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.to_str().unwrap_or("")
     }
 
     /// The header value as an HTTP header value (always valid: `[a-z0-9:-]`).
+    #[inline]
     pub fn header_value(&self) -> http::HeaderValue {
-        http::HeaderValue::from_str(&self.0).unwrap_or_else(|_| http::HeaderValue::from_static(""))
+        self.0.clone()
     }
 }
 
 impl fmt::Display for BuildSpace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.as_str())
     }
 }
 
@@ -201,16 +260,19 @@ pub fn insert(headers: &mut http::HeaderMap) -> Result<(), Unusable> {
 /// This process's header as a map (empty for nightly), for
 /// `reqwest::ClientBuilder::default_headers` and `RequestBuilder::headers`.
 pub fn headers() -> Result<http::HeaderMap, Unusable> {
-    let mut headers = http::HeaderMap::new();
-    insert(&mut headers)?;
-    Ok(headers)
+    Ok(headers_for(process()?))
 }
 
 /// [`headers`] for an explicit space.
 pub fn headers_for(space: Option<&BuildSpace>) -> http::HeaderMap {
-    let mut headers = http::HeaderMap::new();
-    insert_space(&mut headers, space);
-    headers
+    match space {
+        Some(space) => {
+            let mut headers = http::HeaderMap::with_capacity(1);
+            headers.insert(http::HeaderName::from_static(HEADER), space.header_value());
+            headers
+        }
+        None => http::HeaderMap::new(),
+    }
 }
 
 #[cfg(feature = "testing")]

@@ -9,6 +9,7 @@ out-of-sync Cargo.lock fallback, outside-repo errors, and cold-slot key latency 
 from __future__ import annotations
 
 import json
+import multiprocessing.util
 import os
 import pathlib
 import shutil
@@ -30,13 +31,56 @@ def write_file(path: pathlib.Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
+_GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+_GIT_ENV_ON = False
+_FFI_GIT_TPL: pathlib.Path | None = None
+_FFI_GIT_TPL_PID: int | None = None
+
+
+def _ensure_ffi_git_tpl() -> pathlib.Path:
+    global _FFI_GIT_TPL, _FFI_GIT_TPL_PID
+    if _FFI_GIT_TPL is not None and _FFI_GIT_TPL.exists():
+        return _FFI_GIT_TPL
+    tpl = pathlib.Path(tempfile.mkdtemp(prefix="ios-ffi-git-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True),
+        exitpriority=0,
+    )
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-C", str(tpl), "-c", "core.hooksPath=/dev/null", "init", "-q", "--template="], check=True, env=env)
+    cfg = tpl / ".git" / "config"
+    cfg.write_text(
+        cfg.read_text(encoding="utf-8")
+        + f"[user]\n\temail = ci@example.com\n\tname = CI\n[core]\n\thooksPath = {os.devnull}\n[commit]\n\tgpgsign = false\n",
+        encoding="utf-8",
+    )
+    _FFI_GIT_TPL = tpl
+    _FFI_GIT_TPL_PID = owner_pid
+    return tpl
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+    _ensure_ffi_git_tpl()
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV_PATCH.stop()
+
+
 def init_git_repo(repo: pathlib.Path) -> None:
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "init", "-q"], check=True, env=env)
-    subprocess.run(["git", "-C", str(repo), "config", "user.email", "ci@example.com"], check=True, env=env)
-    subprocess.run(["git", "-C", str(repo), "config", "user.name", "CI"], check=True, env=env)
-    subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", os.devnull], check=True, env=env)
-    subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], check=True, env=env)
+    shutil.copytree(_ensure_ffi_git_tpl() / ".git", repo / ".git")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)
     subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True, env=env)
 
@@ -505,14 +549,13 @@ def _run_pool_case(case_id: str):
     )
 
 
-def _run_parallel_main() -> None:
+def _run_parallel_main() -> bool:
     if (
         os.environ.get("IOS_FFI_CACHE_TEST_SERIAL") == "1"
         or len(sys.argv) > 1
         or not hasattr(os, "fork")
     ):
-        unittest.main()
-        return
+        return False
     import multiprocessing as mp
     import time as _time
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
@@ -528,20 +571,23 @@ def _run_parallel_main() -> None:
     _collect(suite)
     workers = min(len(cases), max(1, min(os.cpu_count() or 1, 8)))
     if workers <= 1:
-        unittest.main()
-        return
-    ctx = mp.get_context("fork")
-    t0 = _time.monotonic()
-    total_run = total_skip = total_xfail = 0
-    failures: list[tuple[str, str]] = []
-    errors: list[tuple[str, str]] = []
-    with ctx.Pool(processes=workers) as pool:
-        for nrun, nskip, nxfail, fails, errs in pool.imap_unordered(_run_pool_case, cases):
-            total_run += nrun
-            total_skip += nskip
-            total_xfail += nxfail
-            failures.extend(fails)
-            errors.extend(errs)
+        return False
+    setUpModule()
+    try:
+        ctx = mp.get_context("fork")
+        t0 = _time.monotonic()
+        total_run = total_skip = total_xfail = 0
+        failures: list[tuple[str, str]] = []
+        errors: list[tuple[str, str]] = []
+        with ctx.Pool(processes=workers) as pool:
+            for nrun, nskip, nxfail, fails, errs in pool.imap_unordered(_run_pool_case, cases):
+                total_run += nrun
+                total_skip += nskip
+                total_xfail += nxfail
+                failures.extend(fails)
+                errors.extend(errs)
+    finally:
+        tearDownModule()
     elapsed = _time.monotonic() - t0
     for kind, items in (("FAIL", failures), ("ERROR", errors)):
         for cid, tb in items:
@@ -569,5 +615,9 @@ def _run_parallel_main() -> None:
     sys.stderr.write("OK" + (f" ({', '.join(notes)})" if notes else "") + "\n")
 
 
+    return True
+
+
 if __name__ == "__main__":
-    _run_parallel_main()
+    if not _run_parallel_main():
+        unittest.main()

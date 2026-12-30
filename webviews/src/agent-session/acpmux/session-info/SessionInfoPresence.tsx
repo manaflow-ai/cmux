@@ -3,6 +3,7 @@ import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { createPortal } from "react-dom";
 import { useDockHeight, usePaneRoom } from "./sessionInfoRoom";
 import { usePresence } from "../../../ui/presence";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useChatDisplay } from "../chatDisplay";
 import { CHAT_LAYOUT_EVENT, chatColumnOf, useChatSizing } from "../chatWidth";
 import { FIND_HIDE_EVENT, FIND_OPEN_EVENT } from "../conversation/chatFind";
@@ -72,7 +73,7 @@ const SHIFT = "--acpmux-session-info-shift";
 const columnSliding = (shell: HTMLElement) => {
   const main = shell.querySelector<HTMLElement>(":scope > .acpmux-main");
   // Reading animations flushes styles first, so a slide set a moment ago is seen.
-  if (!main || typeof main.getAnimations !== "function") return false;
+  if (!main || isPageHidden(shell.ownerDocument) || typeof main.getAnimations !== "function") return false;
   return main.getAnimations().some((animation) => (animation as CSSTransition).transitionProperty === SHIFT);
 };
 
@@ -405,28 +406,41 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
       return;
     }
     if (!shell || !reading || wide) return;
-    const main = shell.querySelector<HTMLElement>(":scope > .acpmux-main");
-    let availableWidth: number;
-    if (push && !native) {
-      // The web panel's chat keeps the pane width and its column slides (sessionInfo.css): measure where the
-      // column is now, not at the slide's end, else rows at their old place read as overflow, asking for more
-      // room until push gave way to covering the chat.
-      const shiftNow = main
-        ? Number.parseFloat(
-            main.ownerDocument.defaultView?.getComputedStyle(main).getPropertyValue("--acpmux-session-info-shift") ??
-              "",
-          ) || 0
-        : 0;
-      availableWidth = paneWidth - shiftNow;
-    } else {
-      // The chat's drawn width, not the target: mid-slide the chat is still wider.
-      const drawnChat = main?.getBoundingClientRect().width ?? 0;
-      availableWidth = drawnChat > 0 ? Math.min(paneWidth, drawnChat) : paneWidth - room;
+    const measureOverflow = () => {
+      const main = shell.querySelector<HTMLElement>(":scope > .acpmux-main");
+      let availableWidth: number;
+      if (push && !native) {
+        // The web panel's chat keeps the pane width and its column slides (sessionInfo.css): measure where the
+        // column is now, not at the slide's end, else rows at their old place read as overflow, asking for more
+        // room until push gave way to covering the chat.
+        const shiftNow = main
+          ? Number.parseFloat(
+              main.ownerDocument.defaultView?.getComputedStyle(main).getPropertyValue("--acpmux-session-info-shift") ??
+                "",
+            ) || 0
+          : 0;
+        availableWidth = paneWidth - shiftNow;
+      } else {
+        // The chat's drawn width, not the target: mid-slide the chat is still wider.
+        const drawnChat = main?.getBoundingClientRect().width ?? 0;
+        availableWidth = drawnChat > 0 ? Math.min(paneWidth, drawnChat) : paneWidth - room;
+      }
+      const next = chatContentOverflow(shell, availableWidth, column, push ? paneWidth : undefined);
+      // Only a larger reading sets it: an unchanged one still draws the panel once (React runs the component
+      // before bailing out), per streamed row while pushing.
+      if (next > overflow) setOverflow((current) => (next > current ? next : current));
+    };
+    const doc = shell.ownerDocument;
+    if (!isPageHidden(doc)) {
+      measureOverflow();
+      return;
     }
-    const next = chatContentOverflow(shell, availableWidth, column, push ? paneWidth : undefined);
-    // Only a larger reading sets it: an unchanged one still draws the panel once (React runs the component
-    // before bailing out), per streamed row while pushing.
-    if (next > overflow) setOverflow((current) => (next > current ? next : current));
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stop();
+      measureOverflow();
+    }, doc);
+    return stop;
   }, [shell, drawn, reading, wide, paneWidth, room, side, width, column, rowCount, push, overflow, native]);
   // After `summary`: read before its declaration, it threw every render (temporal dead zone).
   const usage = compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown);

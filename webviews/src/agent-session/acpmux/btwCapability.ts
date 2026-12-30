@@ -93,7 +93,7 @@ export async function askBtwQuestion(
     const reason = fields?.reason ?? fields?.code;
     if (current() && (reason === "trust.pending" || reason === "trust.untrusted")) {
       const cwd = fields?.cwd ?? fields?.details?.cwd;
-      client.routeTrustRefusal?.({ reason, ...(typeof cwd === "string" ? { cwd } : {}) });
+      client.routeTrustRefusal?.(typeof cwd === "string" ? { reason, cwd } : { reason });
     }
     throw error;
   }

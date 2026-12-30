@@ -86,6 +86,9 @@ public final class ReadGrantAskPanel: CmuxFloatingDialogPanel {
 public final class ReadGrantAskView: CmuxDialogHostView {
     weak var model: ReadGrantAskModel?
     var allow: NSControl? { card?.buttonView("allow") }
+    private var appliedButtonsEnabled: Bool?
+    private(set) var drawCount = 0
+    private(set) var enabledWriteCount = 0
 
     public init(model: ReadGrantAskModel) {
         self.model = model
@@ -105,15 +108,27 @@ public final class ReadGrantAskView: CmuxDialogHostView {
                                  role: .default, personOnly: true),
             ],
             identifier: "cmux.readGrantAsk.card", error: model.askError)
+        let enabled = model.writing != true
+        if let existing = card, existing.spec == spec {
+            if appliedButtonsEnabled != enabled {
+                existing.setButtonsEnabled(enabled)
+                appliedButtonsEnabled = enabled
+                enabledWriteCount += 1
+            }
+            return
+        }
         let card = draw(spec) { [weak self] id in
             if id == "deny" { self?.denyPressed() }
             if id == "allow" { (self?.window as? ReadGrantAskPanel)?.allowActionPressed() }
         }
+        drawCount += 1
         card.buttonView("allow")?.setAccessibilityIdentifier("cmux.readGrantAsk.allow")
         // An Accessibility press never activates Allow (CmuxDialogButtonView refuses it, #77010): the card still says why.
         card.buttonView("allow")?.onRefusedPress = { [weak self] in (self?.window as? ReadGrantAskPanel)?.allowActionPressed() }
         card.buttonView("deny")?.setAccessibilityIdentifier("cmux.readGrantAsk.deny")
-        card.setButtonsEnabled(model.writing != true)
+        card.setButtonsEnabled(enabled)
+        appliedButtonsEnabled = enabled
+        enabledWriteCount += 1
     }
 
     // task-owner: one answer per press; the card hides at once and the write ends on its own

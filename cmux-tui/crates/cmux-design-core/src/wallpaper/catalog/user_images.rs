@@ -445,8 +445,8 @@ pub fn call(name: &str, request: &Value) -> OpResult {
                 entries: Vec<Entry>,
             }
             let r: R = parse(request)?;
-            reply(
-                &serde_json::json!({"paths": list(&r.folder, &r.entries), "usage": usage(&r.entries)}),
+            Ok(
+                serde_json::json!({"paths": list(&r.folder, &r.entries), "usage": usage(&r.entries)}),
             )
         }
         "userImageContains" => {
@@ -498,7 +498,7 @@ pub fn call(name: &str, request: &Value) -> OpResult {
                 path: String,
             }
             let r: R = parse(request)?;
-            reply(&serde_json::json!({
+            Ok(serde_json::json!({
                 "image": is_image(&r.path),
                 "video": is_video(&r.path),
                 "downloadedArt": is_downloaded_art(&r.path),
@@ -531,7 +531,7 @@ pub fn call(name: &str, request: &Value) -> OpResult {
                 expected: i64,
             }
             let r: R = parse(request)?;
-            reply(&match response_cap(r.status, r.mime_type.as_deref(), r.expected) {
+            Ok(match response_cap(r.status, r.mime_type.as_deref(), r.expected) {
                 Ok(cap) => serde_json::json!({"cap": cap}),
                 Err(code) => serde_json::json!({"error": code}),
             })
@@ -547,7 +547,7 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             let r: R = parse(request)?;
             let mut count = r.count;
             let within = count.add(&r.head, r.len);
-            reply(&serde_json::json!({"count": count, "over": !within}))
+            Ok(serde_json::json!({"count": count, "over": !within}))
         }
         "importName" => {
             #[derive(Deserialize)]
@@ -557,7 +557,7 @@ pub fn call(name: &str, request: &Value) -> OpResult {
                 movie: Option<String>,
             }
             let r: R = parse(request)?;
-            reply(&match download_name(&r.link, r.image.as_deref(), r.movie.as_deref()) {
+            Ok(match download_name(&r.link, r.image.as_deref(), r.movie.as_deref()) {
                 Ok(name) => serde_json::json!({"name": name}),
                 Err(code) => serde_json::json!({"error": code}),
             })
