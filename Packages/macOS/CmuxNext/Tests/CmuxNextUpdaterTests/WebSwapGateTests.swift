@@ -1,3 +1,4 @@
+@testable import CmuxNextWebUpdates
 @testable import CmuxNextUpdater
 import Foundation
 import Testing

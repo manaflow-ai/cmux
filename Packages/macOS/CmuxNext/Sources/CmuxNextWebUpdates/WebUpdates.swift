@@ -1,7 +1,6 @@
 import AppKit
 public import CmuxNextWakeups
 public import CmuxNextPageContract
-public import CmuxNextUpdater
 public import Foundation
 import Observation
 
@@ -37,7 +36,7 @@ public final class WebUpdates {
     /// A look that is asking the pages (one at a time).
     @ObservationIgnored var looking = false
     /// What held the pending update at the last look (`updates.web.status` `waiting_for`).
-    @ObservationIgnored var heldBy: String?
+    @ObservationIgnored package var heldBy: String?
     /// When cmux last left the front (nil while it is there): the grace runs from it.
     @ObservationIgnored var resignedAt: ContinuousClock.Instant?
     /// Counts handoffs, so a look's page answers apply only to the update they were asked for.
@@ -57,16 +56,16 @@ public final class WebUpdates {
     @ObservationIgnored var piecesRead: Task<Void, Never>?
     /// Reads the channel's drill switch file instead (`updates.web.pieces.check` with `drill`), until
     /// cmux quits: a switch is rehearsed on this Mac before every app takes it.
-    @ObservationIgnored var piecesDrill = false
+    @ObservationIgnored package var piecesDrill = false
     /// The kept updates' folders that verified in this run, so a pieces read does not hash them
     /// again after every check (``resolve(_:_:_:verified:)``).
     @ObservationIgnored var verifiedTrees = VerifiedTrees()
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
     @ObservationIgnored private var started = false
 
-    /// NIGHTLY bundles and the tip app only (``WebUpdater/takesUpdates(_:)``).
+    /// NIGHTLY bundles and the tip app only (``WebUpdater/takesUpdates(bundleIdentifier:infoFeedURL:)``).
     static func isAvailable(_ bundle: Bundle) -> Bool {
-        WebUpdater.takesUpdates(UpdateBuildIdentity(infoDictionary: bundle.infoDictionary ?? [:]))
+        WebUpdater.takesUpdates(bundleIdentifier: bundle.bundleIdentifier, infoFeedURL: bundle.infoDictionary?["SUFeedURL"] as? String)
     }
 
     /// Starts the launch check with the launch settings before any restored or prewarmed page can
@@ -208,7 +207,7 @@ public final class WebUpdates {
 
     /// What a page that loads `tree` (nil: the bundled web) is served now: `tree`, less the pieces
     /// the channel's switch file switched out.
-    func target(_ tree: URL?) -> WebBundleServingState {
+    package func target(_ tree: URL?) -> WebBundleServingState {
         hostBridge?.serving(tree: tree) ?? WebBundleServingState(tree: tree)
     }
 
