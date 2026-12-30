@@ -107,6 +107,17 @@ ensure_headless_shell() {
     echo "$bin"
     return 0
   fi
+  local script_dir chs_prism
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  chs_prism="$script_dir/chrome_headless_shell_prism_cache.py"
+  if [ -f "$chs_prism" ] && command -v python3 > /dev/null 2>&1; then
+    mkdir -p "$cache" 2> /dev/null || true
+    if python3 -I "$chs_prism" restore --version "$version" --platform "$platform" --dest "$dir" > /dev/null 2>&1 &&
+      [ -x "$bin" ]; then
+      echo "$bin"
+      return 0
+    fi
+  fi
   url="https://storage.googleapis.com/chrome-for-testing-public/$version/$platform/chrome-headless-shell-$platform.zip"
   mkdir -p "$cache"
   local tmp
@@ -116,6 +127,9 @@ ensure_headless_shell() {
     rm -f "$tmp/shell.zip"
     rm -rf "$dir"
     mv "$tmp" "$dir"
+    if [ -f "$chs_prism" ] && command -v python3 > /dev/null 2>&1; then
+      python3 -I "$chs_prism" store --version "$version" --platform "$platform" --src "$dir" > /dev/null 2>&1 || true
+    fi
     echo "$dir/chrome-headless-shell-$platform/chrome-headless-shell"
   else
     rm -rf "$tmp"
