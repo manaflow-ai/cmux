@@ -94,13 +94,18 @@ impl EventSource for UnixInternalEventSource {
                     TTY_TOKEN => {
                         loop {
                             match self.tty_fd.read(&mut self.tty_buffer) {
+                                // End of input: the terminal is gone. The poll
+                                // keeps reporting this descriptor ready, so
+                                // retrying here would spin without ever yielding.
+                                // The kind is the whole signal, so a caller can
+                                // recognize it without carrying this crate's
+                                // wording into its own messages.
+                                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
                                 Ok(read_count) => {
-                                    if read_count > 0 {
-                                        self.parser.advance(
-                                            &self.tty_buffer[..read_count],
-                                            read_count == TTY_BUFFER_SIZE,
-                                        );
-                                    }
+                                    self.parser.advance(
+                                        &self.tty_buffer[..read_count],
+                                        read_count == TTY_BUFFER_SIZE,
+                                    );
                                 }
                                 Err(e) => {
                                     // No more data to read at the moment. We will receive another event
@@ -110,6 +115,11 @@ impl EventSource for UnixInternalEventSource {
                                     // once more data is available to read.
                                     else if e.kind() == io::ErrorKind::Interrupted {
                                         continue;
+                                    }
+                                    // Any other failure, `EIO` on a hung-up pty
+                                    // among them, is final for this descriptor.
+                                    else {
+                                        return Err(e);
                                     }
                                 }
                             };
@@ -225,5 +235,33 @@ impl Iterator for Parser {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.internal_events.pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn zero_byte_read_returns_unexpected_eof() {
+        let (reader, writer) = UnixStream::pair().expect("unix stream pair");
+        reader.set_nonblocking(true).expect("set nonblocking");
+        drop(writer);
+
+        #[cfg(feature = "libc")]
+        let input_fd = {
+            use std::os::unix::io::IntoRawFd;
+            FileDesc::new(reader.into_raw_fd(), true)
+        };
+        #[cfg(not(feature = "libc"))]
+        let input_fd = FileDesc::Owned(reader.into());
+
+        let mut source =
+            UnixInternalEventSource::from_file_descriptor(input_fd).expect("event source");
+        let error = source
+            .try_read(Some(Duration::from_secs(1)))
+            .expect_err("closed input must return an error");
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
     }
 }
