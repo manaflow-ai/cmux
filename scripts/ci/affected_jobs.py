@@ -660,7 +660,11 @@ def check_binaries_key(graph: Graph, job: Job) -> list[str]:
     every key input outside the crate graph: a build recipe, a profile, a gitlink. Each must be one of its inputs,
     unless it is a file a cmux-tui crate's source names (a fixture or an embedded file: the graph places it, and
     only for the crates that name it)."""
-    entries = key_entries(graph.tree.text(job.binaries_key))
+    if hasattr(graph.tree, "texts_many"):
+        key_text = graph.tree.texts_many([job.binaries_key])[job.binaries_key]
+    else:
+        key_text = graph.tree.text(job.binaries_key)
+    entries = key_entries(key_text)
     inputs = graph.inputs(job)
     under_inputs = _make_under_matcher(inputs + job.key_only)
     named = None

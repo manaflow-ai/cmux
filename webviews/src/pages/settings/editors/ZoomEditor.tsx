@@ -10,8 +10,18 @@ export function ZoomEditor({ row, value, disabled, labelId }: EditorProps) {
   const store = useStore();
   const range = row.range!;
   const current = typeof value === "number" ? value : typeof row.default === "number" ? row.default : range.placeholder;
-  const presets = PRESETS.filter((level) => level >= range.min && level <= range.max);
-  const levels = [...new Set([...presets, current])].sort((a, b) => a - b);
+  const levels: number[] = [];
+  let inserted = false;
+  for (let i = 0; i < PRESETS.length; i += 1) {
+    const level = PRESETS[i]!;
+    if (level < range.min || level > range.max) continue;
+    if (!inserted && current <= level) {
+      if (current < level) levels.push(current);
+      inserted = true;
+    }
+    levels.push(level);
+  }
+  if (!inserted) levels.push(current);
   const format = intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 3 });
   return (
     <Select

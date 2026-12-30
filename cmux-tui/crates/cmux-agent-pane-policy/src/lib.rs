@@ -58,41 +58,105 @@
 //! Review: the protocol/origin lead (ad349) and the acpmux owner. A change to
 //! `policy.json` needs that review.
 
-pub mod act_as_me;
-pub mod agent_pane_tunables;
-pub mod answers;
 pub mod build_identity;
+
+#[cfg(feature = "policy")]
+pub mod act_as_me;
+#[cfg(feature = "policy")]
+pub mod agent_pane_tunables;
+#[cfg(feature = "policy")]
+pub mod answers;
+#[cfg(feature = "policy")]
 pub mod canonical;
+#[cfg(feature = "policy")]
 pub mod check;
+#[cfg(feature = "policy")]
 pub mod connection;
+#[cfg(feature = "policy")]
 pub mod data;
+#[cfg(feature = "policy")]
 pub mod environment;
+#[cfg(feature = "policy")]
 pub mod error;
+#[cfg(feature = "policy")]
 pub mod ffi;
+#[cfg(feature = "policy")]
 pub mod frame;
+#[cfg(feature = "policy")]
 pub mod gesture;
+#[cfg(feature = "policy")]
 pub mod handshake_reply;
+#[cfg(feature = "policy")]
 pub mod home_rule;
+#[cfg(feature = "policy")]
 pub mod json_keys;
+#[cfg(feature = "policy")]
 mod new_tab_project_groups;
+#[cfg(feature = "policy")]
 pub mod new_tab_projects;
+#[cfg(feature = "policy")]
 pub mod page_request;
+#[cfg(feature = "policy")]
 pub mod params;
+#[cfg(feature = "policy")]
 pub mod path_policy;
+#[cfg(feature = "policy")]
 pub mod prompt;
+#[cfg(feature = "policy")]
 pub mod pull_request;
+#[cfg(feature = "policy")]
 pub mod reply;
+#[cfg(feature = "policy")]
 pub mod service_wait;
+#[cfg(feature = "policy")]
 pub mod session_routing;
+#[cfg(feature = "policy")]
 pub mod sessions;
+#[cfg(feature = "policy")]
 pub mod share_roles;
 
+#[cfg(feature = "policy")]
 pub use check::{Checked, Facts, FrameState, PaneScope, check_frame};
+#[cfg(feature = "policy")]
 pub use data::{GestureRule, Policy, ReplyShape, policy};
+#[cfg(feature = "policy")]
 pub use error::Refusal;
+#[cfg(feature = "policy")]
 pub use frame::{
     Decision, RefusalNote, Refused, allowlist_check, allowlist_decision, refusal_frame,
     refusal_frame_noted,
 };
+#[cfg(feature = "policy")]
 pub use gesture::Gesture;
+#[cfg(feature = "policy")]
 pub use sessions::PaneSessions;
+
+#[cfg(test)]
+mod feature_gate_tests {
+    #[test]
+    fn policy_deps_are_gated_behind_optional_feature() {
+        let manifest = include_str!("../Cargo.toml");
+        let deps =
+            manifest.split_once("[dependencies]").expect("Cargo.toml missing [dependencies]").1;
+        for dep in [
+            "cmux-unix-socket",
+            "regex",
+            "serde",
+            "serde_json",
+            "sha2",
+            "unicode-normalization",
+            "unicode-segmentation",
+        ] {
+            let needle = format!("\"dep:{dep}\"");
+            assert!(manifest.contains(&needle), "Cargo.toml must gate {dep} via {needle}");
+            let dep_line = deps
+                .lines()
+                .find(|line| line.trim().starts_with(&format!("{dep} =")))
+                .unwrap_or_else(|| panic!("Cargo.toml missing {dep}"));
+            assert!(
+                dep_line.contains("optional = true"),
+                "Cargo.toml {dep} must be optional = true so build_identity callers skip it: {dep_line}"
+            );
+        }
+    }
+}

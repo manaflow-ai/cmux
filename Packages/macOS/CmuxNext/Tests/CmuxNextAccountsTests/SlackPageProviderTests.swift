@@ -1,5 +1,6 @@
 import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextAccounts
+import CmuxNextPageContract
 import Foundation
 import Testing
 

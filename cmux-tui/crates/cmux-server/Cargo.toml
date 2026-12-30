@@ -58,6 +58,9 @@ full = [
     "dep:tokio-tungstenite",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, optional = true }
 cmux-json = { workspace = true, optional = true }

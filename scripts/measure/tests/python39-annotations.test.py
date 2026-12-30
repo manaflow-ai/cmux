@@ -102,5 +102,63 @@ class MeasurePython39AndDmgCacheTest(unittest.TestCase):
                 self.assertEqual(len(cached_dmgs), 2)
 
 
+    def test_accounts_post_update_and_look_motion_reuse_shared_dmg_cache(self) -> None:
+        u1 = "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-2001.dmg"
+        with tempfile.TemporaryDirectory() as td:
+            shared = Path(td) / "shared"
+            out = Path(td) / "out"
+            out.mkdir()
+
+            # 1. accounts-nightly-launch.py (also used by crash-notice-nightly.py) seeds the shared cache.
+            spec_a = importlib.util.spec_from_file_location("accounts_launch_cache", ROOT / "accounts-nightly-launch.py")
+            mod_a = importlib.util.module_from_spec(spec_a)
+            spec_a.loader.exec_module(mod_a)
+            calls_a: list[list[str]] = []
+
+            def fake_attempt(argv):
+                calls_a.append(list(argv))
+                Path(argv[argv.index("-o") + 1]).write_bytes(b"dmg-2001")
+
+            with mock.patch.dict(os.environ, {"CI_SHARED_CACHE_DIR": str(shared)}, clear=False):
+                mod_a.download(u1, out / "a1.dmg", attempt=fake_attempt)
+                mod_a.download(u1, out / "a2.dmg", attempt=fake_attempt)
+                self.assertEqual(len(calls_a), 1)
+                self.assertEqual((out / "a2.dmg").read_bytes(), b"dmg-2001")
+
+                # 2. post-update-hitches.py hits the exact same cached DMG with zero urlopen calls.
+                spec_p = importlib.util.spec_from_file_location("post_update_cache", ROOT / "post-update-hitches.py")
+                mod_p = importlib.util.module_from_spec(spec_p)
+                spec_p.loader.exec_module(mod_p)
+                with mock.patch.object(mod_p.urllib.request, "urlopen", side_effect=AssertionError("unexpected network")):
+                    mod_p.download(u1, out / "p1.dmg")
+                self.assertEqual((out / "p1.dmg").read_bytes(), b"dmg-2001")
+
+                # 3. look_motion_record.py hits the exact same cached DMG with zero urlopen calls.
+                spec_l = importlib.util.spec_from_file_location("look_motion_cache", ROOT / "look_motion_record.py")
+                mod_l = importlib.util.module_from_spec(spec_l)
+                spec_l.loader.exec_module(mod_l)
+                with mock.patch.object(mod_l.urllib.request, "urlopen", side_effect=AssertionError("unexpected network")):
+                    lm_out = out / "lm"
+                    lm_out.mkdir()
+                    dmg = mod_l.nightly_dmg(u1, lm_out)
+                self.assertEqual(dmg.read_bytes(), b"dmg-2001")
+
+            # 4. Non-versioned URLs bypass the cache (always invoke fetch directly).
+            spec_c = importlib.util.spec_from_file_location("nightly_dmg_cache_t", ROOT / "nightly_dmg_cache.py")
+            mod_c = importlib.util.module_from_spec(spec_c)
+            spec_c.loader.exec_module(mod_c)
+            bypass_calls = 0
+
+            def fake_fetch(_u: str, target: Path) -> None:
+                nonlocal bypass_calls
+                bypass_calls += 1
+                target.write_bytes(b"rolling")
+
+            with mock.patch.dict(os.environ, {"CMUX_NIGHTLY_DMG_CACHE_DIR": str(Path(td) / "explicit")}, clear=False):
+                mod_c.download_cached_dmg("https://example.invalid/latest.dmg", out / "r1.dmg", fetch=fake_fetch)
+                mod_c.download_cached_dmg("https://example.invalid/latest.dmg", out / "r2.dmg", fetch=fake_fetch)
+            self.assertEqual(bypass_calls, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,7 @@ workflow's trust split (a PR's code never runs; only `report` can write).
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -19,6 +20,8 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -529,6 +532,80 @@ class Reporting(unittest.TestCase):
         body = ga.render_issue(self.red_report(), {"S": {"culprit": {"pr": 14724}}}, {})
         self.assertEqual(ga.issue_data({"body": body})["steps"]["S"]["culprit"]["pr"], 14724)
 
+    def test_tree_workflows_batches_git_cat_file_and_analyze_overlaps_reads(self) -> None:
+        import http.server
+        import threading
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "maintenance.auto", "false"], check=True)
+            wf = repo / ".github/workflows"
+            wf.mkdir(parents=True)
+            (wf / "a.yml").write_text("name: A\n", encoding="utf-8")
+            (wf / "b.yaml").write_text("name: B\n", encoding="utf-8")
+            (wf / "README.md").write_text("ignore\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@e",
+                            "commit", "-q", "-m", "init"], check=True)
+            rev = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                                 check=True, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(ga.Tree(repo, rev).workflows(), {"a.yml": "name: A\n", "b.yaml": "name: B\n"})
+
+            # GitHub.request follows 302 redirects (e.g. job logs) without forwarding Authorization.
+            blob_auths: list[str | None] = []
+
+            class BlobHandler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+                def log_message(self, *a): pass
+                def do_GET(self):
+                    blob_auths.append(self.headers.get("Authorization"))
+                    body = b"job log text\n"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            blob_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), BlobHandler)
+            threading.Thread(target=blob_srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+            self.addCleanup(blob_srv.shutdown)
+            self.addCleanup(blob_srv.server_close)
+            blob_url = f"http://127.0.0.1:{blob_srv.server_address[1]}/log"
+
+            class ApiHandler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+                def log_message(self, *a): pass
+                def do_GET(self):
+                    self.send_response(302)
+                    self.send_header("Location", blob_url)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+
+            api_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ApiHandler)
+            threading.Thread(target=api_srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+            self.addCleanup(api_srv.shutdown)
+            self.addCleanup(api_srv.server_close)
+            api_base = f"http://127.0.0.1:{api_srv.server_address[1]}"
+
+            gh_client = ga.GitHub("o/r", "secret-tok", api=api_base)
+            self.assertEqual(gh_client.request("GET", "repos/o/r/actions/jobs/1/logs", text=True), "job log text\n")
+            self.assertEqual(blob_auths, [None])
+
+            # analyze_fast_main overlaps open_issues() and main_runs().
+            bar = threading.Barrier(2, timeout=5.0)
+            class ParallelGH(FakeGitHub):
+                def open_issues(self):
+                    bar.wait()
+                    return []
+                def main_runs(self, workflow, extra=""):
+                    bar.wait()
+                    return []
+
+            out = ga.analyze_fast_main(ParallelGH(), {"id": 1, "head_sha": rev, "conclusion": "failure"},
+                                       repo, "", rev)
+            self.assertEqual(out["state"], "red")
+
     def test_a_pr_report_is_the_guards_line_of_the_status_comment(self) -> None:
         report = {"branch": "pr", "state": "red", "pr": 7, "sha": "abc", "run_url": "u", "steps": []}
         writer = ga.Writer(None, True)
@@ -571,6 +648,442 @@ class StepSelection(unittest.TestCase):
         steps += [run_ci_guards.Step("red", "false", {}, None), run_ci_guards.Step("after", "true", {}, None)]
         selected = run_ci_guards.select_steps([run_ci_guards.Unit("j", "release-notary", steps)], {"red"})
         self.assertEqual([s.name for s in selected[0].steps], ["init", "red"])
+
+
+
+class _FakePrismdGuardsServer:
+    def __init__(self, sock_path: str) -> None:
+        import socket as _socket
+        import threading as _threading
+
+        self._sock_path = sock_path
+        self._stop = _threading.Event()
+        self.ac_store: dict[str, bytes] = {}
+        self.put_headers: list[dict[str, str]] = []
+        self.requests: list[tuple[str, str]] = []
+        self._sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        self._sock.bind(sock_path)
+        self._sock.listen(16)
+        self._sock.settimeout(0.2)
+        self._thread = _threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _read_request(self, conn) -> tuple[str, str, dict[str, str], bytes] | None:
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return None
+            buf += chunk
+        head, rest = buf.split(b"\r\n\r\n", 1)
+        lines = head.decode("utf-8", errors="replace").split("\r\n")
+        parts = lines[0].split(" ")
+        if len(parts) < 2:
+            return None
+        method, raw_path = parts[0], parts[1]
+        headers: dict[str, str] = {}
+        for ln in lines[1:]:
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        content_len = int(headers.get("content-length", "0") or "0")
+        while len(rest) < content_len:
+            chunk = conn.recv(min(65536, content_len - len(rest)))
+            if not chunk:
+                break
+            rest += chunk
+        return method, raw_path, headers, rest[:content_len]
+
+    def _serve(self) -> None:
+        import socket as _socket
+
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except _socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                conn.settimeout(2.0)
+                try:
+                    parsed = self._read_request(conn)
+                except OSError:
+                    continue
+                if parsed is None:
+                    continue
+                method, raw_path, headers, req_body = parsed
+                path = raw_path.split("?", 1)[0]
+                self.requests.append((method, path))
+                if (method, path) == ("POST", "/v1/ac/has"):
+                    req_json = json.loads(req_body.decode("utf-8"))
+                    keys = req_json.get("keys") or []
+                    present = [k for k in keys if f"/v1/ac/{k}" in self.ac_store]
+                    missing = [k for k in keys if f"/v1/ac/{k}" not in self.ac_store]
+                    body = json.dumps({"present": present, "missing": missing}).encode("utf-8")
+                    status = "200 OK"
+                elif path.startswith("/v1/ac/"):
+                    if method == "PUT":
+                        self.ac_store[path] = req_body
+                        self.put_headers.append(headers)
+                        body = b'{"ok":true}'
+                        status = "201 Created"
+                    elif method == "GET":
+                        if path in self.ac_store:
+                            body = self.ac_store[path]
+                            status = "200 OK"
+                        else:
+                            body = b'{"error":"miss"}'
+                            status = "404 Not Found"
+                    else:
+                        body = b'{"error":"method not allowed"}'
+                        status = "405 Method Not Allowed"
+                else:
+                    body = b'{"error":"not found"}'
+                    status = "404 Not Found"
+                resp = (
+                    f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
+                    f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+                ).encode("utf-8") + body
+                try:
+                    conn.sendall(resp)
+                except OSError:
+                    pass
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=2.0)
+        try:
+            os.unlink(self._sock_path)
+        except OSError:
+            pass
+
+
+class PrismActionCache(unittest.TestCase):
+    def test_diff_and_history_steps_fail_closed_uncached(self) -> None:
+        base_kw = dict(
+            head_sha="1" * 40,
+            head_tree="2" * 40,
+            base_sha="3" * 40,
+            base_tree="4" * 40,
+            parent_tree="5" * 40,
+            today_key={"cmux_now_epoch": "1767225600"},
+        )
+        plain_unit = run_ci_guards.Unit("workflow-guard-tests", "ci", [])
+        hist_unit = run_ci_guards.Unit("workflow-guard-history", None, [])
+        submod_unit = run_ci_guards.Unit("workflow-guard-submodule-forward-only", None, [])
+
+        plain_step = run_ci_guards.Step("Plain guard", "python3 scripts/g1.py", {}, None)
+        self.assertIsNotNone(run_ci_guards._prism_guard_step_cache_key(plain_unit, plain_step, **base_kw))
+        # History & submodule forward-only jobs fail closed
+        self.assertIsNone(run_ci_guards._prism_guard_step_cache_key(hist_unit, plain_step, **base_kw))
+        self.assertIsNone(run_ci_guards._prism_guard_step_cache_key(submod_unit, plain_step, **base_kw))
+        # Diff/history-reading commands or env fail closed
+        for bad_step in (
+            run_ci_guards.Step("Diff", "git diff origin/main..HEAD", {}, None),
+            run_ci_guards.Step("Log", "git log -n 5", {}, None),
+            run_ci_guards.Step("Parent", "python3 check.py HEAD^1", {}, None),
+            run_ci_guards.Step("EnvBase", "python3 check.py", {"BASE_SHA": "abc"}, None),
+            run_ci_guards.Step("EnvEvent", "python3 check.py", {"GITHUB_EVENT_PATH": "/tmp/e.json"}, None),
+        ):
+            self.assertIsNone(
+                run_ci_guards._prism_guard_step_cache_key(plain_unit, bad_step, **base_kw),
+                f"expected fail-closed None for {bad_step.name}",
+            )
+        # Missing head_tree fails closed
+        self.assertIsNone(
+            run_ci_guards._prism_guard_step_cache_key(plain_unit, plain_step, **{**base_kw, "head_tree": ""})
+        )
+
+    def test_end_to_end_prismd_ac_hit_invalidation_and_opt_out(self) -> None:
+        run_guards_py = Path(run_ci_guards.__file__).resolve()
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / ".github" / "workflows").mkdir(parents=True)
+            (repo / "scripts").mkdir(parents=True)
+
+            s1_count = root / "s1.count"
+            s2_count = root / "s2.count"
+            (repo / "scripts/g1.py").write_text(
+                f"import os\nwith open({str(s1_count)!r}, 'a') as f: f.write('x\\n')\n"
+                "p = os.environ.get('CMUX_GUARD_CHECK_RESULTS')\n"
+                "if p:\n    with open(p, 'w') as cf: cf.write('1\tsubcheck-a\\n')\n"
+                "print('g1 ok')\n",
+                encoding="utf-8",
+            )
+            (repo / "scripts/g2.py").write_text(
+                f"with open({str(s2_count)!r}, 'a') as f: f.write('x\\n')\nprint('g2 ok')\n",
+                encoding="utf-8",
+            )
+            wf_yaml = (
+                "name: CI Guards\n"
+                "jobs:\n"
+                "  workflow-guard-tests:\n"
+                "    strategy:\n"
+                "      matrix:\n"
+                "        group: [ci]\n"
+                "    steps:\n"
+                "      - name: Guard One\n"
+                "        run: python3 scripts/g1.py\n"
+                "      - name: Guard Two\n"
+                "        run: python3 scripts/g2.py\n"
+            )
+            (repo / ".github/workflows/ci-guards.yml").write_text(wf_yaml, encoding="utf-8")
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True,
+                timeout=10,
+            )
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismdGuardsServer(sock)
+            try:
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                    "CMUX_NOW_EPOCH": "1767225600",
+                }
+                res1 = root / "res1.json"
+                j1 = root / "j1.json"
+                p1 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--results", str(res1), "--json", str(j1), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+                self.assertEqual(len(s1_count.read_text().splitlines()), 1)
+                self.assertEqual(len(s2_count.read_text().splitlines()), 1)
+                self.assertEqual(len(srv.ac_store), 2)
+                self.assertTrue(all(k.startswith("/v1/ac/ci-guards/") for k in srv.ac_store), list(srv.ac_store))
+                self.assertTrue(all(h.get("x-prism-ttl-seconds") == "604800" for h in srv.put_headers))
+                self.assertIn(("POST", "/v1/ac/has"), srv.requests)
+
+                # Warm hit preserves subchecks & JSON cache tag without re-running scripts
+                res2 = root / "res2.json"
+                j2 = root / "j2.json"
+                p2 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--results", str(res2), "--json", str(j2), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+                self.assertIn("2 cached (prismd)", p2.stdout)
+                self.assertEqual(len(s1_count.read_text().splitlines()), 1)
+                self.assertEqual(len(s2_count.read_text().splitlines()), 1)
+                r2 = json.loads(res2.read_text(encoding="utf-8"))
+                self.assertTrue(r2.get("Guard One :: subcheck-a"))
+                j2_data = json.loads(j2.read_text(encoding="utf-8"))
+                self.assertTrue(all(st.get("cache") == "prismd" for st in j2_data["steps"]))
+
+                # Opt-outs: --no-prism-cache, CMUX_PRISMD_DISABLE=1, PRISM_DAEMON_SOCKET=""
+                for extra_args, env_override in (
+                    (["--no-prism-cache"], {}),
+                    ([], {"CMUX_PRISMD_DISABLE": "1"}),
+                    ([], {"PRISM_DAEMON_SOCKET": ""}),
+                ):
+                    p_opt = subprocess.run(
+                        [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp", *extra_args],
+                        env={**env, **env_override}, capture_output=True, text=True, timeout=20, check=False,
+                    )
+                    self.assertEqual(p_opt.returncode, 0, p_opt.stdout + p_opt.stderr)
+                    self.assertNotIn("cached (prismd)", p_opt.stdout)
+                self.assertEqual(len(s1_count.read_text().splitlines()), 4)
+
+                # Dirty tree fails closed (no cached hit)
+                (repo / "scripts/g2.py").write_text(
+                    f"with open({str(s2_count)!r}, 'a') as f: f.write('x\\n')\nprint('g2 dirty')\n",
+                    encoding="utf-8",
+                )
+                p_dirty = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p_dirty.returncode, 0, p_dirty.stdout + p_dirty.stderr)
+                self.assertNotIn("cached (prismd)", p_dirty.stdout)
+                self.assertEqual(len(s2_count.read_text().splitlines()), 5)
+
+                # New commit invalidates cache key
+                subprocess.run(["git", "-C", str(repo), "add", "scripts/g2.py"], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2"],
+                    check=True,
+                    timeout=10,
+                )
+                p_c2 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p_c2.returncode, 0, p_c2.stdout + p_c2.stderr)
+                self.assertNotIn("cached (prismd)", p_c2.stdout)
+                self.assertEqual(len(s2_count.read_text().splitlines()), 6)
+            finally:
+                srv.close()
+
+    def test_ci_stable_overlay_enables_prismd_ac_and_binds_overlay_digest(self) -> None:
+        run_guards_py = Path(run_ci_guards.__file__).resolve()
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / ".github" / "workflows").mkdir(parents=True)
+            (repo / "scripts" / "ci").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+
+            run_count = root / "g1.count"
+            (repo / "scripts" / "ci" / "g1.py").write_text(
+                f"with open({str(run_count)!r}, 'a') as f: f.write('v1\\n')\nprint('g1 v1')\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "t1.py").write_text("print('t1 v1')\n", encoding="utf-8")
+            wf_yaml = (
+                "name: CI Guards\n"
+                "jobs:\n"
+                "  workflow-guard-tests:\n"
+                "    strategy:\n"
+                "      matrix:\n"
+                "        group: [ci]\n"
+                "    steps:\n"
+                "      - name: Guard Overlay\n"
+                "        run: python3 scripts/ci/g1.py\n"
+            )
+            (repo / ".github/workflows/ci-guards.yml").write_text(wf_yaml, encoding="utf-8")
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True,
+                timeout=10,
+            )
+
+            # Simulate RFD 0284 ci-stable overlay: modified scripts/ci/ + untracked tests/
+            (repo / "scripts" / "ci" / "g1.py").write_text(
+                f"with open({str(run_count)!r}, 'a') as f: f.write('v2\\n')\nprint('g1 v2')\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "new_overlay_test.py").write_text("print('overlay')\n", encoding="utf-8")
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismdGuardsServer(sock)
+            try:
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                    "CMUX_NOW_EPOCH": "1767225600",
+                }
+                # Cold overlay run executes once and populates prismd under overlay_digest.
+                p1 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+                self.assertEqual(len(run_count.read_text().splitlines()), 1)
+                self.assertEqual(len(srv.ac_store), 1)
+
+                # Warm overlay run hits prismd L1 without re-running g1.py.
+                p2 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+                self.assertIn("1 cached (prismd)", p2.stdout)
+                self.assertEqual(len(run_count.read_text().splitlines()), 1)
+
+                # Mutating overlaid scripts/ci/g1.py changes overlay_digest -> cache miss!
+                (repo / "scripts" / "ci" / "g1.py").write_text(
+                    f"with open({str(run_count)!r}, 'a') as f: f.write('v3\\n')\nprint('g1 v3')\n",
+                    encoding="utf-8",
+                )
+                p3 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p3.returncode, 0, p3.stdout + p3.stderr)
+                self.assertNotIn("cached (prismd)", p3.stdout)
+                self.assertEqual(len(run_count.read_text().splitlines()), 2)
+                self.assertEqual(len(srv.ac_store), 2)
+
+                # Symlink inside scripts/ci/ fails closed (no cache hit/write).
+                os.symlink(str(repo / "tests" / "t1.py"), str(repo / "scripts" / "ci" / "link.py"))
+                p_sym = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p_sym.returncode, 0, p_sym.stdout + p_sym.stderr)
+                self.assertNotIn("cached (prismd)", p_sym.stdout)
+                self.assertEqual(len(run_count.read_text().splitlines()), 3)
+                self.assertEqual(len(srv.ac_store), 2)
+            finally:
+                srv.close()
+
+    def test_write_stamp_clean_and_ci_stable_overlay_bound_and_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            cache_home = root / "xdg-cache"
+            (repo / "scripts" / "ci").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "src").mkdir(parents=True)
+            (repo / "scripts" / "ci" / "g1.py").write_text("print('v1')\n", encoding="utf-8")
+            (repo / "tests" / "t1.py").write_text("print('t1')\n", encoding="utf-8")
+            (repo / "src" / "app.py").write_text("print('app')\n", encoding="utf-8")
+
+            git_env = git_fixture_env.fixture_env()
+            subprocess.run(
+                ["git", "init", "-q", str(repo)],
+                check=True, timeout=10, env=git_env,
+            )
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10, env=git_env)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True, timeout=10, env=git_env,
+            )
+            head_sha = subprocess.check_output(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True, timeout=10, env=git_env
+            ).strip()
+            tree_sha = subprocess.check_output(
+                ["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"], text=True, timeout=10, env=git_env
+            ).strip()
+
+            with mock.patch.object(run_ci_guards, "ROOT", repo), \
+                    mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache_home)}):
+                # 1. Clean tree: writes plain pass/<sha> and pass/tree-<tree> with no overlay_digest.
+                self.assertEqual(run_ci_guards._prism_repo_overlay_digest(repo), "")
+                clean_stamp = run_ci_guards.write_stamp(head_sha, ["ci"], [], 1.2)
+                self.assertEqual(clean_stamp, cache_home / "cmux-guards" / "pass" / head_sha)
+                self.assertTrue((cache_home / "cmux-guards" / "pass" / f"tree-{tree_sha}").is_file())
+                clean_doc = json.loads(clean_stamp.read_text(encoding="utf-8"))
+                self.assertNotIn("overlay_digest", clean_doc)
+
+                # 2. Pure RFD 0284 ci-stable overlay under scripts/ci + tests: binds digest in filename & payload.
+                (repo / "scripts" / "ci" / "g1.py").write_text("print('overlaid')\n", encoding="utf-8")
+                (repo / "tests" / "overlay_new.py").write_text("print('new')\n", encoding="utf-8")
+                ov_digest = run_ci_guards._prism_repo_overlay_digest(repo)
+                self.assertIsNotNone(ov_digest)
+                self.assertEqual(len(ov_digest), 64)
+                ov_stamp = run_ci_guards.write_stamp(head_sha, ["ci"], [], 1.5, overlay_digest=ov_digest)
+                self.assertEqual(ov_stamp.name, f"{head_sha}-overlay-{ov_digest[:16]}")
+                ov_tree_stamp = cache_home / "cmux-guards" / "pass" / f"tree-{tree_sha}-overlay-{ov_digest[:16]}"
+                self.assertTrue(ov_tree_stamp.is_file())
+                ov_doc = json.loads(ov_stamp.read_text(encoding="utf-8"))
+                self.assertEqual(ov_doc["overlay_digest"], ov_digest)
+                self.assertEqual(ov_doc["sha"], head_sha)
+                self.assertEqual(ov_doc["tree"], tree_sha)
+
+                # 3. Symlink under scripts/ci or dirty file outside scripts/ci & tests fails closed (returns None).
+                os.symlink(str(repo / "tests" / "t1.py"), str(repo / "scripts" / "ci" / "sym.py"))
+                self.assertIsNone(run_ci_guards._prism_repo_overlay_digest(repo))
+                (repo / "scripts" / "ci" / "sym.py").unlink()
+                self.assertEqual(run_ci_guards._prism_repo_overlay_digest(repo), ov_digest)
+                (repo / "src" / "app.py").write_text("print('dirty')\n", encoding="utf-8")
+                self.assertIsNone(run_ci_guards._prism_repo_overlay_digest(repo))
 
 
 if __name__ == "__main__":

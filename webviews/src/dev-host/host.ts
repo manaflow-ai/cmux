@@ -44,7 +44,7 @@ let gesturesInstalled = false;
 
 /** Reads and validates the daemon connection carried in the page fragment. */
 export function devHostParams(hash: string): DevHostParams | undefined {
-  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  const params = new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash);
   const endpoint = params.get("endpoint");
   const token = params.get("token");
   if (!endpoint || !token) return undefined;
@@ -192,33 +192,36 @@ function gestureReply(): DevHostReply {
 
 /** Routes the native calls used by the pane to safe browser behavior. */
 export function devHostReply(host: DevHostParams, request: Request): DevHostReply | Promise<DevHostReply> {
-  const method = request.method.replace(/^cmux\.agent\./, "");
+  const method = request.method.startsWith("cmux.agent.") ? request.method.slice(11) : request.method;
   if (SERVED_READS.has(method)) return servedRead(host, method, request);
   switch (method) {
     case "handshake":
     case "ready": {
       const next = request.params?.reconnect ? undefined : host.sessions?.shift();
       if (next) host.sessionId = next;
-      return {
-        ok: true,
-        value: {
-          protocolVersion: 1,
-          transport: "acpmux-websocket",
-          endpoint: host.endpoint,
-          token: host.token,
-          sessionId: host.sessionId,
-          newSession: host.newSession,
-          ...(host.newTab ? { newTab: true } : {}),
-          cwd: host.cwd,
-          linkScheme: host.linkScheme ?? "cmux-dev",
-          ...(host.sessionMustExist ? { sessionMustExist: true } : {}),
-          ...(host.machineName ? { machineName: host.machineName } : {}),
-        },
+      const value: Record<string, unknown> = {
+        protocolVersion: 1,
+        transport: "acpmux-websocket",
+        endpoint: host.endpoint,
+        token: host.token,
+        sessionId: host.sessionId,
+        newSession: host.newSession,
+        cwd: host.cwd,
+        linkScheme: host.linkScheme ?? "cmux-dev",
       };
+      if (host.newTab) value.newTab = true;
+      if (host.sessionMustExist) value.sessionMustExist = true;
+      if (host.machineName) value.machineName = host.machineName;
+      return { ok: true, value };
     }
     case "pane.action": {
       // The app's tab actions (close, split, …) have no tab here: kept for the page's tests.
-      const actions = ((globalThis as { cmuxDevPaneActions?: string[] }).cmuxDevPaneActions ??= []);
+      const holder = globalThis as { cmuxDevPaneActions?: string[] };
+      let actions = holder.cmuxDevPaneActions;
+      if (actions === undefined) {
+        actions = [];
+        holder.cmuxDevPaneActions = actions;
+      }
       actions.push(String(request.params?.id ?? ""));
       return { ok: true, value: null };
     }
@@ -227,10 +230,12 @@ export function devHostReply(host: DevHostParams, request: Request): DevHostRepl
       // stops beating after 10 s (pageHealth.ts). "Unsupported" here kept every dev and bench page beating
       // every 2 s for good, a wakeup the app does not have.
       return { ok: true, value: { rest: true } };
-    case "pane.painted":
+    case "pane.painted": {
       // When the app would fade the page in over its loading state (frame tests read it).
-      (window as { cmuxDevPaintedAt?: number }).cmuxDevPaintedAt ??= performance.now();
+      const paintedHost = window as { cmuxDevPaintedAt?: number };
+      if (paintedHost.cmuxDevPaintedAt === undefined) paintedHost.cmuxDevPaintedAt = performance.now();
       return { ok: true, value: null };
+    }
     case "session.persist":
     case "chat.persistSession": {
       // The tab now records this chat, as the app's tab does: a later handshake (a reconnect to a
@@ -271,7 +276,7 @@ export function devHostReply(host: DevHostParams, request: Request): DevHostRepl
       const url = String(request.params?.url ?? "");
       // Only web links: never javascript:, data: or file: from agent output.
       const parsed = URL.canParse(url) ? new URL(url) : undefined;
-      if (parsed && ["http:", "https:"].includes(parsed.protocol) && typeof window.open === "function")
+      if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") && typeof window.open === "function")
         window.open(parsed.toString(), "_blank", "noopener");
       return { ok: true, value: null };
     }

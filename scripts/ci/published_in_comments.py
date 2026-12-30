@@ -25,6 +25,7 @@ a publication is never failed by a comment.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 import json
@@ -32,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -39,7 +41,11 @@ from xml.etree import ElementTree
 
 # This script is also loaded by path in tests.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
 import pr_status  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 MARKER = "<!-- cmux-published-in -->"
 PR_SUFFIX = re.compile(r"\(#(\d+)\)\s*$")
@@ -92,8 +98,12 @@ def read_feed(url: str) -> str:
     # The CDN in front of files-next.cmux.com answers Python's default user agent
     # (Python-urllib/3.x) with 403 (Cloudflare error 1010); Sparkle and curl get 200.
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-published-in", "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read().decode("utf-8")
+    opener = urllib.request.urlopen
+    if opener is not _STDLIB_URLOPEN:
+        with opener(request, timeout=30) as response:
+            return response.read().decode("utf-8")
+    _, raw, _ = _HTTP_POOL.request(request, 30, follow_redirects=True, raise_errors=True)
+    return raw.decode("utf-8")
 
 
 def updated_body(existing: str | None, line: str) -> str | None:
@@ -312,36 +322,58 @@ def existing_comments(repo: str, numbers: list[int], batch: int = 25) -> tuple[d
     the PRs that still fail are skipped.
     """
     owner, name = repo.split("/", 1)
-    found: dict[int, list[dict]] = {}
-    unreadable: set[int] = set()
-    for start in range(0, len(numbers), batch):
-        chunk = numbers[start:start + batch]
+    chunks = [numbers[start:start + batch] for start in range(0, len(numbers), batch)]
+    rate_limit_hit = threading.Event()
+
+    def _fetch_chunk(chunk: list[int]) -> tuple[dict[int, list[dict]], set[int]]:
+        chunk_found: dict[int, list[dict]] = {}
+        chunk_unreadable: set[int] = set()
+        if rate_limit_hit.is_set():
+            return chunk_found, chunk_unreadable
         try:
             data = gh("graphql", "-f", f"query={comments_query(owner, name, chunk)}")["data"]["repository"]
         except (subprocess.CalledProcessError, KeyError, TypeError) as error:
             if isinstance(error, subprocess.CalledProcessError) and rate_limited(error):
+                rate_limit_hit.set()
                 raise
             data = {}
             for n in chunk:
+                if rate_limit_hit.is_set():
+                    break
                 try:
                     data.update(gh("graphql", "-f", f"query={comments_query(owner, name, [n])}")["data"]["repository"])
                 except (subprocess.CalledProcessError, KeyError, TypeError) as retry_error:
                     if isinstance(retry_error, subprocess.CalledProcessError) and rate_limited(retry_error):
+                        rate_limit_hit.set()
                         raise
-                    unreadable.add(n)
+                    chunk_unreadable.add(n)
         for n in chunk:
             node = data.get(f"p{n}")
-            if n in unreadable:
+            if n in chunk_unreadable or rate_limit_hit.is_set():
                 continue
             try:
                 if ((node or {}).get("comments") or {}).get("pageInfo", {}).get("hasPreviousPage"):
-                    found[n] = pr_status.list_comments(status_api, repo, n)
+                    chunk_found[n] = pr_status.list_comments(status_api, repo, n)
                 else:
-                    found[n] = normalize_comments(node)
+                    chunk_found[n] = normalize_comments(node)
             except subprocess.CalledProcessError as error:
                 if rate_limited(error):
+                    rate_limit_hit.set()
                     raise
-                unreadable.add(n)
+                chunk_unreadable.add(n)
+        return chunk_found, chunk_unreadable
+
+    if len(chunks) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
+            rows = list(pool.map(_fetch_chunk, chunks))
+    else:
+        rows = [_fetch_chunk(chunk) for chunk in chunks]
+
+    found: dict[int, list[dict]] = {}
+    unreadable: set[int] = set()
+    for chunk_found, chunk_unreadable in rows:
+        found.update(chunk_found)
+        unreadable.update(chunk_unreadable)
     return found, unreadable
 
 

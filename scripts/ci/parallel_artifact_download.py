@@ -153,7 +153,7 @@ def _fetch_range(url, start, end, fd, deadline):
     # Each wait ends after REQUEST_TIMEOUT_SECONDS of silence, as urlopen's timeout did, and the whole range by the
     # download's DEADLINE (monotonic), mid-body too. raise_errors keeps the HTTPError the worker retries a 403 on.
     left = max(deadline - time.monotonic(), 0.0)
-    with _HTTP_POOL.stream(request, left, stall=REQUEST_TIMEOUT_SECONDS, raise_errors=True) as response:
+    with _HTTP_POOL.stream(request, left, stall=REQUEST_TIMEOUT_SECONDS, follow_redirects=True, raise_errors=True) as response:
         if response.status != 206:
             raise TransportError(f"range request returned HTTP {response.status}")
         content_range = response.headers.get("Content-Range", "")
