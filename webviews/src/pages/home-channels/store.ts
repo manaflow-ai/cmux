@@ -1006,7 +1006,11 @@ export class HomeChannelsStore {
   async setPinned(id: string, pinned: boolean): Promise<boolean> {
     const before = this.snapshot.conversations.get(id);
     if (!this.client || !before || before.pinned === pinned) return false;
-    const last = Math.max(0, ...[...this.snapshot.conversations.values()].map((c) => c.pinPosition ?? 0));
+    let last = 0;
+    this.snapshot.conversations.forEach((c) => {
+      const pos = c.pinPosition ?? 0;
+      if (pos > last) last = pos;
+    });
     this.patchConversation(
       id,
       pinned ? { pinned, pinPosition: Math.max(Date.now(), last + 1) } : { pinned, pinPosition: undefined },
@@ -1031,15 +1035,17 @@ export class HomeChannelsStore {
   async arrangePinned(order: readonly string[]): Promise<boolean> {
     const client = this.client;
     if (!client) return false;
-    const base = Math.max(
-      Date.now(),
-      ...[...this.snapshot.conversations.values()].map((c) => (c.pinPosition ?? 0) + 1),
-    );
-    const moves = order.flatMap((id, index) => {
-      const before = this.snapshot.conversations.get(id);
-      const position = base + index;
-      return before ? [{ id, before, position }] : [];
+    let base = Date.now();
+    this.snapshot.conversations.forEach((c) => {
+      const pos = (c.pinPosition ?? 0) + 1;
+      if (pos > base) base = pos;
     });
+    const moves: { id: string; before: HomeConversation; position: number }[] = [];
+    for (let index = 0; index < order.length; index += 1) {
+      const id = order[index]!;
+      const before = this.snapshot.conversations.get(id);
+      if (before) moves.push({ id, before, position: base + index });
+    }
     if (moves.length === 0) return false;
     const conversations = new Map(this.snapshot.conversations);
     for (const { id, before, position } of moves)
@@ -1474,15 +1480,20 @@ export class HomeChannelsStore {
   /** Typing plus the running drafts, by conversation. */
   private currentActivity(): ReadonlyMap<string, ReadonlySet<string>> {
     const next = new Map<string, ReadonlySet<string>>();
-    const conversations = new Set([...this.typingBy.keys(), ...this.snapshot.conversations.keys()]);
-    for (const conversation of conversations) {
-      const people = new Set(this.typingBy.get(conversation) ?? []);
+    const collect = (conversation: string) => {
+      if (next.has(conversation)) return;
+      const typing = this.typingBy.get(conversation);
       const draft = this.drafts.draft(conversation);
+      const running = this.runs.running(conversation);
+      if ((!typing || typing.size === 0) && !draft && running.length === 0) return;
+      const people = new Set<string>(typing);
       if (draft) people.add(draft.participant);
       // A Chief with a running run is working, also between tool calls.
-      for (const run of this.runs.running(conversation)) people.add(run.author);
+      for (let i = 0; i < running.length; i += 1) people.add(running[i]!.author);
       if (people.size > 0) next.set(conversation, people);
-    }
+    };
+    this.typingBy.forEach((_set, conversation) => collect(conversation));
+    this.snapshot.conversations.forEach((_conv, conversation) => collect(conversation));
     return next;
   }
 
@@ -1493,11 +1504,14 @@ export class HomeChannelsStore {
     if (messages.length === 0 && !newest) return;
     const generation = this.generation;
     const life = this.life;
-    const agents = new Set(
-      (this.snapshot.conversations.get(conversation)?.participants ?? [])
-        .filter((participant) => participant.kind === "agent")
-        .map((participant) => participant.id),
-    );
+    const agents = new Set<string>();
+    const participants = this.snapshot.conversations.get(conversation)?.participants;
+    if (participants) {
+      for (let i = 0; i < participants.length; i += 1) {
+        const participant = participants[i]!;
+        if (participant.kind === "agent") agents.add(participant.id);
+      }
+    }
     const active = () => generation === this.generation && life === this.life;
     const replyKeys = new Set<string>();
     const unresolvedReplies = new Set<string>();
@@ -1647,8 +1661,13 @@ export class HomeChannelsStore {
         if (generation !== this.generation || life !== this.life) return;
         latest = read.run;
         steps.push(...read.steps);
-        const nextRev = Math.max(afterRev, ...read.steps.map((step) => step.rev));
-        const nextSeq = Math.max(afterSeq, ...read.steps.map((step) => step.seq));
+        let nextRev = afterRev;
+        let nextSeq = afterSeq;
+        for (let i = 0; i < read.steps.length; i += 1) {
+          const step = read.steps[i]!;
+          if (step.rev > nextRev) nextRev = step.rev;
+          if (step.seq > nextSeq) nextSeq = step.seq;
+        }
         const advanced = nextRev > afterRev || nextSeq > afterSeq;
         afterRev = nextRev;
         afterSeq = nextSeq;
