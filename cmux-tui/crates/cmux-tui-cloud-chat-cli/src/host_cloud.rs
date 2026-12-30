@@ -23,11 +23,9 @@ pub(crate) fn feature_hybrid_chat_start_flag(env: &dyn Fn(&str) -> Option<String
 }
 
 pub(crate) fn env_credential(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    [ACCESS_TOKEN_ENV, API_TOKEN_ENV]
-        .iter()
-        .find_map(|name| env(name))
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+    [ACCESS_TOKEN_ENV, API_TOKEN_ENV].iter().find_map(|name| {
+        env(name).map(|value| value.trim().to_owned()).filter(|value| !value.is_empty())
+    })
 }
 
 pub(crate) fn cloud_machine_auth_choose(
@@ -471,4 +469,38 @@ pub(crate) fn agents_chat_acp_set_tags(
     }
     let _ = (session, tags, timeout_secs, socket);
     Ok(Value::Null)
+}
+
+#[cfg(test)]
+mod host_cloud_tests {
+    use super::*;
+
+    #[test]
+    fn blank_access_token_falls_back_to_api_token() {
+        let env = |name: &str| match name {
+            ACCESS_TOKEN_ENV => Some("   \t\n ".to_owned()),
+            API_TOKEN_ENV => Some("  cmx_api_token  ".to_owned()),
+            _ => None,
+        };
+        assert_eq!(env_credential(&env).as_deref(), Some("cmx_api_token"));
+        assert_eq!(
+            cloud_machine_auth_choose(&GlobalArgs::default(), env),
+            AuthRoute::Direct { team: None }
+        );
+
+        let empty_first = |name: &str| match name {
+            ACCESS_TOKEN_ENV => Some(String::new()),
+            API_TOKEN_ENV => Some("cmx_api_token".to_owned()),
+            _ => None,
+        };
+        assert_eq!(env_credential(&empty_first).as_deref(), Some("cmx_api_token"));
+
+        let both_blank = |name: &str| match name {
+            ACCESS_TOKEN_ENV => Some("  ".to_owned()),
+            API_TOKEN_ENV => Some("\n".to_owned()),
+            _ => None,
+        };
+        assert_eq!(env_credential(&both_blank), None);
+        assert_eq!(cloud_machine_auth_choose(&GlobalArgs::default(), both_blank), AuthRoute::App);
+    }
 }

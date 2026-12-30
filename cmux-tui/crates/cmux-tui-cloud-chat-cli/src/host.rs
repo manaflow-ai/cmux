@@ -157,17 +157,7 @@ pub const MACHINES_METHOD: &str = "machine.list";
 pub const APP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 pub const DAEMON_TAB_KEY: &str = "daemon_tab";
 
-pub const CREDENTIAL_ENV: &[&str] = &[
-    "CMUX_JOIN",
-    "CMUX_CLOUD_ACCESS_TOKEN",
-    "CMUX_ACCESS_TOKEN",
-    "CMUX_API_TOKEN",
-    "CMUX_TOKEN",
-    "CMUX_VM_API_KEY",
-    "CMUX_MACHINE_PROVIDER_TOKEN",
-    "CMUX_AUTH_CREDENTIALS_FILE",
-    "CMUX_RELAY_TICKET_KEY",
-];
+pub use crate::CREDENTIAL_ENV;
 
 pub const TAKES_VALUE: &[&str] =
     &["--socket", "-S", "--session", "--machine", "--app-socket", "--idempotency-key"];
@@ -319,6 +309,10 @@ static HOOKS: OnceLock<HostHooks> = OnceLock::new();
 
 pub fn install_host(hooks: HostHooks) {
     let _ = HOOKS.set(hooks);
+}
+
+pub fn hooks_installed() -> bool {
+    HOOKS.get().is_some()
 }
 
 pub(crate) fn start_chat_usage() -> &'static str {

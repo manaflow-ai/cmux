@@ -100,3 +100,24 @@ fn the_file_is_read_by_machine_adds_resolver() {
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir(&dir).unwrap();
 }
+
+/// Without host hooks installed (the startup path before CLI dispatch), `--cloud-token-stdin`
+/// still reads and trims the credential from stdin instead of returning `None`.
+#[test]
+fn stdin_token_is_read_by_standalone_resolver_before_hooks() {
+    let args = words(&["chat", "--cloud-token-stdin", "--on", "cloud", "hi"]);
+    let mut input = std::io::Cursor::new(b"  tok-from-stdin \n".as_slice());
+    assert_eq!(
+        credential_for(&args, |file, stdin| {
+            crate::host::read_device_credential_from(file, stdin, &mut input)
+        }),
+        Some(Ok("tok-from-stdin".into()))
+    );
+    let mut empty = std::io::Cursor::new(b"   \n".as_slice());
+    let err = credential_for(&args, |file, stdin| {
+        crate::host::read_device_credential_from(file, stdin, &mut empty)
+    })
+    .unwrap()
+    .unwrap_err();
+    assert!(err.contains("empty"), "{err}");
+}

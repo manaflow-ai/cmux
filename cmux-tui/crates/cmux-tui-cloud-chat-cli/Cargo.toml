@@ -15,6 +15,9 @@ workspace = true
 doctest = false
 
 [dependencies]
+serde_json = { workspace = true, features = ["raw_value"] }
+
+[target.'cfg(unix)'.dependencies]
 base64.workspace = true
 cmux-build-space.workspace = true
 cmux-chat-index.workspace = true
@@ -39,14 +42,13 @@ libc.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true
-serde_json = { workspace = true, features = ["raw_value"] }
 tempfile = "3"
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 
-[dev-dependencies]
+[target.'cfg(unix)'.dev-dependencies]
 cmux-cloud-environment.workspace = true
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 cmux-tui-platform = { workspace = true, features = ["test-support"] }

@@ -406,6 +406,7 @@ fn standalone_account_limit_explain(error: &mut Value, said: &str, harness: &str
         ("usage.limit", Some("weekly"), r)
     } else if lower.contains("usage limit") {
         let r = said
+            // retry-prompt-ok: parses upstream usage-limit message, not a user prompt
             .split_once("try again at ")
             .or_else(|| said.split_once("resets "))
             .map(|(_, rest)| rest.trim().trim_end_matches('.').to_owned());

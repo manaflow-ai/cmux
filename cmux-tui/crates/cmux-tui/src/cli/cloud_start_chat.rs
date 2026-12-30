@@ -41,8 +41,6 @@ pub(super) mod direct {
     }
 }
 
-#[cfg(test)]
-pub(super) use cmux_tui_cloud_chat_cli::cloud_start_chat::GUEST_PRELUDE;
 pub(super) use cmux_tui_cloud_chat_cli::cloud_start_chat::{
     MAX_STATUS_WAIT_SECONDS, Machine, Outcome, Parsed, Ran, Request, Runner, TAKES_VALUE, exec,
     failed, fresh_machine_name, run, send, send_to, shell_quote, status, step_json, step_result,
@@ -198,7 +196,7 @@ pub(super) fn install_hooks() {
                 }
             }
             let split = link_joined_ms.map(|ms| crate::carrier::link_split::Split {
-                attempts: 1,
+                attempts: 0,
                 machine_wait_ms: 0,
                 joined_ms: Some(ms),
                 link_ms: ms,

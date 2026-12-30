@@ -121,6 +121,7 @@ impl Api {
         let credential = crate::host::env_credential(&env)
             .ok_or_else(|| usage("no CMUX_CLOUD_ACCESS_TOKEN or CMUX_TOKEN".into()))?;
         let team = set("CMUX_CLOUD_TEAM");
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let ua = concat!("cmux/", env!("CARGO_PKG_VERSION"), " start-chat-direct");
         let (base, http) = cmux_cloud_client::http(

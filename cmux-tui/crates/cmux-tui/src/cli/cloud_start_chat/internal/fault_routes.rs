@@ -75,14 +75,6 @@ impl SessionRoutes {
 /// The key of a promptless start's answer that holds the chat tab's number on the machine's daemon.
 pub(crate) const DAEMON_TAB: &str = "daemon_tab";
 
-/// Puts the chat tab's handle from `started` (`cloud start-session`'s answer, its `surface_id`) into a start's
-/// `answer` as [`DAEMON_TAB`], where [`cloud_routes`] reads it.
-pub(crate) fn keep_chat_tab(answer: &mut Value, started: &Value) {
-    if let (Some(tab), Some(fields)) = (super::chat_tab(started), answer.as_object_mut()) {
-        fields.insert(DAEMON_TAB.into(), json!(tab));
-    }
-}
-
 /// The routes of a chat `cloud start-chat` just started (`started`: its answer, `machine_id` and [`DAEMON_TAB`]) over
 /// a dial with the signed-in app's credential (`token`: `auth.token`'s answer), by `deadline`.
 pub(crate) fn cloud_routes(

@@ -219,6 +219,7 @@ pub(super) fn may_pass_later(error: &Value) -> bool {
         || ["timeout", "timed_out", "unreachable", "rate_limited", "not_connected"]
             .iter()
             .any(|word| code.contains(word))
+        // retry-prompt-ok: matches transient upstream error text, not a user prompt
         || ["timed out", "timeout", "unreachable", "not connected", "try again"]
             .iter()
             .any(|words| message.contains(words))

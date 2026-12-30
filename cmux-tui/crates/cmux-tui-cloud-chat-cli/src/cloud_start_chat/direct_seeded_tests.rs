@@ -6,6 +6,7 @@ use super::*;
 
 #[test]
 fn seeded_secrets_ride_only_where_the_cmux_api_needs_them() {
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let credential = "SEEDdirectCredential-9e27";

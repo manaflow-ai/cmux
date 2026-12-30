@@ -6,7 +6,16 @@ use super::{GlobalArgs, OutputMode};
 mod auto_place;
 
 pub(crate) mod cloud_token {
-    pub(crate) use cmux_tui_cloud_chat_cli::chat_start::cloud_token::take_from_args;
+    use super::super::cloud_start_chat::install_hooks;
+
+    /// # Safety
+    ///
+    /// Call while this process has one thread (first in `run_main`).
+    pub(crate) unsafe fn take_from_args(args: &[String]) {
+        install_hooks();
+        // SAFETY: forwarded from this function's own contract (see # Safety).
+        unsafe { cmux_tui_cloud_chat_cli::chat_start::cloud_token::take_from_args(args) }
+    }
 }
 
 pub(super) mod hybrid_start {
@@ -101,4 +110,13 @@ fn the_attach_flag_is_off_unless_its_env_says_on_and_a_policy_can_still_turn_it_
         assert!(hybrid_attach_enabled(&env(Some(on)), &none), "{on}");
     }
     assert!(!hybrid_attach_enabled(&env(Some("1")), &|feature| feature == HYBRID_ATTACH));
+}
+
+#[cfg(test)]
+#[test]
+fn take_from_args_installs_host_hooks_before_delegating() {
+    // Empty args are not a chat start, so no environment variable is mutated while still
+    // exercising the startup entry point before any other CLI dispatch.
+    unsafe { cloud_token::take_from_args(&[]) };
+    assert!(cmux_tui_cloud_chat_cli::host::hooks_installed());
 }

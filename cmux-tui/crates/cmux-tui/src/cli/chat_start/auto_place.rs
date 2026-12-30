@@ -18,9 +18,6 @@ use super::super::{GlobalArgs, OutputMode};
 use super::{Route, Start, hybrid_start};
 use cmux_tui_cloud_chat_cli::chat_start::agent_vm::{self, AgentVm};
 
-/// The `--on` word that asks for Auto by name.
-pub(super) const AUTO: &str = "auto";
-
 /// Whether Auto weighs this start: it names no target, and nothing in it is this Mac's own (a
 /// clone, a folder here, an environment, files to attach), so a Cloud VM would run it the same.
 pub(super) fn applies(start: &Start) -> bool {
