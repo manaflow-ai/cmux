@@ -5,19 +5,23 @@ import { resolvePointerMenuPosition, scaleFor } from "./anchor";
 import { observeElementsResize } from "./sharedResizeObserver";
 import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
+const PASSIVE_OPTION: AddEventListenerOptions = { passive: true };
+const EMPTY_JSON = () => ({});
+
 export function pointerAnchor(x: number, y: number, width = 0) {
+  const rect = {
+    x,
+    y,
+    width,
+    height: 0,
+    left: x,
+    top: y,
+    right: x + width,
+    bottom: y,
+    toJSON: EMPTY_JSON,
+  };
   return {
-    getBoundingClientRect: () => ({
-      x,
-      y,
-      width,
-      height: 0,
-      left: x,
-      top: y,
-      right: x + width,
-      bottom: y,
-      toJSON: () => ({}),
-    }),
+    getBoundingClientRect: () => rect,
   };
 }
 
@@ -104,6 +108,10 @@ export function usePointerMenuPosition(
       const next = readPlace();
       if (next) setPlace(next);
     };
+    const runFrame = () => {
+      raf = 0;
+      update();
+    };
     const schedule = () => {
       if (isPageHidden(doc)) {
         pending = true;
@@ -114,10 +122,7 @@ export function usePointerMenuPosition(
         update();
         return;
       }
-      raf = view.requestAnimationFrame(() => {
-        raf = 0;
-        update();
-      });
+      raf = view.requestAnimationFrame(runFrame);
     };
     // Phase 1 reads rects cleanly; Phase 2 commits synchronously via flushSync before paint.
     const onResize = (): (() => void) | undefined => {
@@ -149,7 +154,7 @@ export function usePointerMenuPosition(
     }, doc);
     update();
     const stopResize = observeElementsResize([popup, container], onResize);
-    view.addEventListener("resize", schedule, { passive: true });
+    view.addEventListener("resize", schedule, PASSIVE_OPTION);
     return () => {
       stopVisibility();
       if (raf && typeof view.cancelAnimationFrame === "function") view.cancelAnimationFrame(raf);

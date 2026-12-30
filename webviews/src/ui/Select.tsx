@@ -1,9 +1,36 @@
-import { useId, type ReactNode } from "react";
+import { useId, useMemo, type ReactNode } from "react";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "./Menu";
 import { cx } from "./cx";
 import type { NativePopupDescription } from "./nativePopup";
 import type { NativePopupEvent, NativePopupRow } from "./popupProtocol";
 import { popupAction } from "./popupDescriptors";
+
+function findOptionByValue(options: readonly SelectOption[], value: string): SelectOption | undefined {
+  for (let i = 0; i < options.length; i += 1) {
+    const option = options[i]!;
+    if (option.value === value) return option;
+  }
+  return undefined;
+}
+
+function hasEnabledOption(options: readonly SelectOption[], value: string): boolean {
+  for (let i = 0; i < options.length; i += 1) {
+    const option = options[i]!;
+    if (option.value === value && !option.disabled) return true;
+  }
+  return false;
+}
+
+function cloneRowActions(
+  actions: NonNullable<NativePopupRow["actions"]>,
+  keepOpen: boolean,
+): NonNullable<NativePopupRow["actions"]> {
+  const out: NonNullable<NativePopupRow["actions"]> = [];
+  for (let i = 0; i < actions.length; i += 1) {
+    out.push({ ...actions[i]!, keepOpen });
+  }
+  return out;
+}
 
 function selectionRows(rows: readonly NativePopupRow[], keepOpen: boolean): NativePopupRow[] {
   const out: NativePopupRow[] = [];
@@ -12,7 +39,7 @@ function selectionRows(rows: readonly NativePopupRow[], keepOpen: boolean): Nati
     const next: NativePopupRow = { ...row };
     if (row.kind === "action") next.keepOpen = keepOpen;
     if (row.children) next.children = selectionRows(row.children, keepOpen);
-    if (row.actions) next.actions = row.actions.map((action) => ({ ...action, keepOpen }));
+    if (row.actions) next.actions = cloneRowActions(row.actions, keepOpen);
     out.push(next);
   }
   return out;
@@ -76,7 +103,13 @@ export function Select({
   itemAligned,
   native,
 }: SelectProps) {
-  const selected = options.find((option) => option.value === value);
+  const selected = findOptionByValue(options, value);
+  const nativeSourceModel = native?.model;
+  const keepOpen = closeOnPick !== true;
+  const nativeModel = useMemo(
+    () => (nativeSourceModel ? buildNativeModel(nativeSourceModel, keepOpen) : undefined),
+    [nativeSourceModel, keepOpen],
+  );
   // The trigger's name is the field's label followed by its current value ("Color scheme, Dark"),
   // the way a native pop-up button and Base UI Select announce it. An `aria-label` alone would
   // replace the button's content, so VoiceOver would hear the label without the value.
@@ -92,16 +125,15 @@ export function Select({
       )}
       <Menu
         native={
-          native
+          native && nativeModel
             ? {
-                model: buildNativeModel(native.model, closeOnPick !== true),
+                model: nativeModel,
                 onEvent: (event: NativePopupEvent) => {
                   const action = event.type === "pick" ? popupAction(native.model, event.id) : undefined;
                   // Only option rows carry a domain value. Auxiliary identities and
                   // unrelated control changes cannot select an option with the same text.
                   const picked = action?.value;
-                  if (picked !== undefined && options.some((option) => option.value === picked && !option.disabled))
-                    onChange(picked);
+                  if (picked !== undefined && hasEnabledOption(options, picked)) onChange(picked);
                 },
                 onDismiss: native.onDismiss,
               }

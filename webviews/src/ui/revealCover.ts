@@ -61,8 +61,9 @@ function readCover(controls: Element): CoverPlan | undefined {
     const rtl = view ? view.getComputedStyle(host).direction === "rtl" : host.closest("[dir=rtl]") !== null;
     const text = host.querySelector(".ui-reveal-text");
     cover = text ? overlap(box, text.getBoundingClientRect(), rtl) : 0;
-    for (const under of host.querySelectorAll(".ui-reveal-under")) {
-      if (overlap(box, under.getBoundingClientRect(), rtl) > 0) {
+    const unders = host.querySelectorAll(".ui-reveal-under");
+    for (let i = 0; i < unders.length; i += 1) {
+      if (overlap(box, unders[i]!.getBoundingClientRect(), rtl) > 0) {
         crowded = true;
         break;
       }
@@ -133,7 +134,21 @@ function cancelDeferredCover(controls: Element): void {
 // interleave DOM writes with reads during resize waves. Hidden/parked tabs defer measurements until
 // visibility returns, avoiding background getBoundingClientRect/getComputedStyle work.
 const onRevealResize: BatchResizeListener = (entries) => {
-  if (entries.length === 0) return;
+  const len = entries.length;
+  if (len === 0) return;
+  if (len === 1) {
+    const target = entries[0]?.target;
+    if (!target) return;
+    const controls = controlsOf.get(target) ?? target;
+    const doc = controls.ownerDocument;
+    if (doc && isPageHidden(doc)) {
+      deferCover(controls, doc);
+      return;
+    }
+    const plan = readCover(controls);
+    if (!plan) return;
+    return () => applyCover(plan);
+  }
   const seen = new Set<Element>();
   const plans: CoverPlan[] = [];
   for (let i = 0; i < entries.length; i += 1) {
@@ -163,19 +178,25 @@ export function revealControls(el: HTMLElement | null): (() => void) | void {
   const doc = el.ownerDocument;
   if (doc && isPageHidden(doc)) deferCover(el, doc);
   else write(el);
-  const stops: Array<() => void> = [observeElementResizeBatch(el, onRevealResize)];
+  const stopEl = observeElementResizeBatch(el, onRevealResize);
   const host = hostOf(el);
   const text = host?.hasAttribute("data-reveal-overlap") ? host.querySelector(".ui-reveal-text") : null;
-  const watched = host && text ? [host, text] : [];
-  for (const target of watched) {
-    controlsOf.set(target, el);
-    stops.push(observeElementResizeBatch(target, onRevealResize));
+  let stopHost: (() => void) | undefined;
+  let stopText: (() => void) | undefined;
+  if (host && text) {
+    controlsOf.set(host, el);
+    controlsOf.set(text, el);
+    stopHost = observeElementResizeBatch(host, onRevealResize);
+    stopText = observeElementResizeBatch(text, onRevealResize);
   }
   return () => {
     cancelDeferredCover(el);
-    for (let i = 0; i < stops.length; i += 1) stops[i]!();
-    for (const target of watched) {
-      if (controlsOf.get(target) === el) controlsOf.delete(target);
+    stopEl();
+    if (stopHost) stopHost();
+    if (stopText) stopText();
+    if (host && text) {
+      if (controlsOf.get(host) === el) controlsOf.delete(host);
+      if (controlsOf.get(text) === el) controlsOf.delete(text);
     }
     if (!host) return;
     host.style.removeProperty(VAR);

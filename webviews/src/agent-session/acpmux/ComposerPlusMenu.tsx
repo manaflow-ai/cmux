@@ -29,6 +29,22 @@ import { registerPicker } from "./pickerOpeners";
 
 const NO_BUTTONS: readonly ToolbarButton[] = [];
 
+function findPlanEntry(entries: readonly ComposerPlusEntry[]): ComposerPlusEntry | undefined {
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.id.startsWith("add.mode.")) return entry;
+  }
+  return undefined;
+}
+
+function findEntryById(entries: readonly ComposerPlusEntry[], id: string): ComposerPlusEntry | undefined {
+  for (let i = 0; i < entries.length; i += 1) {
+    const row = entries[i]!;
+    if (row.id === id) return row;
+  }
+  return undefined;
+}
+
 export type ComposerPlusMenuProps = {
   /** The rows, from composerPlusRegistry, already narrowed to what this composer can run. */
   entries: readonly ComposerPlusEntry[];
@@ -80,7 +96,7 @@ const MemoPlusMenu = memo(function PlusMenu({
   // registered again with each row and handler, never through useEffectEvent: React 19.2.3 updates
   // an effect event only in a plain function component, and this memo component kept its first
   // render's, drawn before a new chat's agent reported its modes (test/composer-plan-key.test.tsx).
-  const planEntry = entries.find((entry) => entry.id.startsWith("add.mode."));
+  const planEntry = findPlanEntry(entries);
   useEffect(
     () =>
       planEntry
@@ -93,24 +109,27 @@ const MemoPlusMenu = memo(function PlusMenu({
   const buttons = useComposerContribution<readonly ToolbarButton[]>(toolbarButtonsFrom, NO_BUTTONS, client);
   const handlers = { command: onCommand, extension: onExtension, slash: onSlash };
   // Untitled groups: a hairline splits them (styles.css), with no header band between.
-  const sections: Section[] = composerPlusMenuSections(
-    entries,
-    planning,
-    experimentArm(composerPlusCommands),
-    planShortcut,
-  ).map((group) => ({
+  const groups = composerPlusMenuSections(entries, planning, experimentArm(composerPlusCommands), planShortcut);
+  const sections: Section[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
     // The verb Return carries out, drawn beside ↩ on the highlighted row (composerPlusReturnHint).
-    choices: group.choices.map((choice, index) => {
-      const entry = group.entries[index];
-      return entry ? { ...choice, verb: t(`composer.returnVerb.${composerPlusReturnVerb(entry)}`) } : choice;
-    }),
-    onPick: (id: string) => {
-      const entry = group.entries.find((row) => row.id === id);
-      if (!entry) return "keep";
-      const handled = runComposerPlusAction(entry.action, handlers);
-      return handled ? undefined : "keep";
-    },
-  }));
+    const choices: Section["choices"][number][] = [];
+    for (let j = 0; j < group.choices.length; j += 1) {
+      const choice = group.choices[j]!;
+      const entry = group.entries[j];
+      choices.push(entry ? { ...choice, verb: t(`composer.returnVerb.${composerPlusReturnVerb(entry)}`) } : choice);
+    }
+    sections.push({
+      choices,
+      onPick: (id: string) => {
+        const entry = findEntryById(group.entries, id);
+        if (!entry) return "keep";
+        const handled = runComposerPlusAction(entry.action, handlers);
+        return handled ? undefined : "keep";
+      },
+    });
+  }
   const plus = (
     <Picker
       label={t("composer.add")}

@@ -57,14 +57,32 @@ export const TREE_TITLE_CSS = /* css */ `
 `;
 /** The marquee is ambient: it never holds a gallery step (gallery/frame/experimentRunner.ts). */
 const MARQUEE_ID = "cmux-ambient:marquee";
+const NOOP = () => {};
+const AGENT_MOTION_ATTRS = ["data-agent-motion"] as const;
+const SHADOW_MUTATION_OPTIONS: MutationObserverInit = {
+  subtree: true,
+  childList: true,
+  characterData: true,
+  attributes: true,
+  attributeFilter: ["data-item-path"],
+};
 
 const reducedMotion = () => prefersReducedMotion();
+
+function rowOfEvent(event: Event): HTMLElement | null {
+  const path = event.composedPath();
+  for (let i = 0; i < path.length; i += 1) {
+    const node = path[i];
+    if (node instanceof HTMLElement && node.matches(ROWS)) return node;
+  }
+  return null;
+}
 
 /** Fades and scrolls the clipped names of the tree inside `container`. Returns the cleanup. */
 export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: number }): () => void {
   const host = container.querySelector<HTMLElement>("*");
   const shadow = host?.shadowRoot;
-  if (!host || !shadow) return () => {};
+  if (!host || !shadow) return NOOP;
   host.style.setProperty("--cmux-title-fade", `${options.fadeWidth}px`);
   host.style.setProperty("--cmux-title-lead", `${TITLE_LEAD_PX}px`);
   host.style.setProperty("--cmux-title-tail", `${TITLE_TAIL_PX}px`);
@@ -158,17 +176,21 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     animation.cancel();
     if (Math.abs(shown) <= 0.5) return;
     const { durationMs, progress } = springCurve(MOTION_SPRINGS.disappear);
-    const keyframes = progress.map((value, index) => ({
-      offset: index / (progress.length - 1),
-      translate: `${Math.round(shown * (1 - value) * 100) / 100}px 0`,
-    }));
+    const keyframes: Keyframe[] = [];
+    const last = progress.length - 1;
+    for (let i = 0; i < progress.length; i += 1) {
+      keyframes.push({
+        offset: i / last,
+        translate: `${Math.round(shown * (1 - progress[i]!) * 100) / 100}px 0`,
+      });
+    }
     text.animate(keyframes, { duration: durationMs, easing: "linear", id: MARQUEE_ID });
   };
 
   // A host motion-policy change does not necessarily mutate the tree. Cancel the active marquee
   // directly so `ui.animationSpeed: off` cannot leave a Web Animation running until the next hover
   // or focus event. `stop(false)` also skips the spring-back animation under the off policy.
-  const stopMotion = observeRootAttributes(container.ownerDocument, ["data-agent-motion"], () => {
+  const stopMotion = observeRootAttributes(container.ownerDocument, AGENT_MOTION_ATTRS, () => {
     if (isAgentMotionOff()) stop(false);
   });
 
@@ -198,10 +220,8 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     if (row) start(row);
     else stop(true);
   };
-  const rowOf = (event: Event) =>
-    event.composedPath().find((node): node is HTMLElement => node instanceof HTMLElement && node.matches(ROWS)) ?? null;
   const onOver = (event: Event) => {
-    hovered = rowOf(event);
+    hovered = rowOfEvent(event);
     update();
   };
   const onLeave = () => {
@@ -209,7 +229,7 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     update();
   };
   const onFocusIn = (event: Event) => {
-    focused = rowOf(event);
+    focused = rowOfEvent(event);
     update();
   };
   const onFocusOut = () => {
@@ -222,13 +242,7 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     if (active && (!active.row.isConnected || active.row.dataset.itemPath !== active.path)) stop(false);
     schedule();
   });
-  mutations.observe(shadow, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-    attributes: true,
-    attributeFilter: ["data-item-path"],
-  });
+  mutations.observe(shadow, SHADOW_MUTATION_OPTIONS);
   let lastHostWidth = host.clientWidth;
   const onResize = (): (() => void) | undefined => {
     if (isPageHidden(doc)) {

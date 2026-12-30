@@ -18,6 +18,7 @@ const NATIVE_STOPS =
   'a[href], area[href], button, input, select, textarea, iframe, audio[controls], video[controls], details > summary:first-of-type, [contenteditable]:not([contenteditable="false"])';
 const TAB_STOPS = `${NATIVE_STOPS}, [tabindex]`;
 const INT_RE = /^[+-]?\d+$/;
+const FOCUS_RING_OPTIONS = { preventScroll: true, focusVisible: true } as const;
 
 /// The element's own tabindex, when it sets a valid one.
 function tabindexOf(element: HTMLElement): number | undefined {
@@ -71,17 +72,29 @@ export function onScreen(element: HTMLElement): boolean {
 /// The nearest tab stop outside `layer` in the direction of travel that is on screen, if any.
 export function nearestStopOnScreen(layer: HTMLElement, backward: boolean): HTMLElement | undefined {
   const side = backward ? layer.DOCUMENT_POSITION_PRECEDING : layer.DOCUMENT_POSITION_FOLLOWING;
-  const stops = tabStops(layer.ownerDocument);
+  const nodes = layer.ownerDocument.querySelectorAll<HTMLElement>(TAB_STOPS);
   if (backward) {
-    for (let i = stops.length - 1; i >= 0; i -= 1) {
-      const stop = stops[i]!;
-      if (!layer.contains(stop) && (layer.compareDocumentPosition(stop) & side) !== 0 && onScreen(stop)) return stop;
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      const stop = nodes[i]!;
+      if (
+        !layer.contains(stop) &&
+        (layer.compareDocumentPosition(stop) & side) !== 0 &&
+        isTabStop(stop) &&
+        onScreen(stop)
+      )
+        return stop;
     }
     return undefined;
   }
-  for (let i = 0; i < stops.length; i += 1) {
-    const stop = stops[i]!;
-    if (!layer.contains(stop) && (layer.compareDocumentPosition(stop) & side) !== 0 && onScreen(stop)) return stop;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const stop = nodes[i]!;
+    if (
+      !layer.contains(stop) &&
+      (layer.compareDocumentPosition(stop) & side) !== 0 &&
+      isTabStop(stop) &&
+      onScreen(stop)
+    )
+      return stop;
   }
   return undefined;
 }
@@ -149,18 +162,17 @@ export function leaveLayerOnScreen(layer: HTMLElement, event: KeyboardEvent | Re
   const target = nearestStopOnScreen(layer, event.shiftKey);
   if (!target) return;
   event.preventDefault();
-  focusWithRing(target, { preventScroll: true, focusVisible: true });
+  focusWithRing(target, FOCUS_RING_OPTIONS);
 }
 
-/// Whether `element` lies wholly above or below what `region` (a scroller) shows in the window:
-/// scrolled out of view, so focusing it would scroll. A control in view with no box of its own
-/// (inside text collapsed until focus opens it) is not.
-function scrolledOut(element: HTMLElement, region: HTMLElement): boolean {
-  const box = element.getBoundingClientRect();
+type RegionViewBounds = { top: number; bottom: number };
+
+function regionViewBounds(region: HTMLElement, doc: Document): RegionViewBounds {
   const view = region.getBoundingClientRect();
-  const top = Math.max(view.top, 0);
-  const bottom = Math.min(view.bottom, element.ownerDocument.defaultView?.innerHeight ?? view.bottom);
-  return box.bottom <= top || box.top >= bottom;
+  return {
+    top: Math.max(view.top, 0),
+    bottom: Math.min(view.bottom, doc.defaultView?.innerHeight ?? view.bottom),
+  };
 }
 
 /// Tab or Shift-Tab, from anywhere in the document, whose next stop would be a control in `region`
@@ -179,10 +191,9 @@ export function keepTabOnScreen(region: HTMLElement): () => void {
   // In the region: inside its view and not under something drawn over the region (the composer's
   // dock, a toast, Jump to latest). Clipping inside the region does not count against it: a sent
   // message's code controls sit in text collapsed until focus opens it, and Tab must reach them.
-  const inView = (stop: HTMLElement) => {
-    if (!region.contains(stop)) return onScreen(stop);
-    if (scrolledOut(stop, region)) return false;
+  const inRegionView = (stop: HTMLElement, bounds: RegionViewBounds) => {
     const box = stop.getBoundingClientRect();
+    if (box.bottom <= bounds.top || box.top >= bounds.bottom) return false;
     if (box.width <= 0 || box.height <= 0) return true;
     const view = doc.defaultView;
     const x = box.left + box.width / 2;
@@ -208,12 +219,15 @@ export function keepTabOnScreen(region: HTMLElement): () => void {
     if (at < 0) return;
     const step = event.shiftKey ? -1 : 1;
     const next = stops[at + step];
-    if (!next || !region.contains(next) || inView(next)) return;
-    for (let index = at + step; index >= 0 && index < stops.length; index += step) {
+    if (!next || !region.contains(next)) return;
+    const bounds = regionViewBounds(region, doc);
+    if (inRegionView(next, bounds)) return;
+    for (let index = at + step + step; index >= 0 && index < stops.length; index += step) {
       const stop = stops[index]!;
-      if (!inView(stop)) continue;
+      const visible = region.contains(stop) ? inRegionView(stop, bounds) : onScreen(stop);
+      if (!visible) continue;
       event.preventDefault();
-      focusWithRing(stop, { preventScroll: true, focusVisible: true });
+      focusWithRing(stop, FOCUS_RING_OPTIONS);
       return;
     }
   };

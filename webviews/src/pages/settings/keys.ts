@@ -40,6 +40,30 @@ export type KeyRequestRow = {
 
 const stateOrder: Record<KeyState, number> = { live: 0, expired: 1, revoked: 2 };
 
+function addUniquePlace(places: string[], seen: Set<string> | undefined, place: string): Set<string> | undefined {
+  if (places.length === 0) {
+    places.push(place);
+    return seen;
+  }
+  if (!seen) seen = new Set(places);
+  if (seen.has(place)) return seen;
+  seen.add(place);
+  places.push(place);
+  return seen;
+}
+
+function compareKeyRows(a: KeyRow, b: KeyRow): number {
+  return (
+    stateOrder[a.state] - stateOrder[b.state] ||
+    (b.createdAt ?? 0) - (a.createdAt ?? 0) ||
+    intl.Collator().compare(a.id, b.id)
+  );
+}
+
+function compareKeyRequestRows(a: KeyRequestRow, b: KeyRequestRow): number {
+  return (a.askedAt ?? 0) - (b.askedAt ?? 0) || intl.Collator().compare(a.id, b.id);
+}
+
 const PARSED_TIME_CACHE_LIMIT = 256;
 const parsedTimeCache = new Map<string, number | null>();
 
@@ -113,21 +137,11 @@ export function keyRows(state: KeysState | null | undefined, now: number): KeyRo
     const label = record.label?.trim() || name || record.bucket?.trim() || record.id;
     const places: string[] = [];
     let seenPlaces: Set<string> | undefined;
-    const addPlace = (place: string) => {
-      if (places.length === 0) {
-        places.push(place);
-        return;
-      }
-      if (!seenPlaces) seenPlaces = new Set(places);
-      if (seenPlaces.has(place)) return;
-      seenPlaces.add(place);
-      places.push(place);
-    };
     const stores = record.stores;
     if (Array.isArray(stores)) {
       for (let s = 0; s < stores.length; s += 1) {
         const item = stores[s];
-        if (typeof item === "string" && item !== "") addPlace(item);
+        if (typeof item === "string" && item !== "") seenPlaces = addUniquePlace(places, seenPlaces, item);
       }
     }
     const rawUses = record.uses;
@@ -135,7 +149,11 @@ export function keyRows(state: KeysState | null | undefined, now: number): KeyRo
       for (let u = 0; u < rawUses.length; u += 1) {
         const use = rawUses[u];
         if (!use || typeof use.target !== "string" || use.target === "") continue;
-        addPlace(typeof use.count === "number" && use.count > 1 ? `${use.target} ×${use.count}` : use.target);
+        seenPlaces = addUniquePlace(
+          places,
+          seenPlaces,
+          typeof use.count === "number" && use.count > 1 ? `${use.target} ×${use.count}` : use.target,
+        );
       }
     }
     const expiresAt = time(record.expires_at);
@@ -161,13 +179,14 @@ export function keyRows(state: KeysState | null | undefined, now: number): KeyRo
     });
   }
   if (rows.length > 1) {
-    const collator = intl.Collator();
-    rows.sort(
-      (a, b) =>
-        stateOrder[a.state] - stateOrder[b.state] ||
-        (b.createdAt ?? 0) - (a.createdAt ?? 0) ||
-        collator.compare(a.id, b.id),
-    );
+    let ordered = true;
+    for (let i = 1; i < rows.length; i += 1) {
+      if (compareKeyRows(rows[i - 1]!, rows[i]!) > 0) {
+        ordered = false;
+        break;
+      }
+    }
+    if (!ordered) rows.sort(compareKeyRows);
   }
   return rows;
 }
@@ -176,15 +195,21 @@ export function keyRows(state: KeysState | null | undefined, now: number): KeyRo
  * row whose key did not change skips a new read of the list. */
 export function keepUnchangedKeys(previous: readonly KeyRow[], next: KeyRow[]): KeyRow[] {
   if (previous.length === 0 || next.length === 0) return next.slice();
-  const held = new Map<string, KeyRow>();
-  for (let i = 0; i < previous.length; i += 1) {
-    const row = previous[i]!;
-    held.set(row.id, row);
-  }
+  let held: Map<string, KeyRow> | undefined;
   const out: KeyRow[] = [];
   for (let i = 0; i < next.length; i += 1) {
     const row = next[i]!;
-    const old = held.get(row.id);
+    let old: KeyRow | undefined = previous[i];
+    if (!old || old.id !== row.id) {
+      if (!held) {
+        held = new Map<string, KeyRow>();
+        for (let j = 0; j < previous.length; j += 1) {
+          const prev = previous[j]!;
+          held.set(prev.id, prev);
+        }
+      }
+      old = held.get(row.id);
+    }
     out.push(old && sameKey(old, row) ? old : row);
   }
   return out;
@@ -233,8 +258,14 @@ export function keyRequestRows(state: KeysState | null | undefined): KeyRequestR
     });
   }
   if (rows.length > 1) {
-    const collator = intl.Collator();
-    rows.sort((a, b) => (a.askedAt ?? 0) - (b.askedAt ?? 0) || collator.compare(a.id, b.id));
+    let ordered = true;
+    for (let i = 1; i < rows.length; i += 1) {
+      if (compareKeyRequestRows(rows[i - 1]!, rows[i]!) > 0) {
+        ordered = false;
+        break;
+      }
+    }
+    if (!ordered) rows.sort(compareKeyRequestRows);
   }
   return rows;
 }
