@@ -26,6 +26,9 @@ net = [
     "cmux-transport/local-networks",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-rd-proto = { path = "../cmux-rd-proto", optional = true }
 libc = { version = "0.2", optional = true }

@@ -36,11 +36,10 @@ export function modelEndpointBackend(
   target: AddTarget,
   { revision, preset }: { revision?: string; preset?: string },
 ) {
-  return {
-    ...endpointBackend(draft, target),
-    ...(preset ? { preset } : {}),
-    ...(revision ? { edit: revision } : {}),
-  };
+  const out: ReturnType<typeof endpointBackend> & { preset?: string; edit?: string } = endpointBackend(draft, target);
+  if (preset) out.preset = preset;
+  if (revision) out.edit = revision;
+  return out;
 }
 
 /** The brand mark a connection shows (agentBrands.generated.ts names). */

@@ -96,12 +96,15 @@ export function settingsAskCall(tool: Tool): Omit<GitHubConnectNeed, "callId"> |
   const scope = rawScope.replace(GITHUB_URL_PREFIX_RE, "").replace(TRAILING_SLASH_RE, "");
   const why = text("why", "reason", "message", "text")?.slice(0, MAX_WHY);
   const slash = scope.indexOf("/");
-  const names = isGitHubRepo(scope)
-    ? { repo: scope, org: slash < 0 ? scope : scope.slice(0, slash) }
-    : isGitHubOwner(scope)
-      ? { org: scope }
-      : {};
-  return { reason: "asked", ...names, ...(why && { why }) };
+  const out: Omit<GitHubConnectNeed, "callId"> = { reason: "asked" };
+  if (isGitHubRepo(scope)) {
+    out.repo = scope;
+    out.org = slash < 0 ? scope : scope.slice(0, slash);
+  } else if (isGitHubOwner(scope)) {
+    out.org = scope;
+  }
+  if (why) out.why = why;
+  return out;
 }
 
 /// A GitHub repository's full name as GitHub allows it (an owner of up to 39 letters, digits and
@@ -233,7 +236,8 @@ function structuredNeed(value: unknown): { reason: GitHubConnectReason; repo?: s
   const reason =
     reasonOf(typeof error.detail === "string" ? error.detail : undefined, deny) ??
     reasonOf(typeof error.code === "string" ? error.code : undefined, deny);
-  return reason ? { reason, ...(typeof error.repo === "string" && { repo: error.repo }) } : undefined;
+  if (!reason) return undefined;
+  return typeof error.repo === "string" ? { reason, repo: error.repo } : { reason };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

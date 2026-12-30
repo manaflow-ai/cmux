@@ -18,6 +18,9 @@ build = "build.rs"
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-json.workspace = true
 cmux-tcp-listeners.workspace = true

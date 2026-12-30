@@ -85,8 +85,14 @@ export function newTabStart(
 /// UniiChat (default_harness.rs). New Tab then starts on no agent, so its Add harness setup shows
 /// instead of a first tab signed out of UniiChat (onboarding probe 2026-11-22).
 export function listedNoDefault(catalog: AcpmuxSnapshot["catalog"]): boolean {
-  const listed = catalog.filter((entry) => !entry.folder);
-  return listed.length > 0 && listed.every((entry) => entry.noDefault === true);
+  let sawListed = false;
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i]!;
+    if (entry.folder) continue;
+    if (entry.noDefault !== true) return false;
+    sawListed = true;
+  }
+  return sawListed;
 }
 
 /// `snapshot` with the catalog's default model for its agent when it names none (or only the
@@ -117,11 +123,14 @@ export function newTabChipSnapshot(snapshot: AcpmuxSnapshot, catalog: PickerCata
   const model = entry?.defaultModel;
   if (!model) return snapshot;
   const name = entry.models.find((choice) => choice.id === model)?.name ?? model;
-  const sessionCatalog = snapshot.catalog.map((agent) =>
-    agent.id === harness && !agent.models.some((choice) => choice.id === model)
-      ? { ...agent, models: [...agent.models, { id: model, name }] }
-      : agent,
-  );
+  let sessionCatalog = snapshot.catalog;
+  for (let i = 0; i < snapshot.catalog.length; i += 1) {
+    const agent = snapshot.catalog[i]!;
+    if (agent.id === harness && !agent.models.some((choice) => choice.id === model)) {
+      if (sessionCatalog === snapshot.catalog) sessionCatalog = snapshot.catalog.slice();
+      sessionCatalog[i] = { ...agent, models: [...agent.models, { id: model, name }] };
+    }
+  }
   return { ...snapshot, catalog: sessionCatalog, summary: { ...summary, model, confirmedModel: model } };
 }
 

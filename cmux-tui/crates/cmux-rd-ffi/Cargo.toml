@@ -11,6 +11,7 @@ description = "C ABI of the cmux remote desktop viewer core: cmux.rd/1 bytes in,
 
 
 [lib]
+doctest = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
