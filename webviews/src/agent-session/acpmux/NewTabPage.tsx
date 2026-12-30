@@ -460,12 +460,35 @@ export function NewTabPage({
         : [],
     [open, query, kind, omnibar, recent],
   );
-  useEffect(() => setSelected(defaultRow(rows, kind, query)), [rows, kind, query]);
-  useEffect(() => {
+  const [trackedSelection, setTrackedSelection] = useState(() => ({ rows, kind, query }));
+  if (trackedSelection.rows !== rows || trackedSelection.kind !== kind || trackedSelection.query !== query) {
+    setTrackedSelection({ rows, kind, query });
+    const nextSelected = defaultRow(rows, kind, query);
+    if (selected !== nextSelected) setSelected(nextSelected);
+  }
+  useLayoutEffect(() => {
+    const listEl = list.current;
     // Rows past the window's edge draw in the host; the invisible list never scrolls the page.
-    if (list.current?.hasAttribute("data-escaped")) return;
-    if (isPageHidden(list.current?.ownerDocument)) return;
-    list.current?.querySelector<HTMLElement>(`#acpmux-omni-${selected}`)?.scrollIntoView?.({ block: "nearest" });
+    if (!listEl || listEl.hasAttribute("data-escaped")) return;
+    const doc = listEl.ownerDocument;
+    const scrollSelected = () => {
+      if (isPageHidden(doc) || list.current?.hasAttribute("data-escaped")) return false;
+      list.current?.querySelector<HTMLElement>(`#acpmux-omni-${selected}`)?.scrollIntoView?.({ block: "nearest" });
+      return true;
+    };
+    if (scrollSelected()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      scrollSelected();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [selected]);
   // A pane without a known folder names none rather than showing "No folder".
   const selectedProject = projectCwd ? projectLabel(projectCwd) : undefined;

@@ -3,6 +3,7 @@ import { AskCode, AskExpand, AskTitle, AskWell } from "./permissions/AskCard";
 import { useAskExpand, useProposedFiles } from "./permissions/askState";
 import { ALLOW_KEY, ALWAYS_KEY, DENY_KEY, type CardKey } from "./permissions/cardKeys";
 import { KeyHint } from "../../ui/KeyHint";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../ui/Menu";
 import { ChevronDown } from "./conversation/icons";
 import { Markdown } from "./conversation/Markdown";
@@ -356,16 +357,57 @@ export function PermissionCard({
     return () => draftListener.current?.(false);
   }, [fieldOpen]);
   // Opened by the person's own click or key, so the field takes the keyboard.
-  useEffect(() => {
-    if (fieldOpen) field.current?.focus();
+  useLayoutEffect(() => {
+    if (!fieldOpen) return;
+    const input = field.current;
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusField = () => {
+      if (isPageHidden(doc)) return false;
+      input.focus();
+      return true;
+    };
+    if (focusField()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusField();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [fieldOpen]);
   const group = useRef<HTMLFieldSetElement>(null);
   /// Set when the field closes without sending: the keyboard goes back to Deny.
   const backToOpener = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (fieldOpen || !backToOpener.current) return;
     backToOpener.current = false;
-    group.current?.querySelector<HTMLElement>("[data-feedback-opener]")?.focus();
+    const host = group.current;
+    if (!host) return;
+    const doc = host.ownerDocument;
+    const focusOpener = () => {
+      if (isPageHidden(doc)) return false;
+      host.querySelector<HTMLElement>("[data-feedback-opener]")?.focus();
+      return true;
+    };
+    if (focusOpener()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusOpener();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [fieldOpen]);
   const closeFeedback = () => {
     if (writing?.sending) return;

@@ -79,7 +79,7 @@ export function ImageViewer({
   const [view, setView] = useState<View>(FIT);
   // The view a pinch started from, read by the gesture listener (registered once).
   const viewRef = useRef(view);
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewRef.current = view;
   }, [view]);
   const [copied, setCopied] = useState<"copied" | "failed" | undefined>();
@@ -127,10 +127,17 @@ export function ImageViewer({
     };
   }, []);
 
+  const [trackedImage, setTrackedImage] = useState(() => ({ clampedIndex, src: image?.src }));
+  if (trackedImage.clampedIndex !== clampedIndex || trackedImage.src !== image?.src) {
+    setTrackedImage({ clampedIndex, src: image?.src });
+    if (view !== FIT) setView(FIT);
+    if (copied !== undefined) setCopied(undefined);
+    if (failed !== undefined) setFailed(undefined);
+  }
   const mounted = useRef(true);
   const copyGeneration = useRef(0);
   const actionGeneration = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     copyGeneration.current += 1;
     actionGeneration.current += 1;
     clearTimeout(copyTimer.current);
@@ -138,9 +145,6 @@ export function ImageViewer({
     stopPress.current?.();
     stopPress.current = undefined;
     drag.current = undefined;
-    setView(FIT);
-    setCopied(undefined);
-    setFailed(undefined);
   }, [clampedIndex, image?.src]);
   useEffect(() => {
     mounted.current = true;
