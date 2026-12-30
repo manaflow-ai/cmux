@@ -286,9 +286,8 @@ mod tests {
         bad[last] ^= 0xff;
         assert!(!gzip_decompress_into_bounded(&bad, sample.len(), &mut out));
         // Extended gzip header flags (FNAME) fall back to GzDecoder cleanly.
-        let mut flagged = flate2::GzBuilder::new()
-            .filename("snapshot")
-            .write(Vec::new(), flate2::Compression::fast());
+        let mut flagged =
+            flate2::GzBuilder::new().filename("snapshot").write(Vec::new(), Compression::fast());
         flagged.write_all(b"with-fname-header").unwrap();
         let flagged_bytes = flagged.finish().unwrap();
         assert!(gzip_decompress_into_bounded(&flagged_bytes, 64, &mut out));
