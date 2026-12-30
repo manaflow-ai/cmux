@@ -99,6 +99,7 @@ export function useCloudChatRecovery({
   const [trackedIdentity, setTrackedIdentity] = useState(() => ({ identity, session }));
   if (trackedIdentity.identity !== identity || trackedIdentity.session !== session) {
     setTrackedIdentity({ identity, session });
+    if (state !== undefined) setState(undefined);
     if (resuming) setResuming(false);
     if (error) setError(false);
   }
