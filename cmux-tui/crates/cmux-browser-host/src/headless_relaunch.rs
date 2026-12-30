@@ -248,7 +248,7 @@ impl HeadlessSource {
                     live.open_tab(&params, None, overrides.get(&stable).cloned()).ok()
                 })
                 .flatten()
-                .and_then(|v| v["targetId"].as_str().map(str::to_owned));
+                .and_then(|v| v.get("targetId").and_then(Value::as_str).map(str::to_owned));
             match reopened {
                 Some(real) => moved.push((stable, real)),
                 None => gone.push(stable),

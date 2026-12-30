@@ -243,11 +243,13 @@ pub fn parse_listening(table: &str, port: u16) -> Vec<u64> {
         .lines()
         .skip(1)
         .filter_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let local = fields.get(1)?;
+            let mut fields = line.split_whitespace();
+            let local = fields.nth(1)?;
             let local_port = u16::from_str_radix(local.rsplit(':').next()?, 16).ok()?;
-            (local_port == port && *fields.get(3)? == "0A").then_some(())?;
-            fields.get(9)?.parse().ok()
+            if local_port != port || fields.nth(1)? != "0A" {
+                return None;
+            }
+            fields.nth(5)?.parse().ok()
         })
         .collect()
 }
@@ -270,7 +272,9 @@ fn holders(inodes: &[u64]) -> (usize, Vec<Option<(crate::egress_holders::Holder,
         for fd in fds.flatten() {
             let Ok(link) = std::fs::read_link(fd.path()) else { continue };
             if let Some(at) = wanted.iter().position(|w| link.as_os_str() == w.as_str()) {
-                held[at] = true;
+                if let Some(slot) = held.get_mut(at) {
+                    *slot = true;
+                }
                 holds = true;
             }
         }

@@ -100,13 +100,16 @@ impl Route {
         match self {
             Route::Agent { machine: Some(m), harness, session, message } => {
                 let seg = m.segment();
-                let cap = "/m/".len()
-                    + seg.len()
-                    + "/agent/".len()
-                    + harness.len()
-                    + 1
-                    + session.len()
-                    + message.as_ref().map_or(0, |v| "?message=".len() + v.len());
+                let cap = "/m/"
+                    .len()
+                    .saturating_add(seg.len())
+                    .saturating_add("/agent/".len())
+                    .saturating_add(harness.len())
+                    .saturating_add(1)
+                    .saturating_add(session.len())
+                    .saturating_add(
+                        message.as_ref().map_or(0, |v| "?message=".len().saturating_add(v.len())),
+                    );
                 let mut out = String::with_capacity(cap);
                 out.push_str("/m/");
                 out.push_str(seg);
@@ -121,11 +124,14 @@ impl Route {
                 Some(out)
             }
             Route::Agent { machine: None, harness, session, message } => {
-                let cap = "/deeplink/agent?harness=".len()
-                    + harness.len()
-                    + "&session=".len()
-                    + session.len()
-                    + message.as_ref().map_or(0, |v| "&message=".len() + v.len());
+                let cap = "/deeplink/agent?harness="
+                    .len()
+                    .saturating_add(harness.len())
+                    .saturating_add("&session=".len())
+                    .saturating_add(session.len())
+                    .saturating_add(
+                        message.as_ref().map_or(0, |v| "&message=".len().saturating_add(v.len())),
+                    );
                 let mut out = String::with_capacity(cap);
                 out.push_str("/deeplink/agent?harness=");
                 out.push_str(harness);
@@ -139,8 +145,13 @@ impl Route {
             }
             Route::Workspace { machine: Some(m), workspace } => {
                 let seg = m.segment();
-                let mut out =
-                    String::with_capacity("/m/".len() + seg.len() + "/ws/".len() + workspace.len());
+                let mut out = String::with_capacity(
+                    "/m/"
+                        .len()
+                        .saturating_add(seg.len())
+                        .saturating_add("/ws/".len())
+                        .saturating_add(workspace.len()),
+                );
                 out.push_str("/m/");
                 out.push_str(seg);
                 out.push_str("/ws/");
@@ -271,17 +282,17 @@ fn single(query: &str, key: &str, ok: &dyn Fn(&str) -> bool) -> Option<String> {
         return None;
     }
     let normalized = normalize_query(query);
-    let mut found: Option<Option<String>> = None;
+    let mut found: Option<Option<std::borrow::Cow<'_, str>>> = None;
     for pair in normalized.split('&') {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         if decode_cow(k).as_deref() == Some(key) {
             if found.is_some() {
                 return None;
             }
-            found = Some(decode(v));
+            found = Some(decode_cow(v));
         }
     }
-    found.flatten().filter(|v| ok(v))
+    found.flatten().filter(|v| ok(v)).map(std::borrow::Cow::into_owned)
 }
 
 /// `cmux` or a build's `cmux-<tag>` scheme.
