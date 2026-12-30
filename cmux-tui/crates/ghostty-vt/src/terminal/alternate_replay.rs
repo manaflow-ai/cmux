@@ -67,7 +67,9 @@ impl Terminal {
         if primary.len().saturating_add(separator).saturating_add(active.len()) > max_bytes {
             return Ok(None);
         }
-        let mut text = String::with_capacity(primary.len() + separator + active.len());
+        let mut text = String::with_capacity(
+            primary.len().saturating_add(separator).saturating_add(active.len()),
+        );
         text.push_str(&primary);
         if separator != 0 {
             text.push('\n');

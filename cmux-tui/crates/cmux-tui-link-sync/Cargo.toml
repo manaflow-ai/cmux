@@ -22,8 +22,8 @@ base64.workspace = true
 cmux-build-space.workspace = true
 cmux-bytes.workspace = true
 cmux-cloud-start-core.workspace = true
-cmux-config.workspace = true
-cmux-egress.workspace = true
+cmux-config = { path = "../cmux-config", default-features = false }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
 cmux-git.workspace = true
 cmux-json.workspace = true
 cmux-live-sync.workspace = true
@@ -31,7 +31,7 @@ cmux-process.workspace = true
 cmux-projection.workspace = true
 cmux-sync.workspace = true
 cmux-tui-git.workspace = true
-cmux-tui-platform.workspace = true
+cmux-tui-platform = { path = "../cmux-tui-platform", default-features = false }
 cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 cmux-unix-socket.workspace = true
 crossbeam-channel.workspace = true
@@ -58,8 +58,8 @@ zstd.workspace = true
 [target.'cfg(unix)'.dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 cmux-build-space = { workspace = true, features = ["testing"] }
-cmux-egress = { workspace = true, features = ["capture"] }
-cmux-tui-platform = { workspace = true, features = ["test-support"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
+cmux-tui-platform = { path = "../cmux-tui-platform", default-features = false, features = ["test-support"] }
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
 http.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -79,9 +79,21 @@ impl Find {
         let before = self.current_match();
         self.matches = search(rows, &self.query);
         self.stale = false;
-        let keep = before.and_then(|b| self.matches.iter().position(|m| *m == b));
+        let keep = before.and_then(|b| {
+            let idx = self.matches.partition_point(|m| m.row < b.row);
+            self.matches
+                .get(idx..)
+                .into_iter()
+                .flatten()
+                .take_while(|m| m.row == b.row)
+                .position(|m| *m == b)
+                .map(|off| idx.saturating_add(off))
+        });
         self.current = keep
-            .or_else(|| self.matches.iter().position(|m| m.row >= from_row))
+            .or_else(|| {
+                let idx = self.matches.partition_point(|m| m.row < from_row);
+                (idx < self.matches.len()).then_some(idx)
+            })
             .unwrap_or(self.matches.len().saturating_sub(1));
     }
 
@@ -122,39 +134,143 @@ fn fold(s: &str) -> String {
     out
 }
 
+/// Finds the next ASCII case-insensitive match of lowercased `needle` in `haystack` starting at
+/// `from`. Both slices are ASCII and `needle` is non-empty and already lowercased.
+fn find_ascii_ci(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const CASE_BIT: u64 = 0x2020_2020_2020_2020;
+
+    let nlen = needle.len();
+    let last_start = haystack.len().checked_sub(nlen)?;
+    if from > last_start {
+        return None;
+    }
+    let first = *needle.first()?;
+    let first_is_alpha = first.is_ascii_lowercase();
+    let tail = needle.get(1..).unwrap_or_default();
+    let splat = u64::from_ne_bytes([first; 8]);
+    let mask = if first_is_alpha { CASE_BIT } else { 0 };
+    let search_end = last_start.saturating_add(1);
+    let search = haystack.get(from..search_end).unwrap_or_default();
+    let mut base = from;
+    let mut chunks = search.chunks_exact(8);
+    for chunk in &mut chunks {
+        let Ok(arr) = <[u8; 8]>::try_from(chunk) else {
+            break;
+        };
+        let word = u64::from_le_bytes(arr) | mask;
+        let x = word ^ splat;
+        let mut hits = x.wrapping_sub(LO) & !x & HI;
+        while hits != 0 {
+            let off = usize::try_from(hits.trailing_zeros() >> 3).unwrap_or(0);
+            let pos = base.saturating_add(off);
+            if haystack
+                .get(pos.saturating_add(1)..pos.saturating_add(nlen))
+                .is_some_and(|slice| slice.eq_ignore_ascii_case(tail))
+            {
+                return Some(pos);
+            }
+            hits &= hits.wrapping_sub(1);
+        }
+        base = base.saturating_add(8);
+    }
+    for (off, &b) in chunks.remainder().iter().enumerate() {
+        let head_matches = if first_is_alpha { (b | 0x20) == first } else { b == first };
+        if head_matches {
+            let pos = base.saturating_add(off);
+            if haystack
+                .get(pos.saturating_add(1)..pos.saturating_add(nlen))
+                .is_some_and(|slice| slice.eq_ignore_ascii_case(tail))
+            {
+                return Some(pos);
+            }
+        }
+    }
+    None
+}
+
+fn search_unicode_row(
+    row: usize,
+    text: &str,
+    needle: &str,
+    folded: &mut String,
+    col_at: &mut Vec<usize>,
+    end_col: &mut Vec<usize>,
+    out: &mut Vec<Match>,
+) {
+    folded.clear();
+    for c in text.chars() {
+        fold_char(c, folded);
+    }
+    if !folded.contains(needle) {
+        return;
+    }
+    // Only build column maps on rows that actually matched.
+    folded.clear();
+    col_at.clear();
+    end_col.clear();
+    let mut col = 0;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        let at = folded.len();
+        fold_char(c, folded);
+        for _ in at..folded.len() {
+            col_at.push(col);
+            end_col.push(col.saturating_add(w));
+        }
+        col = col.saturating_add(w);
+    }
+    for (start, _) in folded.match_indices(needle) {
+        let last = start.saturating_add(needle.len()).saturating_sub(1);
+        let (Some(&s), Some(&e)) = (col_at.get(start), end_col.get(last)) else {
+            continue;
+        };
+        out.push(Match { row, start: s, end: e.max(s.saturating_add(1)) });
+    }
+}
+
 /// Every match of `query` in `rows`, in reading order, as display columns.
 pub fn search(rows: &[String], query: &str) -> Vec<Match> {
     let needle = fold(query);
     if needle.trim().is_empty() {
         return Vec::new();
     }
+    let needle_ascii = needle.is_ascii();
+    let needle_bytes = needle.as_bytes();
     let mut out = Vec::new();
     let mut folded = String::new();
     // Per folded byte: the display column its char starts at; one extra entry for the end.
     let mut col_at: Vec<usize> = Vec::new();
     let mut end_col: Vec<usize> = Vec::new();
     for (row, text) in rows.iter().enumerate() {
-        folded.clear();
-        col_at.clear();
-        end_col.clear();
-        let mut col = 0;
-        for c in text.chars() {
-            let w = c.width().unwrap_or(0);
-            let at = folded.len();
-            fold_char(c, &mut folded);
-            for _ in at..folded.len() {
-                col_at.push(col);
-                end_col.push(col.saturating_add(w));
-            }
-            col = col.saturating_add(w);
-        }
-        for (start, _) in folded.match_indices(needle.as_str()) {
-            let last = start.saturating_add(needle.len()).saturating_sub(1);
-            let (Some(&s), Some(&e)) = (col_at.get(start), end_col.get(last)) else {
+        if needle_ascii && text.is_ascii() {
+            let hay = text.as_bytes();
+            let Some(first_hit) = find_ascii_ci(hay, needle_bytes, 0) else {
                 continue;
             };
-            out.push(Match { row, start: s, end: e.max(s.saturating_add(1)) });
+            if hay.iter().all(|&b| (0x20..=0x7E).contains(&b)) {
+                let mut pos = first_hit;
+                loop {
+                    let end = pos.saturating_add(needle_bytes.len());
+                    out.push(Match { row, start: pos, end: end.max(pos.saturating_add(1)) });
+                    match find_ascii_ci(hay, needle_bytes, end) {
+                        Some(next) => pos = next,
+                        None => break,
+                    }
+                }
+                continue;
+            }
         }
+        search_unicode_row(
+            row,
+            text,
+            needle.as_str(),
+            &mut folded,
+            &mut col_at,
+            &mut end_col,
+            &mut out,
+        );
     }
     out
 }

@@ -11,9 +11,23 @@ final class RemoteStateCard: NSView {
     var onCancel: (() -> Void)?
     var onClose: (() -> Void)?
 
+    struct RenderKey: Equatable {
+        let overlay: RemotePaneOverlay
+        let host: String
+        let viaCloudTunnel: Bool
+        let reconnecting: Bool
+        let bundleID: ObjectIdentifier
+        let primary: CGColor
+        let secondary: CGColor
+        let attention: CGColor
+        let selection: CGColor
+        let hover: CGColor
+    }
+
     let surface = Glass.makeOverlayPanel(cornerRadius: Metrics.surfaceCornerRadius, tone: .neutralGlass(.transient))
     private let column = NSStackView()
-    private var content: [NSView] = []
+    private(set) var content: [NSView] = []
+    private(set) var appliedRenderKey: RenderKey?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -41,11 +55,28 @@ final class RemoteStateCard: NSView {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
+        if surface.frame != bounds { surface.frame = bounds }
     }
 
     func configure(overlay: RemotePaneOverlay, host: String, viaCloudTunnel: Bool = false, reconnecting: Bool = false,
                    colors: RemotePaneColors) {
+        var nextKey: RenderKey?
+        performWithTheme {
+            nextKey = RenderKey(
+                overlay: overlay,
+                host: host,
+                viaCloudTunnel: viaCloudTunnel,
+                reconnecting: reconnecting,
+                bundleID: ObjectIdentifier(Bundle.localizedModule),
+                primary: colors.textPrimary.cgColor,
+                secondary: colors.textSecondary.cgColor,
+                attention: colors.attention.cgColor,
+                selection: colors.selectionFill.cgColor,
+                hover: colors.hoverFill.cgColor
+            )
+        }
+        if let nextKey, appliedRenderKey == nextKey, !content.isEmpty { return }
+        appliedRenderKey = nextKey
         for view in content { column.removeArrangedSubview(view); view.removeFromSuperview() }
         let spec = Self.spec(for: overlay, host: host, viaCloudTunnel: viaCloudTunnel, reconnecting: reconnecting)
         let icon: NSView = spec.spinner ? Self.spinner() : {

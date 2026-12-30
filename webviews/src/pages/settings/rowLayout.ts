@@ -88,7 +88,9 @@ export function readLayout(value: unknown): Layout | null {
   const slots = new Set<Slot>();
   const seen = new Set<Token>();
   const lines: TextToken[][] = [];
-  for (const line of value.slice(0, MAX_LINES)) {
+  const lineLimit = Math.min(value.length, MAX_LINES);
+  for (let lineIndex = 0; lineIndex < lineLimit; lineIndex += 1) {
+    const line = value[lineIndex];
     if (!Array.isArray(line)) continue;
     const out: TextToken[] = [];
     let named = false;
@@ -110,18 +112,23 @@ export function readLayout(value: unknown): Layout | null {
 
 /** The value to store: the icon before the name, working and progress after line one's text. */
 export function writeLayout(layout: Layout): Token[][] {
-  const lines = layout.lines.filter((line, index) => index === 0 || line.length > 0).slice(0, MAX_LINES);
-  return lines.map((line, index) => {
-    if (index > 0) return [...line];
-    const has = (slot: Slot) => layout.slots.has(slot);
-    return [
-      ...(has("icon") ? (["icon"] as Token[]) : []),
-      "name",
-      ...line,
-      ...(has("working") ? (["working"] as Token[]) : []),
-      ...(has("progress") ? (["progress"] as Token[]) : []),
-    ];
-  });
+  const out: Token[][] = [];
+  for (let i = 0; i < layout.lines.length && out.length < MAX_LINES; i += 1) {
+    const line = layout.lines[i]!;
+    if (i > 0 && line.length === 0) continue;
+    if (out.length === 0) {
+      const first: Token[] = [];
+      if (layout.slots.has("icon")) first.push("icon");
+      first.push("name");
+      for (let j = 0; j < line.length; j += 1) first.push(line[j]!);
+      if (layout.slots.has("working")) first.push("working");
+      if (layout.slots.has("progress")) first.push("progress");
+      out.push(first);
+    } else {
+      out.push(line.slice());
+    }
+  }
+  return out;
 }
 
 export function usedTokens(layout: Layout): Set<TextToken> {
@@ -164,7 +171,11 @@ export function removeToken(layout: Layout, at: Place): Layout {
 
 /** Line `line` and its tokens removed; line one stays (it holds the name), so it only empties. */
 export function removeLine(layout: Layout, line: number): Layout {
-  if (line === 0) return { slots: layout.slots, lines: [[], ...layout.lines.slice(1)] };
+  if (line === 0) {
+    const next: TextToken[][] = [[]];
+    for (let i = 1; i < layout.lines.length; i += 1) next.push(layout.lines[i]!);
+    return { slots: layout.slots, lines: next };
+  }
   return withLines(
     layout,
     layout.lines.filter((_, index) => index !== line),

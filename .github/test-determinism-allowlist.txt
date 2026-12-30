@@ -357,7 +357,7 @@ scripts/cmux-next/tests/pages-size-open-bench.sh	git-write-without-fixture	a Lin
 # until the tab dwell and the gate's thread start take an injected clock or a start hook. Found when the full scan
 # ran on base (cmux-next CI guard group, 07:36Z 2026-11-12, after #41805).
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/HoverLoadsTabTests.swift	sleep-then-assert	absence check: a pointer that only crosses a tab makes no page; needs an injected dwell clock
-Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/WebKitSetupGateRecheckTests.swift	sleep-then-assert	absence check: a wedged probe starts no second thread; needs a thread-start hook
+Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/WebKitSetupGateRecheckTests.swift	sleep-then-assert	absence check: a wedged probe starts no second thread; needs a thread-start hook
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/StartingPaneInputCancelTests.swift	sleep-then-assert	each pause follows an awaited cancel or close; the assert is that no second or stray cancel arrives, an absence that has no signal to wait on
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/StartingPaneOtherClosesTests.swift	assert-on-duration	a validity guard, not a latency claim: held keys leave by themselves after 3 s, so a run slower than 2.8 s proves nothing and must say so
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/ChatKeepsRowsWhileAwayTests.swift	sleep-then-assert	the blip length and the wait past the 150 ms threshold are the behavior under test; the assert is that no line ever showed, an absence with no signal to wait on

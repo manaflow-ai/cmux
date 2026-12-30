@@ -55,6 +55,7 @@ export type WhoAmIFetch = (shareId: string) => Promise<WhoAmI>;
 
 const ANONYMOUS: WhoAmI = { signedIn: false };
 const SHARE_PATH_RE = /^\/([gi])\/([^/]+)\/?$/;
+const HASH_PREFIX_RE = /^#/;
 const WS_RUN_RE = /\s+/g;
 const LINE_BREAK_RE = /[\r\n]/;
 const HEX = "0123456789abcdef";
@@ -126,13 +127,13 @@ export function takeGuestLink(location: Location, history: History, storage: Sto
   const match = SHARE_PATH_RE.exec(location.pathname);
   const shareId = match?.[2];
   if (!shareId || !ID.test(shareId)) return undefined;
-  const fragment = location.hash.replace(/^#/, "");
+  const fragment = location.hash.replace(HASH_PREFIX_RE, "");
   if (location.hash) history.replaceState(history.state, "", location.pathname + location.search);
   // An invite has no secret: whatever a fragment holds is dropped, never kept.
   if (match[1] === "i") return { shareId, invite: true };
   if (ID.test(fragment)) storage.setItem(key(shareId, "secret"), fragment);
   const secret = storage.getItem(key(shareId, "secret")) ?? undefined;
-  return { shareId, ...(secret ? { secret } : {}) };
+  return secret ? { shareId, secret } : { shareId };
 }
 
 /** This tab's redeem attempt for the share: made once (128 random bits), reused on every retry. */
@@ -239,7 +240,7 @@ const join =
     const body = (await response.json().catch(() => ({}))) as Record<string, any>;
     if (response.ok && typeof body.guest_id === "string") {
       const joinedAs = role(body.role, path === "accept");
-      return { ok: true, guestId: body.guest_id, ...(joinedAs ? { role: joinedAs } : {}) };
+      return joinedAs ? { ok: true, guestId: body.guest_id, role: joinedAs } : { ok: true, guestId: body.guest_id };
     }
     const code = String(body.error?.code ?? body.error ?? body.code ?? "");
     return { ok: false, error: KNOWN.has(code) ? (code as RedeemError) : "failed" };
@@ -277,7 +278,10 @@ export const whoamiOverFetch =
       if (body.signed_in !== true || !name) return ANONYMOUS;
       const avatar = avatarUrl(body.avatar_url);
       const linkRole = role(body.role, false);
-      return { signedIn: true, name, ...(avatar ? { avatarUrl: avatar } : {}), ...(linkRole ? { linkRole } : {}) };
+      const result: Extract<WhoAmI, { signedIn: true }> = { signedIn: true, name };
+      if (avatar) result.avatarUrl = avatar;
+      if (linkRole) result.linkRole = linkRole;
+      return result;
     } catch {
       return ANONYMOUS;
     }

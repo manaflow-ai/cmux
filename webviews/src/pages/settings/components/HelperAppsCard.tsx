@@ -9,7 +9,8 @@
 // action, and when a helper's badge changes (`cmux.settings.helpers.changed`); it does not poll. A
 // helper with a badge on its tabs shows their counts added beside its name.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useRevealWhenVisible } from "./useRevealWhenVisible";
 import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
 import type { HelperAppsAction, HelperAppWire } from "../ops";
@@ -26,9 +27,7 @@ export function HelperAppsCard({ reveal = false }: { reveal?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const card = useRef<HTMLElement>(null);
   const drawn = query.isFetched;
-  useLayoutEffect(() => {
-    if (drawn && reveal) card.current?.scrollIntoView?.({ block: "start" });
-  }, [drawn, reveal]);
+  useRevealWhenVisible(card, drawn && reveal);
   const helpers = state?.available ? (state.helpers ?? []) : [];
   const run = (action: HelperAppsAction | "folder", helper?: HelperAppWire) => {
     setBusy(true);

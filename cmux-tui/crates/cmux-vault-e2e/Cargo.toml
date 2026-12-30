@@ -24,6 +24,9 @@ crypto = [
     "dep:sha2",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 base64 = "0.22"
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }

@@ -64,7 +64,7 @@ impl StoreFirst {
     /// learned stays).
     pub fn refresh(&self) -> usize {
         let mut learned = self.learned.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut new = 0;
+        let mut new = 0usize;
         while self.link.attached() {
             let since = learned.1;
             let Ok((epoch, files)) = self.link.stored(since) else { break };
@@ -79,11 +79,11 @@ impl StoreFirst {
             if files.is_empty() {
                 break;
             }
-            learned.1 += files.len() as u32;
+            learned.1 = learned.1.saturating_add(u32::try_from(files.len()).unwrap_or(u32::MAX));
             let mut ids = self.ids.write().unwrap_or_else(PoisonError::into_inner);
             for (entry, oid) in files {
                 if ids.insert(entry, oid).is_none() {
-                    new += 1;
+                    new = new.saturating_add(1);
                 }
             }
         }

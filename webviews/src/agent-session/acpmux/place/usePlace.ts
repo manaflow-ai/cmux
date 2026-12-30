@@ -45,7 +45,13 @@ export interface PlaceClaims {
 export function placeActions(session: string, say?: (text: string) => void, claims?: () => PlaceClaims): PlaceActions {
   const fail = refusal(say);
   const run = (payload: Record<string, unknown>) => void callNative("action.run", { ...payload, session }).catch(fail);
-  const carried = () => (claims ? { ...claims() } : {});
+  const withClaims = (base: Record<string, unknown>) => {
+    if (!claims) return base;
+    const { queued, hasDraft } = claims();
+    base.queued = queued;
+    base.hasDraft = hasDraft;
+    return base;
+  };
   // Cloud v2 (cloudV2Place.ts): the bridge moves chats, so a pick or a Retry is asked of it first; one that is not
   // its own (Cloud v2 off, the app's own Cloud chat) is the app's as before.
   // `payload` is read at the pick (the queue and draft as they are then), and with Cloud v2 off the app is asked
@@ -60,10 +66,10 @@ export function placeActions(session: string, say?: (text: string) => void, clai
     );
   };
   return {
-    setMode: (mode) => orApp(() => cloudV2SetMode(session, mode), { id: "chatPlace.set", mode, ...carried() }),
+    setMode: (mode) => orApp(() => cloudV2SetMode(session, mode), withClaims({ id: "chatPlace.set", mode })),
     setPriority: (priority) => run({ id: "chatPriority.set", priority }),
     cancel: () => run({ id: "chatMove.cancel" }),
-    retry: () => orApp(() => cloudV2Retry(session), { id: "chatMove.retry", ...carried() }),
+    retry: () => orApp(() => cloudV2Retry(session), withClaims({ id: "chatMove.retry" })),
   };
 }
 
@@ -71,14 +77,15 @@ export function evacuateActions(say?: (text: string) => void): EvacuateActions {
   const fail = refusal(say);
   return {
     evacuate: (sessions) =>
-      void callNative("action.run", { id: "cloudEvacuate", ...(sessions ? { sessions: [...sessions] } : {}) }).catch(
-        fail,
-      ),
+      void callNative(
+        "action.run",
+        sessions ? { id: "cloudEvacuate", sessions: [...sessions] } : { id: "cloudEvacuate" },
+      ).catch(fail),
     bringBack: (sessions) =>
-      void callNative("action.run", {
-        id: "cloudBringBackAll",
-        ...(sessions ? { sessions: [...sessions] } : {}),
-      }).catch(fail),
+      void callNative(
+        "action.run",
+        sessions ? { id: "cloudBringBackAll", sessions: [...sessions] } : { id: "cloudBringBackAll" },
+      ).catch(fail),
     cancelEvacuate: () => void callNative("action.run", { id: "cloudEvacuate.cancel" }).catch(fail),
     // A row names its chat in `sessions`: `session` is the tab's own chat, which the app refuses once the tab shows another.
     setMode: (session, mode) =>

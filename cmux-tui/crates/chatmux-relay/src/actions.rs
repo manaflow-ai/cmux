@@ -96,9 +96,9 @@ fn relative_path_escapes(raw_path: &str) -> bool {
                 if depth == 0 {
                     return true;
                 }
-                depth -= 1;
+                depth = depth.saturating_sub(1);
             }
-            _ => depth += 1,
+            _ => depth = depth.saturating_add(1),
         }
     }
     false
@@ -127,9 +127,7 @@ pub fn validate_request_path(value: &str) -> Result<(), String> {
         return Err("ambiguous leading path separators are not accepted".to_owned());
     }
     if cfg!(windows) {
-        let drive_relative = value.len() >= 2
-            && value.as_bytes()[1] == b':'
-            && value.as_bytes()[0].is_ascii_alphabetic()
+        let drive_relative = matches!(value.as_bytes(), [first, b':', ..] if first.is_ascii_alphabetic())
             && !Path::new(value).is_absolute();
         if drive_relative {
             return Err("drive-relative paths are not accepted".to_owned());
@@ -357,7 +355,7 @@ fn open_dir_no_symlinks(path: &Path, create_missing: bool) -> Result<std::fs::Fi
     use std::os::fd::FromRawFd as _;
     use std::os::unix::ffi::OsStrExt as _;
 
-    let root = std::ffi::CString::new("/").expect("root has no NUL");
+    let root = c"/";
     let root_fd =
         unsafe { libc::open(root.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
     if root_fd < 0 {
@@ -434,7 +432,7 @@ fn open_beneath(
         return anchor.try_clone().map_err(HostError::Io);
     }
     let mut current = anchor.try_clone()?;
-    for name in &parts[..parts.len() - 1] {
+    for name in parts.get(..parts.len().saturating_sub(1)).unwrap_or_default() {
         let name = std::ffi::CString::new(name.as_bytes())
             .map_err(|_| HostError::Refusal("path contains an embedded NUL byte".to_owned()))?;
         let mut fd = unsafe {
@@ -467,7 +465,8 @@ fn open_beneath(
         }
         current = unsafe { std::fs::File::from_raw_fd(fd) };
     }
-    let name = std::ffi::CString::new(parts.last().expect("nonempty").as_bytes())
+    let last = parts.last().ok_or_else(|| HostError::Refusal("path is empty".to_owned()))?;
+    let name = std::ffi::CString::new(last.as_bytes())
         .map_err(|_| HostError::Refusal("path contains an embedded NUL byte".to_owned()))?;
     let fd = unsafe {
         libc::openat(
@@ -795,15 +794,60 @@ pub struct TruncatedOutput {
 }
 
 pub fn truncate_output(output: &str, cap: usize) -> TruncatedOutput {
-    let total = output.chars().count();
-    if total <= cap {
+    if output.len() <= cap {
         return TruncatedOutput { output: output.to_owned(), truncated: false };
     }
-    let head: String = output.chars().take(cap).collect();
+    if output.is_ascii() {
+        let head = output.get(..cap).unwrap_or(output);
+        let omitted = output.len().saturating_sub(cap);
+        return TruncatedOutput {
+            output: format!("{head}\n…[truncated {omitted} characters]"),
+            truncated: true,
+        };
+    }
+    let mut count = 0_usize;
+    let mut cut = None;
+    for (idx, _) in output.char_indices() {
+        if count == cap {
+            cut = Some(idx);
+        }
+        count = count.saturating_add(1);
+    }
+    let Some(cut_idx) = cut else {
+        return TruncatedOutput { output: output.to_owned(), truncated: false };
+    };
+    let head = output.get(..cut_idx).unwrap_or(output);
+    let omitted = count.saturating_sub(cap);
     TruncatedOutput {
-        output: format!("{head}\n…[truncated {} characters]", total - cap),
+        output: format!("{head}\n…[truncated {omitted} characters]"),
         truncated: true,
     }
+}
+
+/// Convert a finite non-negative `f64` truncated toward zero into `u64`,
+/// clamped to `[lo, hi]`, without lossy float-to-int casts.
+pub(crate) fn f64_trunc_clamped_u64(value: f64, lo: u64, hi: u64) -> u64 {
+    if !value.is_finite() || value <= 0.0 {
+        return lo;
+    }
+    let bits = value.to_bits();
+    let exp_raw = (bits >> 52) & 0x7ff;
+    if exp_raw < 1023 {
+        return lo;
+    }
+    let exp = exp_raw.saturating_sub(1023);
+    if exp >= 64 {
+        return hi;
+    }
+    let mantissa = (bits & ((1_u64 << 52) - 1)) | (1_u64 << 52);
+    let int_val = if exp >= 52 {
+        mantissa
+            .checked_shl(u32::try_from(exp.saturating_sub(52)).unwrap_or(64))
+            .unwrap_or(u64::MAX)
+    } else {
+        mantissa >> (52_u64.saturating_sub(exp))
+    };
+    int_val.clamp(lo, hi)
 }
 
 pub fn clamp_timeout(requested: Option<&Value>) -> u64 {
@@ -811,7 +855,7 @@ pub fn clamp_timeout(requested: Option<&Value>) -> u64 {
     if !value.is_finite() || value <= 0.0 {
         return DEFAULT_TIMEOUT_MS;
     }
-    (value.trunc() as u64).clamp(1_000, MAX_TIMEOUT_MS)
+    f64_trunc_clamped_u64(value, 1_000, MAX_TIMEOUT_MS)
 }
 
 /// Minimal, non-secret environment for spawned commands.
@@ -889,7 +933,7 @@ pub fn process_runtime(frame_runtime: Option<&Value>) -> Result<ProcessRuntime, 
         if !valid_environment_name(name) {
             return Err("process runtime environment is invalid".to_owned());
         }
-        bytes += name.len() + value.len();
+        bytes = bytes.saturating_add(name.len()).saturating_add(value.len());
         if bytes > MAX_RUNTIME_ENVIRONMENT_BYTES || value.contains('\0') {
             return Err("process runtime environment is too large or invalid".to_owned());
         }
@@ -1078,13 +1122,13 @@ impl ProcessTreeOwner {
         // The keeper keeps this PGID alive until cleanup. No existence probe
         // is needed, so there is no check-then-signal PID reuse window.
         unsafe {
-            libc::kill(-self.pgid, libc::SIGTERM);
+            libc::kill(self.pgid.saturating_neg(), libc::SIGTERM);
         }
     }
 
     fn kill(&self) {
         unsafe {
-            libc::kill(-self.pgid, libc::SIGKILL);
+            libc::kill(self.pgid.saturating_neg(), libc::SIGKILL);
         }
     }
 
@@ -1106,7 +1150,7 @@ impl Drop for ProcessTreeOwner {
     fn drop(&mut self) {
         if self.armed {
             unsafe {
-                libc::kill(-self.pgid, libc::SIGKILL);
+                libc::kill(self.pgid.saturating_neg(), libc::SIGKILL);
             }
         }
     }
@@ -1283,8 +1327,10 @@ async fn run_spec(
                 match read {
                     Ok(0) | Err(_) => stdout_open = false,
                     Ok(count) => {
-                        if output.len() < byte_cap {
-                            output.extend_from_slice(&stdout_buf[..count]);
+                        if output.len() < byte_cap
+                            && let Some(slice) = stdout_buf.get(..count)
+                        {
+                            output.extend_from_slice(slice);
                         }
                     }
                 }
@@ -1298,8 +1344,10 @@ async fn run_spec(
                 match read {
                     Ok(0) | Err(_) => stderr_open = false,
                     Ok(count) => {
-                        if output.len() < byte_cap {
-                            output.extend_from_slice(&stderr_buf[..count]);
+                        if output.len() < byte_cap
+                            && let Some(slice) = stderr_buf.get(..count)
+                        {
+                            output.extend_from_slice(slice);
                         }
                     }
                 }
@@ -1503,12 +1551,29 @@ fn cap_lines(output: &str, truncated: bool, limit: Option<&Value>) -> (String, b
     let Some(limit) = limit.and_then(Value::as_f64).filter(|v| v.is_finite()) else {
         return (output.to_owned(), truncated);
     };
-    let cap = (limit.trunc() as i64).clamp(1, 5_000) as usize;
-    let lines: Vec<&str> = output.split('\n').collect();
-    if lines.len() <= cap {
+    let cap = usize::try_from(f64_trunc_clamped_u64(limit, 1, 5_000)).unwrap_or(1);
+    let bytes = output.as_bytes();
+    let mut newlines = 0_usize;
+    let mut cut_at: Option<usize> = None;
+    let mut pos = 0_usize;
+    while let Some(rest) = bytes.get(pos..)
+        && let Some(rel) = crate::perf_util::find_byte(rest, b'\n')
+    {
+        let at = pos.saturating_add(rel);
+        newlines = newlines.saturating_add(1);
+        if newlines == cap {
+            cut_at = Some(at);
+        }
+        pos = at.saturating_add(1);
+    }
+    let total_lines = newlines.saturating_add(1);
+    if total_lines <= cap {
         return (output.to_owned(), truncated);
     }
-    (format!("{}\n…[{} more lines]", lines[..cap].join("\n"), lines.len() - cap), true)
+    let cut = cut_at.unwrap_or(output.len());
+    let head = output.get(..cut).unwrap_or(output);
+    let more = total_lines.saturating_sub(cap);
+    (format!("{head}\n…[{more} more lines]"), true)
 }
 
 // ---------------------------------------------------------------------------
@@ -1537,13 +1602,20 @@ fn frame_roots(frame: &Value) -> Result<Option<Vec<String>>, &'static str> {
     if roots.len() > 32 || roots.iter().any(|root| !root.is_string() || root.as_str() == Some("")) {
         return Err("invalid allowedRoots");
     }
-    if roots.iter().any(|root| validate_request_path(root.as_str().unwrap()).is_err()) {
-        return Err("invalid allowedRoots");
+    let mut total_bytes = 0_usize;
+    let mut out = Vec::with_capacity(roots.len());
+    for root in roots {
+        let Some(s) = root.as_str() else { return Err("invalid allowedRoots") };
+        if validate_request_path(s).is_err() {
+            return Err("invalid allowedRoots");
+        }
+        total_bytes = total_bytes.saturating_add(s.len());
+        if total_bytes > 16 * 1024 {
+            return Err("invalid allowedRoots");
+        }
+        out.push(s.to_owned());
     }
-    if roots.iter().map(|root| root.as_str().unwrap().len()).sum::<usize>() > 16 * 1024 {
-        return Err("invalid allowedRoots");
-    }
-    Ok(Some(roots.iter().map(|root| root.as_str().unwrap().to_owned()).collect()))
+    Ok(Some(out))
 }
 
 fn ok_result(version: i64, action_id: &str, result: Value) -> Value {
@@ -1569,7 +1641,7 @@ fn run_reply(
     match outcome {
         RunOutcome::Failed { message } => fail_result(version, action_id, "failed", &message),
         RunOutcome::TimedOut => {
-            let seconds = (timeout_ms as f64 / 1000.0).round() as u64;
+            let seconds = timeout_ms.saturating_add(500) / 1_000;
             fail_result(
                 version,
                 action_id,
@@ -1791,7 +1863,10 @@ pub async fn perform_action(frame: &Value, context: &ActionContext) -> Value {
     env.extend(runtime.environment.clone());
     let first_roots = root_lists.iter().flatten().find(|roots| !roots.is_empty());
     let workdir = match first_roots {
-        Some(roots) => expand_path(&roots[0], &home, &home).display().to_string(),
+        Some(roots) => roots.first().map_or_else(
+            || home.display().to_string(),
+            |r| expand_path(r, &home, &home).display().to_string(),
+        ),
         None => home.display().to_string(),
     };
     let path_scope = OwnedPathScope {

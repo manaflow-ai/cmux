@@ -18,5 +18,6 @@ export function autoResumeAttempt(msg: unknown): number | undefined {
 
 export function autoResumeStatus(retry: unknown, attempt: number | undefined): AutoResumeStatus | undefined {
   const waiting = readRetry(retry);
-  return waiting ? { retry: waiting, ...(attempt ? { attempt } : {}) } : attempt ? { attempt } : undefined;
+  if (waiting) return attempt ? { retry: waiting, attempt } : { retry: waiting };
+  return attempt ? { attempt } : undefined;
 }

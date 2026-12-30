@@ -112,7 +112,8 @@ export function mergeWorkflowAgents(
     const entry = value[i];
     const at = index(entry?.index);
     if (at === undefined) continue;
-    const agent: Record<string, unknown> = { ...(full ? undefined : next.get(at)), index: at };
+    const prev = full ? undefined : next.get(at);
+    const agent: Record<string, unknown> = prev ? { ...prev, index: at } : { index: at };
     for (let j = 0; j < TEXT.length; j += 1) {
       const key = TEXT[j]!;
       if (entry[key] === null) delete agent[key];

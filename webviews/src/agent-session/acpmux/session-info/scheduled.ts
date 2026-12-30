@@ -42,14 +42,15 @@ function endsAt(item: SummaryWakeup): number | undefined {
 
 /// Where `item` stands at `now`.
 export function scheduledStatus(item: SummaryWakeup, now: number): ScheduledStatus {
-  if (item.failed) return { state: "failed", ...(item.startedAt !== undefined ? { endedAt: item.startedAt } : {}) };
+  if (item.failed)
+    return item.startedAt !== undefined ? { state: "failed", endedAt: item.startedAt } : { state: "failed" };
   const ends = endsAt(item);
   if (item.cancelledAt !== undefined && (ends === undefined || item.cancelledAt < ends))
     return { state: "cancelled", endedAt: item.cancelledAt };
   if (ends !== undefined && now >= ends)
     return { state: item.kind === "cron" && item.recurring !== false ? "expired" : "done", endedAt: ends };
   const dueAt = item.kind === "wakeup" ? item.dueAt : item.cron ? nextCronFire(item.cron, now) : undefined;
-  return { state: "scheduled", ...(dueAt !== undefined ? { dueAt } : {}) };
+  return dueAt !== undefined ? { state: "scheduled", dueAt } : { state: "scheduled" };
 }
 
 export type ScheduledEntry = { item: SummaryWakeup; status: ScheduledStatus };

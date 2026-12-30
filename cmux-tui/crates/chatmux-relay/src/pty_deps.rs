@@ -8,6 +8,7 @@
 
 #![cfg(unix)]
 
+use crate::perf_util::LockExt as _;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -105,7 +106,7 @@ fn session_socket_path(socket_dir: &Path, uid: u32, session: &str) -> Result<Pat
         return Ok(fallback);
     }
 
-    let digest = format!("{:x}", Sha256::digest(session.as_bytes()));
+    let digest = crate::perf_util::hex_encode_lower(Sha256::digest(session.as_bytes()).as_slice());
     let preferred_base = socket_dir
         .parent()
         .filter(|base| !base.as_os_str().is_empty())
@@ -196,7 +197,7 @@ impl ThreadOutput {
     /// overflows. The callback is invoked at most once and never while the
     /// source mutex is held.
     fn set_overflow_handler(&self, handler: Arc<dyn Fn() + Send + Sync>) {
-        *self.overflow_handler.lock().expect("overflow handler lock") = Some(handler);
+        *self.overflow_handler.lock_or_recover() = Some(handler);
     }
 
     /// Bind overflow cleanup without extending the control owner's lifetime.
@@ -232,7 +233,7 @@ impl ThreadOutput {
     fn drain(&self) {
         loop {
             let next = {
-                let mut state = self.state.lock().expect("source lock");
+                let mut state = self.state.lock_or_recover();
                 if let Some(chunk) = state.backlog.pop_front() {
                     state.backlog_bytes = state.backlog_bytes.saturating_sub(chunk.len());
                     (Some(chunk), None, state.on_data.clone(), state.on_exit.clone())
@@ -259,7 +260,7 @@ impl ThreadOutput {
             return;
         }
         let (should_drain, overflowed) = {
-            let mut state = self.state.lock().expect("source lock");
+            let mut state = self.state.lock_or_recover();
             if state.exited || state.overflowed {
                 return;
             }
@@ -270,15 +271,12 @@ impl ThreadOutput {
                 state.pending_exit = Some(THREAD_OUTPUT_OVERFLOW_EXIT);
                 overflowed = true;
             } else {
-                state.backlog_bytes += chunk.len();
+                state.backlog_bytes = state.backlog_bytes.saturating_add(chunk.len());
                 state.backlog.push_back(chunk);
             }
             (Self::start_delivery(&mut state), overflowed)
         };
-        if overflowed
-            && let Some(handler) =
-                self.overflow_handler.lock().expect("overflow handler lock").clone()
-        {
+        if overflowed && let Some(handler) = self.overflow_handler.lock_or_recover().clone() {
             handler();
         }
         if should_drain {
@@ -288,7 +286,7 @@ impl ThreadOutput {
 
     fn push_exit(&self, code: i64) {
         let should_drain = {
-            let mut state = self.state.lock().expect("source lock");
+            let mut state = self.state.lock_or_recover();
             if state.exited {
                 return;
             }
@@ -305,7 +303,7 @@ impl ThreadOutput {
 impl PtyOutput for ThreadOutput {
     fn subscribe(&self, on_data: DataSink, on_exit: ExitSink) {
         let should_drain = {
-            let mut state = self.state.lock().expect("source lock");
+            let mut state = self.state.lock_or_recover();
             state.on_data = Some(Arc::clone(&on_data));
             state.on_exit = Some(Arc::clone(&on_exit));
             Self::start_delivery(&mut state)
@@ -407,7 +405,7 @@ impl ProcessOutputCompletion {
 
     fn child_exited(self: &Arc<Self>, code: i64) {
         let should_watch = {
-            let mut state = self.state.lock().expect("process output completion lock");
+            let mut state = self.state.lock_or_recover();
             if state.child_exit.is_some() {
                 return;
             }
@@ -424,24 +422,26 @@ impl ProcessOutputCompletion {
 
     fn reader_finished(&self) {
         {
-            let mut state = self.state.lock().expect("process output completion lock");
+            let mut state = self.state.lock_or_recover();
             if state.readers_remaining == 0 {
                 return;
             }
-            state.readers_remaining -= 1;
+            state.readers_remaining = state.readers_remaining.saturating_sub(1);
         }
         self.wake.notify_all();
         self.emit_if_ready();
     }
 
     fn wait_for_readers(self: Arc<Self>) {
-        let grace = self.post_exit_grace.expect("bounded completion grace");
-        let deadline = Instant::now() + grace;
-        let mut state = self.state.lock().expect("process output completion lock");
+        let Some(grace) = self.post_exit_grace else { return };
+        let Some(deadline) = Instant::now().checked_add(grace) else { return };
+        let mut state = self.state.lock_or_recover();
         while state.readers_remaining != 0 && state.child_exit.is_some() {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { break };
-            let (next, timeout) =
-                self.wake.wait_timeout(state, remaining).expect("process output completion lock");
+            let (next, timeout) = self
+                .wake
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state = next;
             if timeout.timed_out() {
                 break;
@@ -470,7 +470,7 @@ impl ProcessOutputCompletion {
 
     fn emit_if_ready(&self) {
         let code = {
-            let mut state = self.state.lock().expect("process output completion lock");
+            let mut state = self.state.lock_or_recover();
             (state.readers_remaining == 0).then(|| state.child_exit.take()).flatten()
         };
         if let Some(code) = code {
@@ -507,12 +507,8 @@ impl SpawnedChildCleanup {
         Self { child: Some(child) }
     }
 
-    fn child(&self) -> &(dyn cmux_pty::Child + Send + Sync) {
-        self.child.as_deref().expect("spawned child cleanup owns a child")
-    }
-
-    fn take(&mut self) -> Box<dyn cmux_pty::Child + Send + Sync> {
-        self.child.take().expect("spawned child cleanup owns a child")
+    fn take(&mut self) -> Option<Box<dyn cmux_pty::Child + Send + Sync>> {
+        self.child.take()
     }
 }
 
@@ -644,9 +640,9 @@ fn spawn_real_pty(spec: &SpawnSpec) -> anyhow::Result<PtyHandle> {
         ProcessOutputCompletion::with_pty_cancellation(1, Arc::clone(&output))?;
     let spawned = pair.spawn(command)?;
     let cmux_pty::SpawnedPty { master, child } = spawned;
+    let killer = child.clone_killer();
     let mut child_cleanup = SpawnedChildCleanup::new(child);
     let writer = master.take_writer()?;
-    let killer = child_cleanup.child().clone_killer();
     let control = Arc::new(MasterControl {
         master: Mutex::new(master),
         writer: Mutex::new(writer),
@@ -663,7 +659,9 @@ fn spawn_real_pty(spec: &SpawnSpec) -> anyhow::Result<PtyHandle> {
         pump_pty(reader, cancel_reader, data_output, data_completion);
     });
     // Blocking wait thread -> exit.
-    let mut child = child_cleanup.take();
+    let Some(mut child) = child_cleanup.take() else {
+        return Err(anyhow::anyhow!("spawned child missing"));
+    };
     let exit_completion = Arc::clone(&completion);
     std::thread::spawn(move || {
         let code = child.wait().map(|status| i64::from(status.exit_code() as i32)).unwrap_or(0);
@@ -708,7 +706,11 @@ fn pump_pty(
             Ok(0) => break,
             Err(error) if error.raw_os_error() == Some(libc::EIO) => break,
             Err(_) => break,
-            Ok(count) => output.push_data(Bytes::copy_from_slice(&buffer[..count])),
+            Ok(count) => {
+                if let Some(slice) = buffer.get(..count) {
+                    output.push_data(Bytes::copy_from_slice(slice));
+                }
+            }
         }
     }
     completion.reader_finished();
@@ -761,7 +763,8 @@ fn spawn_pipe_mode(spec: &SpawnSpec, reason: &str) -> PtyHandle {
                 kill_requested: AtomicBool::new(false),
             });
             output.set_overflow_control(&control);
-            let reader_count = child.stdout.is_some() as usize + child.stderr.is_some() as usize;
+            let reader_count = usize::from(child.stdout.is_some())
+                .saturating_add(usize::from(child.stderr.is_some()));
             let completion = ProcessOutputCompletion::new(reader_count, Arc::clone(&output));
             if let Some(stdout) = child.stdout.take() {
                 let out = Arc::clone(&output);
@@ -844,7 +847,11 @@ fn pump_pipe(
         match stream.read(&mut buffer) {
             Ok(0) => break,
             Err(_) => break,
-            Ok(count) => output.push_data(Bytes::copy_from_slice(&buffer[..count])),
+            Ok(count) => {
+                if let Some(slice) = buffer.get(..count) {
+                    output.push_data(Bytes::copy_from_slice(slice));
+                }
+            }
         }
     }
     completion.reader_finished();
@@ -888,7 +895,9 @@ async fn accepts_reap_grace(cmux_tui: &CmuxTui, env: &HashMap<String, String>) -
 async fn cleanup_daemon(mut child: tokio::process::Child) {
     if let Some(pid) = child.id() {
         unsafe {
-            let _ = libc::kill(-(pid as libc::pid_t), libc::SIGTERM);
+            if let Ok(pgid) = libc::pid_t::try_from(pid) {
+                let _ = libc::kill(pgid.saturating_neg(), libc::SIGTERM);
+            }
         }
     }
     match tokio::time::timeout(Duration::from_millis(250), child.wait()).await {
@@ -900,7 +909,9 @@ async fn cleanup_daemon(mut child: tokio::process::Child) {
     }
     if let Some(pid) = child.id() {
         unsafe {
-            let _ = libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+            if let Ok(pgid) = libc::pid_t::try_from(pid) {
+                let _ = libc::kill(pgid.saturating_neg(), libc::SIGKILL);
+            }
         }
     }
     // `kill` also waits for the child, so using it here would make the
@@ -1041,7 +1052,11 @@ impl PtyDeps for RealPtyDeps {
         let child =
             command.spawn().map_err(|error| format!("cmux-tui daemon spawn failed: {error}"))?;
 
-        let deadline = Instant::now() + Duration::from_millis(DAEMON_SOCKET_WAIT_MS);
+        let Some(deadline) =
+            Instant::now().checked_add(Duration::from_millis(DAEMON_SOCKET_WAIT_MS))
+        else {
+            return Err("daemon wait clock overflow".to_owned());
+        };
         while Instant::now() < deadline {
             if socket_exists(&socket_path).await {
                 // Probe a control round-trip before declaring readiness.

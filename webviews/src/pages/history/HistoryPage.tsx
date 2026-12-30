@@ -18,6 +18,7 @@ import {
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { PageMenu, type PageMenuItem } from "../shared/PageMenu";
 import type { Strings } from "../shared/i18n";
 import { Button } from "../../ui/Button";
@@ -247,6 +248,7 @@ export function HistoryPage({
   });
 
   const headerMenu = (event: MouseEvent<HTMLButtonElement>, items: PageMenuItem[]) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     const rect = event.currentTarget.getBoundingClientRect();
     setMenu({
       session: ++menuSession.current,

@@ -1,6 +1,7 @@
 // The Task Manager page: one row per cmux process with CPU and memory, sortable by any column (a
 // header click; again flips it), one selected row, and Kill Process on it from the footer button or
 // the row's menu. The app formats the numbers and decides what may be ended; the page only shows it.
+import { isPageHidden } from "../../ui/visibleInterval";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useLayoutEffect, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Button } from "../../ui/Button";
@@ -91,6 +92,7 @@ export function TaskManagerPage({ store, state, strings }: TaskManagerPageProps)
     // `state.rows` order, and a selection change keeps them, so the index finds its <tr>.
     // A windowed table draws only some rows: one drawn is found by its id; one not drawn yet is
     // scrolled to by its index, which draws it.
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     const drawn = [...(event.currentTarget.tBodies[0]?.rows ?? [])].find((tr) => tr.dataset.rowId === next);
     if (drawn) drawn.scrollIntoView?.({ block: "nearest" });
     else if (rowWindow.windowed && next !== null) {

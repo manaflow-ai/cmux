@@ -206,10 +206,79 @@ pub struct StoreChoice {
     pub strings: Vec<String>,
 }
 
+#[inline]
+fn contains_ascii_ci(haystack: &str, needle_lower: &[u8]) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() {
+        let bytes = haystack.as_bytes();
+        let n = needle_lower.len();
+        if bytes.len() < n {
+            return false;
+        }
+        let first_lo = needle_lower.first().copied().unwrap_or(0);
+        let first_hi = first_lo.to_ascii_uppercase();
+        let limit = bytes.len() - n;
+        for i in 0..=limit {
+            let b = bytes.get(i).copied().unwrap_or(0);
+            if (b == first_lo || b == first_hi)
+                && bytes.get(i..i + n).is_some_and(|w| w.eq_ignore_ascii_case(needle_lower))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    std::str::from_utf8(needle_lower).is_ok_and(|needle| haystack.to_lowercase().contains(needle))
+}
+
+#[inline]
+fn eq_ci(lhs: &str, rhs: &str) -> bool {
+    if lhs.is_ascii() && rhs.is_ascii() {
+        lhs.eq_ignore_ascii_case(rhs)
+    } else {
+        lhs.to_lowercase() == rhs.to_lowercase()
+    }
+}
+
+#[inline]
+fn motion_from_str(s: &str) -> Option<Motion> {
+    if s.is_ascii() {
+        if s.eq_ignore_ascii_case("dynamic")
+            || s.eq_ignore_ascii_case("timeofday")
+            || s.eq_ignore_ascii_case("time-of-day")
+            || s.eq_ignore_ascii_case("solar")
+        {
+            return Some(Motion::Time);
+        }
+        if s.eq_ignore_ascii_case("automatic")
+            || s.eq_ignore_ascii_case("auto")
+            || s.eq_ignore_ascii_case("appearance")
+        {
+            return Some(Motion::Appearance);
+        }
+        if s.eq_ignore_ascii_case("light") {
+            return Some(Motion::Light);
+        }
+        if s.eq_ignore_ascii_case("dark") {
+            return Some(Motion::Dark);
+        }
+        return None;
+    }
+    match s.to_lowercase().as_str() {
+        "dynamic" | "timeofday" | "time-of-day" | "solar" => Some(Motion::Time),
+        "automatic" | "auto" | "appearance" => Some(Motion::Appearance),
+        "light" => Some(Motion::Light),
+        "dark" => Some(Motion::Dark),
+        _ => None,
+    }
+}
+
 impl StoreChoice {
     /// Whether the choice is an aerial (a video the app can't draw).
     pub fn is_aerial(&self) -> bool {
-        self.provider.as_ref().is_some_and(|p| p.to_lowercase().contains("aerial"))
+        self.provider.as_deref().is_some_and(|p| contains_ascii_ci(p, b"aerial"))
     }
 
     /// The aerial asset ids among the strings (none unless the choice is an aerial).
@@ -220,9 +289,18 @@ impl StoreChoice {
         self.strings
             .iter()
             .filter(|s| {
-                (1..=64).contains(&s.len())
-                    && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                    && s.contains('-')
+                if !(1..=64).contains(&s.len()) {
+                    return false;
+                }
+                let mut has_dash = false;
+                for b in s.bytes() {
+                    if b == b'-' {
+                        has_dash = true;
+                    } else if !b.is_ascii_alphanumeric() {
+                        return false;
+                    }
+                }
+                has_dash
             })
             .cloned()
             .collect()
@@ -239,14 +317,21 @@ impl StoreChoice {
 
     /// The motion the strings name, the first that names one.
     pub fn motion(&self) -> Option<Motion> {
-        self.strings.iter().find_map(|s| match s.to_lowercase().as_str() {
-            "dynamic" | "timeofday" | "time-of-day" | "solar" => Some(Motion::Time),
-            "automatic" | "auto" | "appearance" => Some(Motion::Appearance),
-            "light" => Some(Motion::Light),
-            "dark" => Some(Motion::Dark),
-            _ => None,
-        })
+        self.strings.iter().find_map(|s| motion_from_str(s))
     }
+}
+
+fn map_keys_sorted(members: &serde_json::Map<String, Value>) -> bool {
+    let mut prev: Option<&str> = None;
+    for key in members.keys() {
+        if let Some(p) = prev
+            && p > key.as_str()
+        {
+            return false;
+        }
+        prev = Some(key.as_str());
+    }
+    true
 }
 
 fn collect_strings(value: &Value, depth: usize, out: &mut Vec<String>) {
@@ -263,10 +348,17 @@ fn collect_strings(value: &Value, depth: usize, out: &mut Vec<String>) {
                 collect_strings(data, depth + 1, out);
                 return;
             }
-            let mut keys: Vec<&String> = members.keys().collect();
-            keys.sort();
-            for key in keys {
-                collect_strings(&members[key], depth + 1, out);
+            if members.len() <= 1 || map_keys_sorted(members) {
+                for val in members.values() {
+                    collect_strings(val, depth + 1, out);
+                }
+                return;
+            }
+            let mut entries: Vec<(&str, &Value)> =
+                members.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            for (_, val) in entries {
+                collect_strings(val, depth + 1, out);
             }
         }
         _ => {}
@@ -296,7 +388,7 @@ fn scope_choice(scope: &Value) -> Option<StoreChoice> {
 pub fn read_store(root: &Value, display: Option<&str>) -> Option<StoreChoice> {
     let own = display.and_then(|display| {
         let displays = root.get("Displays")?.as_object()?;
-        displays.iter().find(|(k, _)| k.to_lowercase() == display.to_lowercase()).map(|(_, v)| v)
+        displays.iter().find(|(k, _)| eq_ci(k, display)).map(|(_, v)| v)
     });
     [own, root.get("AllSpacesAndDisplays")]
         .into_iter()

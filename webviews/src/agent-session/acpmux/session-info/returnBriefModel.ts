@@ -77,22 +77,91 @@ export type ReturnBriefInput = {
   risks?: readonly string[];
 };
 
-const SHA = /^[0-9a-f]{40}$/;
-const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /** The gallery's refresh window; production adapters must supply and enforce owner TTLs. */
 export const MAX_ARTIFACT_READ_AGE_MS = 60_000;
+
+const EMPTY_RISKS: readonly string[] = [];
+const APPROVAL_STATUS = {
+  pending: ["observed", "Permission request pending · open the original chat to respond"],
+  approved: ["verified", "Permission owner records approval for this turn"],
+  denied: ["failed", "Permission owner records denial for this turn"],
+  unknown: ["unknown", "Approval outcome unknown · consult the original owner"],
+} as const;
+
+function isLowerHexRange(value: string, start: number, end: number): boolean {
+  for (let index = start; index < end; index += 1) {
+    const code = value.charCodeAt(index);
+    if (!((code >= 48 && code <= 57) || (code >= 97 && code <= 102))) return false;
+  }
+  return true;
+}
+
+function isSha40(value: string): boolean {
+  return value.length === 40 && isLowerHexRange(value, 0, 40);
+}
+
+function isSha256Digest(value: string): boolean {
+  return value.length === 71 && value.startsWith("sha256:") && isLowerHexRange(value, 7, 71);
+}
+
+function isRepoChar(code: number): boolean {
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    (code >= 48 && code <= 57) ||
+    code === 95 ||
+    code === 46 ||
+    code === 45
+  );
+}
+
+function safeRepository(repo: string | undefined): string | undefined {
+  if (repo === undefined) return undefined;
+  const len = repo.length;
+  if (len < 3) return undefined;
+  let slash = -1;
+  for (let index = 0; index < len; index += 1) {
+    const code = repo.charCodeAt(index);
+    if (code === 47) {
+      if (slash !== -1) return undefined;
+      slash = index;
+    } else if (!isRepoChar(code)) {
+      return undefined;
+    }
+  }
+  return slash > 0 && slash < len - 1 ? repo : undefined;
+}
+
+function distinctPathCount(paths: readonly string[]): number {
+  const len = paths.length;
+  if (len <= 1) return len;
+  if (len === 2) return paths[0] === paths[1] ? 1 : 2;
+  if (len === 3) {
+    const a = paths[0];
+    const b = paths[1];
+    const c = paths[2];
+    if (a === b) return b === c ? 1 : 2;
+    return a === c || b === c ? 2 : 3;
+  }
+  return new Set(paths).size;
+}
+
 const sameTurn = (input: ReturnBriefInput, other: { sessionId: string; turnId: string }) =>
   input.sessionId === other.sessionId && input.turnId === other.turnId;
-const sourceMatches = (input: ReturnBriefInput, sha: string) => SHA.test(input.commit) && sha === input.commit;
-const safeRepository = (repo: string | undefined) => (repo !== undefined && REPOSITORY.test(repo) ? repo : undefined);
 const testCounts = (
   counts: NonNullable<ReturnBriefInput["run"]>["tests"],
 ): counts is {
   passed: number;
   failed: number;
   skipped: number;
-} => !!counts && [counts.passed, counts.failed, counts.skipped].every((n) => Number.isSafeInteger(n) && n >= 0);
+} =>
+  !!counts &&
+  Number.isSafeInteger(counts.passed) &&
+  counts.passed >= 0 &&
+  Number.isSafeInteger(counts.failed) &&
+  counts.failed >= 0 &&
+  Number.isSafeInteger(counts.skipped) &&
+  counts.skipped >= 0;
 
 export function returnBrief(input: ReturnBriefInput): {
   source: string;
@@ -100,19 +169,25 @@ export function returnBrief(input: ReturnBriefInput): {
   risks: readonly string[];
 } {
   const repository = safeRepository(input.repository);
+  const commitValid = isSha40(input.commit);
   const source =
-    repository && SHA.test(input.commit)
-      ? repository + " @ " + input.commit.slice(0, 12)
-      : "Source revision unverified";
-  const count = new Set(input.observed.changedPaths).size;
+    repository && commitValid ? repository + " @ " + input.commit.slice(0, 12) : "Source revision unverified";
+  const count = distinctPathCount(input.observed.changedPaths);
   const items: ReviewItem[] = [
-    {
-      id: "changes",
-      label: "Files changed",
-      level: count ? "observed" : "unverified",
-      detail: count ? count + " path(s) observed in this chat · review the actual diff" : "No edits recorded",
-      ...(count ? { action: "changes" as const } : {}),
-    },
+    count
+      ? {
+          id: "changes",
+          label: "Files changed",
+          level: "observed",
+          detail: count + " path(s) observed in this chat · review the actual diff",
+          action: "changes",
+        }
+      : {
+          id: "changes",
+          label: "Files changed",
+          level: "unverified",
+          detail: "No edits recorded",
+        },
   ];
 
   const run = input.run;
@@ -123,7 +198,7 @@ export function returnBrief(input: ReturnBriefInput): {
       level: "unverified",
       detail: "No independently read job receipt",
     });
-  } else if (!sameTurn(input, run) || !sourceMatches(input, run.commit)) {
+  } else if (!sameTurn(input, run) || !commitValid || run.commit !== input.commit) {
     items.push({
       id: "checks",
       label: "Tests & builds",
@@ -132,10 +207,7 @@ export function returnBrief(input: ReturnBriefInput): {
     });
   } else {
     const href =
-      repository &&
-      safeRepository(run.repository) === repository &&
-      Number.isSafeInteger(run.githubRunId) &&
-      (run.githubRunId ?? 0) > 0
+      repository && run.repository === repository && Number.isSafeInteger(run.githubRunId) && (run.githubRunId ?? 0) > 0
         ? "https://github.com/" + repository + "/actions/runs/" + run.githubRunId
         : undefined;
     let level: EvidenceLevel;
@@ -174,7 +246,11 @@ export function returnBrief(input: ReturnBriefInput): {
         detail = "Outcome unknown · reconcile the original job, never replay its side effects";
         break;
     }
-    items.push({ id: "checks", label: "Tests & builds", level, detail, ...(href ? { href } : {}) });
+    items.push(
+      href
+        ? { id: "checks", label: "Tests & builds", level, detail, href }
+        : { id: "checks", label: "Tests & builds", level, detail },
+    );
   }
 
   const artifact = input.artifact;
@@ -185,7 +261,10 @@ export function returnBrief(input: ReturnBriefInput): {
       level: "unverified",
       detail: "No independently re-read file receipt",
     });
-  } else if (!sameTurn(input, artifact) || !SHA.test(artifact.revision)) {
+  } else if (
+    !sameTurn(input, artifact) ||
+    !(artifact.revision === input.commit ? commitValid : isSha40(artifact.revision))
+  ) {
     items.push({
       id: "artifact",
       label: "Saved result",
@@ -228,7 +307,11 @@ export function returnBrief(input: ReturnBriefInput): {
       level: "stale",
       detail: "Owner access/readback check aged out · refresh before opening",
     });
-  } else if (!DIGEST.test(artifact.digest) || !artifact.readbackDigest || artifact.readbackDigest !== artifact.digest) {
+  } else if (
+    !artifact.readbackDigest ||
+    artifact.readbackDigest !== artifact.digest ||
+    !isSha256Digest(artifact.digest)
+  ) {
     items.push({
       id: "artifact",
       label: "Saved result",
@@ -262,40 +345,35 @@ export function returnBrief(input: ReturnBriefInput): {
       detail: "No turn-bound decision from the permission owner",
     });
   } else {
-    const status = {
-      pending: ["observed", "Permission request pending · open the original chat to respond"],
-      approved: ["verified", "Permission owner records approval for this turn"],
-      denied: ["failed", "Permission owner records denial for this turn"],
-      unknown: ["unknown", "Approval outcome unknown · consult the original owner"],
-    } as const;
+    const entry = APPROVAL_STATUS[approval.state];
     items.push({
       id: "approvals",
       label: "Approvals",
-      level: status[approval.state][0],
-      detail: status[approval.state][1],
+      level: entry[0],
+      detail: entry[1],
     });
   }
 
   const pr = input.pullRequest;
   if (pr) {
     const href =
-      repository && safeRepository(pr.repository) === repository && Number.isSafeInteger(pr.number) && pr.number > 0
+      repository && pr.repository === repository && Number.isSafeInteger(pr.number) && pr.number > 0
         ? "https://github.com/" + repository + "/pull/" + pr.number
         : undefined;
-    const matching = pr.ownerRead && !!href && sourceMatches(input, pr.headCommit);
-    items.push({
-      id: "pull-request",
-      label: "Pull request",
-      level: !matching ? "stale" : pr.state === "closed" ? "failed" : "verified",
-      detail: matching
-        ? pr.state === "merged"
-          ? "GitHub reports merged"
-          : pr.state === "closed"
-            ? "GitHub reports closed without merge"
-            : "GitHub reports " + pr.state + " · awaits human review"
-        : "PR link or head lacks a matching independent GitHub read",
-      ...(href ? { href } : {}),
-    });
+    const matching = pr.ownerRead && !!href && commitValid && pr.headCommit === input.commit;
+    const level: EvidenceLevel = !matching ? "stale" : pr.state === "closed" ? "failed" : "verified";
+    const detail = matching
+      ? pr.state === "merged"
+        ? "GitHub reports merged"
+        : pr.state === "closed"
+          ? "GitHub reports closed without merge"
+          : "GitHub reports " + pr.state + " · awaits human review"
+      : "PR link or head lacks a matching independent GitHub read";
+    items.push(
+      href
+        ? { id: "pull-request", label: "Pull request", level, detail, href }
+        : { id: "pull-request", label: "Pull request", level, detail },
+    );
   }
-  return { source, items, risks: input.risks ?? [] };
+  return { source, items, risks: input.risks ?? EMPTY_RISKS };
 }

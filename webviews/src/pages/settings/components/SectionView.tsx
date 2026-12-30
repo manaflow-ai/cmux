@@ -34,6 +34,25 @@ import { useLinkLanding } from "./linkLandingModel";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import { releasedCard } from "../releaseCards";
 
+const STUDIO_DRAWN_ROWS: ReadonlySet<string> = new Set([
+  THEME_KEY,
+  APP_THEME_KEY,
+  ACCENT_KEY,
+  SELECTION_KEY,
+  HIGHLIGHT_COLOR_KEY,
+  ROTATE_FAVORITES_KEY,
+  THEME_FILE_KEY,
+  DOCTOR_NOTICE_KEY,
+  APPEARANCE_MODE_KEY,
+]);
+const EMPTY_ROW_SET: ReadonlySet<string> = new Set();
+const EMPTY_ACTIONS: readonly string[] = [];
+const LINK_NAME_RE = /="([^"]+)"/;
+
+function hasCard(lead: readonly CategoryCard[], trail: readonly CategoryCard[], card: CategoryCard): boolean {
+  return lead.includes(card) || trail.includes(card);
+}
+
 /** One category: its title, the cards before its groups, the groups, the cards after, actions. */
 export function SectionView({
   section,
@@ -74,60 +93,56 @@ export function SectionView({
   // appearance.selection, appearance.highlightColor, appearance.rotateFavoriteThemes,
   // appearance.themeFile and customize.doctorNotice itself; the schema's group for them would draw each a second time (a second
   // "App Theme" card).
-  const studio = lead.includes("themeStudio");
-  const drawn = new Set(
-    studio
-      ? [
-          THEME_KEY,
-          APP_THEME_KEY,
-          ACCENT_KEY,
-          SELECTION_KEY,
-          HIGHLIGHT_COLOR_KEY,
-          ROTATE_FAVORITES_KEY,
-          THEME_FILE_KEY,
-          DOCTOR_NOTICE_KEY,
-          APPEARANCE_MODE_KEY,
-        ]
-      : [],
-  );
+  const drawn = lead.includes("themeStudio") ? STUDIO_DRAWN_ROWS : EMPTY_ROW_SET;
   // The background picker draws appearance.background and its Opacity while it shows.
-  const picker = useBackdropsShown() && [...lead, ...trail].includes("backdrops");
+  const picker = useBackdropsShown() && hasCard(lead, trail, "backdrops");
   // The Chiefs card draws its Engine row (home.chiefEngine).
-  const chiefsCard = [...lead, ...trail].includes("chiefs");
+  const chiefsCard = hasCard(lead, trail, "chiefs");
   // The density card draws appearance.density, the custom density keys and Text Size.
-  const densityCard = [...lead, ...trail].includes("density");
+  const densityCard = hasCard(lead, trail, "density");
   // The Computer Use card draws every computerUse.* row (mode, denied apps, switches) itself.
-  const computerUseCard = [...lead, ...trail].includes("computerUse");
+  const computerUseCard = hasCard(lead, trail, "computerUse");
   // CloudSectionCards draws cloud.useMyGitHubLogin inside its GitHub card.
-  const cloudSectionCard = [...lead, ...trail].includes("cloudModels");
+  const cloudSectionCard = hasCard(lead, trail, "cloudModels");
   // The Machines card draws appearance.machineColors: a color well on each machine's row.
-  const machinesCard = [...lead, ...trail].includes("machines");
+  const machinesCard = hasCard(lead, trail, "machines");
   // With one space no row names spaces (Hide Spaces); a second space brings them back.
   const severalSpaces = useSeveralSpaces();
   // appearance.themeEdits is the pickers' "(custom)" themes and appearance.favoriteThemes their
   // stars, never rows of their own.
-  const groups = category.groups
-    .map((group) => ({
-      ...group,
-      rows: group.rows.filter(
-        (row) =>
-          row.key !== THEME_EDITS_KEY &&
-          row.key !== FAVORITE_THEMES_KEY &&
-          !drawn.has(row.key) &&
-          !(picker && BACKDROP_ROWS.has(row.key)) &&
-          !(chiefsCard && CHIEFS_ROWS.has(row.key)) &&
-          !(machinesCard && row.key === MACHINE_COLORS_KEY) &&
-          !(!severalSpaces && SPACE_ROWS.has(row.key)) &&
-          !(computerUseCard && COMPUTER_USE_ROWS.has(row.key)) &&
-          !(cloudSectionCard && CLOUD_SECTION_ROWS.has(row.key)) &&
-          !(densityCard && DENSITY_CARD_ROWS.has(row.key)),
-      ),
-    }))
-    .filter((group) => group.rows.length > 0);
+  const groups: typeof category.groups = [];
+  for (let gi = 0; gi < category.groups.length; gi += 1) {
+    const group = category.groups[gi]!;
+    const sourceRows = group.rows;
+    let filteredRows: typeof sourceRows | undefined;
+    for (let ri = 0; ri < sourceRows.length; ri += 1) {
+      const row = sourceRows[ri]!;
+      const keep =
+        row.key !== THEME_EDITS_KEY &&
+        row.key !== FAVORITE_THEMES_KEY &&
+        !drawn.has(row.key) &&
+        !(picker && BACKDROP_ROWS.has(row.key)) &&
+        !(chiefsCard && CHIEFS_ROWS.has(row.key)) &&
+        !(machinesCard && row.key === MACHINE_COLORS_KEY) &&
+        !(!severalSpaces && SPACE_ROWS.has(row.key)) &&
+        !(computerUseCard && COMPUTER_USE_ROWS.has(row.key)) &&
+        !(cloudSectionCard && CLOUD_SECTION_ROWS.has(row.key)) &&
+        !(densityCard && DENSITY_CARD_ROWS.has(row.key));
+      if (!keep) {
+        if (!filteredRows) filteredRows = sourceRows.slice(0, ri);
+      } else if (filteredRows) {
+        filteredRows.push(row);
+      }
+    }
+    const keptRows = filteredRows ?? sourceRows;
+    if (keptRows.length > 0) {
+      groups.push(filteredRows ? { ...group, rows: keptRows } : group);
+    }
+  }
   // Each row's level and the merged cards (rowLevels.ts).
   const cards = arrangeGroups(category.id, groups, focus);
   // Keyboard renders its Open Keyboard Shortcuts action inline as the first row of Shortcuts and Layout.
-  const trailingActions = category.id === "keyboard" ? [] : actions;
+  const trailingActions = category.id === "keyboard" ? EMPTY_ACTIONS : actions;
   return (
     <div className="section" data-section={category.id}>
       <h1 className="section-title">{text(category.title)}</h1>
@@ -176,5 +191,5 @@ function CardSlot(props: { card: CategoryCard; focus: string | null; workspace: 
 
 /** The name a target selector asked for (`[data-hub-connection="linear"]` is "linear"). */
 function linkName(target: string): string {
-  return /="([^"]+)"/.exec(target)?.[1] ?? target;
+  return LINK_NAME_RE.exec(target)?.[1] ?? target;
 }

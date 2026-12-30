@@ -10,6 +10,7 @@ import type {
   OverlayAnnotation,
   OverlayCandidate,
 } from "./AnnotationOverlay";
+import { isPageHidden } from "../ui/visibleInterval";
 import { unionOf, visibleRects } from "./annotationAnchor";
 
 /** The dock's distance from the first annotation's words. */
@@ -42,13 +43,17 @@ export function useViewerSend<A extends OverlayAnnotation, C extends OverlayCand
   }, [annotations.length, editing]);
 
   const spawn = (size: { width: number; height: number }) => {
+    const scrollerEl = scroller();
+    const doc = scrollerEl?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    if (!doc || isPageHidden(doc)) return null;
     const first = annotations[0];
-    const range = first && surface.range(document, first);
+    const range = first && surface.range(doc, first);
     const rects = range ? visibleRects(range) : [];
     if (!rects.length) return null;
     const words = unionOf(rects);
-    const box = scroller()?.getBoundingClientRect();
-    const roomBelow = words.bottom + DOCK_GAP + size.height <= (box?.bottom ?? window.innerHeight) - DOCK_GAP;
+    const box = scrollerEl?.getBoundingClientRect();
+    const viewportHeight = doc.defaultView?.innerHeight ?? window.innerHeight;
+    const roomBelow = words.bottom + DOCK_GAP + size.height <= (box?.bottom ?? viewportHeight) - DOCK_GAP;
     return { left: words.left, top: roomBelow ? words.bottom + DOCK_GAP : words.top - DOCK_GAP - size.height };
   };
 

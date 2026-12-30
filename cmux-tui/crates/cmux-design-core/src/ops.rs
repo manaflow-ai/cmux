@@ -76,4 +76,162 @@ mod tests {
             assert_eq!(call(op, &json!({})), Err(OpError::Unknown), "{op}");
         }
     }
+
+    #[test]
+    fn standard_compare_parity_with_chunked_reference() {
+        use std::cmp::Ordering;
+        enum RefChunk<'a> {
+            Digits(&'a str),
+            Text(String),
+        }
+        fn ref_chunks(text: &str) -> Vec<RefChunk<'_>> {
+            let mut out = Vec::new();
+            let mut start = 0;
+            let mut digits: Option<bool> = None;
+            for (index, ch) in text.char_indices() {
+                let is_digit = ch.is_ascii_digit();
+                if let Some(prev) = digits
+                    && prev != is_digit
+                {
+                    let part = &text[start..index];
+                    out.push(if prev {
+                        RefChunk::Digits(part)
+                    } else {
+                        RefChunk::Text(part.to_lowercase())
+                    });
+                    start = index;
+                }
+                digits = Some(is_digit);
+            }
+            if let Some(prev) = digits {
+                let part = &text[start..];
+                out.push(if prev {
+                    RefChunk::Digits(part)
+                } else {
+                    RefChunk::Text(part.to_lowercase())
+                });
+            }
+            out
+        }
+        fn ref_compare(lhs: &str, rhs: &str) -> Ordering {
+            let (left, right) = (ref_chunks(lhs), ref_chunks(rhs));
+            for (l, r) in left.iter().zip(right.iter()) {
+                let order = match (l, r) {
+                    (RefChunk::Digits(a), RefChunk::Digits(b)) => {
+                        let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
+                        a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+                    }
+                    (RefChunk::Text(a), RefChunk::Text(b)) => a.cmp(b),
+                    (RefChunk::Digits(_), RefChunk::Text(_)) => Ordering::Less,
+                    (RefChunk::Text(_), RefChunk::Digits(_)) => Ordering::Greater,
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            left.len().cmp(&right.len()).then_with(|| lhs.cmp(rhs))
+        }
+
+        let samples = [
+            "",
+            "0",
+            "00",
+            "007",
+            "7",
+            "07",
+            "10",
+            "2",
+            "a",
+            "A",
+            "a1",
+            "a2",
+            "a10",
+            "A2",
+            "Sonoma 1",
+            "Sonoma 2",
+            "Sonoma 10",
+            "sonoma 02",
+            "Ventura Light 12",
+            "Ventura Dark 3",
+            "Café 2",
+            "café 10",
+            "İstanbul 1",
+            "istanbul 2",
+            "123abc456",
+            "123ABC0456",
+        ];
+        for lhs in samples {
+            for rhs in samples {
+                assert_eq!(
+                    crate::wallpaper::catalog::apple::standard_compare(lhs, rhs),
+                    ref_compare(lhs, rhs),
+                    "mismatch for ({lhs:?}, {rhs:?})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn audit_dynamic_and_tint_fast_path_parity() {
+        use crate::tokens::status::plan::Tint;
+        use crate::tokens::themes::audit::{
+            PlaygroundEntry, name_matches, playground_shown, playground_sorted,
+        };
+        use crate::wallpaper::dynamic::{Motion, StoreChoice, read_store};
+
+        for tint in Tint::ALL {
+            let serde_key = serde_json::to_value(tint).unwrap();
+            assert_eq!(serde_key.as_str(), Some(tint.as_str()));
+        }
+
+        let pairs = [
+            ("Solarized Dark", "dark"),
+            ("Solarized Dark", "SOLAR"),
+            ("Solarized Dark", ""),
+            ("Solarized Dark", "light"),
+            ("Café Noir", "café"),
+            ("Café Noir", "NOIR"),
+            ("Catppuccin Mocha", "MOCHA"),
+        ];
+        for (name, query) in pairs {
+            assert_eq!(
+                name_matches(name, query),
+                name.to_lowercase().contains(&query.to_lowercase()),
+                "name_matches({name:?}, {query:?})"
+            );
+        }
+
+        let entries = vec![
+            PlaygroundEntry { name: "Zulu".into(), is_dark: true, samples: vec![] },
+            PlaygroundEntry { name: "Alpha Dark".into(), is_dark: true, samples: vec![] },
+            PlaygroundEntry { name: "Beta".into(), is_dark: false, samples: vec![] },
+        ];
+        assert_eq!(playground_shown(&entries, "DARK", false), vec![1]);
+        let sorted = playground_sorted(entries);
+        let names: Vec<&str> = sorted.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["Alpha Dark", "Beta", "Zulu"]);
+
+        let choice = StoreChoice {
+            provider: Some("com.apple.wallpaper.choice.Aerial".into()),
+            strings: vec!["abc-123".into(), "Time-Of-Day".into(), "nope_id".into()],
+        };
+        assert!(choice.is_aerial());
+        assert_eq!(choice.aerial_ids(), vec!["abc-123".to_string(), "Time-Of-Day".to_string()]);
+        assert_eq!(choice.motion(), Some(Motion::Time));
+
+        let store = json!({
+            "Displays": {
+                "DISPLAY-UUID-1": {
+                    "Desktop": {
+                        "Content": {
+                            "Choices": [{"Provider": "com.apple.Aerial", "b": "DARK", "a": "id-1"}]
+                        }
+                    }
+                }
+            }
+        });
+        let found = read_store(&store, Some("display-uuid-1")).unwrap();
+        assert!(found.is_aerial());
+        assert_eq!(found.motion(), Some(Motion::Dark));
+    }
 }

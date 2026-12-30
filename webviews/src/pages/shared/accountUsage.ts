@@ -124,13 +124,9 @@ function buildUsageCell(id: "session" | "weekly", window: UsageWindow | undefine
   if (!window) return { id, used: 0, tone: "normal", out: false };
   const passed = window.resetsAt !== undefined && window.resetsAt <= nowSeconds;
   const used = passed ? 0 : Math.round(Math.min(100, Math.max(0, window.usedPercent)));
-  return {
-    id,
-    used,
-    tone: barTone(used),
-    ...(window.resetsAt !== undefined && !passed ? { resetsAt: window.resetsAt } : {}),
-    out: used >= 100,
-  };
+  return window.resetsAt !== undefined && !passed
+    ? { id, used, tone: barTone(used), resetsAt: window.resetsAt, out: used >= 100 }
+    : { id, used, tone: barTone(used), out: used >= 100 };
 }
 
 /**

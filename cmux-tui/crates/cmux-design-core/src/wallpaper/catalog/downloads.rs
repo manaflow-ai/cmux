@@ -28,7 +28,11 @@ pub fn cache_name(id: &str) -> Option<String> {
 /// Whether a download is kept: its SHA-256 (lowercase hex, as `hex(_:)` writes it) equals the
 /// manifest's, compared lowercased (BackdropArtDownloads.swift:60).
 pub fn hash_matches(digest: &str, sha256: &str) -> bool {
-    digest.to_lowercase() == sha256.to_lowercase()
+    if digest.is_ascii() && sha256.is_ascii() {
+        digest.eq_ignore_ascii_case(sha256)
+    } else {
+        digest.to_lowercase() == sha256.to_lowercase()
+    }
 }
 
 /// What fetching one work takes.

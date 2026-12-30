@@ -19,11 +19,12 @@ pub const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Headers agent code may not set (stricter than main, which passed them
 /// to URLSession).
-fn forbidden_header(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    matches!(name.as_str(), "host" | "content-length" | "cookie2")
-        || name.starts_with("sec-")
-        || name.starts_with("proxy-")
+pub(crate) fn forbidden_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("host")
+        || name.eq_ignore_ascii_case("content-length")
+        || name.eq_ignore_ascii_case("cookie2")
+        || name.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("sec-"))
+        || name.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("proxy-"))
 }
 
 /// Fetches of one session that run at once (a9 shell-tab condition d; a

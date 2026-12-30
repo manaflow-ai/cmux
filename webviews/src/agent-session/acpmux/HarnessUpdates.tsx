@@ -38,6 +38,7 @@ export function HarnessUpdateButton({
   row: HarnessUpdateRow;
   onOwnUpdate?: () => void;
   showAgent?: boolean;
+  "data-default"?: string;
 }) {
   const t = useT();
   return (
@@ -196,8 +197,9 @@ export function HarnessUpdatesSection({
               </span>
               <span className="acpmux-harness-update-actions">
                 <HarnessUpdateButton
-                  {...(!all && index === 0 ? { ref: firstAction, onKeyDown: onFirstKeyDown } : {})}
-                  {...(!all ? { "data-default": "" } : {})}
+                  ref={!all && index === 0 ? firstAction : undefined}
+                  onKeyDown={!all && index === 0 ? onFirstKeyDown : undefined}
+                  data-default={all ? undefined : ""}
                   row={row}
                   onOwnUpdate={onOwnUpdate}
                 />

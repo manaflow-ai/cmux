@@ -17,9 +17,19 @@ public final class HomeChiefSettingsPopover {
     public let profile: HomeChiefProfileView
     /// The popover closed (a dismiss or ``close()``): the chat's computer popup comes back at once.
     public var onClose: () -> Void = {}
+    private struct PlacementKey: Equatable {
+        let size: CGSize
+        let anchor: CGRect
+        let makeKey: Bool
+    }
+
     private let popup = NativePopupHost(panel: NativePopupPanel(identifier: "cmux.home.chiefSettings"))
     private let card: OverlaySurfaceView
     private weak var anchor: NSView?
+    private var appliedPlacement: PlacementKey?
+    private weak var appliedWindow: NSWindow?
+    private var appliedCardFrame: CGRect?
+    private(set) var resizeShowCount = 0
 
     public init(content: HomeChiefSettingsView) {
         self.content = content
@@ -93,7 +103,8 @@ public final class HomeChiefSettingsPopover {
         let rect = window.convertToScreen(anchor.convert(CmuxPopoverAnchor.rect(in: anchor), to: nil))
         profile.hostShows = true
         profile.onTab()
-        guard popup.show(size: size(), anchor: rect, in: window, preferred: .below, centered: true, makeKey: true) != nil else {
+        let targetSize = size()
+        guard popup.show(size: targetSize, anchor: rect, in: window, preferred: .below, centered: true, makeKey: true) != nil else {
             shut()
             return false
         }
@@ -101,6 +112,9 @@ public final class HomeChiefSettingsPopover {
         // it), but no control shows a focus ring until the keyboard moves there. A ring on the
         // picture drew while open and vanished on the close's first frame (recording 2026-10-20).
         popup.panel.makeFirstResponder(nil)
+        appliedPlacement = PlacementKey(size: targetSize, anchor: rect, makeKey: popup.panel.isKeyWindow)
+        appliedWindow = window
+        appliedCardFrame = popup.cardFrame
         return true
     }
 
@@ -112,6 +126,9 @@ public final class HomeChiefSettingsPopover {
 
     /// The profile stops reading (it commits a name being edited) and the host hears of it.
     private func shut() {
+        appliedPlacement = nil
+        appliedWindow = nil
+        appliedCardFrame = nil
         guard profile.hostShows else { return }
         profile.hostShows = false
         profile.onTab()
@@ -119,10 +136,18 @@ public final class HomeChiefSettingsPopover {
     }
 
     /// The content's height changed: the card follows it while shown.
-    private func resize() {
+    func resize() {
         guard popup.isShown, let anchor, let window = anchor.window else { return }
         let rect = window.convertToScreen(anchor.convert(CmuxPopoverAnchor.rect(in: anchor), to: nil))
-        popup.show(size: size(), anchor: rect, in: window, preferred: .below, centered: true, makeKey: popup.panel.isKeyWindow)
+        let targetSize = size()
+        let makeKey = popup.panel.isKeyWindow
+        let key = PlacementKey(size: targetSize, anchor: rect, makeKey: makeKey)
+        if appliedPlacement == key, appliedWindow === window, appliedCardFrame == popup.cardFrame { return }
+        popup.show(size: targetSize, anchor: rect, in: window, preferred: .below, centered: true, makeKey: makeKey)
+        appliedPlacement = key
+        appliedWindow = window
+        appliedCardFrame = popup.cardFrame
+        resizeShowCount += 1
     }
 
     /// The card's frame on screen while shown (tests).

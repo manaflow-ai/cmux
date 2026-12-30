@@ -62,11 +62,9 @@ export function loadChatChips(sessionId: string | undefined): ChatChips | undefi
   if (!sessionId) return undefined;
   const kept = readAll<Stored>(STORAGE_KEY)[sessionId];
   if (!kept || typeof kept.harness !== "string" || typeof kept.model !== "string") return undefined;
-  return {
-    harness: kept.harness,
-    model: kept.model,
-    ...(typeof kept.effort === "string" ? { effort: kept.effort } : {}),
-  };
+  return typeof kept.effort === "string"
+    ? { harness: kept.harness, model: kept.model, effort: kept.effort }
+    : { harness: kept.harness, model: kept.model };
 }
 
 export function rememberChatChips(sessionId: string | undefined, chips: ChatChips): void {

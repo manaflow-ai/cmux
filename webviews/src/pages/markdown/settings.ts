@@ -471,10 +471,14 @@ function styleElement(doc: Document, id: string): HTMLStyleElement {
  */
 export function applyMarkdownLook(settings: unknown, themeCSS: string | undefined, doc: Document = document): void {
   const variables = markdownStyleVariables(settings);
-  const body = Object.entries(variables)
-    .map(([name, value]) => `  ${name}: ${value};`)
-    .join("\n");
-  styleElement(doc, SETTINGS_STYLE).textContent = body ? `:root {\n${body}\n}\n` : "";
+  let body = "";
+  for (const name in variables) {
+    if (!Object.hasOwn(variables, name)) continue;
+    body += body ? `\n  ${name}: ${variables[name]};` : `  ${name}: ${variables[name]};`;
+  }
+  const nextCss = body ? `:root {\n${body}\n}\n` : "";
+  const settingsStyle = styleElement(doc, SETTINGS_STYLE);
+  if (settingsStyle.textContent !== nextCss) settingsStyle.textContent = nextCss;
   const theme = styleElement(doc, THEME_STYLE);
   if (themeCSS !== undefined) {
     // cmux.stylesheetGuard/1: a theme.css that would load something by address keeps the last good one.
@@ -512,7 +516,11 @@ export function bindMarkdownLook(
   doc: Document = document,
 ): () => void {
   let applied: unknown = null;
-  let codeKey = "";
+  let initialized = false;
+  let prevLight = "";
+  let prevDark = "";
+  let prevAppearance: DiffViewerAppearance | undefined;
+  let prevAppearanceJson: string | null = null;
   const update = () => {
     const { look, phase } = store.getState();
     if (phase !== "ready" || look === applied) return;
@@ -520,11 +528,26 @@ export function bindMarkdownLook(
     if (look.appearance) apply.appearance?.(look.appearance);
     applyMarkdownLook(look.settings, look.themeCSS ?? "", doc);
     const names = markdownCodeTheme(look.settings);
-    const key = JSON.stringify([names, look.appearance ?? null]);
-    if (key === codeKey) return;
-    const first = codeKey === "";
-    codeKey = key;
-    if (!first) apply.codeTheme?.(names, look.appearance);
+    if (!initialized) {
+      initialized = true;
+      prevLight = names.light;
+      prevDark = names.dark;
+      prevAppearance = look.appearance;
+      prevAppearanceJson = null;
+      return;
+    }
+    let appearanceChanged = false;
+    if (look.appearance !== prevAppearance) {
+      const prevJson = prevAppearanceJson ?? JSON.stringify(prevAppearance ?? null);
+      const nextJson = JSON.stringify(look.appearance ?? null);
+      prevAppearance = look.appearance;
+      prevAppearanceJson = nextJson;
+      appearanceChanged = nextJson !== prevJson;
+    }
+    if (!appearanceChanged && names.light === prevLight && names.dark === prevDark) return;
+    prevLight = names.light;
+    prevDark = names.dark;
+    apply.codeTheme?.(names, look.appearance);
   };
   update();
   return store.subscribe(update);

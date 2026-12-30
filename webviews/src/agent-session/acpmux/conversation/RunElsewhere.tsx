@@ -5,8 +5,9 @@
 // column, where a running row has no mark, so its arrival moves nothing; the panel and the run open
 // below the row as a disclosure does.
 import type { KeyboardEvent, MouseEvent } from "react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
@@ -455,11 +456,40 @@ function RunElsewhereStream({
       clearTimeout(timer);
     };
   }, [live, runs, taskId, toolCallId]);
-  // Follow the end while the reader is at it, as a terminal does.
+  const followingRef = useRef(true);
+  const pendingFollowRef = useRef(false);
+  const hasOutput = Boolean(run.output);
   useEffect(() => {
     const node = outputRef.current;
+    if (!hasOutput || !node) return;
+    const doc = node.ownerDocument;
+    const onScroll = () => {
+      if (isPageHidden(doc)) return;
+      followingRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pendingFollowRef.current) return;
+      pendingFollowRef.current = false;
+      if (followingRef.current) node.scrollTop = node.scrollHeight;
+    }, doc);
+    node.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      stopVisibility();
+      node.removeEventListener("scroll", onScroll);
+    };
+  }, [hasOutput]);
+  // Follow the end before paint while the reader is at it, deferring layout reads while hidden.
+  useLayoutEffect(() => {
+    const node = outputRef.current;
     if (!node) return;
-    if (node.scrollHeight - node.scrollTop - node.clientHeight < 48) node.scrollTop = node.scrollHeight;
+    if (isPageHidden(node.ownerDocument)) {
+      if (followingRef.current) pendingFollowRef.current = true;
+      return;
+    }
+    pendingFollowRef.current = false;
+    const nearEnd = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
+    followingRef.current = nearEnd;
+    if (nearEnd) node.scrollTop = node.scrollHeight;
   }, [run.output]);
   const status = live
     ? t("runElsewhere.running", { machine })

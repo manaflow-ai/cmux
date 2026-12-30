@@ -23,6 +23,7 @@ import { ConnectionChip } from "../../ui/ConnectionChip";
 import { useConnectionQuiet } from "../../ui/lasting";
 import { Tree, useTreeLineCache } from "../../ui/Tree";
 import { VirtualList } from "../../ui/VirtualList";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { PageMenu, type PageMenuItem } from "../shared/PageMenu";
 import type { Strings } from "../shared/i18n";
 import { BookmarkEditor } from "./BookmarkEditor";
@@ -104,6 +105,8 @@ export function BookmarksPage({
   const focusIndex = snap.focus === undefined ? -1 : (indexOf.get(snap.focus) ?? -1);
 
   const openMenu = (event: MouseEvent, items: PageMenuItem[]) => {
+    const doc = event.currentTarget instanceof HTMLElement ? event.currentTarget.ownerDocument : document;
+    if (isPageHidden(doc)) return;
     event.preventDefault();
     event.stopPropagation();
     setMenu({
@@ -460,6 +463,7 @@ export function BookmarksPage({
           aria-label={t("page.more")}
           title={t("page.more")}
           onClick={(event) => {
+            if (isPageHidden(event.currentTarget.ownerDocument)) return;
             const rect = event.currentTarget.getBoundingClientRect();
             setMenu({
               session: ++menuSession.current,

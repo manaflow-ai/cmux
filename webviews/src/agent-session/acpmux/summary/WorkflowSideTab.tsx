@@ -1,5 +1,6 @@
 // The Labs-only full-height workflow view opened from a transcript card's side-tab action.
 // It stays in the chat webview so it can consume the same folded workflow snapshot as Session Info.
+import type { ReactNode } from "react";
 import { formatDuration } from "../conversation/turns";
 import { Spinner } from "../conversation/icons";
 import { useT } from "../i18n";
@@ -169,6 +170,34 @@ function Table({
   onOpenWorkflowAgent?: (agent: WorkflowAgent) => void;
 }) {
   const t = useT();
+  const tableRows: ReactNode[] = [];
+  for (let i = 0; i < workflow.phases.length; i += 1) {
+    const phase = workflow.phases[i]!;
+    const label = phaseLabel(t, phase);
+    const agents = phaseAgents(workflow, phase);
+    for (let j = 0; j < agents.length; j += 1) {
+      const agent = agents[j]!;
+      tableRows.push(
+        <tr className="acpmux-workflow-side-tab__table-row" key={agent.id}>
+          <td>{label}</td>
+          <td>
+            <ul className="acpmux-workflow-side-tab__agents">
+              <WorkflowAgentRow
+                workflow={workflow}
+                agent={agent}
+                now={now}
+                onOpenWorkflowAgent={onOpenWorkflowAgent}
+                variant="grid"
+              />
+            </ul>
+          </td>
+          <td>
+            <StateMark state={agent.state} label={stateLabel(t, agent.state)} mark />
+          </td>
+        </tr>,
+      );
+    }
+  }
   return (
     <table className="acpmux-workflow-side-tab__table" aria-label={t("workflow.phases")}>
       <thead>
@@ -178,29 +207,7 @@ function Table({
           <th scope="col">{t("workflow.state")}</th>
         </tr>
       </thead>
-      <tbody>
-        {workflow.phases.flatMap((phase) =>
-          phaseAgents(workflow, phase).map((agent) => (
-            <tr className="acpmux-workflow-side-tab__table-row" key={agent.id}>
-              <td>{phaseLabel(t, phase)}</td>
-              <td>
-                <ul className="acpmux-workflow-side-tab__agents">
-                  <WorkflowAgentRow
-                    workflow={workflow}
-                    agent={agent}
-                    now={now}
-                    onOpenWorkflowAgent={onOpenWorkflowAgent}
-                    variant="grid"
-                  />
-                </ul>
-              </td>
-              <td>
-                <StateMark state={agent.state} label={stateLabel(t, agent.state)} mark />
-              </td>
-            </tr>
-          )),
-        )}
-      </tbody>
+      <tbody>{tableRows}</tbody>
     </table>
   );
 }

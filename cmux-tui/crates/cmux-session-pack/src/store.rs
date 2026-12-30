@@ -6,11 +6,53 @@
 //! place, and never changed after.
 
 use crate::Result;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::hash::{BuildHasher, Hasher};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Identity hasher for keys that are already cryptographic BLAKE3 hashes (`[u8; 32]` or `[u8; 16]`).
+#[derive(Default)]
+pub(crate) struct Blake3PrefixHasher(u64);
+
+impl Hasher for Blake3PrefixHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        if let Some(head) = bytes.first_chunk::<8>() {
+            self.0 = u64::from_ne_bytes(*head);
+        } else {
+            let mut buf = [0u8; 8];
+            for (dst, &src) in buf.iter_mut().zip(bytes) {
+                *dst = src;
+            }
+            self.0 = u64::from_ne_bytes(buf);
+        }
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Blake3BuildHasher;
+
+impl BuildHasher for Blake3BuildHasher {
+    type Hasher = Blake3PrefixHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        Blake3PrefixHasher(0)
+    }
+}
+
+pub(crate) type IdSet = HashSet<Id, Blake3BuildHasher>;
+pub(crate) type IdMap<V> = HashMap<Id, V, Blake3BuildHasher>;
 
 /// A chunk's id.
 pub type Id = [u8; 32];
@@ -56,6 +98,25 @@ pub fn hex(id: &Id) -> String {
     String::from_utf8(bytes.to_vec()).unwrap_or_default()
 }
 
+const UNHEX_LUT: [u8; 256] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+];
+
 /// The id 64 hex digits name.
 pub fn unhex(s: &str) -> Result<Id> {
     let b = s.as_bytes();
@@ -64,12 +125,12 @@ pub fn unhex(s: &str) -> Result<Id> {
     }
     let mut id = [0u8; 32];
     for (slot, [hi, lo]) in id.iter_mut().zip(b.as_chunks::<2>().0) {
-        let digit = |c: u8| match c {
-            b'0'..=b'9' => Ok(c - b'0'),
-            b'a'..=b'f' => Ok(c - b'a' + 10),
-            _ => Err(format!("chunk id {s:?} is not 64 hex digits")),
-        };
-        *slot = digit(*hi)? << 4 | digit(*lo)?;
+        let h = UNHEX_LUT.get(usize::from(*hi)).copied().unwrap_or(0xFF);
+        let l = UNHEX_LUT.get(usize::from(*lo)).copied().unwrap_or(0xFF);
+        if (h | l) & 0xF0 != 0 {
+            return Err(format!("chunk id {s:?} is not 64 hex digits").into());
+        }
+        *slot = (h << 4) | l;
     }
     Ok(id)
 }
@@ -91,8 +152,14 @@ struct CachedCompressor {
     scratch: Vec<u8>,
 }
 
+struct CachedDecompressor {
+    decompressor: zstd::bulk::Decompressor<'static>,
+    scratch: Vec<u8>,
+}
+
 static COMPRESSOR_POOL: Mutex<Vec<CachedCompressor>> = Mutex::new(Vec::new());
-static DECOMPRESSOR_POOL: Mutex<Vec<zstd::bulk::Decompressor<'static>>> = Mutex::new(Vec::new());
+static DECOMPRESSOR_POOL: Mutex<Vec<CachedDecompressor>> = Mutex::new(Vec::new());
+static CACHED_PID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 
 fn take_compressor(level: i32, window_log: u32) -> Result<CachedCompressor> {
     if let Ok(mut pool) = COMPRESSOR_POOL.lock()
@@ -119,7 +186,7 @@ fn return_compressor(mut c: CachedCompressor) {
     }
 }
 
-fn take_decompressor() -> Result<zstd::bulk::Decompressor<'static>> {
+fn take_decompressor() -> Result<CachedDecompressor> {
     if let Ok(mut pool) = DECOMPRESSOR_POOL.lock()
         && let Some(dec) = pool.pop()
     {
@@ -127,10 +194,13 @@ fn take_decompressor() -> Result<zstd::bulk::Decompressor<'static>> {
     }
     let mut dec = zstd::bulk::Decompressor::new()?;
     dec.set_parameter(zstd::zstd_safe::DParameter::WindowLogMax(27))?;
-    Ok(dec)
+    Ok(CachedDecompressor { decompressor: dec, scratch: Vec::new() })
 }
 
-fn return_decompressor(dec: zstd::bulk::Decompressor<'static>) {
+fn return_decompressor(mut dec: CachedDecompressor) {
+    if dec.scratch.capacity() > (4 << 20) {
+        dec.scratch = Vec::new();
+    }
     if let Ok(mut pool) = DECOMPRESSOR_POOL.lock()
         && pool.len() < ZSTD_POOL_CAP
     {
@@ -152,7 +222,7 @@ pub fn encode_chunk(kind: u8, payload: &[u8], level: i32) -> Result<Vec<u8>> {
         format!("a chunk of {} bytes is over the 4 GiB a chunk holds", payload.len())
     })?;
     let want_window_log = if payload.len() > WINDOW_DEFAULT {
-        (usize::BITS - (payload.len() - 1).leading_zeros()).min(27)
+        usize::BITS.saturating_sub(payload.len().saturating_sub(1).leading_zeros()).min(27)
     } else {
         0
     };
@@ -171,7 +241,7 @@ pub fn encode_chunk(kind: u8, payload: &[u8], level: i32) -> Result<Vec<u8>> {
         } else {
             (CODEC_RAW, payload)
         };
-        let mut out = Vec::with_capacity(HEADER + body.len());
+        let mut out = Vec::with_capacity(HEADER.saturating_add(body.len()));
         out.push(codec);
         out.push(kind);
         out.extend_from_slice(&len_bytes);
@@ -230,7 +300,7 @@ pub fn decode_chunk(file: &[u8]) -> Result<(u8, Vec<u8>)> {
             if single_frame_exact {
                 {
                     let mut dec = take_decompressor()?;
-                    let res = dec.decompress(body, len);
+                    let res = dec.decompressor.decompress(body, len);
                     return_decompressor(dec);
                     let payload = res?;
                     if payload.len() != len {
@@ -255,6 +325,80 @@ pub fn decode_chunk(file: &[u8]) -> Result<(u8, Vec<u8>)> {
         return Err(format!("a chunk file says {len} bytes and holds {}", payload.len()).into());
     }
     Ok((kind, payload))
+}
+
+/// Decodes and verifies a chunk against `expected_id` reusing a pooled decompression buffer
+/// (zero per-chunk payload allocation on the common single-frame zstd and raw paths).
+fn verify_chunk_bytes(file: &[u8], expected_id: &Id) -> Result<bool> {
+    let &[codec, kind, a, b, c, d, ref body @ ..] = file else {
+        return Err("a chunk file is shorter than its header".into());
+    };
+    if file.len() > MAX_STORED_CHUNK_BYTES {
+        return Err(format!(
+            "a chunk file of {} bytes is over the {} byte chunk limit",
+            file.len(),
+            MAX_STORED_CHUNK_BYTES
+        )
+        .into());
+    }
+    let len = usize::try_from(u32::from_le_bytes([a, b, c, d]))
+        .map_err(|_| "chunk length exceeds addressable memory")?;
+    if len > MAX_CHUNK_BYTES {
+        return Err(format!(
+            "a chunk expands to {len} bytes, over the {MAX_CHUNK_BYTES} byte chunk limit"
+        )
+        .into());
+    }
+    match codec {
+        CODEC_RAW => {
+            if body.len() != len {
+                return Err(format!("a raw chunk says {len} bytes and holds {}", body.len()).into());
+            }
+            Ok(chunk_id(kind, body) == *expected_id)
+        }
+        CODEC_ZSTD => {
+            let single_frame_exact = zstd::zstd_safe::get_frame_content_size(body).ok().flatten()
+                == u64::try_from(len).ok()
+                && zstd::zstd_safe::find_frame_compressed_size(body) == Ok(body.len());
+            if single_frame_exact {
+                let mut dec = take_decompressor()?;
+                if dec.scratch.len() < len {
+                    dec.scratch.resize(len, 0);
+                }
+                let res = (|| -> Result<bool> {
+                    let dst = dec
+                        .scratch
+                        .get_mut(..len)
+                        .ok_or("decompression scratch buffer too short")?;
+                    let written = dec.decompressor.decompress_to_buffer(body, dst)?;
+                    if written != len {
+                        return Err(format!(
+                            "a zstd chunk does not expand to its declared {len} bytes"
+                        )
+                        .into());
+                    }
+                    let payload =
+                        dec.scratch.get(..written).ok_or("decompressed slice out of bounds")?;
+                    Ok(chunk_id(kind, payload) == *expected_id)
+                })();
+                return_decompressor(dec);
+                res
+            } else {
+                let payload = decode_zstd_streaming(body, len)?;
+                if payload.len() != len {
+                    return Err(format!(
+                        "a chunk file says {len} bytes and holds {}",
+                        payload.len()
+                    )
+                    .into());
+                }
+                Ok(chunk_id(kind, &payload) == *expected_id)
+            }
+        }
+        other => {
+            Err(format!("a chunk file has codec {other}, which this build does not read").into())
+        }
+    }
 }
 
 /// How the error for a chunk the store lacks starts; the chunk's id follows it.
@@ -283,7 +427,7 @@ impl Store {
         let shard = hex_str.get(..2).unwrap_or_default();
         let sep = std::path::MAIN_SEPARATOR_STR;
         let root_os = self.root.as_os_str();
-        let mut buf = OsString::with_capacity(root_os.len() + 76);
+        let mut buf = OsString::with_capacity(root_os.len().saturating_add(76));
         buf.push(root_os);
         if !root_os.as_encoded_bytes().ends_with(sep.as_bytes()) {
             buf.push(sep);
@@ -333,11 +477,34 @@ impl Store {
     /// Chunk `id`'s file, as it is on disk.
     pub fn stored(&self, id: &Id) -> Result<Vec<u8>> {
         let path = self.chunk_path(id);
-        fs::read(&path).map_err(|e| match e.kind() {
-            // A store that began from a session's tail lacks older chunks until it asks for them.
-            std::io::ErrorKind::NotFound => format!("{MISSING}{}", hex(id)).into(),
-            _ => format!("{}: {e}", path.display()).into(),
-        })
+        let map_err = |e: std::io::Error| -> crate::Error {
+            match e.kind() {
+                // A store that began from a session's tail lacks older chunks until it asks for them.
+                std::io::ErrorKind::NotFound => format!("{MISSING}{}", hex(id)).into(),
+                _ => format!("{}: {e}", path.display()).into(),
+            }
+        };
+        let mut f = File::open(&path).map_err(&map_err)?;
+        if let Ok(meta) = f.metadata()
+            && meta.is_file()
+            && let Ok(len) = usize::try_from(meta.len())
+            && len <= MAX_STORED_CHUNK_BYTES
+        {
+            if len == 0 {
+                return Ok(Vec::new());
+            }
+            let mut buf = vec![0u8; len];
+            match f.read_exact(&mut buf) {
+                Ok(()) => return Ok(buf),
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return fs::read(&path).map_err(map_err);
+                }
+                Err(e) => return Err(map_err(e)),
+            }
+        }
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf).map_err(map_err)?;
+        Ok(buf)
     }
 
     /// Chunk `id`'s bytes before compression.
@@ -363,17 +530,16 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e.into()),
         };
-        Ok(decode_chunk(&file).is_ok_and(|(kind, bytes)| chunk_id(kind, &bytes) == *id))
+        Ok(verify_chunk_bytes(&file, id).unwrap_or(false))
     }
 
     /// Accepts a received file only under its content id. Replace any damaged local copy.
     pub fn receive(&self, id: &Id, file: &[u8]) -> Result<()> {
-        let (kind, bytes) = decode_chunk(file)?;
-        if chunk_id(kind, &bytes) != *id {
+        if !verify_chunk_bytes(file, id)? {
             return Err(format!("chunk {} does not hash to its id", hex(id)).into());
         }
         let path = self.chunk_path(id);
-        if fs::read(&path).is_ok_and(|local| local == file) {
+        if file_equals(&path, file) {
             return Ok(());
         }
         write_atomic(&path, file)
@@ -384,7 +550,11 @@ impl Store {
         let mut out = Vec::new();
         let Ok(dirs) = fs::read_dir(self.root.join("chunks")) else { return Ok(out) };
         for dir in dirs {
-            for f in fs::read_dir(dir?.path())? {
+            let dir = dir?;
+            if dir.file_type().is_ok_and(|ft| !ft.is_dir()) {
+                continue;
+            }
+            for f in fs::read_dir(dir.path())? {
                 if let Some(id) = f?.file_name().to_str().and_then(|n| unhex(n).ok()) {
                     out.push(id);
                 }
@@ -421,7 +591,7 @@ impl Store {
         known: Option<&crate::Manifest>,
     ) -> Result<Swept> {
         let initial_cap = known.map_or(0, |m| m.segments.len().saturating_mul(3));
-        let mut named = std::collections::HashSet::with_capacity(initial_cap);
+        let mut named = IdSet::with_capacity_and_hasher(initial_cap, Blake3BuildHasher);
         let known_file = if let Some(manifest) = known {
             named.extend(manifest.chunk_ids()?);
             Some(format!("{}.json", manifest.name))
@@ -449,7 +619,11 @@ impl Store {
             return Ok(swept);
         };
         for dir in dirs {
-            for f in fs::read_dir(dir?.path())? {
+            let dir = dir?;
+            if dir.file_type().is_ok_and(|ft| !ft.is_dir()) {
+                continue;
+            }
+            for f in fs::read_dir(dir.path())? {
                 let entry = f?;
                 let Some(id) = entry.file_name().to_str().and_then(|n| unhex(n).ok()) else {
                     continue;
@@ -460,8 +634,8 @@ impl Store {
                 let path = entry.path();
                 let Ok(meta) = entry.metadata() else { continue };
                 if meta.modified().is_ok_and(|m| m < before) && fs::remove_file(&path).is_ok() {
-                    swept.chunks += 1;
-                    swept.bytes += meta.len();
+                    swept.chunks = swept.chunks.saturating_add(1);
+                    swept.bytes = swept.bytes.saturating_add(meta.len());
                 }
             }
         }
@@ -482,21 +656,79 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic_mode(path, bytes, true)
 }
 
+/// Compares an existing file at `path` against `expected` without allocating a heap buffer.
+fn file_equals(path: &Path, expected: &[u8]) -> bool {
+    let Ok(mut f) = File::open(path) else { return false };
+    let Ok(meta) = f.metadata() else { return false };
+    if !meta.is_file() || meta.len() != u64::try_from(expected.len()).unwrap_or(u64::MAX) {
+        return false;
+    }
+    let mut buf = [0u8; 16 << 10];
+    let mut off = 0usize;
+    while off < expected.len() {
+        let want = expected.len().saturating_sub(off).min(buf.len());
+        let Some(dst) = buf.get_mut(..want) else { return false };
+        let n = match f.read(dst) {
+            Ok(0) => return false,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        };
+        let end = off.saturating_add(n);
+        if dst.get(..n) != expected.get(off..end) {
+            return false;
+        }
+        off = end;
+    }
+    true
+}
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct TempFileGuard {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 fn write_atomic_mode(path: &Path, bytes: &[u8], sync: bool) -> Result<()> {
     let dir = path.parent().ok_or("a path with no folder")?;
-    let mut tmp = match tempfile::NamedTempFile::new_in(dir) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            tempfile::NamedTempFile::new_in(dir)?
+    let pid = *CACHED_PID.get_or_init(std::process::id);
+    let mut created_dir = false;
+    let (mut file, mut guard) = loop {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = dir.join(format!(".tmp.{pid}.{seq}"));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
         }
-        Err(e) => return Err(e.into()),
+        match opts.open(&tmp_path) {
+            Ok(f) => break (f, TempFileGuard { path: tmp_path, armed: true }),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !created_dir => {
+                fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                created_dir = true;
+            }
+            Err(e) => return Err(e.into()),
+        }
     };
-    tmp.write_all(bytes)?;
+    file.write_all(bytes)?;
     if sync {
-        tmp.as_file().sync_data()?;
+        file.sync_data()?;
     }
-    tmp.persist(path).map_err(|e| e.error)?;
+    drop(file);
+    fs::rename(&guard.path, path)?;
+    guard.armed = false;
     Ok(())
 }
 

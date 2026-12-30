@@ -239,14 +239,20 @@ pub struct WorkContextResponse {
 
 /// `focus_work_context`: the work-context trail's ops.
 pub fn work_context(request: &WorkContextRequest) -> WorkContextResponse {
-    let mut trail = request.trail.clone();
     match &request.op {
-        WorkContextOp::Record { entry } => trail.record(entry.clone()),
-        WorkContextOp::Forget { tab } => trail.forget(tab),
+        WorkContextOp::Record { entry } => {
+            let mut trail = request.trail.clone();
+            trail.record(entry.clone());
+            WorkContextResponse { trail: Some(trail), candidates: None }
+        }
+        WorkContextOp::Forget { tab } => {
+            let mut trail = request.trail.clone();
+            trail.forget(tab);
+            WorkContextResponse { trail: Some(trail), candidates: None }
+        }
         WorkContextOp::Candidates { target } => {
-            let candidates = trail.candidates(target).into_iter().cloned().collect();
-            return WorkContextResponse { trail: None, candidates: Some(candidates) };
+            let candidates = request.trail.candidates(target).into_iter().cloned().collect();
+            WorkContextResponse { trail: None, candidates: Some(candidates) }
         }
     }
-    WorkContextResponse { trail: Some(trail), candidates: None }
 }

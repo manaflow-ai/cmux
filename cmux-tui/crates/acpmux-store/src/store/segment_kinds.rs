@@ -120,8 +120,9 @@ impl SegmentKinds {
             let bit = match map.pairs.iter().position(|p| *p == pair) {
                 Some(bit) => bit,
                 None if map.pairs.len() < MAX_PAIRS => {
+                    let idx = map.pairs.len();
                     map.pairs.push(pair);
-                    map.pairs.len() - 1
+                    idx
                 }
                 None => return,
             };

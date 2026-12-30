@@ -149,6 +149,10 @@ export type DiffLanguageRegistry = ReturnType<typeof createDiffLanguageRegistry>
 
 /// The page's registry. Kept on `globalThis` so a Vite hot update of this module does not lose
 /// languages the host already installed.
-export const diffLanguages: DiffLanguageRegistry = ((
-  globalThis as { __cmuxDiffLanguages?: DiffLanguageRegistry }
-).__cmuxDiffLanguages ??= createDiffLanguageRegistry());
+function getOrCreateDiffLanguages(): DiffLanguageRegistry {
+  const holder = globalThis as { __cmuxDiffLanguages?: DiffLanguageRegistry };
+  if (!holder.__cmuxDiffLanguages) holder.__cmuxDiffLanguages = createDiffLanguageRegistry();
+  return holder.__cmuxDiffLanguages;
+}
+
+export const diffLanguages: DiffLanguageRegistry = getOrCreateDiffLanguages();
