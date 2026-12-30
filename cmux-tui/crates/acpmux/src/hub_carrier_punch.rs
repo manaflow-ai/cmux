@@ -233,7 +233,9 @@ pub use candidates::{candidate_ip, host_bridge, local_candidates, own_address, t
 
 #[path = "hub_carrier_punch_hold.rs"]
 mod hold;
-pub(crate) use hold::{PunchHold, hold_for, is_terminal_offer_failure};
+#[cfg(test)]
+pub(crate) use hold::hold_for;
+pub(crate) use hold::{PunchHold, is_terminal_offer_failure};
 
 /// The far side's candidates this side opens toward: no wildcard, loopback only from loopback
 /// (tests), none of this machine's own addresses, at most [`MAX_CANDIDATES`].
