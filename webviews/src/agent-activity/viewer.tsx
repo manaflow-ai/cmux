@@ -16,6 +16,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -278,8 +279,28 @@ const Filmstrip = memo(function Filmstrip({
   onPick(index: number): void;
 }) {
   const current = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    current.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  useLayoutEffect(() => {
+    const node = current.current;
+    if (!node) return;
+    const doc = node.ownerDocument;
+    const scrollCurrent = () => {
+      if (isPageHidden(doc)) return false;
+      current.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      return true;
+    };
+    if (scrollCurrent()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      scrollCurrent();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [index]);
   // A press dragged along the strip shows each frame it passes over.
   const scrub = (event: PointerEvent<HTMLElement>) => {

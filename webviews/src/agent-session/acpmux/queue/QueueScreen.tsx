@@ -166,10 +166,28 @@ export function QueueScreen({
   const index = items.length === 0 ? -1 : found >= 0 ? found : Math.min(lastIndex, items.length - 1);
   const current = index >= 0 ? items[index] : undefined;
   if (index >= 0 && index !== lastIndex) setLastIndex(index);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = list.current;
-    if (!node || isPageHidden(node.ownerDocument)) return;
-    node.focus({ preventScroll: true });
+    if (!node) return;
+    const doc = node.ownerDocument;
+    const focusList = () => {
+      if (isPageHidden(doc)) return false;
+      node.focus({ preventScroll: true });
+      return true;
+    };
+    if (focusList()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusList();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, []);
   useLayoutEffect(() => {
     if (!current) return;
@@ -637,8 +655,28 @@ function CommentBox({
 }) {
   const t = useT();
   const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    field.current?.focus();
+  useLayoutEffect(() => {
+    const input = field.current;
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusField = () => {
+      if (isPageHidden(doc)) return false;
+      input.focus();
+      return true;
+    };
+    if (focusField()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusField();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, []);
   return (
     <div className="wq-comment">
