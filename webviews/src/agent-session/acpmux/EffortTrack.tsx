@@ -41,10 +41,18 @@ export function EffortTrack({
   useLayoutEffect(() => {
     if (focusOnMount) range.current?.focus({ preventScroll: true });
   }, [focusOnMount]);
-  const at = (id: string | undefined) => efforts.findIndex((choice) => choice.id === id);
-  const level = Math.max(0, at(current) >= 0 ? at(current) : at(fallback));
-  const name = efforts[level]?.name ?? t("effort.title");
-  const recommended = efforts.find((choice) => choice.recommended);
+  let currentIndex = -1;
+  let fallbackIndex = -1;
+  let recommended: Choice | undefined;
+  for (let i = 0; i < efforts.length; i += 1) {
+    const choice = efforts[i]!;
+    if (currentIndex < 0 && choice.id === current) currentIndex = i;
+    if (fallbackIndex < 0 && choice.id === fallback) fallbackIndex = i;
+    if (recommended === undefined && choice.recommended) recommended = choice;
+  }
+  const level = currentIndex >= 0 ? currentIndex : fallbackIndex >= 0 ? fallbackIndex : 0;
+  const titleLabel = t("effort.title");
+  const name = efforts[level]?.name ?? titleLabel;
   const pick = (index: number) => {
     const choice = efforts[index];
     if (choice && choice.id !== current) onPick(choice.id);
@@ -79,7 +87,7 @@ export function EffortTrack({
           max={Math.max(efforts.length - 1, 0)}
           step={1}
           value={level}
-          aria-label={t("effort.title")}
+          aria-label={titleLabel}
           aria-valuetext={efforts[level]?.recommended ? t("effort.valueRecommended", { level: name }) : name}
           onChange={(event) => pick(Number(event.target.value))}
           onClick={() => onRangeClick?.()}

@@ -10,6 +10,15 @@ import { motionAllowed } from "./trayMotionModel";
 const GLIDE = "acpmux-glide";
 /// A Tick's width ease (TextRoll's): the one animation that already carries the parts after it.
 const SLIDE = TEXT_ROLL_WIDTH;
+const SUBTREE_OPTS = { subtree: true } as const;
+
+function hasSlideAnimation(node: HTMLElement): boolean {
+  const animations = node.getAnimations(SUBTREE_OPTS);
+  for (let i = 0; i < animations.length; i += 1) {
+    if (animations[i]!.id === SLIDE) return true;
+  }
+  return false;
+}
 
 /// The parts of `row` that `selector` names move to a new place as one glide instead of a jump (Leo,
 /// 2026-11-09, on the hat's "+2 more" and time: "the animations don't track properly to squishy"):
@@ -54,7 +63,7 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
     if (!node) return;
     // While a TextRoll width ease (SLIDE) is running in the row, that ease owns horizontal movement
     // and laid.current does not reflect its mid-flight offset: skip starting a glide on top of it.
-    const easing = node.getAnimations({ subtree: true }).some((animation) => animation.id === SLIDE);
+    const easing = hasSlideAnimation(node);
     const first = !easing && laid.current ? stillDrawnAt(laid.current) : undefined;
     laid.current = glideFrom(node, selector, first);
     // Watch every child the row has now, so a child that changes size on its own moves the parts too.
@@ -77,7 +86,7 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
         // A width ease in the row (Tick slide) carries what follows it; don't glide on top of it. A roll
         // or a crossfade (opacity, transform) moves nothing after it, so it never stops a glide: the
         // subagent icon row widening while the count rolls still glides the kinds after it.
-        const easing = current.getAnimations({ subtree: true }).some((animation) => animation.id === SLIDE);
+        const easing = hasSlideAnimation(current);
         const plan = planGlideFrom(current, selector, easing ? undefined : stillDrawnAt(laid.current), true);
         if (!plan) return;
         return () => {
@@ -86,18 +95,31 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
         };
       });
     }
-    const next = new Set<Element>();
-    for (let i = 0; i < node.children.length; i += 1) next.add(node.children[i]!);
-    for (const prev of observedChildren.current) {
-      if (!next.has(prev)) {
-        observer.current.unobserve(prev);
-        observedChildren.current.delete(prev);
+    const observed = observedChildren.current;
+    const children = node.children;
+    let unchanged = children.length === observed.size;
+    if (unchanged) {
+      for (let i = 0; i < children.length; i += 1) {
+        if (!observed.has(children[i]!)) {
+          unchanged = false;
+          break;
+        }
       }
     }
-    for (const child of next) {
-      if (!observedChildren.current.has(child)) {
-        observer.current.observe(child);
-        observedChildren.current.add(child);
+    if (!unchanged) {
+      const next = new Set<Element>();
+      for (let i = 0; i < children.length; i += 1) next.add(children[i]!);
+      for (const prev of observed) {
+        if (!next.has(prev)) {
+          observer.current.unobserve(prev);
+          observed.delete(prev);
+        }
+      }
+      for (const child of next) {
+        if (!observed.has(child)) {
+          observer.current.observe(child);
+          observed.add(child);
+        }
       }
     }
   });
@@ -139,12 +161,18 @@ function stillDrawnAt(laid: Placed): Placed {
   return { width: laid.width, at };
 }
 
-/// The horizontal offset a running glide draws `part` at (its animated `translate`), 0 when none.
-function glideOffset(part: Element): number {
-  const glides = part.getAnimations().filter((animation) => animation.id === GLIDE);
-  if (glides.length === 0) return 0;
+function readTranslateX(part: Element): number {
   const translate = part.ownerDocument.defaultView?.getComputedStyle(part).translate ?? "";
   return Number.parseFloat(translate) || 0;
+}
+
+/// The horizontal offset a running glide draws `part` at (its animated `translate`), 0 when none.
+function glideOffset(part: Element): number {
+  const animations = part.getAnimations();
+  for (let i = 0; i < animations.length; i += 1) {
+    if (animations[i]!.id === GLIDE) return readTranslateX(part);
+  }
+  return 0;
 }
 
 type GlidePlan = {
@@ -173,9 +201,16 @@ function planGlideFrom(
   const cancel: Animation[] = [];
   const animate: { part: HTMLElement; delta: number }[] = [];
   for (const part of node.querySelectorAll<HTMLElement>(selector)) {
-    const existing = part.getAnimations().filter((animation) => animation.id === GLIDE);
-    for (const glide of existing) cancel.push(glide);
-    const offset = existing.length > 0 ? glideOffset(part) : 0;
+    const animations = part.getAnimations();
+    let hasGlide = false;
+    for (let i = 0; i < animations.length; i += 1) {
+      const animation = animations[i]!;
+      if (animation.id === GLIDE) {
+        cancel.push(animation);
+        hasGlide = true;
+      }
+    }
+    const offset = hasGlide ? readTranslateX(part) : 0;
     const left = part.getBoundingClientRect().left - origin.left - offset;
     at.set(part, left);
     const from = moves ? first.at.get(part) : undefined;

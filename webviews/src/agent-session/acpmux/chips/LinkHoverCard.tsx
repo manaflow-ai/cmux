@@ -39,11 +39,16 @@ import { chatUnderHoverCard, hoverCardGlass } from "../chatUnderGlass";
 import { linkHost, repeatsTitle } from "./linkHoverCardModel";
 import { githubItemRef } from "./pullRequestCardModel";
 import { prefetchPullRequest } from "./pullRequestStore";
+const SCHEME_RE = /^[a-z][\w+.-]*:\/\//i;
+const openInCmux = (url: string) => void callChipHost("browser.openIn", { url, browserId: "cmux" });
+
 /// `href` with its secrets masked, unless it says no more than `host` or the head's `title` (the
 /// head names it already; Leo 2026-11-22, a card that printed its title twice).
 function addressBeyond(href: string, host: string, title: string): string | undefined {
   const address = redactUrlText(href);
-  if (address.replace(/^[a-z][\w+.-]*:\/\//i, "").replace(/\/$/, "") === host) return undefined;
+  const bare = address.replace(SCHEME_RE, "");
+  const normalized = bare.endsWith("/") ? bare.slice(0, -1) : bare;
+  if (normalized === host) return undefined;
   return repeatsTitle(title, address) ? undefined : address;
 }
 
@@ -77,16 +82,17 @@ export function LinkHoverCard({
   // Read only: the link opens in the reader's own browser as a plain link; cmux's tabs are the owner's.
   const readOnly = useTranscriptReadOnly();
   const host = linkHost(href);
+  const ghRef = !readOnly ? githubItemRef(href) : undefined;
   // A pull request's or issue's card asks the host on hover intent, when the pointer reaches the
   // link, so the read runs during the dwell and the card opens with it (pullRequestStore.ts).
-  const item = pullRequest && !readOnly ? (githubItemRef(href)?.url ?? href) : undefined;
+  const item = pullRequest && !readOnly ? (ghRef?.url ?? href) : undefined;
   useEffect(() => {
     if (!item) return;
     return bindHoverIntent(hover.intent, () => prefetchPullRequest(item));
   }, [item, hover.intent]);
   // Any http(s) link opens in a cmux tab as a click on it does (`browser.openIn` with cmux's own id,
   // which spends the click's gesture); `browser.open` takes only a turn's local preview page.
-  const openLink = onOpenLink ?? ((url: string) => void callChipHost("browser.openIn", { url, browserId: "cmux" }));
+  const openLink = onOpenLink ?? openInCmux;
   const onOpen = (event: PointerEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -95,8 +101,7 @@ export function LinkHoverCard({
   // Not an issue's, and not a read-only transcript's: the side chat is the owner's. Only the agent
   // pane serves `pr.review` (App.tsx's direct action); other pages that show this card (the
   // changelog) have no chat to open it beside.
-  const reviewable =
-    !readOnly && githubItemRef(href)?.kind === "pull" && globalThis.window?.cmuxAcpmuxActions?.["pr.review"] != null;
+  const reviewable = !readOnly && ghRef?.kind === "pull" && globalThis.window?.cmuxAcpmuxActions?.["pr.review"] != null;
   const onReview = (event: PointerEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();

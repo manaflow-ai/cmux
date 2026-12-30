@@ -45,6 +45,15 @@ function Toned({ tone, children }: { tone?: number; children: ReactNode }) {
   );
 }
 
+function harnessFamily(harness: string | undefined): string | undefined {
+  if (!harness) return undefined;
+  for (let i = 0; i < harness.length; i += 1) {
+    const code = harness.charCodeAt(i);
+    if (code === 45 || code === 95 || code === 47) return harness.slice(0, i);
+  }
+  return harness;
+}
+
 /// Whether `agent` draws a mark AgentMark can show: a known agent, or a harness icon other than a
 /// bare glyph (AgentMark draws nothing for a glyph with no brand behind it, review F3).
 function drawsMark(agent: string | undefined): boolean {
@@ -88,12 +97,13 @@ export function SenderIcon({
   const look = given ?? setting;
   // A profile's icon may arrive after this row mounts: whether there is a mark is asked again.
   useSyncExternalStore(subscribeHarnessIcons, harnessIconsSnapshot, harnessIconsSnapshot);
-  const family = harness?.split(/[-_/]/)[0];
+  const family = harnessFamily(harness);
   const mark = drawsMark(harness) ? harness : family && drawsMark(family) ? family : undefined;
+  const wrapStyle: CSSProperties = style ? { ...style, width: size, height: size } : { width: size, height: size };
   const wrap = (node: ReactNode, badged?: boolean) => (
     <span
       className={`cv-sender-icon${className ? ` ${className}` : ""}`}
-      style={{ ...style, width: size, height: size }}
+      style={wrapStyle}
       data-badged={badged || undefined}
       aria-hidden="true"
     >

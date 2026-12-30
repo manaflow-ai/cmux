@@ -71,9 +71,16 @@ export function opensBody(toggle: HTMLElement): boolean {
 /// (0 for the opened row, less for one above it), `from` how far the stack starts below where it
 /// settles. Keyframes on the stack's own eased progress, so the cut row's foot reaches the line as
 /// the stack carries it there and nothing of it ever covers the held rows; none when it never does.
+const EMPTY_KEYFRAMES: Keyframe[] = [];
+const ESCAPE_ATTR_RE = /["\\]/g;
+
+function escapeAttrValue(value: string): string {
+  return value.includes('"') || value.includes("\\") ? value.replace(ESCAPE_ATTR_RE, "\\$&") : value;
+}
+
 export function pushUpCut(over: number, from: number): Keyframe[] {
   const start = over + from;
-  if (from <= 0.5 || start <= 0.5) return [];
+  if (from <= 0.5 || start <= 0.5) return EMPTY_KEYFRAMES;
   const until = Math.min(1, start / from);
   return [
     { offset: 0, clipPath: `inset(0 0 ${start}px 0)` },
@@ -141,15 +148,17 @@ const LINE_IDS = ["data-tool-id", "data-tool-group", "data-tool-run"] as const;
 /// under each of the three names: a group that grows into a run draws its key as `data-tool-run`.
 export function lineSelector(node: HTMLElement): string | undefined {
   if (typeof node.getAttribute !== "function") return undefined;
-  const escape = (value: string) => value.replace(/["\\]/g, "\\$&");
-  for (const name of LINE_IDS) {
-    const value = node.getAttribute(name);
+  for (let i = 0; i < LINE_IDS.length; i += 1) {
+    const value = node.getAttribute(LINE_IDS[i]!);
     if (!value) continue;
     const tag = node.tagName.toLowerCase();
-    return LINE_IDS.map((any) => `${tag}[${any}="${escape(value)}"]`).join(", ");
+    const escaped = escapeAttrValue(value);
+    return `${tag}[data-tool-id="${escaped}"], ${tag}[data-tool-group="${escaped}"], ${tag}[data-tool-run="${escaped}"]`;
   }
   const row = node.getAttribute("data-row-id");
-  return row && node.classList?.contains("acpmux-row") ? `.acpmux-row[data-row-id="${escape(row)}"]` : undefined;
+  return row && node.classList?.contains("acpmux-row")
+    ? `.acpmux-row[data-row-id="${escapeAttrValue(row)}"]`
+    : undefined;
 }
 
 /// When `anchor` lets go: `latest` while it waits for its change to be placed, else `until`.
