@@ -70,7 +70,7 @@ struct AgentTabContent {
         view.model.onOpenMachinePreview = { [weak pane] url in guard let pane, url.isAgentPanePreview, let daemon = pane.services.machines.remoteDaemon(forChat: chat, machine: machine, tabs: pane.services.agentTabs) else { return false }; return await pane.services.chatSignIn.openPreview(url, daemon: daemon, agentTab: chat, chatMachine: machine, from: pane) }
         // A chat's Claude sign-in page, in a tab whose localhost is the chat's machine.
         view.model.onOpenSignInOnMachine = { [weak pane] url in pane.flatMap { $0.services.chatSignIn.opener(for: url, callbackPort: AgentPaneSignInPage.callbackPort(url), agentTab: chat, from: $0) } }
-        if !view.model.hasPainted { drawLastPage(key, until: view) }
+        if !view.model.hasPainted { drawLastPage(key, until: view) } else if pane.view.launchImageView != nil { pane.view.clearLaunchImage() }
         // A hold that gives up on the page before it paints (a workspace switch's two frames) asks for its picture again.
         view.drawsLastPage = { [weak pane, weak view] in guard let pane, let view, pane.currentTabKey == key else { return false }; if pane.view.launchImageView == nil { AgentTabContent(pane: pane).drawLastPage(key, until: view) }; return pane.view.launchImageView != nil }
         if view.model.newTab != nil {
@@ -103,10 +103,16 @@ struct AgentTabContent {
         }
         guard let imageView = paneView.launchImageView else { return }
         guard let view else { paneView.holdDeferredLaunchImage(ifShowing: imageView); return }
-        view.standOverPicture(); view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil)
+        let clearImage: @MainActor () -> Void = { [weak paneView, weak imageView] in if let imageView { paneView?.clearLaunchImage(ifShowing: imageView) } }
+        let seeThrough = view.isPageSeeThrough
+        view.standOverPicture()
+        view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil, beforeReveal: seeThrough ? clearImage : nil)
         paneView.onLaunchImageCleared = { [weak view] in view?.pictureBelowWent() }
-        view.whenPageShowsOverPicture { [weak paneView, weak imageView] in if let imageView { paneView?.raiseLaunchImage(ifShowing: imageView) } }
-        paneView.attachLaunchImageClearGuard(ifShowing: imageView, limit: paneLaunchImageLimit, mayClear: view.clearPictureWhenShown(limit: paneLaunchImageLimit) { [weak paneView, weak imageView] in if let imageView { paneView?.clearLaunchImage(ifShowing: imageView) } })
+        view.whenPageShowsOverPicture { [weak paneView, weak imageView, weak view] in
+            guard let imageView else { return }
+            if seeThrough { if view?.holdsPageAway != true { paneView?.clearLaunchImage(ifShowing: imageView) } } else { paneView?.raiseLaunchImage(ifShowing: imageView) }
+        }
+        paneView.attachLaunchImageClearGuard(ifShowing: imageView, limit: paneLaunchImageLimit, mayClear: view.clearPictureWhenShown(limit: paneLaunchImageLimit, clearImage))
     }
 
     /// A parked spare taken into this pane draws nothing until WebKit renders it in its new place

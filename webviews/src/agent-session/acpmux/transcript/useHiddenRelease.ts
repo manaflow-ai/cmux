@@ -8,7 +8,8 @@
 // Only a page the engine stopped drawing releases: one the host keeps drawn out of sight
 // (AgentPageDrawnParking.swift) reads "hidden" too, and releasing there showed an empty transcript
 // under the composer on switch back (https://github.com/manaflow-ai/cmux/issues/66573).
-// Release waits one task: the hide work (chat copy, chatSnapshot/live.ts) reads the rows first.
+// Release waits `HIDDEN_RELEASE_DELAY_MS` (20 s): quick tab switches stay live and instant,
+// hide/hibernation snapshots never race a 0 ms unmount, and idle background tabs still reclaim RAM.
 // A focused row or selected transcript text keeps rows mounted to avoid losing them.
 //
 // One rule for both lists: VirtualTranscript's TranscriptView and the anchored list (list/AnchoredList.tsx).
@@ -17,6 +18,19 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "re
 import { flushSync } from "react-dom";
 import { pageDrawn } from "../../../pages/shared/drawnAway";
 import { TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "../chatSnapshot/shared";
+
+/**
+ * Grace window before a hidden, not-drawn transcript releases its mounted DOM rows.
+ * Short tab bounces stay warm and instant while genuinely idle background tabs still reclaim RAM.
+ */
+export const HIDDEN_RELEASE_DELAY_MS = 20_000;
+
+type HiddenReleaseWindow = Window & { __cmuxHiddenReleaseDelayMs?: number };
+
+function hiddenReleaseDelayMs(doc: Document): number {
+  const override = (doc.defaultView as HiddenReleaseWindow | null)?.__cmuxHiddenReleaseDelayMs;
+  return typeof override === "number" && override >= 0 ? override : HIDDEN_RELEASE_DELAY_MS;
+}
 
 /**
  * Whether the transcript in the scroller `ref` has released its rows: a render that reads true mounts none.
@@ -81,7 +95,7 @@ export function useHiddenRelease(ref: RefObject<HTMLElement | null>, onShow?: ()
         if (selection && !selection.isCollapsed && selection.anchorNode && scroller.contains(selection.anchorNode))
           return;
         set(true);
-      }, 0);
+      }, hiddenReleaseDelayMs(doc));
     };
     const restoreIfDrawn = () => {
       if (!pageDrawn(doc)) return;

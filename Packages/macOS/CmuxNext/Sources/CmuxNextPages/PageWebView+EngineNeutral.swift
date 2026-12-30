@@ -241,7 +241,7 @@ extension PageWebView: ChromiumPasteAndMatchStyleHost {
     /// and uses a 2 pt tolerance so whole-point CEF flooring never spins to the deadline.
     public func afterFrame(at size: CGSize, _ body: @escaping () -> Void) {
         let wait = drawn.framePrelude + """
-        const fits = () => Math.abs(innerWidth - width) <= 2 && Math.abs(innerHeight - height) <= 2;
+        const fits = () => Math.abs(innerWidth - width) <= 2 && Math.abs(innerHeight - height) <= 2 && !document.querySelector("[data-rows-released]");
         if (!fits()) {
           await new Promise((done) => {
             let settled = false;

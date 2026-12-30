@@ -15,6 +15,8 @@ final class AgentPaneGround: NSView {
     var standsOverPicture = false
     /// What runs as the page shows over that picture (``AgentPaneView/whenPageShowsOverPicture(_:)``).
     var pageShowsOverPicture: [@MainActor () -> Void] = []
+    /// Runs atomically inside the reveal transaction before a held page moves back on screen.
+    var beforeHeldPageReveal: (@MainActor () -> Void)?
 
     /// The page shows over the picture below: what waited on that runs, once.
     func pageShowsNow() {
@@ -81,6 +83,7 @@ extension AgentPaneView {
     public func pictureBelowWent() {
         ground.standsOverPicture = false
         ground.pageShowsOverPicture = []
+        ground.beforeHeldPageReveal = nil
         ground.isHidden = false
         if model.newTab == nil { showsLoadingState = true }
         model.pictureCovers(false)

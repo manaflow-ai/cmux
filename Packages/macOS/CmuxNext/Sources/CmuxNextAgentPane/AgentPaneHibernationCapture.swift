@@ -25,6 +25,10 @@ public struct AgentPaneHibernationCapture {
     /// page if this cannot produce the snapshot that covers its next first frame.
     public func frame() async -> (image: CGImage, size: NSSize, appearance: NSAppearance.Name?)? {
         let appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+        if let cover = AgentPageDrawnParking.hiddenCover(of: view),
+           let cg = cover.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return (cg, cover.size, appearance)
+        }
         let frame = try? await MainThreadEngineStart.shared.race(deadline: .now + .seconds(2)) { @MainActor in
             await self.view.pageImage(for: .released).flatMap { image in image.cgImage(forProposedRect: nil, context: nil, hints: nil).map { ($0, image.size, appearance) } }
         }

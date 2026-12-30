@@ -29,6 +29,7 @@ extension AgentPaneView {
     package func whenPageShown(limit: Duration = .seconds(3), _ body: @escaping @MainActor () -> Void) {
         (model.newTab != nil ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self else { return body() }
+            if isPageSeeThrough, !holdsPageAway { return body() }
             whenPageDrawsInPlace(limit: limit, body)
         }
     }
@@ -109,6 +110,7 @@ private final class PictureShown {
         guard let view else { return clear() }
         let painted = view.model.hasPainted || (view.model.newTab != nil && view.model.hasBootPainted)
         guard painted || view.loadingView.leftFading != nil else { return }
+        if view.isPageSeeThrough, !view.holdsPageAway { return clear() }
         view.whenPageDrawsInPlace(limit: limit, clear)
     }
 }

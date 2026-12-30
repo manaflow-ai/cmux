@@ -259,11 +259,16 @@ test("unparking a released tab after a row grew from 32px to 950px never overlap
     await flushFrames();
     assertNoRowOverlap(stage, rowHeights);
 
-    // Hide the tab so useHiddenRelease releases its rows after one task.
-    await act(async () => {
-      setVisibility("hidden");
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    // Hide the tab so useHiddenRelease releases its rows (with test delay override = 0).
+    (dom.window as unknown as { __cmuxHiddenReleaseDelayMs?: number }).__cmuxHiddenReleaseDelayMs = 0;
+    try {
+      await act(async () => {
+        setVisibility("hidden");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    } finally {
+      delete (dom.window as unknown as { __cmuxHiddenReleaseDelayMs?: number }).__cmuxHiddenReleaseDelayMs;
+    }
     await flushFrames();
     expect(stage.querySelector("[data-rows-released]")).not.toBeNull();
     expect(stage.querySelectorAll("[data-row-id]").length).toBe(0);

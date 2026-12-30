@@ -62,13 +62,19 @@ extension PaneContentView {
         launchImageDeadline.cancel()
         launchImageMayClear = nil
         if launchImageView != nil { DebugTimings.markLaunch("agent_pane.launch_image_cleared") }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         if let launchImageView {
             launchImageView.removeFromSuperview()
             self.launchImageView = nil
             launchImageSizes = []
             LaunchImageHold.shared.ended()
         }
-        guard invokeCallback else { onLaunchImageCleared = nil; return }
-        let cleared = onLaunchImageCleared; onLaunchImageCleared = nil; cleared?()
+        if invokeCallback {
+            let cleared = onLaunchImageCleared; onLaunchImageCleared = nil; cleared?()
+        } else {
+            onLaunchImageCleared = nil
+        }
+        CATransaction.commit()
     }
 }
