@@ -1,5 +1,17 @@
 import Foundation
 
+/// The queued gesture retains the write until all preceding input has run.
+struct TerminalPasteRetry {
+    let write: TerminalAccessibilityText.Insertion
+    let changeCount: Int
+}
+
+/// Only immutable evidence leaves the sequencer with a registered request.
+struct TerminalPasteReceipt: Sendable {
+    let delivery: TerminalAccessibilityText.Delivery?
+    let changeCount: Int
+}
+
 extension TerminalClipboardInputSequencer {
     typealias ReservedOverflowHandler = @MainActor @Sendable () -> Void
 
@@ -7,6 +19,7 @@ extension TerminalClipboardInputSequencer {
         let epoch: UInt64
         let order: UInt64
         let overflowHandler: ReservedOverflowHandler
+        var receipt: TerminalPasteReceipt?
     }
 
     enum OverflowAction {
@@ -33,6 +46,15 @@ extension TerminalClipboardInputSequencer {
         var nextOrder: UInt64 = 0
         var admissionsByID: [RequestID: ReservedAdmission] = [:]
         var overflowCancellationDepthByEpoch: [UInt64: Int] = [:]
+
+        mutating func attach(_ receipt: TerminalPasteReceipt, since order: UInt64) {
+            // Leave chained or ambiguous reads alone. Cancellation removes
+            // the reservation, so a later reuse of the native ID starts clean.
+            guard nextOrder == order &+ 1,
+                  let id = admissionsByID.first(where: { $0.value.order == order })?.key,
+                  admissionsByID[id]?.receipt == nil else { return }
+            admissionsByID[id]?.receipt = receipt
+        }
     }
 
     struct BufferedEvent {

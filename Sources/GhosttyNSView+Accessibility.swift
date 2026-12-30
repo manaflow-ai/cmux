@@ -1,5 +1,6 @@
 import AppKit
 import CmuxTerminal
+import GhosttyKit
 
 extension GhosttyNSView {
     // MARK: - Accessibility
@@ -116,6 +117,24 @@ extension GhosttyNSView {
         }
     }
 
+    /// A consumed binding can handle a key without sending its text. Ghostty
+    /// always consumes all/global bindings, including ones marked unconsumed.
+    func sendBoundAccessibilityInput(
+        _ flags: ghostty_binding_flags_e,
+        text: String?,
+        sendKey: () -> Bool
+    ) -> Bool {
+        let acrossSurfaces = flags.rawValue & (GHOSTTY_BINDING_FLAGS_ALL.rawValue | GHOSTTY_BINDING_FLAGS_GLOBAL.rawValue) != 0
+        let consumed = flags.rawValue & GHOSTTY_BINDING_FLAGS_CONSUMED.rawValue != 0
+        // A performable shortcut can decline and type the key instead. Both
+        // outcomes return true, so deliver printable dictation as literal input.
+        if !acrossSurfaces, consumed, flags.rawValue & GHOSTTY_BINDING_FLAGS_PERFORMABLE.rawValue != 0,
+           let text, text.rangeOfCharacter(from: .controlCharacters) == nil {
+            return terminalSurface?.sendInput(text) == true
+        }
+        return sendKey() && !acrossSurfaces && !consumed
+    }
+
     /// Commits text from an accessibility client into the terminal.
     ///
     /// Single-line text keeps typed-input semantics, including a trailing
@@ -134,31 +153,40 @@ extension GhosttyNSView {
         let (body, lineBreaks) = TerminalAccessibilityText.splitTrailingLineBreaks(content)
         // A cold surface queues the paste but can send the Return at once, so
         // multi-line text takes the paste path only on a live runtime.
-        if TerminalAccessibilityText.containsLineBreak(body),
-           let terminalSurface,
-           terminalSurface.hasLiveSurface {
-            unmarkText()
-            let payload = TerminalAccessibilityText.pastePayload(
-                Self.sanitizeExternalCommittedText(body)
-            )
-            if !payload.isEmpty {
-                terminalSurface.sendText(payload)
-            }
-            if !lineBreaks.isEmpty {
-                withExternalCommittedText {
-                    insertText(lineBreaks, replacementRange: NSRange(location: NSNotFound, length: 0))
+        let multiline = TerminalAccessibilityText.containsLineBreak(body) && terminalSurface?.hasLiveSurface == true
+        let paste = multiline ? TerminalAccessibilityText.pastePayload(Self.sanitizeExternalCommittedText(body)) : nil
+        let typed = multiline ? lineBreaks : Self.sanitizeExternalCommittedText(content)
+        // The clipboard still holds the original words, including any bytes
+        // removed before the terminal receives the paste and trailing Return.
+        terminalAccessibilityText.insert(
+            content, normalized: (paste ?? "") + typed,
+            on: TerminalClipboardRequestSurfaceIdentity(terminalSurface: terminalSurface),
+            for: self,
+            send: { insertion in
+                if let paste {
+                    unmarkText()
+                    if !paste.isEmpty { pasteAccessibilityPayload(paste, insertion: insertion) }
                 }
-            }
-        } else {
-            withExternalCommittedText {
-                insertText(content, replacementRange: NSRange(location: NSNotFound, length: 0))
-            }
-        }
-
-        terminalAccessibilityText.scheduleValueChanged(for: self) { [weak self] in
-            self?.releaseAccessibilityValueChangedFrameDemand()
-        }
-        terminalAccessibilityText.invalidate()
+                if !multiline || !typed.isEmpty {
+                    withExternalCommittedText {
+                        insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0), insertion: insertion)
+                    }
+                }
+            },
+            onComplete: { [weak self] in self?.releaseAccessibilityValueChangedFrameDemand() }
+        )
         retainAccessibilityValueChangedFrameDemand()
+    }
+
+    private func pasteAccessibilityPayload(_ payload: String, insertion: TerminalAccessibilityText.Insertion?) {
+        // Keep the receipt with the queued input. A discarded or rejected
+        // write must leave the client's fallback intact.
+        if deferRuntimeInputDuringClipboardRead(
+            estimatedBytes: payload.utf8.count,
+            replay: { [weak self] in self?.pasteAccessibilityPayload(payload, insertion: insertion) }
+        ) { return }
+        if terminalSurface?.sendTextResult(payload) == .sent {
+            insertion?.accept(payload)
+        }
     }
 }

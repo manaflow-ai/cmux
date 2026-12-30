@@ -126,9 +126,10 @@ extension GhosttyApp {
                 }
             }
 
-            requestSurfaceView.beginClipboardRead(
+            let receipt = requestSurfaceView.beginClipboardRead(
                 clipboardRequestID,
                 inputAdmission: inputAdmission,
+                from: location,
                 onOverflow: {
                     _ = operation.cancel()
                     overflowCleanup()
@@ -161,6 +162,7 @@ extension GhosttyApp {
             let preparationOutcome = await TerminalImageTransferPlanner
                 .prepareReportingFailure(
                     pasteboard: pasteboard,
+                    expectedChangeCount: receipt?.changeCount,
                     mode: readContent == .pasteboard ? .paste : .plainText,
                     using: preparationService
                 )
@@ -224,7 +226,8 @@ extension GhosttyApp {
             case .reject, .rejectOversizedImage:
                 completeClipboardRequest(with: "")
             case .insertText(let text):
-                completeClipboardRequest(with: text)
+                let isRetry = receipt?.delivery?.matches(text, on: requestSurfaceIdentity) == true
+                completeClipboardRequest(with: isRetry ? "" : text)
             case .fileURLs(let fileURLs):
                 guard readContent == .pasteboard else {
                     preparedContent.cleanupTransferredTemporaryFiles(using: terminalPasteboard)

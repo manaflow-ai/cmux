@@ -1,5 +1,6 @@
 import AppKit
 import CmuxTerminal
+import CmuxTerminalCore
 import Foundation
 import Testing
 
@@ -12,6 +13,166 @@ import Testing
 /// Uses a raw Python receiver, with no shell prompt, Codex, or agent hooks in the data path.
 @MainActor
 extension TerminalPlainTextPasteStartupTests {
+    enum DictationCase: CaseIterable {
+        case value, range, queued, interveningText, differentPaste
+        case keyBeforeWrite, keyAfterWrite, undoBeforeWrite, socketAfterWrite, queuedPasteKey
+    }
+
+    private func dictationRetry(in window: NSWindow) throws -> NSEvent {
+        let key = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil,
+            characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9
+        ))
+        let posted = try #require(key.cgEvent)
+        let characters = Array("v".utf16)
+        posted.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: characters)
+        posted.setIntegerValueField(.eventSourceUnixProcessID, value: 1)
+        let retry = try #require(NSEvent(cgEvent: posted))
+        try #require(retry.charactersIgnoringModifiers == "v")
+        try #require(GhosttyNSView.isKeyEventPostedByAnotherProcess(retry))
+        return retry
+    }
+
+    @Test("Only the original clipboard text can retry a delivered write", arguments: [
+        "one\ntwo", "\u{1b}[31mone\ntwo", "one\u{7}\ntwo\u{7f}", "\u{1b}[31mone\ntwo\n", "\u{1b}[31mone"
+    ], [true, false])
+    func deferredMultilineDelivery(words: String, deliver: Bool) async throws {
+        let fixture = try PlainPastePTYFixture(optimized: true)
+        defer { fixture.close() }
+        try await fixture.waitUntilReady()
+        let view = fixture.view
+        let before = try #require(view.accessibilityValue() as? String)
+        let surface = try #require(TerminalClipboardRequestSurfaceIdentity(terminalSurface: fixture.surface))
+        let epoch = fixture.surface.runtimeSurfaceGeneration
+        view.terminalClipboardInputSequencer.beginRequest(id: 1, epoch: epoch)
+        view.setAccessibilitySelectedText(words)
+        try #require(view.accessibilityValue() as? String == before)
+        let key = try dictationRetry(in: fixture.window)
+        let retry = try #require(view.terminalAccessibilityText.beginInput(paste: key))
+        #expect(retry.delivery == nil)
+        if deliver {
+            view.completeClipboardRead(1, confirmed: false)
+        } else {
+            view.cancelClipboardRead(1, currentEpoch: epoch, deferredInputDisposition: .discard)
+        }
+        #expect((retry.delivery?.matches(words, on: surface) == true) == deliver)
+        if words != "one\ntwo" {
+            #expect(retry.delivery?.matches("one\ntwo", on: surface) != true)
+        }
+    }
+
+    @Test("Only a matching dictation fallback is redundant", arguments: DictationCase.allCases)
+    func dictationPasteAfterUnchangedReadback(_ scenario: DictationCase) async throws {
+        let words = "dictated words"
+        let clipboard = scenario == .differentPaste ? "other words" : words
+        let fixture = try PlainPastePTYFixture(optimized: true, preparedText: clipboard)
+        defer { fixture.close() }
+        try await fixture.waitUntilReady()
+        try #require(fixture.window.makeFirstResponder(fixture.view))
+        // The raw receiver never echoes. A client verifying its AX write
+        // immediately sees the old screen and retries with Cmd+V (#21815).
+        let generation = fixture.surface.clipboardReadGeneration
+        if scenario == .queued {
+            fixture.view.paste(nil)
+            try #require(fixture.view.hasClipboardInputDeferral)
+        }
+        // Hold the queue until both inputs have arrived. A key that arrived
+        // before the write must not cancel it when the queue drains.
+        let bufferedKey = [.keyBeforeWrite, .keyAfterWrite, .undoBeforeWrite, .queuedPasteKey].contains(scenario)
+        let physical = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: fixture.window.windowNumber, context: nil,
+            characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7
+        ))
+        if bufferedKey {
+            fixture.view.terminalClipboardInputSequencer.beginRequest(
+                id: 1, epoch: fixture.surface.runtimeSurfaceGeneration
+            )
+            if scenario == .keyBeforeWrite { fixture.view.keyDown(with: physical) }
+            if scenario == .undoBeforeWrite {
+                // Replay the same binding that an unbound Cmd+Z invokes at a prompt.
+                let queued = fixture.view.deferRuntimeInputDuringClipboardRead(estimatedBytes: 1) {
+                    _ = fixture.view.performBindingAction(TerminalLineEditorUndo.bindingAction)
+                }
+                try #require(queued)
+            }
+        }
+        func readback() -> String? {
+            if scenario == .range {
+                let count = fixture.view.accessibilityNumberOfCharacters()
+                return fixture.view.accessibilityString(for: NSRange(location: 0, length: count))
+            }
+            return fixture.view.accessibilityValue() as? String
+        }
+        let before = try #require(readback())
+        fixture.view.setAccessibilitySelectedText(words)
+        try #require(readback() == before)
+        if scenario == .keyAfterWrite { fixture.view.keyDown(with: physical) }
+        if scenario == .keyBeforeWrite || scenario == .undoBeforeWrite {
+            fixture.view.completeClipboardRead(1, confirmed: false)
+        }
+        if scenario == .interveningText { fixture.view.insertText(" / ") }
+        if scenario == .socketAfterWrite { try #require(fixture.surface.sendInputResult(" / ") == .sent) }
+        let retry = try dictationRetry(in: fixture.window)
+        if scenario == .range {
+            try #require(fixture.view.performKeyEquivalent(with: retry))
+        } else if scenario == .queuedPasteKey {
+            // A binding that the menu cannot claim runs through keyDown.
+            fixture.view.keyDown(with: retry)
+        } else {
+            try #require(fixture.view.performKeyEquivalentAfterMenuMiss(with: retry))
+        }
+
+        // The first bracketed paste ends the receipt. A separator before an
+        // intentional repeat distinguishes it from the earlier fallback.
+        if scenario == .keyAfterWrite || scenario == .queuedPasteKey {
+            fixture.view.completeClipboardRead(1, confirmed: false)
+        }
+        let expectsRetry = ![.interveningText, .differentPaste, .keyAfterWrite, .socketAfterWrite].contains(scenario)
+        if expectsRetry {
+            fixture.view.insertText(" / ")
+            fixture.view.paste(nil)
+        }
+        let priorPastes = scenario == .queued ? 1 : 0
+        let receipt = try await fixture.receipt(trial: priorPastes)
+        let bytes = try #require(receipt["hex"] as? String)
+        let prefix = scenario == .keyBeforeWrite ? "x" : (scenario == .undoBeforeWrite ? "\u{1f}" : "")
+        let separator = scenario == .differentPaste ? "" : (scenario == .keyAfterWrite ? "x" : " / ")
+        let expected = prefix + words + separator + "\u{1b}[200~" + clipboard + "\u{1b}[201~"
+        #expect(bytes == expected.utf8.map { String($0, radix: 16).leftPaddedByte }.joined())
+        #expect(fixture.surface.clipboardReadGeneration == generation + priorPastes + (expectsRetry ? 2 : 1))
+    }
+
+    @Test("The next paste follows normalized dictation and its Return without a duplicate")
+    func normalizedDictationPaste() async throws {
+        let raw = "\u{1b}[31mone\u{7}\ntwo\n"
+        let fixture = try PlainPastePTYFixture(optimized: true, preparedText: raw)
+        defer { fixture.close() }
+        try await fixture.waitUntilReady()
+        let view = fixture.view
+        try #require(fixture.window.makeFirstResponder(view))
+        let generation = fixture.surface.clipboardReadGeneration
+        let before = try #require(view.accessibilityValue() as? String)
+        view.setAccessibilitySelectedText(raw)
+        try #require(view.accessibilityValue() as? String == before)
+        let retry = try dictationRetry(in: fixture.window)
+        try #require(view.performKeyEquivalentAfterMenuMiss(with: retry))
+
+        // A second block ends the receiver's next record. A duplicate would
+        // end it early, before the marker arrives.
+        view.setAccessibilitySelectedText("next\nblock")
+        let blocks = ["\u{1b}[200~one\ntwo\u{1b}[201~", "\r\u{1b}[200~next\nblock\u{1b}[201~"]
+        for (trial, expected) in blocks.enumerated() {
+            let receipt = try await fixture.receipt(trial: trial)
+            let bytes = try #require(receipt["hex"] as? String)
+            #expect(bytes == expected.utf8.map { String($0, radix: 16).leftPaddedByte }.joined())
+        }
+        #expect(fixture.surface.clipboardReadGeneration == generation + 1)
+    }
+
     @Test("Dictation paste retains requested text after the sender restores the clipboard")
     func clipboardRestorationAfterNativePaste() async throws {
         defer { NSPasteboard.general.clearContents() }

@@ -114,6 +114,18 @@ struct TerminalPlainTextPasteStartupTests {
         let request = TerminalPasteboardReadRequest(pasteboard: board)
         board.clearContents()
         board.setString("replacement", forType: .string)
+        // A deferred paste must still use the generation from its key event.
+        let service = TerminalImageTransferPreparationService(operation: { _ in
+            Issue.record("The replacement clipboard reached the preparation worker")
+            return .terminal(.insertText("replacement"))
+        }, cleanup: { _ in })
+        let deferred = await TerminalImageTransferPlanner.prepareReportingFailure(
+            pasteboard: board, expectedChangeCount: request.changeCount, mode: .paste, using: service
+        )
+        guard case .reject = deferred.content else {
+            Issue.record("A deferred paste read the replacement clipboard")
+            return
+        }
         let client = TerminalPastePreparationWorkerClient(
             executableURL: URL(fileURLWithPath: "/usr/bin/false"),
             pasteboardService: TerminalPasteboardService(), plainTextExecutableURL: try bundledHelper()

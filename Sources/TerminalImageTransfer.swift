@@ -176,15 +176,15 @@ enum TerminalImageTransferPlanner {
     /// accepted request produced no content (for example, a worker timeout).
     @MainActor
     static func prepareReportingFailure(
-        pasteboard: NSPasteboard,
+        pasteboard: NSPasteboard, expectedChangeCount: Int? = nil,
         mode: TerminalImageTransferMode,
         using preparationService: TerminalImageTransferPreparationService
     ) async -> TerminalImageTransferPreparationOutcome {
         let request = TerminalPasteboardReadRequest(pasteboard: pasteboard)
-        return await preparationService.prepareReportingFailure(
-            request: request,
-            mode: mode
-        )
+        if let expectedChangeCount, request.changeCount != expectedChangeCount {
+            return .init(content: .reject, failure: nil)
+        }
+        return await preparationService.prepareReportingFailure(request: request, mode: mode)
     }
 
     static func prepareSynchronously(

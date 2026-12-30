@@ -1,25 +1,40 @@
 import AppKit
+import CmuxTerminal
 import CmuxTerminalCore
+import GhosttyKit
 
 extension GhosttyNSView {
     enum ClipboardDeferredInput {
-        case appKitEvent(NSEvent)
+        case appKitEvent(NSEvent, retry: TerminalPasteRetry?)
         case runtimeMutation(() -> Void)
+    }
+
+    /// Claim or invalidate verification at arrival. Replaying earlier input
+    /// cannot spend a newer write, and the pasteboard can change before replay.
+    @discardableResult
+    func recordExplicitInput(paste event: NSEvent? = nil) -> TerminalPasteRetry? {
+        guard !isReplayingTerminalInput,
+              let write = terminalClipboardInputSequencer.accessibilityText.beginInput(paste: event) else { return nil }
+        return TerminalPasteRetry(
+            write: write, changeCount: GhosttyApp.terminalPasteboard.standardClipboardChangeCount
+        )
     }
 
     func beginClipboardRead(
         _ requestID: UInt,
         inputAdmission: RuntimeClipboardInputAdmission,
+        from location: ghostty_clipboard_e,
         onOverflow: @escaping () -> Void
-    ) {
+    ) -> TerminalPasteReceipt? {
         switch inputAdmission {
         case .unsequenced(let epoch):
             terminalClipboardInputSequencer.beginUnsequencedRequest(
                 id: requestID,
                 epoch: epoch
             )
+            return nil
         case .reserved(let epoch):
-            terminalClipboardInputSequencer.beginReservedRequest(
+            let receipt = terminalClipboardInputSequencer.beginReservedRequest(
                 id: requestID,
                 onOverflow: { [weak self] in
                     guard let self else {
@@ -35,6 +50,7 @@ extension GhosttyNSView {
                     onOverflow()
                 }
             )
+            return location == GHOSTTY_CLIPBOARD_STANDARD ? receipt : nil
         }
     }
 
@@ -108,9 +124,17 @@ extension GhosttyNSView {
         reconcileGhosttyMouseButtons(reason: "clipboardInputDrained")
     }
 
-    func routeInputDuringClipboardRead(_ event: NSEvent) -> Bool {
+    func routeMouseDownDuringClipboardRead(_ event: NSEvent) -> Bool {
+        recordExplicitInput()
+        return routeInputDuringClipboardRead(event)
+    }
+
+    func routeInputDuringClipboardRead(
+        _ event: NSEvent,
+        retry: TerminalPasteRetry? = nil
+    ) -> Bool {
         terminalClipboardInputSequencer.shouldDefer(
-            .appKitEvent(event),
+            .appKitEvent(event, retry: retry),
             epoch: terminalSurface?.runtimeSurfaceGeneration ?? .max,
             discardWhenFull: event.cmuxCanDiscardDuringClipboardRead
         )
@@ -128,10 +152,13 @@ extension GhosttyNSView {
     }
 
     func withPotentialClipboardPasteIntent<Result>(
+        retry: TerminalPasteRetry? = nil,
         _ body: () throws -> Result
     ) rethrows -> Result {
         guard let terminalSurface else { return try body() }
-        return try terminalSurface.withRuntimeClipboardPasteIntent(body)
+        return try terminalClipboardInputSequencer.withPasteRetry(retry) {
+            try terminalSurface.withRuntimeClipboardPasteIntent(body)
+        }
     }
 
     func withPointerDispatchIntents<Result>(
@@ -147,17 +174,17 @@ extension GhosttyNSView {
         _ deferredInput: ClipboardDeferredInput
     ) {
         switch deferredInput {
-        case .appKitEvent(let event):
-            replayClipboardDeferredEvent(event)
+        case .appKitEvent(let event, let retry):
+            replayClipboardDeferredEvent(event, retry: retry)
         case .runtimeMutation(let replay):
             replay()
         }
     }
 
-    private func replayClipboardDeferredEvent(_ event: NSEvent) {
+    private func replayClipboardDeferredEvent(_ event: NSEvent, retry: TerminalPasteRetry?) {
         switch event.type {
         case .keyDown:
-            keyDown(with: event)
+            processTerminalKeyDown(event, retry: retry)
         case .keyUp:
             keyUp(with: event)
         case .flagsChanged:
