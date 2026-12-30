@@ -424,8 +424,17 @@ Terminal panes, the workspace sidebar, and the shortcut modal share the same `â–
 | `server.ws` | socket address string | unset | Enables the WebSocket control listener, for example `127.0.0.1:7681` |
 | `server.ws_token` | string | unset | Adds a static-token bypass for interactive TUI pairing |
 | `server.detached_owner` | boolean | `true` | Plain `cmux` starts or reuses a detached headless session owner and attaches as a client, so the session survives every client detaching. `false` hosts the session inside the first TUI process |
+| `server.loopback_forward` | boolean or object | `true` | Lets Unix-socket clients that opt in open TCP connections to services on this machine's loopback interface. `false` turns this off |
 
 WebSocket clients pair through a six-digit browser/TUI comparison by default. Approve a pairing with `y` or the Approve button; Enter does not approve. WebSocket binds must be loopback unless cmux-tui is started with `--ws-insecure-bind`, and every handshake keeps the Host and Origin checks: list the names clients use with `--ws-allow-host` and extra browser origins with `--ws-allow-origin`. The listener has no TLS; use an authenticated TLS reverse proxy for remote access. See the [transport contract](../spec/transports.md#websocket).
+
+To restrict ports instead, set `server.loopback_forward` to an object:
+
+```json
+{"server": {"loopback_forward": {"allow_ports": [3000, "5000-5999"], "deny_ports": [5432]}}}
+```
+
+The object takes `enabled` (default `true`), `allow_ports` (default every port) and `deny_ports` (default none). A port entry is a number or a `"low-high"` string, and `deny_ports` wins over `allow_ports`. The daemon's own listener ports are always denied, and an invalid value turns forwarding off. The setting is read when the daemon starts. The same switch and port rules apply to clients that also opt in to non-loopback destinations (`remote-egress-v1`). See [loopback forwarding](../spec/commands.md#loopback-forwarding) for the protocol.
 
 ## Notifications
 
