@@ -27,6 +27,7 @@ Nothing runs off CI ($FIXIT_COMPILE_HEAD_SHA unset) or with FIXIT_COMPILE=0, and
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import json
 import os
@@ -114,14 +115,17 @@ def summary(text: str) -> None:
 def fix(repo: Path, base: str, merge: str, lint: str, out: Path, seconds: float) -> dict | None:
     """The record of a written patch, or None (why is printed). The checkout is left at MERGE, clean."""
     deadline = time.monotonic() + seconds
-    if git(repo, "rev-parse", "HEAD").strip() != merge:
-        say(f"the checkout is not at {merge[:12]}; nothing is fixed")
-        return None
-    if git(repo, "status", "--porcelain", "--untracked-files=no").strip():
-        say("the checkout has edits before the fix; nothing is fixed")
-        return None
-    changed = {p for p in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", base, merge)
-               .splitlines() if p}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_head = pool.submit(git, repo, "rev-parse", "HEAD")
+        f_status = pool.submit(git, repo, "status", "--porcelain", "--untracked-files=no")
+        f_diff = pool.submit(git, repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", base, merge)
+        if f_head.result().strip() != merge:
+            say(f"the checkout is not at {merge[:12]}; nothing is fixed")
+            return None
+        if f_status.result().strip():
+            say("the checkout has edits before the fix; nothing is fixed")
+            return None
+        changed = {p for p in f_diff.result().splitlines() if p}
     py = sys.executable
     red_at = now_iso()
     try:

@@ -21,6 +21,7 @@ autofix can archive has step 1e4.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import sys
@@ -164,7 +165,7 @@ def display_suites(root: Path) -> list[str]:
     packages_dir = root / "Packages"
     if not packages_dir.is_dir():
         return []
-    rows: set[str] = set()
+    targets: list[tuple[str, str, str]] = []
     stack: list[tuple[str, str]] = [(str(packages_dir), "Packages")]
     while stack:
         cur_dir, rel = stack.pop()
@@ -194,10 +195,25 @@ def display_suites(root: Path) -> list[str]:
                 with os.scandir(tests_dir) as target_entries:
                     for t_entry in target_entries:
                         if not t_entry.name.startswith(".build") and t_entry.is_dir(follow_symlinks=False):
-                            _scan_target_swift(t_entry.path, rel, t_entry.name, rows)
+                            targets.append((t_entry.path, rel, t_entry.name))
             except OSError:
                 pass
         stack.extend(subdirs)
+
+    def _scan_one_target(item: tuple[str, str, str]) -> set[str]:
+        target_path, pkg_rel, target_name = item
+        local_rows: set[str] = set()
+        _scan_target_swift(target_path, pkg_rel, target_name, local_rows)
+        return local_rows
+
+    rows: set[str] = set()
+    if len(targets) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+            for chunk in pool.map(_scan_one_target, targets):
+                rows.update(chunk)
+    else:
+        for item in targets:
+            _scan_target_swift(item[0], item[1], item[2], rows)
     return sorted(rows)
 
 
