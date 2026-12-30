@@ -6,7 +6,7 @@ import Testing
 struct AgentPresenceTagViewFastPathTests {
     @Test func cachesLayoutAndLayerStateAcrossRepeatPasses() {
         let view = AgentPresenceTagView(frame: .zero)
-        let presence = TabPresence(summary: "Codex", colorKey: "codex", drive: nil)
+        let presence = TabPresence(colorKey: "codex", summary: "Codex", drive: nil)
         view.configure(presence)
         #expect(!view.isHidden)
 
