@@ -419,7 +419,12 @@ export function ChangesFold({
 }) {
   const [shown, setShown] = useState(CHANGES_PAGE);
   if (changes.length === 0) return null;
-  const ordered = byArea(changes).flatMap((group) => group.items);
+  const grouped = byArea(changes);
+  const ordered: (typeof changes)[number][] = [];
+  for (let g = 0; g < grouped.length; g += 1) {
+    const items = grouped[g]!.items;
+    for (let i = 0; i < items.length; i += 1) ordered.push(items[i]!);
+  }
   return (
     <details className="cl-changes" open={open}>
       <summary>

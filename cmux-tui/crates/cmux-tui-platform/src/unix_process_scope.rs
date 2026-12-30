@@ -119,7 +119,7 @@ impl FinalScanTestGate {
             return;
         }
         let _ = self.reached.send(());
-        let _ = self.resume.lock().unwrap_or_else(std::sync::PoisonError::into_inner).recv();
+        let _ = lock_unpoisoned(&self.resume).recv();
     }
 }
 
@@ -506,7 +506,7 @@ impl UnixProcessScope {
     /// signals a late match directly instead of inserting it after this pass.
     #[cfg(target_os = "linux")]
     fn deactivate_and_signal_tracked(&self) {
-        let mut tracked = self.tracked.lock().unwrap();
+        let mut tracked = lock_unpoisoned(&self.tracked);
         tracked.active = false;
         for (identity, pidfd) in tracked.identities.iter() {
             if identity.pid != std::process::id() && Some(*identity) != self.root {
@@ -540,9 +540,11 @@ impl UnixProcessScope {
         {
             return;
         }
-        if let Ok(group) = libc::pid_t::try_from(root.pid) {
+        if let Ok(group) = libc::pid_t::try_from(root.pid)
+            && let Some(neg_group) = group.checked_neg()
+        {
             unsafe {
-                libc::kill(-group, libc::SIGKILL);
+                libc::kill(neg_group, libc::SIGKILL);
             }
         }
         let _ = pidfd_send_signal(pidfd, libc::SIGKILL);
@@ -574,9 +576,11 @@ impl UnixProcessScope {
         if process_identity(root.pid) != Some(root) {
             return;
         }
-        if let Ok(group) = libc::pid_t::try_from(root.pid) {
+        if let Ok(group) = libc::pid_t::try_from(root.pid)
+            && let Some(neg_group) = group.checked_neg()
+        {
             unsafe {
-                libc::kill(-group, libc::SIGKILL);
+                libc::kill(neg_group, libc::SIGKILL);
             }
         }
     }
@@ -607,13 +611,19 @@ fn wait_for_suspended_child(pid: u32) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
+const fn linux_bpf_code(code: u32) -> u16 {
+    let [lo, hi, _, _] = code.to_le_bytes();
+    u16::from_le_bytes([lo, hi])
+}
+
+#[cfg(target_os = "linux")]
 const fn linux_bpf_statement(code: u32, value: u32) -> libc::sock_filter {
-    libc::sock_filter { code: code as u16, jt: 0, jf: 0, k: value }
+    libc::sock_filter { code: linux_bpf_code(code), jt: 0, jf: 0, k: value }
 }
 
 #[cfg(target_os = "linux")]
 const fn linux_bpf_jump(code: u32, value: u32, equal: u8, not_equal: u8) -> libc::sock_filter {
-    libc::sock_filter { code: code as u16, jt: equal, jf: not_equal, k: value }
+    libc::sock_filter { code: linux_bpf_code(code), jt: equal, jf: not_equal, k: value }
 }
 
 /// Install a kernel-enforced process-group fence before the controlled shell
@@ -875,7 +885,7 @@ fn record_tracked_process(scope: &ScopeRegistration, identity: ProcessIdentity) 
     if process_identity(identity.pid) != Some(identity) {
         return;
     }
-    let mut tracked = scope.tracked.lock().unwrap();
+    let mut tracked = lock_unpoisoned(&scope.tracked);
     if !tracked.active {
         let _ = pidfd_send_signal(&pidfd, libc::SIGKILL);
         return;
@@ -1152,7 +1162,7 @@ fn scan_registered_processes(
                     include_lineage_matches(scopes, &result.snapshots, &mut result.matches);
                     return result;
                 }
-                remaining_file_descriptors -= 1;
+                remaining_file_descriptors = remaining_file_descriptors.saturating_sub(1);
                 last_fd = fd;
                 let Some(marker) = std::fs::metadata(path)
                     .ok()
@@ -1201,10 +1211,11 @@ fn linux_process_identity_from_stat(pid: u32, stat: &str) -> Option<ProcessIdent
 
 #[cfg(target_os = "linux")]
 fn linux_process_snapshot_from_stat(pid: u32, stat: &str) -> Option<ProcessSnapshot> {
-    let fields = stat.get(stat.rfind(')')? + 1..)?.split_whitespace().collect::<Vec<_>>();
-    // `fields[0]` is field 3 (`state`); process start time is field 22.
-    let parent = fields.get(1)?.parse::<u32>().ok()?;
-    let started = fields.get(19)?.parse::<u128>().ok()?;
+    let rest = stat.get(stat.rfind(')')?.checked_add(1)?..)?;
+    // Field 0 after `)` is field 3 (`state`); `ppid` is field 1, start time is field 19.
+    let mut fields = rest.split_whitespace();
+    let parent = fields.nth(1)?.parse::<u32>().ok()?;
+    let started = fields.nth(17)?.parse::<u128>().ok()?;
     Some(ProcessSnapshot { identity: ProcessIdentity { pid, started }, parent })
 }
 

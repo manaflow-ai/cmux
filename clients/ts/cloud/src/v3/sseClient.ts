@@ -8,6 +8,13 @@
  */
 
 import {
+  CaptivePortalError,
+  inspectResponseForCaptivePortal,
+  peekUnexpectedSseBodyForCaptivePortal,
+  readSseErrorJsonOrThrowCaptivePortal,
+  type CaptivePortalInfo
+} from "./captivePortal.ts"
+import {
   assertNonNegativeSafeInt,
   assertValidV3Id,
   buildV3Headers,
@@ -226,6 +233,7 @@ export interface SseConnectOptions {
   readonly onFrame: (frame: HomeTailFrame) => void
   readonly onTruncated?: (event: SseTruncatedEvent) => void
   readonly onKeepalive?: (comment: string) => void
+  readonly onCaptivePortal?: (info: CaptivePortalInfo) => void
   readonly onClose?: (info: { readonly clean: boolean; readonly error?: Error; readonly lastEventId?: number }) => void
   readonly setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   readonly clearTimer?: (handle: ReturnType<typeof setTimeout>) => void
@@ -367,6 +375,7 @@ export async function openSseEventStream(
     res = await doFetch(url, {
       method: "GET",
       headers,
+      redirect: "manual",
       signal: controller.signal
     })
   } catch (error) {
@@ -393,9 +402,30 @@ export async function openSseEventStream(
       : new Error("SSE event stream aborted")
   }
 
+  const headerPortal = inspectResponseForCaptivePortal(res, {
+    requestUrl: url,
+    expectedKind: "sse",
+    endpoint: "events"
+  })
+  if (headerPortal) {
+    detachExternalSignal()
+    controller.abort()
+    void res.body?.cancel().catch(() => undefined)
+    options.onCaptivePortal?.(headerPortal)
+    throw new CaptivePortalError(headerPortal)
+  }
+
   if (!res.ok) {
     detachExternalSignal()
-    const body: unknown = await res.json().catch(() => undefined)
+    let body: unknown
+    try {
+      body = await readSseErrorJsonOrThrowCaptivePortal(res, { requestUrl: url, endpoint: "events" })
+    } catch (error) {
+      if (error instanceof CaptivePortalError) {
+        options.onCaptivePortal?.(error.info)
+      }
+      throw error
+    }
     if (res.status === 409 || isFencingEpochErrorBody(body)) {
       throw new StaleFencingEpochError(epoch, body)
     }
@@ -409,8 +439,47 @@ export async function openSseEventStream(
 
   const contentType = res.headers.get("content-type") ?? ""
   if (contentType.length > 0 && !contentType.toLowerCase().includes("text/event-stream")) {
-    detachExternalSignal()
-    controller.abort()
+    let peekWatchdog: ReturnType<typeof setTimeout> | null = null
+    let peekTimedOutError: SseStreamTimeoutError | undefined
+    if (connectTimeoutMs > 0) {
+      peekWatchdog = setTimerFn(() => {
+        peekWatchdog = null
+        peekTimedOutError = new SseStreamTimeoutError(connectTimeoutMs)
+        controller.abort(peekTimedOutError)
+      }, connectTimeoutMs)
+    }
+    let bodyPortal: CaptivePortalInfo | null
+    try {
+      bodyPortal = await peekUnexpectedSseBodyForCaptivePortal(res, {
+        requestUrl: url,
+        endpoint: "events",
+        signal: controller.signal
+      })
+    } catch (error) {
+      if (peekTimedOutError) {
+        throw peekTimedOutError
+      }
+      if (externalSignal?.aborted) {
+        throw externalSignal.reason instanceof Error
+          ? externalSignal.reason
+          : new Error("SSE event stream aborted")
+      }
+      throw error
+    } finally {
+      if (peekWatchdog !== null) {
+        clearTimerFn(peekWatchdog)
+        peekWatchdog = null
+      }
+      detachExternalSignal()
+      controller.abort()
+    }
+    if (peekTimedOutError) {
+      throw peekTimedOutError
+    }
+    if (bodyPortal) {
+      options.onCaptivePortal?.(bodyPortal)
+      throw new CaptivePortalError(bodyPortal)
+    }
     throw new CloudV3HttpError(502, "unexpected_sse_content_type", { contentType }, true)
   }
 

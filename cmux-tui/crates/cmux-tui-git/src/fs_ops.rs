@@ -71,6 +71,13 @@ pub const FS_WRITE_NOFOLLOW_CAPABILITY: &str = "fs-write-nofollow-v1";
 /// `fs.symlink_in_path` and nothing is read through it.
 pub const FS_READ_NOFOLLOW_CAPABILITY: &str = "fs-read-nofollow-v1";
 
+/// The capability that carries event-driven file watches (`fs.watch`, `fs.unwatch`)
+/// delivering `fs-changed` and `fs-watch-ended` notices over the subscribe stream.
+pub const FS_WATCH_CAPABILITY: &str = "fs-watch-v1";
+
+/// The ops of `fs-watch-v1`, exactly.
+pub const FS_WATCH_COMMANDS: [&str; 2] = ["fs.watch", "fs.unwatch"];
+
 static SERVICE: OnceLock<FsService> = OnceLock::new();
 static SCOPE: OnceLock<Scope> = OnceLock::new();
 
@@ -130,6 +137,7 @@ pub fn advertised() -> Vec<&'static str> {
             FS_WRITE_ZSTD_CAPABILITY,
             FS_WRITE_NOFOLLOW_CAPABILITY,
             FS_READ_NOFOLLOW_CAPABILITY,
+            FS_WATCH_CAPABILITY,
         ]
     } else {
         Vec::new()
@@ -138,7 +146,12 @@ pub fn advertised() -> Vec<&'static str> {
 
 #[inline]
 fn lookup_fs_command(cmd: &str) -> Option<&'static str> {
-    FS_COMMANDS.iter().chain(&FS_SYMLINK_COMMANDS).copied().find(|known| *known == cmd)
+    FS_COMMANDS
+        .iter()
+        .chain(&FS_SYMLINK_COMMANDS)
+        .chain(&FS_WATCH_COMMANDS)
+        .copied()
+        .find(|known| *known == cmd)
 }
 
 enum CmdField {

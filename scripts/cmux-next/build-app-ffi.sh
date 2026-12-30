@@ -105,6 +105,15 @@ if [[ "${1:-}" == --list-headers ]]; then
   exit
 fi
 
+prism_hydrate="$repo_root/scripts/dev/prism-hydrate-artifacts.py"
+if [[ "${CMUX_APP_FFI_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  if MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"       python3 -I "$prism_hydrate" hydrate --artifact app-ffi --repo "$repo_root" --dest "$out_root" --strict --json >/dev/null 2>&1       && [[ -f "$out_root/CCmuxAppFFI.xcframework/Info.plist" && -f "$out_root/macos/$lib_name" && -f "$out_root/macos/$dylib_name" ]]; then
+    echo "==> hydrated $out_root/CCmuxAppFFI.xcframework from Prism CAS" >&2
+    printf 'built %s\n' "$out_root/CCmuxAppFFI.xcframework"
+    exit 0
+  fi
+fi
+
 for tool in cargo rustup xcodebuild lipo clang dsymutil strip codesign; do
   command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool is required" >&2; exit 1; }
 done
@@ -437,4 +446,7 @@ xcodebuild -create-xcframework -library "$lib" -headers "$headers" -debug-symbol
   -output "$xcframework" >/dev/null
 stamp_tmp="${xcframework_stamp_file}.tmp.$$.${RANDOM:-0}"
 printf '%s\n' "$xcframework_stamp" > "$stamp_tmp" && mv -f "$stamp_tmp" "$xcframework_stamp_file"
+if [[ "${CMUX_APP_FFI_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  python3 -I "$prism_hydrate" publish --artifact app-ffi --repo "$repo_root" --src "$out_root" --json >/dev/null 2>&1 || true
+fi
 printf 'built %s\n' "$xcframework"

@@ -3,8 +3,8 @@ import { rmSync } from "node:fs";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
 import { CREDIT_PACKS, CREDIT_VALUE, DEFAULT_PRICING_PROFILE, PRICING_PROFILES, nextTeamPricing, proratedQuota, OTHER_PLAN_INFERENCE, OTHER_PLAN_UPGRADE_TO, PLAN_PRICING, PRICED_PLANS, PRICES, RETAINED_MULTIPLIER, SIGNED_IN_FREE_QUOTA, ZDR_USAGE_PER_DOLLAR, packCredits, planPricingFor, retainedMultiplierFor } from "@cloud-ts/protocol/ext/pricing";
 import { SIZES } from "@cloud-ts/protocol";
-import { plansFor } from "../server/control/src/features/plans.ts";
-import type { FeatureCtx } from "../server/control/src/features/types.ts";
+import { FEATURES } from "../server/control/src/features/index.ts";
+import { createPlans, plans } from "../server/control/src/features/plans.ts";
 import { start } from "../server/control/src/main.ts";
 
 // The pricing proposal (protocol ext/pricing.ts) as the plans feature enforces it under CLOUD_TS_PLAN_PRICING=proposed:
@@ -17,6 +17,10 @@ let app: Awaited<ReturnType<typeof start>>;
 let jwks: ReturnType<typeof Bun.serve>;
 let token: string;
 
+// Metering, admission and credits must all see the same UTC month, even when CI runs near month end.
+let billingNow = Date.UTC(2026, 11, 10, 19);
+const pricing = createPlans({ now: () => billingNow });
+
 const b64 = (v: string | ArrayBuffer) => Buffer.from(typeof v === "string" ? v : new Uint8Array(v)).toString("base64url");
 
 beforeAll(async () => {
@@ -28,6 +32,7 @@ beforeAll(async () => {
   token = `${head}.${body}.${b64(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.privateKey, new TextEncoder().encode(`${head}.${body}`)))}`;
   app = await start({
     port: 0,
+    features: FEATURES.map((f) => f === plans ? pricing : f),
     dataDir: `${dir}/control`,
     pool: {},
     warmAgents: "",
@@ -148,7 +153,6 @@ test("the table: every plan has a positive, finite number for every quota, and e
 });
 
 test("machine time is a number: used up, a start is refused with what lifts it, and bought minutes extend the month", async () => {
-  const plans = plansFor({ control: app.control } as FeatureCtx);
   let plan = (await api("GET", "/v1/plan")).j as unknown as PlanResponse;
   expect(plan.limits).toMatchObject({ maxActive: 8, sizes: ["sm", "md"], hoursIncluded: 150 });
   const vcpu = SIZES.md.vcpu;
@@ -156,23 +160,31 @@ test("machine time is a number: used up, a start is refused with what lifts it, 
   expect(made.status).toBe(200);
   const id = made.j.machine.id as string;
   // A minute of a machine counts its vCPUs: 10 minutes of an `md` are 10 x its vCPUs of the plan's 9,000.
-  const t0 = Date.now() + 1_000;
-  plans.meter(t0);
-  plans.meter(t0 + 10 * 60_000);
+  const tick = () => {
+    billingNow += 10 * 60_000;
+    pricing.meter();
+  };
+  tick();
   plan = (await api("GET", "/v1/plan")).j as unknown as PlanResponse;
-  expect(Math.round(plan.usage.hoursUsed * 60)).toBeGreaterThanOrEqual(10 * vcpu);
-  expect(Math.round(plan.usage.hoursUsed * 60)).toBeLessThan(11.5 * vcpu);
-  for (let i = 2; i <= Math.ceil(900 / vcpu) + 1; i++) plans.meter(t0 + i * 10 * 60_000);
+  expect(plan.usage.hoursUsed * 60).toBeCloseTo(10 * vcpu);
+  const ticks = Math.ceil(9_000 / (10 * vcpu)) + 1;
+  for (let i = 1; i < ticks; i++) tick();
   expect((await api("POST", `/v1/machines/${id}/delete`)).status).toBe(200);
   const refused = await api("POST", "/v1/plan/admit", { size: "sm" });
   expect(refused.status).toBe(402);
   expect(refused.j.code).toBe("cloud_hours_exhausted");
   expect(refused.j.details.limit).toMatchObject({ kind: "machine_minutes", plan: "next_plus", unit: "minutes", limit: 9_000, upgrade_to: "next_pro", credits: { can_buy: true } });
   expect(refused.j.details.limit.used).toBeGreaterThanOrEqual(9_000);
-  expect(refused.j.details.limit.resets_at).toBeGreaterThan(Date.now());
+  const january = Date.UTC(2027, 0, 1);
+  expect(refused.j.details.limit.resets_at).toBe(january);
   // 100 credits ($1) are 1,200 vCPU-minutes: machine time bought with credits is $0.05 a vCPU-hour.
-  plans.addMinutes(plan.teamId!, 100 * CREDIT_VALUE.machine_minutes);
+  pricing.addMinutes(plan.teamId!, 100 * CREDIT_VALUE.machine_minutes);
   expect((await api("POST", "/v1/plan/admit", { size: "sm" })).status).toBe(200);
+  // The credited usage remains in December until the exact UTC reset.
+  billingNow = january - 1;
+  expect((await api("GET", "/v1/plan")).j.usage.hoursUsed * 60).toBeCloseTo(ticks * 10 * vcpu - 1_200);
+  billingNow = january;
+  expect((await api("GET", "/v1/plan")).j.usage).toMatchObject({ hoursUsed: 0, periodEnd: Date.UTC(2027, 1, 1) });
   // The other limits say what lifts them too.
   const size = await api("POST", "/v1/plan/admit", { size: "lg" });
   expect(size.j.details.limit).toEqual({ kind: "size", scope: "team", unit: "size", plan: "next_plus", upgrade_to: "next_pro" });

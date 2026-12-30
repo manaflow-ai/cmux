@@ -14,6 +14,7 @@ nonisolated extension InternalPageID {
 @MainActor
 final class CloudPageService: InternalPageProvider {
     private weak var services: AppServices?
+    private var pages: [String: PageWebView] = [:]
 
     init(services: AppServices) { self.services = services }
 
@@ -34,6 +35,13 @@ final class CloudPageService: InternalPageProvider {
 
     func makeView(for key: String, in window: WindowController?) -> NSView {
         guard let services, let page = PageFactory(services: services).cloudWebPage() else { return NSView() }
+        pages.updateValue(page, forKey: key)?.close()
         return page
+    }
+
+    func canHibernateView(for key: String) -> Bool { true }
+
+    func tabClosed(_ key: String) {
+        pages.removeValue(forKey: key)?.close()
     }
 }

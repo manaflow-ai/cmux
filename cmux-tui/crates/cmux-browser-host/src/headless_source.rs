@@ -82,7 +82,7 @@ impl Live {
             if options.headless { driver.call("tabs.list", &json!({})).ok() } else { None };
         if let Some(Value::Array(tabs)) = start_tabs {
             for tab in tabs {
-                if let Some(target) = tab["targetId"].as_str() {
+                if let Some(target) = tab.get("targetId").and_then(Value::as_str) {
                     let _ = driver.call("tabs.close", &json!({"targetId": target}));
                 }
             }

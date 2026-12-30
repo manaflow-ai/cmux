@@ -52,7 +52,7 @@ pub fn source(
 ) -> Result<SourcePlan, BookmarkError> {
     // Rows the store would refuse go first, so they never change the layout of the rest.
     let usable = items.iter().filter(|item| validate_url(&item.url).is_ok()).collect::<Vec<_>>();
-    let skipped = items.len() - usable.len();
+    let skipped = items.len().saturating_sub(usable.len());
     // Rows, but none usable: refused, so the source's folder is not replaced by an empty one.
     if !items.is_empty() && usable.is_empty() {
         return Err(BookmarkError::invalid("no usable bookmarks: every row's URL is refused"));
@@ -60,17 +60,19 @@ pub fn source(
     let shared = usable.first().and_then(|item| item.folder_path.first());
     let strip = shared.is_some() && usable.iter().all(|item| item.folder_path.first() == shared);
     // The source's folder, the path's folders (less the dropped first level) and the bookmark.
-    let levels = |item: &&SourceItem| 1 + item.folder_path.len() - usize::from(strip) + 1;
+    let levels = |item: &&SourceItem| {
+        item.folder_path.len().saturating_sub(usize::from(strip)).saturating_add(2)
+    };
     if usable.iter().any(|item| levels(item) > MAX_BOOKMARK_DEPTH) {
         return Err(too_deep());
     }
     let mut root = Builder::default();
-    let mut added = 0;
+    let mut added = 0usize;
     for item in usable {
         let path =
             if strip { item.folder_path.get(1..).unwrap_or_default() } else { &item.folder_path };
-        if root.add(link(&item.title, &item.url, item.created_ms), path) {
-            added += 1;
+        if root.add(item, path) {
+            added = added.saturating_add(1);
         }
     }
     let import = BookmarkImport {
@@ -81,7 +83,12 @@ pub fn source(
         replace: true,
         nodes: vec![folder(title, None, root.nodes())],
     };
-    Ok(SourcePlan { import, added, duplicates: items.len() - added - skipped, skipped })
+    Ok(SourcePlan {
+        import,
+        added,
+        duplicates: items.len().saturating_sub(added).saturating_sub(skipped),
+        skipped,
+    })
 }
 
 fn too_deep() -> BookmarkError {
@@ -117,42 +124,41 @@ pub fn html(
     Ok((document.count() > 0).then(|| file(profile, document, title, bar_title)))
 }
 
-/// A folder tree under construction, in first-use order.
+/// A folder tree under construction, in first-use order, borrowing folder names and dedup URLs
+/// from the caller's slice so duplicates allocate nothing and folder names are cloned once.
 #[derive(Default)]
-struct Builder {
-    entries: Vec<Entry>,
-    folder_index: HashMap<String, usize>,
-    urls: HashSet<String>,
+struct Builder<'a> {
+    entries: Vec<Entry<'a>>,
+    folder_index: HashMap<&'a str, usize>,
+    urls: HashSet<&'a str>,
 }
 
-enum Entry {
+enum Entry<'a> {
     Leaf(BookmarkImportNode),
-    Folder(String, Builder),
+    Folder(&'a str, Builder<'a>),
 }
 
-impl Builder {
+impl<'a> Builder<'a> {
     /// False when the folder already holds this URL (the node is skipped).
-    fn add(&mut self, node: BookmarkImportNode, path: &[String]) -> bool {
+    fn add(&mut self, item: &'a SourceItem, path: &'a [String]) -> bool {
         let Some((name, rest)) = path.split_first() else {
-            if let Some(url) = &node.url {
-                if self.urls.contains(url.as_str()) {
-                    return false;
-                }
-                self.urls.insert(url.clone());
+            if !self.urls.insert(item.url.as_str()) {
+                return false;
             }
-            self.entries.push(Entry::Leaf(node));
+            self.entries.push(Entry::Leaf(link(&item.title, &item.url, item.created_ms)));
             return true;
         };
-        if let Some(&idx) = self.folder_index.get(name.as_str())
+        let key = name.as_str();
+        if let Some(&idx) = self.folder_index.get(key)
             && let Some(Entry::Folder(_, child)) = self.entries.get_mut(idx)
         {
-            return child.add(node, rest);
+            return child.add(item, rest);
         }
         let mut child = Builder::default();
-        let added = child.add(node, rest);
+        let added = child.add(item, rest);
         let idx = self.entries.len();
-        self.folder_index.insert(name.clone(), idx);
-        self.entries.push(Entry::Folder(name.clone(), child));
+        self.folder_index.insert(key, idx);
+        self.entries.push(Entry::Folder(key, child));
         added
     }
 
@@ -161,7 +167,7 @@ impl Builder {
             .into_iter()
             .map(|entry| match entry {
                 Entry::Leaf(node) => node,
-                Entry::Folder(title, child) => folder(&title, None, child.nodes()),
+                Entry::Folder(title, child) => folder(title, None, child.nodes()),
             })
             .collect()
     }

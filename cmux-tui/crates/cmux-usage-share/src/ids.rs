@@ -34,13 +34,19 @@ impl Identity {
         let salt = salt.to_owned();
         let mut salt_hasher = Sha256::new();
         salt_hasher.update(salt.as_bytes());
-        let install = hash_with_state(&salt_hasher, install_secret);
+        let install = hash_parts(&salt_hasher, &[], install_secret.as_bytes());
         Self { salt, salt_hasher, install }
     }
 
     /// `value` hashed with this install's salt.
     pub fn hash(&self, value: &str) -> String {
-        hash_with_state(&self.salt_hasher, value)
+        hash_parts(&self.salt_hasher, &[], value.as_bytes())
+    }
+
+    /// `prefix` followed by `value` hashed with this install's salt, without allocating an
+    /// intermediate concatenated string.
+    pub fn hash_prefixed(&self, prefix: &str, value: &str) -> String {
+        hash_parts(&self.salt_hasher, prefix.as_bytes(), value.as_bytes())
     }
 
     /// The identity kept in `dir`, made (and written 0600) on first use. None when the folder
@@ -73,7 +79,7 @@ impl Identity {
 }
 
 fn hex_encode_slice(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for &b in bytes {
         out.push(char::from(HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0')));
         out.push(char::from(HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0')));
@@ -81,16 +87,17 @@ fn hex_encode_slice(bytes: &[u8]) -> String {
     out
 }
 
-fn hash_with_state(salt_hasher: &Sha256, value: &str) -> String {
+fn hash_parts(salt_hasher: &Sha256, prefix: &[u8], value: &[u8]) -> String {
     let mut hasher = salt_hasher.clone();
-    hasher.update(value.as_bytes());
+    if !prefix.is_empty() {
+        hasher.update(prefix);
+    }
+    hasher.update(value);
     let digest = hasher.finalize();
     let mut buf = [b'0'; 24];
-    for (i, &b) in digest.iter().take(12).enumerate() {
-        if let Some(hi) = buf.get_mut(i * 2) {
+    for (dst, &b) in buf.chunks_exact_mut(2).zip(digest.iter().take(12)) {
+        if let [hi, lo] = dst {
             *hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
-        }
-        if let Some(lo) = buf.get_mut(i * 2 + 1) {
             *lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
         }
     }
@@ -120,7 +127,37 @@ fn write_private_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 pub(crate) fn tmp_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
-    name.push(format!(".{}.tmp", std::process::id()));
+    let mut suffix = [0u8; 20];
+    let mut pid_buf = [0u8; 10];
+    let mut pid = std::process::id();
+    let mut pos = pid_buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = pid_buf.get_mut(pos) {
+            *slot = b'0'.saturating_add(u8::try_from(pid % 10).unwrap_or(0));
+        }
+        pid /= 10;
+        if pid == 0 {
+            break;
+        }
+    }
+    let digits = pid_buf.get(pos..).unwrap_or_default();
+    let mut len = 0usize;
+    if let Some(slot) = suffix.get_mut(len) {
+        *slot = b'.';
+        len = len.saturating_add(1);
+    }
+    if let Some(dst) = suffix.get_mut(len..len.saturating_add(digits.len())) {
+        dst.copy_from_slice(digits);
+        len = len.saturating_add(digits.len());
+    }
+    if let Some(dst) = suffix.get_mut(len..len.saturating_add(4)) {
+        dst.copy_from_slice(b".tmp");
+        len = len.saturating_add(4);
+    }
+    if let Ok(s) = std::str::from_utf8(suffix.get(..len).unwrap_or_default()) {
+        name.push(s);
+    }
     path.with_file_name(name)
 }
 
@@ -149,8 +186,10 @@ pub fn normalize_remote(url: &str) -> Option<String> {
     if host.is_empty() || path.is_empty() {
         return None;
     }
-    let mut out = String::with_capacity(host.len() + 1 + path.len());
-    if host.is_ascii() {
+    let mut out = String::with_capacity(host.len().saturating_add(1).saturating_add(path.len()));
+    if !host.bytes().any(|b| b.is_ascii_uppercase()) {
+        out.push_str(host);
+    } else if host.is_ascii() {
         for b in host.bytes() {
             out.push(char::from(b.to_ascii_lowercase()));
         }

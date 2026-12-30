@@ -7,6 +7,7 @@
 //! `threads-required = 'num-test-threads'` with no `platform`, or the profile's `default-filter`
 //! leaves it out, or the profile runs one test thread.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -61,56 +62,82 @@ fn default_matcher(func: &str) -> Option<Matcher> {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Tok {
-    Op(String),
-    Fn(String, String),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tok<'t> {
+    Op(&'t str),
+    Fn(&'t str, &'t str),
+}
+
+/// Advance a UTF-8 byte cursor past one character, plus one more if it was a backslash escape.
+fn step_escaped(text: &str, mut k: usize) -> usize {
+    let Some(c) = text.get(k..).and_then(|s| s.chars().next()) else {
+        return text.len();
+    };
+    k = k.saturating_add(c.len_utf8());
+    if c == '\\'
+        && let Some(next) = text.get(k..).and_then(|s| s.chars().next())
+    {
+        k = k.saturating_add(next.len_utf8());
+    }
+    k
 }
 
 /// Parse a filterset (`test(=a) | binary_id(demo::*) & not test(/^b/)`).
 pub fn parse_filter(text: &str) -> Result<Filter, String> {
-    let chars: Vec<char> = text.chars().collect();
-    let n = chars.len();
     let mut toks = Vec::new();
-    let mut i = 0;
-    while let Some(&c) = chars.get(i) {
+    let mut i = 0usize;
+    while let Some(c) = text.get(i..).and_then(|s| s.chars().next()) {
         if c.is_whitespace() {
-            i += 1;
-        } else if "()&|+-!".contains(c) {
-            toks.push(Tok::Op(c.to_string()));
-            i += 1;
+            i = i.saturating_add(c.len_utf8());
+        } else if matches!(c, '(' | ')' | '&' | '|' | '+' | '-' | '!') {
+            let next = i.saturating_add(c.len_utf8());
+            toks.push(Tok::Op(text.get(i..next).unwrap_or_default()));
+            i = next;
         } else if c.is_alphabetic() || c == '_' {
             let mut j = i;
-            while chars.get(j).is_some_and(|c| c.is_alphanumeric() || *c == '_') {
-                j += 1;
+            while let Some(ch) = text.get(j..).and_then(|s| s.chars().next()) {
+                if ch.is_alphanumeric() || ch == '_' {
+                    j = j.saturating_add(ch.len_utf8());
+                } else {
+                    break;
+                }
             }
-            let word: String = chars.get(i..j).unwrap_or_default().iter().collect();
+            let word = text.get(i..j).unwrap_or_default();
             let mut k = j;
-            while chars.get(k).is_some_and(|c| c.is_whitespace()) {
-                k += 1;
+            while let Some(ch) = text.get(k..).and_then(|s| s.chars().next()) {
+                if ch.is_whitespace() {
+                    k = k.saturating_add(ch.len_utf8());
+                } else {
+                    break;
+                }
             }
-            if !matches!(word.as_str(), "and" | "or" | "not") && chars.get(k) == Some(&'(') {
-                k += 1;
-                while chars.get(k).is_some_and(|c| c.is_whitespace()) {
-                    k += 1;
+            if !matches!(word, "and" | "or" | "not") && text.as_bytes().get(k) == Some(&b'(') {
+                k = k.saturating_add(1);
+                while let Some(ch) = text.get(k..).and_then(|s| s.chars().next()) {
+                    if ch.is_whitespace() {
+                        k = k.saturating_add(ch.len_utf8());
+                    } else {
+                        break;
+                    }
                 }
                 let arg_start = k;
-                if chars.get(k) == Some(&'/') {
-                    k += 1;
-                    while let Some(&c) = chars.get(k).filter(|c| **c != '/') {
-                        k += if c == '\\' { 2 } else { 1 };
+                if text.as_bytes().get(k) == Some(&b'/') {
+                    k = k.saturating_add(1);
+                    while text.as_bytes().get(k).is_some_and(|&b| b != b'/') {
+                        k = step_escaped(text, k);
                     }
-                    k += 1;
+                    if k < text.len() {
+                        k = k.saturating_add(1);
+                    }
                 }
-                while let Some(&c) = chars.get(k).filter(|c| **c != ')') {
-                    k += if c == '\\' { 2 } else { 1 };
+                while text.as_bytes().get(k).is_some_and(|&b| b != b')') {
+                    k = step_escaped(text, k);
                 }
-                let Some(arg) = chars.get(arg_start..k).filter(|_| k < n) else {
+                let Some(arg) = text.get(arg_start..k).filter(|_| k < text.len()) else {
                     return Err(format!("unclosed {word}( in {text:?}"));
                 };
-                let arg: String = arg.iter().collect();
-                toks.push(Tok::Fn(word, arg.trim().to_string()));
-                i = k + 1;
+                toks.push(Tok::Fn(word, arg.trim()));
+                i = k.saturating_add(1);
             } else {
                 toks.push(Tok::Op(word));
                 i = j;
@@ -128,19 +155,19 @@ pub fn parse_filter(text: &str) -> Result<Filter, String> {
 }
 
 struct FilterParser<'t> {
-    toks: Vec<Tok>,
+    toks: Vec<Tok<'t>>,
     pos: usize,
     text: &'t str,
 }
 
-impl FilterParser<'_> {
-    fn peek(&self) -> Option<&Tok> {
-        self.toks.get(self.pos)
+impl<'t> FilterParser<'t> {
+    fn peek(&self) -> Option<Tok<'t>> {
+        self.toks.get(self.pos).copied()
     }
 
-    fn peek_op(&self, ops: &[&str]) -> Option<String> {
+    fn peek_op(&self, ops: &[&str]) -> Option<&'t str> {
         match self.peek() {
-            Some(Tok::Op(op)) if ops.contains(&op.as_str()) => Some(op.clone()),
+            Some(Tok::Op(op)) if ops.contains(&op) => Some(op),
             _ => None,
         }
     }
@@ -148,7 +175,7 @@ impl FilterParser<'_> {
     fn or_expr(&mut self) -> Result<Filter, String> {
         let mut left = self.and_expr()?;
         while self.peek_op(&["|", "or", "+"]).is_some() {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             left = Filter::Or(Box::new(left), Box::new(self.and_expr()?));
         }
         Ok(left)
@@ -157,7 +184,7 @@ impl FilterParser<'_> {
     fn and_expr(&mut self) -> Result<Filter, String> {
         let mut left = self.unary()?;
         while let Some(op) = self.peek_op(&["&", "and", "-"]) {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             let right = self.unary()?;
             left = if op == "-" {
                 Filter::Diff(Box::new(left), Box::new(right))
@@ -170,27 +197,27 @@ impl FilterParser<'_> {
 
     fn unary(&mut self) -> Result<Filter, String> {
         let text = self.text;
-        let Some(tok) = self.peek().cloned() else {
+        let Some(tok) = self.peek() else {
             return Err(format!("filter ends early: {text:?}"));
         };
-        self.pos += 1;
+        self.pos = self.pos.saturating_add(1);
         match tok {
-            Tok::Op(op) if op == "!" || op == "not" => Ok(Filter::Not(Box::new(self.unary()?))),
-            Tok::Op(op) if op == "(" => {
+            Tok::Op("!" | "not") => Ok(Filter::Not(Box::new(self.unary()?))),
+            Tok::Op("(") => {
                 let inner = self.or_expr()?;
                 if self.peek_op(&[")"]).is_none() {
                     return Err(format!("unclosed ( in {text:?}"));
                 }
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 Ok(inner)
             }
-            Tok::Fn(func, _) if func == "all" => Ok(Filter::All),
-            Tok::Fn(func, _) if func == "none" => Ok(Filter::None),
+            Tok::Fn("all", _) => Ok(Filter::All),
+            Tok::Fn("none", _) => Ok(Filter::None),
             Tok::Fn(func, arg) => {
-                let Some(mut matcher) = default_matcher(&func) else {
+                let Some(mut matcher) = default_matcher(func) else {
                     return Ok(Filter::Unknown);
                 };
-                let mut arg = arg.as_str();
+                let mut arg = arg;
                 if let Some(first) = arg.chars().next()
                     && let Some(m) = match first {
                         '=' => Some(Matcher::Equal),
@@ -209,9 +236,11 @@ impl FilterParser<'_> {
                 // A string's `\)` and `\,` are the characters; a regex keeps its escapes (`\)` is
                 // a literal `)`), all but `\/`, as nextest reads it (review of cmux#41693, F2).
                 let value = if matcher == Matcher::Regex {
-                    regex_body(arg)
-                } else {
+                    regex_body(arg).into_owned()
+                } else if arg.as_bytes().contains(&b'\\') {
                     arg.replace("\\)", ")").replace("\\,", ",")
+                } else {
+                    arg.to_owned()
                 };
                 // A regex that does not compile is a configuration error, as nextest says:
                 // read as a filter that matches nothing, it would let the scan come back clean.
@@ -223,7 +252,7 @@ impl FilterParser<'_> {
                     } else {
                         None
                     };
-                Ok(Filter::Match { func, matcher, value, regex })
+                Ok(Filter::Match { func: func.to_owned(), matcher, value, regex })
             }
             Tok::Op(op) => Err(format!("unexpected {op:?} in {text:?}")),
         }
@@ -232,7 +261,10 @@ impl FilterParser<'_> {
 
 /// The regex between a filter's slashes: `\/` is a `/`, and every other escape stays for the
 /// regex to read.
-fn regex_body(body: &str) -> String {
+fn regex_body(body: &str) -> Cow<'_, str> {
+    if !body.contains("\\/") {
+        return Cow::Borrowed(body);
+    }
     let mut out = String::with_capacity(body.len());
     let mut chars = body.chars();
     while let Some(c) = chars.next() {
@@ -249,7 +281,45 @@ fn regex_body(body: &str) -> String {
             None => out.push('\\'),
         }
     }
-    out
+    Cow::Owned(out)
+}
+
+/// `*`, `?` and `[...]` (`[!...]` negated), all of `value` (ASCII byte fast path).
+fn glob_ascii(pattern: &[u8], value: &[u8]) -> bool {
+    let Some((&p, rest)) = pattern.split_first() else {
+        return value.is_empty();
+    };
+    match p {
+        b'*' => (0..=value.len()).filter_map(|k| value.get(k..)).any(|v| glob_ascii(rest, v)),
+        b'?' => value.split_first().is_some_and(|(_, v)| glob_ascii(rest, v)),
+        b'[' => {
+            // The class's first byte (`rest[0]`) may itself be `]`.
+            let class = rest.iter().skip(1).position(|&c| c == b']').map(|p| p.saturating_add(1));
+            let Some((set, after)) = class.and_then(|close| rest.split_at_checked(close)) else {
+                return value.split_first().is_some_and(|(&c, v)| c == b'[' && glob_ascii(rest, v));
+            };
+            let after = after.get(1..).unwrap_or_default();
+            let Some((&c, value_rest)) = value.split_first() else {
+                return false;
+            };
+            let (negated, mut set) = match set.split_first() {
+                Some((&b'!', set)) => (true, set),
+                _ => (false, set),
+            };
+            let mut hit = false;
+            while let Some((&lo, tail)) = set.split_first() {
+                if let [b'-', hi, next @ ..] = tail {
+                    hit |= lo <= c && c <= *hi;
+                    set = next;
+                } else {
+                    hit |= lo == c;
+                    set = tail;
+                }
+            }
+            hit != negated && glob_ascii(after, value_rest)
+        }
+        p => value.split_first().is_some_and(|(&c, v)| c == p && glob_ascii(rest, v)),
+    }
 }
 
 /// `*`, `?` and `[...]` (`[!...]` negated), all of `value`.
@@ -262,7 +332,7 @@ fn glob(pattern: &[char], value: &[char]) -> bool {
         '?' => value.split_first().is_some_and(|(_, v)| glob(rest, v)),
         '[' => {
             // The class's first char (`rest[0]`) may itself be `]`.
-            let class = rest.iter().skip(1).position(|c| *c == ']').map(|p| p + 1);
+            let class = rest.iter().skip(1).position(|c| *c == ']').map(|p| p.saturating_add(1));
             let Some((set, after)) = class.and_then(|close| rest.split_at_checked(close)) else {
                 return value.split_first().is_some_and(|(c, v)| *c == '[' && glob(rest, v));
             };
@@ -334,9 +404,13 @@ pub fn eval_filter(filter: &Filter, t: &TestId) -> Option<bool> {
                 Matcher::Equal => value == pattern,
                 Matcher::Contains => value.contains(pattern.as_str()),
                 Matcher::Glob => {
-                    let (p, v): (Vec<char>, Vec<char>) =
-                        (pattern.chars().collect(), value.chars().collect());
-                    glob(&p, &v)
+                    if pattern.is_ascii() && value.is_ascii() {
+                        glob_ascii(pattern.as_bytes(), value.as_bytes())
+                    } else {
+                        let (p, v): (Vec<char>, Vec<char>) =
+                            (pattern.chars().collect(), value.chars().collect());
+                        glob(&p, &v)
+                    }
                 }
                 Matcher::Regex => regex.as_ref().is_some_and(|r| r.is_match(value)),
             })
@@ -621,7 +695,7 @@ impl Layout {
             };
             let declared = match declared {
                 Some((parent, name)) if parent != path => {
-                    match self.file_tests_at(&parent, checkout, depth + 1)? {
+                    match self.file_tests_at(&parent, checkout, depth.saturating_add(1))? {
                         FileTests::Crate { mut file_mods, .. } => {
                             file_mods.push(name);
                             Some(file_mods)

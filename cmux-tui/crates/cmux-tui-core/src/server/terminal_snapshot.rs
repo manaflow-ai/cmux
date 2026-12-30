@@ -364,7 +364,7 @@ fn local_snapshot_json(surface: SurfaceId, ready: &LocalReadySnapshot) -> Value 
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::workspace_delta::hex_lower(bytes)
 }
 
 fn snapshot_json(surface: SurfaceId, frame: &TerminalSnapshotFrame) -> Value {

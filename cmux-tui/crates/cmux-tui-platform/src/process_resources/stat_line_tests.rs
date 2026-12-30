@@ -67,3 +67,106 @@ fn the_line_is_read_for_each_program_name() {
     assert_eq!(stat.map(|stat| (stat.ppid, stat.start_ticks)), Some((77, 987_654)));
     assert!(stat_line(&path).is_err(), "a file that is gone gives an error");
 }
+
+#[cfg(feature = "full")]
+#[test]
+fn csr_child_index_and_walk_tree_handle_ordering_cycles_and_truncation() {
+    use super::{ChildIndex, TreeNode, walk_tree};
+    use std::collections::HashMap;
+
+    let mut ppids = HashMap::new();
+    ppids.insert(1, 0);
+    ppids.insert(30, 1);
+    ppids.insert(10, 1);
+    ppids.insert(20, 1);
+    ppids.insert(11, 10);
+    ppids.insert(12, 10);
+    // Self-parent edge must be ignored.
+    ppids.insert(99, 99);
+
+    let index = ChildIndex::from_ppid_map(&ppids);
+    assert_eq!(index.children(1), vec![10, 20, 30]);
+    assert_eq!(index.children(10), vec![11, 12]);
+    assert_eq!(index.children(99), Vec::<u32>::new());
+
+    let full = walk_tree(1, 16, |pid| index.children(pid));
+    assert!(!full.truncated);
+    assert_eq!(
+        full.nodes,
+        vec![
+            TreeNode { pid: 1, parent: None },
+            TreeNode { pid: 10, parent: Some(1) },
+            TreeNode { pid: 20, parent: Some(1) },
+            TreeNode { pid: 30, parent: Some(1) },
+            TreeNode { pid: 11, parent: Some(10) },
+            TreeNode { pid: 12, parent: Some(10) },
+        ]
+    );
+
+    #[cfg(target_os = "linux")]
+    {
+        let sliced = super::tree::walk_tree_slice(1, 16, |pid| index.children_slice(pid));
+        assert_eq!(sliced, full);
+    }
+
+    let capped = walk_tree(1, 3, |pid| index.children(pid));
+    assert!(capped.truncated);
+    assert_eq!(capped.nodes.len(), 3);
+
+    let zero = walk_tree(1, 0, |pid| index.children(pid));
+    assert!(zero.truncated);
+    assert!(zero.nodes.is_empty());
+
+    // Cycle protection: 1 -> 2 -> 1 terminates cleanly.
+    let cyclic = walk_tree(1, 10, |pid| match pid {
+        1 => vec![2],
+        2 => vec![1],
+        _ => Vec::new(),
+    });
+    assert!(!cyclic.truncated);
+    assert_eq!(
+        cyclic.nodes,
+        vec![TreeNode { pid: 1, parent: None }, TreeNode { pid: 2, parent: Some(1) }]
+    );
+}
+
+#[cfg(feature = "full")]
+#[test]
+fn parse_proc_stat_and_statm_cover_ascii_and_unicode_whitespace() {
+    use super::parse_statm_resident_pages;
+
+    let line = "42187 (cmux (dev) app) S 1234 42187 1234 0 -1 4194304 12345 0 0 0 88 12 0 0 20 0 12 0 987654321 0\n";
+    let parsed = parse_proc_stat(line).expect("ascii stat");
+    assert_eq!(parsed.name, "cmux (dev) app");
+    assert_eq!(parsed.ppid, 1234);
+    assert_eq!(parsed.cpu_ticks, 100);
+    assert_eq!(parsed.start_ticks, 987_654_321);
+
+    #[cfg(target_os = "linux")]
+    assert_eq!(super::tree::parse_proc_stat_bytes(line.as_bytes()), Some(parsed.clone()));
+
+    // Non-ASCII whitespace triggers the Unicode fallback and matches ASCII result.
+    let unicode_ws = line.replace(" 1234 ", "\u{00A0}1234 ");
+    assert_eq!(parse_proc_stat(&unicode_ws), Some(parsed));
+
+    assert_eq!(parse_statm_resident_pages("245678 14321 4321 128 0 18432 0\n"), Some(14321));
+    assert_eq!(parse_statm_resident_pages("  10\t20\n"), Some(20));
+    assert_eq!(parse_statm_resident_pages("10\u{00A0}25 30"), Some(25));
+    assert_eq!(parse_statm_resident_pages("only-one"), None);
+    assert_eq!(parse_statm_resident_pages(""), None);
+}
+
+#[cfg(all(target_os = "linux", feature = "full"))]
+#[test]
+fn linux_sampler_finds_current_process_and_tree() {
+    use super::Sampler;
+
+    let pid = std::process::id();
+    let sampler = Sampler::new();
+    assert!(sampler.parent(pid).is_some(), "current process should have a parent pid");
+    let sample = sampler.sample(pid).expect("current process sample");
+    assert!(!sample.name.is_empty());
+    let tree = sampler.tree(pid);
+    assert!(!tree.nodes.is_empty());
+    assert_eq!(tree.nodes[0].pid, pid);
+}

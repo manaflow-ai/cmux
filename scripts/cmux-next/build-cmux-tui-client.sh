@@ -121,6 +121,15 @@ if [[ -z "$dirty" ]] && "$pin" local-build "$out/cmux-tui" >/dev/null 2>&1 && ve
   [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"
   exit 0
 fi
+prism_hydrate="$repo_root/scripts/dev/prism-hydrate-artifacts.py"
+prism_client_key="client-${key}-${profile_key}"
+if [[ -z "$dirty" && "${CMUX_TUI_CLIENT_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  if python3 -I "$prism_hydrate" hydrate --artifact cmux-tui --repo "$repo_root" --key "$prism_client_key" --dest "$out" --strict --json >/dev/null 2>&1       && "$pin" local-build "$out/cmux-tui" >/dev/null 2>&1 && verify_arch_slices "$out/cmux-tui"; then
+    say "hydrated the cmux-tui client set for tree $key from Prism CAS: $out"
+    [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"
+    exit 0
+  fi
+fi
 build_allowed || {
   echo "error: cmux-tui tree $key is not built here, and this machine never runs Cargo; build through nx-remote or the fleet" >&2
   exit 1
@@ -368,5 +377,8 @@ rm -rf "$out"
 mkdir -p "$(dirname "$out")"
 mv "$stage" "$out"
 trap - EXIT
+if [[ -z "$dirty" && "${CMUX_TUI_CLIENT_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  python3 -I "$prism_hydrate" publish --artifact cmux-tui --repo "$repo_root" --key "$prism_client_key" --src "$out" --json >/dev/null 2>&1 || true
+fi
 say "built the cmux-tui client set for tree $key: $out"
 [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"
