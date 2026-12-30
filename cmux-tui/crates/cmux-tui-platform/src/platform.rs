@@ -74,7 +74,8 @@ fn peer_uid_of(fd: std::os::fd::RawFd) -> io::Result<u32> {
 
     // SAFETY: ucred is plain data and all-zero is a valid value.
     let mut credentials = unsafe { zeroed::<libc::ucred>() };
-    let mut length = size_of::<libc::ucred>() as libc::socklen_t;
+    let mut length = libc::socklen_t::try_from(size_of::<libc::ucred>())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "ucred size overflow"))?;
     // SAFETY: both out-pointers are valid for writes of the lengths passed.
     let result = unsafe {
         libc::getsockopt(
@@ -1077,7 +1078,7 @@ fn foreground_process_group(pid: u32) -> Option<u32> {
     // Fields after the parenthesized command name are state(3) ppid(4)
     // pgrp(5) session(6) tty_nr(7) tpgid(8); tpgid is -1 without a
     // controlling terminal.
-    let fields = stat.get(stat.rfind(')')? + 1..)?;
+    let fields = stat.get(stat.rfind(')')?.checked_add(1)?..)?;
     let tpgid = fields.split_whitespace().nth(5)?.parse::<i64>().ok()?;
     u32::try_from(tpgid).ok().filter(|tpgid| *tpgid > 0)
 }
