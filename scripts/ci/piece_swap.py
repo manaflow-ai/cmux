@@ -31,6 +31,7 @@ repository variable NEXT_PIECE_SWAP=0 stops all of it (one switch).
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import fnmatch
 import hashlib
@@ -309,9 +310,15 @@ def identity_env(cwd: Path | None = None) -> dict:
     SWAP_IDENT. The judge job rebuilds a probe's commit only to compare trees, on a runner with no user.name,
     and a commit that needs a configured name there is a swap-out that never happens (run 45046212800)."""
     env = dict(os.environ)
-    for role in ("AUTHOR", "COMMITTER"):
-        probe = subprocess.run(["git", "var", f"GIT_{role}_IDENT"], cwd=cwd or ROOT, capture_output=True, text=True, env=env)
-        if probe.returncode:
+    roles = ("AUTHOR", "COMMITTER")
+
+    def _probe(role: str) -> int:
+        return subprocess.run(["git", "var", f"GIT_{role}_IDENT"], cwd=cwd or ROOT, capture_output=True, text=True, env=env).returncode
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rcs = list(pool.map(_probe, roles))
+    for role, rc in zip(roles, rcs):
+        if rc:
             env[f"GIT_{role}_NAME"], env[f"GIT_{role}_EMAIL"] = SWAP_IDENT
     return env
 
@@ -324,24 +331,40 @@ def live_verdicts(culprit: str, pieces: list[Piece], cwd: Path | None = None) ->
     try:
         live = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(live)
-        out = {}
-        for piece in pieces:
-            names = live.parse_name_status(git("diff", "--no-renames", "--name-status", f"{culprit}^1", culprit, "--", *piece.files, cwd=cwd))
-            diffs = live.parse_diff(git("diff", "--no-renames", "-U0", f"{culprit}^1", culprit, "--", *piece.files, cwd=cwd))
-            out[piece.id] = live.classify(names, diffs)["verdict"]
-        return out
+
+        def _verdict_one(piece: Piece) -> tuple[str, str]:
+            with ThreadPoolExecutor(max_workers=2) as subpool:
+                f_names = subpool.submit(
+                    git, "diff", "--no-renames", "--name-status", f"{culprit}^1", culprit, "--", *piece.files, cwd=cwd
+                )
+                f_diffs = subpool.submit(
+                    git, "diff", "--no-renames", "-U0", f"{culprit}^1", culprit, "--", *piece.files, cwd=cwd
+                )
+                names = live.parse_name_status(f_names.result())
+                diffs = live.parse_diff(f_diffs.result())
+            return piece.id, live.classify(names, diffs)["verdict"]
+
+        if len(pieces) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, len(pieces))) as pool:
+                return dict(pool.map(_verdict_one, pieces))
+        return dict(_verdict_one(piece) for piece in pieces)
     except Exception as err:  # the verdict is advice; a parse change there never stops a manifest
         return {"_error": str(err)[:200]}
 
 
 def manifest(culprit: str, classifier: Classifier, cwd: Path | None = None, live: bool = False) -> dict:
-    pieces = split(changed(culprit, cwd=cwd), classifier)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_changed = pool.submit(changed, culprit, cwd=cwd)
+        f_meta = pool.submit(git, "log", "-1", "--format=%P%n%s", culprit, cwd=cwd)
+        pieces = split(f_changed.result(), classifier)
+        meta_lines = f_meta.result().splitlines()
+    parent_count = len(meta_lines[0].split()) if meta_lines else 0
+    subject = meta_lines[1].strip() if len(meta_lines) > 1 else ""
     verdicts = live_verdicts(culprit, pieces, cwd=cwd) if live else {}
-    subject = git("log", "-1", "--format=%s", culprit, cwd=cwd).strip()
     return {
         "culprit": culprit,
         "subject": subject,
-        "parents": parents(culprit, cwd=cwd),
+        "parents": parent_count,
         "pieces": [{**asdict(p), **({"live_apply": verdicts[p.id]} if p.id in verdicts else {})} for p in pieces],
         **({"live_apply_error": verdicts["_error"]} if "_error" in verdicts else {}),
     }

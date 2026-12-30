@@ -42,6 +42,7 @@ to the branch directly.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -375,14 +376,19 @@ def rulesets(repo: str, branch: str, api=pmb.gh_api) -> list[str]:
     by_id: dict[int, list[str]] = {}
     for rule in rules:
         by_id.setdefault(rule.get("ruleset_id"), []).append(rule.get("type", "?"))
-    names = []
-    for rid, types in by_id.items():
+    def _ruleset_label(item: tuple[int, list[str]]) -> str:
+        rid, types = item
         try:
             name = (api(f"repos/{repo}/rulesets/{rid}") or {}).get("name") or "?"
         except RuntimeError:
             name = "?"
-        names.append(f"{name} (ruleset {rid}: {', '.join(sorted(set(types)))})")
-    return names
+        return f"{name} (ruleset {rid}: {', '.join(sorted(set(types)))})"
+
+    items = list(by_id.items())
+    if len(items) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(items))) as pool:
+            return list(pool.map(_ruleset_label, items))
+    return [_ruleset_label(item) for item in items]
 
 
 def direct_push(push_url: str, branch: str, cwd: Path, run=subprocess.run) -> tuple[bool, str]:
@@ -551,7 +557,9 @@ def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.s
     if mode() == "off" or not args.culprit:
         out["note"] = "off" if args.culprit else "no culprit"
         return out
-    subject = git("log", "-1", "--format=%s", args.culprit, cwd=cwd).strip()
+    meta = git("log", "-1", "--format=%P%n%s", args.culprit, cwd=cwd).splitlines()
+    parents = meta[0].split() if meta else []
+    subject = meta[1].strip() if len(meta) > 1 else ""
     pr = pr_number(subject)
     who = f"#{pr}" if pr else f"`{args.culprit[:12]}`"
     branch_name = f"revert/pr-{pr}" if pr else f"revert/fixit-{args.culprit[:12]}"
@@ -563,7 +571,6 @@ def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.s
     if args.check not in BUILD_BLOCKING and os.environ.get("FIXIT_REVERT_NONBLOCKING") != "1":
         return fix_forward(args, out, pr, who, subject, api=api)
     git("checkout", "--quiet", "--force", "--detach", args.tip, cwd=cwd)
-    parents = git("rev-list", "--parents", "-n1", args.culprit, cwd=cwd).split()[1:]
     mainline = ["-m", "1"] if len(parents) > 1 else []
     done = subprocess.run(["git", "-c", f"user.name={BOT[0]}", "-c", f"user.email={BOT[1]}", "revert", "--no-edit",
                            *mainline, args.culprit], cwd=cwd, capture_output=True, text=True)

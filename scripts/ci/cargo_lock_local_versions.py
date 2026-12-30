@@ -16,20 +16,53 @@ Test: tests/test_cargo_lock_local_versions.py
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import os
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
+_FALLBACK_SKIP_DIRS = frozenset(("target", ".git", "node_modules"))
+
+
+def _tracked_many(root: Path, names: tuple[str, ...]) -> dict[str, list[Path]]:
+    """Tracked files matching any filename in `names` in a single `git ls-files` or `os.scandir` walk."""
+    wanted = set(names)
+    try:
+        patterns: list[str] = []
+        for name in names:
+            patterns.extend((f"*{name}", name))
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", *patterns],
+                             check=True, capture_output=True, text=True).stdout
+        buckets: dict[str, set[Path]] = {name: set() for name in names}
+        for rel in out.split("\0"):
+            if not rel:
+                continue
+            base = rel.rsplit("/", 1)[-1]
+            if base in wanted:
+                buckets[base].add(root / rel)
+        return {name: sorted(paths) for name, paths in buckets.items()}
+    except (OSError, subprocess.CalledProcessError):
+        buckets_list: dict[str, list[Path]] = {name: [] for name in names}
+        stack = [os.fspath(root)]
+        while stack:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        if entry.name in wanted and not entry.is_dir(follow_symlinks=False):
+                            buckets_list[entry.name].append(Path(entry.path))
+                        elif entry.name not in _FALLBACK_SKIP_DIRS and entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+            except OSError:
+                continue
+        return {name: sorted(paths) for name, paths in buckets_list.items()}
+
 
 def tracked(root: Path, name: str) -> list[Path]:
     """Tracked files called `name` (git ls-files); every such file under root when root is not a git checkout."""
-    try:
-        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", f"*{name}", name],
-                             check=True, capture_output=True, text=True).stdout
-        return sorted({root / p for p in out.split("\0") if p and Path(p).name == name})
-    except (OSError, subprocess.CalledProcessError):
-        return sorted(p for p in root.rglob(name) if "target" not in p.relative_to(root).parts)
+    return _tracked_many(root, (name,))[name]
 
 
 def _load(path: Path) -> dict:
@@ -55,12 +88,19 @@ def _workspace_version(root: Path, manifest: Path, cache: dict[Path, dict]) -> s
         directory = directory.parent
 
 
-def manifest_versions(root: Path) -> dict[str, set[str]]:
-    """Package name -> the versions the tracked Cargo.toml files of that name declare."""
-    cache: dict[Path, dict] = {}
+def _load_many(paths: list[Path]) -> dict[Path, dict]:
+    if len(paths) > 4:
+        with ThreadPoolExecutor(max_workers=min(8, len(paths))) as pool:
+            return dict(zip(paths, pool.map(_load, paths)))
+    return {path: _load(path) for path in paths}
+
+
+def _manifest_versions_from(root: Path, manifests: list[Path], cache: dict[Path, dict]) -> dict[str, set[str]]:
     versions: dict[str, set[str]] = {}
-    for manifest in tracked(root, "Cargo.toml"):
-        data = cache.setdefault(manifest, _load(manifest))
+    for manifest in manifests:
+        data = cache.get(manifest)
+        if data is None:
+            data = cache.setdefault(manifest, _load(manifest))
         package = data.get("package")
         if not isinstance(package, dict) or not isinstance(package.get("name"), str):
             continue
@@ -72,13 +112,23 @@ def manifest_versions(root: Path) -> dict[str, set[str]]:
     return versions
 
 
+def manifest_versions(root: Path) -> dict[str, set[str]]:
+    """Package name -> the versions the tracked Cargo.toml files of that name declare."""
+    manifests = tracked(root, "Cargo.toml")
+    return _manifest_versions_from(root, manifests, _load_many(manifests))
+
+
 def stale_entries(root: Path) -> list[str]:
     """One line per lock entry of an in-repo crate whose version no Cargo.toml of that name declares."""
     root = root.resolve()
-    versions = manifest_versions(root)
+    found = _tracked_many(root, ("Cargo.toml", "Cargo.lock"))
+    manifests, locks = found["Cargo.toml"], found["Cargo.lock"]
+    all_files = manifests + locks
+    loaded = _load_many(all_files)
+    versions = _manifest_versions_from(root, manifests, loaded)
     problems = []
-    for lock in tracked(root, "Cargo.lock"):
-        for entry in _load(lock).get("package", []):
+    for lock in locks:
+        for entry in loaded.get(lock, {}).get("package", []):
             name, version = entry.get("name"), entry.get("version")
             if "source" in entry or name not in versions or version in versions[name]:
                 continue

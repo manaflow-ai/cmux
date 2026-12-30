@@ -15,6 +15,7 @@ RUN/mac.log and RUN/linux/{junit.xml,summary.txt}. --fetch fills what is missing
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import subprocess
@@ -23,6 +24,9 @@ import tarfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 WORKFLOW = "cmux-next-ios-kit.yml"
@@ -165,7 +169,7 @@ def table(rows: list[dict], need: int) -> str:
 # ---- cache and fetch -------------------------------------------------------------------------------------------
 
 def gh(args: list[str], out: Path | None = None) -> str:
-    done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=900)
+    done = run_bounded(["gh", *args], capture_output=True, text=True, timeout=900)
     if done.returncode != 0:
         raise RuntimeError(done.stderr.strip()[:300])
     if out is not None:
@@ -185,11 +189,21 @@ def fetch_run(cache: Path, run_id: int, notes: list[str]) -> None:
         kit = next((j for j in jobs if j["name"].startswith("CmuxMobileKit tests")), None)
         mac_step = next((s for s in (kit or {}).get("steps", []) if s["name"].startswith(MAC_STEP)
                          and s.get("conclusion") in ("success", "failure")), None)
-        if mac_step and not (d / "mac.log").exists():
+        need_mac = bool(mac_step and not (d / "mac.log").exists())
+        need_linux = bool(
+            not (d / "linux").exists()
+            and any(
+                s["name"] == "Upload the fleet pool result" and s.get("conclusion") == "success"
+                for j in jobs
+                for s in j.get("steps", [])
+            )
+        )
+
+        def _fetch_mac() -> None:
             log = gh(["run", "view", str(run_id), "-R", REPO, "--job", str(kit["databaseId"]), "--log"])
             (d / "mac.log").write_text("\n".join(step_lines(log)) + "\n")
-        if not (d / "linux").exists() and any(s["name"] == "Upload the fleet pool result" and s.get("conclusion") == "success"
-                                              for j in jobs for s in j.get("steps", [])):
+
+        def _fetch_linux() -> None:
             listing = []
             for page in range(1, 11):  # one bounded page per call, never gh's own paginate flag
                 got = json.loads(gh(["api", f"repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100&page={page}"]) or "{}")
@@ -198,7 +212,7 @@ def fetch_run(cache: Path, run_id: int, notes: list[str]) -> None:
                 if len(arts) < 100:
                     break
             names = [n for n in listing if n.startswith("kit-sim-linux-result-")]
-            (d / "linux").mkdir()
+            (d / "linux").mkdir(exist_ok=True)
             if names:
                 tmp = d / "linux.tmp"
                 tmp.mkdir(exist_ok=True)
@@ -208,16 +222,41 @@ def fetch_run(cache: Path, run_id: int, notes: list[str]) -> None:
                         for m in t.getmembers():
                             if m.isfile() and m.name.split("/")[-1] in ("junit.xml", "summary.txt"):
                                 (d / "linux" / m.name.split("/")[-1]).write_bytes(t.extractfile(m).read())
+
+        if need_mac and need_linux:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_mac = pool.submit(_fetch_mac)
+                f_linux = pool.submit(_fetch_linux)
+                f_mac.result()
+                f_linux.result()
+        elif need_mac:
+            _fetch_mac()
+        elif need_linux:
+            _fetch_linux()
         if (d / "mac.log").exists() and parse_mac((d / "mac.log").read_text())[0] and not (d / "pool.txt").exists():
             # The pool side's own verdict line, for the runs where no result artifact exists to read.
+            pool_jobs = [
+                j for j in jobs
+                if "fleet pool" in j["name"] and any(
+                    s.get("conclusion") not in ("skipped", None, "")
+                    and s["name"] in ("Fleet pool run", "Fleet pool result")
+                    for s in j["steps"]
+                )
+            ]
+
+            def _fetch_pool_job(j: dict) -> list[str]:
+                log = gh(["run", "view", str(run_id), "-R", REPO, "--job", str(j["databaseId"]), "--log"])
+                return [_TS.sub("", l.split("\t", 2)[-1]) for l in log.splitlines()
+                        if re.search(r"fleet pool[^:]*: (pass|fail|none)\b|no verdict", l)]
+
             lines = []
-            for j in jobs:
-                if "fleet pool" in j["name"] and any(s.get("conclusion") not in ("skipped", None, "")
-                                                     and s["name"] in ("Fleet pool run", "Fleet pool result")
-                                                     for s in j["steps"]):
-                    log = gh(["run", "view", str(run_id), "-R", REPO, "--job", str(j["databaseId"]), "--log"])
-                    lines += [_TS.sub("", l.split("\t", 2)[-1]) for l in log.splitlines()
-                              if re.search(r"fleet pool[^:]*: (pass|fail|none)\b|no verdict", l)]
+            if len(pool_jobs) > 1:
+                with ThreadPoolExecutor(max_workers=min(4, len(pool_jobs))) as pool:
+                    for chunk in pool.map(_fetch_pool_job, pool_jobs):
+                        lines.extend(chunk)
+            else:
+                for j in pool_jobs:
+                    lines.extend(_fetch_pool_job(j))
             (d / "pool.txt").write_text("\n".join(lines)[:2000] + "\n")
             time.sleep(31)  # the broker refuses 20 distinct runs' reads in 600 s
     except Exception as e:  # recorded, not retried
@@ -282,7 +321,11 @@ def main(argv: list[str]) -> int:
     if args.fetch:
         for r in runs:
             fetch_run(cache, r["databaseId"], notes)
-    loaded = [load_run(cache, r) for r in runs]
+    if len(runs) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(runs))) as pool:
+            loaded = list(pool.map(lambda r: load_run(cache, r), runs))
+    else:
+        loaded = [load_run(cache, r) for r in runs]
     rows, uncounted = evaluate(loaded, args.need)
     print(table(rows, args.need))
     print(f"\nRuns considered: {len(runs)}; counted: {len(runs) - len(uncounted)}; not counted: {len(uncounted)}\n")

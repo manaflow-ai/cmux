@@ -34,6 +34,7 @@ rewrite the pin through this file alone; a rewrite writes the pin file and the c
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -75,16 +76,18 @@ def not_built(root: Path, inputs: list[str]) -> list[str]:
     crates = sorted({i.rstrip("/") for i in inputs if (root / i.rstrip("/") / "Cargo.toml").is_file()})
     candidates = {f"{crate}/{name}" for crate in crates for name in NOT_BUILT}
 
+    candidate_prefixes = tuple((d + "/", d) for d in sorted(candidates))
+
     def inside(rel: str) -> str | None:
         if rel in candidates:
             return rel
-        for d in candidates:
-            if rel.startswith(d + "/"):
+        for prefix, d in candidate_prefixes:
+            if rel.startswith(prefix):
                 return d
         return None
 
-    kept: set[str] = set()
-    for crate in crates:
+    def _scan_crate(crate: str) -> set[str]:
+        local_kept: set[str] = set()
         crate_dir = os.path.join(root_str, crate)
         stack = [(crate_dir, crate)]
         while stack:
@@ -115,7 +118,7 @@ def not_built(root: Path, inputs: list[str]) -> list[str]:
                         if name == "build.rs":
                             for n, pat in _NOT_BUILT_WORD_RES:
                                 if pat.search(text):
-                                    kept.add(f"{crate}/{n}")
+                                    local_kept.add(f"{crate}/{n}")
                         if not any(n in text for n in NOT_BUILT):
                             continue
                         for literal in _LITERAL.findall(text):
@@ -129,9 +132,19 @@ def not_built(root: Path, inputs: list[str]) -> list[str]:
                                 norm = os.path.normpath(os.path.join(base, stripped))
                                 rel = os.path.relpath(norm, root_str).replace(os.sep, "/")
                                 if (hit := inside(rel)) is not None:
-                                    kept.add(hit)
+                                    local_kept.add(hit)
             except OSError:
                 continue
+        return local_kept
+
+    kept: set[str] = set()
+    if len(crates) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(crates))) as pool:
+            for chunk in pool.map(_scan_crate, crates):
+                kept.update(chunk)
+    else:
+        for crate in crates:
+            kept.update(_scan_crate(crate))
     return sorted(candidates - kept)
 
 

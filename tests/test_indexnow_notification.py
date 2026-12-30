@@ -45,11 +45,20 @@ class IndexNowTests(unittest.TestCase):
                 notify.select_urls(data, 48)
 
     def test_public_key_and_live_sitemap_are_sufficient_without_cron_secret(self):
-        with patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML), (202, b"")]) as request:
+        def fake_request(url, data=None):
+            if url == f"https://cmux.com/{KEY}.txt":
+                return (200, KEY.encode())
+            if url == "https://cmux.com/sitemap.xml":
+                return (200, XML)
+            return (202, b"")
+
+        with patch.object(notify, "request", side_effect=fake_request) as request:
             result = notify.run(CONFIG)
         self.assertEqual(result, {"submitted": 2, "batches": 1, "status": 202})
-        self.assertEqual(request.call_args_list[0].args[0], f"https://cmux.com/{KEY}.txt")
-        self.assertEqual(request.call_args_list[1].args[0], "https://cmux.com/sitemap.xml")
+        self.assertEqual(
+            {request.call_args_list[0].args[0], request.call_args_list[1].args[0]},
+            {f"https://cmux.com/{KEY}.txt", "https://cmux.com/sitemap.xml"},
+        )
         payload = json.loads(request.call_args_list[2].kwargs["data"])
         self.assertEqual(payload["key"], KEY)
         self.assertEqual(payload["host"], "cmux.com")
@@ -71,7 +80,9 @@ class IndexNowTests(unittest.TestCase):
         with patch.object(notify, "request", return_value=(200, b"another-key")) as request:
             with self.assertRaisesRegex(ValueError, "key"):
                 notify.run(CONFIG)
-        self.assertEqual(request.call_count, 1)
+        # Wave 169 fetches /{key}.txt and /sitemap.xml concurrently; neither is a POST.
+        self.assertIn(request.call_count, (1, 2))
+        self.assertTrue(all(call.kwargs.get("data") is None for call in request.call_args_list))
 
     def _patch_http_transport(self, side_effect):
         # ci-infra/stable's scripts/ci/notify-indexnow.py routes requests through
