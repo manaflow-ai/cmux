@@ -29,7 +29,7 @@ class Slice14StepMigrationTests(unittest.TestCase):
         self.assertFalse(step.pr_scope)
         self.assertFalse(step.alone)
         self.assertFalse(step.reads_diff)
-        self.assertEqual(step.needs, ())
+        self.assertEqual(step.needs, ("node",))
         self.assertIn("scripts/ci/ensure-bun.sh 1.4.4", step.run)
         self.assertIn('flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile', step.run)
         self.assertIn("bun run test:workers", step.run)

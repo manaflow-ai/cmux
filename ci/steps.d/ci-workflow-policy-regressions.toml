@@ -22,6 +22,7 @@ inputs = [
   "tests/test_ci_tui_routes_avoid_nightly_label.py",
   "tests/test_ci_base_tier_new_red_only.py",
   "tests/test_ci_wire_files_landing.py",
+  "tests/test_ci_docs_only_gate_rest_spend.py",
 ]
 # A land gate fails only on a red the base lacks (tests/test_new_red_only.py).
 run = '''
@@ -31,5 +32,6 @@ scripts/ci/new_red_only.sh "PR slow checks" -- python3 tests/test_ci_pr_slow_che
 scripts/ci/new_red_only.sh "cold Darwin reroute" -- python3 tests/test_ci_tui_cold_darwin_reroute.py || status=1
 scripts/ci/new_red_only.sh "base tier new-red-only" -- python3 tests/test_ci_base_tier_new_red_only.py || status=1
 scripts/ci/new_red_only.sh "wire files landing" -- python3 tests/test_ci_wire_files_landing.py || status=1
+scripts/ci/new_red_only.sh "docs-only gate REST spend" -- python3 tests/test_ci_docs_only_gate_rest_spend.py || status=1
 exit "$status"
 '''
