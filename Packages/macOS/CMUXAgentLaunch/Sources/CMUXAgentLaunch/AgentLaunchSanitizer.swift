@@ -104,6 +104,9 @@ public enum AgentLaunchSanitizer {
         case "rovodev":
             guard let preserved = preservedArguments(kind: fallbackKind, args: tail) else { return nil }
             return [executable, "rovodev", "run"] + preserved
+        case "perplexity":
+            guard let preserved = preservedArguments(kind: fallbackKind, args: tail) else { return nil }
+            return [executable, "computer"] + preserved
         default:
             guard let preserved = preservedArguments(kind: fallbackKind, args: tail) else { return nil }
             return [executable] + preserved
@@ -208,6 +211,9 @@ public enum AgentLaunchSanitizer {
             return preserveOptions(args, policy: musePolicy)
         case "ollama":
             return OllamaLaunchArgumentsPreserver().preservedArguments(args)
+        case "perplexity":
+            guard let tail = stripPerplexityComputerSubcommand(args) else { return nil }
+            return preserveOptions(tail, policy: perplexityPolicy)
         default:
             return nil
         }

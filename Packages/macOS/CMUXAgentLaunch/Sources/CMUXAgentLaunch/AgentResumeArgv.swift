@@ -556,6 +556,10 @@ public struct AgentResumeArgv: Sendable, Equatable {
             let parts = commandParts(executablePath: executablePath, arguments: arguments, fallbackExecutable: MuseExecutableName.launcher)
             guard let preserved = AgentLaunchSanitizer.preservedArguments(kind: "muse", args: parts.tail) else { return nil }
             return [MuseExecutableName(parts.executable).resumeExecutable, "resume", sessionId] + preserved
+        case "perplexity":
+            let parts = commandParts(executablePath: executablePath, arguments: arguments, fallbackExecutable: "perplexity")
+            guard let preserved = AgentLaunchSanitizer.preservedArguments(kind: "perplexity", args: parts.tail) else { return nil }
+            return [parts.executable, "computer"] + preserved + ["--resume", sessionId]
         default:
             return nil
         }
