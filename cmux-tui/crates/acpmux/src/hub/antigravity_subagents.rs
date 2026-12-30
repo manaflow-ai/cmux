@@ -166,21 +166,24 @@ fn inspect_transcript_with_roots(
     roots: &[(usize, super::super::media_read::VerifiedRoot)],
     conv_id: &str,
     parent_id: Option<&str>,
-) -> Snapshot {
+) -> (Snapshot, Option<bool>) {
     if !super::super::subagent_transcript::plain_id(conv_id) {
-        return Snapshot::default();
+        return (Snapshot::default(), None);
     }
     let Some((_, mut file)) = open_child_transcript_from(roots, None, conv_id) else {
-        return Snapshot::default();
+        return (Snapshot::default(), None);
     };
     let mut tail = TranscriptTail::default();
     for _ in 0..MAX_RECONCILE_CHUNKS {
+        let before = tail.offset();
         match tail.poll_file(&mut file, parent_id) {
             Ok(true) => {}
+            Ok(false) if tail.offset() > before => {}
             Ok(false) | Err(_) => break,
         }
     }
-    tail.snapshot().clone()
+    let caught_up = file.metadata().is_ok_and(|m| tail.offset() >= m.len());
+    (tail.snapshot().clone(), Some(caught_up))
 }
 
 fn reconcile_children(
@@ -194,14 +197,13 @@ fn reconcile_children(
     let mut refreshed = Vec::new();
     let mut still_running = false;
     for (id, conv_id, started_at) in children {
-        let snap = inspect_transcript_with_roots(&roots, &conv_id, parent_id);
+        let (snap, caught_up) = inspect_transcript_with_roots(&roots, &conv_id, parent_id);
         match snap.state {
             ChildState::Running => {
-                // A child transcript that stopped mid-turn (e.g. parent hit usage.limit after a
-                // SYSTEM_MESSAGE or tool result) stays `ChildState::Running` indefinitely. Expire
-                // it once its transcript has been silent for AGE_OUT_MS so daemon restarts cannot
-                // keep the parent harness awake forever.
-                if let Some(last) = snap.last_activity_ms
+                // Expire a silent Running transcript only after reading to EOF so unread tail
+                // activity past chunk/line boundaries cannot mark an active child disconnected.
+                if caught_up == Some(true)
+                    && let Some(last) = snap.last_activity_ms
                     && now_ms.saturating_sub(last) >= crate::subagents::expiry::AGE_OUT_MS
                 {
                     ended.push(Ended {
@@ -212,11 +214,10 @@ fn reconcile_children(
                         started_at,
                     });
                 } else {
-                    if let Some(last) = snap.last_activity_ms {
-                        let clamped = last.min(now_ms);
-                        if clamped > 0 {
-                            refreshed.push((id, clamped));
-                        }
+                    if caught_up == Some(false) {
+                        refreshed.push((id, now_ms));
+                    } else if let Some(last) = snap.last_activity_ms.filter(|&at| at > 0) {
+                        refreshed.push((id, last.min(now_ms)));
                     }
                     still_running = true;
                 }

@@ -1118,3 +1118,104 @@ async fn reconcile_refreshes_expiry_activity_for_active_child_with_stale_last_ev
     let _ = std::fs::remove_dir_all(&home);
     Ok(())
 }
+
+#[tokio::test]
+async fn reconcile_reads_past_unparsed_chunk_and_defers_expiry_on_unread_tail()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home = std::env::temp_dir().join(format!(
+        "acpmux-agy-caught-up-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let conv_chunk = "11111111-52a4-420e-b8da-617f18f3e06b";
+    let conv_tail = "22222222-52a4-420e-b8da-617f18f3e06b";
+    let now_ms = crate::store::now_ms();
+    let recent_ts = chrono::DateTime::from_timestamp_millis(now_ms as i64)
+        .ok_or("valid current timestamp")?
+        .to_rfc3339();
+
+    // Case 1: stale step, then a >4 MiB unparsed chunk (returns Ok(false) while advancing offset),
+    // then a recent step. Reconcile must keep draining and keep the child running.
+    let dir1 = home.join("brain").join(conv_chunk).join(".system_generated/logs");
+    std::fs::create_dir_all(&dir1)?;
+    let stale_line = format!(
+        "{}\n",
+        json!({
+            "step_index": 1,
+            "source": "SYSTEM",
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "created_at": "2020-01-01T00:00:00Z",
+            "content": "Old step"
+        })
+    );
+    let recent_line = format!(
+        "{}\n",
+        json!({
+            "step_index": 2,
+            "source": "SYSTEM",
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "created_at": recent_ts,
+            "content": "Recent step after huge unparsed chunk"
+        })
+    );
+    let mut big_content = String::with_capacity(stale_line.len() + (5 << 20) + recent_line.len());
+    big_content.push_str(&stale_line);
+    // An oversized >2 MiB line (> MAX_LINE_BYTES) spanning past the 4 MiB chunk boundary so chunk 2
+    // contains no parsed lines yet advances offset.
+    for _ in 0..(5 << 20) {
+        big_content.push('x');
+    }
+    big_content.push('\n');
+    big_content.push_str(&recent_line);
+    std::fs::write(dir1.join("transcript.jsonl"), big_content)?;
+
+    // Case 2: stale step followed by an incomplete trailing line (no newline -> unread tail).
+    let dir2 = home.join("brain").join(conv_tail).join(".system_generated/logs");
+    std::fs::create_dir_all(&dir2)?;
+    std::fs::write(
+        dir2.join("transcript.jsonl"),
+        format!("{stale_line}{{"step_index":2,"partial":true"),
+    )?;
+
+    let mut cfg = Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent"))?;
+    let hub = Hub::new(cfg, store);
+    let session = hub.new_session(NewRequest::default()).await?;
+    {
+        let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+        meta.harness = "antigravity".into();
+        meta.family = Some("antigravity".into());
+    }
+    let stale_clock = now_ms.saturating_sub(crate::subagents::expiry::AGE_OUT_MS + 60_000);
+    for (call_id, conv_id) in [("call_chunk", conv_chunk), ("call_tail", conv_tail)] {
+        let mut spawn_params = json!({
+            "sessionId": session.id,
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": call_id,
+                "name": "invoke_subagent",
+                "status": "completed",
+                "rawOutput": {"conversationId": conv_id}
+            }
+        });
+        let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        tree.set_clock(stale_clock);
+        tree.annotate_live(&mut spawn_params, true);
+    }
+    hub.refresh_work_below(&session);
+
+    let still_running = hub.reconcile_antigravity_subagents_in(&session, &[home.clone()]);
+    assert!(still_running, "both active/unread children must remain running");
+    hub.finish_sweep_aged_subagents(&session, true);
+    assert_eq!(
+        session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(),
+        2,
+        "neither child may expire when unparsed chunk precedes recent activity or unread tail remains"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
