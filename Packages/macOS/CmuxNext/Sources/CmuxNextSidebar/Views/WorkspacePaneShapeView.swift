@@ -76,6 +76,8 @@ final class WorkspacePaneShapeView: NSView {
     /// The next refresh while the card shows; one-shot, scheduled again by each refresh.
     private let refreshTimer = DemandTimer(owner: "sidebar.hover-card.pane-pictures")
     private var iconCache: [IconKey: CGImage] = [:]
+    private var iconCacheOrder: [IconKey] = []
+    private var iconCacheOrderHead = 0
     var resolveIconCGImage: @MainActor (IconName, CGFloat, CGFloat, CGColor) -> CGImage? = {
         CGImage.icon($0, size: $1, scale: $2, tint: $3)
     }
@@ -168,8 +170,11 @@ final class WorkspacePaneShapeView: NSView {
             let key = IconKey(icon: icon, size: Self.markSize, scale: scale, tint: tintKey)
             if let cached = iconCache[key] { return cached }
             guard let built = resolveIconCGImage(icon, Self.markSize, scale, tint) else { return nil }
-            if iconCache.count >= Self.maxIconCacheEntries { iconCache.removeAll(keepingCapacity: true) }
-            iconCache[key] = built
+            while iconCache.count >= Self.maxIconCacheEntries, iconCacheOrderHead < iconCacheOrder.count {
+                iconCache.removeValue(forKey: iconCacheOrder[iconCacheOrderHead]); iconCacheOrderHead += 1
+            }
+            if iconCacheOrderHead >= Self.maxIconCacheEntries { iconCacheOrder.removeFirst(iconCacheOrderHead); iconCacheOrderHead = 0 }
+            iconCache[key] = built; iconCacheOrder.append(key)
             return built
         }
         return resolveIconCGImage(icon, Self.markSize, scale, tint)
