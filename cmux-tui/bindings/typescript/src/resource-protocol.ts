@@ -25,6 +25,7 @@ import {
   hasUtf8ByteLength,
   isValidIdempotencyKey,
 } from "./internal/text.js";
+import { parseWireJson, stringifyWireJson } from "./wire-json.js";
 
 const PROTOCOL = "cmux.protocol/2";
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
@@ -541,7 +542,7 @@ export class ResourceProtocol {
     };
     let json: string;
     try {
-      json = JSON.stringify(envelope);
+      json = stringifyWireJson(envelope);
     } catch (error) {
       return Promise.reject(
         new CmuxProtocolError(`cannot encode ${operation}: ${String(error)}`),
@@ -689,7 +690,7 @@ export class ResourceProtocol {
     if (this.closed) return;
     let value: unknown;
     try {
-      value = JSON.parse(json);
+      value = parseWireJson(json);
     } catch (error) {
       this.fail(new CmuxProtocolError(`invalid JSON from server: ${String(error)}`));
       return;
@@ -966,7 +967,7 @@ export class ResourceProtocol {
     // without registering a response that can no longer be observed.
     let json: string;
     try {
-      json = JSON.stringify({
+      json = stringifyWireJson({
         protocol: PROTOCOL,
         type: "request",
         id: `ts-${++this.nextRequest}`,

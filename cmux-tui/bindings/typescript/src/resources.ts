@@ -169,6 +169,7 @@ import {
   type OperationResponse,
   type ResourceProtocolOptions,
 } from "./resource-protocol.js";
+import { stringifyWireJson } from "./wire-json.js";
 
 type SnapshotDecoder<Value> = (value: unknown) => Value;
 type IdFactory<Id extends string> = (value: string) => Id;
@@ -194,6 +195,7 @@ function jsonValue(value: unknown, label = "JSON value"): JsonValue {
     }
     return value;
   }
+  if (typeof value === "bigint") return value;
   if (Array.isArray(value)) {
     return Object.freeze(
       value.map((item, index) => jsonValue(item, `${label}[${index}]`)),
@@ -1192,7 +1194,7 @@ function journalManifestFields(value: JournalProducerManifest): Record<string, u
     permissions: value.permissions.map((item) => journalString(item, "permission", 128)),
     events,
   };
-  const encoded = JSON.stringify(fields);
+  const encoded = stringifyWireJson(fields);
   if (!hasUtf8ByteLength(encoded, 1, MAX_JOURNAL_MANIFEST_BYTES)) {
     throw new TypeError("journal producer manifest exceeds 1 MiB");
   }
