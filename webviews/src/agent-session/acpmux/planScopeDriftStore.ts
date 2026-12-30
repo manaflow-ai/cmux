@@ -1,7 +1,7 @@
 // The approved plan's scope drift event (`planScopeDrift`, CmuxNextAgentPane): one edit area the
 // person can resolve. The host keeps the source of truth and pushes a new value after each action;
 // this store only makes an event that arrives before the composer mounts durable.
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 export type PlanScopeDrift = { sessionId: string; path: string; area: string };
 /** Most settled session scopes and pending edit sets retained in O(1) LRU order; unresolved drift banners are never evicted or rescanned. */
@@ -54,7 +54,8 @@ function pathOf(value: unknown): string | undefined {
 }
 
 function inScope(path: string, scope: string): boolean {
-  const normalizedScope = scope.replace(TRAILING_SLASH_RE, "");
+  const normalizedScope =
+    scope.length > 0 && scope.charCodeAt(scope.length - 1) === 47 ? scope.replace(TRAILING_SLASH_RE, "") : scope;
   if (path === normalizedScope || path.startsWith(`${normalizedScope}/`)) return true;
   return (
     !normalizedScope.startsWith("/") && (path.endsWith(`/${normalizedScope}`) || path.includes(`/${normalizedScope}/`))
@@ -83,7 +84,8 @@ function areaOf(path: string): string {
 export function planScopeFromMarkdown(markdown: string): string[] {
   const found = new Set<string>();
   PLAN_SCOPE_TOKEN_RE.lastIndex = 0;
-  for (const match of markdown.matchAll(PLAN_SCOPE_TOKEN_RE)) {
+  let match: RegExpExecArray | null;
+  while ((match = PLAN_SCOPE_TOKEN_RE.exec(markdown)) !== null) {
     const path = pathOf(match[1]);
     if (!path || path.startsWith("http://") || path.startsWith("https://")) continue;
     found.add(path.replace(TRAILING_GLOB_RE, "/"));
@@ -166,29 +168,32 @@ export function observePlanEdit(sessionId: string, paths: readonly string[]): Pl
 }
 
 /** Paths named by an ACP edit call, preferring the agent's relative spelling for the banner. */
+function addEditPath(paths: string[], candidate: unknown): void {
+  const path = pathOf(candidate);
+  if (path && !paths.includes(path)) paths.push(path);
+}
+
 export function editPaths(update: unknown): string[] {
   if (!update || typeof update !== "object") return [];
   const value = update as Record<string, unknown>;
   const paths: string[] = [];
-  const add = (candidate: unknown) => {
-    const path = pathOf(candidate);
-    if (path && !paths.includes(path)) paths.push(path);
-  };
   const locations = value.locations;
   if (Array.isArray(locations)) {
-    for (const location of locations) {
-      if (location && typeof location === "object") add((location as Record<string, unknown>).path);
+    for (let i = 0; i < locations.length; i += 1) {
+      const location = locations[i];
+      if (location && typeof location === "object") addEditPath(paths, (location as Record<string, unknown>).path);
     }
   }
   const content = value.content;
   if (Array.isArray(content)) {
-    for (const item of content) {
+    for (let i = 0; i < content.length; i += 1) {
+      const item = content[i];
       if (item && typeof item === "object" && (item as Record<string, unknown>).type === "diff")
-        add((item as Record<string, unknown>).path);
+        addEditPath(paths, (item as Record<string, unknown>).path);
     }
   }
   const rawInput = value.rawInput;
-  if (rawInput && typeof rawInput === "object") add((rawInput as Record<string, unknown>).file_path);
+  if (rawInput && typeof rawInput === "object") addEditPath(paths, (rawInput as Record<string, unknown>).file_path);
   return paths;
 }
 
@@ -220,7 +225,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function usePlanScopeDrift(sessionId?: string): PlanScopeDrift | undefined {
-  const read = () => currentPlanScopeDrift(sessionId);
+  const read = useCallback(() => currentPlanScopeDrift(sessionId), [sessionId]);
   return useSyncExternalStore(subscribe, read, read);
 }
 

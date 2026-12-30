@@ -34,7 +34,7 @@ function Favicon({ src }: { src: string }) {
     [ink, src],
   );
   if (maskStyle) return <span className="nt-row-favicon" data-ink={ink} style={maskStyle} />;
-  return <img className="nt-row-favicon" src={src} alt="" draggable={false} {...(ink ? { "data-ink": ink } : {})} />;
+  return <img className="nt-row-favicon" src={src} alt="" draggable={false} data-ink={ink || undefined} />;
 }
 
 export function RowGlyph({ kind, icon }: { kind: GlyphKind; icon?: string }) {
@@ -66,5 +66,5 @@ export function SuggestionGlyph({ row }: { row: ScreenRow }) {
       </span>
     );
   const icon = row.type === "tab" || row.type === "history" ? row.icon : undefined;
-  return <RowGlyph kind={row.type} {...(icon ? { icon } : {})} />;
+  return <RowGlyph kind={row.type} icon={icon} />;
 }

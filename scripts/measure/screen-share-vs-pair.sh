@@ -267,7 +267,7 @@ side_up() {
   fi
   [[ "$dmg" == https://* ]] || { echo "SSVP app FAIL rig: no NIGHTLY DMG in the feed"; return 1; }
   mkdir -p "$mnt"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/app.dmg" "$dmg" \
+  measure_download_nightly_dmg "$dmg" "$work/app.dmg" "cmux-measure/1" "SSVP" \
     && hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/app.dmg" >/dev/null \
     && ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/nightly-app/cmux NIGHTLY.app"
   local got=$?
