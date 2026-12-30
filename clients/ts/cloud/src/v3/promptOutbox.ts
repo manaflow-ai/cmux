@@ -168,6 +168,7 @@ export interface PromptOutboxOptions {
   readonly onCaptivePortal?: (info: CaptivePortalInfo) => void
   readonly onDeadLetter?: (entry: OutboxEntry, error: CloudV3HttpError) => void
   readonly onStorageError?: (error: Error) => void
+  readonly onChange?: (entries: readonly OutboxEntry[]) => void
 }
 
 export interface OutboxFlushItem {
@@ -515,10 +516,12 @@ export class PromptOutbox {
   }
 
   private persist(): void {
+    const snapshot = Array.from(this.entries.values())
     try {
-      this.storage.save(Array.from(this.entries.values()))
+      this.storage.save(snapshot)
     } catch (error) {
       this.options.onStorageError?.(error instanceof Error ? error : new Error(String(error)))
     }
+    this.options.onChange?.(snapshot)
   }
 }

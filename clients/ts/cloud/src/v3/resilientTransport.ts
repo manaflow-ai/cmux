@@ -168,6 +168,7 @@ export class CloudV3HomeTransport {
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null
   private sseReconnectTimer: ReturnType<typeof setTimeout> | null = null
   private connectPromise: Promise<TransportMode> | null = null
+  private retryPromise: Promise<TransportMode> | null = null
   private wsCatchUpBuffer: Array<HomeTailFrame> | null = null
   private readonly activeDials = new Set<() => void>()
   private readonly closeController = new AbortController()
@@ -378,6 +379,49 @@ export class CloudV3HomeTransport {
   /** Monotonic debounced read-cursor update. */
   markRead(lastReadSeq: number, options?: { readonly sessionId?: string; readonly fencingEpoch?: number }): boolean {
     return this.readCursor.markRead(lastReadSeq, options)
+  }
+
+  /**
+   * Immediately triggers an out-of-band recovery probe (e.g. after the user signs into a Wi-Fi
+   * captive portal or browser reports `online`), resetting backoff timers cleanly.
+   */
+  retryRecoveryNow(): Promise<TransportMode> {
+    if (this.closed) {
+      return Promise.reject(new Error("CloudV3HomeTransport is closed"))
+    }
+    if (this._mode === "idle") {
+      return this.connect()
+    }
+    if (this._mode === "connecting" && this.connectPromise) {
+      return this.connectPromise
+    }
+    if (this._mode === "wss") {
+      this.flushPendingOutboxAndCursors()
+      return Promise.resolve("wss")
+    }
+    if (this.retryPromise) {
+      return this.retryPromise
+    }
+    const run = (async (): Promise<TransportMode> => {
+      if (!this.resilientEnabled) {
+        return this.connect()
+      }
+      this.clearTimers()
+      this.recoveryAttempt = 0
+      this.sseReconnectAttempt = 0
+      const wasSseFallback = this._mode === "sse_fallback"
+      await this.runWsRecoveryProbe()
+      if (!this.closed && !this.isWssActive() && !wasSseFallback) {
+        await this.enterSseFallbackOrRecover("manual_retry_recovery")
+      }
+      return this._mode
+    })().finally(() => {
+      if (this.retryPromise === run) {
+        this.retryPromise = null
+      }
+    })
+    this.retryPromise = run
+    return run
   }
 
   close(): void {
