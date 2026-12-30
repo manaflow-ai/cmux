@@ -330,6 +330,7 @@ export function ModelProviderStack({
       </div>
 
       <div className="models-stack-children">
+        {/* visible-only-ok: one provider's sign-ins and keys, each added by hand (a handful), not a data feed. */}
         {stack.items.map((item, idx) => {
           if (item.kind === "connection") {
             const connection = item.connection;
