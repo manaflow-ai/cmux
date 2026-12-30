@@ -10,12 +10,22 @@ export interface TasksRoute {
 }
 
 export function parseRoute(hash: string): TasksRoute {
-  const text = hash.replace(/^#\/?/, "");
-  const [path = "", query = ""] = text.split("?");
+  let start = 0;
+  if (hash.charCodeAt(0) === 35) {
+    start = hash.charCodeAt(1) === 47 ? 2 : 1;
+  }
+  const q = hash.indexOf("?", start);
+  const path = q < 0 ? hash.slice(start) : hash.slice(start, q);
   const route: TasksRoute = {};
   if (path === "all" || path === "mine") route.scope = path;
-  const newTask = new URLSearchParams(query).get("new");
-  if (newTask) route.newTask = newTask;
+  if (q >= 0) {
+    const nextQ = hash.indexOf("?", q + 1);
+    const query = nextQ < 0 ? hash.slice(q + 1) : hash.slice(q + 1, nextQ);
+    if (query && (query.includes("new") || query.includes("%"))) {
+      const newTask = new URLSearchParams(query).get("new");
+      if (newTask) route.newTask = newTask;
+    }
+  }
   return route;
 }
 

@@ -10,10 +10,23 @@ export const QUOTE_COMMAND = "quoteSelection";
 /** The event a composer takes a quote through: `detail` is the selected text. */
 export const QUOTE_EVENT = "hc-quote";
 
+const TRAILING_WS_RE = /\s+$/;
+
 /** `text` as a Markdown quote, with a blank line after it for the reply. */
 export function quoteMarkdown(text: string): string {
-  const lines = text.replace(/\s+$/, "").split("\n");
-  return `${lines.map((line) => (line ? `> ${line}` : ">")).join("\n")}\n\n`;
+  const trimmed = text.replace(TRAILING_WS_RE, "");
+  let out = "";
+  let start = 0;
+  const len = trimmed.length;
+  while (start <= len) {
+    const end = trimmed.indexOf("\n", start);
+    const line = end < 0 ? trimmed.slice(start) : trimmed.slice(start, end);
+    if (start > 0) out += "\n";
+    out += line ? `> ${line}` : ">";
+    if (end < 0) break;
+    start = end + 1;
+  }
+  return `${out}\n\n`;
 }
 
 /** Quotes the selected message text in the open composer; false when nothing was quoted. */

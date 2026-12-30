@@ -165,7 +165,9 @@ export function releaseAdaptiveFind(name: string): void {
   if (!entry) return;
   for (const ref of entry.refs) {
     const root = ref.deref();
-    if (root) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== entry.sheet);
+    if (root && entry.sheet && root.adoptedStyleSheets.includes(entry.sheet)) {
+      root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== entry.sheet);
+    }
   }
   sheets.delete(name);
 }
@@ -295,7 +297,12 @@ export function paintAdaptiveFind(
     } else {
       let surfaceKey = surfaceKeys.get(surfaces);
       if (surfaceKey === undefined) {
-        surfaceKey = surfaces.map(highlightCss).join(" ");
+        let joined = "";
+        for (let i = 0; i < surfaces.length; i += 1) {
+          if (i > 0) joined += " ";
+          joined += highlightCss(surfaces[i]!);
+        }
+        surfaceKey = joined;
         surfaceKeys.set(surfaces, surfaceKey);
       }
       const fitKey = `${active ? "1" : "0"} ${surfaceKey} ${inkPacked}`;

@@ -86,6 +86,15 @@ function parseAgentLinkQuery(rawQuery: string): { harness: string | null; sessio
   return { harness, session, opaque: idCount === 1 && OPAQUE_ID.test(firstId) };
 }
 
+function isAllDigits(text: string, start: number, end: number): boolean {
+  if (end <= start) return false;
+  for (let i = start; i < end; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 48 || code > 57) return false;
+  }
+  return true;
+}
+
 /// The agent reference `text` (a code span's content) is, or undefined.
 export function agentRef(text: string): AgentRef | undefined {
   if (!text.includes("/")) return undefined;
@@ -100,17 +109,17 @@ export function agentRef(text: string): AgentRef | undefined {
     // session (`?host=&session=`, as lanes print them) is resolved by the session's id. An opaque
     // `?id=` link goes to acpmux whole too.
     const query = (harness && session) || opaque ? value : session && SESSION_ID.test(session) ? session : undefined;
-    return { kind: "link", href, ...(query && { query }) };
+    return query ? { kind: "link", href, query } : { kind: "link", href };
   }
   if (NATIVE_LINK.test(value)) {
     const href = appHref(value);
     return href ? { kind: "link", href, query: value } : undefined;
   }
   if (!NAME_REF.test(value)) return undefined;
-  const [host, name] = value.split("/") as [string, string];
+  const slash = value.indexOf("/");
   // A fraction or a date (`3/4`, `10/31`), and a file (`src/app.ts`), name no session.
-  if (/^\d+$/.test(host) && /^\d+$/.test(name)) return undefined;
-  if (FILE_EXT.test(name)) return undefined;
+  if (isAllDigits(value, 0, slash) && isAllDigits(value, slash + 1, value.length)) return undefined;
+  if (FILE_EXT.test(value.slice(slash + 1))) return undefined;
   return { kind: "name", query: value };
 }
 
@@ -119,11 +128,11 @@ export function resolvedTarget(reply: unknown): SessionRefTarget | null {
   const session = (reply as { session?: unknown } | null)?.session as Record<string, unknown> | null | undefined;
   const id = session?.sessionId;
   if (typeof id !== "string" || !id) return null;
-  const str = (value: unknown) => (typeof value === "string" && value ? value : undefined);
-  const name = str(session?.name);
-  const host = str(session?.host);
-  const harness = str(session?.harness);
-  return { sessionId: id, ...(name && { name }), ...(host && { host }), ...(harness && { harness }) };
+  const target: SessionRefTarget = { sessionId: id };
+  if (typeof session?.name === "string" && session.name) target.name = session.name;
+  if (typeof session?.host === "string" && session.host) target.host = session.host;
+  if (typeof session?.harness === "string" && session.harness) target.harness = session.harness;
+  return target;
 }
 
 type Resolver = (query: string) => Promise<unknown>;
