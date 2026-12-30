@@ -958,6 +958,9 @@ impl Engine {
         let mut next: Option<BTreeSet<String>> = None; // None: a full pass
         let mut last_full = tokio::time::Instant::now();
         loop {
+            if !crate::pause_quiet::awake_or(shutdown.notified()).await {
+                return;
+            }
             let full = next.is_none();
             let result = match next.take() {
                 None => self.pass().await,
@@ -974,6 +977,7 @@ impl Engine {
                     backoff = Duration::from_secs(1);
                     None
                 }
+                Err(e) if e.is::<super::pause::Pausing>() => continue, // a full pass when it is back
                 Err(e) if e.is::<NotDeployed>() => Some(Duration::from_secs(600)),
                 Err(e) => {
                     tracing::warn!("memory sync {}: {e:#}", self.scope.as_str());
@@ -995,13 +999,7 @@ impl Engine {
                     if wait.is_some() {
                         std::future::pending::<bool>().await
                     } else {
-                        match self.client.watch(self.scope, self.state.last_seq).await {
-                            Ok(tree) => !tree.entries.is_empty() || tree.seq > self.state.last_seq,
-                            Err(_) => {
-                                tokio::time::sleep(Duration::from_secs(15)).await;
-                                false
-                            }
-                        }
+                        self.client.changed_after(self.scope, self.state.last_seq).await
                     }
                 };
                 tokio::select! {

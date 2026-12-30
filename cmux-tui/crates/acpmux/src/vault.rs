@@ -558,6 +558,7 @@ pub async fn start_worker() {
     tokio::spawn(async move {
         tokio::time::sleep(first_delay).await;
         loop {
+            crate::pause_quiet::awake().await;
             let delay = match run_once().await {
                 Ok(result) => {
                     failures = 0;

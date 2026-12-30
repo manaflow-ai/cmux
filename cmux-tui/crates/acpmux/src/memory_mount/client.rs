@@ -2,12 +2,14 @@
 //! join credential as the bearer (the same one the dependency cache sends, `deps/remote.rs`).
 //! The credential is never printed: errors name the route and status only.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::Scope;
+use super::pause::{self, Pausing};
 
 /// Tries of one file get before a pull stops at it (250 ms, 500 ms, 1 s between).
 const GET_TRIES: u32 = 4;
@@ -103,7 +105,8 @@ impl std::error::Error for NotDeployed {}
 pub struct Client {
     origin: String,
     bearer: String,
-    http: reqwest::Client,
+    /// Its connections close for a VM pause (`pause_quiet.rs`).
+    http: Arc<crate::mesh_http::QuietClient>,
 }
 
 impl std::fmt::Debug for Client {
@@ -137,13 +140,17 @@ impl Client {
 
     pub fn new(origin: String, bearer: String) -> Result<Client> {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = crate::happy_dial::http_client()
-            .default_headers(cmux_build_space::headers()?)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .context("build the memory store client")?;
+        let headers = cmux_build_space::headers()?;
+        let http = crate::mesh_http::QuietClient::new(move || {
+            crate::happy_dial::http_client()
+                .default_headers(headers.clone())
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .map_err(|e| anyhow::anyhow!("build the memory store client: {e}"))?;
         Ok(Client { origin: origin.trim_end_matches('/').to_owned(), bearer, http })
     }
 
@@ -164,20 +171,16 @@ impl Client {
     }
 
     fn request(&self, method: reqwest::Method, url: reqwest::Url) -> reqwest::RequestBuilder {
-        self.http.request(method, url).bearer_auth(&self.bearer)
+        self.http.now().request(method, url).bearer_auth(&self.bearer)
     }
 
     /// Everything that changed after `since` (0: the whole tree, tombstones included).
     pub async fn tree(&self, scope: Scope, since: u64) -> Result<Tree> {
         let mut url = self.url(scope, "tree", "")?;
         url.query_pairs_mut().append_pair("since", &since.to_string());
-        let response = self
-            .request(reqwest::Method::GET, url)
-            .timeout(Duration::from_secs(60))
-            .send()
+        let call = self.request(reqwest::Method::GET, url).timeout(Duration::from_secs(60));
+        pause::read(async { read_tree(call.send().await.context("memory tree")?, "tree").await })
             .await
-            .context("memory tree")?;
-        read_tree(response, "tree").await
     }
 
     /// The next change after `since`: a 25 s long-poll (the store answers an empty `entries`
@@ -197,8 +200,25 @@ impl Client {
         read_tree(response, "watch").await
     }
 
+    /// Waits for a change after `since`: one [`Self::watch`], false when it saw none (after 15 s
+    /// when it failed). None is open across a VM pause: the store's answer, 25 s after the ask,
+    /// reached the frozen machine and woke it (`pause_quiet.rs`).
+    pub async fn changed_after(&self, scope: Scope, since: u64) -> bool {
+        match crate::pause_quiet::while_awake(|| self.watch(scope, since)).await {
+            Ok(tree) => !tree.entries.is_empty() || tree.seq > since,
+            Err(_) => {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                false
+            }
+        }
+    }
+
     /// A file's bytes, or `None` when the store has none (or only a tombstone).
     pub async fn get(&self, scope: Scope, path: &str) -> Result<Option<Vec<u8>>> {
+        pause::read(self.get_once(scope, path)).await
+    }
+
+    async fn get_once(&self, scope: Scope, path: &str) -> Result<Option<Vec<u8>>> {
         let response = self
             .request(reqwest::Method::GET, self.url(scope, "file", path)?)
             .timeout(Duration::from_secs(60))
@@ -227,6 +247,7 @@ impl Client {
         for _ in 1..GET_TRIES {
             match self.get(scope, path).await {
                 Ok(got) => return Ok(got),
+                Err(e) if e.is::<Pausing>() => return Err(e),
                 Err(_) => {
                     tokio::time::sleep(wait).await;
                     wait *= 2;
@@ -249,9 +270,9 @@ impl Client {
             let mut tries = 0;
             let body = loop {
                 tries += 1;
-                match self.batch_once(scope, &ask).await {
+                match pause::read(self.batch_once(scope, &ask)).await {
                     Ok(body) => break body,
-                    Err(e) if tries >= GET_TRIES => return Err(e),
+                    Err(e) if tries >= GET_TRIES || e.is::<Pausing>() => return Err(e),
                     Err(_) => tokio::time::sleep(Duration::from_millis(250 << (tries - 1))).await,
                 }
             };
@@ -307,8 +328,10 @@ impl Client {
         if let Some(mtime) = mtime_ms {
             request = request.header("X-Memory-Mtime", mtime.to_string());
         }
-        let response = request.send().await.context("memory put")?;
-        wrote(response, if_match, "put").await
+        pause::write(async {
+            wrote(request.send().await.context("memory put")?, if_match, "put").await
+        })
+        .await
     }
 
     /// Delete `path` (a tombstone) when the store's version is `if_match`.
@@ -319,18 +342,19 @@ impl Client {
         if_match: u64,
         author: &str,
     ) -> Result<Wrote> {
-        let response = self
+        let request = self
             .request(reqwest::Method::DELETE, self.url(scope, "file", path)?)
             .timeout(Duration::from_secs(60))
             .header("If-Match-Version", if_match.to_string())
-            .header("X-Memory-Author", author)
-            .send()
-            .await
-            .context("memory delete")?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(Wrote::Ok { version: if_match });
-        }
-        wrote(response, if_match, "delete").await
+            .header("X-Memory-Author", author);
+        pause::write(async {
+            let response = request.send().await.context("memory delete")?;
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(Wrote::Ok { version: if_match });
+            }
+            wrote(response, if_match, "delete").await
+        })
+        .await
     }
 
     /// A file's versions, as the store answers them.

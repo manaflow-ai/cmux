@@ -115,7 +115,11 @@ async fn one_request(
         stream.write_all(answer.as_bytes()).await.unwrap();
         String::from_utf8_lossy(&seen).to_string()
     });
-    let hub = HttpHub::new(&MeshRelayConfig {
+    (capacity_hub(port), served)
+}
+
+fn capacity_hub(port: u16) -> HttpHub {
+    HttpHub::new(&MeshRelayConfig {
         url: format!("http://127.0.0.1:{port}"),
         token_command: ["sh", "-c", "echo cmm_capacity_test_credential"]
             .map(str::to_owned)
@@ -125,8 +129,7 @@ async fn one_request(
         direct_send: false,
         credential: None,
     })
-    .unwrap();
-    (hub, served)
+    .unwrap()
 }
 
 fn report() -> Capacity {
@@ -179,6 +182,90 @@ async fn capacity_posts_the_joined_heartbeat_with_the_machine_credential_and_no_
         })
     );
     assert!(body.get("machine_token").is_none());
+}
+
+/// Every connection a hub took, as the calls it read on each; `None` once the client closed it.
+type Connections = Arc<std::sync::Mutex<Vec<Option<usize>>>>;
+
+/// A hub that keeps its connections open and never answers its `silent`th call.
+async fn keeping_hub(silent: usize) -> (HttpHub, Connections) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hub = capacity_hub(listener.local_addr().unwrap().port());
+    let connections = Connections::default();
+    let taken = connections.clone();
+    tokio::spawn(async move {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let at = {
+                let mut taken = taken.lock().unwrap();
+                taken.push(Some(0));
+                taken.len() - 1
+            };
+            let (taken, calls) = (taken.clone(), calls.clone());
+            tokio::spawn(async move {
+                let (mut seen, mut buf) = (Vec::new(), [0u8; 4096]);
+                loop {
+                    match stream.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => seen.extend_from_slice(&buf[..n]),
+                    }
+                    // The report's last field ends its body.
+                    if !seen.ends_with(br#""ready"}"#) {
+                        continue;
+                    }
+                    seen.clear();
+                    *taken.lock().unwrap()[at].as_mut().unwrap() += 1;
+                    if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == silent {
+                        continue;
+                    }
+                    let answer = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}";
+                    stream.write_all(answer.as_bytes()).await.unwrap();
+                }
+                taken.lock().unwrap()[at] = None;
+            });
+        }
+    });
+    (hub, connections)
+}
+
+async fn until(connections: &Connections, want: &[Option<usize>]) {
+    for _ in 0..200 {
+        if *connections.lock().unwrap() == want {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("not {want:?} within 2 s: {:?}", connections.lock().unwrap());
+}
+
+#[test]
+fn a_pause_closes_the_connection_a_report_is_waiting_on() {
+    crate::pause_quiet::tests::isolated(
+        module_path!(),
+        "a_pause_closes_the_connection_a_report_is_waiting_on",
+        a_pause_closes_the_connection_a_report_is_waiting_on_body,
+    );
+}
+
+async fn a_pause_closes_the_connection_a_report_is_waiting_on_body() {
+    let (hub, connections) = keeping_hub(2).await;
+    let report = report();
+    hub.capacity(&report).await.unwrap();
+    // The next report goes over the same connection, and its answer is still on its way.
+    let next = crate::pause_quiet::report(|| hub.capacity(&report));
+    let pause = async {
+        until(&connections, &[Some(2)]).await;
+        crate::pause_quiet::enter();
+        until(&connections, &[None]).await;
+        // None is opened before the machine is back.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(*connections.lock().unwrap(), [None]);
+        crate::pause_quiet::end_for_test();
+    };
+    let (sent, ()) = tokio::join!(next, pause);
+    sent.unwrap();
+    until(&connections, &[None, Some(1)]).await;
 }
 
 #[tokio::test]
