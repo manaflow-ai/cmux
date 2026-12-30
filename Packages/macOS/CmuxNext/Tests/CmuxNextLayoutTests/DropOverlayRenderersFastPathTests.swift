@@ -40,6 +40,7 @@ import Testing
         let firstMetrics = label.cachedMetrics?.key
         let centeredFrame = label.field.frame
         #expect(firstMetrics?.text == "Cannot Drop Here")
+        #expect(firstMetrics?.scale == 2)
 
         // Translating the rect keeps cached natural text metrics.
         let shifted = CGRect(x: 40, y: 30, width: 220, height: 100)
@@ -63,7 +64,7 @@ import Testing
         let chipKey = renderer.appliedChipKey
         let colorKey = renderer.appliedColorKey
         #expect(companionsKey?.rects == [companionRect])
-        #expect(chipKey != nil)
+        #expect(chipKey?.scale == 2)
         #expect(colorKey?.companionCount == 1)
         #expect(!renderer.showsChip)
 

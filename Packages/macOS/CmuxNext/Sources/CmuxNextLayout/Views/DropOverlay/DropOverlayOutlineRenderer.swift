@@ -21,6 +21,7 @@ final class OutlineRenderer: DropOverlayRenderer {
         let space3: CGFloat
         let space6: CGFloat
         let font: NSFont
+        let scale: CGFloat
     }
 
     struct ColorKey: Equatable {
@@ -139,7 +140,8 @@ final class OutlineRenderer: DropOverlayRenderer {
         let space6 = Metrics.space6
         let key = ChipKey(rect: rect, refused: frame.refused, label: text,
                           minWidth: CGFloat(DropOverlayTunables.labelMinWidth.value),
-                          space2: space2, space3: space3, space6: space6, font: Typography.bodyEmphasized)
+                          space2: space2, space3: space3, space6: space6, font: Typography.bodyEmphasized,
+                          scale: view.window?.backingScaleFactor ?? 2)
         guard appliedChipKey != key else { return }
         let inner = rect.insetBy(dx: space3, dy: space3)
         let labelFrame = DropOverlayFrame(target: inner, region: inner, zone: frame.zone, bounds: frame.bounds,

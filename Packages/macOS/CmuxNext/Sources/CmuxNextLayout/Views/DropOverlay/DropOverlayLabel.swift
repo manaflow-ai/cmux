@@ -8,6 +8,7 @@ final class DropOverlayLabel {
     struct MetricsKey: Equatable {
         let text: String
         let font: NSFont
+        let scale: CGFloat
     }
 
     struct PlaceKey: Equatable {
@@ -20,6 +21,7 @@ final class DropOverlayLabel {
         let space3: CGFloat
         let space6: CGFloat
         let font: NSFont
+        let scale: CGFloat
     }
 
     let field = ChromeLabel(labelWithString: "")
@@ -40,12 +42,13 @@ final class DropOverlayLabel {
         let font = Typography.bodyEmphasized
         let space3 = Metrics.space3
         let space6 = Metrics.space6
+        let backingScale = field.window?.backingScaleFactor ?? 2
         // The final size decides, so the label does not flicker while the overlay grows.
         let scale = frame.target.width > 0 ? frame.finalTarget.width / frame.target.width : 1
         let hidden = !frame.showsLabel || frame.label.isEmpty || rect.width * scale < minimum || rect.height < space6
         let key = PlaceKey(rect: rect, label: frame.label, showsLabel: frame.showsLabel,
                            targetWidth: frame.target.width, finalTargetWidth: frame.finalTarget.width,
-                           minWidth: minimum, space3: space3, space6: space6, font: font)
+                           minWidth: minimum, space3: space3, space6: space6, font: font, scale: backingScale)
         if hidden {
             if field.isHidden != true { field.isHidden = true }
             appliedPlaceKey = key
@@ -55,7 +58,7 @@ final class DropOverlayLabel {
         if field.font != font { field.font = font }
         if field.stringValue != frame.label { field.stringValue = frame.label }
         // The natural text size (a truncating label reports no intrinsic width).
-        let metricsKey = MetricsKey(text: frame.label, font: font)
+        let metricsKey = MetricsKey(text: frame.label, font: font, scale: backingScale)
         let size: CGSize
         if let cached = cachedMetrics, cached.key == metricsKey {
             size = cached.size
