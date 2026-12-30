@@ -641,19 +641,21 @@ public final class MacScreenPaneView: NSView {
         // Auto streams at the pane's size; the next session (Connect, a quality change) reads it.
         let pixels = Int((screenRect.width * (window?.backingScaleFactor ?? 2)).rounded(.up))
         if pixels > 0, let session = model.session, session.paneWidthPixels != pixels { session.paneWidthPixels = pixels }
-        if let geometry {
-            // The video's pixel space (cursor overlay) is the stream's, as input's is.
-            if video.framePixels != geometry.framePixels { video.setFramePixels(geometry.framePixels) }
-            video.frame = geometry.imageRect.offsetBy(dx: capture.frame.minX, dy: capture.frame.minY)
-        } else {
-            video.frame = .zero
-        }
-        if video.layer?.cornerRadius != style.pictureCornerRadius { video.layer?.cornerRadius = style.pictureCornerRadius }
+        // The video's pixel space (cursor overlay) is the stream's, as input's is.
+        if let geometry, video.framePixels != geometry.framePixels { video.setFramePixels(geometry.framePixels) }
+        let videoFrame = geometry.map { $0.imageRect.offsetBy(dx: capture.frame.minX, dy: capture.frame.minY) } ?? .zero
+        if video.frame != videoFrame { video.frame = videoFrame }
+        let radius = style.pictureCornerRadius
+        if video.layer?.cornerRadius != radius { video.layer?.cornerRadius = radius }
         if video.layer?.cornerCurve != .continuous { video.layer?.cornerCurve = .continuous }
-        let hideShadow = !style.pictureShadow || video.frame.isEmpty, prevShadowBounds = pictureShadow.bounds, prevShadowRadius = pictureShadow.cornerRadius; if pictureShadow.isHidden != hideShadow { pictureShadow.isHidden = hideShadow }
-        if prevShadowRadius != style.pictureCornerRadius { pictureShadow.cornerRadius = style.pictureCornerRadius }; if pictureShadow.frame != video.frame { pictureShadow.frame = video.frame }
-        let pb = pictureShadow.bounds, pr = min(max(style.pictureCornerRadius, 0), min(pb.width, pb.height) / 2)
-        if hideShadow || pb.width <= 0 || pb.height <= 0 { if pictureShadow.shadowPath != nil { pictureShadow.shadowPath = nil } } else if pictureShadow.shadowPath == nil || prevShadowBounds != pb || prevShadowRadius != style.pictureCornerRadius { pictureShadow.shadowPath = CGPath(roundedRect: pb, cornerWidth: pr, cornerHeight: pr, transform: nil) }
+        let hideShadow = !style.pictureShadow || videoFrame.isEmpty
+        if pictureShadow.isHidden != hideShadow || pictureShadow.cornerRadius != radius || pictureShadow.frame != videoFrame || (!hideShadow && pictureShadow.shadowPath == nil) {
+            pictureShadow.isHidden = hideShadow
+            pictureShadow.cornerRadius = radius
+            pictureShadow.frame = videoFrame
+            let pb = pictureShadow.bounds, pr = min(max(radius, 0), min(pb.width, pb.height) / 2)
+            pictureShadow.shadowPath = hideShadow || pb.width <= 0 || pb.height <= 0 ? nil : CGPath(roundedRect: pb, cornerWidth: pr, cornerHeight: pr, transform: nil)
+        }
         cursor.update()
         chrome.overlay.place(picture: video.frame, toolbar: chrome.toolbar.frame, in: bounds)
         let showsCard = chrome.layoutStatusStrip(style, in: self) && !model.isQuietOutage
@@ -661,9 +663,7 @@ public final class MacScreenPaneView: NSView {
         capture.isHidden = model.gate != .open
         if showsCard {
             let size = chrome.card.fittingSize
-            let area = screenRect
-            chrome.card.frame = CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2,
-                                       width: size.width, height: size.height).integral
+            chrome.card.frame = CGRect(x: screenRect.midX - size.width / 2, y: screenRect.midY - size.height / 2, width: size.width, height: size.height).integral
         }
         veil.isHidden = !showsCard || style.cardVeilOpacity <= 0 || video.frame.isEmpty
         if !veil.isHidden {
