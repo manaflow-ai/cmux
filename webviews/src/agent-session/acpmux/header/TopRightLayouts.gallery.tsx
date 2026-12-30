@@ -58,13 +58,21 @@ const at =
 
 const morphOpen: Play = async (ctx) => {
   await layout(ctx, "morph");
+  const morph = ctx.find({ selector: ".acpmux-topright-morph" });
+  const headerTools = ctx.find({ selector: ".acpmux-header-tools" });
+  const closedMorphWidth = morph.getBoundingClientRect().width;
+  const closedHeaderWidth = headerTools.getBoundingClientRect().width;
   await ctx.click({ selector: ".acpmux-topright-morph-trigger" });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-topright-morph[data-open]"));
   await settle(ctx);
   const set = ctx.find({ selector: ".acpmux-topright-morph-set" });
   if (set.querySelectorAll("button").length < 3) throw new Error("the morph set must hold every quick action");
-  const title = ctx.document.querySelector(".acpmux-header-tools")!.getBoundingClientRect();
-  if (Math.round(title.width) === 0) throw new Error("the header tools collapsed");
+  const openMorphWidth = morph.getBoundingClientRect().width;
+  const openHeaderWidth = headerTools.getBoundingClientRect().width;
+  if (Math.abs(openMorphWidth - closedMorphWidth) > 0.5)
+    throw new Error("opening the morph set must not change its layout footprint");
+  if (Math.abs(openHeaderWidth - closedHeaderWidth) > 0.5)
+    throw new Error("opening the morph set must not move the header tools");
 };
 
 // Pick Terminal from the expanded set: the set closes and the control wears Terminal's glyph, lit,
