@@ -209,11 +209,9 @@ export function useCloudServed(
     pendingReturn.current = undefined;
     returned.current = undefined;
   }, []);
+  if (!active && served !== undefined) setServed(undefined);
   useEffect(() => {
-    if (!active) {
-      setServed(undefined);
-      return;
-    }
+    if (!active) return;
     read();
     return () => {
       reads.current += 1;

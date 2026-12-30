@@ -1,7 +1,7 @@
 // Owns the diff viewer's review comments: saving, deleting and submitting them through the host
 // bridge or locally, and posting a review worktree's drafts to its pull request.
 import type { SelectedLineRange } from "@pierre/diffs";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { lineTextFor, type CommentFileDiff } from "../comments/anchor";
 import {
@@ -120,17 +120,21 @@ export function useDiffComments({
   // Set after a threaded send succeeds so a required post-send refresh (which loads `sentIn` for
   // polling) is re-issued if an overlapping local mutation invalidates it while in flight.
   const needsRefresh = useRef(false);
-  // Another repository: its Send, Post, review target, and draft save start clean.
-  useEffect(() => {
+  // Another repository: its Send, Post, review target, and draft save start clean synchronously on frame 0.
+  const [trackedRepoRoot, setTrackedRepoRoot] = useState(repoRoot);
+  if (trackedRepoRoot !== repoRoot) {
+    setTrackedRepoRoot(repoRoot);
+    if (sendState !== "idle") setSendState("idle");
+    if (review !== undefined) setReview(undefined);
+    if (postState !== "idle") setPostState("idle");
+    if (posted !== undefined) setPosted(undefined);
+    if (postError !== undefined) setPostError(undefined);
+  }
+  useLayoutEffect(() => {
     loadGeneration.current += 1;
     latestRefreshGeneration.current = 0;
     needsRefresh.current = false;
     draftSave.current = null;
-    setSendState("idle");
-    setReview(undefined);
-    setPostState("idle");
-    setPosted(undefined);
-    setPostError(undefined);
   }, [repoRoot]);
   const onLoaded = useCallback(
     (comments: DiffCommentRecord[], loadedReview?: DiffReviewTarget) => {

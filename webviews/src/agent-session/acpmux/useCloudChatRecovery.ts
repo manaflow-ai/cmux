@@ -96,28 +96,38 @@ export function useCloudChatRecovery({
     cloudRef.current = cloud;
   }, [cloud]);
   const identity = cloud ? cloudIdentityKey(cloud) : undefined;
-  useEffect(() => {
+  const [trackedIdentity, setTrackedIdentity] = useState(() => ({ identity, session }));
+  if (trackedIdentity.identity !== identity || trackedIdentity.session !== session) {
+    setTrackedIdentity({ identity, session });
+    if (resuming) setResuming(false);
+    if (error) setError(false);
+  }
+  if (!active) {
+    if (resuming) setResuming(false);
+    if (state !== undefined) setState(undefined);
+  }
+  const [trackedSlowRound, setTrackedSlowRound] = useState(() => ({ resuming, resumeRound }));
+  if (trackedSlowRound.resuming !== resuming || trackedSlowRound.resumeRound !== resumeRound) {
+    setTrackedSlowRound({ resuming, resumeRound });
+    if (slow) setSlow(false);
+  }
+  useLayoutEffect(() => {
     resumeAttempt.current += 1;
     resumeInFlight.current = false;
-    setResuming(false);
-    setError(false);
     return () => {
       resumeAttempt.current += 1;
     };
   }, [identity, session]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) {
       resumeAttempt.current += 1;
       resumeInFlight.current = false;
-      setResuming(false);
-      setState(undefined);
     }
   }, [active]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!resuming) resumeInFlight.current = false;
   }, [resuming]);
   useEffect(() => {
-    setSlow(false);
     if (!resuming) return;
     const start = Date.now();
     const dueAt = start + RESUME_SLOW_MS;
