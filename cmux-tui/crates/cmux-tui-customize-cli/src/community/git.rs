@@ -286,11 +286,11 @@ impl Git {
             }
         }
         let most = community::MAX_THEMES
-            + SNIPPET_FILES.len()
-            + 2
-            + community::art::MAX_IMAGES
-            + cmux_config::font_faces::MAX_FACES
-            + community::fonts::MAX_LICENSE_FILES;
+            .saturating_add(SNIPPET_FILES.len())
+            .saturating_add(2)
+            .saturating_add(community::art::MAX_IMAGES)
+            .saturating_add(cmux_config::font_faces::MAX_FACES)
+            .saturating_add(community::fonts::MAX_LICENSE_FILES);
         if wanted.len() > most {
             return Err(format!(
                 "{}: too many files to be a theme or snippet",

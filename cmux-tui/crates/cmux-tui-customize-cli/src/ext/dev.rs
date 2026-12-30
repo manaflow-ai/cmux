@@ -594,7 +594,7 @@ pub(super) fn sync(pkg: &Package, target: &Path) -> Result<bool, Problem> {
         let from = pkg.dir.join(rel);
         let bytes = std::fs::read(&from).map_err(|e| io("cannot read", &from, e))?;
         let bytes = super::publish::as_loaded(pkg, rel, bytes);
-        total += bytes.len() as u64;
+        total = total.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         if total > MAX_BYTES {
             return Err(Problem::message(format!("the package is over {} MiB", MAX_BYTES >> 20)));
         }

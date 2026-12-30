@@ -23,7 +23,10 @@
 #[path = "design_layout.rs"]
 mod layout;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
@@ -114,15 +117,17 @@ pub(super) fn check_in(batches: &[&Value], surface: Surface, system: &System) ->
     let mut findings = Findings::default();
     let mut styles: BTreeSet<String> = BTreeSet::new();
     let mut accents: BTreeSet<String> = BTreeSet::new();
-    let mut seen = BTreeSet::new();
+    let mut seen: scene::FnvSet<&str> =
+        scene::FnvSet::with_capacity_and_hasher(nodes.len(), scene::FnvBuildHasher::default());
     // Depth first with what each node sits on, as the outline walks it: cmux's two surfaces
     // until a hex background covers them (a translucent one is blended over what is behind).
-    let surfaces: Behind =
-        SURFACES.iter().map(|(name, rgb)| (format!("cmux's {name} background"), *rgb)).collect();
+    let empty_behind: Behind = Rc::from([]);
+    let surfaces: Behind = default_surfaces();
     let mut layers = Vec::new();
-    let mut stack = vec![(root, surfaces, None)];
+    let mut stack: Vec<(&str, Behind, Option<usize>)> = Vec::with_capacity(32);
+    stack.push((root, surfaces, None));
     while let Some((id, behind, parent)) = stack.pop() {
-        let Some(node) = nodes.get(&id) else { continue };
+        let Some(node) = nodes.get(id) else { continue };
         if !seen.insert(id) {
             continue;
         }
@@ -132,23 +137,42 @@ pub(super) fn check_in(batches: &[&Value], surface: Surface, system: &System) ->
             Surface::Widget => None,
             Surface::Other => layout::visit(node, parent, &mut layers, &mut findings),
         };
-        let background = node.props.get("background").and_then(Value::as_str);
-        let behind = match background.and_then(hex) {
-            Some((rgb, alpha)) if alpha >= 1.0 => vec![("its background".to_string(), rgb)],
+        let background = node.prop("background").and_then(Value::as_str);
+        let behind = match background.and_then(hex_u8) {
+            Some((rgb_u8, 255)) => {
+                let rgb = u8_to_srgb(rgb_u8);
+                Rc::from([BehindSurface {
+                    name: Cow::Borrowed("its background"),
+                    rgb,
+                    lum: luminance_u8(rgb_u8),
+                }])
+            }
             // A theme color behind the text (an accent pill, a badge): its value is the theme's,
             // so a hex text color on it cannot be measured here; the `color` check still names it.
-            None if background.is_some_and(|b| b != "clear") => Vec::new(),
-            Some((rgb, alpha)) => behind
-                .iter()
-                .map(|(name, under)| {
-                    let mixed = over(rgb, alpha, *under);
-                    let under = name.strip_prefix("its tinted background over ").unwrap_or(name);
-                    (
-                        format!("its tinted background over {}", under.trim_start_matches("its ")),
-                        mixed,
-                    )
-                })
-                .collect(),
+            None if background.is_some_and(|b| b != "clear") => Rc::clone(&empty_behind),
+            Some((rgb_u8, alpha_u8)) => {
+                let rgb = u8_to_srgb(rgb_u8);
+                let alpha = f64::from(alpha_u8) / 255.0;
+                let mixed: Vec<BehindSurface> = behind
+                    .iter()
+                    .map(|under| {
+                        let mixed_rgb = over(rgb, alpha, under.rgb);
+                        let trimmed = under
+                            .name
+                            .strip_prefix("its tinted background over ")
+                            .unwrap_or(&under.name);
+                        BehindSurface {
+                            name: Cow::Owned(format!(
+                                "its tinted background over {}",
+                                trimmed.trim_start_matches("its ")
+                            )),
+                            rgb: mixed_rgb,
+                            lum: luminance_f64(mixed_rgb),
+                        }
+                    })
+                    .collect();
+                Rc::from(mixed)
+            }
             None => behind,
         };
         if node.kind == "Text" {
@@ -156,8 +180,7 @@ pub(super) fn check_in(batches: &[&Value], surface: Surface, system: &System) ->
         }
         spacing(node, system, &mut findings);
         colors(node, &mut findings, &mut accents);
-        stack
-            .extend(node.children.iter().rev().map(|child| (child.clone(), behind.clone(), layer)));
+        stack.extend(node.children.iter().rev().map(|&child| (child, Rc::clone(&behind), layer)));
     }
     for stack in layers {
         stack.check_size(&mut findings);
@@ -195,7 +218,10 @@ pub(super) fn check_in(batches: &[&Value], surface: Surface, system: &System) ->
 pub(super) fn lines(findings: &[Finding]) -> Vec<String> {
     let mut lines: Vec<String> = findings.iter().take(MAX_FINDINGS).map(Finding::text).collect();
     if findings.len() > MAX_FINDINGS {
-        lines.push(format!("… {} more (--json lists them all)", findings.len() - MAX_FINDINGS));
+        lines.push(format!(
+            "… {} more (--json lists them all)",
+            findings.len().saturating_sub(MAX_FINDINGS)
+        ));
     }
     lines
 }
@@ -242,7 +268,7 @@ pub(super) fn run(
             return super::exit::MANIFEST_INVALID;
         }
         for (scene, ops) in scenes {
-            if scene::apply(&[&ops]).0.is_none() {
+            if !scene::has_root(&[&ops]) {
                 eprintln!("cmux: {scene}: the ops name no root, so there is no scene to check");
                 return super::exit::MANIFEST_INVALID;
             }
@@ -432,7 +458,7 @@ pub(super) fn listing(dir: &std::path::Path, manifest: &Value) -> Listing {
         .map(|(name, ops)| {
             let surface =
                 surface_of(name.trim_start_matches(&format!("{RECORDED}:")), drawn.as_deref());
-            let findings = if scene::apply(&[&ops]).0.is_none() {
+            let findings = if !scene::has_root(&[&ops]) {
                 vec![Finding {
                     check: "scene",
                     node: None,
@@ -480,10 +506,10 @@ struct Findings {
 }
 
 impl Findings {
-    fn add(&mut self, check: &'static str, node: Option<&Node>, message: String, fix: String) {
+    fn add(&mut self, check: &'static str, node: Option<&Node<'_>>, message: String, fix: String) {
         let key = (check, message.clone());
         if let Some(finding) = self.by_key.get_mut(&key) {
-            finding.count += 1;
+            finding.count = finding.count.saturating_add(1);
             return;
         }
         self.order.push(key.clone());
@@ -500,19 +526,52 @@ fn number(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64).filter(|n| n.is_finite())
 }
 
-/// What a node's text sits on: each candidate's name and color.
-type Behind = Vec<(String, [f64; 3])>;
+/// What a node's text sits on: each candidate's name, sRGB color, and precomputed relative luminance.
+#[derive(Clone)]
+struct BehindSurface {
+    name: Cow<'static, str>,
+    rgb: [f64; 3],
+    lum: f64,
+}
+
+type Behind = Rc<[BehindSurface]>;
+
+fn default_surfaces() -> Behind {
+    static DEFAULT: OnceLock<[BehindSurface; 2]> = OnceLock::new();
+    let entries = DEFAULT.get_or_init(|| {
+        [
+            BehindSurface {
+                name: Cow::Borrowed("cmux's light background"),
+                rgb: SURFACES[0].1,
+                lum: luminance_f64(SURFACES[0].1),
+            },
+            BehindSurface {
+                name: Cow::Borrowed("cmux's dark background"),
+                rgb: SURFACES[1].1,
+                lum: luminance_f64(SURFACES[1].1),
+            },
+        ]
+    });
+    Rc::from([entries[0].clone(), entries[1].clone()])
+}
+
+#[inline]
+fn insert_style(styles: &mut BTreeSet<String>, value: &str) {
+    if !styles.contains(value) {
+        styles.insert(value.to_owned());
+    }
+}
 
 fn text(
-    node: &Node,
+    node: &Node<'_>,
     behind: &Behind,
     surface: Surface,
     system: &System,
     findings: &mut Findings,
     styles: &mut BTreeSet<String>,
 ) {
-    let mut weight = node.props.get("weight").and_then(Value::as_str).unwrap_or("");
-    let font = node.props.get("font");
+    let mut weight = node.prop("weight").and_then(Value::as_str).unwrap_or("");
+    let font = node.prop("font");
     let mut size = 13.0;
     match font {
         Some(Value::Number(_)) => {
@@ -526,10 +585,15 @@ fn text(
                     format!("use {}", system.nearest_roles(points)),
                 );
             }
-            styles.insert(match system.role_of(points, weight) {
-                Some(role) => role.name.clone(),
-                None => format!("{points} {}", if weight.is_empty() { "regular" } else { weight }),
-            });
+            match system.role_of(points, weight) {
+                Some(role) => insert_style(styles, &role.name),
+                None => {
+                    styles.insert(format!(
+                        "{points} {}",
+                        if weight.is_empty() { "regular" } else { weight }
+                    ));
+                }
+            }
         }
         Some(Value::String(name)) => match scene_type::named(name) {
             Some(style) => {
@@ -557,10 +621,12 @@ fn text(
                     );
                 }
                 let drawn = if weight.is_empty() { style.weight.as_str() } else { weight };
-                styles.insert(match system.role_of(style.size, drawn) {
-                    Some(role) => role.name.clone(),
-                    None => format!("{name} {drawn}"),
-                });
+                match system.role_of(style.size, drawn) {
+                    Some(role) => insert_style(styles, &role.name),
+                    None => {
+                        styles.insert(format!("{name} {drawn}"));
+                    }
+                }
                 weight = drawn;
             }
             None => {
@@ -572,84 +638,125 @@ fn text(
                     format!("font \"{name}\" is no type role or text style, so it draws as body"),
                     format!("use a type role: {}", roles.join(", ")),
                 );
-                styles.insert(format!(
-                    "body{}",
-                    if weight.is_empty() { String::new() } else { format!(" {weight}") }
-                ));
+                if weight.is_empty() {
+                    insert_style(styles, "body");
+                } else {
+                    styles.insert(format!("body {weight}"));
+                }
             }
         },
         _ => {
-            styles.insert(format!(
-                "body{}",
-                if weight.is_empty() { String::new() } else { format!(" {weight}") }
-            ));
-        }
-    }
-    if let Some((color, alpha)) = node.props.get("color").and_then(Value::as_str).and_then(hex) {
-        let bold = matches!(weight, "semibold" | "bold" | "heavy" | "black");
-        let large = size >= 18.0 || (bold && size >= 14.0);
-        let floor = if large { 3.0 } else { 4.5 };
-        for (what, bg) in behind {
-            // A translucent text color shows its background through: measure what is drawn.
-            let drawn = over(color, alpha, *bg);
-            let ratio = contrast(drawn, *bg);
-            if ratio < floor {
-                findings.add(
-                    "contrast",
-                    Some(node),
-                    format!("text contrast {ratio:.1}:1 on {what} (needs {floor}:1)"),
-                    "use \"primary\" or \"secondary\": they keep contrast in light and dark".into(),
-                );
+            if weight.is_empty() {
+                insert_style(styles, "body");
+            } else {
+                styles.insert(format!("body {weight}"));
             }
         }
     }
-    if surface == Surface::Widget && number(node.props.get("lineLimit")).is_none() {
+    if let Some((rgb_u8, alpha_u8)) = node.prop("color").and_then(Value::as_str).and_then(hex_u8) {
+        let bold = matches!(weight, "semibold" | "bold" | "heavy" | "black");
+        let large = size >= 18.0 || (bold && size >= 14.0);
+        let floor = if large { 3.0 } else { 4.5 };
+        if alpha_u8 == 255 {
+            let fg_lum = luminance_u8(rgb_u8);
+            for bg in behind.iter() {
+                let ratio = contrast_from_lum(fg_lum, bg.lum);
+                if ratio < floor {
+                    findings.add(
+                        "contrast",
+                        Some(node),
+                        format!("text contrast {ratio:.1}:1 on {} (needs {floor}:1)", bg.name),
+                        "use \"primary\" or \"secondary\": they keep contrast in light and dark"
+                            .into(),
+                    );
+                }
+            }
+        } else {
+            let color = u8_to_srgb(rgb_u8);
+            let alpha = f64::from(alpha_u8) / 255.0;
+            for bg in behind.iter() {
+                let drawn = over(color, alpha, bg.rgb);
+                let ratio = contrast_from_lum(luminance_f64(drawn), bg.lum);
+                if ratio < floor {
+                    findings.add(
+                        "contrast",
+                        Some(node),
+                        format!("text contrast {ratio:.1}:1 on {} (needs {floor}:1)", bg.name),
+                        "use \"primary\" or \"secondary\": they keep contrast in light and dark"
+                            .into(),
+                    );
+                }
+            }
+        }
+    }
+    if surface == Surface::Widget && number(node.prop("lineLimit")).is_none() {
         findings.add(
             "line-limit",
             Some(node),
             "text with no line limit overflows a small tile when it is long".into(),
-            "add .lineLimit(1) (or 2 for a title), or use the type helpers (Headline, Body, Caption, ...), which set it".into(),
+            "add .lineLimit(1) (or 2 for a title), or use the type helpers (Headline, Body, Caption)".into(),
         );
     }
 }
 
-fn spacing(node: &Node, system: &System, findings: &mut Findings) {
-    let mut values: Vec<(&str, f64)> = Vec::new();
+#[inline]
+fn check_spacing_value(
+    key: &str,
+    value: f64,
+    node: &Node<'_>,
+    system: &System,
+    findings: &mut Findings,
+) {
+    if system.space.contains(&value) {
+        return;
+    }
+    let near = system.nearest_step(value);
+    findings.add(
+        "spacing",
+        Some(node),
+        format!("{key} {value} is not on the spacing scale"),
+        format!("use {near} ({})", system.scale_text()),
+    );
+}
+
+fn spacing(node: &Node<'_>, system: &System, findings: &mut Findings) {
     for key in ["spacing", "padding", "paddingHorizontal", "paddingVertical"] {
-        match node.props.get(key) {
-            Some(Value::Number(_)) => values.extend(number(node.props.get(key)).map(|n| (key, n))),
+        match node.prop(key) {
+            Some(val @ Value::Number(_)) => {
+                if let Some(n) = number(Some(val)) {
+                    check_spacing_value(key, n, node, system, findings);
+                }
+            }
             Some(Value::Object(edges)) => {
-                values.extend(edges.values().filter_map(|v| number(Some(v))).map(|n| (key, n)));
+                for v in edges.values() {
+                    if let Some(n) = number(Some(v)) {
+                        check_spacing_value(key, n, node, system, findings);
+                    }
+                }
             }
             _ => {}
         }
     }
-    for (key, value) in values {
-        if system.space.contains(&value) {
-            continue;
-        }
-        let near = system.nearest_step(value);
-        findings.add(
-            "spacing",
-            Some(node),
-            format!("{key} {value} is not on the spacing scale"),
-            format!("use {near} ({})", system.scale_text()),
-        );
-    }
 }
 
-fn colors(node: &Node, findings: &mut Findings, accents: &mut BTreeSet<String>) {
+fn colors(node: &Node<'_>, findings: &mut Findings, accents: &mut BTreeSet<String>) {
     for key in COLOR_PROPS {
-        let Some(value) = node.props.get(key).and_then(Value::as_str) else { continue };
+        let Some(value) = node.prop(key).and_then(Value::as_str) else { continue };
         if COLOR_TOKENS.contains(&value) {
-            if ACCENT_TOKENS.contains(&value) && key != "background" {
-                accents.insert(value.to_string());
+            if ACCENT_TOKENS.contains(&value) && key != "background" && !accents.contains(value) {
+                accents.insert(value.to_owned());
             }
             continue;
         }
-        if hex(value).is_some() {
+        if hex_u8(value).is_some() {
             if key != "background" {
-                accents.insert(value.to_ascii_lowercase());
+                if value.bytes().all(|b| !b.is_ascii_uppercase()) {
+                    if !accents.contains(value) {
+                        accents.insert(value.to_owned());
+                    }
+                } else {
+                    accents.insert(value.to_ascii_lowercase());
+                }
             }
             findings.add(
                 "color",
@@ -668,38 +775,121 @@ fn colors(node: &Node, findings: &mut Findings, accents: &mut BTreeSet<String>) 
     }
 }
 
-/// `#rrggbb` or `#rrggbbaa` as sRGB in 0..1, and its alpha.
-fn hex(text: &str) -> Option<([f64; 3], f64)> {
-    let digits = text.strip_prefix('#')?;
-    if !(digits.len() == 6 || digits.len() == 8) || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
+const HEX_INVALID: u8 = 0xff;
+
+const HEX_NIBBLE: [u8; 256] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+];
+
+#[inline]
+fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    let h = HEX_NIBBLE.get(usize::from(hi)).copied().unwrap_or(HEX_INVALID);
+    let l = HEX_NIBBLE.get(usize::from(lo)).copied().unwrap_or(HEX_INVALID);
+    if (h | l) == HEX_INVALID { None } else { Some((h << 4) | l) }
+}
+
+/// `#rrggbb` or `#rrggbbaa` as 8-bit channels and alpha (255 when omitted).
+#[inline]
+fn hex_u8(text: &str) -> Option<([u8; 3], u8)> {
+    match text.as_bytes() {
+        [b'#', r0, r1, g0, g1, b0, b1] => {
+            Some(([hex_byte(*r0, *r1)?, hex_byte(*g0, *g1)?, hex_byte(*b0, *b1)?], 255))
+        }
+        [b'#', r0, r1, g0, g1, b0, b1, a0, a1] => Some((
+            [hex_byte(*r0, *r1)?, hex_byte(*g0, *g1)?, hex_byte(*b0, *b1)?],
+            hex_byte(*a0, *a1)?,
+        )),
+        _ => None,
     }
-    let channel = |i: usize| {
-        let pair = digits.get(i..)?.get(..2)?;
-        u8::from_str_radix(pair, 16).ok().map(|v| f64::from(v) / 255.0)
-    };
-    let alpha = if digits.len() == 8 { channel(6)? } else { 1.0 };
-    Some(([channel(0)?, channel(2)?, channel(4)?], alpha))
+}
+
+#[inline]
+fn u8_to_srgb(rgb: [u8; 3]) -> [f64; 3] {
+    [f64::from(rgb[0]) / 255.0, f64::from(rgb[1]) / 255.0, f64::from(rgb[2]) / 255.0]
+}
+
+/// `#rrggbb` or `#rrggbbaa` as sRGB in 0..1, and its alpha.
+#[cfg(test)]
+fn hex(text: &str) -> Option<([f64; 3], f64)> {
+    let (rgb, alpha) = hex_u8(text)?;
+    Some((u8_to_srgb(rgb), f64::from(alpha) / 255.0))
+}
+
+/// Exact 256-entry sRGB-to-linear LUT for 8-bit channels (eliminates 6 `powf(2.4)` calls per contrast).
+fn srgb_linear_lut() -> &'static [f64; 256] {
+    static LUT: OnceLock<[f64; 256]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0.0f64; 256];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let v = f64::from(u8::try_from(i).unwrap_or(u8::MAX)) / 255.0;
+            *slot = if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        }
+        table
+    })
+}
+
+#[inline]
+fn luminance_u8(rgb: [u8; 3]) -> f64 {
+    let lut = srgb_linear_lut();
+    let r = lut.get(usize::from(rgb[0])).copied().unwrap_or(0.0);
+    let g = lut.get(usize::from(rgb[1])).copied().unwrap_or(0.0);
+    let b = lut.get(usize::from(rgb[2])).copied().unwrap_or(0.0);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+#[inline]
+fn linearize_f64(v: f64) -> f64 {
+    if v <= 0.040_45 {
+        return v / 12.92;
+    }
+    if v <= 1.0 {
+        let q = (v * 255.0).round();
+        if (0.0..=255.0).contains(&q) && (q / 255.0) == v {
+            let idx = usize::try_from(crate::host::f64_to_u64_sat(q)).unwrap_or(255);
+            if let Some(&lin) = srgb_linear_lut().get(idx) {
+                return lin;
+            }
+        }
+    }
+    ((v + 0.055) / 1.055).powf(2.4)
+}
+
+#[inline]
+fn luminance_f64(c: [f64; 3]) -> f64 {
+    0.2126 * linearize_f64(c[0]) + 0.7152 * linearize_f64(c[1]) + 0.0722 * linearize_f64(c[2])
+}
+
+#[inline]
+fn contrast_from_lum(la: f64, lb: f64) -> f64 {
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
 }
 
 /// WCAG 2 contrast ratio of two sRGB colors.
 /// `fg` at `alpha` drawn over `bg`: what the eye sees, channel by channel.
 fn over(fg: [f64; 3], alpha: f64, bg: [f64; 3]) -> [f64; 3] {
-    let mut drawn = bg;
-    for (out, top) in drawn.iter_mut().zip(fg) {
-        *out = top * alpha + *out * (1.0 - alpha);
-    }
-    drawn
+    let inv = 1.0 - alpha;
+    [fg[0] * alpha + bg[0] * inv, fg[1] * alpha + bg[1] * inv, fg[2] * alpha + bg[2] * inv]
 }
 
+#[cfg(test)]
 fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let luminance = |c: [f64; 3]| {
-        let lin = |v: f64| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
-    };
-    let (la, lb) = (luminance(a), luminance(b));
-    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
+    contrast_from_lum(luminance_f64(a), luminance_f64(b))
 }
 
 #[cfg(test)]

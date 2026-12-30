@@ -77,10 +77,15 @@ pub fn load_customize_folder(global: &GlobalArgs, folder: &std::path::Path) -> F
     let Ok(asked) = daemon.send(json!({ "cmd": "apps-reload-local", "folders": [&folder] })) else {
         return FolderLoad::NotAsked;
     };
-    let answer = daemon.wait(std::time::Instant::now() + CUSTOMIZE_LOAD_DEADLINE, |value| {
-        (value.get("id").and_then(Value::as_str) == Some(asked.as_str()))
-            .then(|| daemon::answer(value))
-    });
+    let answer = daemon.wait(
+        std::time::Instant::now()
+            .checked_add(CUSTOMIZE_LOAD_DEADLINE)
+            .unwrap_or_else(std::time::Instant::now),
+        |value| {
+            (value.get("id").and_then(Value::as_str) == Some(asked.as_str()))
+                .then(|| daemon::answer(value))
+        },
+    );
     // An older daemon refuses the request it cannot parse: its watch loads the folder.
     let Ok(Ok(data)) = answer else { return FolderLoad::NotAsked };
     if data.field("safeMode").as_bool() == Some(true) {
@@ -107,8 +112,10 @@ pub(crate) fn reload_call(global: &GlobalArgs, app: Option<&str>) -> Result<Valu
     let mut daemon = daemon::Daemon::connect(global, sender, wakes)
         .map_err(|message| (exit::NO_DAEMON, message))?;
     let mut request = json!({ "cmd": "apps-reload" });
-    if let Some(app) = app {
-        request["app"] = json!(app);
+    if let Some(app) = app
+        && let Some(obj) = request.as_object_mut()
+    {
+        obj.insert("app".to_owned(), json!(app));
     }
     let older = || {
         (

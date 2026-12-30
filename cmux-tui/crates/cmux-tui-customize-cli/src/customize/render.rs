@@ -357,8 +357,13 @@ pub(super) fn left(try_on: &TryOn, now_ms: u64) -> String {
     let seconds = try_on.expires_ms.saturating_sub(now_ms).div_ceil(1000);
     match seconds {
         0 => "reverting now".to_owned(),
-        1..=59 => format!("{} left", count(seconds as usize, "second")),
-        _ => format!("{} left", count(seconds.div_ceil(60) as usize, "minute")),
+        1..=59 => {
+            format!("{} left", count(usize::try_from(seconds).unwrap_or(usize::MAX), "second"))
+        }
+        _ => format!(
+            "{} left",
+            count(usize::try_from(seconds.div_ceil(60)).unwrap_or(usize::MAX), "minute")
+        ),
     }
 }
 
