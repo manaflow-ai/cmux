@@ -204,51 +204,48 @@ fn reconcile_children(
     for (id, conv_id, started_at) in children {
         let (snap, caught_up, mtime_ms) =
             inspect_transcript_with_roots(&roots, &conv_id, parent_id);
-        match snap.state {
-            ChildState::Running => {
-                // At EOF trust parsed transcript timestamps; if unread tail bytes remain (partial
-                // trailing line or chunk cap), bound deferral by file mtime so a crashed partial
-                // write still ages out after AGE_OUT_MS instead of staying alive forever.
-                let activity_ms = if caught_up {
-                    snap.last_activity_ms
-                } else {
-                    match (snap.last_activity_ms, mtime_ms) {
-                        (Some(a), Some(b)) => Some(a.max(b)),
-                        (a, b) => a.or(b),
-                    }
-                };
-                if let Some(last) = activity_ms
-                    && now_ms.saturating_sub(last) >= crate::subagents::expiry::AGE_OUT_MS
-                {
-                    ended.push(Ended {
-                        id,
-                        state: "disconnected",
-                        reason: "aged_out",
-                        ended_at: Some(last),
-                        started_at,
-                    });
-                } else {
-                    if let Some(last) = activity_ms.filter(|&at| at > 0) {
-                        refreshed.push((id, last.min(now_ms)));
-                    }
-                    still_running = true;
-                }
+        let terminal_state = match snap.state {
+            ChildState::Completed => Some("completed"),
+            ChildState::Failed(_) => Some("failed"),
+            ChildState::Cancelled => Some("cancelled"),
+            ChildState::Running => None,
+        };
+        if let Some(state) = terminal_state {
+            ended.push(Ended {
+                id,
+                state,
+                reason: "antigravity_transcript",
+                ended_at: snap.last_activity_ms,
+                started_at,
+            });
+            continue;
+        }
+        // At EOF trust parsed transcript timestamps; if unread tail bytes remain (partial trailing
+        // line or chunk cap), bound deferral by file mtime so a crashed partial write still ages
+        // out after AGE_OUT_MS instead of staying alive forever.
+        let activity_ms = if caught_up {
+            snap.last_activity_ms
+        } else {
+            match (snap.last_activity_ms, mtime_ms) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
             }
-            ChildState::Completed | ChildState::Failed(_) | ChildState::Cancelled => {
-                let state = match snap.state {
-                    ChildState::Completed => "completed",
-                    ChildState::Failed(_) => "failed",
-                    ChildState::Cancelled => "cancelled",
-                    ChildState::Running => unreachable!(),
-                };
-                ended.push(Ended {
-                    id,
-                    state,
-                    reason: "antigravity_transcript",
-                    ended_at: snap.last_activity_ms,
-                    started_at,
-                });
+        };
+        if let Some(last) = activity_ms
+            && now_ms.saturating_sub(last) >= crate::subagents::expiry::AGE_OUT_MS
+        {
+            ended.push(Ended {
+                id,
+                state: "disconnected",
+                reason: "aged_out",
+                ended_at: Some(last),
+                started_at,
+            });
+        } else {
+            if let Some(last) = activity_ms.filter(|&at| at > 0) {
+                refreshed.push((id, last.min(now_ms)));
             }
+            still_running = true;
         }
     }
     (ended, refreshed, still_running)
