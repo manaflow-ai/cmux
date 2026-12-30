@@ -55,15 +55,18 @@ impl Column {
         if self.rows.is_empty() {
             return 0..self.panes.len();
         }
-        let start = self.rows[..index].iter().map(|row| row.len).sum();
-        start..start + self.rows[index].len
+        let start: usize = self.rows.iter().take(index).map(|row| row.len).sum();
+        let len = self.rows.get(index).map_or(0, |row| row.len);
+        start..start.saturating_add(len)
     }
 
     /// A pane was inserted into the row of pane position `anchor`.
     pub(crate) fn note_inserted(&mut self, anchor: usize) {
         if !self.rows.is_empty() {
             let index = self.row_index(anchor);
-            self.rows[index].len += 1;
+            if let Some(row) = self.rows.get_mut(index) {
+                row.len = row.len.saturating_add(1);
+            }
         }
     }
 
@@ -76,8 +79,13 @@ impl Column {
             return;
         }
         let index = self.row_index(position);
-        self.rows[index].len -= 1;
-        if self.rows[index].len == 0 {
+        let emptied = if let Some(row) = self.rows.get_mut(index) {
+            row.len = row.len.saturating_sub(1);
+            row.len == 0
+        } else {
+            false
+        };
+        if emptied {
             let row = self.rows.remove(index);
             events.push(LayoutEvent::RowRemoved { row: row.id });
         }
@@ -119,8 +127,17 @@ impl LayoutState {
         })
     }
 
-    fn column_mut(&mut self, at: At) -> &mut Column {
-        &mut self.workspaces[at.workspace].screens[at.screen].columns[at.column]
+    fn column(&self, at: At) -> Option<&Column> {
+        self.workspaces.get(at.workspace)?.screens.get(at.screen)?.columns.get(at.column)
+    }
+
+    fn column_mut(&mut self, at: At) -> Option<&mut Column> {
+        self.workspaces
+            .get_mut(at.workspace)?
+            .screens
+            .get_mut(at.screen)?
+            .columns
+            .get_mut(at.column)
     }
 
     /// Turns a split screen into columns mode (its tree becomes
@@ -133,14 +150,21 @@ impl LayoutState {
         base_row: RowId,
         events: &mut Vec<LayoutEvent>,
     ) {
-        let screen = &mut self.workspaces[at.workspace].screens[at.screen];
+        let Some(screen) =
+            self.workspaces.get_mut(at.workspace).and_then(|w| w.screens.get_mut(at.screen))
+        else {
+            return;
+        };
         if !screen.columns_active {
             screen.columns_active = true;
-            screen.columns[0].id = base_column;
+            if let Some(first) = screen.columns.first_mut() {
+                first.id = base_column;
+            }
             events.push(LayoutEvent::ColumnCreated { column: base_column, screen: screen.id });
         }
-        let column = self.column_mut(at);
-        if column.rows.is_empty() {
+        if let Some(column) = self.column_mut(at)
+            && column.rows.is_empty()
+        {
             column.rows.push(Row { id: base_row, height_permille: 1000, len: column.panes.len() });
         }
     }
@@ -154,11 +178,14 @@ impl LayoutState {
         base_column: ColumnId,
         base_row: RowId,
     ) -> Vec<u64> {
-        let screen = &self.workspaces[at.workspace].screens[at.screen];
+        let Some(screen) = self.workspaces.get(at.workspace).and_then(|w| w.screens.get(at.screen))
+        else {
+            return ids;
+        };
         if !screen.columns_active {
             ids.push(base_column);
         }
-        if screen.columns[at.column].rows.is_empty() {
+        if screen.columns.get(at.column).is_some_and(|c| c.rows.is_empty()) {
             ids.push(base_row);
         }
         ids
@@ -175,7 +202,13 @@ impl LayoutState {
         new_pane: PaneId,
         events: &mut Vec<LayoutEvent>,
     ) {
-        let column = self.column_mut(at);
+        let Some(screen) =
+            self.workspaces.get_mut(at.workspace).and_then(|w| w.screens.get_mut(at.screen))
+        else {
+            return;
+        };
+        let screen_id = screen.id;
+        let Some(column) = screen.columns.get_mut(at.column) else { return };
         let position = if slot == column.rows.len() {
             column.panes.len()
         } else {
@@ -184,7 +217,6 @@ impl LayoutState {
         column.panes.insert(position, new_pane);
         column.rows.insert(slot, Row { id: new_row, height_permille: height, len: 1 });
         let column_id = column.id;
-        let screen_id = self.workspaces[at.workspace].screens[at.screen].id;
         self.panes.insert(new_pane, Vec::new());
         events.push(LayoutEvent::RowCreated { row: new_row, column: column_id, index: slot });
         events.push(LayoutEvent::PaneCreated { pane: new_pane, screen: screen_id });
@@ -230,9 +262,11 @@ pub(crate) fn insert_row(
     let ids = state.row_op_ids(at, vec![new_row, new_pane, new_tab.tab], base_column, base_row);
     state.ensure_fresh(&ids)?;
     state.open_rows(at, base_column, base_row, events);
-    let slot = state.workspaces[at.workspace].screens[at.screen].columns[at.column]
+    let slot = state
+        .column(at)
+        .ok_or(Reject::UnknownPane(after_pane))?
         .row_index(at.position)
-        + 1;
+        .saturating_add(1);
     state.insert_row(at, slot, new_row, height_permille, new_pane, events);
     state.panes.get_mut(&new_pane).ok_or(Reject::UnknownPane(new_pane))?.push(new_tab.tab);
     state.tabs.insert(new_tab.tab, new_tab.content.clone());
@@ -270,7 +304,7 @@ pub(crate) fn move_tab_to_row(
     if op.respawn.is_some() && !only {
         return Err(Reject::RespawnNotNeeded);
     }
-    let column = &state.workspaces[anchor.workspace].screens[anchor.screen].columns[anchor.column];
+    let column = state.column(anchor).ok_or(Reject::UnknownPane(op.anchor))?;
     let target = column.row_index(anchor.position) + usize::from(!op.before);
     if op.respawn.is_none() && only {
         let from = state.locate(source)?;

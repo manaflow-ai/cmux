@@ -906,8 +906,8 @@ impl LayoutState {
         None
     }
 
-    fn screen_mut(&mut self, slot: Slot) -> &mut Screen {
-        &mut self.workspaces[slot.workspace].screens[slot.screen]
+    fn screen_mut(&mut self, slot: Slot) -> Option<&mut Screen> {
+        self.workspaces.get_mut(slot.workspace)?.screens.get_mut(slot.screen)
     }
 
     /// Whether `id` names any pane, real column, screen, workspace or tab.

@@ -1432,15 +1432,7 @@
    "cast_possible_truncation": 0
   },
   "cmux-layout-reducer": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 73,
-   "string_slice": 7,
-   "panic_in_result_fn": 0,
+   "deny": "yes",
    "arithmetic_side_effects": 181,
    "cast_possible_truncation": 17
   },
@@ -2429,15 +2421,7 @@
    "cast_possible_truncation": 0
   },
   "cmux-tui-apps": {
-   "unwrap_used": 44,
-   "expect_used": 21,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 45,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
+   "deny": "yes",
    "arithmetic_side_effects": 81,
    "cast_possible_truncation": 6
   },
@@ -2559,10 +2543,10 @@
    "cast_possible_truncation": 224
   },
   "cmux-tui-link-sync": {
-      "arithmetic_side_effects": 160,
-      "cast_possible_truncation": 2,
-      "deny": "yes"
-    },
+   "arithmetic_side_effects": 160,
+   "cast_possible_truncation": 2,
+   "deny": "yes"
+  },
   "cmux-tui-machine-agent-protocol": {
    "unwrap_used": 0,
    "expect_used": 0,
