@@ -24,6 +24,8 @@ const PAGE_FILE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// directory table, block table, and name pool (and small payloads) without
 /// per-step `seek`/`read` syscalls during O(log N) binary search.
 const ARCHIVE_PREFIX_BYTES: usize = 64 * 1024;
+/// Reusable thread-local scratch buffer for bounded DEFLATE decompression.
+const INFLATE_SCRATCH_BYTES: usize = 64 * 1024;
 
 /// One parsed HTTP request head.
 pub struct RequestHead {
@@ -273,10 +275,21 @@ fn page_file(root: &Path, target: &str) -> Option<(PathBuf, Vec<u8>)> {
     Some((archive_path.with_file_name(entry_name), body))
 }
 
+struct InflateScratch {
+    decomp: flate2::Decompress,
+    buf: Vec<u8>,
+}
+
+impl InflateScratch {
+    fn new() -> Self {
+        Self { decomp: flate2::Decompress::new(false), buf: vec![0u8; INFLATE_SCRATCH_BYTES] }
+    }
+}
+
 thread_local! {
     static ARCHIVE_PREFIX_SCRATCH: std::cell::RefCell<Vec<u8>> =
         const { std::cell::RefCell::new(Vec::new()) };
-    static DEFLATE_DECOMPRESS: std::cell::RefCell<Option<flate2::Decompress>> =
+    static DEFLATE_DECOMPRESS: std::cell::RefCell<Option<InflateScratch>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -595,50 +608,79 @@ fn is_plain_segment(segment: &str) -> bool {
 }
 
 /// Raw DEFLATE (RFC 1951), at most [`PAGE_FILE_MAX_BYTES`] inflated.
-/// Reuses a thread-local `flate2::Decompress` state to avoid allocating a
-/// ~36 KiB inflate dictionary buffer on every webview chunk request.
+/// Reuses a thread-local `flate2::Decompress` state and bounded scratch buffer
+/// to avoid allocating a ~36 KiB inflate dictionary on every webview chunk
+/// request while capping each write to the remaining byte allowance.
 fn inflate(stored: &[u8]) -> Option<Vec<u8>> {
+    let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
+    inflate_bounded(stored, max_bytes)
+}
+
+fn inflate_bounded(stored: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
     DEFLATE_DECOMPRESS.with(|cell| {
         if let Ok(mut slot) = cell.try_borrow_mut() {
-            let decomp = slot.get_or_insert_with(|| flate2::Decompress::new(false));
-            decomp.reset(false);
-            inflate_with(decomp, stored)
+            let scratch = slot.get_or_insert_with(InflateScratch::new);
+            scratch.decomp.reset(false);
+            inflate_with(&mut scratch.decomp, &mut scratch.buf, stored, max_bytes)
         } else {
-            let mut decomp = flate2::Decompress::new(false);
-            inflate_with(&mut decomp, stored)
+            let mut scratch = InflateScratch::new();
+            inflate_with(&mut scratch.decomp, &mut scratch.buf, stored, max_bytes)
         }
     })
 }
 
-fn inflate_with(decomp: &mut flate2::Decompress, stored: &[u8]) -> Option<Vec<u8>> {
-    let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
-    let initial_cap = stored.len().saturating_mul(3).clamp(256, 4 * 1024 * 1024).min(max_bytes);
-    let mut body = Vec::with_capacity(initial_cap);
+fn inflate_with(
+    decomp: &mut flate2::Decompress,
+    scratch: &mut [u8],
+    stored: &[u8],
+    max_bytes: usize,
+) -> Option<Vec<u8>> {
+    let limit = max_bytes.saturating_add(1);
+    let mut body: Option<Vec<u8>> = None;
     let mut in_pos = 0usize;
     loop {
+        let written_so_far = body.as_ref().map_or(0, Vec::len);
+        let remaining = limit.saturating_sub(written_so_far);
+        if remaining == 0 {
+            return None;
+        }
+        let dst_len = remaining.min(scratch.len());
+        let dst = scratch.get_mut(..dst_len)?;
         let before_in = decomp.total_in();
         let before_out = decomp.total_out();
-        if body.len() == body.capacity() {
-            let remaining = max_bytes.saturating_add(1).saturating_sub(body.len());
-            if remaining == 0 {
-                return None;
-            }
-            let grow = body.capacity().max(4096).min(remaining);
-            body.reserve(grow);
-        }
         let input = stored.get(in_pos..).unwrap_or_default();
-        let status = decomp.decompress_vec(input, &mut body, flate2::FlushDecompress::Sync).ok()?;
+        let status = decomp.decompress(input, dst, flate2::FlushDecompress::Sync).ok()?;
         let consumed = usize::try_from(decomp.total_in().saturating_sub(before_in)).ok()?;
         let produced = usize::try_from(decomp.total_out().saturating_sub(before_out)).ok()?;
         in_pos = in_pos.saturating_add(consumed);
-        if body.len() > max_bytes {
+        let chunk = dst.get(..produced)?;
+        if written_so_far.saturating_add(chunk.len()) > max_bytes {
             return None;
         }
+        if matches!(status, flate2::Status::StreamEnd) && body.is_none() {
+            return Some(chunk.to_vec());
+        }
+        if !chunk.is_empty() {
+            let out = body.get_or_insert_with(|| {
+                let initial_cap = stored
+                    .len()
+                    .saturating_mul(3)
+                    .clamp(INFLATE_SCRATCH_BYTES, 4 * 1024 * 1024)
+                    .min(max_bytes);
+                Vec::with_capacity(initial_cap)
+            });
+            let needed = out.len().saturating_add(chunk.len());
+            if needed > out.capacity() {
+                let target = out.capacity().saturating_mul(2).max(needed).min(max_bytes);
+                out.reserve_exact(target.saturating_sub(out.len()));
+            }
+            out.extend_from_slice(chunk);
+        }
         match status {
-            flate2::Status::StreamEnd => return Some(body),
+            flate2::Status::StreamEnd => return Some(body.unwrap_or_default()),
             flate2::Status::BufError => return None,
             flate2::Status::Ok => {
-                if consumed == 0 && produced == 0 && body.len() < body.capacity() {
+                if consumed == 0 && produced == 0 {
                     return None;
                 }
             }

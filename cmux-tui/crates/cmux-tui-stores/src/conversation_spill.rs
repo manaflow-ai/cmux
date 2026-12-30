@@ -692,6 +692,37 @@ mod tests {
     }
 
     #[test]
+    fn simd_count_byte_matches_scalar_across_superblocks_and_remainders() {
+        let mut lengths: Vec<usize> = (0..=130).collect();
+        lengths.extend(4031..=4096);
+        lengths.extend([8063, 8064, 8065, 8127, 8128, 8129, 12095, 12096, 12097, 12159]);
+
+        for len in lengths {
+            // Dense newlines: stresses max u8 lane accumulation (252 per 4032-byte superblock,
+            // 251 across the tail 16-byte loop) and counter reset between superblocks.
+            let dense = vec![b'\n'; len];
+            assert_eq!(swar_count_byte(&dense, b'\n'), len, "dense len={len}");
+
+            // Alternating / periodic / pseudo-random mixed bytes.
+            let mut mixed = Vec::with_capacity(len);
+            let mut state = (len as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+            for i in 0..len {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let byte = if i % 16 == 0 || (state >> 60) < 5 { b'\n' } else { b'a' };
+                mixed.push(byte);
+            }
+            let expected = mixed.iter().filter(|&&b| b == b'\n').count();
+            assert_eq!(swar_count_byte(&mixed, b'\n'), expected, "mixed len={len}");
+        }
+
+        // Verify count_lines across multi-superblock strings with and without trailing newline.
+        let dense_str = "\n".repeat(8065);
+        assert_eq!(count_lines(&dense_str), 8065);
+        let no_trail = format!("{dense_str}x");
+        assert_eq!(count_lines(&no_trail), 8066);
+    }
+
+    #[test]
     fn the_file_name_has_the_first_12_digits_of_the_hash() {
         let (hash, name) = file_of("hello");
         assert_eq!(hash, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");

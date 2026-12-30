@@ -346,3 +346,28 @@ fn large_archive_spanning_past_64k_prefix_serves_first_middle_and_last_entries()
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
     Ok(())
 }
+
+#[test]
+fn inflate_enforces_exact_limit_and_rejects_oversized_payloads()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Small multi-chunk boundary around INFLATE_SCRATCH_BYTES (64 KiB).
+    for limit in [0usize, 1, 64 * 1024, 100_000] {
+        let exact_raw = vec![b'x'; limit];
+        let exact_comp = deflate_raw(&exact_raw)?;
+        assert_eq!(inflate_bounded(&exact_comp, limit), Some(exact_raw), "exact limit={limit}");
+
+        let over_raw = vec![b'x'; limit + 1];
+        let over_comp = deflate_raw(&over_raw)?;
+        assert!(inflate_bounded(&over_comp, limit).is_none(), "over limit={limit}");
+    }
+
+    // Real PAGE_FILE_MAX_BYTES (32 MiB) exact boundary and 32 MiB + 1 deflate bomb.
+    let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES)?;
+    let exact_max = deflate_raw(&vec![0u8; max_bytes])?;
+    let inflated = inflate(&exact_max).ok_or("exact PAGE_FILE_MAX_BYTES must succeed")?;
+    assert_eq!(inflated.len(), max_bytes);
+
+    let bomb = deflate_raw(&vec![0u8; max_bytes + 1])?;
+    assert!(inflate(&bomb).is_none(), "inflate must reject payloads above PAGE_FILE_MAX_BYTES");
+    Ok(())
+}
