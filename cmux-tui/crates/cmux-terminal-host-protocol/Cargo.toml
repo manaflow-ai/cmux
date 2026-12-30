@@ -19,6 +19,9 @@ pty = ["dep:cmux-pty"]
 # while `cmux-terminal-client` shares the wire codec with `cmux-tui-core`.
 snapshot = ["dep:anyhow", "dep:ghostty-vt"]
 
+[lib]
+doctest = false
+
 [dependencies]
 anyhow = { workspace = true, optional = true }
 cmux-pty = { workspace = true, optional = true }

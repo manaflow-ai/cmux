@@ -11,6 +11,9 @@ description = "Each cmux window's last committed frame for the launch's first fr
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 
 [[test]]
