@@ -415,7 +415,11 @@ impl Leg {
                     let sample = Duration::from_millis(u64::from(elapsed));
                     self.srtt = Some(match self.srtt {
                         None => sample,
-                        Some(srtt) => (srtt * 7 + sample) / 8,
+                        Some(srtt) => srtt
+                            .saturating_mul(7)
+                            .saturating_add(sample)
+                            .checked_div(8)
+                            .unwrap_or(sample),
                     });
                 }
             }
@@ -426,11 +430,11 @@ impl Leg {
     }
 
     fn ms(&self, now: Instant) -> u32 {
-        now.saturating_duration_since(self.epoch).as_millis() as u32
+        low_u32_u128(now.saturating_duration_since(self.epoch).as_millis())
     }
 
     fn guard(&self) -> Duration {
-        (self.rtt() / 8).max(MIN_REORDER_GUARD)
+        self.rtt().checked_div(8).unwrap_or(Duration::ZERO).max(MIN_REORDER_GUARD)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -499,7 +503,7 @@ impl Leg {
             return;
         }
         let Some(last) = self.next_seq.checked_sub(1) else { return };
-        let delta = i64::from(base.wrapping_sub(last as u32) as i32);
+        let delta = i64::from(base.wrapping_sub(low_u32(last)) as i32);
         let Some(base) = i64::try_from(last).ok().and_then(|l| l.checked_add(delta)) else {
             return;
         };
@@ -552,7 +556,7 @@ impl Leg {
         let cap = self.config.mtu.max(DATA_HEADER_LEN.saturating_add(first.encoded_len()));
         let mut datagram = Vec::with_capacity(cap);
         datagram.extend_from_slice(&[HOP_MAGIC, TYPE_DATA]);
-        datagram.extend_from_slice(&(seq as u32).to_be_bytes());
+        datagram.extend_from_slice(&low_u32(seq).to_be_bytes());
         let mut tags = SentTags::new();
         let mut supersedable = true;
         let mut record = Some(first);
@@ -590,7 +594,7 @@ impl Leg {
         }
         self.add_to_fec_group(seq, &datagram, now);
         if self.config.nack {
-            self.tail_probe = Some((after(now, self.rtt() + self.guard()), seq));
+            self.tail_probe = Some((after(now, self.rtt().saturating_add(self.guard())), seq));
         }
         Some(datagram)
     }
@@ -624,7 +628,7 @@ impl Leg {
         } else {
             xor_into(&mut group.xor, datagram);
         }
-        group.len_xor ^= datagram.len() as u16;
+        group.len_xor ^= low_u16(datagram.len());
         group.count = group.count.saturating_add(1);
         group.last_at = now;
         if group.count >= group.size {
@@ -633,14 +637,20 @@ impl Leg {
     }
 
     fn fec_close_at(&self, group: &FecGroup) -> Instant {
-        let idle = after(group.last_at, (self.rtt() / 8).max(FEC_FLUSH));
-        idle.min(after(group.first_at, (self.rtt() / 2).max(FEC_FLUSH)))
+        let idle = after(
+            group.last_at,
+            self.rtt().checked_div(8).unwrap_or(Duration::ZERO).max(FEC_FLUSH),
+        );
+        idle.min(after(
+            group.first_at,
+            self.rtt().checked_div(2).unwrap_or(Duration::ZERO).max(FEC_FLUSH),
+        ))
     }
 
     fn close_fec_group(&mut self) {
         let Some(group) = self.fec.take() else { return };
         let parity = HopMsg::Parity {
-            first_seq: group.first as u32,
+            first_seq: low_u32(group.first),
             count: group.count,
             len_xor: group.len_xor,
             xor: group.xor,
@@ -652,7 +662,7 @@ impl Leg {
     }
 
     fn housekeep(&mut self, now: Instant) {
-        let keep = (self.rtt() * 4 + RETAIN_SLACK).min(RETAIN_MAX);
+        let keep = self.rtt().saturating_mul(4).saturating_add(RETAIN_SLACK).min(RETAIN_MAX);
         while self.retain.front().is_some_and(|s| now.saturating_duration_since(s.at) > keep) {
             if let Some(old) = self.retain.pop_front() {
                 self.retain_bytes = self.retain_bytes.saturating_sub(old.bytes.len());
@@ -686,7 +696,7 @@ impl Leg {
         if self.rx.missing.is_empty() {
             return;
         }
-        let reask = self.rtt() * 3 / 2;
+        let reask = self.rtt().saturating_mul(3).checked_div(2).unwrap_or(Duration::ZERO);
         let nack_enabled = self.config.nack;
         let mut newly_lost = 0u64;
         let mut stack_nacks = [(0u64, 0u64); 16];
@@ -737,11 +747,11 @@ impl Leg {
         if stack_len == 0 && overflow_nacks.is_empty() {
             return;
         }
-        let highest = self.rx.highest.unwrap_or(0) as u32;
+        let highest = low_u32(self.rx.highest.unwrap_or(0));
         let loss_permille = self.rx.loss_permille;
         if let Some(slice) = stack_nacks.get(..stack_len) {
             for &(base, bitmap) in slice {
-                let nack = HopMsg::Nack { base: base as u32, bitmap, highest, loss_permille };
+                let nack = HopMsg::Nack { base: low_u32(base), bitmap, highest, loss_permille };
                 if let Ok(bytes) = nack.encode() {
                     self.control_out.push_back(bytes);
                     self.stats.nacks_sent = self.stats.nacks_sent.saturating_add(1);
@@ -749,7 +759,7 @@ impl Leg {
             }
         }
         for (base, bitmap) in overflow_nacks {
-            let nack = HopMsg::Nack { base: base as u32, bitmap, highest, loss_permille };
+            let nack = HopMsg::Nack { base: low_u32(base), bitmap, highest, loss_permille };
             if let Ok(bytes) = nack.encode() {
                 self.control_out.push_back(bytes);
                 self.stats.nacks_sent = self.stats.nacks_sent.saturating_add(1);
@@ -760,12 +770,36 @@ impl Leg {
     fn charge(&mut self, len: usize, now: Instant) {
         let Some(rate) = self.config.pacing_rate else { return };
         let nanos = |bytes: usize| {
-            Duration::from_nanos((bytes as u64).saturating_mul(1_000_000_000) / rate)
+            Duration::from_nanos(
+                u64::try_from(bytes)
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(1_000_000_000)
+                    .checked_div(rate)
+                    .unwrap_or(0),
+            )
         };
         let burst = nanos(self.config.mtu.saturating_mul(2));
         let floor = now.checked_sub(burst).unwrap_or(now);
         self.pace_at = after(self.pace_at.max(floor), nanos(len));
     }
+}
+
+#[inline]
+fn low_u32(v: u64) -> u32 {
+    let [b0, b1, b2, b3, ..] = v.to_le_bytes();
+    u32::from_le_bytes([b0, b1, b2, b3])
+}
+
+#[inline]
+fn low_u32_u128(v: u128) -> u32 {
+    let [b0, b1, b2, b3, ..] = v.to_le_bytes();
+    u32::from_le_bytes([b0, b1, b2, b3])
+}
+
+#[inline]
+fn low_u16(v: usize) -> u16 {
+    let [b0, b1, ..] = v.to_le_bytes();
+    u16::from_le_bytes([b0, b1])
 }
 
 /// One PARITY per this many DATA, from the loss the peer reports.

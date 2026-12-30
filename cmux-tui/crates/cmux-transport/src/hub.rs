@@ -358,11 +358,11 @@ impl HubRelayRule {
             HubTo::Source(role) => HubRoute::Source(role),
             HubTo::Viewers => {
                 if self.high.is_some_and(|high| header.pos <= high) {
-                    self.dropped += 1;
+                    self.dropped = self.dropped.saturating_add(1);
                     HubRoute::Drop
                 } else {
                     self.high = Some(header.pos);
-                    self.forwarded += 1;
+                    self.forwarded = self.forwarded.saturating_add(1);
                     HubRoute::Viewers
                 }
             }

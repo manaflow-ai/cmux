@@ -107,7 +107,7 @@ impl EgressQueue {
             None
         };
         if let Some(tag) = interactive_tag {
-            if self.superseded(tag) {
+            if !self.sent_tags.is_empty() && self.superseded(tag) {
                 outcome.superseded = outcome.superseded.saturating_add(1);
                 return outcome;
             }

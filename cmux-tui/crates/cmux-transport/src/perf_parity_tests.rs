@@ -525,3 +525,39 @@ fn parity_hub_seal_and_open_bit_exact() {
     assert_eq!(ref_hub_open(&raw_key, &tampered), open(&key, &tampered));
     assert_eq!(ref_hash.finish(), opt_hash.finish());
 }
+
+#[test]
+fn parity_xor_into_simd_all_lengths_and_alignments() {
+    let mut rng = Rng::new(0x1234_5678);
+    let base_dst = rng.bytes(1600);
+    let base_src = rng.bytes(1600);
+    for len in (0usize..=257).chain([511, 512, 1200, 1472, 1500]) {
+        for off in [0usize, 1, 3, 7, 15, 16, 31] {
+            let mut simd = base_dst[off..off + len].to_vec();
+            let mut swar = simd.clone();
+            let src = &base_src[off..off + len];
+            xor_into(&mut simd, src);
+            crate::hop::xor_into_swar(&mut swar, src);
+            assert_eq!(simd, swar, "mismatch at len={len}, off={off}");
+        }
+    }
+    let mut dst = base_dst[..199].to_vec();
+    let mut expected = dst.clone();
+    xor_into(&mut dst, &base_src[..127]);
+    for (d, s) in expected[..127].iter_mut().zip(&base_src[..127]) {
+        *d ^= *s;
+    }
+    assert_eq!(dst, expected);
+}
+
+#[test]
+fn parity_raw_store_jumbo_and_empty_datagrams() {
+    let t0 = Instant::now();
+    let guard = Duration::from_millis(3);
+    let mut rx = crate::hop::TestRx::new();
+    let jumbo = vec![0xab; 2048];
+    assert!(rx.arrive_and_keep(100, &jumbo, t0, guard));
+    assert!(rx.arrive_and_keep(101, &[], t0, guard));
+    assert!(rx.arrive_and_keep(102, &[1, 2, 3, 4], t0, guard));
+    assert!(!rx.arrive_and_keep(101, &[], t0, guard));
+}
