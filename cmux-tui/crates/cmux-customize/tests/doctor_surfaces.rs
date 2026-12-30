@@ -131,7 +131,8 @@ const GOOD_MENUS: &str = r#"{
       "workspaceRow": {
         "items": ["renameWorkspace", "-", { "key": "group:mine", "title": "Mine", "items": ["closeWorkspace"] }],
         "hidden": ["workspace.copyPath"]
-      }
+      },
+      "newTab": { "items": ["palette.newAgentChat", "cmuxConfig.codex"] }
     }
   },
   "workspaceGroups": {
@@ -169,7 +170,7 @@ fn each_menu_entry_cmux_skips_is_named_with_its_line_and_the_menus_are_restored(
     let row = find(&report, "ignored:menu:contextMenus.layouts.workspaceRow.no.such.row");
     assert_eq!(row.line, Some(9), "{row:#?}");
     let group = find(&report, "ignored:menu:workspaceGroups.byCwd.~/src/*.contextMenu.1");
-    assert_eq!(group.line, Some(16), "{group:#?}");
+    assert_eq!(group.line, Some(17), "{group:#?}");
     for finding in [action, row, group] {
         assert_eq!(finding.kind, FindingKind::Ignored);
         let fixes: Vec<_> = finding.fixes.iter().map(|fix| fix.kind).collect();

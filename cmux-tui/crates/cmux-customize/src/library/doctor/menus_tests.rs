@@ -21,6 +21,30 @@ fn a_clean_menu_setup_has_no_problems() {
     assert_eq!(problems(&root), Vec::new());
 }
 
+/// A layout can place one of the file's own `actions`, by the id the app registers it under. A row
+/// whose action is not in the file is left out of the menu until it is, so it is named.
+#[test]
+fn a_layout_row_can_name_an_own_action() {
+    let root = json!({
+        "actions": {"run-tests": {"command": "x"}},
+        "contextMenus": {"layouts": {"newTab": {
+            "items": ["palette.newAgentChat", "cmuxConfig.run-tests",
+                      {"key": "group:a", "title": "Mine", "items": ["cmuxConfig.gone"]}],
+            "hidden": ["cmuxConfig.run-tests", "run-tests", "cmuxProject.run-tests"]
+        }}}
+    });
+    let paths: Vec<_> = problems(&root).into_iter().map(|p| p.path).collect();
+    assert_eq!(
+        paths,
+        [
+            // Only the registered id names it, and a repository's actions are in no menu.
+            "contextMenus.layouts.newTab.run-tests",
+            "contextMenus.layouts.newTab.cmuxProject.run-tests",
+            "contextMenus.layouts.newTab.cmuxConfig.gone",
+        ]
+    );
+}
+
 #[test]
 fn a_name_repeated_elsewhere_is_found_on_its_own_line() {
     let text = r#"{
