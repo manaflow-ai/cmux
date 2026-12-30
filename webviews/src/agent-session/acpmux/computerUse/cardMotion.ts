@@ -67,15 +67,28 @@ export function useLeavingCard<T>(value: T | null, element: Element | null): Lea
 export function useLoadedFrame(src: string | undefined): string | undefined {
   const [shown, setShown] = useState(src);
   if (src === undefined && shown !== undefined) setShown(undefined);
-  // Frames decode out of order at times: an older frame that finishes later never replaces a newer one.
+  // Frames decode out of order at times: an older frame that finishes later never replaces a newer one,
+  // while a slower decode still lands if a newer frame has not finished yet so live previews never stall.
+  const mounted = useRef(true);
+  const generation = useRef(0);
   const issued = useRef(0);
   const applied = useRef(0);
   useEffect(() => {
-    if (!src) return;
-    let live = true;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!src) {
+      generation.current += 1;
+      applied.current = issued.current;
+      return;
+    }
+    const gen = generation.current;
     const order = ++issued.current;
     const apply = () => {
-      if (!live || order <= applied.current) return;
+      if (!mounted.current || generation.current !== gen || order <= applied.current) return;
       applied.current = order;
       setShown(src);
     };
@@ -90,9 +103,6 @@ export function useLoadedFrame(src: string | undefined): string | undefined {
       return;
     }
     image.decode().then(apply, () => undefined);
-    return () => {
-      live = false;
-    };
   }, [src]);
   return src === undefined ? undefined : (shown ?? src);
 }

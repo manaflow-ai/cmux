@@ -172,6 +172,75 @@ describe("Wave 114 zero-shift transitions and hidden-tab guards", () => {
     });
   });
 
+  test("useLoadedFrame applies a completing frame even when a newer frame arrived before decode finished, and ignores decodes after clear", async () => {
+    const resolvers = new Map<string, () => void>();
+    const prevImage = (globalThis as Record<string, unknown>).Image;
+    class FakeImage {
+      src = "";
+      decode() {
+        return new Promise<void>((resolve) => {
+          resolvers.set(this.src, resolve);
+        });
+      }
+    }
+    (globalThis as Record<string, unknown>).Image = FakeImage;
+    try {
+      let latest: string | undefined;
+      const Probe = ({ src }: { src: string | undefined }) => {
+        latest = useLoadedFrame(src);
+        return <div data-src={latest ?? ""} />;
+      };
+
+      await act(async () => {
+        root.render(<Probe src="frame-0" />);
+      });
+      expect(latest).toBe("frame-0");
+
+      // Frame 1 starts decoding, then Frame 2 arrives before Frame 1 finishes.
+      await act(async () => {
+        root.render(<Probe src="frame-1" />);
+      });
+      await act(async () => {
+        root.render(<Probe src="frame-2" />);
+      });
+      expect(latest).toBe("frame-0");
+
+      // Frame 1 completes before Frame 2: live preview must advance instead of stalling on frame-0.
+      await act(async () => {
+        resolvers.get("frame-1")?.();
+        await Promise.resolve();
+      });
+      expect(latest).toBe("frame-1");
+
+      // Frame 2 completes later and advances to frame-2.
+      await act(async () => {
+        resolvers.get("frame-2")?.();
+        await Promise.resolve();
+      });
+      expect(latest).toBe("frame-2");
+
+      // Frame 3 starts decoding, then stream clears; Frame 3 completing later must not resurrect a stale frame.
+      await act(async () => {
+        root.render(<Probe src="frame-3" />);
+      });
+      await act(async () => {
+        root.render(<Probe src={undefined} />);
+      });
+      expect(latest).toBeUndefined();
+      await act(async () => {
+        resolvers.get("frame-3")?.();
+        await Promise.resolve();
+      });
+      expect(latest).toBeUndefined();
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      if (prevImage === undefined) delete (globalThis as Record<string, unknown>).Image;
+      else (globalThis as Record<string, unknown>).Image = prevImage;
+    }
+  });
+
   test("StreamingCode, ComposerQueue, RenderCard, InlinePreview, backgroundNotice, and checkpoints controller use pre-paint effects and visibility guards", () => {
     const streaming = readSrc("agent-session/acpmux/conversation/StreamingCode.tsx");
     expect(streaming).toContain("isPageHidden, onPageVisibilityChange");
