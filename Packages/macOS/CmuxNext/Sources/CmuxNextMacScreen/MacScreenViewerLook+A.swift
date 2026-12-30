@@ -349,14 +349,18 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
 
     override func layout() {
         super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        // Inside the picture's rect, so the picture and the pointer mapping never move.
-        edge.frame = picture
-        edge.cornerRadius = model.viewerLook.style.pictureCornerRadius
-        edge.cornerCurve = .continuous
-        edge.isHidden = mark != .controlling || picture.isEmpty
-        CATransaction.commit()
+        let cornerRadius = model.viewerLook.style.pictureCornerRadius
+        let isHidden = mark != .controlling || picture.isEmpty
+        if edge.frame != picture || edge.cornerRadius != cornerRadius || edge.cornerCurve != .continuous || edge.isHidden != isHidden {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            // Inside the picture's rect, so the picture and the pointer mapping never move.
+            if edge.frame != picture { edge.frame = picture }
+            if edge.cornerRadius != cornerRadius { edge.cornerRadius = cornerRadius }
+            if edge.cornerCurve != .continuous { edge.cornerCurve = .continuous }
+            if edge.isHidden != isHidden { edge.isHidden = isHidden }
+            CATransaction.commit()
+        }
         placeHandle()
         if !statsPanel.isHidden, !picture.isEmpty {
             let size = statsPanel.fittingSize

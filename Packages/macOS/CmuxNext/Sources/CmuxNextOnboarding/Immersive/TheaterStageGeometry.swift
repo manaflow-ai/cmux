@@ -169,20 +169,18 @@ enum SplashStageGeometry {
 
     /// Applies the rounded obsidian Theater Window silhouette and glass rim to a layer-backed container.
     @MainActor
+    private static let theaterBorderColor = NSColor.white.withAlphaComponent(0.16).cgColor // colour-allow: approved immersive onboarding studio palette
+    private static let theaterCatchlightColor = NSColor.white.withAlphaComponent(0.12).cgColor // colour-allow: approved immersive onboarding studio palette
+    private static let theaterCatchlightActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
     static func applyTheaterSurfaceChrome(to view: NSView, topCatchlight: CALayer) {
-        view.wantsLayer = true
-        guard let root = view.layer else { return }
-        let scale = max(1, view.window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
-        root.cornerRadius = theaterCornerRadius
-        root.cornerCurve = .continuous
-        root.masksToBounds = true
-        root.borderWidth = 1.0 / scale
-        root.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor // colour-allow: approved immersive onboarding studio palette
-        topCatchlight.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor // colour-allow: approved immersive onboarding studio palette
-        topCatchlight.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
-        if topCatchlight.superlayer !== root {
-            root.addSublayer(topCatchlight)
-        }
-        topCatchlight.frame = CGRect(x: 0, y: max(0, view.bounds.height - (1.0 / scale)), width: view.bounds.width, height: 1.0 / scale)
+        view.wantsLayer = true; guard let root = view.layer else { return }
+        let scale = max(1, view.window?.backingScaleFactor ?? WindowlessScale.current ?? 2), border = 1.0 / scale
+        if root.cornerRadius != theaterCornerRadius { root.cornerRadius = theaterCornerRadius }
+        if root.cornerCurve != .continuous { root.cornerCurve = .continuous }; if !root.masksToBounds { root.masksToBounds = true }
+        if root.borderWidth != border { root.borderWidth = border }; if root.borderColor != theaterBorderColor { root.borderColor = theaterBorderColor }
+        if topCatchlight.backgroundColor != theaterCatchlightColor { topCatchlight.backgroundColor = theaterCatchlightColor }
+        if topCatchlight.superlayer !== root { topCatchlight.actions = theaterCatchlightActions; root.addSublayer(topCatchlight) }
+        let catchlightFrame = CGRect(x: 0, y: max(0, view.bounds.height - border), width: view.bounds.width, height: border)
+        if topCatchlight.frame != catchlightFrame { topCatchlight.frame = catchlightFrame }
     }
 }

@@ -17,6 +17,7 @@ enum ConnectedSheetTabDrag {
 }
 
 extension TabCell {
+    private static let cornerFeetActions: [String: any CAAction] = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
     func layoutCornerFeet() {
         let radius = min(CornerFlush.current.feetRadius, cornerFoot + 1, max(0, backgroundLayer.frame.height - backgroundLayer.cornerRadius))
         guard runsIntoCard, radius > 0, gooFill == nil else {
@@ -27,8 +28,7 @@ extension TabCell {
         if let made = cornerFeetLayer {
             feet = made
         } else {
-            feet = CAShapeLayer()
-            feet.actions = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
+            feet = CAShapeLayer(); feet.actions = Self.cornerFeetActions
             themeScope.perform { feet.fillColor = activeSiteChrome?.fill ?? (Palette.folderTabFill ?? Palette.selectionFill).cgColor }
             layer.insertSublayer(feet, below: backgroundLayer)
             cornerFeetLayer = feet

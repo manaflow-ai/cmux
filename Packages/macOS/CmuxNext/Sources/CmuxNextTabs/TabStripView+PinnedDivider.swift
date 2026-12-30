@@ -10,11 +10,11 @@ extension TabStripView {
     static let pinnedDividerName = "tabs.pinnedDivider"
 
     /// Hidden until a strip has pinned and normal tabs.
+    private static let pinnedDividerActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
     static func makePinnedDivider() -> CALayer {
-        let line = CALayer()
-        line.name = pinnedDividerName
+        let line = CALayer(); line.name = pinnedDividerName
         line.isHidden = true
-        line.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
+        line.actions = pinnedDividerActions
         return line
     }
 

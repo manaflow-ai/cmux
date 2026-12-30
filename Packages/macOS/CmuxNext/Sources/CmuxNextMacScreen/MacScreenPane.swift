@@ -565,7 +565,7 @@ public final class MacScreenPaneView: NSView {
     let chrome: MacScreenChromeHost
     private let model: MacScreenPaneModel
     /// Under the picture when its look gives it a shadow.
-    let pictureShadow = CALayer()
+    private static let pictureShadowActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "shadowPath": NSNull(), "hidden": NSNull()]; let pictureShadow = CALayer()
     /// Over the picture while a card shows, when the look dims it (``MacScreenViewerStyle/cardVeilOpacity``).
     private let veil = MacScreenVeilView()
     private var style: MacScreenViewerStyle { model.viewerLook.style }
@@ -597,7 +597,7 @@ public final class MacScreenPaneView: NSView {
         pictureShadow.shadowColor = ThemeTokens.unresolved.shadow.cgColor
         pictureShadow.shadowOpacity = 0.4; pictureShadow.shadowRadius = 24
         pictureShadow.shadowOffset = CGSize(width: 0, height: 8); pictureShadow.isHidden = true
-        pictureShadow.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "shadowPath": NSNull(), "hidden": NSNull()]
+        pictureShadow.actions = Self.pictureShadowActions
         layer?.addSublayer(pictureShadow)
         video.install(presenter)
         video.scaling = .fit
@@ -648,12 +648,12 @@ public final class MacScreenPaneView: NSView {
         } else {
             video.frame = .zero
         }
-        video.layer?.cornerRadius = style.pictureCornerRadius
-        video.layer?.cornerCurve = .continuous
-        pictureShadow.isHidden = !style.pictureShadow || video.frame.isEmpty
-        pictureShadow.cornerRadius = style.pictureCornerRadius; pictureShadow.frame = video.frame
+        if video.layer?.cornerRadius != style.pictureCornerRadius { video.layer?.cornerRadius = style.pictureCornerRadius }
+        if video.layer?.cornerCurve != .continuous { video.layer?.cornerCurve = .continuous }
+        let hideShadow = !style.pictureShadow || video.frame.isEmpty, prevShadowBounds = pictureShadow.bounds, prevShadowRadius = pictureShadow.cornerRadius; if pictureShadow.isHidden != hideShadow { pictureShadow.isHidden = hideShadow }
+        if prevShadowRadius != style.pictureCornerRadius { pictureShadow.cornerRadius = style.pictureCornerRadius }; if pictureShadow.frame != video.frame { pictureShadow.frame = video.frame }
         let pb = pictureShadow.bounds, pr = min(max(style.pictureCornerRadius, 0), min(pb.width, pb.height) / 2)
-        pictureShadow.shadowPath = pictureShadow.isHidden || pb.width <= 0 || pb.height <= 0 ? nil : CGPath(roundedRect: pb, cornerWidth: pr, cornerHeight: pr, transform: nil)
+        if hideShadow || pb.width <= 0 || pb.height <= 0 { if pictureShadow.shadowPath != nil { pictureShadow.shadowPath = nil } } else if pictureShadow.shadowPath == nil || prevShadowBounds != pb || prevShadowRadius != style.pictureCornerRadius { pictureShadow.shadowPath = CGPath(roundedRect: pb, cornerWidth: pr, cornerHeight: pr, transform: nil) }
         cursor.update()
         chrome.overlay.place(picture: video.frame, toolbar: chrome.toolbar.frame, in: bounds)
         let showsCard = chrome.layoutStatusStrip(style, in: self) && !model.isQuietOutage
