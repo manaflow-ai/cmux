@@ -2429,15 +2429,7 @@
    "cast_possible_truncation": 0
   },
   "cmux-tui-apps": {
-   "unwrap_used": 44,
-   "expect_used": 21,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 45,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
+   "deny": "yes",
    "arithmetic_side_effects": 81,
    "cast_possible_truncation": 6
   },

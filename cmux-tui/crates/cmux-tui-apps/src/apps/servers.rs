@@ -337,7 +337,9 @@ impl ServerProcess {
                 }
             }
             // Stdout closed (or a bad line): end the process, then reap it.
-            if let Some(pid) = reaper.lock().unwrap().take() {
+            if let Some(pid) =
+                reaper.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+            {
                 // SAFETY: signalling our own child by pid; it is not reaped yet.
                 unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
             }
@@ -415,7 +417,7 @@ impl ServerProcess {
             let _ = self.queue.try_send(Outgoing::Close);
             return;
         }
-        if let Some(pid) = *self.pid.lock().unwrap() {
+        if let Some(pid) = *self.pid.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             // SAFETY: the pid is ours and not reaped (the reader takes it first).
             unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         }
@@ -513,7 +515,7 @@ impl Supervisor {
         }) else {
             return Err(ApiError::new("apps.op.unknown", format!("{app} has no op {op}")));
         };
-        if entry["gesture"] == "required" && !user {
+        if entry.get("gesture").and_then(Value::as_str) == Some("required") && !user {
             return Err(ApiError::new(
                 "apps.gesture_required",
                 format!("{op} runs only from a user action (a tap, palette pick or shortcut)"),
@@ -568,16 +570,32 @@ impl Supervisor {
             fields.remove("open_token");
         }
         let open_op = inner.catalog.packages.get(app).is_some_and(|p| p.open_ops().contains(op));
-        let open_token = (origin == Origin::User && open_op).then(|| {
-            super::open_tokens::mint_open_token(
+        let open_token = if origin == Origin::User && open_op {
+            match super::open_tokens::mint_open_token(
                 inner,
                 app,
                 op,
                 idempotency_key.clone(),
                 Instant::now(),
-            )
-        });
-        let server = inner.servers.get_mut(app).expect("started");
+            ) {
+                Ok(token) => Some(token),
+                Err(error) => {
+                    let mut outs = outs;
+                    outs.push(Out::Respond(respond, Err(error)));
+                    return outs;
+                }
+            }
+        } else {
+            None
+        };
+        let Some(server) = inner.servers.get_mut(app) else {
+            let mut outs = outs;
+            outs.push(Out::Respond(
+                respond,
+                Err(ApiError::new("apps.server.stopped", "the app server is not running")),
+            ));
+            return outs;
+        };
         if let Some(timer) = server.idle.take() {
             self.timers.cancel(timer);
         }
@@ -641,7 +659,8 @@ impl Supervisor {
             move |message| {
                 if let Some(me) = me_log.upgrade() {
                     let outs = {
-                        let mut inner = me.inner.lock().unwrap();
+                        let mut inner =
+                            me.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         me.log_locked(&mut inner, &app_log, "info", message)
                     };
                     me.emit(outs);
@@ -748,7 +767,7 @@ impl Supervisor {
     /// At supervisor start: the `always` servers of enabled apps.
     pub(super) fn start_always_servers(&self) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let apps: Vec<String> = inner.catalog.packages.keys().cloned().collect();
             let mut outs = Vec::new();
             for app in apps {
@@ -761,55 +780,60 @@ impl Supervisor {
 
     pub(super) fn server_line(&self, app: &str, generation: u64, value: Value) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
-            if inner.servers.get(app).is_none_or(|s| s.generation != generation) {
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some((server_generation, server_stopping, server_process)) = inner
+                .servers
+                .get(app)
+                .filter(|s| s.generation == generation)
+                .map(|s| (s.generation, s.stopping, s.process.clone()))
+            else {
                 return;
-            }
+            };
             if Self::is_terminal_line(&value) {
-                let process = inner.servers[app].process.clone();
                 drop(inner);
-                self.terminal_line(app, &value).iter().for_each(|r| process.send(line(r)));
+                self.terminal_line(app, &value).iter().for_each(|r| server_process.send(line(r)));
                 return;
             }
             if super::relay::is_relay_line(&value) {
-                let generation = inner.servers[app].generation;
-                if inner.servers[app].stopping {
+                if server_stopping {
                     // An app being disabled or removed starts no Cloud call.
                     let reply = super::relay::stopping_reply(&value);
-                    inner.servers[app].process.send(line(&reply));
+                    server_process.send(line(&reply));
                     return;
                 }
-                match self.relay_line_locked(&mut inner, app, generation, &value) {
+                match self.relay_line_locked(&mut inner, app, server_generation, &value) {
                     Ok(outs) => {
                         drop(inner);
                         self.emit(outs);
                     }
-                    Err(reply) => inner.servers[app].process.send(line(&reply)),
+                    Err(reply) => server_process.send(line(&reply)),
                 }
                 return;
             }
-            if value["t"] == "host.request" {
+            if value.get("t").and_then(Value::as_str) == Some("host.request") {
                 // The scope is read under the lock; the folder checks run after it is released.
                 let allowed = Self::host_op_allowed(&inner, app, "cmux.host.link.get");
-                let process = inner.servers[app].process.clone();
                 drop(inner);
                 let (reply, refused) = self.host_request(app, allowed, &value);
-                process.send(line(&reply));
+                server_process.send(line(&reply));
                 if let Some(reason) = refused {
                     self.stop_for_unsafe_folder(app, &reason);
                 }
                 return;
             }
-            let server = inner.servers.get_mut(app).expect("current server");
-            match value["type"].as_str() {
+            let Some(server) = inner.servers.get_mut(app) else { return };
+            match value.get("type").and_then(Value::as_str) {
                 Some("result") => {
-                    let id = value["id"].as_str().unwrap_or_default();
+                    let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
                     server.user_ops.remove(id);
                     let Some(respond) = server.pending.remove(id) else { return };
-                    let result = if value["ok"] == true {
+                    let result = if value.get("ok").and_then(Value::as_bool) == Some(true) {
                         Ok(json!({ "value": value.get("result").cloned().unwrap_or(Value::Null) }))
                     } else {
-                        Err(ApiError::from_body(&value["error"], "command.failed"))
+                        Err(ApiError::from_body(
+                            value.get("error").unwrap_or(&Value::Null),
+                            "command.failed",
+                        ))
                     };
                     if let Some(crashes) = inner.server_crashes.get_mut(app) {
                         crashes.count = 0;
@@ -821,14 +845,14 @@ impl Supervisor {
                 }
                 Some("event") => {
                     // Events go out under their full name (`cmux.cloud.…`).
-                    let name = value["event"].as_str().unwrap_or_default();
+                    let name = value.get("event").and_then(Value::as_str).unwrap_or_default();
                     let name = match inner.catalog.packages.get(app) {
                         Some(package) => package.full_name(name),
                         None => name.to_string(),
                     };
                     vec![Out::Broadcast(json!({
                         "event": "apps-server-event", "app": app,
-                        "name": name, "data": value["data"],
+                        "name": name, "data": value.get("data").unwrap_or(&Value::Null),
                     }))]
                 }
                 _ => self.log_locked(
@@ -853,7 +877,7 @@ impl Supervisor {
         server.idle = Some(self.timers.schedule(after, move || {
             let Some(me) = me.upgrade() else { return };
             let outs = {
-                let mut inner = me.inner.lock().unwrap();
+                let mut inner = me.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 match inner.servers.get_mut(&app_id) {
                     Some(server)
                         if server.generation == generation && server.pending.is_empty() =>
