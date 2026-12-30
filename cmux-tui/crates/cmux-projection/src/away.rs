@@ -86,7 +86,7 @@ impl Away {
                     None
                 }
                 None => {
-                    state.number += 1;
+                    state.number = state.number.saturating_add(1);
                     state.back = false;
                     state.gathering = Some(BTreeSet::from([path.to_owned()]));
                     Some(state.number)

@@ -23,9 +23,11 @@ pub mod projection;
 pub mod projection_ns;
 pub mod wire_decimal;
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
 #[inline]
 fn hex_digit_lower(nibble: u8) -> u8 {
-    if nibble < 10 { b'0' + nibble } else { b'a' + (nibble - 10) }
+    HEX_LOWER.get(usize::from(nibble & 0x0f)).copied().unwrap_or(b'0')
 }
 
 /// Encodes a 32-byte digest into 64 lowercase ASCII hex bytes on the stack.
@@ -52,7 +54,7 @@ pub(crate) fn push_hex_lower(out: &mut String, bytes: &[u8]) {
                 *lo = hex_digit_lower(byte & 0x0f);
             }
         }
-        if let Some(hex_bytes) = stack.get(..chunk.len() * 2)
+        if let Some(hex_bytes) = stack.get(..chunk.len().saturating_mul(2))
             && let Ok(text) = std::str::from_utf8(hex_bytes)
         {
             out.push_str(text);

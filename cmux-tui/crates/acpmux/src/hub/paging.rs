@@ -826,6 +826,7 @@ impl Hub {
         }
         // Newest first; a slot a later (older) record made moot is empty.
         let mut found: Vec<Option<(EventRecord, usize)>> = Vec::new();
+        let mut joiner = super::chunk_join::ChunkJoiner::default();
         let mut held = 0usize;
         // A Codex command's updates each carry its whole output so far: without this, a few of
         // them fill the page (`store/superseded.rs`). Its prompts are read whatever the kinds: a
@@ -906,22 +907,10 @@ impl Hub {
                 | crate::store::SupersededVerdict::DropCurrent => None,
             };
             let (mut rec, rec_bytes) = filter.shape(rec, sized, over);
-            // A chunk of the stream the record after it goes on with joins it, within what the
-            // page and one record may still hold (`chunk_join.rs`); it takes no slot of `limit`.
-            if filter.join_chunks
-                && moot.is_none()
-                && let Some(Some((newer, newer_bytes))) = found.last_mut()
-            {
-                let page_room = max_bytes.map_or(usize::MAX, |max| max.saturating_sub(bytes));
-                let room = page_room
-                    .min(super::chunk_join::JOINED_TEXT_BYTES.saturating_sub(*newer_bytes));
-                match super::chunk_join::join(rec, newer, room) {
-                    Ok(grew) => {
-                        *newer_bytes += grew;
-                        bytes += grew;
-                        return true;
-                    }
-                    Err(back) => rec = back,
+            if filter.join_chunks && moot.is_none() {
+                match joiner.try_join_tail(rec, &mut found, &mut bytes, max_bytes) {
+                    None => return true,
+                    Some(back) => rec = back,
                 }
             }
             let moot_bytes = moot.and_then(|slot| found.get(slot)?.as_ref()).map_or(0, |(_, b)| *b);
@@ -932,6 +921,7 @@ impl Hub {
                 page.has_more = true;
                 return false;
             }
+            joiner.flush_tail(&mut found);
             if let Some(entry) = moot.and_then(|slot| found.get_mut(slot)) {
                 *entry = None;
             }
@@ -939,6 +929,7 @@ impl Hub {
             found.push(Some((rec, rec_bytes)));
             true
         })?;
+        joiner.flush_tail(&mut found);
         page.events = found.into_iter().rev().flatten().map(|(rec, _)| rec).collect();
         // Read back to the log's start with nothing left: the oldest match is the subagent's first.
         if proves

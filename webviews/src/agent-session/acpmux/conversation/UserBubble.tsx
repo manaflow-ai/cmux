@@ -43,6 +43,7 @@ import { useT } from "../i18n";
 import { imageLabel } from "../imageLabel";
 import { liftInlineImages, withoutDataUris } from "../inlineImages";
 import { PendingDelivery } from "./PromptDelivery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { resendsItself, usePendingShown } from "./promptDeliveryModel";
 import { ImageIcon, Pencil } from "./icons";
 import { Button } from "../../../ui/Button";
@@ -692,8 +693,31 @@ export function PromptEditor({
   useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;
-    element.style.height = "auto";
-    element.style.height = `${element.scrollHeight}px`;
+    const doc = element.ownerDocument;
+    const sizeField = () => {
+      const current = field.current;
+      if (!current || isPageHidden(doc)) return false;
+      current.style.height = "auto";
+      current.style.height = `${current.scrollHeight}px`;
+      return true;
+    };
+    if (sizeField()) return;
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      sizeField();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [value]);
   const ready = canSend && !sending && value.trim() !== "";
   const send = () => {

@@ -1,3 +1,4 @@
+import { isPageHidden } from "../ui/visibleInterval";
 // The diff tab's Revert and hunk Stage (D3, the Codex Review pane's): the host's
 // `cmux.diff.git.discard`, `.discardHunk`, `.undoDiscard`, `.stageHunk` and `.unstageHunk`
 // (DiffPageProvider+Revert.swift, +Git.swift). The host runs each in the tab's own repository,
@@ -185,6 +186,9 @@ export function hunkAnchorRow(
       : file.querySelector(`[data-line-type="change-addition"][data-line="${first.additions}"]`);
   if (!delRow) return addRow ?? undefined;
   if (!addRow) return delRow;
+  if (isPageHidden(delRow.ownerDocument)) {
+    return (delRow.compareDocumentPosition(addRow) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 ? delRow : addRow;
+  }
   return delRow.getBoundingClientRect().top <= addRow.getBoundingClientRect().top ? delRow : addRow;
 }
 

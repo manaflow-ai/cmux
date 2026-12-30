@@ -4,6 +4,7 @@ import { Button } from "../../../ui/Button";
 import { DrivenList, DrivenRow } from "../../../ui/DrivenList";
 import { cx } from "../../../ui/cx";
 import { focusRoute } from "../../../ui/focusRoute";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { Input } from "../../../ui/Input";
 import { Popover } from "../../../ui/Popover";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
@@ -388,7 +389,8 @@ function ProviderOptions({
                 const id = gridStep(active, event.key);
                 if (id) {
                   setHighlight(id);
-                  document.getElementById(optionId(id))?.scrollIntoView?.({ block: "nearest" });
+                  const doc = event.currentTarget.ownerDocument;
+                  if (!isPageHidden(doc)) doc.getElementById(optionId(id))?.scrollIntoView?.({ block: "nearest" });
                 }
               } else if (choices.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
                 event.preventDefault();
@@ -396,7 +398,8 @@ function ProviderOptions({
                 const next = event.key === "ArrowDown" ? current + 1 : current < 0 ? choices.length - 1 : current - 1;
                 const id = choices[(next + choices.length) % choices.length]!;
                 setHighlight(id);
-                document.getElementById(optionId(id))?.scrollIntoView?.({ block: "nearest" });
+                const doc = event.currentTarget.ownerDocument;
+                if (!isPageHidden(doc)) doc.getElementById(optionId(id))?.scrollIntoView?.({ block: "nearest" });
               }
             }}
           />
