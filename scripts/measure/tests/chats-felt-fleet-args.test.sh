@@ -30,6 +30,29 @@ fast = [dict(r, p99_ms=8.1, missed=0, refresh_ms=8.33) for r in rows]
 b = f.bounds({"rows": fast, "drive_scroll": True, "facts": {"any_120hz": True}})
 assert b[k]["met"] is True and "why" not in b[k], b[k]
 assert "unreadable" in b["jump_to_bottom<100ms"]
+# jump-to-bottom: the page's jump.to_visible p95 per size, judged against 100 ms and 1.2x the 1k chat's; none is null.
+drove_j = {"ok": True, "result": {"ends": 20, "scroll_events_in_window": 600}}
+def jpage(p95, timed_out=0):
+    samples = [{"frames": 3, "to_visible": p95}] * 19 + ([{"frames": 300, "timed_out": True}] * timed_out)
+    return {"ok": True, "result": {"jump": {"jumps": 19 + timed_out, "shown": 19, "timed_out": timed_out, "samples": samples,
+                                            "to_visible": {"p50_ms": p95 - 10, "p95_ms": p95, "p99_ms": p95, "max_ms": p95}}}}
+j1k = f.jump_reading("t1", ok_j := {"ok": True, "result": {"running": True}}, drove_j, jpage(40.0))
+assert j1k["p95_ms"] == 40.0 and j1k["p50_ms"] == 30.0 and len(j1k["samples"]) == 19 and "unreadable" not in j1k, j1k
+j1m = f.jump_reading("t2", ok_j, drove_j, jpage(60.0))
+jnone = f.jump_reading("t3", ok_j, {"ok": True, "result": {"ends": 0}}, jpage(5.0))
+assert jnone["p95_ms"] is None and jnone["unreadable"] == "no End reached the chat page", jnone
+jblind = f.jump_reading("t4", ok_j, drove_j, {"ok": True, "result": {"jump": {"jumps": 20, "shown": 0, "to_visible": None}}})
+assert jblind["p95_ms"] is None and "no jump show" in jblind["unreadable"], jblind
+jr = {"rows": [{"size": 1000, "jump_to_bottom": j1k}, {"size": 1000000, "jump_to_bottom": j1m}]}
+rep = f.jump_report(jr)
+assert rep["1000"]["ratio_to_1k"] == 1.0 and rep["1000000"]["ratio_to_1k"] == 1.5 and rep["1000"]["samples"], rep
+b = f.bounds(dict(jr, jump_to_bottom=rep))
+a, m = b["jump_to_bottom_p95<100ms @1000 rows"], b["jump_to_bottom_p95<100ms @1000000 rows"]
+assert a["reading"] == 40.0 and a["met"] is True, a
+assert m["reading"] == 60.0 and m["ratio_met"] is False and m["met"] is False, m
+late = f.jump_report({"rows": [{"size": 1000, "jump_to_bottom": f.jump_reading("t5", ok_j, drove_j, jpage(40.0, 1))}]})
+assert f.bounds({"rows": [], "jump_to_bottom": late})["jump_to_bottom_p95<100ms @1000 rows"]["met"] is False
+assert f.jump_report({"rows": [{"size": 1000}]}) is None
 # Zero frames is no reading (exit 5), never a pass.
 run = lambda n: {"intervals": n}
 assert f.no_frames({"rows": [{"size": 1000, "runs": [run(120)]}, {"size": 100000, "runs": [run(90)]}]}) is None
@@ -85,4 +108,4 @@ assert "unreadable" in f.bounds({"rows": rows, "drive_scroll": True})["key_to_gl
 assert f.find_tab({"result": {"session": "s", "tab": "tab-9"}}) == "tab-9" and f.find_tab({"x": [1]}) is None
 PY
 grep -q 'sys.exit(5)' "$root/scripts/measure/chats-felt-nightly.sh" || { echo "chats-felt-nightly.sh lost its no-frames exit 5" >&2; exit 1; }
-echo "ok: chats-felt-nightly --fleet refuses off the fleet; a 60 Hz panel never passes a frame bound; a drive that never scrolled is unreadable; zero frames exits 5; key-to-glyph is judged per size and no key is null"
+echo "ok: chats-felt-nightly --fleet refuses off the fleet; a 60 Hz panel never passes a frame bound; a drive that never scrolled is unreadable; zero frames exits 5; key-to-glyph and jump-to-bottom are judged per size and none is null"

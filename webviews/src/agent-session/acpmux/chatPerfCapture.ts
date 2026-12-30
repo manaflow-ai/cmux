@@ -19,7 +19,7 @@
 import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
 import { isPageHidden } from "../../ui/visibleInterval";
 import { type FrameOwners, startFrameOwners } from "./frameOwners";
-import { acpmuxPerf, type AcpmuxPerf, percentile, round2, summary, typingSummary } from "./perf";
+import { acpmuxPerf, type AcpmuxPerf, jumpSummary, percentile, round2, summary, typingSummary } from "./perf";
 import { browserShiftEnv, type RenderReport, type ShiftReport, ShiftSampler, startRenderCounts } from "./renderCounts";
 
 /** The record kinds the capture reports apart; any other kind is `other`. */
@@ -534,6 +534,8 @@ export class ChatPerfCapture {
     // Keys typed into the composer in the window: keydown to after the frame that drew it (perf.ts).
     const perf = env.perf;
     const typedBefore = perf?.typingPushed ?? 0;
+    // Go-to-latest keys (End, Cmd-Down) outside a field in the window: keydown to the frame the latest row shows (perf.ts timeJump).
+    const jumpsBefore = perf?.jumpsPushed ?? 0;
     if (perf && !perf.enabled) {
       perf.enable();
       cleanups.push(() => perf.disable());
@@ -675,6 +677,7 @@ export class ChatPerfCapture {
         transcript: shown?.() ?? { rows: null, events: null },
         records: { ...arrivalSummary(arrivals), unpainted },
         typing: perf ? typingReport(perf.typingAfter(typedBefore)) : null,
+        jump: perf ? jumpSummary(perf.jumpsAfter(jumpsBefore)) : null,
         owners: ownerReport,
       };
     } finally {
