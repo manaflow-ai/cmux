@@ -2640,8 +2640,7 @@ async fn dispatch_method(
         | "_acpmux/place_undo"
         | "_acpmux/place_get"
         | "_acpmux/place_cancel") => super::place_set::route(hub, m, &params).await,
-        // Where a new Auto chat runs, from this machine's budget: the same clients as
-        // `_acpmux/place` (its reason names this machine's numbers).
+        // Auto chat placement (local unix socket / app pane only).
         method::MUX_PLACE_CHAT if !matches!(conn.origin, Origin::Local | Origin::LocalApp) => {
             Err(RpcError::invalid_params(
                 "_acpmux/place_chat answers on this machine's unix socket and the app's own pane only",

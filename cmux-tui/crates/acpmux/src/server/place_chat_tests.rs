@@ -470,3 +470,61 @@ fn place_chat_ranks_healthy_peers_and_respects_caller_headroom_and_registry_hold
     );
     assert_eq!(held["placement"], json!({"at": "there", "place": "devbox-3"}));
 }
+
+#[test]
+fn place_chat_ignores_peers_with_expired_or_failed_health_readings() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo.path().join(".git")).unwrap();
+    write_repo_setup(repo.path(), r#"{"placement":{"prefer":"devbox"}}"#);
+    let params = json!({
+        "where": "auto",
+        "cwd": repo.path().to_str().unwrap(),
+        "targets": []
+    });
+    let now_ms = crate::store::now_ms();
+    let stale_ms = now_ms.saturating_sub(crate::placement::reach::STALE_MS + 60_000);
+    let fresh_ms = now_ms.saturating_sub(10_000);
+
+    let stale_peer = json!({
+        "name": "devbox-stale",
+        "connected": true,
+        "state": "connected",
+        "healthAt": stale_ms,
+        "health": {"pressure": {"ok": true, "over": [], "cores": 16}}
+    });
+    let failed_peer = json!({
+        "name": "devbox-failed",
+        "connected": true,
+        "state": "connected",
+        "healthAt": fresh_ms,
+        "healthFailedAt": now_ms,
+        "health": {"pressure": {"ok": true, "over": [], "cores": 16}}
+    });
+    let fresh_peer = json!({
+        "name": "devbox-fresh",
+        "connected": true,
+        "state": "connected",
+        "healthAt": fresh_ms,
+        "health": {"pressure": {"ok": true, "over": [], "cores": 16}}
+    });
+
+    // Only stale/failed peers -> falls back cleanly to local budget decision.
+    let no_fresh = super::place_chat_decision_with_peers(
+        &params,
+        within(),
+        &[stale_peer.clone(), failed_peer.clone()],
+        Some("devbox-stale"),
+    );
+    assert_eq!(no_fresh["placement"], json!({"at": "here"}));
+    assert_eq!(no_fresh["reason"], json!({"code": "within_budget", "level": "normal"}));
+
+    // Fresh peer is picked over stale/failed peers even if stale peer is default_machine.
+    let picked = super::place_chat_decision_with_peers(
+        &params,
+        within(),
+        &[stale_peer, failed_peer, fresh_peer],
+        Some("devbox-stale"),
+    );
+    assert_eq!(picked["placement"], json!({"at": "there", "place": "devbox-fresh"}));
+    assert_eq!(picked["reason"], json!({"code": "repo_manifest", "prefer": "devbox"}));
+}
