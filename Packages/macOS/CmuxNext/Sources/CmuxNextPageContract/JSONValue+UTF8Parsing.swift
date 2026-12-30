@@ -78,7 +78,7 @@ private nonisolated struct UTF8JSONParser {
             return .object([:])
         }
         var members: [String: JSONValue] = [:]
-        while true {
+        while index < count {
             skipWhitespace()
             guard index < count, buffer[index] == 0x22 else { throw Self.corrupt() }
             let key = try parseString()
@@ -99,6 +99,7 @@ private nonisolated struct UTF8JSONParser {
             }
             throw Self.corrupt()
         }
+        throw Self.corrupt()
     }
 
     private mutating func parseArray(depth: Int) throws -> JSONValue {
@@ -111,7 +112,7 @@ private nonisolated struct UTF8JSONParser {
             return .array([])
         }
         var items: [JSONValue] = []
-        while true {
+        while index < count {
             items.append(try parseValue(depth: depth))
             skipWhitespace()
             guard index < count else { throw Self.corrupt() }
@@ -126,6 +127,7 @@ private nonisolated struct UTF8JSONParser {
             }
             throw Self.corrupt()
         }
+        throw Self.corrupt()
     }
 
     private mutating func parseString() throws -> String {
