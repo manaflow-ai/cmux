@@ -232,5 +232,114 @@ class KillLivenessGuardProcTests(unittest.TestCase):
             self.assertEqual(snap.holders, {"p55": {10, 20}, "s100": {10}, "s101": {20}})
 
 
+class Wave149PrFastPathParallelTests(unittest.TestCase):
+    def test_ios_fast_verdict_reuse_overlaps_inputs_digest_and_status_fetch(self):
+        import threading
+        import ios_fast_verdict as ifv
+
+        barrier = threading.Barrier(2, timeout=3.0)
+        digest_hex = "a1b2c3d4e5f6"
+        head_oid = "f" * 40
+
+        def fake_digest(result):
+            barrier.wait()
+            return digest_hex
+
+        def fake_fetch_statuses(repo, sha, token):
+            barrier.wait()
+            return [{"context": ifv.STATUS_CONTEXT, "state": "success",
+                     "description": f"Passed: [inputs {digest_hex}] ok"}]
+
+        base_plan = {"run": True, "tests": ["DemoTests"], "build": False, "app": True, "proof": True, "why": ["x"]}
+        with mock.patch.object(ifv, "inputs_digest", side_effect=fake_digest), \
+                mock.patch.object(ifv, "head_sha", return_value=head_oid), \
+                mock.patch.object(ifv, "_fetch_statuses", side_effect=fake_fetch_statuses):
+            out = ifv.reuse(base_plan, env={"REPO": "manaflow-ai/cmux", "GH_TOKEN": "tok"})
+        self.assertFalse(out["run"])
+        self.assertTrue(out["reused"])
+        self.assertEqual(out["inputs"], digest_hex)
+
+    def test_same_head_compile_wait_overlaps_run_job_lists_and_job_polls(self):
+        import io
+        import threading
+        import same_head_compile_wait as shcw
+
+        list_barrier = threading.Barrier(2, timeout=3.0)
+        poll_barrier = threading.Barrier(2, timeout=3.0)
+
+        def fake_get(path):
+            if "/actions/runs?" in path:
+                return {"workflow_runs": [
+                    {"id": 10, "event": "pull_request"},
+                    {"id": 11, "event": "pull_request"},
+                    {"id": 99, "event": "pull_request"},
+                ]}
+            if "/jobs?filter=latest" in path:
+                list_barrier.wait()
+                rid = int(path.split("/runs/")[1].split("/")[0])
+                return {"jobs": [{"id": rid * 10, "name": f"gate / {shcw.JOB}", "status": "in_progress"}]}
+            if "/actions/jobs/" in path:
+                poll_barrier.wait()
+                return {"status": "completed", "conclusion": "success"}
+            raise AssertionError(path)
+
+        found = shcw.in_flight("manaflow-ai/cmux", "a" * 40, 50, shcw.JOB, get=fake_get)
+        self.assertEqual([j["id"] for j in found], [100, 110])
+        with mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(shcw.wait("manaflow-ai/cmux", found, 300, 10, get=fake_get,
+                                       sleep=lambda _s: None, clock=lambda: 0.0), "finished")
+
+    def test_cmux_machine_channel_pr_head_earlier_head_keys_run_concurrently(self):
+        import io
+        import threading
+        import cmux_machine_channel_pr_head as prh
+
+        key_barrier = threading.Barrier(2, timeout=3.0)
+        sha1, sha2 = "1" * 40, "2" * 40
+
+        def fake_api(path):
+            if "/runs?branch=" in path:
+                return {"workflow_runs": [
+                    {"id": 200, "head_sha": sha1},
+                    {"id": 199, "head_sha": sha2},
+                ]}
+            if "/artifacts?" in path:
+                return {"artifacts": [{"name": f"p-cmux-tui-{t}", "expired": False} for t in prh.TARGETS]}
+            raise AssertionError(path)
+
+        def fake_key(rev):
+            key_barrier.wait()
+            return "match-key" if rev == sha2 else "other-key"
+
+        with mock.patch("sys.stderr", io.StringIO()):
+            hit = prh.earlier_head_run(fake_api, "lane/x", "0" * 40, "match-key", "p-", fake_key)
+        self.assertEqual(hit, 199)
+
+    def test_cmux_machine_channel_latency_workflow_ids_pages_concurrently(self):
+        import threading
+        import cmux_machine_channel_latency as mcl
+
+        page_barrier = threading.Barrier(2, timeout=3.0)
+        pad = [{"id": i, "path": f".git" + f"hub/workflows/other-{i}.yml"} for i in range(100)]
+
+        def fake_api(path):
+            if "&page=1" in path:
+                return {"total_count": 250, "workflows": pad}
+            if "&page=2" in path:
+                page_barrier.wait()
+                return {"total_count": 250, "workflows": [
+                    {"id": 1001, "path": ".git" + "hub/workflows/cmux-machine-channel.yml"},
+                    *pad[1:],
+                ]}
+            if "&page=3" in path:
+                page_barrier.wait()
+                return {"total_count": 250, "workflows": [{"id": 1002, "path": ".git" + "hub/workflows/cmux-tui-artifacts.yml"}]}
+            raise AssertionError(path)
+
+        with mock.patch.object(mcl, "api", side_effect=fake_api):
+            ids = mcl.workflow_ids()
+        self.assertEqual(ids, {1001: "cmux-machine-channel.yml", 1002: "cmux-tui-artifacts.yml"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

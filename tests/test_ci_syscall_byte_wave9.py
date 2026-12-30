@@ -146,5 +146,157 @@ class SwiftLinuxInventoryWave9Tests(unittest.TestCase):
             self.assertTrue(sli._has_any_swift(root))
 
 
+class Wave150LanderQueueAndHotspotParallelTests(unittest.TestCase):
+    def test_merged_compile_gate_overlaps_pr_and_tip_reads_and_batches_cat_file(self):
+        import threading
+        import merged_compile_gate as mcg
+
+        init_barrier = threading.Barrier(2, timeout=3.0)
+        head, merge, tip = "a" * 40, "b" * 40, "c" * 40
+
+        def fake_api(route):
+            if route == "repos/manaflow-ai/cmux/pulls/7":
+                init_barrier.wait()
+                return {"head": {"sha": head}, "merge_commit_sha": merge, "mergeable": True}
+            if route == "repos/manaflow-ai/cmux/branches/feat-cmux-next":
+                if not init_barrier.broken:
+                    try:
+                        init_barrier.wait()
+                    except threading.BrokenBarrierError:
+                        pass
+                return {"commit": {"sha": tip}}
+            if route == f"repos/manaflow-ai/cmux/commits/{merge}":
+                return {"parents": [{"sha": tip}, {"sha": head}]}
+            raise AssertionError(route)
+
+        verdict = mcg.check_once(
+            "manaflow-ai/cmux", 7, head, "feat-cmux-next", ["Packages/macOS/CmuxNext/Sources/A.swift"],
+            api=fake_api, compile_check=lambda _args: (0, "compile check app: passed\n"),
+        )
+        self.assertEqual(verdict["verdict"], "pass")
+
+        # Merger.merge_tree() verifies both tip & head in 1 batched `cat-file --batch-check` call.
+        cat_file_calls = []
+
+        class StubMerger(mcg.Merger):
+            def git(self, *args, timeout=300, env=None, input=None):
+                if args[:2] == ("cat-file", "--batch-check"):
+                    cat_file_calls.append(input)
+                    return mock.Mock(returncode=0, stdout=f"{tip} commit 100\n{head} commit 100\n", stderr="")
+                if args[:1] == ("fetch",):
+                    return mock.Mock(returncode=0, stdout="", stderr="")
+                if args[:2] == ("rev-parse", "--is-shallow-repository"):
+                    return mock.Mock(returncode=0, stdout="false\n", stderr="")
+                if args[:2] == ("merge-tree", "--write-tree"):
+                    return mock.Mock(returncode=0, stdout="d" * 40 + "\n", stderr="")
+                raise AssertionError(args)
+
+        tree = StubMerger("/tmp/fake").merge_tree(7, "feat-cmux-next", tip, head)
+        self.assertEqual(tree, "d" * 40)
+        self.assertEqual(len(cat_file_calls), 1)
+        self.assertIn(f"{tip}^{{commit}}\n", cat_file_calls[0])
+        self.assertIn(f"{head}^{{commit}}\n", cat_file_calls[0])
+
+    def test_shed_superseded_runs_queued_runs_pages_concurrently(self):
+        import datetime as dt
+        import threading
+        import shed_superseded_runs as shed
+
+        page_barrier = threading.Barrier(2, timeout=3.0)
+        gh = shed.GitHub("manaflow-ai/cmux", "tok")
+        start = dt.datetime(2026, 12, 29, 0, 0, 0, tzinfo=dt.timezone.utc)
+        end = start + dt.timedelta(hours=1)
+
+        def fake_page(lo, hi, page, status="queued"):
+            if page == 1:
+                return {"total_count": 250, "workflow_runs": [{"id": i} for i in range(100)]}
+            page_barrier.wait()
+            if page == 2:
+                return {"total_count": 250, "workflow_runs": [{"id": 100 + i} for i in range(100)]}
+            if page == 3:
+                return {"total_count": 250, "workflow_runs": [{"id": 200 + i} for i in range(50)]}
+            raise AssertionError(page)
+
+        with mock.patch.object(gh, "_page", side_effect=fake_page):
+            runs, failed = gh.queued_runs(start, end)
+        self.assertEqual(failed, 0)
+        self.assertEqual(len(runs), 250)
+
+    def test_conflict_hotspots_cmd_fetch_and_cmd_split_run_concurrently(self):
+        import argparse
+        import datetime as dt
+        import io
+        import json
+        import threading
+        import conflict_hotspots as ch
+
+        fetch_barrier = threading.Barrier(2, timeout=3.0)
+
+        def fake_subp_run(cmd, **kw):
+            fetch_barrier.wait()
+            q = cmd[-1]
+            data = {}
+            for num in (10, 20):
+                if f"p{num}:" in q:
+                    data[f"p{num}"] = {
+                        "number": num, "createdAt": "2026-12-28T00:00:00Z", "mergedAt": "2026-12-28T01:00:00Z",
+                        "baseRefName": "feat-cmux-next", "commits": {"totalCount": 1, "nodes": []},
+                    }
+            return mock.Mock(returncode=0, stdout=json.dumps({"data": {"repository": data, "rateLimit": {"cost": 1}}}), stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "prs.json"
+            args = argparse.Namespace(repo="manaflow-ai/cmux", git_dir=tmp, ref="HEAD", days=7, batch=1, out=str(out_path))
+            fake_commits = [{"pr": 10}, {"pr": 20}]
+            with mock.patch.object(ch, "first_parent_log", return_value=fake_commits), \
+                    mock.patch.object(ch.subprocess, "run", side_effect=fake_subp_run), \
+                    mock.patch("sys.stderr", io.StringIO()):
+                ch.cmd_fetch(args)
+            saved = json.loads(out_path.read_text())
+            self.assertEqual(sorted(saved.keys()), ["10", "20"])
+
+            # cmd_split replays multiple PRs touching a file concurrently.
+            split_barrier = threading.Barrier(2, timeout=3.0)
+            now_ts = int(dt.datetime.now(dt.timezone.utc).timestamp())
+            history = [
+                {"sha": "1" * 40, "parent": "0" * 40, "time": now_ts - 100, "pr": 10, "files": ["a.txt"]},
+                {"sha": "2" * 40, "parent": "1" * 40, "time": now_ts - 50, "pr": 20, "files": ["a.txt"]},
+            ]
+            split_args = argparse.Namespace(git_dir=tmp, ref="HEAD", prs=str(out_path), file=["a.txt"], days=7, lookback=7)
+
+            def fake_replay(_gd, _p, _s, _b):
+                split_barrier.wait()
+                return ["a.txt"]
+
+            buf = io.StringIO()
+            with mock.patch.object(ch, "first_parent_log", return_value=history), \
+                    mock.patch.object(ch, "replay", side_effect=fake_replay), \
+                    mock.patch.object(ch, "git", return_value=mock.Mock(stdout="5\t0\ta.txt\n")), \
+                    mock.patch("sys.stdout", buf):
+                ch.cmd_split(split_args)
+            self.assertIn("2 PRs, 2 conflict in replay; 2 of those only added lines", buf.getvalue())
+
+    def test_nightly_sign_admit_pages_fetches_remaining_pages_concurrently(self):
+        import threading
+        import nightly_sign_admit as nsa
+
+        page_barrier = threading.Barrier(2, timeout=3.0)
+        gh = nsa.GitHub("tok")
+
+        def fake_get(path):
+            if "&page=1" in path:
+                return {"total_count": 250, "jobs": [{"id": i} for i in range(100)]}
+            page_barrier.wait()
+            if "&page=2" in path:
+                return {"total_count": 250, "jobs": [{"id": 100 + i} for i in range(100)]}
+            if "&page=3" in path:
+                return {"total_count": 250, "jobs": [{"id": 200 + i} for i in range(50)]}
+            raise AssertionError(path)
+
+        with mock.patch.object(gh, "get", side_effect=fake_get):
+            jobs = gh.pages("/repos/manaflow-ai/cmux/actions/runs/1/jobs", "jobs")
+        self.assertEqual(len(jobs), 250)
+
+
 if __name__ == "__main__":
     unittest.main()

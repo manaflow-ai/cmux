@@ -477,5 +477,36 @@ class RustParityPrismCacheTests(unittest.TestCase):
             self.assertFalse(ctv.prism_parity_check(repo, "notices", "", state, env=env))
 
 
+    def test_rust_check_mode_cross_commit_isolation_and_invalidation(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="ctv-w26-") as td:
+            root = Path(td)
+            repo, _base1, _head1 = self._init_repo(root / "repo")
+            (repo / "Native" / "OptChat" / "optchat-chief" / "src").mkdir(parents=True)
+            (repo / "Native" / "OptChat" / "optchat-chief" / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "cmux-tui-base-red.tsv").write_text("# empty\n", encoding="utf-8")
+            _commit(repo, "seed rust-check inputs")
+
+            sock = root / "p.sock"
+            srv = _FakePrismd(sock)
+            self.addCleanup(srv.close)
+            env = {"PRISM_DAEMON_SOCKET": str(sock)}
+            state = root / "state.json"
+
+            ex_clippy = "mode=clippy|filter=|shard=|scope=|test_scope=|day="
+            ex_test = "mode=test|filter=cmux_link::|shard=|scope=cmux-tui:lib|test_scope=-p cmux-tui --lib|day=2026-12-29"
+            self.assertFalse(ctv.prism_parity_check(repo, "rust-check", "", state, extra=ex_clippy, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            # Unrelated docs/ commit still hits clippy; different mode/filter/shard misses!
+            (repo / "docs" / "note.md").write_text("unrelated-rc\n", encoding="utf-8")
+            _commit(repo, "unrelated docs rc")
+            self.assertTrue(ctv.prism_parity_check(repo, "rust-check", "", state, extra=ex_clippy, env=env))
+            self.assertFalse(ctv.prism_parity_check(repo, "rust-check", "", state, extra=ex_test, env=env))
+
+            # Editing cmux-tui/ or optchat-chief invalidates rust-check!
+            (repo / "Native" / "OptChat" / "optchat-chief" / "src" / "main.rs").write_text("fn main() { let _ = 1; }\n", encoding="utf-8")
+            _commit(repo, "edit optchat-chief")
+            self.assertFalse(ctv.prism_parity_check(repo, "rust-check", "", state, extra=ex_clippy, env=env))
+
+
 if __name__ == "__main__":
     unittest.main()

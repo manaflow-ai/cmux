@@ -1215,6 +1215,21 @@ _PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/ci/cargo_test_verdict.py",
         "scripts/ci/feat-parity-check.sh",
     ),
+    "rust-check": (
+        "cmux-tui",
+        "Native/OptChat/optchat-chief",
+        "ghostty-next",
+        ".cargo/config.toml",
+        ".go-version",
+        "go.mod",
+        "scripts/cmux-next/rust_panic_ratchet.py",
+        "scripts/cmux-next/rust-panic-baseline.json",
+        "plans/cmux-next/rust-panic-free.md",
+        "scripts/ci/cmux-tui-rust-check.sh",
+        "scripts/ci/cmux-tui-fmt.sh",
+        "scripts/ci/cmux-tui-base-red.tsv",
+        "scripts/ci/cargo_test_verdict.py",
+    ),
 }
 
 
@@ -1582,6 +1597,7 @@ def _prism_parity_key(
         "web",
         "cef-shim-cpp",
         "notices",
+        "rust-check",
     )
     extra_closure_paths: list[str] = []
     if mode == "host-identity":

@@ -39,6 +39,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -132,9 +133,34 @@ class GitHub:
             raise Refused(f"GitHub API {path} failed: {error}") from error
 
     def pages(self, path: str, key: str | None) -> list:
-        items: list = []
         sep = "&" if "?" in path else "?"
-        for page in range(1, 51):
+        first = self.get(f"{path}{sep}per_page={PER_PAGE}&page=1")
+        chunk = first if key is None else (first or {}).get(key, [])
+        if not isinstance(chunk, list):
+            raise Refused(f"GitHub API {path} returned no list")
+        items = list(chunk)
+        if len(chunk) < PER_PAGE:
+            return items
+        total = first.get("total_count") if (key is not None and isinstance(first, dict)) else None
+        if isinstance(total, int) and total > PER_PAGE:
+            total_pages = math.ceil(total / PER_PAGE)
+            if total_pages > 50:
+                raise Refused(f"GitHub API {path} has more than 50 pages")
+            rest_pages = list(range(2, total_pages + 1))
+            if len(rest_pages) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(rest_pages))) as pool:
+                    rest_data = list(pool.map(lambda p: self.get(f"{path}{sep}per_page={PER_PAGE}&page={p}"), rest_pages))
+            else:
+                rest_data = [self.get(f"{path}{sep}per_page={PER_PAGE}&page={rest_pages[0]}")] if rest_pages else []
+            for data in rest_data:
+                part = (data or {}).get(key, [])
+                if not isinstance(part, list):
+                    raise Refused(f"GitHub API {path} returned no list")
+                items.extend(part)
+                if len(part) < PER_PAGE:
+                    return items
+            return items
+        for page in range(2, 51):
             data = self.get(f"{path}{sep}per_page={PER_PAGE}&page={page}")
             chunk = data if key is None else (data or {}).get(key, [])
             if not isinstance(chunk, list):

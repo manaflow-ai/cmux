@@ -220,6 +220,27 @@ root="$(pwd -P)"
 # Resolved before any cd: BASH_SOURCE is relative when the step runs
 # `bash scripts/ci/cmux-tui-rust-check.sh` from the repo root.
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+rust_check_prism_state=""
+case "$mode" in
+  fmt|clippy|test|all|terminal|panic|api-compat|rd-host|optchat-chief)
+    if [[ -z "${affected_base:-}" && -e "$root/.git" && -f "$script_dir/cargo_test_verdict.py" ]]; then
+      rc_prism_day=""
+      case "$mode" in test|all|terminal) rc_prism_day="$(date -u +%F)" ;; esac
+      rc_prism_extra="mode=$mode|filter=$filter|shard=$shard|scope=$crate_scope|test_scope=${test_scope[*]-}|day=$rc_prism_day"
+      rust_check_prism_state="$(mktemp "${TMPDIR:-/tmp}/rust-check-prism-state.XXXXXX")"
+      if python3 -I "$script_dir/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode rust-check --extra "$rc_prism_extra" \
+        --state "$rust_check_prism_state"; then
+        echo "=== cmux-tui-rust-check summary (mode $mode${filter:+, filter $filter}${shard:+, shard $shard}, prismd)"
+        printf '%-28s %-22s %s\n' step result seconds
+        printf '%-28s %-22s %s\n' "$mode" "pass (prismd)" "0"
+        echo "cmux-tui-rust-check: green"
+        rm -f "$rust_check_prism_state"
+        exit 0
+      fi
+    fi
+    ;;
+esac
 # Public CI keeps the step-private target directory. HQ marks managed workers
 # with CMUX_FLEET_WORKER_TRUSTED and supplies this reviewed resolver so the
 # pinned cmux-tui toolchain can reuse a stable target directory.
@@ -977,8 +998,12 @@ finish() {
   if [[ "$first_rc" -ne 0 ]]; then
     echo "cmux-tui-rust-check: RED (first red step exit $first_rc)"
   else
+    if [[ -n "${rust_check_prism_state:-}" && -s "${rust_check_prism_state:-}" && -f "$script_dir/cargo_test_verdict.py" ]]; then
+      python3 -I "$script_dir/cargo_test_verdict.py" prism-record --repo "$root" --state "$rust_check_prism_state" >/dev/null 2>&1 || true
+    fi
     echo "cmux-tui-rust-check: green"
   fi
+  [[ -z "${rust_check_prism_state:-}" ]] || rm -f "$rust_check_prism_state"
   exit "$first_rc"
 }
 if [[ "$mode" == optchat-chief ]]; then

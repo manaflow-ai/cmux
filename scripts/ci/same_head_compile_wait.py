@@ -22,6 +22,7 @@ tests/test_ci_same_head_compile_wait.py.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import sys
@@ -55,13 +56,25 @@ def read(path: str) -> dict | None:
 
 def in_flight(repo: str, sha: str, run_id: int, suffix: str, get: Callable[[str], dict | None] = read) -> list[dict]:
     """The running jobs named ...SUFFIX of OLDER in-progress pull_request runs on SHA."""
-    found = []
     runs = get(f"/repos/{repo}/actions/runs?head_sha={sha}&status=in_progress&per_page=100") or {}
-    for run in runs.get("workflow_runs") or []:
-        if run.get("event") != "pull_request" or not isinstance(run.get("id"), int) or run["id"] >= run_id:
-            continue
-        jobs = get(f"/repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100") or {}
-        for job in jobs.get("jobs") or []:
+    older = [
+        run for run in runs.get("workflow_runs") or []
+        if run.get("event") == "pull_request" and isinstance(run.get("id"), int) and run["id"] < run_id
+    ]
+    if len(older) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(older))) as pool:
+            job_lists = list(pool.map(
+                lambda r: (get(f"/repos/{repo}/actions/runs/{r['id']}/jobs?filter=latest&per_page=100") or {}).get("jobs") or [],
+                older,
+            ))
+    else:
+        job_lists = [
+            (get(f"/repos/{repo}/actions/runs/{r['id']}/jobs?filter=latest&per_page=100") or {}).get("jobs") or []
+            for r in older
+        ]
+    found = []
+    for run, jobs in zip(older, job_lists):
+        for job in jobs:
             if str(job.get("name", "")).endswith(suffix) and job.get("status") == "in_progress":
                 found.append({"id": job["id"], "run": run["id"], "name": job["name"], "url": job.get("html_url", "")})
     return found
@@ -73,9 +86,13 @@ def wait(repo: str, jobs: list[dict], max_wait: float, interval: float, get: Cal
     end = clock() + max_wait
     left = list(jobs)
     while left:
+        if len(left) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(left))) as pool:
+                statuses = list(pool.map(lambda j: get(f"/repos/{repo}/actions/jobs/{j['id']}"), left))
+        else:
+            statuses = [get(f"/repos/{repo}/actions/jobs/{left[0]['id']}")]
         done = []
-        for job in left:
-            now = get(f"/repos/{repo}/actions/jobs/{job['id']}")
+        for job, now in zip(left, statuses):
             if now is None or now.get("status") == "completed":
                 done.append(job)
                 print(f"same-head compile wait: run {job['run']}'s compile ended "

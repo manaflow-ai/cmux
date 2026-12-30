@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -74,10 +75,29 @@ def is_build(name: str) -> bool:
 def workflow_ids() -> dict[int, str]:
     """Numeric ids of WORKFLOWS (by file name a workflow absent from main 404s; by id it lists)."""
     ids: dict[int, str] = {}
-    for page in range(1, 11):
-        wfs = api(f"actions/workflows?per_page=100&page={page}").get("workflows", [])
+    first = api("actions/workflows?per_page=100&page=1") or {}
+    wfs = first.get("workflows", [])
+    ids.update({w["id"]: w["path"].rsplit("/", 1)[-1] for w in wfs if w["path"].rsplit("/", 1)[-1] in WORKFLOWS})
+    if len(wfs) < 100 or len(ids) == len(WORKFLOWS):
+        return ids
+    total = first.get("total_count")
+    if isinstance(total, int) and total > 100:
+        last_page = min(10, math.ceil(total / 100))
+        pages = list(range(2, last_page + 1))
+        if len(pages) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
+                rest = list(pool.map(lambda p: (api(f"actions/workflows?per_page=100&page={p}") or {}).get("workflows", []), pages))
+        else:
+            rest = [(api(f"actions/workflows?per_page=100&page={pages[0]}") or {}).get("workflows", [])] if pages else []
+        for batch in rest:
+            ids.update({w["id"]: w["path"].rsplit("/", 1)[-1] for w in batch if w["path"].rsplit("/", 1)[-1] in WORKFLOWS})
+            if len(batch) < 100 or len(ids) == len(WORKFLOWS):
+                break
+        return ids
+    for page in range(2, 11):
+        wfs = (api(f"actions/workflows?per_page=100&page={page}") or {}).get("workflows", [])
         ids.update({w["id"]: w["path"].rsplit("/", 1)[-1] for w in wfs if w["path"].rsplit("/", 1)[-1] in WORKFLOWS})
-        if len(wfs) < 100:
+        if len(wfs) < 100 or len(ids) == len(WORKFLOWS):
             return ids
     return ids
 
