@@ -49,6 +49,8 @@ export type Transcript = {
   /** Pending row key -> server prompt ID, until the agent starts it or owns it in its queue. */
   awaiting: Map<string, string | undefined>;
   activeTurn?: string;
+  /** First possible card of this turn, even when the machine omits prompt IDs. */
+  turnFrom?: number;
   promptReceipts?: true;
   /** Older machines may omit both turn IDs. Only a sole receipt received
    * while idle can own such a pair. null means another user also sent. */
@@ -297,6 +299,7 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
     }
     case "turn_start": {
       t.activeTurn = str(ev.id);
+      t.turnFrom = items.length;
       t.anonymousStart = !t.activeTurn && t.candidate ? t.candidate : undefined;
       t.candidate = undefined;
       t.working = true;
@@ -325,24 +328,28 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
       if (ev.status === "error") {
         for (const [key, id] of t.awaiting) if (id) t.awaiting.delete(key);
       }
-      if (!working) t.activeTurn = t.anonymousStart = t.candidate = undefined;
+      if (!working) {
+        t.activeTurn = t.anonymousStart = t.candidate = undefined;
+        t.turnFrom = undefined;
+      }
       if (working === t.working && waiting === t.awaiting.size) return false;
       t.working = working;
       return true;
     }
     case "turn_end": {
-      if (ev.id && t.activeTurn && ev.id !== t.activeTurn) return false;
-      // A named end can stand alone. A bare end cannot take a later receipt.
-      const ended = str(ev.id) ?? t.anonymousStart;
       const owner = t.activeTurn ?? t.anonymousStart;
+      const from = t.turnFrom;
+      // A named end can stand alone, but cannot take over an unrelated or unknown turn.
+      if (ev.id && (owner || from !== undefined) && ev.id !== owner) return false;
+      const ended = str(ev.id) ?? t.anonymousStart;
       t.activeTurn = t.anonymousStart = t.candidate = undefined;
+      t.turnFrom = undefined;
       for (const [key, id] of t.awaiting) if (id && id === ended) t.awaiting.delete(key);
-      // A queued follow-up or steer can appear after the turn's unanswered cards.
-      // Walk back to the prompt that started the turn. With older, unnamed turns
-      // skip queued, removed and still-pending rows as well.
-      for (let i = items.length - 1; i >= 0; i--) {
+      // A queue or steer can put more user rows after the turn's cards.
+      // Only fall back to the prompt boundary for older caches or a missing start.
+      for (let i = items.length - 1; i >= (from ?? 0); i--) {
         const it = items[i]!;
-        if (it.k === "user" && !it.q && !it.pending && (!owner || !it.id || it.id === owner)) break;
+        if (from === undefined && it.k === "user" && !it.q && !it.pending && (!owner || !it.id || it.id === owner)) break;
         if ((it.k === "permission" || it.k === "question") && !it.stale) items[i] = { ...it, stale: true };
         if (it.k === "tool" && (it.status === "pending" || it.status === "running")) items[i] = { ...it, status: ev.stop === "end_turn" ? "done" : "failed" };
       }
