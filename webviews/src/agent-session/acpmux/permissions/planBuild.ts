@@ -46,16 +46,23 @@ const HARNESS_NAMES: Record<string, string> = {
   opencode: "OpenCode",
 };
 
+function harnessFamily(harness: string): string {
+  const dash = harness.indexOf("-");
+  const slash = harness.indexOf("/");
+  const cut = dash < 0 ? slash : slash < 0 ? dash : Math.min(dash, slash);
+  return cut < 0 ? harness : harness.slice(0, cut);
+}
+
 /// A harness id as its product name ("claude-opus" is Claude), else the id itself.
 export function harnessName(harness: string): string {
-  const family = harness.split(/[-/]/)[0] ?? harness;
+  const family = harnessFamily(harness);
   return HARNESS_NAMES[family] ?? harness;
 }
 
 /// The two harnesses a compare build runs when the card names none, as the daemon picks them:
 /// the chat's own, then Codex beside Claude and Claude beside anything else.
 export function compareHarnesses(harness: string | undefined): [string, string] {
-  const own = harness ? (harness.split(/[-/]/)[0] ?? harness) : "claude";
+  const own = harness ? harnessFamily(harness) : "claude";
   return [own, own === "claude" ? "codex" : "claude"];
 }
 

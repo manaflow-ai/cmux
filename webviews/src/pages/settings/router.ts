@@ -222,7 +222,7 @@ type FragmentLocation = RouterHistory["location"];
 
 /** The route of a URL fragment (`#/settings/a?focus=b`), as TanStack's location. */
 export function fragmentLocation(fragment: string, state: unknown): FragmentLocation {
-  const href = fragment.replace(/^#/, "") || "/";
+  const href = (fragment.charCodeAt(0) === 35 ? fragment.slice(1) : fragment) || "/";
   const searchAt = href.indexOf("?");
   const key = Math.random().toString(36).slice(2, 9);
   return {
@@ -251,29 +251,87 @@ export type SettingsLocation = {
  * names a category or a schema section (old links and `app settings <section>`); a focused key
  * opens the category that holds its row.
  */
+const SETTINGS_SECTION_RE = /^\/settings\/([^/]+)/;
+
+function isFastRelativeSettingsHref(href: string): boolean {
+  const len = href.length;
+  if (len === 0 || href.charCodeAt(0) !== 47 || href.charCodeAt(len - 1) <= 32) return false;
+  if (len > 1 && href.charCodeAt(1) === 47) return false;
+  let inPath = true;
+  for (let i = 0; i < len; i += 1) {
+    const c = href.charCodeAt(i);
+    if (c < 32 || c === 92) return false;
+    if (inPath) {
+      if (c === 63 || c === 35) {
+        inPath = false;
+      } else if (c === 37) {
+        return false;
+      } else if (c === 47 && i + 1 < len && href.charCodeAt(i + 1) === 46) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 export function parseLocation(href: string): SettingsLocation {
-  const url = new URL(href, "settings://page");
-  const match = /^\/settings\/([^/]+)/.exec(url.pathname);
-  const focus = url.searchParams.get("focus");
+  let pathname: string;
+  let searchParams: URLSearchParams | null = null;
+  if (isFastRelativeSettingsHref(href)) {
+    const hashAt = href.indexOf("#");
+    const clean = hashAt === -1 ? href : href.slice(0, hashAt);
+    const qAt = clean.indexOf("?");
+    if (qAt === -1) {
+      pathname = clean;
+    } else {
+      pathname = clean.slice(0, qAt);
+      const queryStr = clean.slice(qAt + 1);
+      if (queryStr) searchParams = new URLSearchParams(queryStr);
+    }
+  } else {
+    const url = new URL(href, "settings://page");
+    pathname = url.pathname;
+    if (url.search.length > 1) searchParams = url.searchParams;
+  }
+  const match = SETTINGS_SECTION_RE.exec(pathname);
   // The host can open an old or malformed deep link while Settings prepares its first screen.
   // An invalid percent escape is an unknown category, like any other unknown section ID.
   let requestedSection: string | undefined;
   if (match) {
-    try {
-      requestedSection = decodeURIComponent(match[1]!);
-    } catch (error) {
-      if (!(error instanceof URIError)) throw error;
+    const rawSection = match[1]!;
+    if (!rawSection.includes("%")) {
+      requestedSection = rawSection;
+    } else {
+      try {
+        requestedSection = decodeURIComponent(rawSection);
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+      }
     }
   }
-  const legacy = legacyModelSetup(requestedSection, validateSettingsSearch(Object.fromEntries(url.searchParams)));
-  const section = legacy ? "cloud" : routeSection(requestedSection, focus ?? legacyFocus(url.searchParams.get("part")));
+  let focus: string | null = null;
+  let part: string | null = null;
+  let workspace: string | null = null;
+  let query: string | null = null;
+  let legacy: SettingsSearch | undefined;
+  if (searchParams) {
+    const rawSearch: Record<string, unknown> = {};
+    for (const [key, value] of searchParams) {
+      rawSearch[key] = value;
+      if (key === "focus" && focus === null) focus = value;
+      else if (key === "part" && part === null) part = value;
+      else if (key === "workspace" && workspace === null) workspace = value;
+      else if (key === "q" && query === null) query = value;
+    }
+    legacy = legacyModelSetup(requestedSection, validateSettingsSearch(rawSearch));
+  }
+  const effectiveFocus = focus ?? legacyFocus(part);
+  const section = legacy ? "cloud" : routeSection(requestedSection, effectiveFocus);
   return {
     section,
-    focus: legacy
-      ? (legacy.focus ?? null)
-      : routeFocus(requestedSection, focus ?? legacyFocus(url.searchParams.get("part"))),
-    workspace: url.searchParams.get("workspace"),
-    query: url.searchParams.get("q") ?? "",
+    focus: legacy ? (legacy.focus ?? null) : routeFocus(requestedSection, effectiveFocus),
+    workspace,
+    query: query ?? "",
   };
 }
 

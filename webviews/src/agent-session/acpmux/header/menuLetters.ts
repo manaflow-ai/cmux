@@ -10,12 +10,13 @@ export const TYPEAHEAD_MS = 600;
 /// What the menu remembers of the keys typed into it: when the last one was.
 export type MenuTyping = { last: number };
 
+const TEXT_INPUT_TYPES = new Set(["text", "search", "url", "tel", "email", "password", "number", ""]);
+
 /// Whether `element` takes typed text: a text input, a textarea or a content-editable element.
 export function takesText(element: Element | null | undefined): boolean {
   if (!element) return false;
   if (element.tagName === "TEXTAREA") return true;
-  if (element.tagName === "INPUT")
-    return /^(text|search|url|tel|email|password|number|)$/.test((element as HTMLInputElement).type ?? "");
+  if (element.tagName === "INPUT") return TEXT_INPUT_TYPES.has((element as HTMLInputElement).type ?? "");
   if ((element as HTMLElement).isContentEditable === true) return true;
   const editable = element.getAttribute("contenteditable");
   return editable === "" || editable === "true" || editable === "plaintext-only";
@@ -43,6 +44,7 @@ export function menuLetter(event: LetterKey, typing: MenuTyping, now = Date.now(
   const focused = (event.target as Element | null) ?? null;
   const active = focused?.ownerDocument?.activeElement ?? null;
   if (takesText(focused) || takesText(active)) return undefined;
-  if (continues || !/^[a-z]$/i.test(event.key)) return undefined;
-  return event.key.toUpperCase();
+  const code = event.key.charCodeAt(0);
+  if (continues || !((code >= 65 && code <= 90) || (code >= 97 && code <= 122))) return undefined;
+  return code >= 97 ? String.fromCharCode(code - 32) : event.key;
 }

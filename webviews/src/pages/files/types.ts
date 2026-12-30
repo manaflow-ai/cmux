@@ -105,12 +105,15 @@ export interface FileSaveResult {
 
 export type MarkdownViewMode = "preview" | "source";
 
+const MARKDOWN_PATH_RE = /\.(md|mdx|markdown)$/i;
+const IMAGE_PATH_RE = /\.(png|jpe?g|gif|webp|svg|ico|bmp|avif)$/i;
+
 export function isMarkdownPath(path: string): boolean {
-  return /\.(md|mdx|markdown)$/i.test(path);
+  return path.lastIndexOf(".") >= 0 && MARKDOWN_PATH_RE.test(path);
 }
 
 export function isImagePath(path: string): boolean {
-  return /\.(png|jpe?g|gif|webp|svg|ico|bmp|avif)$/i.test(path);
+  return path.lastIndexOf(".") >= 0 && IMAGE_PATH_RE.test(path);
 }
 
 export function formatByteSize(bytes: number): string {

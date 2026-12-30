@@ -25,22 +25,28 @@ export const formatNumber = (value: number) =>
 /// "4 vCPU · 16 GB · 64 GB disk", or as much of it as the record says.
 export function machineSpecsText(specs: MachineCardModel["specs"], t: Translate): string | undefined {
   if (!specs) return undefined;
-  const parts = [
-    specs.cpu !== undefined ? t("machineCard.specCpu", { n: formatNumber(specs.cpu) }) : undefined,
-    specs.memoryGB !== undefined ? t("machineCard.specMemory", { n: formatNumber(specs.memoryGB) }) : undefined,
-    specs.diskGB !== undefined ? t("machineCard.specDisk", { n: formatNumber(specs.diskGB) }) : undefined,
-  ].filter((part): part is string => part !== undefined);
-  return parts.length > 0 ? parts.join(" · ") : undefined;
+  let out = "";
+  if (specs.cpu !== undefined) out = t("machineCard.specCpu", { n: formatNumber(specs.cpu) });
+  if (specs.memoryGB !== undefined) {
+    const part = t("machineCard.specMemory", { n: formatNumber(specs.memoryGB) });
+    out = out ? `${out} · ${part}` : part;
+  }
+  if (specs.diskGB !== undefined) {
+    const part = t("machineCard.specDisk", { n: formatNumber(specs.diskGB) });
+    out = out ? `${out} · ${part}` : part;
+  }
+  return out || undefined;
 }
+
+const RAW_MACHINE_HEX_RE = /^(?:[a-z]+[-_])?[0-9a-f]{12,}$/i;
+const RAW_MACHINE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /// Whether `name` is a machine's raw id, never a name for a person: `chat-9e1847ba4db343bc`, `vm_c813daded688a74e806f`,
 /// a UUID, or a long run of hex. Leo's Session Info read "chat-9e1847ba4db343bc … Cloud" (2026-12-01).
 export function isRawMachineId(name: string): boolean {
   const value = name.trim();
-  return (
-    /^(?:[a-z]+[-_])?[0-9a-f]{12,}$/i.test(value) ||
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
-  );
+  if (value.length < 12) return false;
+  return RAW_MACHINE_HEX_RE.test(value) || RAW_MACHINE_UUID_RE.test(value);
 }
 
 /// What a Cloud machine is called on screen: its own name, else the account record's name for it, else "Cloud · 4 vCPU"
@@ -53,5 +59,5 @@ export function machineDisplayName(
   if (raw && !isRawMachineId(raw)) return raw;
   if (record?.name && !isRawMachineId(record.name)) return record.name;
   const cpu = record?.size?.cpu;
-  return cpu ? [t("place.cloud"), t("machineCard.specCpu", { n: formatNumber(cpu) })].join(" · ") : t("place.cloud");
+  return cpu ? `${t("place.cloud")} · ${t("machineCard.specCpu", { n: formatNumber(cpu) })}` : t("place.cloud");
 }
