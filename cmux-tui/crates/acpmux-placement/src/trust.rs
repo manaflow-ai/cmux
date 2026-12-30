@@ -504,7 +504,7 @@ impl SessionTrust {
 pub fn session_trust(paths: &Paths, cwd: &str, family: &str) -> Result<SessionTrust, Failure> {
     let reply = get(paths, cwd)?;
     Ok(SessionTrust {
-        cwd: reply["cwd"].as_str().unwrap_or_default().to_owned(),
+        cwd: reply.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned(),
         level: level_in(&reply, family, true),
         decided: level_in(&reply, family, false),
     })

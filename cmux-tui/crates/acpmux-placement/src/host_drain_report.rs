@@ -213,7 +213,7 @@ pub fn report_lines(r: &Value) -> Vec<String> {
     for e in r["waitsLeftRunning"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         out.push(format!("  waits: {e}"));
     }
-    if num(r, "/uncommitted/chats") + num(r, "/unpushed/chats") > 0 {
+    if num(r, "/uncommitted/chats").saturating_add(num(r, "/unpushed/chats")) > 0 {
         // Each as the report holds it, `null` when it is missing.
         let at = |pointer: &str| r.pointer(pointer).unwrap_or(&Value::Null);
         out.push(format!(

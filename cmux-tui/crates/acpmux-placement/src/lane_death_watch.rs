@@ -91,7 +91,7 @@ pub fn no_progress_since(
     grace_ms: u64,
 ) -> Option<u64> {
     if health_at_ms > now_ms
-        || now_ms - health_at_ms >= health_fresh_ms
+        || now_ms.saturating_sub(health_at_ms) >= health_fresh_ms
         || health
             .get("progressSessions")
             .and_then(Value::as_u64)
@@ -121,8 +121,8 @@ pub struct Dead {
 
 /// A time a row carries, in ms: a number below 1e11 is seconds.
 fn ms(v: &Value) -> Option<u64> {
-    let n = v.as_u64().or_else(|| v.as_f64().map(|f| f as u64))?;
-    (n > 0).then_some(if n < 100_000_000_000 { n * 1000 } else { n })
+    let n = v.as_u64().or_else(|| v.as_f64().map(crate::clock_text::f64_to_u64_sat))?;
+    (n > 0).then_some(if n < 100_000_000_000 { n.saturating_mul(1000) } else { n })
 }
 
 pub fn stalled_turn_since(row: &Value) -> Option<u64> {
@@ -375,7 +375,8 @@ impl Watch {
             let at = if dead.since_ms == 0 { now_ms } else { dead.since_ms };
             times.push((dead.since_ms, at));
         }
-        times.iter().filter(|(_, at)| now_ms.saturating_sub(*at) < WINDOW_MS).count() as u32
+        u32::try_from(times.iter().filter(|(_, at)| now_ms.saturating_sub(*at) < WINDOW_MS).count())
+            .unwrap_or(u32::MAX)
     }
 
     /// One pass over `rows` (`(key, host, summary)`): a notice for each row that reads dead,
@@ -421,7 +422,7 @@ impl Watch {
                 down.insert(*host);
             }
         }
-        let outage = (down.len() >= OUTAGE_MIN_HOSTS && down.len() * 2 >= held.len())
+        let outage = (down.len() >= OUTAGE_MIN_HOSTS && down.len().saturating_mul(2) >= held.len())
             .then_some((down.len(), held.len()));
         self.outage_edge = if self.in_outage { None } else { outage };
         self.in_outage = outage.is_some();

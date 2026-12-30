@@ -320,7 +320,7 @@ pub fn capture(
         #[cfg(unix)]
         {
             use std::os::unix::process::ExitStatusExt as _;
-            out.status.signal().map(|s| 128 + s).or(out.status.code()).unwrap_or(1)
+            out.status.signal().map(|s| 128i32.saturating_add(s)).or(out.status.code()).unwrap_or(1)
         }
         #[cfg(not(unix))]
         {

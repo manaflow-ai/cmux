@@ -220,7 +220,7 @@ impl Report {
 /// The report for `enrollment` with the owner away `idle` seconds (None: unread), at local
 /// `hour`, on a machine with `caps`.
 pub fn report(enrollment: &Enrollment, idle: Option<f64>, hour: u8, caps: Vec<String>) -> Report {
-    let idle_secs = idle.map(|s| s.max(0.0) as u64);
+    let idle_secs = idle.map(|s| crate::clock_text::f64_to_u64_sat(s.max(0.0)));
     let owner_idle = if enrollment.idle_secs == 0 {
         Some(true)
     } else {
@@ -255,7 +255,7 @@ pub fn report(enrollment: &Enrollment, idle: Option<f64>, hour: u8, caps: Vec<St
 pub fn report_now(saved: Option<&Value>) -> Report {
     use chrono::Timelike;
     let enrollment = Enrollment::resolve(saved);
-    let hour = chrono::Local::now().hour() as u8;
+    let hour = u8::try_from(chrono::Local::now().hour()).unwrap_or(0);
     report(&enrollment, cmux_host_budget::owner_idle_seconds(), hour, caps_now())
 }
 

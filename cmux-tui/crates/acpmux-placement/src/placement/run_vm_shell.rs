@@ -101,7 +101,7 @@ pub fn exit_code(status: std::process::ExitStatus) -> i32 {
     {
         use std::os::unix::process::ExitStatusExt as _;
         if let Some(sig) = status.signal() {
-            return 128 + sig;
+            return 128i32.saturating_add(sig);
         }
     }
     status.code().unwrap_or(1)

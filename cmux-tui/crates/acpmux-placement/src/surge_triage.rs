@@ -300,7 +300,7 @@ pub fn cut(s: &str, max: usize) -> String {
     let mut out = String::with_capacity(s.len().min(max));
     for c in s.chars() {
         let c = if c.is_control() && c != '\n' { ' ' } else { c };
-        if out.len() + c.len_utf8() > max {
+        if out.len().saturating_add(c.len_utf8()) > max {
             break;
         }
         out.push(c);
@@ -328,15 +328,15 @@ Example: `3 noise`. Answer only those lines.\n";
 /// numbered from 1; its excerpt shrinks with the batch so the whole fits.
 pub fn prompt(batch: &Batch) -> String {
     let n = batch.messages.len().max(1);
-    let room = MAX_PROMPT_BYTES.saturating_sub(PROMPT_HEAD.len() + 16);
+    let room = MAX_PROMPT_BYTES.saturating_sub(PROMPT_HEAD.len().saturating_add(16));
     // Frame per message: "<<<NN from NAME>>>\n" (NAME at most 40) and "\n<<<end>>>\n".
-    let each = (room / n).saturating_sub(80).min(MAX_EXCERPT_BYTES);
+    let each = room.checked_div(n).unwrap_or(0).saturating_sub(80).min(MAX_EXCERPT_BYTES);
     let mut out = String::from(PROMPT_HEAD);
     for (i, m) in batch.messages.iter().enumerate() {
         // The fence words are the prompt's, so a message cannot close its own fence.
         let text = cut(&m.text.replace("<<<", "‹‹‹"), each);
         let from = cut(&m.from.replace("<<<", "‹‹‹"), 40).replace('\n', " ");
-        out.push_str(&format!("<<<{} from {from}>>>\n{text}\n<<<end>>>\n", i + 1));
+        out.push_str(&format!("<<<{} from {from}>>>\n{text}\n<<<end>>>\n", i.saturating_add(1)));
     }
     if out.len() > MAX_PROMPT_BYTES {
         out = cut(&out, MAX_PROMPT_BYTES);
@@ -433,7 +433,9 @@ pub fn decide(batch: &Batch, answer: Option<&str>, owners: &Owners) -> Vec<Optio
             continue;
         }
         // Answered twice: neither answer is trusted.
-        picked.entry(i - 1).and_modify(|p| *p = None).or_insert(Category::of_word(word));
+        if let Some(idx) = i.checked_sub(1) {
+            picked.entry(idx).and_modify(|p| *p = None).or_insert(Category::of_word(word));
+        }
     }
     batch
         .messages
@@ -474,7 +476,7 @@ pub fn decide(batch: &Batch, answer: Option<&str>, owners: &Owners) -> Vec<Optio
 /// first agreeing vote's, so no text of a disagreeing vote is ever kept.
 pub fn majority(votes: &[Vec<Option<Decision>>]) -> Vec<Option<Decision>> {
     let n = votes.iter().map(Vec::len).max().unwrap_or(0);
-    let quorum = votes.len() / 2 + 1;
+    let quorum = (votes.len() / 2).saturating_add(1);
     (0..n)
         .map(|i| {
             let picks: Vec<&Decision> = votes.iter().filter_map(|v| v.get(i)?.as_ref()).collect();
@@ -759,12 +761,15 @@ fn render(head: String, session: &str, lines: &[&Line], read_link: bool) -> Stri
                 quote(thread)
             ));
         }
+        let remaining = total.saturating_sub(shown);
         let more = if read_link {
-            format!("+{} more threads: acpmux session inbox {}\n", total - shown, quote(session))
+            format!("+{remaining} more threads: acpmux session inbox {}\n", quote(session))
         } else {
-            format!("+{} more threads\n", total - shown)
+            format!("+{remaining} more threads\n")
         };
-        if shown >= MAX_DIGEST_LINES || out.len() + line.len() + more.len() > MAX_DIGEST_BYTES {
+        if shown >= MAX_DIGEST_LINES
+            || out.len().saturating_add(line.len()).saturating_add(more.len()) > MAX_DIGEST_BYTES
+        {
             out.push_str(&more);
             break;
         }

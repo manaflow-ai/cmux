@@ -220,7 +220,8 @@ fn next_interval(rate: usize) -> isize {
         })
         .unwrap_or(0x2545_f491_4f6c_dd1d);
     let span = (rate as u64).saturating_mul(2).max(2);
-    isize::try_from(1 + x % (span - 1)).unwrap_or(isize::MAX)
+    isize::try_from(1u64.saturating_add(x.checked_rem(span.saturating_sub(1).max(1)).unwrap_or(0)))
+        .unwrap_or(isize::MAX)
 }
 
 #[inline]
@@ -263,12 +264,12 @@ fn record(ptr: usize, size: usize, rate: usize) {
         backtrace::trace_unsynchronized(|frame| {
             if let Some(slot) = frames.get_mut(depth) {
                 *slot = frame.ip() as usize;
-                depth += 1;
+                depth = depth.saturating_add(1);
             }
             depth < FRAMES
         });
     }
-    let Some(stack) = intern(&frames[..depth]) else {
+    let Some(stack) = frames.get(..depth).and_then(intern) else {
         DROPPED_STACKS.fetch_add(1, Ordering::Relaxed);
         return;
     };
@@ -277,7 +278,9 @@ fn record(ptr: usize, size: usize, rate: usize) {
         DROPPED_SLOTS.fetch_add(1, Ordering::Relaxed);
         return;
     }
-    let entry = &STACK_TABLE[stack as usize];
+    let Some(entry) = usize::try_from(stack).ok().and_then(|i| STACK_TABLE.get(i)) else {
+        return;
+    };
     entry.live_bytes.fetch_add(weight, Ordering::Relaxed);
     entry.live_blocks.fetch_add(1, Ordering::Relaxed);
     entry.total_bytes.fetch_add(weight, Ordering::Relaxed);
@@ -299,16 +302,16 @@ fn intern(frames: &[usize]) -> Option<u32> {
     }
     let hash = hash.max(1);
     let _lock = STACK_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let start = (hash as usize) & (STACKS - 1);
+    let start = usize::try_from(hash & u64::try_from(STACKS - 1).unwrap_or(0)).unwrap_or(0);
     for i in 0..PROBES {
-        let idx = (start + i) & (STACKS - 1);
-        let entry = &STACK_TABLE[idx];
+        let idx = start.wrapping_add(i) & (STACKS - 1);
+        let Some(entry) = STACK_TABLE.get(idx) else { continue };
         let h = entry.hash.load(Ordering::Relaxed);
         if h == 0 {
             for (dst, &src) in entry.frames.iter().zip(frames) {
                 dst.store(src, Ordering::Relaxed);
             }
-            entry.depth.store(frames.len() as u32, Ordering::Relaxed);
+            entry.depth.store(u32::try_from(frames.len()).unwrap_or(u32::MAX), Ordering::Relaxed);
             entry.hash.store(hash, Ordering::Release);
             return u32::try_from(idx).ok();
         }
@@ -323,13 +326,13 @@ fn intern(frames: &[usize]) -> Option<u32> {
 }
 
 fn slot_start(ptr: usize) -> usize {
-    (mix(ptr as u64) as usize) & (SLOTS - 1)
+    usize::try_from(mix(ptr as u64) & u64::try_from(SLOTS - 1).unwrap_or(0)).unwrap_or(0)
 }
 
 fn insert_slot(ptr: usize, weight: u64, stack: u32) -> bool {
     let start = slot_start(ptr);
     for i in 0..PROBES {
-        let slot = &SLOT_TABLE[(start + i) & (SLOTS - 1)];
+        let Some(slot) = SLOT_TABLE.get(start.wrapping_add(i) & (SLOTS - 1)) else { continue };
         let cur = slot.ptr.load(Ordering::Relaxed);
         if (cur == EMPTY || cur == TOMB)
             && slot.ptr.compare_exchange(cur, ptr, Ordering::AcqRel, Ordering::Relaxed).is_ok()
@@ -347,7 +350,7 @@ fn on_free(ptr: *mut u8) {
     let ptr = ptr as usize;
     let start = slot_start(ptr);
     for i in 0..PROBES {
-        let slot = &SLOT_TABLE[(start + i) & (SLOTS - 1)];
+        let Some(slot) = SLOT_TABLE.get(start.wrapping_add(i) & (SLOTS - 1)) else { continue };
         let cur = slot.ptr.load(Ordering::Acquire);
         if cur == EMPTY {
             return;
@@ -401,7 +404,7 @@ pub fn report(top: usize) -> Value {
         if entry.hash.load(Ordering::Acquire) == 0 {
             continue;
         }
-        stacks += 1;
+        stacks = stacks.saturating_add(1);
         let live = entry.live_bytes.load(Ordering::Relaxed);
         let blocks = entry.live_blocks.load(Ordering::Relaxed);
         live_total = live_total.saturating_add(live);
@@ -416,8 +419,9 @@ pub fn report(top: usize) -> Value {
     }
     let base = exe_base();
     let row = |&(idx, live, blocks, total, total_blocks): &(usize, u64, u64, u64, u64)| {
-        let entry = &STACK_TABLE[idx];
-        let depth = (entry.depth.load(Ordering::Relaxed) as usize).min(FRAMES);
+        let Some(entry) = STACK_TABLE.get(idx) else { return Value::Null };
+        let depth =
+            usize::try_from(entry.depth.load(Ordering::Relaxed)).unwrap_or(FRAMES).min(FRAMES);
         let ips: Vec<usize> =
             entry.frames.iter().take(depth).map(|f| f.load(Ordering::Relaxed)).collect();
         let (frames, offsets) = symbolize(&ips, base);
@@ -474,7 +478,7 @@ fn symbolize(ips: &[usize], base: Option<usize>) -> (Vec<String>, Vec<String>) {
         }
         top = false;
         offsets.push(match base {
-            Some(b) if ip >= b => format!("{:#x}", ip - b),
+            Some(b) if ip >= b => format!("{:#x}", ip.saturating_sub(b)),
             _ => format!("{ip:#x}"),
         });
         names.push(name);
@@ -514,9 +518,9 @@ fn mappings(n: usize) -> Value {
         |l: &str| l.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     let mut flush = |head: &mut Option<String>, rss: &mut u64, anon: &mut u64| {
         if let Some(h) = head.take() {
-            count += 1;
-            rss_total += *rss;
-            anon_total += *anon;
+            count = count.saturating_add(1);
+            rss_total = rss_total.saturating_add(*rss);
+            anon_total = anon_total.saturating_add(*anon);
             rows.push((*rss, *anon, h));
         }
         *rss = 0;
@@ -533,7 +537,11 @@ fn mappings(n: usize) -> Value {
             let size = range
                 .split_once('-')
                 .and_then(|(a, b)| {
-                    Some(u64::from_str_radix(b, 16).ok()? - u64::from_str_radix(a, 16).ok()?)
+                    Some(
+                        u64::from_str_radix(b, 16)
+                            .ok()?
+                            .saturating_sub(u64::from_str_radix(a, 16).ok()?),
+                    )
                 })
                 .unwrap_or(0);
             head = Some(format!("{range} {perms} {} MiB {path}", size >> 20));
