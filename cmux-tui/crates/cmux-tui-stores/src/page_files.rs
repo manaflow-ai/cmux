@@ -9,9 +9,8 @@
 //! is served: path segments are plain names (no `..`, no dot files, no
 //! percent escapes), and the resolved file must stay under the bundle root.
 
-use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 
@@ -21,6 +20,12 @@ use std::path::{Path, PathBuf};
 pub const REQUEST_HEAD_MAX_BYTES: usize = 64 * 1024;
 /// Largest page file served.
 const PAGE_FILE_MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// Initial prefix read from `chunks.pack` in one syscall: covers the header,
+/// directory table, block table, and name pool (and small payloads) without
+/// per-step `seek`/`read` syscalls during O(log N) binary search.
+const ARCHIVE_PREFIX_BYTES: usize = 64 * 1024;
+/// Reusable thread-local scratch buffer for bounded DEFLATE decompression.
+const INFLATE_SCRATCH_BYTES: usize = 64 * 1024;
 
 /// One parsed HTTP request head.
 pub struct RequestHead {
@@ -66,7 +71,7 @@ pub fn read_request_head(stream: &mut TcpStream) -> Option<(Vec<u8>, RequestHead
         if let Some(slice) = bytes.get(scan_from..)
             && let Some(pos) = slice.windows(4).position(|window| window == b"\r\n\r\n")
         {
-            break scan_from + pos;
+            break scan_from.saturating_add(pos);
         }
         scan_from = bytes.len().saturating_sub(3);
         if bytes.len() >= REQUEST_HEAD_MAX_BYTES {
@@ -122,8 +127,9 @@ fn respond(
     let content_type = content_type(&file);
     let is_html = content_type.starts_with("text/html");
     let include_body = head.method == "GET";
-    let header_cap = if is_html { 700 } else { 320 };
-    let mut bytes = Vec::with_capacity(header_cap + if include_body { body.len() } else { 0 });
+    let header_cap = if is_html { 700usize } else { 320usize };
+    let body_cap = if include_body { body.len() } else { 0 };
+    let mut bytes = Vec::with_capacity(header_cap.saturating_add(body_cap));
     let _ = write!(
         bytes,
         "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
@@ -187,158 +193,289 @@ const PACKED_ARCHIVE_V2_STANDALONE_BLOCK: u32 = u32::MAX;
 const PACKED_ARCHIVE_V2_STANDALONE_XZ: u32 = u32::MAX - 1;
 const PACKED_ARCHIVE_MAX_NAME_BYTES: u64 = 1024;
 
+/// Parses `/pages/<page>/[<file>...]` into 2..=4 validated plain path segments
+/// (mapping a trailing `/` to `index.html`) without allocating.
+fn parse_target_segments(target: &str) -> Option<([&str; 4], usize)> {
+    let path = target.split(['?', '#']).next()?;
+    let rest = path.strip_prefix("/pages/")?;
+    let mut segments = [""; 4];
+    let mut len = 0usize;
+    for segment in rest.split('/') {
+        let slot = segments.get_mut(len)?;
+        *slot = segment;
+        len = len.saturating_add(1);
+    }
+    if len < 2 {
+        return None;
+    }
+    if let Some(last) = segments.get_mut(len.saturating_sub(1))
+        && last.is_empty()
+    {
+        *last = "index.html";
+    }
+    let used = segments.get(..len)?;
+    if !used.iter().all(|segment| is_plain_segment(segment)) {
+        return None;
+    }
+    Some((segments, len))
+}
+
+/// Checks whether `candidate` exists as a regular file contained inside the
+/// already-canonicalized `canonical_root`. Probes with a single `lstat` first
+/// so missing `.deflate`/`.xz` fallbacks skip full `canonicalize` path walks.
+fn resolve_existing_file(canonical_root: &Path, candidate: &Path) -> Option<PathBuf> {
+    std::fs::symlink_metadata(candidate).ok()?;
+    let resolved = candidate.canonicalize().ok()?;
+    (resolved.starts_with(canonical_root) && resolved.is_file()).then_some(resolved)
+}
+
 /// The file `target` names and its bytes: the file itself, else its packed
 /// copy (`<file>.deflate`) or sibling `chunks.pack` entry inflated, under the
 /// path of the file it stands for (so its content type is the script's).
 fn page_file(root: &Path, target: &str) -> Option<(PathBuf, Vec<u8>)> {
-    let path = target.split(['?', '#']).next()?;
-    if path.ends_with(PACKED_SUFFIX)
-        || path.ends_with(PACKED_XZ_SUFFIX)
-        || path.rsplit('/').next().is_some_and(|name| name == PACKED_ARCHIVE)
+    let (segments, len) = parse_target_segments(target)?;
+    let used = segments.get(..len)?;
+    let &entry_name = used.last()?;
+    if entry_name.ends_with(PACKED_SUFFIX)
+        || entry_name.ends_with(PACKED_XZ_SUFFIX)
+        || entry_name == PACKED_ARCHIVE
     {
         return None;
     }
-    if let Some(file) = resolve(root, target) {
+    let canonical_root = root.canonicalize().ok()?;
+    let mut candidate = canonical_root.clone();
+    for segment in used {
+        candidate.push(segment);
+    }
+    if let Some(file) = resolve_existing_file(&canonical_root, &candidate) {
         return read_file(&file).ok().map(|body| (file, body));
     }
-    let file_path: Cow<'_, str> = if path.ends_with('/') {
-        Cow::Owned(format!("{path}index.html"))
-    } else {
-        Cow::Borrowed(path)
-    };
-    let mut probe = String::with_capacity(file_path.len() + PACKED_SUFFIX.len());
-    probe.push_str(&file_path);
-    probe.push_str(PACKED_SUFFIX);
-    if let Some(packed) = resolve(root, &probe) {
+    let mut name_buf = String::with_capacity(entry_name.len().saturating_add(PACKED_SUFFIX.len()));
+    name_buf.push_str(entry_name);
+    name_buf.push_str(PACKED_SUFFIX);
+    candidate.set_file_name(&name_buf);
+    if let Some(packed) = resolve_existing_file(&canonical_root, &candidate) {
         let body = inflate(&read_file(&packed).ok()?)?;
-        let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_SUFFIX)?.to_owned();
-        return Some((packed.with_file_name(name), body));
+        return Some((packed.with_file_name(entry_name), body));
     }
     #[cfg(target_os = "macos")]
     {
-        probe.truncate(file_path.len());
-        probe.push_str(PACKED_XZ_SUFFIX);
-        if let Some(packed) = resolve(root, &probe) {
+        name_buf.truncate(entry_name.len());
+        name_buf.push_str(PACKED_XZ_SUFFIX);
+        candidate.set_file_name(&name_buf);
+        if let Some(packed) = resolve_existing_file(&canonical_root, &candidate) {
             let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
             let body = decompress_xz(&read_file(&packed).ok()?, max_bytes)?;
-            let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_XZ_SUFFIX)?.to_owned();
-            return Some((packed.with_file_name(name), body));
+            return Some((packed.with_file_name(entry_name), body));
         }
     }
-    read_packed_archive_entry(root, &file_path)
-}
-
-/// Looks up `path`'s final segment in a sibling `chunks.pack` archive via
-/// O(log N) binary search without reading the full archive into memory.
-fn read_packed_archive_entry(root: &Path, path: &str) -> Option<(PathBuf, Vec<u8>)> {
-    let rest = path.strip_prefix("/pages/")?;
-    let (parent, entry_name) = rest.rsplit_once('/')?;
-    let mut seg_count = 1usize;
-    if !is_plain_segment(entry_name) {
-        return None;
-    }
-    for segment in parent.split('/') {
-        seg_count += 1;
-        if seg_count > 4 || !is_plain_segment(segment) {
-            return None;
-        }
-    }
-    let mut archive_target =
-        String::with_capacity("/pages/".len() + parent.len() + 1 + PACKED_ARCHIVE.len());
-    archive_target.push_str("/pages/");
-    archive_target.push_str(parent);
-    archive_target.push('/');
-    archive_target.push_str(PACKED_ARCHIVE);
-    let archive_path = resolve(root, &archive_target)?;
+    candidate.set_file_name(PACKED_ARCHIVE);
+    let archive_path = resolve_existing_file(&canonical_root, &candidate)?;
     let body = read_archive_file(&archive_path, entry_name.as_bytes())?;
     Some((archive_path.with_file_name(entry_name), body))
 }
 
-fn read_archive_file(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8>> {
-    let mut file = std::fs::File::open(archive_path).ok()?;
-    let file_len = file.metadata().ok()?.len();
-    if file_len < PACKED_ARCHIVE_HEADER_BYTES {
-        return None;
+struct InflateScratch {
+    decomp: flate2::Decompress,
+    buf: Vec<u8>,
+}
+
+impl InflateScratch {
+    fn new() -> Self {
+        Self { decomp: flate2::Decompress::new(false), buf: vec![0u8; INFLATE_SCRATCH_BYTES] }
     }
-    let mut header = [0u8; 12];
-    file.read_exact(&mut header).ok()?;
-    let [m0, m1, m2, m3, m4, m5, m6, m7, c0, c1, c2, c3] = header;
+}
+
+thread_local! {
+    static ARCHIVE_PREFIX_SCRATCH: std::cell::RefCell<Vec<u8>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static DEFLATE_DECOMPRESS: std::cell::RefCell<Option<InflateScratch>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct ArchiveReader<'p> {
+    file: std::fs::File,
+    file_len: u64,
+    prefix: &'p [u8],
+}
+
+impl<'p> ArchiveReader<'p> {
+    fn open(archive_path: &Path, prefix_buf: &'p mut Vec<u8>) -> Option<Self> {
+        let mut file = std::fs::File::open(archive_path).ok()?;
+        let file_len = file.metadata().ok()?.len();
+        if file_len < PACKED_ARCHIVE_HEADER_BYTES {
+            return None;
+        }
+        let prefix_len = usize::try_from(file_len).unwrap_or(usize::MAX).min(ARCHIVE_PREFIX_BYTES);
+        prefix_buf.resize(prefix_len, 0);
+        let mut filled = 0usize;
+        while filled < prefix_len {
+            let Some(dst) = prefix_buf.get_mut(filled..) else {
+                break;
+            };
+            match file.read(dst) {
+                Ok(0) => break,
+                Ok(n) => filled = filled.saturating_add(n),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        prefix_buf.truncate(filled);
+        Some(Self { file, file_len, prefix: prefix_buf.as_slice() })
+    }
+
+    fn read_exact_at(&self, off: u64, buf: &mut [u8]) -> Option<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt as _;
+            let mut pos = 0usize;
+            while pos < buf.len() {
+                let dst = buf.get_mut(pos..)?;
+                let at = off.checked_add(u64::try_from(pos).ok()?)?;
+                match self.file.read_at(dst, at) {
+                    Ok(0) => return None,
+                    Ok(n) => pos = pos.saturating_add(n),
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => return None,
+                }
+            }
+            Some(())
+        }
+        #[cfg(not(unix))]
+        {
+            use std::io::{Seek, SeekFrom};
+            let mut handle = &self.file;
+            handle.seek(SeekFrom::Start(off)).ok()?;
+            handle.read_exact(buf).ok()?;
+            Some(())
+        }
+    }
+
+    fn read_array<const N: usize>(&self, off: u64) -> Option<[u8; N]> {
+        let end = off.checked_add(u64::try_from(N).ok()?)?;
+        if let (Ok(s), Ok(e)) = (usize::try_from(off), usize::try_from(end))
+            && let Some(slice) = self.prefix.get(s..e)
+            && let Ok(arr) = <[u8; N]>::try_from(slice)
+        {
+            return Some(arr);
+        }
+        let mut arr = [0u8; N];
+        self.read_exact_at(off, &mut arr)?;
+        Some(arr)
+    }
+
+    fn read_slice<'a>(
+        &'a self,
+        off: u64,
+        len: usize,
+        scratch: &'a mut Vec<u8>,
+    ) -> Option<&'a [u8]> {
+        let end = off.checked_add(u64::try_from(len).ok()?)?;
+        if let (Ok(s), Ok(e)) = (usize::try_from(off), usize::try_from(end))
+            && let Some(slice) = self.prefix.get(s..e)
+        {
+            return Some(slice);
+        }
+        scratch.resize(len, 0);
+        self.read_exact_at(off, scratch)?;
+        Some(scratch.as_slice())
+    }
+}
+
+fn read_archive_file(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8>> {
+    ARCHIVE_PREFIX_SCRATCH.with(|cell| {
+        if let Ok(mut prefix_buf) = cell.try_borrow_mut() {
+            read_archive_file_with_buf(archive_path, target_name, &mut prefix_buf)
+        } else {
+            let mut fallback = Vec::new();
+            read_archive_file_with_buf(archive_path, target_name, &mut fallback)
+        }
+    })
+}
+
+fn read_archive_file_with_buf(
+    archive_path: &Path,
+    target_name: &[u8],
+    prefix_buf: &mut Vec<u8>,
+) -> Option<Vec<u8>> {
+    let reader = ArchiveReader::open(archive_path, prefix_buf)?;
+    let [m0, m1, m2, m3, m4, m5, m6, m7, c0, c1, c2, c3] = reader.read_array::<12>(0)?;
     let magic = [m0, m1, m2, m3, m4, m5, m6, m7];
     let count = u64::from(u32::from_le_bytes([c0, c1, c2, c3]));
     if &magic == PACKED_ARCHIVE_MAGIC_V2 {
-        return read_archive_file_v2(&mut file, file_len, count, target_name);
+        return read_archive_file_v2(&reader, count, target_name);
     }
     if &magic != PACKED_ARCHIVE_MAGIC {
         return None;
     }
     let table_end =
         PACKED_ARCHIVE_HEADER_BYTES.checked_add(count.checked_mul(PACKED_ARCHIVE_ENTRY_BYTES)?)?;
-    if count == 0 || table_end > file_len {
+    if count == 0 || table_end > reader.file_len {
         return None;
     }
-    if let Some(compressed) =
-        binary_search_archive_v1(&mut file, file_len, count, table_end, target_name)
+    if let Some((data_off, data_len)) =
+        binary_search_archive_v1(&reader, count, table_end, target_name)
     {
-        return inflate(&compressed);
+        let mut scratch = Vec::new();
+        let compressed = reader.read_slice(data_off, data_len, &mut scratch)?;
+        return inflate(compressed);
     }
     #[cfg(target_os = "macos")]
     {
-        let mut xz_name = Vec::with_capacity(target_name.len() + PACKED_XZ_SUFFIX.len());
+        let mut xz_name =
+            Vec::with_capacity(target_name.len().saturating_add(PACKED_XZ_SUFFIX.len()));
         xz_name.extend_from_slice(target_name);
         xz_name.extend_from_slice(PACKED_XZ_SUFFIX.as_bytes());
-        if let Some(compressed) =
-            binary_search_archive_v1(&mut file, file_len, count, table_end, &xz_name)
+        if let Some((data_off, data_len)) =
+            binary_search_archive_v1(&reader, count, table_end, &xz_name)
         {
+            let mut scratch = Vec::new();
+            let compressed = reader.read_slice(data_off, data_len, &mut scratch)?;
             let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
-            return decompress_xz(&compressed, max_bytes);
+            return decompress_xz(compressed, max_bytes);
         }
     }
     None
 }
 
 fn read_archive_file_v2(
-    file: &mut std::fs::File,
-    file_len: u64,
+    reader: &ArchiveReader<'_>,
     count: u64,
     target_name: &[u8],
 ) -> Option<Vec<u8>> {
-    if count == 0 || file_len < PACKED_ARCHIVE_V2_HEADER_BYTES {
+    if count == 0 || reader.file_len < PACKED_ARCHIVE_V2_HEADER_BYTES {
         return None;
     }
-    let mut blk_bytes = [0u8; 4];
-    file.read_exact(&mut blk_bytes).ok()?;
+    let blk_bytes = reader.read_array::<4>(PACKED_ARCHIVE_HEADER_BYTES)?;
     let block_count = u64::from(u32::from_le_bytes(blk_bytes));
     let block_table_off = PACKED_ARCHIVE_V2_HEADER_BYTES
         .checked_add(count.checked_mul(PACKED_ARCHIVE_V2_ENTRY_BYTES)?)?;
     let table_end =
         block_table_off.checked_add(block_count.checked_mul(PACKED_ARCHIVE_V2_BLOCK_BYTES)?)?;
-    if table_end > file_len {
+    if table_end > reader.file_len {
         return None;
     }
 
     let mut lo = 0u64;
     let mut hi = count;
-    let mut rec = [0u8; 20];
-    let mut name_buf = Vec::new();
+    let mut scratch = Vec::new();
     while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let rec_off = PACKED_ARCHIVE_V2_HEADER_BYTES + mid * PACKED_ARCHIVE_V2_ENTRY_BYTES;
-        file.seek(SeekFrom::Start(rec_off)).ok()?;
-        file.read_exact(&mut rec).ok()?;
+        let mid = lo.saturating_add(hi.saturating_sub(lo) / 2);
+        let rec_off = PACKED_ARCHIVE_V2_HEADER_BYTES
+            .checked_add(mid.checked_mul(PACKED_ARCHIVE_V2_ENTRY_BYTES)?)?;
         let [n0, n1, n2, n3, nl0, nl1, nl2, nl3, b0, b1, b2, b3, o0, o1, o2, o3, l0, l1, l2, l3] =
-            rec;
+            reader.read_array::<20>(rec_off)?;
         let name_off = u64::from(u32::from_le_bytes([n0, n1, n2, n3]));
         let name_len = u64::from(u32::from_le_bytes([nl0, nl1, nl2, nl3]));
         if name_off < table_end
             || name_len > PACKED_ARCHIVE_MAX_NAME_BYTES
-            || name_off.checked_add(name_len)? > file_len
+            || name_off.checked_add(name_len)? > reader.file_len
         {
             return None;
         }
-        name_buf.resize(usize::try_from(name_len).ok()?, 0);
-        file.seek(SeekFrom::Start(name_off)).ok()?;
-        file.read_exact(&mut name_buf).ok()?;
-        match name_buf.as_slice().cmp(target_name) {
+        let name_slice =
+            reader.read_slice(name_off, usize::try_from(name_len).ok()?, &mut scratch)?;
+        match name_slice.cmp(target_name) {
             Ordering::Equal => {
                 let block_idx = u32::from_le_bytes([b0, b1, b2, b3]);
                 let val_off = u64::from(u32::from_le_bytes([o0, o1, o2, o3]));
@@ -346,29 +483,30 @@ fn read_archive_file_v2(
                 if block_idx == PACKED_ARCHIVE_V2_STANDALONE_BLOCK {
                     if val_off < table_end
                         || val_len > PAGE_FILE_MAX_BYTES
-                        || val_off.checked_add(val_len)? > file_len
+                        || val_off.checked_add(val_len)? > reader.file_len
                     {
                         return None;
                     }
-                    let mut compressed = vec![0u8; usize::try_from(val_len).ok()?];
-                    file.seek(SeekFrom::Start(val_off)).ok()?;
-                    file.read_exact(&mut compressed).ok()?;
-                    return inflate(&compressed);
+                    let compressed =
+                        reader.read_slice(val_off, usize::try_from(val_len).ok()?, &mut scratch)?;
+                    return inflate(compressed);
                 }
                 if block_idx == PACKED_ARCHIVE_V2_STANDALONE_XZ {
                     #[cfg(target_os = "macos")]
                     {
                         if val_off < table_end
                             || val_len > PAGE_FILE_MAX_BYTES
-                            || val_off.checked_add(val_len)? > file_len
+                            || val_off.checked_add(val_len)? > reader.file_len
                         {
                             return None;
                         }
-                        let mut compressed = vec![0u8; usize::try_from(val_len).ok()?];
-                        file.seek(SeekFrom::Start(val_off)).ok()?;
-                        file.read_exact(&mut compressed).ok()?;
+                        let compressed = reader.read_slice(
+                            val_off,
+                            usize::try_from(val_len).ok()?,
+                            &mut scratch,
+                        )?;
                         let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
-                        return decompress_xz(&compressed, max_bytes);
+                        return decompress_xz(compressed, max_bytes);
                     }
                     #[cfg(not(target_os = "macos"))]
                     {
@@ -382,25 +520,26 @@ fn read_archive_file_v2(
                     if block_idx_u64 >= block_count {
                         return None;
                     }
-                    let blk_off = block_table_off + block_idx_u64 * PACKED_ARCHIVE_V2_BLOCK_BYTES;
-                    let mut blk = [0u8; 8];
-                    file.seek(SeekFrom::Start(blk_off)).ok()?;
-                    file.read_exact(&mut blk).ok()?;
-                    let [co0, co1, co2, co3, cl0, cl1, cl2, cl3] = blk;
+                    let blk_off = block_table_off
+                        .checked_add(block_idx_u64.checked_mul(PACKED_ARCHIVE_V2_BLOCK_BYTES)?)?;
+                    let [co0, co1, co2, co3, cl0, cl1, cl2, cl3] =
+                        reader.read_array::<8>(blk_off)?;
                     let comp_off = u64::from(u32::from_le_bytes([co0, co1, co2, co3]));
                     let comp_len = u64::from(u32::from_le_bytes([cl0, cl1, cl2, cl3]));
                     if comp_off < table_end
                         || comp_len > PAGE_FILE_MAX_BYTES
-                        || comp_off.checked_add(comp_len)? > file_len
+                        || comp_off.checked_add(comp_len)? > reader.file_len
                         || val_len > PAGE_FILE_MAX_BYTES
                     {
                         return None;
                     }
-                    let mut comp = vec![0u8; usize::try_from(comp_len).ok()?];
-                    file.seek(SeekFrom::Start(comp_off)).ok()?;
-                    file.read_exact(&mut comp).ok()?;
+                    let comp = reader.read_slice(
+                        comp_off,
+                        usize::try_from(comp_len).ok()?,
+                        &mut scratch,
+                    )?;
                     let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
-                    let block = decompress_xz(&comp, max_bytes)?;
+                    let block = decompress_xz(comp, max_bytes)?;
                     let start = usize::try_from(val_off).ok()?;
                     let end = start.checked_add(usize::try_from(val_len).ok()?)?;
                     return block.get(start..end).map(Vec::from);
@@ -411,7 +550,7 @@ fn read_archive_file_v2(
                     return None;
                 }
             }
-            Ordering::Less => lo = mid + 1,
+            Ordering::Less => lo = mid.saturating_add(1),
             Ordering::Greater => hi = mid,
         }
     }
@@ -419,49 +558,43 @@ fn read_archive_file_v2(
 }
 
 fn binary_search_archive_v1(
-    file: &mut std::fs::File,
-    file_len: u64,
+    reader: &ArchiveReader<'_>,
     count: u64,
     table_end: u64,
     target_name: &[u8],
-) -> Option<Vec<u8>> {
+) -> Option<(u64, usize)> {
     let mut lo = 0u64;
     let mut hi = count;
-    let mut rec = [0u8; 16];
-    let mut name_buf = Vec::new();
+    let mut scratch = Vec::new();
     while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let rec_off = PACKED_ARCHIVE_HEADER_BYTES + mid * PACKED_ARCHIVE_ENTRY_BYTES;
-        file.seek(SeekFrom::Start(rec_off)).ok()?;
-        file.read_exact(&mut rec).ok()?;
-        let [n0, n1, n2, n3, nl0, nl1, nl2, nl3, d0, d1, d2, d3, dl0, dl1, dl2, dl3] = rec;
+        let mid = lo.saturating_add(hi.saturating_sub(lo) / 2);
+        let rec_off = PACKED_ARCHIVE_HEADER_BYTES
+            .checked_add(mid.checked_mul(PACKED_ARCHIVE_ENTRY_BYTES)?)?;
+        let [n0, n1, n2, n3, nl0, nl1, nl2, nl3, d0, d1, d2, d3, dl0, dl1, dl2, dl3] =
+            reader.read_array::<16>(rec_off)?;
         let name_off = u64::from(u32::from_le_bytes([n0, n1, n2, n3]));
         let name_len = u64::from(u32::from_le_bytes([nl0, nl1, nl2, nl3]));
         if name_off < table_end
             || name_len > PACKED_ARCHIVE_MAX_NAME_BYTES
-            || name_off.checked_add(name_len)? > file_len
+            || name_off.checked_add(name_len)? > reader.file_len
         {
             return None;
         }
-        name_buf.resize(usize::try_from(name_len).ok()?, 0);
-        file.seek(SeekFrom::Start(name_off)).ok()?;
-        file.read_exact(&mut name_buf).ok()?;
-        match name_buf.as_slice().cmp(target_name) {
+        let name_slice =
+            reader.read_slice(name_off, usize::try_from(name_len).ok()?, &mut scratch)?;
+        match name_slice.cmp(target_name) {
             Ordering::Equal => {
                 let data_off = u64::from(u32::from_le_bytes([d0, d1, d2, d3]));
                 let data_len = u64::from(u32::from_le_bytes([dl0, dl1, dl2, dl3]));
                 if data_off < table_end
                     || data_len > PAGE_FILE_MAX_BYTES
-                    || data_off.checked_add(data_len)? > file_len
+                    || data_off.checked_add(data_len)? > reader.file_len
                 {
                     return None;
                 }
-                let mut compressed = vec![0u8; usize::try_from(data_len).ok()?];
-                file.seek(SeekFrom::Start(data_off)).ok()?;
-                file.read_exact(&mut compressed).ok()?;
-                return Some(compressed);
+                return Some((data_off, usize::try_from(data_len).ok()?));
             }
-            Ordering::Less => lo = mid + 1,
+            Ordering::Less => lo = mid.saturating_add(1),
             Ordering::Greater => hi = mid,
         }
     }
@@ -475,13 +608,84 @@ fn is_plain_segment(segment: &str) -> bool {
 }
 
 /// Raw DEFLATE (RFC 1951), at most [`PAGE_FILE_MAX_BYTES`] inflated.
+/// Reuses a thread-local `flate2::Decompress` state and bounded scratch buffer
+/// to avoid allocating a ~36 KiB inflate dictionary on every webview chunk
+/// request while capping each write to the remaining byte allowance.
 fn inflate(stored: &[u8]) -> Option<Vec<u8>> {
-    let mut body = Vec::new();
-    flate2::read::DeflateDecoder::new(stored)
-        .take(PAGE_FILE_MAX_BYTES + 1)
-        .read_to_end(&mut body)
-        .ok()?;
-    (body.len() as u64 <= PAGE_FILE_MAX_BYTES).then_some(body)
+    let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
+    inflate_bounded(stored, max_bytes)
+}
+
+fn inflate_bounded(stored: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+    DEFLATE_DECOMPRESS.with(|cell| {
+        if let Ok(mut slot) = cell.try_borrow_mut() {
+            let scratch = slot.get_or_insert_with(InflateScratch::new);
+            scratch.decomp.reset(false);
+            inflate_with(&mut scratch.decomp, &mut scratch.buf, stored, max_bytes)
+        } else {
+            let mut scratch = InflateScratch::new();
+            inflate_with(&mut scratch.decomp, &mut scratch.buf, stored, max_bytes)
+        }
+    })
+}
+
+fn inflate_with(
+    decomp: &mut flate2::Decompress,
+    scratch: &mut [u8],
+    stored: &[u8],
+    max_bytes: usize,
+) -> Option<Vec<u8>> {
+    let limit = max_bytes.saturating_add(1);
+    let mut body: Option<Vec<u8>> = None;
+    let mut in_pos = 0usize;
+    loop {
+        let written_so_far = body.as_ref().map_or(0, Vec::len);
+        let remaining = limit.saturating_sub(written_so_far);
+        if remaining == 0 {
+            return None;
+        }
+        let dst_len = remaining.min(scratch.len());
+        let dst = scratch.get_mut(..dst_len)?;
+        let before_in = decomp.total_in();
+        let before_out = decomp.total_out();
+        let input = stored.get(in_pos..).unwrap_or_default();
+        let status = decomp.decompress(input, dst, flate2::FlushDecompress::Sync).ok()?;
+        let consumed = usize::try_from(decomp.total_in().saturating_sub(before_in)).ok()?;
+        let produced = usize::try_from(decomp.total_out().saturating_sub(before_out)).ok()?;
+        in_pos = in_pos.saturating_add(consumed);
+        let chunk = dst.get(..produced)?;
+        if written_so_far.saturating_add(chunk.len()) > max_bytes {
+            return None;
+        }
+        if matches!(status, flate2::Status::StreamEnd) && body.is_none() {
+            return Some(chunk.to_vec());
+        }
+        if !chunk.is_empty() {
+            let out = body.get_or_insert_with(|| {
+                let initial_cap = stored
+                    .len()
+                    .saturating_mul(3)
+                    .clamp(INFLATE_SCRATCH_BYTES, 4 * 1024 * 1024)
+                    .min(max_bytes);
+                Vec::with_capacity(initial_cap)
+            });
+            let needed = out.len().saturating_add(chunk.len());
+            if needed > out.capacity() {
+                let target = out.capacity().saturating_mul(2).max(needed).min(max_bytes);
+                out.reserve_exact(target.saturating_sub(out.len()));
+            }
+            out.extend_from_slice(chunk);
+        }
+        match status {
+            flate2::Status::StreamEnd => return Some(body.unwrap_or_default()),
+            flate2::Status::BufError => return None,
+            flate2::Status::Ok => {
+                if consumed == 0 && produced == 0 {
+                    return None;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -598,38 +802,6 @@ fn decompress_xz(payload: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
     }
 }
 
-/// The bundle file for `target` (`/pages/<page>/[<file>...]`), or None.
-fn resolve(root: &Path, target: &str) -> Option<PathBuf> {
-    let path = target.split(['?', '#']).next()?;
-    let rest = path.strip_prefix("/pages/")?;
-    let mut segments = [""; 4];
-    let mut len = 0usize;
-    for segment in rest.split('/') {
-        let slot = segments.get_mut(len)?;
-        *slot = segment;
-        len += 1;
-    }
-    if len < 2 {
-        return None;
-    }
-    if let Some(last) = segments.get_mut(len - 1)
-        && last.is_empty()
-    {
-        *last = "index.html";
-    }
-    let used = segments.get(..len)?;
-    if !used.iter().all(|segment| is_plain_segment(segment)) {
-        return None;
-    }
-    let root = root.canonicalize().ok()?;
-    let mut file = root.clone();
-    for segment in used {
-        file.push(segment);
-    }
-    let file = file.canonicalize().ok()?;
-    (file.starts_with(&root) && file.is_file()).then_some(file)
-}
-
 fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
@@ -656,12 +828,14 @@ fn content_type(path: &Path) -> &'static str {
 }
 
 fn plain(status: u16, reason: &str) -> Vec<u8> {
-    format!(
+    let mut out = Vec::with_capacity(144usize.saturating_add(reason.len().saturating_mul(2)));
+    let _ = write!(
+        out,
         "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\n\
          Content-Length: {}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{reason}",
         reason.len()
-    )
-    .into_bytes()
+    );
+    out
 }
 
 /// Page bundle folders relative to the parent of the binary's directory:

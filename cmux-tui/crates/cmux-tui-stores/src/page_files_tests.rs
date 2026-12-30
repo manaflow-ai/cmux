@@ -312,3 +312,62 @@ fn solid_v2_archive_serves_standalone_and_solid_entries() -> Result<(), Box<dyn 
     }
     Ok(())
 }
+
+#[test]
+fn large_archive_spanning_past_64k_prefix_serves_first_middle_and_last_entries()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = packed_tree("large-archive");
+    let mut payloads: Vec<(String, Vec<u8>, Vec<u8>)> = Vec::new();
+    for i in 0..320usize {
+        let name = format!("chunk-{i:04}-asset-bundle.js");
+        let mut raw = Vec::with_capacity(320);
+        let mut s = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+        for _ in 0..320 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            raw.push(b'a' + ((s >> 59) as u8 % 26));
+        }
+        let comp = deflate_raw(&raw)?;
+        payloads.push((name, raw, comp));
+    }
+    let refs: Vec<(&str, &[u8])> =
+        payloads.iter().map(|(n, _, c)| (n.as_str(), c.as_slice())).collect();
+    let archive = make_archive(&refs);
+    assert!(archive.len() > ARCHIVE_PREFIX_BYTES, "archive must exceed 64 KiB prefix");
+    std::fs::write(root.join("__shared/chunks.pack"), &archive)?;
+
+    for idx in [0usize, 1, 159, 160, 318, 319] {
+        let (name, expected, _) = &payloads[idx];
+        let target = format!("/pages/__shared/{name}");
+        let (file, body) = page_file(&root, &target).ok_or("missing archived entry")?;
+        assert_eq!(body, *expected, "mismatch for {name}");
+        assert_eq!(file.file_name().and_then(|s| s.to_str()), Some(name.as_str()));
+    }
+    assert!(page_file(&root, "/pages/__shared/chunk-9999-missing.js").is_none());
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    Ok(())
+}
+
+#[test]
+fn inflate_enforces_exact_limit_and_rejects_oversized_payloads()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Small multi-chunk boundary around INFLATE_SCRATCH_BYTES (64 KiB).
+    for limit in [0usize, 1, 64 * 1024, 100_000] {
+        let exact_raw = vec![b'x'; limit];
+        let exact_comp = deflate_raw(&exact_raw)?;
+        assert_eq!(inflate_bounded(&exact_comp, limit), Some(exact_raw), "exact limit={limit}");
+
+        let over_raw = vec![b'x'; limit + 1];
+        let over_comp = deflate_raw(&over_raw)?;
+        assert!(inflate_bounded(&over_comp, limit).is_none(), "over limit={limit}");
+    }
+
+    // Real PAGE_FILE_MAX_BYTES (32 MiB) exact boundary and 32 MiB + 1 deflate bomb.
+    let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES)?;
+    let exact_max = deflate_raw(&vec![0u8; max_bytes])?;
+    let inflated = inflate(&exact_max).ok_or("exact PAGE_FILE_MAX_BYTES must succeed")?;
+    assert_eq!(inflated.len(), max_bytes);
+
+    let bomb = deflate_raw(&vec![0u8; max_bytes + 1])?;
+    assert!(inflate(&bomb).is_none(), "inflate must reject payloads above PAGE_FILE_MAX_BYTES");
+    Ok(())
+}
