@@ -356,20 +356,27 @@ impl Parser {
 fn unescape(value: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(value.len());
     let mut index = 0;
-    while let Some(&byte) = value.get(index) {
-        let octal = value.get(index + 1..index + 4).filter(|digits| {
-            byte == b'\\' && digits.iter().all(|digit| (b'0'..=b'7').contains(digit))
-        });
-        match octal {
-            Some(digits) => {
-                let byte = digits.iter().fold(0u32, |sum, digit| sum * 8 + u32::from(digit - b'0'));
-                bytes.push(byte as u8);
-                index += 4;
-            }
-            None => {
-                bytes.push(byte);
-                index += 1;
-            }
+    while let Some(rest) = value.get(index..) {
+        let Some(offset) = rest.iter().position(|&b| b == b'\\') else {
+            bytes.extend_from_slice(rest);
+            break;
+        };
+        if let Some(prefix) = rest.get(..offset) {
+            bytes.extend_from_slice(prefix);
+        }
+        index += offset;
+        if let Some([d0, d1, d2]) = value.get(index + 1..index + 4)
+            && (b'0'..=b'7').contains(d0)
+            && (b'0'..=b'7').contains(d1)
+            && (b'0'..=b'7').contains(d2)
+        {
+            let decoded =
+                (u32::from(*d0 - b'0') << 6) | (u32::from(*d1 - b'0') << 3) | u32::from(*d2 - b'0');
+            bytes.push(decoded as u8);
+            index += 4;
+        } else {
+            bytes.push(b'\\');
+            index += 1;
         }
     }
     bytes
@@ -377,12 +384,19 @@ fn unescape(value: &[u8]) -> Vec<u8> {
 
 /// `send-keys -H` commands that type `bytes` into `pane`, a bounded run of keys each.
 fn send_keys(pane: &str, bytes: &[u8]) -> String {
-    let mut commands = String::new();
+    let chunks = bytes.len().div_ceil(128);
+    let mut commands = String::with_capacity(
+        chunks * ("send-keys -H -t ".len() + pane.len() + 1) + bytes.len() * 3,
+    );
     for chunk in bytes.chunks(128) {
         commands.push_str("send-keys -H -t ");
         commands.push_str(pane);
-        for byte in chunk {
-            commands.push_str(&format!(" {byte:02x}"));
+        for &byte in chunk {
+            commands.push(' ');
+            let hi = byte >> 4;
+            let lo = byte & 0x0f;
+            commands.push((if hi < 10 { b'0' + hi } else { b'a' + (hi - 10) }) as char);
+            commands.push((if lo < 10 { b'0' + lo } else { b'a' + (lo - 10) }) as char);
         }
         commands.push('\n');
     }

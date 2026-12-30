@@ -290,7 +290,8 @@ pub(super) fn folder_name(identities: &[String]) -> String {
         hash.update(identity.as_bytes());
         hash.update(b"\0");
     }
-    hash.finalize().iter().take(16).map(|byte| format!("{byte:02x}")).collect()
+    let digest = hash.finalize();
+    crate::text_encode::hex_lower(digest.get(..16).unwrap_or(digest.as_slice()))
 }
 
 fn is_folder_name(name: &str) -> bool {

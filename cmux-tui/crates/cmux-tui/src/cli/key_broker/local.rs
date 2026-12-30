@@ -244,7 +244,7 @@ fn generate(bytes: usize, format: Format) -> Result<Zeroizing<String>, String> {
     getrandom::fill(raw.as_mut_slice()).map_err(|e| format!("the OS random source failed: {e}"))?;
     Ok(Zeroizing::new(match format {
         Format::Base64Url => base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&*raw),
-        Format::Hex => raw.iter().map(|b| format!("{b:02x}")).collect(),
+        Format::Hex => crate::text_encode::hex_lower(&raw),
         Format::Alnum => {
             // Rejection sampling: 62 symbols, so bytes of 248 and up are drawn again (no bias).
             const ALPHABET: &[u8] =

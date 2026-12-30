@@ -995,12 +995,9 @@ pub(super) fn run(
                 expires_at,
             )?;
             // R2's S3 credentials of an API token: the token id, and the SHA-256 of its value.
-            let secret = Zeroizing::new(
-                Sha256::digest(key.value.as_bytes())
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>(),
-            );
+            let secret = Zeroizing::new(crate::text_encode::hex_lower(&Sha256::digest(
+                key.value.as_bytes(),
+            )));
             drop(key.value);
             if let Some(machine) = &mint.reply_to {
                 // The asking machine stores it: here the audit records where it went, and the

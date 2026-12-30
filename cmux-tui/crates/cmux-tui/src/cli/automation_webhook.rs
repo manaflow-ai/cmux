@@ -102,12 +102,25 @@ impl Plan {
     /// The same for the same automation (its name, repository and source machine), so a retried
     /// create reaches the same fork and the same import.
     fn client_key(&self) -> String {
-        let digest = Sha256::digest(
-            format!("{}\n{}\n{}", self.name, self.repository.to_ascii_lowercase(), self.from)
-                .as_bytes(),
-        );
-        let hex: String = digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
-        format!("{CLIENT_KEY_PREFIX}{hex}")
+        let mut hasher = Sha256::new();
+        hasher.update(self.name.as_bytes());
+        hasher.update(b"\n");
+        let mut lower_buf = [0u8; 64];
+        for chunk in self.repository.as_bytes().chunks(lower_buf.len()) {
+            for (dst, &src) in lower_buf.iter_mut().zip(chunk) {
+                *dst = src.to_ascii_lowercase();
+            }
+            if let Some(slice) = lower_buf.get(..chunk.len()) {
+                hasher.update(slice);
+            }
+        }
+        hasher.update(b"\n");
+        hasher.update(self.from.as_bytes());
+        let digest = hasher.finalize();
+        let mut out = String::with_capacity(CLIENT_KEY_PREFIX.len() + 32);
+        out.push_str(CLIENT_KEY_PREFIX);
+        crate::text_encode::push_hex_lower(&mut out, digest.get(..16).unwrap_or(digest.as_slice()));
+        out
     }
 }
 

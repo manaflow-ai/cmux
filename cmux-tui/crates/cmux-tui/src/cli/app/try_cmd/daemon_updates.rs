@@ -259,7 +259,7 @@ pub(super) fn fingerprint(raw: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(b"acpmux machine credential host v1\0");
     hash.update(raw.as_bytes());
-    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::text_encode::hex_lower(&hash.finalize())
 }
 
 #[cfg(target_os = "macos")]
@@ -269,7 +269,7 @@ fn host_uuid() -> Option<String> {
     // SAFETY: gethostuuid writes exactly 16 bytes into `uuid`.
     let status = unsafe { libc::gethostuuid(uuid.as_mut_ptr(), &timeout) };
     (status == 0 && uuid.iter().any(|byte| *byte != 0))
-        .then(|| uuid.iter().map(|byte| format!("{byte:02x}")).collect())
+        .then(|| crate::text_encode::hex_lower(&uuid))
 }
 
 #[cfg(not(target_os = "macos"))]

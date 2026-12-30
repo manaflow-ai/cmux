@@ -66,14 +66,21 @@ pub(super) fn signed_headers(
     body: &[u8],
 ) -> [(&'static str, String); 3] {
     let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+    let timestamp_text = timestamp.to_string();
     let mut ctx = ring::hmac::Context::with_key(&key);
-    ctx.update(format!("{timestamp}\n{delivery}\n").as_bytes());
+    ctx.update(timestamp_text.as_bytes());
+    ctx.update(b"\n");
+    ctx.update(delivery.as_bytes());
+    ctx.update(b"\n");
     ctx.update(body);
-    let hex: String = ctx.sign().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    let tag = ctx.sign();
+    let mut signature = String::with_capacity("sha256=".len() + tag.as_ref().len() * 2);
+    signature.push_str("sha256=");
+    crate::text_encode::push_hex_lower(&mut signature, tag.as_ref());
     [
         ("x-cmux-webhook-delivery", delivery.to_owned()),
-        ("x-cmux-webhook-timestamp", timestamp.to_string()),
-        ("x-cmux-webhook-signature", format!("sha256={hex}")),
+        ("x-cmux-webhook-timestamp", timestamp_text),
+        ("x-cmux-webhook-signature", signature),
     ]
 }
 

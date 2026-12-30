@@ -447,16 +447,7 @@ pub(super) fn call_for(verb: &Verb, id: Option<&str>) -> Option<Call> {
 
 /// A path segment: ids are base62 and names never reach a path, but nothing else may break one.
 fn urlencoding(value: &str) -> String {
-    value
-        .bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
+    crate::text_encode::percent_encode_unreserved(value)
 }
 
 /// The token a `revoke` or `uses` names: an id, else exactly one token with that name.

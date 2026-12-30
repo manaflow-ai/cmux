@@ -234,7 +234,7 @@ pub(super) fn label(name: &str) -> &str {
 }
 
 fn fingerprint(raw: &[u8]) -> String {
-    Sha256::digest(raw).iter().map(|b| format!("{b:02x}")).collect()
+    crate::text_encode::hex_lower(&Sha256::digest(raw))
 }
 
 fn decode(state: &Secret) -> Result<Vec<u8>, String> {

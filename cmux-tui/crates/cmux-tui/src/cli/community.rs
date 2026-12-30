@@ -1070,7 +1070,7 @@ pub(super) fn listed(list: &str, reference: &RepoRef) -> bool {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::text_encode::hex_lower(bytes)
 }
 
 #[cfg(test)]

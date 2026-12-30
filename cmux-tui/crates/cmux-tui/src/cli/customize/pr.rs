@@ -558,7 +558,7 @@ fn install(customize: &Customize, http: &Http, layer: &CodeLayer) -> Result<(), 
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::text_encode::hex_lower(bytes)
 }
 
 /// Unpacks the overlay surfaces of a published archive into `dir`, through a

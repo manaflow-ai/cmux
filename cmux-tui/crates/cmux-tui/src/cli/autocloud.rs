@@ -1097,15 +1097,7 @@ pub(super) fn url_of(platform: &str, request: &Request, team: Option<&str>) -> S
 }
 
 pub(super) fn percent(value: &str) -> String {
-    value
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+    crate::text_encode::percent_encode_unreserved(value)
 }
 
 /// A verb's answer from the platform's status and body.

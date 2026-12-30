@@ -3,6 +3,8 @@
 //! each side inside a border, separator rows divide related groups, and the
 //! selected row (arrow keys or mouse hover) highlights across the inner row.
 
+use std::borrow::Cow;
+
 use cmux_tui_core::Rect;
 use ratatui::Frame;
 use ratatui::buffer::{Buffer, CellWidth};
@@ -339,12 +341,18 @@ fn wrapped_message_lines(message: &str, width: usize, limit: usize) -> Vec<Strin
     if width == 0 || limit == 0 {
         return Vec::new();
     }
-    let sanitized = message
-        .chars()
-        .map(|character| if character.is_control() { ' ' } else { character })
-        .collect::<String>();
+    let sanitized = if message.chars().any(char::is_control) {
+        Cow::Owned(
+            message
+                .chars()
+                .map(|character| if character.is_control() { ' ' } else { character })
+                .collect::<String>(),
+        )
+    } else {
+        Cow::Borrowed(message)
+    };
     let mut lines = Vec::new();
-    let mut remaining = sanitized.as_str();
+    let mut remaining = sanitized.as_ref();
     while !remaining.is_empty() && lines.len() < limit {
         let end = grapheme_prefix_end(remaining, width);
         if end == 0 {
@@ -367,7 +375,7 @@ fn wrapped_message_lines(message: &str, width: usize, limit: usize) -> Vec<Strin
     if !remaining.is_empty()
         && let Some(last) = lines.last_mut()
     {
-        while usize::from(format!("{last}…").cell_width()) > width && !last.is_empty() {
+        while usize::from(last.cell_width()) + 1 > width && !last.is_empty() {
             let end = last.grapheme_indices(true).next_back().map_or(0, |(index, _)| index);
             last.truncate(end);
         }
@@ -660,22 +668,29 @@ pub fn draw_shortcut_help(app: &mut App, frame: &mut Frame) {
 
 pub fn draw_toast(app: &App, frame: &mut Frame) {
     let Some(toast) = app.toast.as_ref() else { return };
-    let label = format!(" {} ", toast.text);
-    let Some(rect) = toast_rect_for_label(app.content_area, &label) else { return };
+    let Some(rect) =
+        toast_rect_for_width(app.content_area, label_width(&toast.text).saturating_add(2))
+    else {
+        return;
+    };
+    let mut label = String::with_capacity(toast.text.len() + 2);
+    label.push(' ');
+    label.push_str(&toast.text);
+    label.push(' ');
     let style = Style::default().bg(app.chrome.toast_bg).fg(app.chrome.toast_fg);
     frame.buffer_mut().set_stringn(rect.x, rect.y, &label, rect.width as usize, style);
 }
 
 pub(crate) fn toast_rect(app: &App) -> Option<Rect> {
     let toast = app.toast.as_ref()?;
-    toast_rect_for_label(app.content_area, &format!(" {} ", toast.text))
+    toast_rect_for_width(app.content_area, label_width(&toast.text).saturating_add(2))
 }
 
-fn toast_rect_for_label(area: Rect, label: &str) -> Option<Rect> {
+fn toast_rect_for_width(area: Rect, label_cells: u16) -> Option<Rect> {
     if area.width == 0 || area.height == 0 {
         return None;
     }
-    let width = label_width(label).min(area.width);
+    let width = label_cells.min(area.width);
     (width > 0).then_some(Rect {
         x: area.x + area.width.saturating_sub(width + 1),
         y: area.y + area.height.saturating_sub(2),

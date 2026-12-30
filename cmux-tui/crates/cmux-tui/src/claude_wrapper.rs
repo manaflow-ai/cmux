@@ -414,8 +414,10 @@ fn write_settings_file(dir: &Path, data: &[u8], now: SystemTime) -> anyhow::Resu
     fs::create_dir_all(dir).context("create the settings directory")?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     let digest = Sha256::digest(data);
-    let name = digest[..16].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let path = dir.join(format!("{name}.json"));
+    let mut name = String::with_capacity(32 + ".json".len());
+    crate::text_encode::push_hex_lower(&mut name, digest.get(..16).unwrap_or(digest.as_slice()));
+    name.push_str(".json");
+    let path = dir.join(name);
     prune_settings_files(dir, &path, now);
     let reusable = fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file())
         && fs::read(&path).is_ok_and(|existing| existing == data);

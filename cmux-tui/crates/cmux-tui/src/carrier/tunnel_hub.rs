@@ -28,7 +28,7 @@ impl ProcessHubLauncher {
     pub(crate) fn new(exe: PathBuf) -> Result<Self, String> {
         let mut bytes = Zeroizing::new([0u8; 24]);
         SystemRandom::new().fill(bytes.as_mut()).map_err(|_| "no random source".to_owned())?;
-        let token = Zeroizing::new(bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let token = Zeroizing::new(crate::text_encode::hex_lower(bytes.as_ref()));
         // Covers endpoint resolution and the first handshake inside `wg hub`.
         Ok(Self { exe, token, ready_timeout: Duration::from_secs(45), kill_after: HUB_KILL_AFTER })
     }

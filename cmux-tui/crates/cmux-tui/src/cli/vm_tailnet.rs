@@ -302,14 +302,7 @@ fn send(call: &Call) -> Result<String, String> {
 }
 
 fn form_escape(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+    crate::text_encode::percent_encode_unreserved(text)
 }
 
 /// Writes `key` to a new file at `path`, 0600; an existing file or a symlink there is refused.

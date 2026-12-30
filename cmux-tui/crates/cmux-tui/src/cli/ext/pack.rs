@@ -94,7 +94,7 @@ pub(super) fn pack(options: &PackOptions) -> Result<Packed, String> {
     let manifest_path = out.join(MANIFEST_ASSET);
     std::fs::copy(dir.join(&manifest_file), &manifest_path)
         .map_err(|e| format!("cannot write {}: {e}", manifest_path.display()))?;
-    let sha256 = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let sha256 = crate::text_encode::hex_lower(&Sha256::digest(&bytes));
     Ok(Packed {
         id: pkg.manifest.field("id").as_str().unwrap_or_default().to_string(),
         version: pkg.manifest.field("version").as_str().unwrap_or_default().to_string(),
