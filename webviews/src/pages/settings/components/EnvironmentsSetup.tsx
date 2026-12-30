@@ -158,16 +158,26 @@ function isWorktreeSubpath(folderPath: string): boolean {
   return /\/(?:\.cmux\/)?worktrees\//i.test(folderPath);
 }
 
+const EMPTY_ENVIRONMENTS: readonly CloudEnvironment[] = [];
+
+function pathLeaf(value: string): string {
+  const slash = value.lastIndexOf("/");
+  return slash === -1 ? value : value.slice(slash + 1);
+}
+
 /** Collapses git worktrees and duplicate checkouts to one primary project entry per repository (matching the composer folder picker). */
 function dedupeProjects(projects: readonly WorktreeProject[]): WorktreeProject[] {
-  const folders: Array<RepoFolder & { project: WorktreeProject }> = projects
-    .filter((project) => project.name.trim().length > 0)
-    .map((project) => ({
+  const folders: Array<RepoFolder & { project: WorktreeProject }> = [];
+  for (let i = 0; i < projects.length; i++) {
+    const project = projects[i]!;
+    if (project.name.trim().length === 0) continue;
+    folders.push({
       id: project.path,
       label: project.name,
       ...(project.repo ? { repo: project.repo } : {}),
       project,
-    }));
+    });
+  }
   const grouped = groupByRepo(folders, undefined, "main");
   const byName = new Map<string, WorktreeProject>();
   for (const group of grouped) {
@@ -213,7 +223,7 @@ function findMatchingEnvironmentByName(
     if (env.is_default) return false;
     if (env.name.trim().toLowerCase() === lower) return true;
     if (norm && normalizeMatchKey(env.name) === norm) return true;
-    const repoLeaf = env.repo?.split("/").at(-1)?.trim().toLowerCase();
+    const repoLeaf = env.repo ? pathLeaf(env.repo).trim().toLowerCase() : undefined;
     return repoLeaf === lower || (norm !== "" && repoLeaf !== undefined && normalizeMatchKey(repoLeaf) === norm);
   });
 }
@@ -230,7 +240,7 @@ function findMatchingProject(
     const exactRepo = projects.find((project) => project.repo?.github?.trim().toLowerCase() === lowerRepo);
     if (exactRepo) return exactRepo;
   }
-  const repoLeaf = repo?.split("/").at(-1)?.trim().toLowerCase();
+  const repoLeaf = repo ? pathLeaf(repo).trim().toLowerCase() : undefined;
   return projects.find((project) => {
     const pName = project.name.trim().toLowerCase();
     const repoName = project.repo?.name.trim().toLowerCase();
@@ -499,7 +509,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     };
   }, [addPickerOpen, gitHubReposTruncated, pickerQuery, store]);
 
-  const environments = listing.kind === "listed" ? listing.environments : [];
+  const environments = listing.kind === "listed" ? listing.environments : EMPTY_ENVIRONMENTS;
 
   // Resolve a deep-linked or clicked unconfigured project against existing environments/local folders.
   const resolvedPendingMatch =
@@ -591,7 +601,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
       const trimmed = rawInput.trim().replace(/\/+$/, "");
       const isRepo = REPO_PATTERN.test(trimmed);
       const isPath = trimmed.startsWith("/") || trimmed.startsWith("~/");
-      const envName = isRepo || isPath ? (trimmed.split("/").at(-1) ?? trimmed) : trimmed;
+      const envName = isRepo || isPath ? pathLeaf(trimmed) : trimmed;
       const repoToLink = linkedRepo?.trim() || (isRepo ? trimmed : undefined);
       try {
         const created = await client.create!({ name: envName, setup_script: null });
@@ -663,35 +673,56 @@ function Environments({ title, focus }: { title: string; focus: string | null })
 
   // Only environments that already have configuration (vars, secrets, nested .env, script, or limited network)
   // appear in the initial list; everything else is picked via `+ Add project…` or search.
-  const defaultEnv = primaryDefaultEnvironment(environments);
-  const defaultHasSetup = defaultEnv !== undefined && hasEnvironmentSetup(defaultEnv);
-  const projectEnvironments = environments.filter((row) => !row.is_default);
-  const configuredEnvironments = projectEnvironments.filter(hasEnvironmentSetup);
-  const unconfiguredEnvironments = projectEnvironments.filter((row) => !hasEnvironmentSetup(row));
-  const pairedProjectPaths = new Set<string>();
-  const configuredRows = configuredEnvironments.map((env) => {
-    const project = findMatchingProject(env.name, env.repo, projects);
-    if (project) pairedProjectPaths.add(project.path);
-    return { env, project };
-  });
-  const unconfiguredEnvRows = unconfiguredEnvironments.map((env) => {
-    const project = findMatchingProject(env.name, env.repo, projects);
-    if (project) pairedProjectPaths.add(project.path);
-    return { env, project };
-  });
-  const unconfiguredProjects = projects.filter(
-    (project) =>
-      !pairedProjectPaths.has(project.path) &&
-      !findMatchingEnvironmentByName(project.name, project.repo?.github, projectEnvironments),
-  );
-  const knownRepoKeys = new Set<string>();
-  for (const env of projectEnvironments) {
-    if (env.repo) knownRepoKeys.add(env.repo.trim().toLowerCase());
-  }
-  for (const project of projects) {
-    if (project.repo?.github) knownRepoKeys.add(project.repo.github.trim().toLowerCase());
-  }
-  const availableGitHubRepos = gitHubRepos.filter((repo) => !knownRepoKeys.has(repo.fullName.toLowerCase()));
+  const {
+    defaultEnv,
+    defaultHasSetup,
+    configuredRows,
+    unconfiguredEnvRows,
+    unconfiguredProjects,
+    availableGitHubRepos,
+  } = useMemo(() => {
+    const nextDefaultEnv = primaryDefaultEnvironment(environments);
+    const nextDefaultHasSetup = nextDefaultEnv !== undefined && hasEnvironmentSetup(nextDefaultEnv);
+    const projectEnvironments: CloudEnvironment[] = [];
+    const nextConfiguredRows: Array<{ env: CloudEnvironment; project: WorktreeProject | undefined }> = [];
+    const nextUnconfiguredEnvRows: Array<{ env: CloudEnvironment; project: WorktreeProject | undefined }> = [];
+    const pairedProjectPaths = new Set<string>();
+    const knownRepoKeys = new Set<string>();
+    for (let i = 0; i < environments.length; i++) {
+      const env = environments[i]!;
+      if (env.is_default) continue;
+      projectEnvironments.push(env);
+      if (env.repo) knownRepoKeys.add(env.repo.trim().toLowerCase());
+      const project = findMatchingProject(env.name, env.repo, projects);
+      if (project) pairedProjectPaths.add(project.path);
+      if (hasEnvironmentSetup(env)) nextConfiguredRows.push({ env, project });
+      else nextUnconfiguredEnvRows.push({ env, project });
+    }
+    const nextUnconfiguredProjects: WorktreeProject[] = [];
+    for (let i = 0; i < projects.length; i++) {
+      const project = projects[i]!;
+      if (project.repo?.github) knownRepoKeys.add(project.repo.github.trim().toLowerCase());
+      if (
+        !pairedProjectPaths.has(project.path) &&
+        !findMatchingEnvironmentByName(project.name, project.repo?.github, projectEnvironments)
+      ) {
+        nextUnconfiguredProjects.push(project);
+      }
+    }
+    const nextAvailableGitHubRepos: ConnectedGitHubRepo[] = [];
+    for (let i = 0; i < gitHubRepos.length; i++) {
+      const repo = gitHubRepos[i]!;
+      if (!knownRepoKeys.has(repo.fullName.toLowerCase())) nextAvailableGitHubRepos.push(repo);
+    }
+    return {
+      defaultEnv: nextDefaultEnv,
+      defaultHasSetup: nextDefaultHasSetup,
+      configuredRows: nextConfiguredRows,
+      unconfiguredEnvRows: nextUnconfiguredEnvRows,
+      unconfiguredProjects: nextUnconfiguredProjects,
+      availableGitHubRepos: nextAvailableGitHubRepos,
+    };
+  }, [environments, projects, gitHubRepos]);
 
   const matchesEnvOrProject = (env: CloudEnvironment, project: WorktreeProject | undefined, needle: string) =>
     env.name.toLowerCase().includes(needle) ||
@@ -1066,7 +1097,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                   ))}
                   {/* visible-only-ok: capped scrollable picker list (<= 40 connected GitHub repos) */}
                   {pickerGitHubRepos.slice(0, 40).map((repo) => {
-                    const leaf = repo.fullName.split("/").at(-1) ?? repo.fullName;
+                    const leaf = pathLeaf(repo.fullName);
                     return (
                       <button
                         key={repo.fullName}
@@ -1286,7 +1317,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
           })}
         {listing.kind === "listed" &&
           filteredSearchGitHubRepos.map((repo) => {
-            const leaf = repo.fullName.split("/").at(-1) ?? repo.fullName;
+            const leaf = pathLeaf(repo.fullName);
             return (
               <button
                 key={repo.fullName}
@@ -2002,7 +2033,23 @@ function DirectoryEnvironmentValues({
 
   const directories = useMemo(() => {
     const stored = nestedEnvDirectoriesFromFiles(draft.files);
-    return [...new Set<string>([ROOT_DIRECTORY, ...stored, ...addedDirs])];
+    const seen = new Set<string>([ROOT_DIRECTORY]);
+    const out: string[] = [ROOT_DIRECTORY];
+    for (let i = 0; i < stored.length; i++) {
+      const dir = stored[i]!;
+      if (!seen.has(dir)) {
+        seen.add(dir);
+        out.push(dir);
+      }
+    }
+    for (let i = 0; i < addedDirs.length; i++) {
+      const dir = addedDirs[i]!;
+      if (!seen.has(dir)) {
+        seen.add(dir);
+        out.push(dir);
+      }
+    }
+    return out;
   }, [draft.files, addedDirs]);
 
   const activeRows = directory === ROOT_DIRECTORY ? rootRows : nestedRows;
@@ -2047,10 +2094,15 @@ function DirectoryEnvironmentValues({
     setRenameInput("");
     if (!nextDir || nextDir === ROOT_DIRECTORY || nextDir === oldDir) return;
     setAddedDirs((now) => [...now.filter((item) => item !== oldDir && item !== nextDir), nextDir]);
-    const activePairs =
-      directory === oldDir
-        ? nestedRows.filter((row) => row.name.trim() !== "").map((row) => ({ name: row.name.trim(), value: row.value }))
-        : undefined;
+    let activePairs: Array<{ name: string; value: string }> | undefined;
+    if (directory === oldDir) {
+      activePairs = [];
+      for (let i = 0; i < nestedRows.length; i++) {
+        const row = nestedRows[i]!;
+        const trimmedName = row.name.trim();
+        if (trimmedName !== "") activePairs.push({ name: trimmedName, value: row.value });
+      }
+    }
     const nextFiles = renameDirectoryEnvFile(draft.files, oldDir, nextDir, activePairs);
     store.edit({ files: nextFiles });
     if (directory === oldDir) {
@@ -2069,15 +2121,22 @@ function DirectoryEnvironmentValues({
     const withBlank = ensureTrailingBlank(nextList);
     if (directory === ROOT_DIRECTORY) {
       setRootRows(withBlank);
-      const vars = withBlank
-        .filter((row) => row.name !== "" || row.value !== "")
-        .map((row) => ({ id: row.id ?? rowId(), name: row.name, value: row.value }));
+      const vars: VariableDraft[] = [];
+      for (let i = 0; i < withBlank.length; i++) {
+        const row = withBlank[i]!;
+        if (row.name !== "" || row.value !== "") {
+          vars.push({ id: row.id ?? rowId(), name: row.name, value: row.value });
+        }
+      }
       store.edit({ variables: vars });
     } else {
       setNestedRows(withBlank);
-      const pairs = withBlank
-        .filter((row) => row.name.trim() !== "")
-        .map((row) => ({ name: row.name.trim(), value: row.value }));
+      const pairs: Array<{ name: string; value: string }> = [];
+      for (let i = 0; i < withBlank.length; i++) {
+        const row = withBlank[i]!;
+        const trimmedName = row.name.trim();
+        if (trimmedName !== "") pairs.push({ name: trimmedName, value: row.value });
+      }
       store.edit({ files: writeDirectoryEnvVars(draft.files, directory, pairs) });
     }
     if (immediate) onCommit();

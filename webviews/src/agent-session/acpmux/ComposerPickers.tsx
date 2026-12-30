@@ -268,6 +268,9 @@ type Props = {
   startLevel?: { harness: string; value: string };
 };
 
+const EMPTY_REFUSED_IDS: readonly string[] = [];
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
 function useTargetSet(key: string): ReadonlySet<string> {
   return useMemo(() => new Set(key ? key.split("\u0000") : []), [key]);
 }
@@ -488,23 +491,25 @@ export function ComposerPickers({
   // An agent's own default is an internal sentinel; the picker omits it rather than show a "Default" row.
   const models: Choice[] = cloudV2OwnModels(sessionModels(snapshot.catalog, summary), v2Agent);
   // The harness's own mode menu (harnessModes.ts): Claude Code's and Codex's labels, descriptions and order; other harnesses' modes as reported.
-  const modeMenu = harnessModeMenu(
-    summary?.family,
-    summary?.harness,
-    (summary?.modes?.availableModes ?? []).map((mode) => mode.id),
-  );
-  const allModes: ModeChoice[] = shownModes(
-    modeMenu,
-    (summary?.modes?.availableModes ?? []).map((mode) => ({
-      id: mode.id,
-      name: mode.name || mode.id,
-      ...(mode.description ? { description: mode.description } : {}),
-    })),
-    summary?.modes?.currentModeId,
-  );
+  const availableModes = summary?.modes?.availableModes;
+  const availableModeIds: string[] = [];
+  const availableModeChoices: { id: string; name: string; description?: string }[] = [];
+  if (availableModes) {
+    for (let i = 0; i < availableModes.length; i++) {
+      const mode = availableModes[i]!;
+      availableModeIds.push(mode.id);
+      availableModeChoices.push({
+        id: mode.id,
+        name: mode.name || mode.id,
+        ...(mode.description ? { description: mode.description } : {}),
+      });
+    }
+  }
+  const modeMenu = harnessModeMenu(summary?.family, summary?.harness, availableModeIds);
+  const allModes: ModeChoice[] = shownModes(modeMenu, availableModeChoices, summary?.modes?.currentModeId);
   // Plan is its own toggle unless the harness's menu lists it as a mode (Claude Code's does).
   const plan = modeMenu?.rows.some((row) => isPlan(row.id)) ? undefined : allModes.find((choice) => isPlan(choice.id));
-  const modes = allModes.filter((choice) => choice !== plan);
+  const modes = plan === undefined ? allModes : allModes.filter((choice) => choice !== plan);
   const currentId = summary?.modes?.currentModeId;
   const planning = plan !== undefined && currentId === plan.id;
   // Leaving Plan returns to this session's previous permission mode, never another session's.
@@ -534,20 +539,34 @@ export function ComposerPickers({
       ? (resolvedModel(summary) ?? (summary.harness ? loadResolvedDefaults()[summary.harness] : undefined))
       : summary?.model;
   // A profile the catalog doesn't map to its family (a second Claude account's harness id) still runs a catalogued model: its family's row for that id (else any harness's) names it, so chips never fall back to the raw id or "Reasoning".
-  const kinRows = (id = runningModel) =>
-    [
-      ...(pickerCatalog?.harnesses.filter((entry) => entry.id === summary?.family) ?? []),
-      ...(pickerCatalog?.harnesses ?? []),
-    ].map((entry) => catalogRow(entry.models, id));
+  const catalogHarnesses = pickerCatalog?.harnesses;
+  type PickerModelRow = NonNullable<typeof pickerCatalog>["harnesses"][number]["models"][number];
+  const findKinRow = (id: string | undefined, predicate: (row: PickerModelRow) => boolean) => {
+    if (!catalogHarnesses || catalogHarnesses.length === 0) return undefined;
+    const family = summary?.family;
+    if (family !== undefined) {
+      for (let i = 0; i < catalogHarnesses.length; i++) {
+        const entry = catalogHarnesses[i]!;
+        if (entry.id !== family) continue;
+        const row = catalogRow(entry.models, id);
+        if (row !== undefined && predicate(row)) return row;
+      }
+    }
+    for (let i = 0; i < catalogHarnesses.length; i++) {
+      const row = catalogRow(catalogHarnesses[i]!.models, id);
+      if (row !== undefined && predicate(row)) return row;
+    }
+    return undefined;
+  };
   // A release is named by its exact catalog row, else read off its id ("claude-opus-5-5[1m]" keeps its wide-context name).
   const releaseName = (id: string) =>
-    kinRows(id).find((row) => row?.id === id || row?.release === id)?.name ?? modelIdName(id, t);
+    findKinRow(id, (row) => row.id === id || row.release === id)?.name ?? modelIdName(id, t);
   const ownRow = catalogRow(
-    pickerCatalog?.harnesses.find((entry) => entry.acpmuxHarness === summary?.harness || entry.id === summary?.harness)
+    catalogHarnesses?.find((entry) => entry.acpmuxHarness === summary?.harness || entry.id === summary?.harness)
       ?.models,
     runningModel,
   );
-  const catalogModel = ownRow ?? kinRows().find((row) => row !== undefined);
+  const catalogModel = ownRow ?? findKinRow(runningModel, () => true);
   // Levels and the agent's "default" come from this chat's own model row, else its release's row (Leo 2026-10-22: "this should just show the effort
   // too right? and then the effort tells you what you're already currrently on?"). A profile's probed row (a claude-sr2 chat's Opus 5.5) names the model but no level; the release's row does.
   // An alias ("opus") is not a release: it depends on the installed harness, so another profile's row never lends levels. Its release is what its own row names, else acpmux's row, else what the session's model option reports (Claude Code's `opus` running claude-opus-5-5), once no switch or pick is in flight. A release is an id the catalog lists as a model; unknown, the button names no level.
@@ -573,15 +592,22 @@ export function ComposerPickers({
     settled && typeof modelOption?.currentValue === "string" ? modelOption.currentValue : undefined,
   ].find(isRelease);
   // The release's own row first (a harness listing it pinned), else a row standing for it.
-  const releaseRows = runningRelease
-    ? [
-        ...kinRows(runningRelease).filter((row) => row?.id === runningRelease && !row.release),
-        ...kinRows(runningRelease),
-      ].filter((row) => row !== undefined)
-    : [];
-  const levelRow = ownRow?.efforts.length ? ownRow : (releaseRows.find((row) => row.efforts.length > 0) ?? ownRow);
+  const levelRow = ownRow?.efforts.length
+    ? ownRow
+    : ((runningRelease
+        ? (findKinRow(runningRelease, (row) => row.id === runningRelease && !row.release && row.efforts.length > 0) ??
+          findKinRow(runningRelease, (row) => row.efforts.length > 0))
+        : undefined) ?? ownRow);
   const defaultEffort =
-    ownRow?.defaultEffort ?? releaseRows.find((row) => row.defaultEffort !== undefined)?.defaultEffort;
+    ownRow?.defaultEffort ??
+    (runningRelease
+      ? (
+          findKinRow(
+            runningRelease,
+            (row) => row.id === runningRelease && !row.release && row.defaultEffort !== undefined,
+          ) ?? findKinRow(runningRelease, (row) => row.defaultEffort !== undefined)
+        )?.defaultEffort
+      : undefined);
   // A direct profile can declare an alias with `efforts: []` before the joined catalog retains its `own` marker; keep that no-level declaration on the running release row.
   const profileDeclaresNoEffort =
     (ownRow?.own?.efforts === true && ownRow.efforts.length === 0) ||
@@ -670,7 +696,14 @@ export function ComposerPickers({
   // The effort the session runs, Ultracode included: Claude Code reports Ultracode as Extra High with its
   // switch on, so a pick of it is already in place there and is not sent again.
   const runningEffort = ultracodeOption?.currentValue === "on" ? ULTRACODE : currentEffort;
-  const effortValues = (effort?.options ?? []).map((option) => option.value).join("\u0000");
+  let effortValues = "";
+  const effortOpts = effort?.options;
+  if (effortOpts) {
+    for (let i = 0; i < effortOpts.length; i++) {
+      if (i > 0) effortValues += "\u0000";
+      effortValues += effortOpts[i]!.value;
+    }
+  }
   useEffect(() => {
     const wanted = pending.current;
     if (!wanted) return;
@@ -738,7 +771,11 @@ export function ComposerPickers({
   // the held pick (review of #37196, F2).
   const forkTargets = forks ? switchTargets(snapshot.catalog, summary?.harness) : [];
   // One set per target list, so the menus' lists are not rebuilt every render.
-  const targetsKey = forkTargets.map((target) => target.id).join("\u0000");
+  let targetsKey = "";
+  for (let i = 0; i < forkTargets.length; i++) {
+    if (i > 0) targetsKey += "\u0000";
+    targetsKey += forkTargets[i]!.id;
+  }
   const targetSet = useTargetSet(targetsKey);
   useEffect(() => {
     if (!forks || !sessionId) return;
@@ -1181,10 +1218,7 @@ export function ComposerPickers({
   const runningName =
     reportedName && aliasRelease ? aliasNamedAsRelease(reportedName, releaseName(aliasRelease)) : reportedName;
   // Named as a reported model is: the exact catalog row, else a name read off the id.
-  const listedName =
-    listedModel &&
-    (kinRows(listedModel).find((row) => row?.id === listedModel || row?.release === listedModel)?.name ??
-      modelIdName(listedModel, t));
+  const listedName = listedModel && releaseName(listedModel);
   // Before the session reports, the predicted model's name holds the chip's width (cx-ncc.58).
   const harnessOnly = modelChipFallback(
     snapshot.catalog.find((entry) => entry.id === chipHarness),
@@ -1208,7 +1242,7 @@ export function ComposerPickers({
     (bare) => {
       const offered = includedAll.find((offer) => offer.model === bare);
       if (offered) return includedRowName(offered);
-      return kinRows(bare).find((row) => row?.id === bare || row?.release === bare)?.name ?? modelIdName(bare, t);
+      return releaseName(bare);
     },
     (agent) => ({ id: startingId(agent), name: startingModel(agent) }),
     [keptModel, cloudV2LastModel()],
@@ -1667,17 +1701,17 @@ export function ComposerPickers({
     const menu = pendingMenu ?? own.menu ?? harnessFamilyMenu(summary?.family, chipHarness);
     const rows: readonly { id: string; name?: string; description?: string }[] =
       !cloudDefaultMenu && own.reported.length > 0 ? own.reported : (menu?.rows ?? []);
-    const known = shownModes(
-      menu,
-      rows
-        .filter((choice) => !isPlan(choice.id) && (cloudPickable === undefined || cloudPickable.includes(choice.id)))
-        .map((choice) => ({
-          id: choice.id,
-          name: (choice.id === namedStart?.modeId ? namedStart.name : undefined) || choice.name || choice.id,
-          ...(choice.description ? { description: choice.description } : {}),
-        })),
-      namedStart?.modeId,
-    );
+    const filteredRows: { id: string; name: string; description?: string }[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const choice = rows[i]!;
+      if (isPlan(choice.id) || (cloudPickable !== undefined && !cloudPickable.includes(choice.id))) continue;
+      filteredRows.push({
+        id: choice.id,
+        name: (choice.id === namedStart?.modeId ? namedStart.name : undefined) || choice.name || choice.id,
+        ...(choice.description ? { description: choice.description } : {}),
+      });
+    }
+    const known = shownModes(menu, filteredRows, namedStart?.modeId);
     const missing = (id: string) => !known.some((choice) => choice.id === id);
     // A Cloud start can always be picked into its asking mode, even when the harness menu hides it
     // (Codex bridge's Ask) while the start names full access.
@@ -2271,9 +2305,9 @@ export function AccessMenu({
   // Modes the agent refused this session (e.g. a managed Mac's Claude Code settings disabling bypass):
   // the chip returns to the mode in force and their rows are disabled.
   const [refused, setRefused] = useState<{ scope?: string; ids: readonly string[] }>({ ids: [] });
-  const refusedIds = refused.scope === scope ? refused.ids : [];
+  const refusedIds = refused.scope === scope ? refused.ids : EMPTY_REFUSED_IDS;
   // A set, so a row's check isn't a scan of the refused list.
-  const refusedSet = new Set(refusedIds);
+  const refusedSet = useMemo(() => (refusedIds.length === 0 ? EMPTY_STRING_SET : new Set(refusedIds)), [refusedIds]);
   // MDM or team policy keeps full access off (#23322, `managed`): its rows are disabled and say so.
   const blocked = (id: string) => refusedSet.has(id) || (managed && unrestricted(id));
   // A chat that hasn't reported its mode (acpmux hasn't started it) names none, and every mode,
@@ -2295,10 +2329,13 @@ export function AccessMenu({
   // cloud, change modes and stuff"; a wider mode at 400 px took the row's room, and the row's fit
   // shortened the model's level to "Med" to make it). The chip itself hugs its label, its chevron
   // right after it: the label no longer holds that room as blank space ("Auto      ⌄", cmux#68790).
-  const widest = [...modes.map((choice) => choice.name), offMenu?.name, currentMode?.name].reduce<string>(
-    (longest, name) => (name && name.length > longest.length ? name : longest),
-    "",
-  );
+  let widest = "";
+  for (let i = 0; i < modes.length; i++) {
+    const name = modes[i]!.name;
+    if (name.length > widest.length) widest = name;
+  }
+  if (offMenu?.name && offMenu.name.length > widest.length) widest = offMenu.name;
+  if (currentMode?.name && currentMode.name.length > widest.length) widest = currentMode.name;
   const pick = (next: string) => {
     if (blocked(next)) return;
     const pick = { scope, modeId: next, from: current };
@@ -2950,9 +2987,15 @@ export function Picker({
   const parked = useContext(ChatViewParked);
   useEffect(() => (parked ? undefined : registerPicker(label, open)), [label, open, parked]);
   // Past MENU_WINDOW_AT rows (host catalog rows are unbounded) only rows near the viewport draw (menuWindow.ts).
-  const sizes = sections.map((section) => section.choices.length);
+  const sizes: number[] = [];
+  let totalRows = 0;
+  for (let i = 0; i < sections.length; i++) {
+    const len = sections[i]!.choices.length;
+    sizes.push(len);
+    totalRows += len;
+  }
   const starts = sectionStarts(sizes);
-  const windowed = sizes.reduce((sum, size) => sum + size, 0) > MENU_WINDOW_AT;
+  const windowed = totalRows > MENU_WINDOW_AT;
   const opensAt = windowed ? currentRow(sections) : undefined;
   const menu = useMenuWindow(
     menuOpen,
