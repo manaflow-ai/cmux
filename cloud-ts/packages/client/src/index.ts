@@ -242,7 +242,9 @@ export class LiveSocket {
   private open(ws = this.dial()) {
     this.ws = ws;
     if (this.watch) (ws as unknown as EventTarget).addEventListener?.("pong", () => this.heard(ws, true));
+    const repairing = new Set<string>();
     const opened = () => {
+      if (ws !== this.ws || this.closed) return;
       for (const [threadId, since] of this.subs) ws.send(JSON.stringify({ op: "sub", threadId, since } satisfies ToControl));
       for (const q of this.queue.splice(0)) ws.send(q);
       this.onState?.("open");
@@ -259,6 +261,15 @@ export class LiveSocket {
       // A rewind can repeat text: a snapshot compacts adjacent deltas under their final seq.
       if (m.op === "event" || m.op === "snapshot") {
         const since = this.subs.get(m.threadId);
+        // Only snapshots are compacted. If the live tail jumps, let Control replay
+        // the whole missing range before applying any more deltas for this thread.
+        if (m.op === "snapshot" || since === undefined) repairing.delete(m.threadId);
+        else if (repairing.has(m.threadId)) return;
+        else if (m.e.seq > since + 1) {
+          repairing.add(m.threadId);
+          ws.send(JSON.stringify({ op: "sub", threadId: m.threadId, since } satisfies ToControl));
+          return;
+        }
         const seq = m.op === "event" ? m.e.seq : m.events.at(-1)?.seq;
         if (since !== undefined && seq !== undefined && seq > since) this.subs.set(m.threadId, seq);
       }

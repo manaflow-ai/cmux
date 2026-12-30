@@ -73,7 +73,7 @@ export const SIZES: Record<MachineSize, { vcpu: number; memGiB: number; diskGiB:
  * `{ t: "raw" }`. `parent` is the tool call id of the subagent run an event belongs to.
  */
 export type ChatEvent =
-  | { t: "user"; text: string; id?: string; content?: PromptPart[]; steer?: boolean }
+  | { t: "user"; text: string; id?: string; submissionId?: string; content?: PromptPart[]; steer?: boolean }
   | { t: "text"; text: string; parent?: string; messageId?: string; raw?: unknown } // assistant text delta
   | { t: "thinking"; text: string; parent?: string; messageId?: string; raw?: unknown }
   | {
@@ -253,7 +253,7 @@ export type FromMachine =
 export type ToControl =
   | { op: "sub"; threadId: string; since?: number }
   | { op: "unsub"; threadId: string }
-  | { op: "prompt"; threadId: string; text: string; content?: PromptPart[]; steer?: boolean }
+  | { op: "prompt"; threadId: string; text: string; submissionId?: string; content?: PromptPart[]; steer?: boolean }
   | { op: "cancel"; threadId: string }
   | { op: "permission"; threadId: string; requestId: string; optionId: string }
   | { op: "config"; threadId: string; model?: string; effort?: Effort; mode?: PermissionMode; config?: Record<string, string> }
@@ -285,7 +285,7 @@ export type FromControl =
   // `repeats`: this control plane takes what is sent again with `wake: false` as the numbered input it is. One that does
   // not say so drops the number on the way, and the machine would type it a second time.
   | { op: "term.typed"; termId: string; w: string; at: number | null; repeats?: true }
-  | { op: "error"; message: string }
+  | { op: "error"; message: string; threadId?: string; submissionId?: string }
   | Ext;
 
 export type MachineInfo = {

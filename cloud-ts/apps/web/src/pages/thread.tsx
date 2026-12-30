@@ -515,6 +515,7 @@ const ItemView = memo(function ItemView({ item, live, onAnswer, onQuestion }: { 
         <div className={`msg user${item.pending ? " pending" : ""}`}>
           {item.attachments.length > 0 && <Attachments files={item.attachments} />}
           {item.text && <div className="user-text">{item.text}</div>}
+          {item.unconfirmed && <div className="small">Delivery unconfirmed</div>}
         </div>
       );
     case "text":

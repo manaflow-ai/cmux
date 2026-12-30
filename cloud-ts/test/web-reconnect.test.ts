@@ -141,7 +141,7 @@ for (const text of ["project:resume", "resume"]) {
     const other = record(1, { t: "user", text: "resume", id: "b", submissionId: b.sentId() });
     const done = record(2, { t: "turn_end", id: "b", stop: "end_turn" });
     for (const p of [a, b]) p.snapshot([other, done]);
-    expect(a.view().items).toMatchObject([{ text, pending: true }, { text: "resume", id: "b" }]);
+    expect(a.view().items).toMatchObject([{ text, pending: true, unconfirmed: true }, { text: "resume", id: "b" }]);
     expect(a.view().busy).toBe(true);
     expect(b.view().busy).toBe(false);
     expect(a.sentId()).not.toBe(b.sentId());
@@ -151,6 +151,11 @@ for (const text of ["project:resume", "resume"]) {
     a.event(record(4, { t: "turn_end", id: "legacy", stop: "end_turn" }));
     expect(a.view().items[0]).toMatchObject({ text, pending: true });
     expect(a.view().busy).toBe(true);
+    a.event(record(5, { t: "user", id: "a", text, submissionId: a.sentId() }));
+    a.event(record(6, { t: "turn_end", id: "a", stop: "end_turn" }));
+    expect(a.view().items[0]).toMatchObject({ text, id: "a" });
+    expect(a.view().items[0]).not.toHaveProperty("unconfirmed");
+    expect(a.view().busy).toBe(false);
   });
 }
 
@@ -240,6 +245,9 @@ test("live Control stores one turn for duplicate sends and replays its receipt t
     // A later prompt on the same wire is a barrier behind the duplicate.
     live.send({ ...prompt, submissionId: "web-456" });
     await until(() => seen.filter((m) => m.op === "event" && m.e.ev.t === "turn_end").length >= 2);
+    live.send({ ...prompt, text: "changed" });
+    await until(() => seen.some((m) => m.op === "error"));
+    expect(seen.find((m) => m.op === "error")).toMatchObject({ threadId: id, submissionId: "web-123", message: expect.stringContaining("different prompt") });
     const replay: FromControl[] = [];
     const again = client.live((m) => replay.push(m));
     try {
@@ -251,6 +259,11 @@ test("live Control stores one turn for duplicate sends and replays its receipt t
       expect(users.map((e) => e.submissionId)).toEqual(["web-123", "web-456"]);
       expect(new Set(users.map((e) => e.id)).size).toBe(2);
       expect(events.filter((e) => e.t === "turn_end").map((e) => e.id)).toEqual(users.map((e) => e.id));
+      const http = await client.prompt(id, "bridge", { submissionId: "private-http-key" });
+      await until(() => seen.some((m) => m.op === "event" && m.e.ev.t === "turn_end" && m.e.ev.id === http.promptId));
+      const httpRow = app.control.events(id).map((e) => e.ev).find((e) => e.t === "user" && e.id === http.promptId);
+      expect(httpRow).toMatchObject({ text: "bridge" });
+      expect(httpRow).not.toHaveProperty("submissionId");
     } finally {
       again.close();
     }
@@ -260,3 +273,17 @@ test("live Control stores one turn for duplicate sends and replays its receipt t
     removeDir(dataDir);
   }
 }, 15_000);
+
+test("a refusal belongs to one submission on one thread", () => {
+  const p = page();
+  p.snapshot([]);
+  p.store.prompt(thread.id, "one");
+  const submissionId = p.sentId();
+  p.receive({ op: "error", message: "other request" });
+  p.receive({ op: "error", threadId: "other", submissionId, message: "other chat" });
+  p.receive({ op: "error", threadId: thread.id, submissionId: "another", message: "other send" });
+  expect(p.view().busy).toBe(true);
+  p.receive({ op: "error", threadId: thread.id, submissionId, message: "declined" });
+  expect(p.view().busy).toBe(false);
+  expect(p.view().items.at(-1)).toMatchObject({ k: "error", message: "declined" });
+});

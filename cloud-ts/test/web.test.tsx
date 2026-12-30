@@ -159,7 +159,7 @@ test("store: a new thread is on screen before the server answers, then takes the
   expect(h.store.view("th_9").items).toMatchObject([{ k: "user", text: "hello" }, { k: "text" }, { k: "user", text: "and then this", pending: true }]);
   expect(h.store.view("th_9").items[0]).not.toHaveProperty("pending");
   // The server stored it and the machine queued it: it is in the queue, not in the timeline.
-  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "user", text: "and then this", id: "p_2" }) });
+  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "user", text: "and then this", submissionId: h.submission("and then this"), id: "p_2" }) });
   h.receive({ op: "event", threadId: "th_9", e: ev({ t: "queue", items: [{ id: "p_2", text: "and then this" }] }) });
   expect(h.store.view("th_9").queue).toEqual([{ id: "p_2", text: "and then this" }]);
   expect(h.store.view("th_9").items.map((i) => i.k)).toEqual(["user", "text"]);

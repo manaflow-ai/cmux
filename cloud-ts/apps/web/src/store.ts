@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { CreateThreadRequest, Ext, FromControl, MachineInfo, PromptPart, QueuedPrompt, SlashCommand, ThreadInfo, ToControl } from "@cloud-ts/protocol";
-import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, markQuestion, revive, type Transcript } from "./transcript.ts";
+import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, markQuestion, markUnconfirmed, revive, type Transcript } from "./transcript.ts";
 
 // The app's live state: one socket for the thread list, the machine list and the open thread's
 // stream (terminals have their own socket: terminal.tsx). Lists and each thread's transcript have separate subscribers, so a
@@ -85,7 +85,6 @@ export class Store {
   private threadListeners = new Map<string, Set<() => void>>();
   private held = new Map<string, (QueuedPrompt & { content?: PromptPart[] })[]>(); // typed before the thread could take a prompt
   private heldN = 0;
-  private awaiting = new Map<string, string>(); // thread -> optimistic row key until the turn begins
   private extListeners = new Map<string, Set<(m: Ext) => void>>();
   private dirty = new Set<string>();
   private scheduled = false;
@@ -179,7 +178,6 @@ export class Store {
     this.pendingLists?.threads.add(t.id);
     const prev = this.lists.threads[t.id];
     this.setLists({ threads: { ...this.lists.threads, [t.id]: t } });
-    if (t.status === "working" || t.status === "error") this.awaiting.delete(t.id);
     if (prev?.status !== t.status || this.meta.has(t.id)) this.touch(t.id);
     this.flushHeld(t.id);
   }
@@ -208,14 +206,7 @@ export class Store {
         const before = t.lastSeq;
         if (meta.loaded && m.thread.lastSeq < before && (m.events.at(-1)?.seq ?? 0) <= before) return;
         applyAll(t, m.events);
-        // The entire turn can have run while offline. The server's user event keeps
-        // the optimistic row key whether it arrived before disconnect or in this batch.
-        const key = this.awaiting.get(m.threadId);
-        if (key && t.lastSeq > before) {
-          const row = t.items.find((item) => item.key === key);
-          if (row?.k === "user" && row.id && m.events.some(({ seq, ev }) => seq > before && ev.t === "turn_end" && ev.id === row.id))
-            this.awaiting.delete(m.threadId);
-        }
+        if (meta.loaded) markUnconfirmed(t);
         if (!meta.loaded && meta.subAt !== undefined) meta.loadMs = Math.round((now() - meta.subAt) * 10) / 10;
         meta.loaded = true;
         this.touch(m.threadId);
@@ -228,17 +219,23 @@ export class Store {
         if (!apply(t, m.e)) return;
         this.touch(m.threadId);
         const k = m.e.ev.t;
-        if (k === "status" && t.working) this.awaiting.delete(m.threadId);
-        if (k === "turn_end" || k === "error") {
-          this.awaiting.delete(m.threadId);
-          this.persist(m.threadId);
-        }
+        if (k === "turn_end" || k === "error") this.persist(m.threadId);
         return;
       }
-      case "error":
-        // A prompt the server refused will never start a turn.
-        this.awaiting.clear();
+      case "error": {
+        // An unrelated socket error says nothing about the fate of another send.
+        if (!m.threadId || !m.submissionId) return;
+        const t = this.transcripts.get(m.threadId);
+        const key = `send:${m.submissionId}`;
+        if (!t?.awaiting.has(key) || t.awaiting.get(key)) return;
+        t.awaiting.delete(key);
+        const at = t.items.findIndex((i) => i.key === key);
+        const item = t.items[at];
+        if (item?.k === "user") t.items[at] = { ...item, unconfirmed: false };
+        t.items.push({ k: "error", key: `error:${m.submissionId}`, message: m.message });
+        this.touch(m.threadId);
         return;
+      }
       case "ext":
         for (const l of this.extListeners.get(m.ns) ?? []) l(m);
         return;
@@ -299,7 +296,7 @@ export class Store {
     v = {
       // A prompt waiting in the queue is in the queue strip, not in the timeline.
       items: t ? t.items.filter((i) => !(i.k === "user" && i.q)) : [],
-      working: !!t?.working || status === "working" || this.awaiting.has(id),
+      working: !!t?.working || status === "working" || !!t?.awaiting.size,
       busy: this.busy(id),
       loaded: !!meta?.loaded,
       fromCache: !!meta?.fromCache,
@@ -339,7 +336,6 @@ export class Store {
   /** The server's list has no such thread for this account: drop this browser's copy of it, shown or saved. */
   forget(id: string) {
     this.transcripts.delete(id);
-    this.awaiting.delete(id);
     this.metaOf(id).fromCache = false;
     try {
       this.kv?.removeItem(T_KEY(id));
@@ -363,7 +359,7 @@ export class Store {
     const t = this.transcripts.get(id);
     // A thread started without a prompt stays "starting" with its agent ready: that one is free.
     const starting = th?.status === "starting" && (th.marks.session_ready === undefined || !!t?.items.some((i) => i.k === "user"));
-    return starting || th?.status === "working" || !!t?.working || this.awaiting.has(id) || isLocal(id);
+    return starting || th?.status === "working" || !!t?.working || !!t?.awaiting.size || isLocal(id);
   }
 
   /**
@@ -395,9 +391,11 @@ export class Store {
   }
 
   private sendPrompt(id: string, text: string, steer = false, content?: PromptPart[]) {
-    this.awaiting.set(id, addPending(this.transcript(id), text, content));
+    // One key per user action. Never resend a write on the strength of a socket close.
+    const submissionId = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+    addPending(this.transcript(id), text, content, submissionId);
     this.touch(id);
-    this.transport.send({ op: "prompt", threadId: id, text, ...(content ? { content } : {}), ...(steer ? { steer: true } : {}) });
+    this.transport.send({ op: "prompt", threadId: id, text, submissionId, ...(content ? { content } : {}), ...(steer ? { steer: true } : {}) });
   }
 
   /**

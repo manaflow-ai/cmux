@@ -23,7 +23,7 @@ export type Item =
   // `q`: the prompt is in the server's queue ("queued"), or left it without a turn of its own
   // yet ("left": dropped, or about to start). Either way it is not in the timeline; the queue
   // strip shows the queued ones, and `turn_start` puts it where its turn begins.
-  | { k: "user"; key: string; ts: number; text: string; attachments: Attachment[]; pending?: boolean; id?: string; q?: "queued" | "left" }
+  | { k: "user"; key: string; ts: number; text: string; attachments: Attachment[]; pending?: boolean; unconfirmed?: boolean; id?: string; q?: "queued" | "left" }
   | { k: "text"; key: string; text: string }
   | { k: "thinking"; key: string; text: string }
   // `term`: the terminal output of the call so far (`tool_output` deltas); `exit`: its exit code.
@@ -46,7 +46,9 @@ export type Transcript = {
   /** Index of the tool item per tool-call id, and of this turn's plan. */
   tools: Map<string, number>;
   plan: number;
-  pendingN: number;
+  /** Pending row key -> server prompt ID, until the agent starts it or owns it in its queue. */
+  awaiting: Map<string, string | undefined>;
+  activeTurn?: string;
   /** The prompts waiting behind the running turn, from the latest `queue` event. */
   queue: QueuedPrompt[];
   /** The harness's slash commands, from the latest `commands` event. */
@@ -54,7 +56,7 @@ export type Transcript = {
 };
 
 export function emptyTranscript(): Transcript {
-  return { items: [], lastSeq: 0, working: false, tools: new Map(), plan: -1, pendingN: 0, queue: [], commands: [] };
+  return { items: [], lastSeq: 0, working: false, tools: new Map(), plan: -1, awaiting: new Map(), queue: [], commands: [] };
 }
 
 type Loose = { t: string } & Record<string, unknown>;
@@ -162,7 +164,16 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
       attachments.push(...partsOf(ev.content));
       const raw = String(ev.text ?? "");
       const id = str(ev.id);
-      const at = items.findIndex((i) => i.k === "user" && i.pending && i.key.endsWith(`:${raw}`));
+      // Only the initial create request lacks a submission key. A second tab may
+      // send even identical text while this tab's write never reaches Control.
+      const submission = str(ev.submissionId);
+      const pendingKey = submission ? `send:${submission}` : `create:${raw}`;
+      const at = items.findIndex((i) => i.k === "user" && i.pending && i.key === pendingKey);
+      if (submission && id && t.awaiting.has(pendingKey)) {
+        // A steer accepted into the running turn has no separate start or end.
+        if (ev.steer && t.working) t.awaiting.delete(pendingKey);
+        else t.awaiting.set(pendingKey, id);
+      }
       const item: Item = { k: "user", key, ts: e.ts, text, attachments, ...(id ? { id } : {}) };
       if (at >= 0) items[at] = { ...item, key: items[at]!.key };
       else items.push(item);
@@ -269,14 +280,20 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
         const q = ids.has(it.id) ? "queued" : it.q === "queued" ? "left" : it.q;
         if (q !== it.q) items[i] = { ...it, q };
       });
+      // Once queued, the queue strip owns the prompt. Removing it produces
+      // a new queue event, never a turn_end for the removed prompt.
+      for (const [key, id] of t.awaiting) if (id && ids.has(id)) t.awaiting.delete(key);
       t.queue = queue;
       return true;
     }
     case "turn_start": {
+      t.activeTurn = str(ev.id);
+      t.working = true;
+      for (const [key, id] of t.awaiting) if (id && id === ev.id) t.awaiting.delete(key);
       // A prompt that waited in the queue is shown where its turn begins, not where it was sent.
       const at = ev.id ? items.findIndex((i) => i.k === "user" && i.id === ev.id) : -1;
       const it = items[at];
-      if (!it || it.k !== "user" || !it.q) return false;
+      if (!it || it.k !== "user" || !it.q) return true;
       const moved = { ...it };
       delete moved.q;
       items.splice(at, 1);
@@ -291,11 +308,16 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
       return true;
     case "status": {
       const working = ev.status === "working";
+      if (!working) t.activeTurn = undefined;
       if (working === t.working) return false;
       t.working = working;
       return true;
     }
     case "turn_end": {
+      if (ev.id && t.activeTurn && ev.id !== t.activeTurn) return false;
+      t.activeTurn = undefined;
+      // Replay may include a matching end without the start.
+      for (const [key, id] of t.awaiting) if (id && id === ev.id) t.awaiting.delete(key);
       // Nothing can still be answered or be running once the turn is over.
       for (let i = items.length - 1; i >= 0; i--) {
         const it = items[i]!;
@@ -316,6 +338,16 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
   }
 }
 
+/** The replay did not confirm this browser's write. Keep the row for a late
+ * receipt without assigning it another device's turn or sending it again. */
+export function markUnconfirmed(t: Transcript) {
+  if (!t.awaiting.size) return;
+  t.items.forEach((item, i) => {
+    if (item.k === "user" && item.pending && t.awaiting.has(item.key))
+      t.items[i] = { ...item, unconfirmed: true };
+  });
+}
+
 export function applyAll(t: Transcript, events: StoredEvent[]): boolean {
   let changed = false;
   for (const e of events) changed = apply(t, e) || changed;
@@ -323,13 +355,12 @@ export function applyAll(t: Transcript, events: StoredEvent[]): boolean {
 }
 
 /** A message shown before the server has stored it; the stored `user` event takes its place. */
-export function addPending(t: Transcript, raw: string, content?: PromptPart[]) {
+export function addPending(t: Transcript, raw: string, content?: PromptPart[], submissionId?: string) {
   const { text, attachments } = splitAttachments(raw);
   attachments.push(...partsOf(content));
-  // A reload resets pendingN but keeps the keys of confirmed sends.
-  const key = `p${t.lastSeq}.${++t.pendingN}:${raw}`;
+  const key = submissionId ? `send:${submissionId}` : `create:${raw}`;
+  if (submissionId) t.awaiting.set(key, undefined);
   t.items.push({ k: "user", key, ts: Date.now(), text, attachments, pending: true });
-  return key;
 }
 
 export function markAnswered(t: Transcript, id: string, optionId: string) {
