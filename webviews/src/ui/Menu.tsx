@@ -640,23 +640,57 @@ export function MenuPopup({
     const node = popupNode.current;
     if (!node || !node.isConnected) return;
     node.removeAttribute("data-pointer-left");
+    const doc = node.ownerDocument;
+    if (isPageHidden(doc)) return;
     const checked = node.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
     focusRoute(checked, "person", "item-aligned menu opens on its checked row", { preventScroll: true });
   }, [itemAligned, menuOpen]);
   useEffect(() => {
     if (!itemAligned || !menuOpen) return;
+    const doc = popupNode.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    let active = true;
+    let frame: number | undefined;
+    const cancelFrame = () => {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        frame = undefined;
+      }
+    };
     const focusCheckedIfPopupFocused = () => {
       const node = popupNode.current;
-      if (!node || !node.isConnected) return;
-      const active = node.ownerDocument.activeElement;
-      if (active === node || !node.contains(active)) {
+      if (!node || !node.isConnected || isPageHidden(node.ownerDocument)) return;
+      const focused = node.ownerDocument.activeElement;
+      if (focused === node || !node.contains(focused)) {
         const checked = node.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
         focusRoute(checked, "person", "item-aligned menu keeps focus on its checked row", { preventScroll: true });
       }
     };
-    focusCheckedIfPopupFocused();
-    const frame = requestAnimationFrame(focusCheckedIfPopupFocused);
-    return () => cancelAnimationFrame(frame);
+    const schedule = () => {
+      if (!active || isPageHidden(doc)) return;
+      focusCheckedIfPopupFocused();
+      if (frame === undefined) {
+        frame = requestAnimationFrame(() => {
+          frame = undefined;
+          if (active) focusCheckedIfPopupFocused();
+        });
+      }
+    };
+    schedule();
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              cancelFrame();
+            } else {
+              schedule();
+            }
+          }, doc)
+        : () => {};
+    return () => {
+      active = false;
+      cancelFrame();
+      stopVisibility();
+    };
   }, [itemAligned, menuOpen]);
   const keepPopup = useCallback(
     (node: HTMLElement | null) => {

@@ -877,11 +877,9 @@ function PdfAttachmentChip({
   // `frame-src` intentionally excludes data/blob URLs. Keep the inline preview deterministic and
   // open the original bytes in a native browser tab from the modal instead of weakening CSP.
   const [pdfUrl, setPdfUrl] = useState<string>();
+  if (!pdfOpen && pdfUrl !== undefined) setPdfUrl(undefined);
   useEffect(() => {
-    if (!pdfOpen) {
-      setPdfUrl(undefined);
-      return;
-    }
+    if (!pdfOpen) return;
     const url = decodeBase64PdfUrl(attachment.data);
     setPdfUrl(url);
     if (!url) return;

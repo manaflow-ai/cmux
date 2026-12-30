@@ -1,5 +1,16 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  lazy,
+  Suspense,
+} from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
 import { useSettingsRouter, useStore, useRowState, shallowEqual, useDevBuild, useSettingsSelector } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
@@ -217,11 +228,31 @@ export function SettingsApp() {
   if (pageShown && !switched && section !== openedOn) setSwitched(true);
   const content = useRef<HTMLElement>(null);
   const prevSection = useRef(section);
-  useEffect(() => {
-    if (prevSection.current !== section) {
-      prevSection.current = section;
-      if (!location.focus) content.current?.scrollTo?.({ top: 0 });
-    }
+  useLayoutEffect(() => {
+    if (prevSection.current === section) return;
+    prevSection.current = section;
+    if (location.focus) return;
+    const node = content.current;
+    if (!node) return;
+    const doc = node.ownerDocument;
+    const scrollTop = () => {
+      if (isPageHidden(doc)) return false;
+      node.scrollTo?.({ top: 0 });
+      return true;
+    };
+    if (scrollTop()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      scrollTop();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [section, location.focus]);
   const select = (category: string) => {
     if (category === section && !searching) content.current?.scrollTo?.({ top: 0 });
