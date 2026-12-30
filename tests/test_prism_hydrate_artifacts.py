@@ -471,5 +471,180 @@ class PrismHydrateArtifactsTests(unittest.TestCase):
             self.assertEqual(out_file.read_text(encoding="utf-8"), "hello-real-ac-run\n")
 
 
+    def test_app_ffi_and_cmux_tui_keys_dirty_invalidation_early_cutoff_and_build_script(self) -> None:
+        real_art = Path("/opt/cmux/prism/prism-artifact")
+        real_prismd = Path("/opt/cmux/prism/prismd")
+        if not (real_art.is_file() and real_prismd.is_file()):
+            self.skipTest("real prism-artifact/prismd not installed on host")
+
+        def run_cli(args: list[str], env: dict[str, str]) -> dict:
+            p = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), *args, "--json"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p.returncode, 0, f"cmd={args} rc={p.returncode}\n{p.stdout}\n{p.stderr}")
+            return json.loads(p.stdout)
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            (repo / "scripts" / "dev").mkdir(parents=True)
+            (repo / "scripts" / "cmux-next").mkdir(parents=True)
+            (repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "src").mkdir(parents=True)
+
+            shutil.copy2(HYDRATE_PY, repo / "scripts" / "dev" / "prism-hydrate-artifacts.py")
+            shutil.copy2(REPO_ROOT / "scripts" / "cmux-next" / "build-app-ffi.sh", repo / "scripts" / "cmux-next" / "build-app-ffi.sh")
+            os.chmod(repo / "scripts" / "cmux-next" / "build-app-ffi.sh", 0o755)
+            (repo / "cmux-tui" / "Cargo.toml").write_text("[workspace]\nmembers = [\"crates/cmux-app-ffi\"]\n", encoding="utf-8")
+            (repo / "cmux-tui" / "Cargo.lock").write_text("# lock v1\n", encoding="utf-8")
+            (repo / "cmux-tui" / "rust-toolchain.toml").write_text("[toolchain]\nchannel = \"1.91.0\"\n", encoding="utf-8")
+            (repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "Cargo.toml").write_text("[package]\nname = \"cmux-app-ffi\"\n", encoding="utf-8")
+            (repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "src" / "lib.rs").write_text("pub extern \"C\" fn cmux_v1() {}\n", encoding="utf-8")
+            (repo / "scripts" / "cmux-next" / "cmux-tui.pin").write_text("v1\n", encoding="utf-8")
+
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "test"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+
+            # 1. Boot real prismd + real prism-artifact CAS
+            cas_dir = base / "cas"
+            ac_dir = base / "ac"
+            cas_dir.mkdir(); ac_dir.mkdir()
+            sock = base / "prismd.sock"
+            proc = subprocess.Popen(
+                [str(real_prismd), "serve", str(cas_dir), "--read-only", "--socket", str(sock), "--ac-cache-dir", str(ac_dir), "--ac-cache-mb", "16"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self.addCleanup(lambda: (proc.terminate(), proc.wait(timeout=5)))
+            for _ in range(50):
+                if sock.exists():
+                    break
+                time.sleep(0.05)
+
+            env = {
+                **os.environ,
+                "PRISM_ARTIFACT_BIN": str(real_art),
+                "PRISM_DAEMON_SOCKET": str(sock),
+                "CMUX_PRISM_ARTIFACT_STORE": str(cas_dir),
+            }
+
+            # 2. Clean keys vs dirty Rust edit invalidation
+            st_ffi_clean = run_cli(["status", "--artifact", "app-ffi", "--repo", str(repo)], env)
+            st_tui_clean = run_cli(["status", "--artifact", "cmux-tui", "--repo", str(repo)], env)
+            self.assertTrue(st_ffi_clean["source_key"])
+            self.assertTrue(st_tui_clean["source_key"])
+
+            (repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "src" / "lib.rs").write_text(
+                "pub extern \"C\" fn cmux_v2() {}\n", encoding="utf-8"
+            )
+            st_ffi_dirty = run_cli(["status", "--artifact", "app-ffi", "--repo", str(repo)], env)
+            st_tui_dirty = run_cli(["status", "--artifact", "cmux-tui", "--repo", str(repo)], env)
+            self.assertNotEqual(st_ffi_clean["source_key"], st_ffi_dirty["source_key"])
+            self.assertNotEqual(st_tui_clean["source_key"], st_tui_dirty["source_key"])
+            subprocess.run(["git", "-C", str(repo), "checkout", "--", "."], check=True)
+            st_ffi_restored = run_cli(["status", "--artifact", "app-ffi", "--repo", str(repo)], env)
+            self.assertEqual(st_ffi_clean["source_key"], st_ffi_restored["source_key"])
+
+            # 3. Publish app-ffi (verifying cargo/ and slices/ scratch dirs are excluded!)
+            ffi_src = base / "ffi-src"
+            (ffi_src / "CCmuxAppFFI.xcframework" / "macos-arm64").mkdir(parents=True)
+            (ffi_src / "CCmuxAppFFI.xcframework" / "Info.plist").write_text("<plist>ffi</plist>", encoding="utf-8")
+            (ffi_src / "CCmuxAppFFI.xcframework" / "macos-arm64" / "libcmux_app_ffi.dylib").write_bytes(b"\xce\xfa\xed\xfe" * 4096)
+            (ffi_src / "macos").mkdir(parents=True)
+            (ffi_src / "macos" / "libcmux_app_ffi.a").write_bytes(b"!<arch>\n" + b"A" * 4096)
+            (ffi_src / "macos" / "libcmux_app_ffi.dylib").write_bytes(b"\xce\xfa\xed\xfe" * 4096)
+            (ffi_src / "cargo" / "debug").mkdir(parents=True)
+            (ffi_src / "cargo" / "debug" / "huge-scratch.o").write_bytes(b"scratch" * 1024)
+            (ffi_src / "slices").mkdir(parents=True)
+            (ffi_src / "slices" / "temp.a").write_bytes(b"temp")
+
+            pub_ffi = run_cli(["publish", "--artifact", "app-ffi", "--repo", str(repo), "--src", str(ffi_src)], env)
+            self.assertTrue(pub_ffi["stored"], pub_ffi)
+            self.assertTrue(pub_ffi["ac_written"], pub_ffi)
+
+            # 4. Hydrate app-ffi into fresh destination -> excludes cargo/ & slices/
+            ffi_dest = base / "ffi-dest"
+            h1 = run_cli(["hydrate", "--artifact", "app-ffi", "--repo", str(repo), "--dest", str(ffi_dest)], env)
+            self.assertTrue(h1["hydrated"], h1)
+            self.assertFalse(h1.get("early_cutoff"))
+            self.assertTrue((ffi_dest / "CCmuxAppFFI.xcframework" / "Info.plist").is_file())
+            self.assertTrue((ffi_dest / "macos" / "libcmux_app_ffi.a").is_file())
+            self.assertFalse((ffi_dest / "cargo").exists())
+            self.assertFalse((ffi_dest / "slices").exists())
+
+            # 5. Buck2 zero-copy early cutoff preserves inode + mtime on repeat hydrate
+            plist_path = ffi_dest / "CCmuxAppFFI.xcframework" / "Info.plist"
+            st_before = plist_path.stat()
+            h2 = run_cli(["hydrate", "--artifact", "app-ffi", "--repo", str(repo), "--dest", str(ffi_dest)], env)
+            st_after = plist_path.stat()
+            self.assertTrue(h2["hydrated"], h2)
+            self.assertTrue(h2["early_cutoff"], h2)
+            self.assertEqual(h2["bytes_restored"], 0)
+            self.assertEqual(st_before.st_ino, st_after.st_ino)
+            self.assertEqual(st_before.st_mtime_ns, st_after.st_mtime_ns)
+
+            # 6. End-to-end build-app-ffi.sh hydrates from Prism CAS even with NO cargo/xcodebuild on PATH!
+            ffi_out = base / "script-out"
+            minimal_bin = base / "minimal-bin"
+            minimal_bin.mkdir()
+            for tool in ("bash", "python3", "git", "uname", "mkdir", "rm", "mv", "cat", "dirname"):
+                found = shutil.which(tool)
+                if found:
+                    os.symlink(found, minimal_bin / tool)
+            run_env = {
+                "PATH": str(minimal_bin),
+                "HOME": str(base),
+                "CMUX_APP_FFI_OUT": str(ffi_out),
+                "PRISM_ARTIFACT_BIN": str(real_art),
+                "PRISM_DAEMON_SOCKET": str(sock),
+                "CMUX_PRISM_ARTIFACT_STORE": str(cas_dir),
+            }
+            p_build = subprocess.run(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-app-ffi.sh")],
+                cwd=str(repo),
+                env=run_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p_build.returncode, 0, p_build.stdout + p_build.stderr)
+            self.assertIn("hydrated", p_build.stderr)
+            self.assertEqual(p_build.stdout.strip(), f"built {ffi_out / 'CCmuxAppFFI.xcframework'}")
+            self.assertTrue((ffi_out / "CCmuxAppFFI.xcframework" / "Info.plist").is_file())
+
+            # With CMUX_APP_FFI_NO_PRISM_CACHE=1, build-app-ffi.sh skips CAS and hits missing cargo
+            p_disabled = subprocess.run(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-app-ffi.sh")],
+                cwd=str(repo),
+                env={**run_env, "CMUX_APP_FFI_NO_PRISM_CACHE": "1", "CMUX_APP_FFI_OUT": str(base / "disabled-out")},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(p_disabled.returncode, 0)
+            self.assertIn("cargo is required", p_disabled.stderr)
+
+            # 7. Publish + hydrate + early-cutoff for cmux-tui
+            tui_src = base / "tui-src"
+            tui_src.mkdir()
+            (tui_src / "cmux-tui").write_bytes(b"#!/bin/sh\necho tui\n")
+            (tui_src / "cmux-rd").write_bytes(b"#!/bin/sh\necho rd\n")
+            pub_tui = run_cli(["publish", "--artifact", "cmux-tui", "--repo", str(repo), "--src", str(tui_src)], env)
+            self.assertTrue(pub_tui["stored"], pub_tui)
+            self.assertTrue(pub_tui["ac_written"], pub_tui)
+
+            tui_dest = base / "tui-dest"
+            ht1 = run_cli(["hydrate", "--artifact", "cmux-tui", "--repo", str(repo), "--dest", str(tui_dest)], env)
+            self.assertTrue(ht1["hydrated"], ht1)
+            self.assertEqual((tui_dest / "cmux-tui").read_bytes(), b"#!/bin/sh\necho tui\n")
+            ht2 = run_cli(["hydrate", "--artifact", "cmux-tui", "--repo", str(repo), "--dest", str(tui_dest)], env)
+            self.assertTrue(ht2["hydrated"] and ht2["early_cutoff"] and ht2["bytes_restored"] == 0, ht2)
+
 if __name__ == "__main__":
     unittest.main()

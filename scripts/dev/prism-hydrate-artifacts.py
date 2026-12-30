@@ -67,7 +67,26 @@ ARTIFACT_SPECS: dict[str, dict[str, str]] = {
         "schema": "cmux-acpmux-bin-cas/v1",
         "key_prefix": "acpmux-bin-",
     },
+    "app-ffi": {
+        "scope": "ci-app-ffi-xcframework",
+        "schema": "cmux-app-ffi-xcframework-cas/v1",
+        "key_prefix": "app-ffi-xcf-",
+    },
+    "cmux-tui": {
+        "scope": "ci-cmux-tui-bin",
+        "schema": "cmux-cmux-tui-bin-cas/v1",
+        "key_prefix": "cmux-tui-bin-",
+    },
 }
+
+APP_FFI_STAGE_ENTRIES = (
+    "CCmuxAppFFI.xcframework",
+    "headers",
+    ".xcframework.stamp",
+    "macos/libcmux_app_ffi.a",
+    "macos/libcmux_app_ffi.dylib",
+    "macos/libcmux_app_ffi.dylib.dSYM",
+)
 
 WEB_BUNDLE_DIRS = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane",
@@ -262,11 +281,128 @@ def ac_digest_for(
 
 
 def _sha256_file(path: Path) -> str:
+    if hasattr(hashlib, "file_digest"):
+        with path.open("rb") as fh:
+            return hashlib.file_digest(fh, "sha256").hexdigest()
     h = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(1048576), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _tree_sha256(root: Path) -> str:
+    """Deterministic SHA-256 manifest digest of all files and symlinks under ``root``."""
+    h = hashlib.sha256()
+    entries: list[tuple[str, Path]] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        filenames.sort()
+        rel_dir = os.path.relpath(dirpath, root)
+        for name in filenames:
+            rel = name if rel_dir == "." else os.path.join(rel_dir, name)
+            entries.append((rel.replace(os.sep, "/"), Path(dirpath) / name))
+    entries.sort(key=lambda item: item[0])
+    for rel, fp in entries:
+        if fp.is_symlink():
+            h.update(f"L\0{rel}\0{os.readlink(fp)}\0".encode("utf-8"))
+        elif fp.is_file():
+            st = fp.stat()
+            h.update(f"F\0{rel}\0{st.st_size}\0{_sha256_file(fp)}\0".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _git_subtree_and_dirty_digest(
+    repo: Path,
+    *,
+    tree_path: str,
+    status_paths: tuple[str, ...],
+) -> str:
+    """Return O(1) HEAD:<tree_path> OID plus content digest of any dirty files under status_paths."""
+    try:
+        p = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", f"HEAD:{tree_path}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if p.returncode != 0 or not p.stdout.strip():
+        return ""
+    tree_oid = p.stdout.strip()
+    try:
+        st = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--", *status_paths],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if st.returncode != 0:
+        return ""
+    if not st.stdout:
+        return tree_oid
+    h = hashlib.sha256()
+    h.update(f"head:{tree_oid}\0".encode("utf-8"))
+    tokens = st.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec or len(rec) < 4:
+            continue
+        code = rec[:2].decode("utf-8", errors="replace")
+        rel = rec[3:].decode("utf-8", errors="replace")
+        if code[0] in ("R", "C") and idx < len(tokens):
+            idx += 1
+        fp = repo / rel
+        if fp.is_symlink():
+            h.update(f"D\0{code}\0{rel}\0L:{os.readlink(fp)}\0".encode("utf-8"))
+        elif fp.is_file():
+            h.update(f"D\0{code}\0{rel}\0F:{_sha256_file(fp)}\0".encode("utf-8"))
+        else:
+            h.update(f"D\0{code}\0{rel}\0ABSENT\0".encode("utf-8"))
+    return f"{tree_oid}-dirty-{h.hexdigest()[:24]}"
+
+
+def _copy_or_link_file(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_symlink():
+        if dst.exists() or dst.is_symlink():
+            dst.unlink()
+        os.symlink(os.readlink(src), dst)
+        return
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def _stage_app_ffi_outputs(src_root: Path, staging: Path) -> bool:
+    """Stage only clean CCmuxAppFFI output artifacts (never Cargo target/slices)."""
+    xcf = src_root / "CCmuxAppFFI.xcframework"
+    lib_a = src_root / "macos" / "libcmux_app_ffi.a"
+    dylib = src_root / "macos" / "libcmux_app_ffi.dylib"
+    if not ((xcf / "Info.plist").is_file() and lib_a.is_file() and dylib.is_file()):
+        return False
+    for rel in APP_FFI_STAGE_ENTRIES:
+        src_item = src_root / rel
+        dst_item = staging / rel
+        if not src_item.exists() and not src_item.is_symlink():
+            continue
+        if src_item.is_dir() and not src_item.is_symlink():
+            for dirpath, _, filenames in os.walk(src_item):
+                rel_sub = os.path.relpath(dirpath, src_item)
+                for fn in filenames:
+                    s_fp = Path(dirpath) / fn
+                    d_fp = dst_item / fn if rel_sub == "." else dst_item / rel_sub / fn
+                    _copy_or_link_file(s_fp, d_fp)
+        else:
+            _copy_or_link_file(src_item, dst_item)
+    return True
 
 
 def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None = None) -> tuple[str | None, str]:
@@ -345,6 +481,79 @@ def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None 
                 found_any = True
         if not found_any:
             return None, "missing_acpmux_pin_or_lockfile"
+        h.update(f"{platform.system()}\0{platform.machine()}".encode("utf-8"))
+        return h.hexdigest(), ""
+
+    if artifact == "app-ffi":
+        h = hashlib.sha256()
+        archs_raw = (e.get("CMUX_APP_FFI_ARCHS") or platform.machine()).replace(",", " ").split()
+        archs_norm = ",".join(sorted("arm64" if a in ("arm64", "aarch64") else a for a in archs_raw))
+        lto = (e.get("CMUX_APP_FFI_LTO") or "fat").strip()
+        features = (e.get("CMUX_APP_FFI_FEATURES") or "").strip()
+        deploy_target = (e.get("MACOSX_DEPLOYMENT_TARGET") or "14.0").strip()
+        h.update(
+            f"app-ffi\0os={platform.system()}\0archs={archs_norm}\0lto={lto}\0"
+            f"features={features}\0deploy={deploy_target}\0".encode("utf-8")
+        )
+        found_any = False
+        for rel in (
+            "scripts/cmux-next/build-app-ffi.sh",
+            "cmux-tui/Cargo.lock",
+            "cmux-tui/Cargo.toml",
+            "cmux-tui/rust-toolchain.toml",
+            "cmux-tui/crates/cmux-app-ffi/Cargo.toml",
+        ):
+            fp = repo / rel
+            if fp.is_file():
+                h.update(f"file:{rel}\0{_sha256_file(fp)}\0".encode("utf-8"))
+                found_any = True
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="cmux-tui/crates",
+            status_paths=(
+                "cmux-tui/crates",
+                "cmux-tui/Cargo.toml",
+                "cmux-tui/Cargo.lock",
+                "cmux-tui/rust-toolchain.toml",
+                "scripts/cmux-next/build-app-ffi.sh",
+            ),
+        )
+        if tree_dig:
+            h.update(f"tree:{tree_dig}\0".encode("utf-8"))
+            found_any = True
+        else:
+            src_fallback = repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "src"
+            if src_fallback.is_dir():
+                h.update(f"fallback_src:{_tree_sha256(src_fallback)}\0".encode("utf-8"))
+                found_any = True
+        if not found_any:
+            return None, "missing_app_ffi_inputs"
+        return h.hexdigest(), ""
+
+    if artifact == "cmux-tui":
+        h = hashlib.sha256()
+        found_any = False
+        for rel in (
+            "scripts/cmux-next/cmux-tui.pin",
+            "scripts/cmux-tui-client-pin.txt",
+            "cmux-tui/Cargo.lock",
+            "cmux-tui/Cargo.toml",
+            "cmux-tui/rust-toolchain.toml",
+        ):
+            fp = repo / rel
+            if fp.is_file():
+                h.update(f"file:{rel}\0{_sha256_file(fp)}\0".encode("utf-8"))
+                found_any = True
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="cmux-tui",
+            status_paths=("cmux-tui", "scripts/cmux-next/cmux-tui.pin", "scripts/cmux-tui-client-pin.txt"),
+        )
+        if tree_dig:
+            h.update(f"tree:{tree_dig}\0".encode("utf-8"))
+            found_any = True
+        if not found_any:
+            return None, "missing_cmux_tui_inputs"
         h.update(f"{platform.system()}\0{platform.machine()}".encode("utf-8"))
         return h.hexdigest(), ""
 
@@ -530,9 +739,23 @@ def publish_artifact(
                 target_dir = repo / "ghostty" / "macos" / "GhosttyKit.xcframework"
             elif artifact == "acpmux":
                 target_dir = repo / ".build" / "hydrated" / "acpmux"
+            elif artifact == "app-ffi":
+                e = os.environ if env is None else env
+                out_env = (e.get("CMUX_APP_FFI_OUT") or "").strip()
+                target_dir = Path(out_env) if out_env else (repo / "cmux-tui" / "target" / "cmux-app-ffi")
+            elif artifact == "cmux-tui":
+                target_dir = repo / ".build" / "hydrated" / "cmux-tui"
+        if artifact == "app-ffi" and target_dir is not None:
+            stage_parent = str(target_dir.parent) if target_dir.parent.is_dir() and os.access(target_dir.parent, os.W_OK) else None
+            tmp_stage = Path(tempfile.mkdtemp(prefix=".cmux-prism-stage-app-ffi-", dir=stage_parent))
+            if not _stage_app_ffi_outputs(target_dir, tmp_stage):
+                res["reason"] = "invalid_or_missing_app_ffi_outputs"
+                return res
+            target_dir = tmp_stage
         if target_dir is None or not _dir_has_files(target_dir):
             res["reason"] = "empty_or_missing_src"
             return res
+        tree_sha = _tree_sha256(target_dir)
 
         gen_id = f"{int(time.time())}-{os.getpid()}-{secrets.token_hex(4)}"
         rc, data, stderr = _run_prism_artifact(
@@ -586,6 +809,7 @@ def publish_artifact(
                 "os": platform.system(),
                 "schema": ARTIFACT_SPECS[artifact]["schema"],
                 "source_key": source_key,
+                "tree_sha256": tree_sha,
             }
             res["ac_written"] = ac_put_receipt(sock_path, artifact, digest, receipt)
         res["elapsed_ms"] = round((time.monotonic() - t0) * 1000.0, 2)
@@ -642,6 +866,9 @@ def _probe_artifact(
     receipt = ac_get_receipt(sock_path, artifact, digest, source_key, art_key) if sock_path else None
     out["ac_hit"] = receipt is not None
     expected_digest = str(receipt["content_digest"]) if receipt else ""
+    receipt_tree_sha = ""
+    if receipt and isinstance(receipt.get("tree_sha256"), str) and _HEX64_RE.match(receipt["tree_sha256"]):
+        receipt_tree_sha = receipt["tree_sha256"]
 
     if receipt:
         manifest_hash = str(receipt["manifest_hash"])
@@ -658,6 +885,7 @@ def _probe_artifact(
                         "selector": ["--manifest", manifest_hash],
                         "manifest_hash": manifest_hash,
                         "content_digest": expected_digest,
+                        "tree_sha256": receipt_tree_sha,
                         "files": int(cand.get("files") or 0),
                         "logical_bytes": int(cand.get("logical_bytes") or 0),
                     }
@@ -684,6 +912,7 @@ def _probe_artifact(
             "selector": ["--key", art_key],
             "manifest_hash": str(cand.get("manifest_hash") or ""),
             "content_digest": cand_digest,
+            "tree_sha256": receipt_tree_sha,
             "files": int(cand.get("files") or 0),
             "logical_bytes": int(cand.get("logical_bytes") or 0),
         }
@@ -733,6 +962,33 @@ def hydrate_artifact(
             target_dest = repo / "ghostty" / "macos" / "GhosttyKit.xcframework"
         elif artifact == "acpmux":
             target_dest = repo / ".build" / "hydrated" / "acpmux"
+        elif artifact == "app-ffi":
+            e = os.environ if env is None else env
+            out_env = (e.get("CMUX_APP_FFI_OUT") or "").strip()
+            target_dest = Path(out_env) if out_env else (repo / "cmux-tui" / "target" / "cmux-app-ffi")
+        elif artifact == "cmux-tui":
+            target_dest = repo / ".build" / "hydrated" / "cmux-tui"
+
+    # Buck2 zero-copy output-digest early cutoff: if target_dest already matches
+    # the verified AC receipt's tree_sha256, preserve every inode & mtime!
+    expected_tree_sha = str(probe.get("tree_sha256") or "")
+    if not install_via_build_from and target_dest is not None and expected_tree_sha and target_dest.is_dir():
+        try:
+            if _tree_sha256(target_dest) == expected_tree_sha:
+                res.update(
+                    {
+                        "hydrated": True,
+                        "early_cutoff": True,
+                        "installed_to": str(target_dest),
+                        "bytes_restored": 0,
+                        "cloned_files": 0,
+                        "reused_files": int(probe.get("files") or 0),
+                        "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
+                    }
+                )
+                return res
+        except OSError:
+            pass
 
     tmp_parent = str(target_dest.parent) if target_dest is not None else tempfile.gettempdir()
     os.makedirs(tmp_parent, exist_ok=True)
@@ -748,6 +1004,16 @@ def hydrate_artifact(
 
         if artifact == "ghosttykit" and not (tmp_dir / "Info.plist").is_file():
             res["reason"] = "invalid_ghosttykit_bundle"
+            return res
+        if artifact == "app-ffi" and not (
+            (tmp_dir / "CCmuxAppFFI.xcframework" / "Info.plist").is_file()
+            and (tmp_dir / "macos" / "libcmux_app_ffi.a").is_file()
+            and (tmp_dir / "macos" / "libcmux_app_ffi.dylib").is_file()
+        ):
+            res["reason"] = "invalid_app_ffi_bundle"
+            return res
+        if expected_tree_sha and _tree_sha256(tmp_dir) != expected_tree_sha:
+            res["reason"] = "tree_sha256_mismatch"
             return res
 
         if install_via_build_from:
