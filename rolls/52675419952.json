@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52675419952",
+  "recorded_at": "2026-12-30T04:15:41Z",
+  "reason": "cmux-tui 0be7ca8c0918 changes the image's cmux-tui (pinned aa6429f06444)",
+  "dry_run": false,
+  "cmux_tui": "0be7ca8c0918498cbd1a2580c1885ac62eaea707",
+  "fixes": [
+    {
+      "sha": "0be7ca8c0918498cbd1a2580c1885ac62eaea707",
+      "mergedAt": "2026-12-29T23:08:57Z",
+      "subject": "perf(rust): zero-DOM JSON scanners, pure-Rust Unicode narration, and exact sRGB LUT / FBM early-exit across cmux-critpath, cmux-transcript-view, and cmux-backdrop-gen (Wave 66A) (#91519)"
+    },
+    {
+      "sha": "1902f7ba7ffe9e9204a9483fbc3fdeb435856629",
+      "mergedAt": "2026-12-29T22:49:53Z",
+      "subject": "perf(cmux-egress): O(1) listed host index, zero-alloc steady-state check/audit/proxy paths, and iterative glob matcher (Wave 161) (#91459)"
+    },
+    {
+      "sha": "aa9102a4a98836c6b3953b02781416d1ecbb7846",
+      "mergedAt": "2026-12-29T14:46:36-08:00",
+      "subject": "perf(cmux-shotdiff,cmux-hop-relay): streaming canonical JSON, zero-copy diff boxes, and 0 panic-ratchet hits (#91505)"
+    },
+    {
+      "sha": "adf08cb500013b5bc7f98714a85dd70ab4c4f304",
+      "mergedAt": "2026-12-29T14:25:48-08:00",
+      "subject": "perf(rust): zero-alloc hot paths and panic/arithmetic ratchet burn-down in cmux-mcp-connect & cmux-cloud-config (PR #2p) (#91490)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T04:15:41Z",
+    "snapshot_id": "sh-a30e62023a5b42688f28cebac1fd9277",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52675419952): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d1be05724ebc5ac5e94382e7fab39e453c258757",
+    "image": "cloud-native-auto-0be7ca8c-52675419952-1",
+    "revision": "ci-52675419952-1",
+    "at": "2026-12-30T04:15:41Z"
+  },
+  "rolled_back": false
+}
