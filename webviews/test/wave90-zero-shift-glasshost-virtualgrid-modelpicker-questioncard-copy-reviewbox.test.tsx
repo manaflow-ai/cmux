@@ -500,7 +500,8 @@ describe("Wave 90: zero-shift pre-paint resets, deferred glass deadline, Virtual
       expect(scrollHeightReads).toBe(0);
       expect(textarea.style.height).toBe("");
 
-      // Return visible -> autosizes once
+      // Return visible -> autosizes once (mock laid-out width for JSDOM)
+      Object.defineProperty(textarea, "clientWidth", { configurable: true, value: 240 });
       setPageHidden(false);
       expect(scrollHeightReads).toBe(1);
       expect(textarea.style.height).toBe("84px");
