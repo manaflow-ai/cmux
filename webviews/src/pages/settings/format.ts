@@ -115,7 +115,18 @@ export function valueText(row: SchemaRow, value: unknown): string {
   if (typeof value === "boolean") return "";
   if (Array.isArray(value)) return value.join(" ");
   // A map (browser.siteEngines) is found by its keys too: "spotify.com webkit".
-  if (typeof value === "object") return Object.entries(value).flat().join(" ");
+  if (typeof value === "object") {
+    let out = "";
+    let first = true;
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue;
+      const entry = (value as Record<string, unknown>)[key];
+      const entryText = entry === null || entry === undefined ? "" : String(entry);
+      out = first ? `${key} ${entryText}` : `${out} ${key} ${entryText}`;
+      first = false;
+    }
+    return out;
+  }
   return String(value);
 }
 
