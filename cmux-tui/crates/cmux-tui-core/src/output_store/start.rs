@@ -58,7 +58,7 @@ impl OutputStore {
         let count = |of: usize| u64::try_from(of).unwrap_or(u64::MAX);
         parts.record(
             "mux.build.output_store.prune",
-            pruning.elapsed().saturating_sub(scan.took + trim.took + reads.ends_took),
+            pruning.elapsed().saturating_sub(scan.took.saturating_add(trim.took).saturating_add(reads.ends_took)),
         );
         parts.record_count("mux.build.output_store.directory_entries", count(scan.entries));
         parts.record_rows(
@@ -88,7 +88,7 @@ impl OutputStore {
             *self.segment_resume.lock().unwrap_or_else(PoisonError::into_inner) =
                 segments::all_stream_ends(directory);
         }
-        parts.record("mux.build.output_store.stream_ends", reads.ends_took + scanning.elapsed());
+        parts.record("mux.build.output_store.stream_ends", reads.ends_took.saturating_add(scanning.elapsed()));
         self.writer.start(Arc::downgrade(mux))
     }
 }
@@ -142,8 +142,8 @@ fn stream_ends_of(
     let mut ends: HashMap<_, _> = snapshots
         .iter()
         .filter_map(|snapshot| {
-            let generation = snapshot.header.get("generation")?.as_str()?.to_owned();
-            let end = snapshot.header.get("stream_end")?.as_u64()?;
+            let generation = snapshot.header.generation.clone();
+            let end = snapshot.header.stream_end?;
             Some((snapshot.terminal_id.clone(), (generation, end)))
         })
         .collect();
@@ -194,7 +194,7 @@ fn prune_at_start(mux: &Mux, store: &OutputStore, policy: PersistencePolicy) -> 
     let checked = checking.elapsed();
     let mut reads =
         trim_parked_and_read_ends(directory, &parked, now_ms, policy.parked_max_total_bytes, low);
-    reads.trim.took += checked;
+    reads.trim.took = reads.trim.took.saturating_add(checked);
     reads
 }
 

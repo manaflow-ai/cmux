@@ -1,3 +1,6 @@
+use std::io::Write as _;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use super::*;
 
 const MIB: u64 = 1024 * 1024;

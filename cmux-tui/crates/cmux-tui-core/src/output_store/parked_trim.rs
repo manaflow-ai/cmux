@@ -23,12 +23,8 @@
 use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashSet;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
-
-use flate2::Compression;
-use flate2::write::GzEncoder;
 
 use crate::resource::TerminalPublicId;
 
@@ -137,7 +133,7 @@ pub(crate) fn plan(
             }
             let before = estimate(file, *keep);
             *keep = keep.lower();
-            total = total - before + estimate(file, *keep);
+            total = total.saturating_sub(before).saturating_add(estimate(file, *keep));
             stepped = true;
         }
         if !stepped {
@@ -191,10 +187,30 @@ pub(super) struct Pass {
 /// Whether the disk of `directory` is under the free-disk guard now ([`disk_low`]). A disk that cannot be read
 /// is not low.
 pub(super) fn low_disk(directory: &Path, min_free: u64) -> bool {
-    fs4::available_space(directory)
-        .ok()
-        .zip(fs4::total_space(directory).ok())
-        .is_some_and(|(available, capacity)| disk_low(available, capacity, min_free))
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt as _;
+        let Ok(cpath) = CString::new(directory.as_os_str().as_bytes()) else {
+            return false;
+        };
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `cpath` is NUL-terminated and `stat` is valid writable memory.
+        if unsafe { libc::statvfs(cpath.as_ptr(), &mut stat) } != 0 {
+            return false;
+        }
+        let unit = u64::from(stat.f_frsize);
+        let available = u64::from(stat.f_bavail).saturating_mul(unit);
+        let capacity = u64::from(stat.f_blocks).saturating_mul(unit);
+        disk_low(available, capacity, min_free)
+    }
+    #[cfg(not(unix))]
+    {
+        fs4::available_space(directory)
+            .ok()
+            .zip(fs4::total_space(directory).ok())
+            .is_some_and(|(available, capacity)| disk_low(available, capacity, min_free))
+    }
 }
 
 /// [`run`] with the snapshot files already scanned (`snapshots`: the plan reads no file again; only a rewrite
@@ -217,12 +233,8 @@ pub(super) fn run_with(
             }
             Some(Parked {
                 terminal_id: snapshot.terminal_id.clone(),
-                written_at_ms: snapshot.header.get("written_at_ms")?.as_u64()?,
-                kept_lines: snapshot
-                    .header
-                    .get("kept_lines")
-                    .and_then(serde_json::Value::as_u64)
-                    .and_then(|lines| usize::try_from(lines).ok()),
+                written_at_ms: snapshot.header.written_at_ms?,
+                kept_lines: snapshot.header.kept_lines,
                 bytes: snapshot.bytes()?,
             })
         })
@@ -240,19 +252,19 @@ pub(super) fn run_with(
             // Each rewrite replays its file a dozen times under the store's pass lock: a backlog spreads over passes.
             Keep::Lines(_) if rewrites == MAX_REWRITES_PER_PASS => false,
             Keep::Lines(lines) => {
-                rewrites += 1;
+                rewrites = rewrites.saturating_add(1);
                 trim(directory, &terminal_id, lines).is_ok_and(|done| done)
             }
             Keep::All => false,
         };
         match (ok, keep) {
             (true, Keep::RecordOnly) => removed.push(terminal_id),
-            (true, _) => trimmed += 1,
+            (true, _) => trimmed = trimmed.saturating_add(1),
             // A trim that failed leaves the file as it was; the next pass tries again.
             _ => {}
         }
     }
-    if trimmed + removed.len() > 0 {
+    if trimmed > 0 || !removed.is_empty() {
         eprintln!(
             "cmux-tui: terminal output store: {trimmed} parked snapshot(s) trimmed, {} removed \
              (age, budget {max_total_bytes} bytes{})",
@@ -266,31 +278,14 @@ pub(super) fn run_with(
 /// Rewrites `terminal_id`'s snapshot with its newest `lines` lines, keeping its header (`written_at_ms` included)
 /// and recording `kept_lines`. False when there was nothing to read.
 fn trim(directory: &Path, terminal_id: &TerminalPublicId, lines: usize) -> anyhow::Result<bool> {
-    let file = super::snapshot::path(directory, terminal_id);
-    let Some(mut header) = super::snapshot::read_header(&file) else { return Ok(false) };
-    let Some((replay, _, _)) = super::snapshot::read(directory, terminal_id) else {
+    let Some((mut header, replay)) = super::snapshot::read_with_header(directory, terminal_id)
+    else {
         return Ok(false);
     };
     let bytes = trimmed_replay(&replay.bytes, replay.cols, replay.rows, lines)
         .ok_or_else(|| anyhow::anyhow!("the snapshot does not replay"))?;
-    header
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("the snapshot header is not an object"))?
-        .insert("kept_lines".to_owned(), serde_json::json!(lines));
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&bytes)?;
-    let compressed = encoder.finish()?;
-    let staged = file.with_extension(format!("{}.tmp", super::snapshot::SUFFIX));
-    {
-        let mut out = fs::File::create(&staged)?;
-        out.write_all(super::snapshot::MAGIC)?;
-        serde_json::to_writer(&mut out, &header)?;
-        out.write_all(b"\n")?;
-        out.write_all(&compressed)?;
-        out.sync_all()?;
-    }
-    fs::rename(&staged, &file)?;
-    fs::File::open(directory)?.sync_all()?;
+    header.kept_lines = Some(lines);
+    super::snapshot::write_with_header(directory, terminal_id, &header, &bytes)?;
     Ok(true)
 }
 
@@ -318,16 +313,16 @@ pub(crate) fn trimmed_replay(replay: &[u8], cols: u16, rows: u16, lines: usize) 
     let (mut low, mut high) = (1_usize, replay.len().max(2));
     let mut best = None;
     while low < high {
-        let mid = low + (high - low) / 2;
+        let mid = low.saturating_add(high.saturating_sub(low) / 2);
         let Ok(bounded) = source.vt_replay_bounded(mid) else {
             // Too small to hold the screen: a larger bound.
-            low = mid + 1;
+            low = mid.saturating_add(1);
             continue;
         };
         let bytes = bounded.into_self_contained_bytes();
         if parse(&bytes)?.scrollback_rows() <= lines {
             best = Some(bytes);
-            low = mid + 1;
+            low = mid.saturating_add(1);
         } else {
             high = mid;
         }

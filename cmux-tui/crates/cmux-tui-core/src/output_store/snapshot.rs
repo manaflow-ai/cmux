@@ -29,36 +29,23 @@
 //! `CMUXSNAP1\n` + one JSON line (`generation`, `stream_end`, `cols`, `rows`,
 //! `written_at_ms`) + gzip of the replay bytes.
 
-use std::collections::HashSet;
-use std::fs;
 use std::hash::{Hash, Hasher};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use flate2::Compression;
-use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
-
+#[cfg(test)]
+pub(super) use super::snapshot_io::{DISK_READS, MAGIC, read_header};
+pub(super) use super::snapshot_io::{
+    MAX_SNAPSHOT_REPLAY_BYTES, SUFFIX, Scanned, enforce_total, path, prune, read,
+    read_with_header, remove, remove_unowned, scan, write, write_with_header,
+};
 use super::{OutputStore, PersistenceMode, PersistencePolicy, SNAPSHOT_HISTORY_LINES, TerminalLog};
 use crate::Mux;
-use crate::resource::TerminalPublicId;
 use crate::surface::Surface;
-use crate::workspace_registry::terminal_respawn_store::TerminalReplay;
 
-pub(super) const MAGIC: &[u8] = b"CMUXSNAP1\n";
-pub(super) const SUFFIX: &str = "snap";
-/// The largest uncompressed replay one snapshot holds: the respawn seed's
-/// own budget ([`crate::surface::SEED_REPLAY_MAX_BYTES`]), so a snapshot that
-/// fills it still seeds the respawned terminal whole. It was 4 MiB (and a
-/// 2,000-line estimate below it), which cut a long terminal's history at
-/// the snapshot well before its live scrollback did.
-pub(crate) const MAX_SNAPSHOT_REPLAY_BYTES: usize = crate::surface::SEED_REPLAY_MAX_BYTES;
 /// The smallest replay budget, so a narrow terminal still keeps its lines.
 const MIN_SNAPSHOT_REPLAY_BYTES: usize = 256 * 1024;
-/// A snapshot file larger than this is not read back (corrupt or foreign).
-const MAX_SNAPSHOT_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Write the snapshot of every terminal that printed since the last pass and
 /// whose content changed (full mode: also its new bytes as a segment frame);
@@ -160,9 +147,9 @@ fn write_pass_at(mux: &Mux, store: &OutputStore, policy: PersistencePolicy, quit
             digests.push((log, None));
             continue;
         }
-        let mut attempt = 0;
+        let mut attempt = 0_usize;
         let captured = loop {
-            attempt += 1;
+            attempt = attempt.saturating_add(1);
             let captured =
                 capture_screen(surface.as_ref(), &log, &plan, policy, full, tail, quitting);
             // The reader hands its chunk over right after it releases the
@@ -608,7 +595,7 @@ fn snapshot_written(
         .unwrap_or(usize::MAX)
         .min(state.pending.len());
     state.pending.drain(..covered);
-    state.pending_start += covered as u64;
+    state.pending_start = state.pending_start.saturating_add(covered as u64);
     state.tail_end = Some(stream_end);
     state.tail_bytes = 0;
     // The digest names the stored content only when nothing was dropped
@@ -693,7 +680,7 @@ fn flush_tail(
         // later is the cost of the flood. The snapshot, once its spacing has
         // passed, covers it.
         if !quitting
-            && state.tail_bytes + state.pending.len() as u64 >= super::TAIL_FLOOD_MAX_BYTES
+            && state.tail_bytes.saturating_add(state.pending.len() as u64) >= super::TAIL_FLOOD_MAX_BYTES
             && !state.compaction_wait().is_zero()
         {
             state.start_flood_hold();
@@ -749,9 +736,9 @@ fn flush_tail(
             // and refuse a whole replay).
             state.store_error = false;
             state.pending.drain(..bytes.len());
-            state.pending_start = start + bytes.len() as u64;
+            state.pending_start = start.saturating_add(bytes.len() as u64);
             state.tail_end = Some(state.pending_start);
-            state.tail_bytes += bytes.len() as u64;
+            state.tail_bytes = state.tail_bytes.saturating_add(bytes.len() as u64);
             // The digest names these bytes only when the capture saw exactly
             // them: a chunk in flight, or bytes that came after the capture,
             // must not be taken for redraws of stored content.
@@ -822,271 +809,6 @@ pub(super) fn replay_budget(cols: u16, rows: u16, max_per_terminal: u64) -> usiz
         .unwrap_or(MAX_SNAPSHOT_REPLAY_BYTES)
         .min(MAX_SNAPSHOT_REPLAY_BYTES);
     estimate.clamp(MIN_SNAPSHOT_REPLAY_BYTES.min(cap), cap)
-}
-
-/// Remove terminal `terminal_id`'s snapshot (an incognito terminal).
-pub(super) fn remove(directory: &Path, terminal_id: &TerminalPublicId) {
-    let _ = fs::remove_file(path(directory, terminal_id));
-}
-
-pub(super) fn path(directory: &Path, terminal_id: &TerminalPublicId) -> PathBuf {
-    directory.join(format!("{}.{SUFFIX}", terminal_id.as_str()))
-}
-
-pub(super) fn write(
-    directory: &Path,
-    terminal_id: &TerminalPublicId,
-    generation: &str,
-    stream_end: u64,
-    cols: u16,
-    rows: u16,
-    replay: &[u8],
-) -> anyhow::Result<()> {
-    fs::create_dir_all(directory)?;
-    let header = serde_json::json!({
-        "generation": generation,
-        "stream_end": stream_end,
-        "cols": cols,
-        "rows": rows,
-        "written_at_ms": crate::workspace_registry::unix_epoch_ms().unwrap_or(0),
-    });
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(replay)?;
-    let compressed = encoder.finish()?;
-    let target = path(directory, terminal_id);
-    let staged = target.with_extension(format!("{SUFFIX}.tmp"));
-    {
-        let mut file = fs::File::create(&staged)?;
-        file.write_all(MAGIC)?;
-        serde_json::to_writer(&mut file, &header)?;
-        file.write_all(b"\n")?;
-        file.write_all(&compressed)?;
-        file.sync_all()?;
-    }
-    fs::rename(&staged, &target)?;
-    // The rename is durable before the caller removes the tail it covers:
-    // an OS crash must not bring back the old snapshot without its tail.
-    fs::File::open(directory)?.sync_all()?;
-    Ok(())
-}
-
-#[cfg(test)]
-thread_local! {
-    /// What the calling thread read from the store's directory: (lists of the directory through [`list`], reads
-    /// of a snapshot header). The count tests of the start read it: counts, no clock.
-    pub(super) static DISK_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
-}
-
-/// The entries of the store's directory, for a pass over the snapshot files.
-pub(super) fn list(directory: &Path) -> std::io::Result<fs::ReadDir> {
-    #[cfg(test)]
-    DISK_READS.with(|reads| reads.set((reads.get().0 + 1, reads.get().1)));
-    fs::read_dir(directory)
-}
-
-/// The header line of a snapshot file (it is short; the replay follows).
-pub(super) fn read_header(file: &Path) -> Option<serde_json::Value> {
-    #[cfg(test)]
-    DISK_READS.with(|reads| reads.set((reads.get().0, reads.get().1 + 1)));
-    let mut reader = std::io::BufReader::new(fs::File::open(file).ok()?);
-    let mut magic = [0_u8; MAGIC.len()];
-    reader.read_exact(&mut magic).ok()?;
-    (magic == MAGIC).then_some(())?;
-    let mut line = Vec::new();
-    std::io::BufRead::read_until(&mut (&mut reader).take(4096), b'\n', &mut line).ok()?;
-    serde_json::from_slice(line.strip_suffix(b"\n")?).ok()
-}
-
-/// One snapshot file as [`scan`] read it: its terminal and its header.
-#[derive(Debug)]
-pub(super) struct Scanned {
-    pub(super) terminal_id: TerminalPublicId,
-    pub(super) header: serde_json::Value,
-    entry: fs::DirEntry,
-}
-
-impl Scanned {
-    /// The size of the file on disk.
-    pub(super) fn bytes(&self) -> Option<u64> {
-        Some(self.entry.metadata().ok()?.len())
-    }
-}
-
-/// One list of the directory and one read of the header of each snapshot file whose terminal is `wanted`. A
-/// file with no readable header is not in it. The count: the entries of the directory that the list gave.
-pub(super) fn scan(
-    directory: &Path,
-    wanted: impl Fn(&TerminalPublicId) -> bool,
-) -> (usize, Vec<Scanned>) {
-    let Ok(entries) = list(directory) else { return (0, Vec::new()) };
-    let mut listed = 0_usize;
-    let scanned = entries
-        .flatten()
-        .inspect(|_| listed += 1)
-        .filter_map(|entry| {
-            let path = entry.path();
-            (path.extension()? == SUFFIX).then_some(())?;
-            let terminal_id = TerminalPublicId::parse(path.file_stem()?.to_str()?).ok()?;
-            wanted(&terminal_id).then_some(())?;
-            let header = read_header(&path)?;
-            Some(Scanned { terminal_id, header, entry })
-        })
-        .collect();
-    (listed, scanned)
-}
-
-/// The terminal's last snapshot, the generation it belongs to and the stream
-/// offset it ends at (`None` in a file written before it was recorded),
-/// `None` when absent or unreadable.
-pub(super) fn read(
-    directory: &Path,
-    terminal_id: &TerminalPublicId,
-) -> Option<(TerminalReplay, String, Option<u64>)> {
-    let file = path(directory, terminal_id);
-    if fs::metadata(&file).ok()?.len() > MAX_SNAPSHOT_FILE_BYTES {
-        return None;
-    }
-    let contents = fs::read(&file).ok()?;
-    let rest = contents.strip_prefix(MAGIC)?;
-    let newline = rest.iter().position(|byte| *byte == b'\n')?;
-    let (header, body) = rest.split_at_checked(newline)?;
-    let header: serde_json::Value = serde_json::from_slice(header).ok()?;
-    let mut bytes = Vec::new();
-    GzDecoder::new(body.get(1..)?)
-        .take(MAX_SNAPSHOT_REPLAY_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.is_empty() || bytes.len() > MAX_SNAPSHOT_REPLAY_BYTES {
-        return None;
-    }
-    let generation = header.get("generation")?.as_str()?.to_owned();
-    let stream_end = header.get("stream_end").and_then(serde_json::Value::as_u64);
-    Some((
-        TerminalReplay {
-            cols: u16::try_from(header.get("cols")?.as_u64()?).ok()?,
-            rows: u16::try_from(header.get("rows")?.as_u64()?).ok()?,
-            bytes,
-        },
-        generation,
-        stream_end,
-    ))
-}
-
-/// The writer's prune (a mode change, a forgotten terminal, once a day): [`remove_unowned`], then the parked trim.
-pub(super) fn prune(mux: &Mux, store: &OutputStore, policy: PersistencePolicy) {
-    let Some(directory) = store.directory() else { return };
-    let Some(parked) = remove_unowned(mux, store, directory, policy) else { return };
-    let now_ms = crate::workspace_registry::unix_epoch_ms().unwrap_or(0);
-    super::parked_trim::run(
-        directory,
-        &parked,
-        now_ms,
-        policy.parked_max_total_bytes,
-        policy.min_free_disk_bytes,
-    );
-}
-
-/// Removes the saved shell states (`crate::shell_state`) of terminals no
-/// longer in the session: a closed tab's, and any a crash left behind.
-fn remove_unowned_shell_states(mux: &Mux, live: &HashSet<TerminalPublicId>) {
-    let Some(dir) = mux.shell_state_dir() else { return };
-    let removed = dir.remove_unowned(live);
-    if removed > 0 {
-        eprintln!(
-            "cmux-tui: removed {removed} shell-state file(s) of terminals that left the session"
-        );
-    }
-}
-
-/// Remove files the policy does not allow: everything in memory mode, and
-/// the files of terminals that are no longer in the session otherwise.
-/// Returns the parked terminals of the session, for the parked trim; `None`
-/// when no trim follows (memory mode, a directory or a registry that cannot
-/// be read).
-pub(super) fn remove_unowned(
-    mux: &Mux,
-    store: &OutputStore,
-    directory: &Path,
-    policy: PersistencePolicy,
-) -> Option<HashSet<TerminalPublicId>> {
-    let entries = list(directory).ok()?;
-    if policy.mode == PersistenceMode::Memory {
-        let mut removed = 0_usize;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let result =
-                if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
-            removed += usize::from(result.is_ok());
-        }
-        store.full.forget_all();
-        if removed > 0 {
-            eprintln!(
-                "cmux-tui: terminal output store removed {removed} file(s): \
-                 terminal.persistence.mode is memory"
-            );
-        }
-        // Shell state is not screen output: memory mode keeps a parked tab's.
-        if let Ok(live) = mux
-            .workspace_registry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .live_terminal_public_ids()
-        {
-            remove_unowned_shell_states(mux, &live);
-        }
-        return None;
-    }
-    let live = mux
-        .workspace_registry
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .live_terminal_public_ids()
-        .ok()?;
-    remove_unowned_shell_states(mux, &live);
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        let id = name.split('.').next().unwrap_or_default();
-        let Ok(terminal_id) = TerminalPublicId::parse(id) else { continue };
-        if live.contains(&terminal_id) {
-            continue;
-        }
-        let path = entry.path();
-        let _ = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
-        store.full.forget(directory, &terminal_id);
-    }
-    if policy.mode != PersistenceMode::Full {
-        super::segments::remove_all(directory);
-        store.full.forget_all();
-    }
-    // Parked: a kept tab and no running shell (after a daemon restart too).
-    Some(mux.parked_terminal_ids(live))
-}
-
-/// Delete the oldest files with `suffix` until their total is at most `cap`.
-pub(super) fn enforce_total(directory: &Path, suffix: &str, cap: u64) {
-    let Ok(entries) = fs::read_dir(directory) else { return };
-    let mut files = entries
-        .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == suffix))
-        .filter_map(|entry| {
-            let metadata = entry.metadata().ok()?;
-            Some((metadata.modified().ok()?, metadata.len(), entry.path()))
-        })
-        .collect::<Vec<_>>();
-    let mut total = files.iter().map(|(_, len, _)| len).sum::<u64>();
-    if total <= cap {
-        return;
-    }
-    files.sort();
-    for (_, len, path) in files {
-        if total <= cap {
-            break;
-        }
-        if fs::remove_file(&path).is_ok() {
-            total -= len;
-        }
-    }
 }
 
 // Its placeholder surface (`Surface::exited_terminal_placeholder`) is unix-only.

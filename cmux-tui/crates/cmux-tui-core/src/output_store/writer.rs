@@ -49,7 +49,7 @@ impl Writer {
     pub(super) fn mark_dirty(&self, interval: Duration) {
         let (lock, changed) = &*self.state;
         let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let due = Instant::now() + interval;
+        let due = Instant::now().checked_add(interval).unwrap_or_else(Instant::now);
         if state.due.is_none_or(|current| due < current) {
             state.due = Some(due);
             changed.notify_all();
@@ -100,8 +100,8 @@ fn run(mux: &Weak<Mux>, state: &(Mutex<WriterState>, Condvar)) {
                     // An idle session wakes once a day, for the parked snapshots' trim.
                     None => {
                         let wait = guard.last_trim.map_or(super::parked_trim::PASS_EVERY, |last| {
-                            (last + super::parked_trim::PASS_EVERY)
-                                .saturating_duration_since(Instant::now())
+                            last.checked_add(super::parked_trim::PASS_EVERY)
+                                .map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()))
                         });
                         let (next, waited) = changed
                             .wait_timeout(guard, wait)
@@ -118,7 +118,7 @@ fn run(mux: &Weak<Mux>, state: &(Mutex<WriterState>, Condvar)) {
                             continue;
                         }
                         guard = changed
-                            .wait_timeout(guard, due - now)
+                            .wait_timeout(guard, due.saturating_duration_since(now))
                             .unwrap_or_else(PoisonError::into_inner)
                             .0;
                     }
