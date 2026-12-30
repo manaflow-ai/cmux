@@ -16,10 +16,7 @@ use serde_json::Value;
 use super::super::cloud_start_chat::Machine;
 use super::super::{GlobalArgs, OutputMode};
 use super::{Route, Start, hybrid_start};
-use agent_vm::AgentVm;
-
-#[path = "agent_vm.rs"]
-mod agent_vm;
+use cmux_tui_cloud_chat_cli::chat_start::agent_vm::{self, AgentVm};
 
 /// The `--on` word that asks for Auto by name.
 pub(super) const AUTO: &str = "auto";

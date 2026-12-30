@@ -2438,7 +2438,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 10,
+   "arithmetic_side_effects": 8,
    "cast_possible_truncation": 0
   },
   "cmux-tui-apps": {
@@ -2458,6 +2458,11 @@
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 5,
    "cast_possible_truncation": 1
+  },
+  "cmux-tui-cloud-chat-cli": {
+   "deny": "yes",
+   "arithmetic_side_effects": 114,
+   "cast_possible_truncation": 6
   },
   "cmux-tui-cloud-conversations": {
    "unwrap_used": 0,
@@ -2551,17 +2556,17 @@
    "cast_possible_truncation": 0
   },
   "cmux-tui-lib": {
-   "unwrap_used": 354,
-   "expect_used": 68,
+   "unwrap_used": 333,
+   "expect_used": 60,
    "panic": 1,
    "unreachable": 30,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 823,
-   "string_slice": 91,
+   "indexing_slicing": 759,
+   "string_slice": 84,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 1797,
-   "cast_possible_truncation": 224
+   "cast_possible_truncation": 218
   },
   "cmux-tui-link-sync": {
    "arithmetic_side_effects": 160,

@@ -131,6 +131,13 @@ SCAN_RULES = (
         cli_literals_only=True,
         private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS,
     ),
+    ScanRule(
+        "public cloud-chat CLI modules",
+        "crates/cmux-tui-cloud-chat-cli/src",
+        frozenset({".rs"}),
+        cli_literals_only=True,
+        private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS,
+    ),
 )
 
 

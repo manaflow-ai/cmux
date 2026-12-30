@@ -33,6 +33,7 @@ SCANNED = (
     "cmux-tui/crates/cmux-tui/src/cli/app.rs",
     "cmux-tui/crates/cmux-tui/src/cli/app/",
     "cmux-tui/crates/cmux-tui/src/cli/cloud_",
+    "cmux-tui/crates/cmux-tui-cloud-chat-cli/src/cloud_start_chat",
     "cmux-tui/crates/cmux-tui/src/cli/vm.rs",
     "cmux-tui/crates/cmux-tui/src/carrier/",
     "cmux-tui/crates/cmux-cloud-api/src/",

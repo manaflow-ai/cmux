@@ -77,6 +77,7 @@ members = [
     "crates/cmux-tui-git",
     "crates/cmux-tui-hosts",
     "crates/cmux-tui-customize-cli",
+    "crates/cmux-tui-cloud-chat-cli",
     "crates/cmux-tui-link-sync",
     "crates/cmux-tui-runtime",
     "crates/cmux-tui-stores",
@@ -315,6 +316,7 @@ default-members = [
     "crates/cmux-tui-git",
     "crates/cmux-tui-hosts",
     "crates/cmux-tui-customize-cli",
+    "crates/cmux-tui-cloud-chat-cli",
     "crates/cmux-tui-link-sync",
     "crates/cmux-tui-runtime",
     "crates/cmux-tui-stores",
@@ -637,6 +639,7 @@ acpmux-store = { path = "crates/acpmux-store" }
 acpmux-placement = { path = "crates/acpmux-placement" }
 cmux-tui-hosts = { path = "crates/cmux-tui-hosts" }
 cmux-tui-customize-cli = { path = "crates/cmux-tui-customize-cli" }
+cmux-tui-cloud-chat-cli = { path = "crates/cmux-tui-cloud-chat-cli" }
 cmux-tui-link-sync = { path = "crates/cmux-tui-link-sync" }
 cmux-tui-runtime = { path = "crates/cmux-tui-runtime" }
 cmux-tui-stores = { path = "crates/cmux-tui-stores" }
