@@ -242,7 +242,9 @@ export class LiveSocket {
   private open(ws = this.dial()) {
     this.ws = ws;
     if (this.watch) (ws as unknown as EventTarget).addEventListener?.("pong", () => this.heard(ws, true));
+    const repairing = new Set<string>();
     const opened = () => {
+      if (ws !== this.ws || this.closed) return;
       for (const [threadId, since] of this.subs) ws.send(JSON.stringify({ op: "sub", threadId, since } satisfies ToControl));
       for (const q of this.queue.splice(0)) ws.send(q);
       this.onState?.("open");
@@ -251,13 +253,25 @@ export class LiveSocket {
     };
     ws.onopen = opened;
     ws.onmessage = (e) => {
+      if (ws !== this.ws || this.closed) return;
       this.heard(ws);
       const m = JSON.parse(String(e.data)) as FromControl;
       // Only advance seq for threads we are still subscribed to: an in-flight frame arriving after
       // `unsub` must not re-subscribe this thread on the next reconnect.
-      if (m.op === "event" && this.subs.has(m.threadId)) this.subs.set(m.threadId, m.e.seq);
-      if (m.op === "snapshot" && this.subs.has(m.threadId)) {
-        this.subs.set(m.threadId, m.events.at(-1)?.seq ?? m.thread.lastSeq ?? this.subs.get(m.threadId) ?? 0);
+      // A rewind can repeat text: a snapshot compacts adjacent deltas under their final seq.
+      if (m.op === "event" || m.op === "snapshot") {
+        const since = this.subs.get(m.threadId);
+        // Only snapshots are compacted. If the live tail jumps, let Control replay
+        // the whole missing range before applying any more deltas for this thread.
+        if (m.op === "snapshot" || since === undefined) repairing.delete(m.threadId);
+        else if (repairing.has(m.threadId)) return;
+        else if (m.e.seq > since + 1) {
+          repairing.add(m.threadId);
+          ws.send(JSON.stringify({ op: "sub", threadId: m.threadId, since } satisfies ToControl));
+          return;
+        }
+        const seq = m.op === "event" ? m.e.seq : m.events.at(-1)?.seq;
+        if (since !== undefined && seq !== undefined && seq > since) this.subs.set(m.threadId, seq);
       }
       if (m.op === "ext" && m.id && this.extWaiters.has(m.id)) {
         this.extWaiters.get(m.id)!(m);
@@ -267,11 +281,14 @@ export class LiveSocket {
       this.onMessage(m);
     };
     ws.onclose = () => {
-      if (this.closed) return;
+      if (ws !== this.ws || this.closed) return;
+      this.ws = null;
       this.settle();
       this.stopIdle?.();
       this.onState?.("closed");
-      this.after(300, () => this.open());
+      this.after(300, () => {
+        if (!this.closed) this.open();
+      });
     };
     // The second socket of a silent one is open already.
     if (ws.readyState === WebSocket.OPEN) opened();
@@ -378,6 +395,11 @@ export class LiveSocket {
       if (this.lost) take();
       else this.take = take;
     };
+  }
+
+  /** Whether a write can go onto this socket now, rather than queue for a new one. */
+  get connected(): boolean {
+    return !this.closed && this.ws?.readyState === WebSocket.OPEN;
   }
 
   send(m: ToControl) {

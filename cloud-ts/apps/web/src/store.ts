@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { CreateThreadRequest, Ext, FromControl, MachineInfo, PromptPart, QueuedPrompt, SlashCommand, ThreadInfo, ToControl } from "@cloud-ts/protocol";
-import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, markQuestion, revive, type Transcript } from "./transcript.ts";
+import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, markQuestion, markUnconfirmed, revive, type Transcript } from "./transcript.ts";
 
 // The app's live state: one socket for the thread list, the machine list and the open thread's
 // stream (terminals have their own socket: terminal.tsx). Lists and each thread's transcript have separate subscribers, so a
@@ -43,6 +43,7 @@ export type ThreadView = {
 };
 
 export type Transport = {
+  readonly connected?: boolean;
   send(m: ToControl): void;
   createThread(req: CreateThreadRequest): Promise<ThreadInfo>;
   lists(): Promise<{ threads: ThreadInfo[]; machines: MachineInfo[] } | { unauthorized: true } | null>;
@@ -85,7 +86,6 @@ export class Store {
   private threadListeners = new Map<string, Set<() => void>>();
   private held = new Map<string, (QueuedPrompt & { content?: PromptPart[] })[]>(); // typed before the thread could take a prompt
   private heldN = 0;
-  private awaiting = new Set<string>(); // a prompt was sent and its turn has not begun
   private extListeners = new Map<string, Set<(m: Ext) => void>>();
   private dirty = new Set<string>();
   private scheduled = false;
@@ -179,7 +179,6 @@ export class Store {
     this.pendingLists?.threads.add(t.id);
     const prev = this.lists.threads[t.id];
     this.setLists({ threads: { ...this.lists.threads, [t.id]: t } });
-    if (t.status === "working" || t.status === "error") this.awaiting.delete(t.id);
     if (prev?.status !== t.status || this.meta.has(t.id)) this.touch(t.id);
     this.flushHeld(t.id);
   }
@@ -190,6 +189,12 @@ export class Store {
   }
 
   // ---------- incoming ----------
+
+  disconnected() {
+    // The next socket flushes queued writes before its first snapshot. Invalidate
+    // only capability discovery, keeping every attempted send for reconciliation.
+    for (const t of this.transcripts.values()) t.promptReceipts = undefined;
+  }
 
   receive(m: FromControl) {
     switch (m.op) {
@@ -205,7 +210,13 @@ export class Store {
       case "snapshot": {
         const t = this.transcript(m.threadId);
         const meta = this.metaOf(m.threadId);
+        const before = t.lastSeq;
+        if (meta.loaded && m.thread.lastSeq < before && (m.events.at(-1)?.seq ?? 0) <= before) return;
+        t.promptReceipts = m.promptReceipts;
         applyAll(t, m.events);
+        // Older browser caches stored only the rows and sequence.
+        if (meta.fromCache && !meta.loaded && m.thread.status === "working") t.working = true;
+        if (meta.loaded) markUnconfirmed(t);
         if (!meta.loaded && meta.subAt !== undefined) meta.loadMs = Math.round((now() - meta.subAt) * 10) / 10;
         meta.loaded = true;
         this.touch(m.threadId);
@@ -218,17 +229,23 @@ export class Store {
         if (!apply(t, m.e)) return;
         this.touch(m.threadId);
         const k = m.e.ev.t;
-        if (k === "status" && t.working) this.awaiting.delete(m.threadId);
-        if (k === "turn_end" || k === "error") {
-          this.awaiting.delete(m.threadId);
-          this.persist(m.threadId);
-        }
+        if (k === "turn_end" || k === "error") this.persist(m.threadId);
         return;
       }
-      case "error":
-        // A prompt the server refused will never start a turn.
-        this.awaiting.clear();
+      case "error": {
+        // An unrelated socket error says nothing about the fate of another send.
+        if (!m.threadId || !m.submissionId) return;
+        const t = this.transcripts.get(m.threadId);
+        const key = `send:${m.submissionId}`;
+        if (!t?.awaiting.has(key) || t.awaiting.get(key)) return;
+        t.awaiting.delete(key);
+        const at = t.items.findIndex((i) => i.key === key);
+        const item = t.items[at];
+        if (item?.k === "user") t.items[at] = { ...item, unconfirmed: false };
+        t.items.push({ k: "error", key: `error:${m.submissionId}`, message: m.message });
+        this.touch(m.threadId);
         return;
+      }
       case "ext":
         for (const l of this.extListeners.get(m.ns) ?? []) l(m);
         return;
@@ -289,7 +306,7 @@ export class Store {
     v = {
       // A prompt waiting in the queue is in the queue strip, not in the timeline.
       items: t ? t.items.filter((i) => !(i.k === "user" && i.q)) : [],
-      working: !!t?.working || status === "working" || this.awaiting.has(id),
+      working: !!t?.working || status === "working" || !!t?.awaiting.size,
       busy: this.busy(id),
       loaded: !!meta?.loaded,
       fromCache: !!meta?.fromCache,
@@ -314,10 +331,12 @@ export class Store {
     if (meta.open++ > 0 || isLocal(id)) return;
     let t = this.transcripts.get(id);
     if (!t) {
-      const cached = this.read<{ lastSeq: number; items: Item[]; commands?: SlashCommand[] }>(T_KEY(id));
+      const cached = this.read<{ lastSeq: number; items: Item[]; commands?: SlashCommand[]; working?: boolean; activeTurn?: string }>(T_KEY(id));
       if (cached?.items) {
         this.transcripts.set(id, (t = revive(cached.items, cached.lastSeq)));
         t.commands = cached.commands ?? [];
+        t.working = !!cached.working;
+        t.activeTurn = cached.activeTurn;
         meta.fromCache = true;
         this.touch(id);
       }
@@ -352,7 +371,7 @@ export class Store {
     const t = this.transcripts.get(id);
     // A thread started without a prompt stays "starting" with its agent ready: that one is free.
     const starting = th?.status === "starting" && (th.marks.session_ready === undefined || !!t?.items.some((i) => i.k === "user"));
-    return starting || th?.status === "working" || !!t?.working || this.awaiting.has(id) || isLocal(id);
+    return starting || th?.status === "working" || !!t?.working || !!t?.awaiting.size || isLocal(id);
   }
 
   /**
@@ -384,10 +403,17 @@ export class Store {
   }
 
   private sendPrompt(id: string, text: string, steer = false, content?: PromptPart[]) {
-    addPending(this.transcript(id), text, content);
-    this.awaiting.add(id);
-    this.touch(id);
-    this.transport.send({ op: "prompt", threadId: id, text, ...(content ? { content } : {}), ...(steer ? { steer: true } : {}) });
+    // One key per user action. Never resend a write on the strength of a socket close.
+    const t = this.transcript(id);
+    // Before a capable snapshot (including on old Control), render only the
+    // server's user row. There is no safe way to match optimistic text.
+    // readyState can leave OPEN before the close callback runs.
+    const submissionId = t.promptReceipts && this.transport.connected !== false && Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+    if (submissionId) {
+      addPending(t, text, content, submissionId);
+      this.touch(id);
+    }
+    this.transport.send({ op: "prompt", threadId: id, text, ...(submissionId ? { submissionId } : {}), ...(content ? { content } : {}), ...(steer ? { steer: true } : {}) });
   }
 
   /**
@@ -522,7 +548,7 @@ export class Store {
   private persist(id: string) {
     const t = this.transcripts.get(id);
     if (!saving || !this.kv || !t || !t.lastSeq || isLocal(id)) return;
-    const s = JSON.stringify({ lastSeq: t.lastSeq, items: t.items.filter((i) => !(i.k === "user" && i.pending)), commands: t.commands });
+    const s = JSON.stringify({ lastSeq: t.lastSeq, working: t.working, activeTurn: t.activeTurn, items: t.items.filter((i) => !(i.k === "user" && i.pending)), commands: t.commands });
     const index = (this.read<string[]>(INDEX_KEY) ?? []).filter((x) => x !== id);
     if (s.length > MAX_CACHED_BYTES) {
       this.kv.removeItem(T_KEY(id));
