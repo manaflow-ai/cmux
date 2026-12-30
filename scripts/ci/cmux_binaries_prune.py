@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import datetime as dt
 import hashlib
@@ -216,29 +217,52 @@ def read_json(bucket, key: str) -> dict | None:
 
 
 def latest_commits(bucket, keys: set[str]) -> set[str]:
-    commits = set()
-    for key in LATEST:
-        if key not in keys:
-            continue
+    present = [key for key in LATEST if key in keys]
+    if not present:
+        return set()
+
+    def _read_latest(key: str) -> set[str]:
         data = read_json(bucket, key) or {}
         # cmux-tui and cmux-relay write `commit`, chatmux-relay only `sourceCommit`; keep every
         # commit the manifest mentions, its dependency URLs included.
         commit = data.get("commit") or data.get("sourceCommit") or ""
         if not SHA.fullmatch(commit):
             raise RuntimeError(f"{key} names no commit; refusing to prune")
-        commits.update(SHA.findall(json.dumps(data)))
+        return set(SHA.findall(json.dumps(data)))
+
+    commits: set[str] = set()
+    if len(present) == 1:
+        commits.update(_read_latest(present[0]))
+        return commits
+    with ThreadPoolExecutor(max_workers=len(present)) as pool:
+        for found in pool.map(_read_latest, present):
+            commits.update(found)
     return commits
 
 
 def tree_commits(bucket, trees: list[Group]) -> set[str]:
-    commits = set()
+    tasks: list[tuple[str, str]] = []
     for tree in trees:
         names = {item["key"].rsplit("/", 1)[1] for item in tree.objects}
         # An unfinished publish has no source.json yet: nothing to protect.
         for name, field_name in (("source.json", "commit"), ("completion-windows.json", "sourceCommit")):
             if name in names:
-                data = read_json(bucket, tree.prefix + name) or {}
-                commits.update(SHA.findall(str(data.get(field_name, ""))))
+                tasks.append((tree.prefix + name, field_name))
+    if not tasks:
+        return set()
+
+    def _read_tree(item: tuple[str, str]) -> set[str]:
+        key, field_name = item
+        data = read_json(bucket, key) or {}
+        return set(SHA.findall(str(data.get(field_name, ""))))
+
+    commits: set[str] = set()
+    if len(tasks) == 1:
+        commits.update(_read_tree(tasks[0]))
+        return commits
+    with ThreadPoolExecutor(max_workers=min(8, len(tasks))) as pool:
+        for found in pool.map(_read_tree, tasks):
+            commits.update(found)
     return commits
 
 
@@ -325,14 +349,24 @@ def write_cold_queue(bucket, cold: list[Group], out: Path, now: dt.datetime, sig
     """queue.json for the host and deletes.json (secret: the workflow encrypts it, never uploads it
     plain). Returns the groups and bytes queued."""
     groups, deletes, queued = [], {}, 0
+
+    def _hash_object(key: str) -> tuple[dict, str]:
+        data = bucket.read_bytes(key)
+        return {"key": key, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}, signer("DELETE", key)
+
     for group in cold:
         if queued and queued + group.size > COLD_MAX_BYTES:
             break
+        keys = delete_order(group)
+        if len(keys) <= 1:
+            results = [_hash_object(key) for key in keys]
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(keys))) as pool:
+                results = list(pool.map(_hash_object, keys))
         objects = []
-        for key in delete_order(group):
-            data = bucket.read_bytes(key)
-            objects.append({"key": key, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
-            deletes[key] = signer("DELETE", key)
+        for entry, signed_delete in results:
+            objects.append(entry)
+            deletes[entry["key"]] = signed_delete
         groups.append({"family": group.family, "commit": group.id, "objects": objects})
         queued += group.size
     out.mkdir(parents=True, exist_ok=True)
@@ -373,13 +407,36 @@ def prune(bucket, now: dt.datetime, *, trunk: set[str], pins: set[str], delete: 
         row[1] += group.size
     if not delete:
         return summary
+    selected: list[Group] = []
+    planned_objects = 0
     for group in deletes:
-        if summary["deleted_objects"] + len(group.objects) > MAX_DELETES:
+        if planned_objects + len(group.objects) > MAX_DELETES:
             summary["capped"] = True
             break
-        for key in delete_order(group):
+        selected.append(group)
+        planned_objects += len(group.objects)
+
+    def _delete_group(group: Group) -> None:
+        ordered = delete_order(group)
+        meta = [key for key in ordered if METADATA.match(key.rsplit("/", 1)[1])]
+        rest = [key for key in ordered if not METADATA.match(key.rsplit("/", 1)[1])]
+        for key in meta:
             bucket.delete(key)
-            summary["deleted_objects"] += 1
+        if len(rest) <= 1:
+            for key in rest:
+                bucket.delete(key)
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(rest))) as inner:
+                list(inner.map(bucket.delete, rest))
+
+    if len(selected) <= 1:
+        for group in selected:
+            _delete_group(group)
+    else:
+        with ThreadPoolExecutor(max_workers=min(8, len(selected))) as pool:
+            list(pool.map(_delete_group, selected))
+    for group in selected:
+        summary["deleted_objects"] += len(group.objects)
         summary["deleted_bytes"] += group.size
     return summary
 

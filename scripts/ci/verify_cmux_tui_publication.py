@@ -9,6 +9,7 @@ installer consumes, but it should allow a short, bounded propagation window.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import os
@@ -21,6 +22,9 @@ from urllib.request import Request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deadline_http  # noqa: E402
 
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
 
 Fetch = Callable[[str], bytes]
 
@@ -30,7 +34,10 @@ def fetch_url(url: str) -> bytes:
     # "Python-urllib/3.x" with 403, so with it every read of this check failed, for a
     # published manifest too (4d01af5b, 2026-11-13).
     request = Request(url, headers={"Cache-Control": "no-cache"})
-    _, body, _ = deadline_http.request(request, 15, raise_errors=True)
+    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+        _, body, _ = _HTTP_POOL.request(request, 15, raise_errors=True)
+    else:
+        _, body, _ = deadline_http.request(request, 15, raise_errors=True)
     return body
 
 
@@ -61,8 +68,8 @@ def verify_publication(
         f"https://files.cmux.com/cmux-tui/{sha}/manifest.json",
         f"https://files.cmux.com/cmux-tui/tree/{tree_key}/source.json",
     ]
-    verified: list[str] = []
-    for url in urls:
+
+    def _verify_one(url: str) -> str:
         last_error: Exception | None = None
         for attempt in range(1, attempts + 1):
             try:
@@ -77,15 +84,15 @@ def verify_publication(
                     raise RuntimeError(
                         f"{url} tree key mismatch: expected {tree_key}, got {document.get('key')!r}"
                     )
-                verified.append(url)
-                break
+                return url
             except Exception as error:  # bounded retry is the CDN propagation contract
                 last_error = error
                 if attempt < attempts:
                     time.sleep(delay_seconds)
-        else:
-            raise RuntimeError(f"publication check failed after {attempts} attempts: {last_error}")
-    return verified
+        raise RuntimeError(f"publication check failed after {attempts} attempts: {last_error}")
+
+    with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+        return list(pool.map(_verify_one, urls))
 
 
 def main() -> int:

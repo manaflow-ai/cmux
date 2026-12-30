@@ -440,5 +440,226 @@ class CrateResultsWave8Tests(unittest.TestCase):
             )
 
 
+class Wave151R2CensusPruneAndPublicationParallelTests(unittest.TestCase):
+    def test_cmux_binaries_prune_latest_tree_cold_and_delete_are_parallel(self):
+        import datetime as dt
+        import json as _json
+
+        cbp = _load("wave151_cmux_binaries_prune", "cmux_binaries_prune.py")
+        sha_a = "a" * 40
+        sha_b = "b" * 40
+        sha_c = "c" * 40
+        sha_d = "d" * 40
+        now = dt.datetime(2026, 12, 30, tzinfo=dt.timezone.utc)
+        old_stamp = (now - dt.timedelta(days=45)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+        # 1. latest_commits reads multiple LATEST manifests concurrently.
+        latest_barrier = threading.Barrier(2)
+
+        class LatestBucket:
+            def read(self, key: str) -> str:
+                latest_barrier.wait(timeout=5.0)
+                if key == "cmux-tui/latest/manifest.json":
+                    return _json.dumps({"commit": sha_a})
+                return _json.dumps({"sourceCommit": sha_b})
+
+        found_latest = cbp.latest_commits(
+            LatestBucket(),
+            {"cmux-tui/latest/manifest.json", "chatmux-relay/latest/manifest.json"},
+        )
+        self.assertEqual(found_latest, {sha_a, sha_b})
+
+        # 2. tree_commits reads source.json / completion-windows.json across trees concurrently.
+        tree_barrier = threading.Barrier(2)
+        trees = [
+            cbp.Group("cmux-tui-tree", "t1", "cmux-tui/tree/t1/", [
+                {"key": "cmux-tui/tree/t1/source.json", "size": 10, "last_modified": old_stamp},
+            ]),
+            cbp.Group("cmux-tui-tree", "t2", "cmux-tui/tree/t2/", [
+                {"key": "cmux-tui/tree/t2/completion-windows.json", "size": 10, "last_modified": old_stamp},
+            ]),
+        ]
+
+        class TreeBucket:
+            def read(self, key: str) -> str:
+                tree_barrier.wait(timeout=5.0)
+                if key.endswith("source.json"):
+                    return _json.dumps({"commit": sha_a})
+                return _json.dumps({"sourceCommit": sha_b})
+
+        self.assertEqual(cbp.tree_commits(TreeBucket(), trees), {sha_a, sha_b})
+
+        # 3. write_cold_queue hashes multiple objects in a group concurrently while preserving delete_order.
+        cold_barrier = threading.Barrier(2)
+        cold_group = cbp.Group("cmux-tui", sha_c, f"cmux-tui/{sha_c}/", [
+            {"key": f"cmux-tui/{sha_c}/bin-a", "size": 5, "last_modified": old_stamp},
+            {"key": f"cmux-tui/{sha_c}/manifest.json", "size": 5, "last_modified": old_stamp},
+        ])
+
+        class ColdBucket:
+            def read_bytes(self, key: str) -> bytes:
+                cold_barrier.wait(timeout=5.0)
+                return key.encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "cold"
+            count, queued_bytes = cbp.write_cold_queue(
+                ColdBucket(), [cold_group], out, now, lambda m, k: f"https://signed/{m}/{k}"
+            )
+            self.assertEqual((count, queued_bytes), (1, 10))
+            q = _json.loads((out / "queue.json").read_text())
+            self.assertEqual(
+                [o["key"] for o in q["groups"][0]["objects"]],
+                [f"cmux-tui/{sha_c}/manifest.json", f"cmux-tui/{sha_c}/bin-a"],
+            )
+
+        # 4. prune() deletes multiple superseded prefixes concurrently while deleting metadata first per prefix.
+        del_barrier = threading.Barrier(2)
+        del_lock = threading.Lock()
+        deleted: list[str] = []
+        trunk = {f"{n:040x}" for n in range(1, cbp.MIN_TRUNK_COMMITS + 1)}
+
+        class DeleteBucket:
+            def list(self):
+                return [
+                    {"key": f"cmux-relay/{sha_c}/bin", "size": 10, "last_modified": old_stamp},
+                    {"key": f"cmux-relay/{sha_c}/manifest.json", "size": 10, "last_modified": old_stamp},
+                    {"key": f"cmux-relay/{sha_d}/bin", "size": 10, "last_modified": old_stamp},
+                    {"key": f"cmux-relay/{sha_d}/manifest.json", "size": 10, "last_modified": old_stamp},
+                ], True
+
+            def delete(self, key: str) -> None:
+                if key.endswith("/manifest.json"):
+                    del_barrier.wait(timeout=5.0)
+                with del_lock:
+                    deleted.append(key)
+
+        summary = cbp.prune(DeleteBucket(), now, trunk=trunk, pins=set(), delete=True)
+        self.assertEqual(summary["deleted_objects"], 4)
+        for commit in (sha_c, sha_d):
+            per_prefix = [k for k in deleted if commit in k]
+            self.assertEqual(per_prefix, [f"cmux-relay/{commit}/manifest.json", f"cmux-relay/{commit}/bin"])
+
+    def test_r2_cache_and_storage_census_pool_rejects_redirects_and_walks_buckets_concurrently(self):
+        import urllib.error
+
+        rcc = _load("wave151_r2_cache_census", "r2_cache_census.py")
+        rsc = _load("wave151_r2_storage_census", "r2_storage_census.py")
+
+        env = {"AWS_ACCESS_KEY_ID": "ak", "AWS_SECRET_ACCESS_KEY": "sk"}
+        xml_ok = '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated></ListBucketResult>'
+
+        class FakePool:
+            def __init__(self, status: int, body: bytes):
+                self.status = status
+                self.body = body
+                self.calls = []
+
+            def request(self, req, timeout, *, follow_redirects=False, **_kw):
+                self.calls.append((req.full_url, follow_redirects))
+                return self.status, self.body, {"Location": "https://evil.example/leak"}
+
+        # Cache census uses keep-alive pool with follow_redirects=False and rejects 302.
+        ok_pool = FakePool(200, xml_ok.encode())
+        with mock.patch.dict(os.environ, env), mock.patch.object(rcc, "_http_pool", return_value=ok_pool):
+            self.assertEqual(rcc.list_page("https://r2.example", "cache", None), xml_ok)
+        self.assertEqual(len(ok_pool.calls), 1)
+        self.assertFalse(ok_pool.calls[0][1])
+
+        redir_pool = FakePool(302, b"")
+        with mock.patch.dict(os.environ, env), mock.patch.object(rcc, "_http_pool", return_value=redir_pool):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                rcc.list_page("https://r2.example", "cache", None)
+        self.assertEqual(ctx.exception.code, 302)
+
+        # Storage census signed_get also rejects 302 via pool, and main() walks multiple buckets concurrently.
+        with mock.patch.dict(os.environ, env), mock.patch.object(rsc, "_http_pool", return_value=redir_pool):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                rsc.signed_get("https://r2.example", "/bin", {})
+        self.assertEqual(ctx.exception.code, 302)
+
+        bucket_barrier = threading.Barrier(2)
+
+        def fake_collect(endpoint, bucket, *, lister=None):
+            bucket_barrier.wait(timeout=5.0)
+            return [{"key": f"{bucket}/a", "size": 10, "last_modified": "2026-12-29T00:00:00Z"}], True
+
+        with mock.patch.object(rsc, "list_buckets", return_value=["b-alpha", "b-beta"]), \
+                mock.patch.object(rsc.census, "collect", side_effect=fake_collect), \
+                mock.patch("builtins.print"):
+            rc = rsc.main(["--endpoint-url", "https://r2.example"])
+        self.assertEqual(rc, 0)
+
+    def test_verify_edge_publication_fetches_metadata_and_files_concurrently(self):
+        import argparse
+        import json as _json
+
+        vep = _load("wave151_verify_edge_pub", "verify-edge-publication.py")
+        src = "1" * 40
+        base = f"https://files.cmux.com/cmux-relay/{src}/cloudflare/"
+        manifest_url = base + "manifest.json"
+        files = {"./a.mjs": b"alpha", "./b.wasm": b"beta"}
+        digests = {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}
+        manifest_bytes = _json.dumps({
+            "schemaVersion": 1,
+            "sourceRevision": src,
+            "files": [{"path": k, "sha256": d, "url": base + k[2:]} for k, d in digests.items()],
+        }).encode()
+        sums_bytes = "".join(f"{d}  {k}\n" for k, d in digests.items()).encode()
+        version_url = "https://relay.example/version"
+        version_bytes = _json.dumps({
+            "source_revision": src,
+            "edge_manifest_url": manifest_url,
+            "edge_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        }).encode()
+        objects = {
+            manifest_url: manifest_bytes,
+            base + "SHA256SUMS": sums_bytes,
+            base + "SOURCE_SHA": (src + "\n").encode(),
+            base + "a.mjs": files["./a.mjs"],
+            base + "b.wasm": files["./b.wasm"],
+            version_url: version_bytes,
+        }
+        meta_barrier = threading.Barrier(3)
+        file_barrier = threading.Barrier(2)
+
+        def fake_fetch(url: str, _timeout: float) -> bytes:
+            if url in (base + "SHA256SUMS", base + "SOURCE_SHA", version_url):
+                meta_barrier.wait(timeout=5.0)
+            elif url in (base + "a.mjs", base + "b.wasm"):
+                file_barrier.wait(timeout=5.0)
+            return objects[url]
+
+        ns = argparse.Namespace(
+            manifest_url=manifest_url,
+            version_url=version_url,
+            expected_source=src,
+            expected_manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest(),
+            timeout=5.0,
+        )
+        with mock.patch.object(vep, "fetch", side_effect=fake_fetch):
+            vep.verify(ns)
+
+    def test_verify_cmux_tui_publication_verifies_both_urls_concurrently(self):
+        import json as _json
+
+        vctp = _load("wave151_verify_cmux_tui_pub", "verify_cmux_tui_publication.py")
+        sha = "2" * 40
+        tree_key = "v2-abcdef"
+        barrier = threading.Barrier(2)
+
+        def fake_fetch(url: str) -> bytes:
+            barrier.wait(timeout=5.0)
+            if url.endswith("/manifest.json"):
+                return _json.dumps({"commit": sha, "sourceCommit": sha}).encode()
+            return _json.dumps({"key": tree_key}).encode()
+
+        verified = vctp.verify_publication(sha, tree_key, fetch=fake_fetch, attempts=1, delay_seconds=0.0)
+        self.assertEqual(verified, [
+            f"https://files.cmux.com/cmux-tui/{sha}/manifest.json",
+            f"https://files.cmux.com/cmux-tui/tree/{tree_key}/source.json",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

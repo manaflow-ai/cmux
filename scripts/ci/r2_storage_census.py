@@ -17,11 +17,13 @@ AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, matching r2_cache_census.py.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import functools
 import hashlib
 import hmac
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -35,6 +37,21 @@ import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import r2_cache_census as census  # noqa: E402
+
+_STDLIB_BUILD_OPENER = urllib.request.build_opener
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 
 # R2 Standard storage, per GB-month (https://developers.cloudflare.com/r2/pricing/).
 USD_PER_GB_MONTH = 0.015
@@ -189,6 +206,17 @@ def signed_get(endpoint_url: str, path: str, query: dict[str, str], *, timeout: 
         "SignedHeaders=host;x-amz-content-sha256;x-amz-date, "
         f"Signature={signature}",
     )
+    pool = (
+        _http_pool()
+        if urllib.request.build_opener is _STDLIB_BUILD_OPENER and urllib.request.urlopen is _STDLIB_URLOPEN
+        else None
+    )
+    if pool is not None:
+        # Never follow redirects: SigV4 is bound to its original host and path.
+        status, raw, headers = pool.request(request, timeout, follow_redirects=False)
+        if status >= 300:
+            raise urllib.error.HTTPError(url, status, f"HTTP {status}", headers, io.BytesIO(raw))
+        return raw.decode("utf-8")
     with urllib.request.build_opener(census._RejectRedirects()).open(request, timeout=timeout) as response:
         return response.read().decode("utf-8")
 
@@ -259,12 +287,24 @@ def main(argv: list[str] | None = None) -> int:
     now = dt.datetime.now(dt.timezone.utc)
     report: dict[str, dict] = {}
     all_complete = True
-    for bucket in buckets:
+
+    def _collect_bucket(bucket: str):
         try:
             objects, complete = census.collect(args.endpoint_url, bucket, lister=list_page)
+            return bucket, objects, complete, None
         except urllib.error.HTTPError as error:
-            print(f"### {bucket}: not readable with this key (HTTP {error.code})\n")
-            report[bucket] = {"error": error.code}
+            return bucket, None, False, error.code
+
+    if len(buckets) <= 1:
+        results = [_collect_bucket(bucket) for bucket in buckets]
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(buckets))) as pool:
+            results = list(pool.map(_collect_bucket, buckets))
+
+    for bucket, objects, complete, err_code in results:
+        if err_code is not None:
+            print(f"### {bucket}: not readable with this key (HTTP {err_code})\n")
+            report[bucket] = {"error": err_code}
             continue
         all_complete &= complete
         summary = summarize(objects, now)

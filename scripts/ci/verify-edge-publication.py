@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import re
@@ -16,6 +17,9 @@ import os  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 import deadline_http  # noqa: E402
 
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
+
 
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -24,7 +28,10 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 def fetch(url: str, timeout: float) -> bytes:
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        _, body, _ = deadline_http.request(request, timeout, raise_errors=True)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            _, body, _ = _HTTP_POOL.request(request, timeout, raise_errors=True)
+        else:
+            _, body, _ = deadline_http.request(request, timeout, raise_errors=True)
         return body
     except (urllib.error.URLError, TimeoutError) as error:
         raise SystemExit(f"edge publication readback failed for {url}: {error}") from error
@@ -88,23 +95,38 @@ def verify(args: argparse.Namespace) -> None:
         manifest_digests[path] = digest
 
     base = manifest_url.rsplit("/", 1)[0] + "/"
-    sums = parse_checksums(fetch(urljoin(base, "SHA256SUMS"), args.timeout))
+    meta_urls = [urljoin(base, "SHA256SUMS"), urljoin(base, "SOURCE_SHA")]
+    if args.version_url:
+        meta_urls.append(args.version_url)
+    with ThreadPoolExecutor(max_workers=len(meta_urls)) as pool:
+        meta_bodies = list(pool.map(lambda target: fetch(target, args.timeout), meta_urls))
+
+    sums = parse_checksums(meta_bodies[0])
     if sums != manifest_digests:
         missing = sorted(set(manifest_digests) - set(sums))
         extra = sorted(set(sums) - set(manifest_digests))
         raise SystemExit(f"published edge file set mismatch: missing={missing} extra={extra}")
 
-    source_sha = fetch(urljoin(base, "SOURCE_SHA"), args.timeout).decode("utf-8").strip()
+    source_sha = meta_bodies[1].decode("utf-8").strip()
     if source_sha != source:
         raise SystemExit(f"SOURCE_SHA mismatch: expected {source}, found {source_sha}")
-    for path, expected in manifest_digests.items():
-        actual = hashlib.sha256(fetch(urljoin(base, path), args.timeout)).hexdigest()
+
+    items = list(manifest_digests.items())
+    if len(items) == 1:
+        file_hashes = [hashlib.sha256(fetch(urljoin(base, items[0][0]), args.timeout)).hexdigest()]
+    else:
+        with ThreadPoolExecutor(max_workers=min(8, len(items))) as pool:
+            file_hashes = list(pool.map(
+                lambda item: hashlib.sha256(fetch(urljoin(base, item[0]), args.timeout)).hexdigest(),
+                items,
+            ))
+    for (path, expected), actual in zip(items, file_hashes):
         if actual != expected:
             raise SystemExit(f"edge file SHA-256 mismatch for {path}: expected {expected}, found {actual}")
 
     if args.version_url:
         try:
-            version = json.loads(fetch(args.version_url, args.timeout))
+            version = json.loads(meta_bodies[2])
         except json.JSONDecodeError as error:
             raise SystemExit(f"/version is not JSON: {error}") from error
         if not isinstance(version, dict):
