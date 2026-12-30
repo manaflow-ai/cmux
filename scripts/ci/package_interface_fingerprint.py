@@ -18,6 +18,7 @@ This is observation only. It never fails the lane; an error is class unknown.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import difflib
 import hashlib
 import json
@@ -28,6 +29,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 # Packages whose importer-visible surface is only their Swift modules: no
 # resources, plugins, generated code, C or Objective-C targets, unsafe flags,
@@ -99,7 +102,7 @@ def build_interface(package: Path, modules: tuple[str, ...], scratch: Path) -> s
     ]
     for module in modules:
         command += ["--target", module]
-    result = subprocess.run(
+    result = run_bounded(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, timeout=BUILD_TIMEOUT_SECONDS,
     )
@@ -121,10 +124,15 @@ def extract_base(repo: Path, base_rev: str, pkgdir: str, dest: Path) -> Path | N
     archive = subprocess.Popen(
         ["git", "-C", str(repo), "archive", "--format=tar", base_rev, "--", pkgdir],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
-    extract = subprocess.run(["tar", "-x", "-C", str(dest)], stdin=archive.stdout, stderr=subprocess.DEVNULL)
-    archive.stdout.close()
-    if archive.wait() != 0 or extract.returncode != 0:
+    try:
+        extract = subprocess.run(["tar", "-x", "-C", str(dest)], stdin=archive.stdout, stderr=subprocess.DEVNULL)
+    finally:
+        if archive.stdout is not None:
+            archive.stdout.close()
+        archive_rc = archive.wait()
+    if archive_rc != 0 or extract.returncode != 0:
         return None
     base = dest / pkgdir
     return base if (base / "Package.swift").is_file() else None
@@ -151,8 +159,10 @@ def fingerprint(repo: Path, base_rev: str, changed: list[str], work: Path, build
             return {**receipt, "class": "unknown", "would_skip_app_compile": False,
                     "reason": f"{name} is not a package at the base"}
         try:
-            base_text = build(base, modules, work / f"{name}-base")
-            head_text = build(repo / dirs[name], modules, work / f"{name}-head")
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_base = pool.submit(build, base, modules, work / f"{name}-base")
+                f_head = pool.submit(build, repo / dirs[name], modules, work / f"{name}-head")
+                base_text, head_text = f_base.result(), f_head.result()
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
             return {**receipt, "class": "unknown", "would_skip_app_compile": False,
                     "reason": f"{name}: {error}".splitlines()[0]}

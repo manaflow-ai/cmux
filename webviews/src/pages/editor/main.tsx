@@ -61,6 +61,7 @@ const monacoMessages = import.meta.glob(
   "../../../node_modules/monaco-editor/esm/vs/nls/lang/{de,es,fr,it,ja,ko,pl,pt-br,ru,tr,zh-cn,zh-tw}.js",
 );
 
+const swallow = () => undefined;
 let monaco: Promise<typeof import("./view")> | null = null;
 /** Monaco, after its messages for `language` (they must be set before Monaco's modules evaluate). */
 function loadMonaco(language: string): Promise<typeof import("./view")> {
@@ -70,7 +71,7 @@ function loadMonaco(language: string): Promise<typeof import("./view")> {
       const messages = code
         ? monacoMessages[`../../../node_modules/monaco-editor/esm/vs/nls/lang/${code}.js`]
         : undefined;
-      if (messages) await messages().catch(() => undefined);
+      if (messages) await messages().catch(swallow);
       return import("./view");
     })();
   return monaco;
@@ -89,7 +90,11 @@ function viewLook(store: EditorStore, screenReader: boolean): ViewLook {
 }
 
 function fileName(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? path;
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return path;
+  const slash = path.lastIndexOf("/", end - 1);
+  return slash < 0 && end === path.length ? path : path.slice(slash + 1, end);
 }
 
 export function mountEditorPage(root: HTMLElement, client: PageClient | null = createPageClient()): EditorStore {
@@ -133,7 +138,7 @@ export function mountEditorPage(root: HTMLElement, client: PageClient | null = c
         },
         openLink: (href) => {
           const path = store.getState().file?.path;
-          if (client && path) void client.call(EDITOR_OPEN_LINK_OP, { path, href }).catch(() => undefined);
+          if (client && path) void client.call(EDITOR_OPEN_LINK_OP, { path, href }).catch(swallow);
         },
         label: (key, path) =>
           key === "editor"
@@ -146,11 +151,11 @@ export function mountEditorPage(root: HTMLElement, client: PageClient | null = c
           void store.setPreference(PREFERENCE_KEYS.wordWrap, current === "off" ? "on" : "off");
         },
         onKeySequence: (pending) => {
-          if (client) void client.call(EDITOR_KEY_SEQUENCE_OP, { pending }).catch(() => undefined);
+          if (client) void client.call(EDITOR_KEY_SEQUENCE_OP, { pending }).catch(swallow);
         },
         // The one bridge from web code to the native palette: the app's action, run by the host.
         openCommandPalette: () => {
-          if (client) void client.call(APP_ACTION_RUN_OP, { action: "commandPalette" }).catch(() => undefined);
+          if (client) void client.call(APP_ACTION_RUN_OP, { action: "commandPalette" }).catch(swallow);
         },
         find: (command, text) => {
           if (command === "find") find.show(text);
@@ -199,10 +204,18 @@ export function mountEditorPage(root: HTMLElement, client: PageClient | null = c
   });
   // The look (settings, theme.css, terminal appearance, languages) applies in place.
   let applied: unknown = null;
+  let lastPhase: string | undefined;
+  let lastStatus: string | undefined;
   const applyLook = () => {
     const state = store.getState();
-    document.documentElement.dataset.cmuxEditorPhase = state.phase;
-    document.documentElement.dataset.cmuxEditorStatus = state.status;
+    if (lastPhase !== state.phase) {
+      lastPhase = state.phase;
+      document.documentElement.dataset.cmuxEditorPhase = state.phase;
+    }
+    if (lastStatus !== state.status) {
+      lastStatus = state.status;
+      document.documentElement.dataset.cmuxEditorStatus = state.status;
+    }
     // The document is shown: a focus request kept while Monaco loaded it applies now (P2).
     if (state.phase === "ready") focus.retry();
     if (state.look === applied) return;

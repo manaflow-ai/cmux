@@ -34,6 +34,17 @@ package final class PageTabViews {
         (pages[key] as? PageWebView)?.open(route: route)
     }
 
+    /// Whether tab `key` can safely release its web view while hidden and rebuild from `routes[key]`.
+    /// Pre-bound capability pages (`localPages`) cannot be rebuilt from `make` alone.
+    package func canHibernateView(for key: String) -> Bool { localPages[key] == nil }
+
+    /// Releases hidden tab `key`'s web view while preserving `routes[key]` so the next `view(for:)`
+    /// rebuilds it on the same route.
+    package func releaseViewForHibernation(_ key: String) {
+        guard localPages[key] == nil else { return }
+        (pages.removeValue(forKey: key) as? PageWebView)?.close()
+    }
+
     package func tabClosed(_ key: String) {
         (pages.removeValue(forKey: key) as? PageWebView)?.close()
         localPages[key] = nil

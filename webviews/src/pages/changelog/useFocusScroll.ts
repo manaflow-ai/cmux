@@ -27,20 +27,42 @@ export function useFocusScroll(
   const mark = useRef<{ el: HTMLElement; timer: ReturnType<typeof setTimeout> }>(undefined);
   const [, setVisibleTick] = useState(0);
   const key = focus ? `${focus.area ?? ""}\n${focus.entry ?? ""}\n${focus.n ?? ""}` : undefined;
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- intentionally runs each render until focus is handled.
   useEffect(() => {
     const root = main.current;
     if (!focus || !key || !ready || !root || handled.current === key) return;
     const entry = focus.entry ? titleKey(focus.entry) : undefined;
-    const row = entry
-      ? [...root.querySelectorAll<HTMLElement>(".cls-row[data-entry]")].find((el) => el.dataset.entry === entry)
-      : undefined;
-    const area = row
-      ? undefined
-      : [...root.querySelectorAll<HTMLElement>(".cls-area[data-area]")].find((el) => el.dataset.area === focus.area);
+    let row: HTMLElement | undefined;
+    if (entry) {
+      const candidates = root.querySelectorAll<HTMLElement>(".cls-row[data-entry]");
+      for (let i = 0; i < candidates.length; i += 1) {
+        const el = candidates[i]!;
+        if (el.dataset.entry === entry) {
+          row = el;
+          break;
+        }
+      }
+    }
+    let area: HTMLElement | undefined;
+    if (!row && focus.area) {
+      const areas = root.querySelectorAll<HTMLElement>(".cls-area[data-area]");
+      for (let i = 0; i < areas.length; i += 1) {
+        const el = areas[i]!;
+        if (el.dataset.area === focus.area) {
+          area = el;
+          break;
+        }
+      }
+    }
     const target = row ?? area;
     // The days are drawn a render after the list mounts, the focused change's day a render after it
     // is found: until then the focus waits (a change no day lists falls back to its area's section).
-    if (!row && (listed || !pinned.every((index) => root.querySelector(`.cls-day[data-index="${index}"]`)))) return;
+    if (!row) {
+      if (listed) return;
+      for (let i = 0; i < pinned.length; i += 1) {
+        if (!root.querySelector(`.cls-day[data-index="${pinned[i]!}"]`)) return;
+      }
+    }
     if (isPageHidden(root.ownerDocument)) {
       const stop = onPageVisibilityChange((hidden) => {
         if (!hidden) {

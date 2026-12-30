@@ -77,12 +77,16 @@ function load(now: number) {
       const key = store.key(index);
       if (key?.startsWith(PREFIX)) keys.push(key);
     }
-    for (const key of keys) {
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i]!;
       const kept = readKept(store.getItem(key));
       if (!kept || now - kept.at > DRAFT_DAYS * 86_400_000) store.removeItem(key);
-      else if (!drafts.has(key.slice(PREFIX.length))) {
-        drafts.set(key.slice(PREFIX.length), { text: kept.text, attachments: kept.attachments });
-        keptAt.set(key.slice(PREFIX.length), kept.at);
+      else {
+        const draftKey = key.slice(PREFIX.length);
+        if (!drafts.has(draftKey)) {
+          drafts.set(draftKey, { text: kept.text, attachments: kept.attachments });
+          keptAt.set(draftKey, kept.at);
+        }
       }
     }
   } catch {
@@ -130,9 +134,12 @@ export function keepSubagentDraft(key: string, draft: Draft, now = Date.now()) {
 export function restoreSubagentDraft(key: string, draft: Draft, now = Date.now()) {
   keepSubagentDraft(key, draft, now);
   const subscribed = listeners.get(key);
-  if (subscribed) {
-    for (const listener of subscribed) listener(draft);
+  if (!subscribed || subscribed.size === 0) return;
+  if (subscribed.size === 1) {
+    subscribed.values().next().value!(draft);
+    return;
   }
+  for (const listener of subscribed) listener(draft);
 }
 
 /// Calls `listener` with each draft restored as `key`'s while it is subscribed; returns the
@@ -184,21 +191,22 @@ export function subagentDraftUnsaved(): boolean {
 /// The drafts kept only in memory (the storage refused them), each with its chat, forgotten here: a
 /// closing page has nowhere else to keep them, so it hands each to its chat's own draft, which
 /// outlives the page (App.tsx `pane.wakeState`, review of #33280).
+function chatOfDraftKey(key: string): string | undefined {
+  const split = key.indexOf("\u0000");
+  return split > 0 ? key.slice(0, split) : undefined;
+}
+
 export function takeUnsavedSubagentDrafts(): { chat: string; draft: Draft }[] {
   const taken: { chat: string; draft: Draft }[] = [];
-  const chatOf = (key: string) => {
-    const split = key.indexOf("\u0000");
-    return split > 0 ? key.slice(0, split) : undefined;
-  };
   // Sends in flight first, as a failed one comes back above the draft (afterFailedSend).
   for (const key of sending.keys()) {
-    const chat = chatOf(key);
+    const chat = chatOfDraftKey(key);
     if (chat !== undefined) for (const text of inFlight(key)) taken.push({ chat, draft: { text, attachments: [] } });
   }
   sending.clear();
   for (const key of unsaved) {
     const draft = drafts.get(key);
-    const chat = chatOf(key);
+    const chat = chatOfDraftKey(key);
     if (draft && chat !== undefined) taken.push({ chat, draft });
     drafts.delete(key);
     keptAt.delete(key);
@@ -222,8 +230,18 @@ export function draftMessage(draft: Draft): string {
     const chip = attachments[i]!;
     const pasted = chip.kind === "pasted" ? (chip.text ?? "") : "";
     const token = inlineToken(chip.id);
-    if (message.includes(token)) message = message.split(token).join(pasted);
-    else if (pasted) {
+    let hit = message.indexOf(token);
+    if (hit >= 0) {
+      let replaced = "";
+      let cursor = 0;
+      const step = token.length;
+      while (hit >= 0) {
+        replaced += message.slice(cursor, hit) + pasted;
+        cursor = hit + step;
+        hit = message.indexOf(token, cursor);
+      }
+      message = replaced + message.slice(cursor);
+    } else if (pasted) {
       if (!loose) loose = [];
       loose.push(pasted);
     }
@@ -292,7 +310,8 @@ export function wakeIntoSubagentDrafts(value: unknown, now = Date.now()) {
     const woken = record[key];
     const { text, at } = (woken ?? {}) as Partial<WokenDraft>;
     if (typeof text !== "string" || typeof at !== "number") continue;
-    if (keptAt.has(key) && (keptAt.get(key) ?? 0) >= at) continue;
+    const prevAt = keptAt.get(key);
+    if (prevAt !== undefined && prevAt >= at) continue;
     // Kept, not restored: the page has just started, before a composer reads it, and a restore
     // reads to a shown composer as a failed send.
     keepSubagentDraft(key, { text, attachments: [] }, at);

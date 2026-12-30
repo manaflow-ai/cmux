@@ -6,8 +6,13 @@ compares each with the Mac-built one. These tests pin which differences fail
 the comparison and which are accepted as linker/compiler-vendor noise.
 """
 import importlib.util
+import io
+import json
+import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("macho_parity", ROOT / "scripts/ci/macho_parity.py")
@@ -107,6 +112,56 @@ aarch64-apple-darwin.o:
         mac = info(load_commands=archive)
         linux = info(load_commands=archive + ["LC_LINKER_OPTIMIZATION_HINT"])
         self.assertTrue(self.verdict(mac, linux)["checks"]["load_commands_unexpected"])
+
+    def test_inspect_runs_llvm_tools_concurrently(self):
+        barrier = threading.Barrier(5, timeout=5.0)
+
+        def fake_run(tool, *args):
+            barrier.wait()
+            if tool == "llvm-objdump" and "--private-headers" in args:
+                return (
+                    "Mach header\n"
+                    "  MH_MAGIC_64 ARM64 0 0 0 0 0\n"
+                    "Load command 0\n"
+                    "  cmd LC_BUILD_VERSION\n"
+                    "  platform macos\n"
+                    "  minos 14.0\n"
+                    "  sdk 15.5\n"
+                )
+            if tool == "llvm-objdump" and "--dylibs-used" in args:
+                return "bin:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n"
+            if tool == "llvm-size":
+                return "Section __text: 420\n"
+            if tool == "llvm-nm" and "-u" in args:
+                return "_malloc\n"
+            if tool == "llvm-nm" and "--defined-only" in args:
+                return "0000000000000000 (__TEXT,__text) external _main\n"
+            raise AssertionError((tool, args))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "bin"
+            sample.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 28)
+            with mock.patch.object(parity, "_run", side_effect=fake_run):
+                got = parity.inspect(str(sample))
+        self.assertEqual(got["archs"], ["arm64"])
+        self.assertEqual(got["text_bytes"], 420)
+        self.assertEqual(got["dylibs"], ["/usr/lib/libSystem.B.dylib"])
+        self.assertEqual(got["undefined"], ["_malloc"])
+        self.assertEqual(got["exported"], ["_main"])
+
+    def test_main_inspects_mac_and_linux_binaries_concurrently(self):
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_inspect(path):
+            barrier.wait()
+            return info()
+
+        buf = io.StringIO()
+        with mock.patch.object(parity, "inspect", side_effect=fake_inspect), \
+                mock.patch("sys.stdout", buf):
+            rc = parity.main(["macho_parity.py", "demo", "/tmp/mac", "/tmp/linux"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(json.loads(buf.getvalue())["pass"])
 
 
 if __name__ == "__main__":
