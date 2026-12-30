@@ -22,6 +22,7 @@ export type CaptivePortalReason =
   | "http_511"
   | "opaque_redirect"
   | "redirect_foreign_origin"
+  | "redirect_same_origin"
   | "html_response"
   | "html_auth_interception"
   | "non_json_response"
@@ -80,6 +81,11 @@ export function isCaptivePortalError(error: unknown): error is CaptivePortalErro
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const AUTH_INTERCEPT_STATUSES = new Set([401, 403, 407])
 const MAX_SSE_PEEK_BYTES = 4096
+const MAX_PORTAL_URL_LENGTH = 2048
+
+function isGatewayErrorStatus(status: number): boolean {
+  return status >= 500 && status <= 599 && status !== 511
+}
 
 function extractMediaType(contentType: string | null | undefined): string {
   if (!contentType) return ""
@@ -104,18 +110,26 @@ export function isEventStreamContentType(contentType: string | null | undefined)
 
 /**
  * Resolves a candidate portal URL against `baseUrl` and permits ONLY `http:` / `https:` schemes
- * so callers rendering a "Sign in to Wi-Fi" link are never exposed to `javascript:` / `data:` URLs.
+ * without embedded userinfo (`user:pass@host`) and within `2048` characters so callers rendering
+ * a "Sign in to Wi-Fi" link are never exposed to `javascript:` / `data:` or spoofing URLs.
  */
 export function sanitizePortalUrl(rawUrl: string | null | undefined, baseUrl: string): string | undefined {
   if (!rawUrl) return undefined
   const trimmed = rawUrl.trim()
-  if (trimmed.length === 0) return undefined
+  if (trimmed.length === 0 || trimmed.length > MAX_PORTAL_URL_LENGTH) return undefined
   try {
     const parsed = new URL(trimmed, baseUrl)
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return undefined
     }
-    return parsed.toString()
+    if (parsed.username.length > 0 || parsed.password.length > 0) {
+      return undefined
+    }
+    const serialized = parsed.toString()
+    if (serialized.length > MAX_PORTAL_URL_LENGTH) {
+      return undefined
+    }
+    return serialized
   } catch {
     return undefined
   }
@@ -146,7 +160,7 @@ function isForeignOrigin(candidateUrl: string, requestUrl: string): boolean {
  * `Content-Type` (e.g. `text/plain`). Callers should only invoke this on non-JSON bodies.
  */
 export function looksLikeHtml(text: string): boolean {
-  const sample = text.replace(/^\uFEFF/, "").trimStart().slice(0, 2048)
+  const sample = text.replace(/^\uFEFF/, "").trimStart().slice(0, MAX_SSE_PEEK_BYTES)
   if (sample.length === 0) return false
   const lower = sample.toLowerCase()
   if (
@@ -226,10 +240,15 @@ export function inspectResponseForCaptivePortal(
     return buildInfo(ctx, "http_511", res, portalUrl)
   }
 
-  // 3. Explicit 3xx redirect (`redirect: "manual"` in Bun/Node/mocks) to a foreign origin.
-  if (REDIRECT_STATUSES.has(res.status) && location && isForeignOrigin(location, ctx.requestUrl)) {
+  // 3. Explicit 3xx redirect (`redirect: "manual"` in Bun/Node/mocks). Authenticated cmux JSON/SSE
+  //    endpoints never issue HTTP redirects, so both foreign and same-origin 3xx are treated as
+  //    captive-portal/proxy interception rather than fatal non-retryable errors.
+  if (REDIRECT_STATUSES.has(res.status)) {
     const portalUrl = sanitizePortalUrl(location, ctx.requestUrl)
-    return buildInfo(ctx, "redirect_foreign_origin", res, portalUrl)
+    if (location && isForeignOrigin(location, ctx.requestUrl)) {
+      return buildInfo(ctx, "redirect_foreign_origin", res, portalUrl)
+    }
+    return buildInfo(ctx, "redirect_same_origin", res, portalUrl)
   }
 
   // 4. Defense-in-depth if a custom fetch wrapper followed a redirect to a foreign origin anyway.
@@ -238,9 +257,17 @@ export function inspectResponseForCaptivePortal(
     return buildInfo(ctx, "redirect_foreign_origin", res, portalUrl)
   }
 
-  // 5. HTML Content-Type on a JSON or SSE API endpoint (200, 401, 403, 407, 409, 5xx, etc.).
+  // 5. HTML Content-Type on a JSON or SSE API endpoint (200, 401, 403, 407, 409, etc.).
+  //    Ordinary 5xx gateway error pages (500/502/503/504/52x from Cloudflare/ALB/nginx) are
+  //    excluded UNLESS they carry a foreign Location redirect (or foreign <meta refresh> in body).
   const contentType = res.headers.get("content-type")
   if (isHtmlContentType(contentType)) {
+    if (isGatewayErrorStatus(res.status)) {
+      if (location && isForeignOrigin(location, ctx.requestUrl)) {
+        return buildInfo(ctx, "redirect_foreign_origin", res, sanitizePortalUrl(location, ctx.requestUrl))
+      }
+      return null
+    }
     const reason: CaptivePortalReason = AUTH_INTERCEPT_STATUSES.has(res.status)
       ? "html_auth_interception"
       : "html_response"
@@ -255,7 +282,8 @@ export function inspectResponseForCaptivePortal(
 
 /**
  * Secondary captive-portal check for responses whose body failed `JSON.parse()` (or was non-JSON).
- * Never false-positives on explicit `application/json` `401`/`403`/`409` or plain-text `404`s.
+ * Never false-positives on explicit `application/json` `401`/`403`/`409`, `204 No Content`,
+ * plain-text `404`s, or ordinary `500`/`502`/`503`/`504`/`52x` gateway HTML error pages.
  */
 export function detectCaptivePortalFromNonJsonBody(
   res: Response,
@@ -265,6 +293,17 @@ export function detectCaptivePortalFromNonJsonBody(
   const contentType = res.headers.get("content-type")
   const location = res.headers.get("location")
   const trimmed = rawText.trim()
+
+  if (isGatewayErrorStatus(res.status)) {
+    if (location && isForeignOrigin(location, ctx.requestUrl)) {
+      return buildInfo(ctx, "redirect_foreign_origin", res, sanitizePortalUrl(location, ctx.requestUrl))
+    }
+    const metaUrl = extractMetaRefreshPortalUrl(rawText, ctx.requestUrl)
+    if (metaUrl && isForeignOrigin(metaUrl, ctx.requestUrl)) {
+      return buildInfo(ctx, "html_response", res, metaUrl)
+    }
+    return null
+  }
 
   if (looksLikeHtml(rawText)) {
     const reason: CaptivePortalReason = AUTH_INTERCEPT_STATUSES.has(res.status)
@@ -283,7 +322,7 @@ export function detectCaptivePortalFromNonJsonBody(
     return buildInfo(ctx, "non_json_auth_interception", res, sanitizePortalUrl(location, ctx.requestUrl))
   }
 
-  if (res.ok && ctx.expectedKind === "json" && !isJsonContentType(contentType)) {
+  if (res.ok && res.status !== 204 && ctx.expectedKind === "json" && !isJsonContentType(contentType)) {
     return buildInfo(ctx, "non_json_response", res, sanitizePortalUrl(location, ctx.requestUrl))
   }
 
@@ -364,35 +403,60 @@ export async function readSseErrorJsonOrThrowCaptivePortal(
 }
 
 /**
- * Peeks at a bounded prefix (at most 4 KiB) of a `200 OK` SSE response that arrived with an
- * unexpected (non-`text/event-stream`, non-`text/html`) `Content-Type` to detect HTML login pages
- * mislabeled as `text/plain`. Cancels the body immediately after peeking.
+ * Peeks at a bounded prefix (at most `MAX_SSE_PEEK_BYTES` = 4 KiB) of a `200 OK` SSE response
+ * that arrived with an unexpected (non-`text/event-stream`, non-`text/html`) `Content-Type` to
+ * detect HTML login pages mislabeled as `text/plain`. Respects `signal` so stalled streams can
+ * be aborted immediately, slices oversized chunks before decoding, and cancels the reader cleanly.
  */
 export async function peekUnexpectedSseBodyForCaptivePortal(
   res: Response,
-  ctx: Omit<CaptivePortalInspectContext, "expectedKind">
+  ctx: Omit<CaptivePortalInspectContext, "expectedKind"> & { readonly signal?: AbortSignal }
 ): Promise<CaptivePortalInfo | null> {
   const fullCtx: CaptivePortalInspectContext = { ...ctx, expectedKind: "sse" }
   if (!res.body) {
     return null
   }
+  const signal = ctx.signal
+  if (signal?.aborted) {
+    cancelBodyQuietly(res)
+    throw signal.reason instanceof Error ? signal.reason : new Error("SSE body peek aborted")
+  }
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
   let snippet = ""
+  let bytesRead = 0
+  const onAbort = () => {
+    void reader.cancel(signal?.reason).catch(() => undefined)
+  }
+  signal?.addEventListener("abort", onAbort, { once: true })
   try {
-    while (snippet.length < MAX_SSE_PEEK_BYTES) {
+    while (bytesRead < MAX_SSE_PEEK_BYTES) {
+      if (signal?.aborted) {
+        throw signal.reason instanceof Error ? signal.reason : new Error("SSE body peek aborted")
+      }
       const { done, value } = await reader.read()
       if (done) break
-      if (value) {
-        snippet += decoder.decode(value, { stream: true })
-      }
-      if (snippet.trimStart().length >= 32) {
-        break
+      if (value && value.byteLength > 0) {
+        const remaining = MAX_SSE_PEEK_BYTES - bytesRead
+        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value
+        bytesRead += slice.byteLength
+        snippet += decoder.decode(slice, { stream: true })
+        if (looksLikeHtml(snippet)) {
+          break
+        }
       }
     }
-  } catch {
+    snippet += decoder.decode()
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new Error("SSE body peek aborted")
+    }
+  } catch (error) {
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new Error("SSE body peek aborted")
+    }
     return null
   } finally {
+    signal?.removeEventListener("abort", onAbort)
     await reader.cancel().catch(() => undefined)
   }
   return detectCaptivePortalFromNonJsonBody(res, snippet, fullCtx)

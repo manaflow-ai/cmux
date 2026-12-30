@@ -439,12 +439,43 @@ export async function openSseEventStream(
 
   const contentType = res.headers.get("content-type") ?? ""
   if (contentType.length > 0 && !contentType.toLowerCase().includes("text/event-stream")) {
-    detachExternalSignal()
-    const bodyPortal = await peekUnexpectedSseBodyForCaptivePortal(res, {
-      requestUrl: url,
-      endpoint: "events"
-    })
-    controller.abort()
+    let peekWatchdog: ReturnType<typeof setTimeout> | null = null
+    let peekTimedOutError: SseStreamTimeoutError | undefined
+    if (connectTimeoutMs > 0) {
+      peekWatchdog = setTimerFn(() => {
+        peekWatchdog = null
+        peekTimedOutError = new SseStreamTimeoutError(connectTimeoutMs)
+        controller.abort(peekTimedOutError)
+      }, connectTimeoutMs)
+    }
+    let bodyPortal: CaptivePortalInfo | null
+    try {
+      bodyPortal = await peekUnexpectedSseBodyForCaptivePortal(res, {
+        requestUrl: url,
+        endpoint: "events",
+        signal: controller.signal
+      })
+    } catch (error) {
+      if (peekTimedOutError) {
+        throw peekTimedOutError
+      }
+      if (externalSignal?.aborted) {
+        throw externalSignal.reason instanceof Error
+          ? externalSignal.reason
+          : new Error("SSE event stream aborted")
+      }
+      throw error
+    } finally {
+      if (peekWatchdog !== null) {
+        clearTimerFn(peekWatchdog)
+        peekWatchdog = null
+      }
+      detachExternalSignal()
+      controller.abort()
+    }
+    if (peekTimedOutError) {
+      throw peekTimedOutError
+    }
     if (bodyPortal) {
       options.onCaptivePortal?.(bodyPortal)
       throw new CaptivePortalError(bodyPortal)

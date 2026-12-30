@@ -5,6 +5,7 @@ import {
   CloudV3HttpError,
   createCloudClient,
   createCloudV3HomeTransport,
+  detectCaptivePortalFromNonJsonBody,
   IdempotencyConflictError,
   inspectResponseForCaptivePortal,
   isCaptivePortalError,
@@ -12,7 +13,9 @@ import {
   openSseEventStream,
   PromptOutbox,
   ReadCursorSync,
+  readJsonResponseOrThrowCaptivePortal,
   sanitizePortalUrl,
+  SseStreamTimeoutError,
   StaleFencingEpochError,
   TailReplayClient,
   type CaptivePortalInfo,
@@ -919,5 +922,402 @@ describe("Cloud v3 captive-portal & corporate-proxy resilience", () => {
     expect(seenRedirects.every((r) => r === "manual")).toBe(true)
 
     transport.close()
+  })
+
+  it("does not false-positive on Cloudflare/ALB/nginx 500/502/503/504/52x HTML error pages and preserves healthy live WSS", async () => {
+    const portals: Array<CaptivePortalInfo> = []
+    const sockets: Array<FakeWebSocket> = []
+    let rpcStatus = 502
+
+    const transport = createCloudV3HomeTransport({
+      baseUrl: "https://mux.edge.test",
+      vmId: "home-edge",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 2,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      outbox: { maxAttempts: 1, sleep: async () => {} },
+      createWebSocket: () => {
+        const ws = new FakeWebSocket()
+        sockets.push(ws)
+        queueMicrotask(() => ws.emitOpen())
+        return ws
+      },
+      fetch: (async () =>
+        new Response(
+          `<!DOCTYPE html><html><head><title>${rpcStatus} Bad Gateway</title></head><body><center>cloudflare</center></body></html>`,
+          { status: rpcStatus, headers: { "content-type": "text/html; charset=utf-8" } }
+        )) as unknown as typeof fetch,
+      onCaptivePortal: (info) => portals.push(info)
+    })
+
+    expect(await transport.connect()).toBe("wss")
+
+    // Ordinary 500/502/503/504/520 gateway HTML pages MUST surface as retryable CloudV3HttpError,
+    // NEVER fire onCaptivePortal, and NEVER tear down the live WSS connection!
+    for (const status of [500, 502, 503, 504, 520]) {
+      rpcStatus = status
+      const err = await transport.sendPrompt({ clientMsgId: `edge-${status}`, prompt: "ping" }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(CloudV3HttpError)
+      expect(err).not.toBeInstanceOf(CaptivePortalError)
+      expect((err as CloudV3HttpError).status).toBe(status)
+      expect((err as CloudV3HttpError).retryable).toBe(true)
+      expect(transport.mode).toBe("wss")
+      expect(sockets[0]!.closedWith).toBeNull()
+    }
+    expect(portals).toHaveLength(0)
+
+    // Exception: a 502 HTML page WITH a foreign <meta http-equiv="refresh"> IS still detected as a captive portal!
+    const metaPortalRes = new Response(
+      '<html><head><meta http-equiv="refresh" content="0;url=https://portal.hotel-wifi.example/login"></head><body>Redirecting</body></html>',
+      { status: 502, headers: { "content-type": "text/html" } }
+    )
+    const metaErr = await readJsonResponseOrThrowCaptivePortal(metaPortalRes, {
+      requestUrl: "https://mux.edge.test/v1/homes/home-edge/tail",
+      endpoint: "tail"
+    }).catch((e: unknown) => e)
+    expect(metaErr).toBeInstanceOf(CaptivePortalError)
+    expect((metaErr as CaptivePortalError).portalUrl).toBe("https://portal.hotel-wifi.example/login")
+
+    // 204 No Content never false-positives as non_json_response.
+    const noContentRes = new Response(null, { status: 204 })
+    expect(
+      detectCaptivePortalFromNonJsonBody(noContentRes, "", {
+        requestUrl: "https://mux.edge.test/v1/homes/home-edge/read-cursor",
+        expectedKind: "json",
+        endpoint: "read_cursor"
+      })
+    ).toBeNull()
+    expect(
+      await readJsonResponseOrThrowCaptivePortal(new Response(null, { status: 204 }), {
+        requestUrl: "https://mux.edge.test/v1/homes/home-edge/read-cursor",
+        endpoint: "read_cursor"
+      })
+    ).toBeUndefined()
+
+    transport.close()
+  })
+
+  it("aborts stalled 200 text/plain SSE peek on close() & connectTimeoutMs, detects >32-char HTML comment preambles, and bounds oversized chunks", async () => {
+    const enc = new TextEncoder()
+
+    // 1. Stalled 200 text/plain SSE body peek aborts immediately on transport.close() with zero leaked timers.
+    const timersClose = createManualTimers()
+    let stalledCancelled = false
+    const tClose = createCloudV3HomeTransport({
+      baseUrl: "https://mux.peek.test",
+      vmId: "home-peek-close",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      sseConnectTimeoutMs: 4_000,
+      setTimer: timersClose.setTimer,
+      clearTimer: timersClose.clearTimer,
+      createWebSocket: () => {
+        const ws = new FakeWebSocket()
+        queueMicrotask(() => ws.emitError(new Error("blocked")))
+        return ws
+      },
+      fetch: (async () => {
+        const stalledStream = new ReadableStream<Uint8Array>({
+          cancel() {
+            stalledCancelled = true
+          }
+        })
+        return new Response(stalledStream, {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=utf-8" }
+        })
+      }) as unknown as typeof fetch
+    })
+
+    const connectP = tClose.connect()
+    await flushMicrotasks(12)
+    expect(timersClose.scheduled.some((t) => t.active && t.ms === 4_000)).toBe(true)
+
+    tClose.close()
+    expect(await connectP).toBe("closed")
+    expect(stalledCancelled).toBe(true)
+    expect(timersClose.scheduled.filter((t) => t.active)).toHaveLength(0)
+
+    // 2. Stalled 200 text/plain SSE body peek trips connectTimeoutMs watchdog (SseStreamTimeoutError).
+    const timersTimeout = createManualTimers()
+    let timedOutCancelled = false
+    const sseTimeoutP = openSseEventStream(
+      {
+        baseUrl: "https://mux.peek.test",
+        vmId: "home-peek-timeout",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 1,
+        fetch: (async () => {
+          const stalledStream = new ReadableStream<Uint8Array>({
+            cancel() {
+              timedOutCancelled = true
+            }
+          })
+          return new Response(stalledStream, {
+            status: 200,
+            headers: { "content-type": "text/plain" }
+          })
+        }) as unknown as typeof fetch
+      },
+      {
+        connectTimeoutMs: 1_500,
+        setTimer: timersTimeout.setTimer,
+        clearTimer: timersTimeout.clearTimer,
+        onFrame: () => {}
+      }
+    )
+    await flushMicrotasks(10)
+    const peekTimer = timersTimeout.scheduled.find((t) => t.active && t.ms === 1_500)
+    expect(peekTimer).toBeDefined()
+    peekTimer!.active = false
+    peekTimer!.fn()
+    await expect(sseTimeoutP).rejects.toBeInstanceOf(SseStreamTimeoutError)
+    expect(timedOutCancelled).toBe(true)
+    expect(timersTimeout.scheduled.filter((t) => t.active)).toHaveLength(0)
+
+    // 3. >32-char HTML comment preamble before <html> on 200 text/plain SSE IS detected as captive portal!
+    const preambleHtml = `<!-- ${"Marriott Guest Wi-Fi Authentication Gateway ".repeat(4)} -->\n<html><body>Sign In</body></html>`
+    const preambleErr = await openSseEventStream(
+      {
+        baseUrl: "https://mux.peek.test",
+        vmId: "home-peek-comment",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 1,
+        fetch: (async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(enc.encode(preambleHtml.slice(0, 60)))
+                controller.enqueue(enc.encode(preambleHtml.slice(60)))
+                controller.close()
+              }
+            }),
+            { status: 200, headers: { "content-type": "text/plain" } }
+          )) as unknown as typeof fetch
+      },
+      { onFrame: () => {} }
+    ).catch((e: unknown) => e)
+    expect(preambleErr).toBeInstanceOf(CaptivePortalError)
+    expect((preambleErr as CaptivePortalError).reason).toBe("html_response")
+
+    // 4. Oversized non-HTML 200 text/plain chunk is bounded at 4 KiB and throws unexpected_sse_content_type.
+    const hugeChunk = new Uint8Array(64 * 1024).fill(65) // 64 KiB of 'A'
+    let hugeCancelled = false
+    const hugeErr = await openSseEventStream(
+      {
+        baseUrl: "https://mux.peek.test",
+        vmId: "home-peek-huge",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 1,
+        fetch: (async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(hugeChunk)
+              },
+              cancel() {
+                hugeCancelled = true
+              }
+            }),
+            { status: 200, headers: { "content-type": "text/plain" } }
+          )) as unknown as typeof fetch
+      },
+      { onFrame: () => {} }
+    ).catch((e: unknown) => e)
+    expect(hugeErr).toBeInstanceOf(CloudV3HttpError)
+    expect((hugeErr as CloudV3HttpError).code).toBe("unexpected_sse_content_type")
+    expect(hugeCancelled).toBe(true)
+  })
+
+  it("rejects userinfo spoofing & oversized URLs in sanitizePortalUrl() and treats same-origin 3xx redirects as captive_portal", async () => {
+    // 1. Userinfo spoofing and >2048-char portal URLs are rejected by sanitizePortalUrl().
+    expect(sanitizePortalUrl("https://cmux.dev@evil.example/login", "https://mux.cloud.cmux.dev")).toBeUndefined()
+    expect(sanitizePortalUrl("https://user:pass@evil.example/login", "https://mux.cloud.cmux.dev")).toBeUndefined()
+    expect(sanitizePortalUrl(`https://portal.example/${"a".repeat(2040)}`, "https://mux.cloud.cmux.dev")).toBeUndefined()
+    expect(sanitizePortalUrl("https://portal.example/login", "https://mux.cloud.cmux.dev")).toBe(
+      "https://portal.example/login"
+    )
+
+    const spoofRes = new Response(null, {
+      status: 302,
+      headers: { location: "https://cmux.dev@evil.example/login" }
+    })
+    const spoofInfo = inspectResponseForCaptivePortal(spoofRes, {
+      requestUrl: "https://mux.cloud.cmux.dev/v1/homes/home-01/events",
+      expectedKind: "sse",
+      endpoint: "events"
+    })
+    expect(spoofInfo?.reason).toBe("redirect_foreign_origin")
+    expect(spoofInfo?.portalUrl).toBeUndefined()
+
+    // 2. Same-origin `302 Location: /login` (DNS MITM portal) enters captive_portal instead of failClosed("fatal_sse_302")!
+    const timers = createManualTimers()
+    const portals: Array<CaptivePortalInfo> = []
+    const errors: Array<Error> = []
+    let sameOriginActive = true
+
+    const transport = createCloudV3HomeTransport({
+      baseUrl: "https://mux.mitm.test",
+      vmId: "home-mitm",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      sseReconnectInitialDelayMs: 200,
+      wsRecoveryInitialDelayMs: 10_000,
+      random: () => 0.5,
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+      createWebSocket: () => {
+        const ws = new FakeWebSocket()
+        queueMicrotask(() => ws.emitError(new Error("blocked")))
+        return ws
+      },
+      fetch: (async (url: string) => {
+        if (sameOriginActive) {
+          return new Response(null, { status: 302, headers: { location: "/login" } })
+        }
+        if (url.includes("/events")) return createControlledSseStream().response
+        return new Response("not found", { status: 404 })
+      }) as unknown as typeof fetch,
+      onCaptivePortal: (info) => portals.push(info),
+      onError: (err) => errors.push(err)
+    })
+
+    expect(await transport.connect()).toBe("captive_portal")
+    expect(portals).toHaveLength(1)
+    expect(portals[0]!.reason).toBe("redirect_same_origin")
+    expect(portals[0]!.portalUrl).toBe("https://mux.mitm.test/login")
+    expect(errors).toHaveLength(0)
+
+    // Recovers cleanly once MITM portal clears!
+    sameOriginActive = false
+    const retry = timers.scheduled.find((t) => t.active && t.ms === 200)
+    expect(retry).toBeDefined()
+    retry!.active = false
+    retry!.fn()
+    await flushMicrotasks(12)
+    expect(transport.mode).toBe("sse_fallback")
+    transport.close()
+  })
+
+  it("handles concurrent handleCaptivePortalDetected() during connectInternal() dialWebSocket() cleanly on both WS open and WS failure", async () => {
+    // Subcase A: concurrent sendPrompt() triggers captive_portal while dialWebSocket() is in flight, then WS OPENS!
+    const timersA = createManualTimers()
+    let pendingWsA!: FakeWebSocket
+    let clearedA = 0
+    let portalBlockA = true
+
+    const tA = createCloudV3HomeTransport({
+      baseUrl: "https://mux.race.test",
+      vmId: "home-race-ws-open",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      sseReconnectInitialDelayMs: 300,
+      wsRecoveryInitialDelayMs: 5_000,
+      random: () => 0.5,
+      setTimer: timersA.setTimer,
+      clearTimer: timersA.clearTimer,
+      createWebSocket: () => {
+        pendingWsA = new FakeWebSocket()
+        return pendingWsA
+      },
+      fetch: (async (url: string) => {
+        if (portalBlockA) {
+          return new Response("<html>Login</html>", { status: 511, headers: { "content-type": "text/html" } })
+        }
+        if (url.includes("/rpc")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              vm_id: "home-race-ws-open",
+              chunks: [],
+              idempotent_replay: false,
+              woke_from_disk: false,
+              woke_from_frozen: false
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response("not found", { status: 404 })
+      }) as unknown as typeof fetch,
+      onCaptivePortalCleared: () => {
+        clearedA += 1
+      }
+    })
+
+    const connectPA = tA.connect()
+    await flushMicrotasks()
+
+    // While WS handshake is in flight, sendPrompt() hits 511 -> enters captive_portal & arms backoff timers!
+    await expect(tA.sendPrompt({ clientMsgId: "race-msg-1", prompt: "hi" })).rejects.toBeInstanceOf(CaptivePortalError)
+    expect(tA.mode).toBe("captive_portal")
+    expect(timersA.scheduled.filter((t) => t.active && (t.ms === 300 || t.ms === 5_000))).toHaveLength(2)
+
+    // Portal clears and the in-flight WS opens -> must clear backoff timers, clear captivePortalInfo, and fire onCaptivePortalCleared!
+    portalBlockA = false
+    pendingWsA.emitOpen()
+    expect(await connectPA).toBe("wss")
+    await flushMicrotasks(14)
+
+    expect(tA.mode).toBe("wss")
+    expect(tA.captivePortalInfo).toBeNull()
+    expect(clearedA).toBe(1)
+    expect(timersA.scheduled.filter((t) => t.active)).toHaveLength(0)
+    expect(tA.outbox.pending()).toHaveLength(0)
+    tA.close()
+
+    // Subcase B: concurrent sendPrompt() triggers captive_portal while dialWebSocket() is in flight, then WS FAILS!
+    const timersB = createManualTimers()
+    let pendingWsB!: FakeWebSocket
+    let sseFetchCallsB = 0
+
+    const tB = createCloudV3HomeTransport({
+      baseUrl: "https://mux.race.test",
+      vmId: "home-race-ws-fail",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      sseReconnectInitialDelayMs: 300,
+      wsRecoveryInitialDelayMs: 5_000,
+      random: () => 0.5,
+      setTimer: timersB.setTimer,
+      clearTimer: timersB.clearTimer,
+      createWebSocket: () => {
+        pendingWsB = new FakeWebSocket()
+        return pendingWsB
+      },
+      fetch: (async (url: string) => {
+        if (url.includes("/events")) sseFetchCallsB += 1
+        return new Response("<html>Login</html>", { status: 511, headers: { "content-type": "text/html" } })
+      }) as unknown as typeof fetch
+    })
+
+    const connectPB = tB.connect()
+    await flushMicrotasks()
+
+    await expect(tB.sendPrompt({ clientMsgId: "race-msg-2", prompt: "hi" })).rejects.toBeInstanceOf(CaptivePortalError)
+    expect(tB.mode).toBe("captive_portal")
+
+    // Now in-flight WS fails -> must respect already-armed captive_portal backoff and NOT immediately hammer /events!
+    pendingWsB.emitError(new Error("blocked"))
+    expect(await connectPB).toBe("captive_portal")
+    expect(sseFetchCallsB).toBe(0)
+    expect(timersB.scheduled.filter((t) => t.active)).toHaveLength(2)
+    tB.close()
   })
 })

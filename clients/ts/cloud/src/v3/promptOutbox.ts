@@ -343,7 +343,7 @@ export class PromptOutbox {
         }
         const retryable =
           error instanceof CaptivePortalError
-            ? !(signal?.aborted ?? false)
+            ? false
             : error instanceof CloudV3HttpError
               ? error.retryable
               : !(signal?.aborted ?? false)

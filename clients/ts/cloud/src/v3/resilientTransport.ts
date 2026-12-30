@@ -326,6 +326,7 @@ export class CloudV3HomeTransport {
     }
 
     if (this.closed) return "closed"
+    if (this.isCaptivePortalMode()) return this._mode
 
     try {
       const ws = await this.dialWebSocket()
@@ -333,15 +334,31 @@ export class CloudV3HomeTransport {
         this.safeCloseWs(ws)
         return "closed"
       }
+      const wasCaptivePortal = this.isCaptivePortalMode()
+      this.clearTimers()
+      this.abortInFlightSseDial("wss_connected")
+      if (this.activeSse) {
+        const prevSse = this.activeSse
+        this.activeSse = null
+        prevSse.close()
+      }
+      if (this.probeWs) {
+        this.safeCloseWs(this.probeWs)
+        this.probeWs = null
+      }
       this.attachActiveWs(ws)
       this.recoveryAttempt = 0
       this.sseReconnectAttempt = 0
       this.clearCaptivePortalState()
-      this.setMode("wss", "wss_connected")
+      this.setMode("wss", wasCaptivePortal ? "captive_portal_cleared_wss" : "wss_connected")
+      if (wasCaptivePortal) {
+        this.options.onCaptivePortalCleared?.()
+      }
       this.flushPendingOutboxAndCursors()
       return this._mode
     } catch (wsError) {
       if (this.closed) return "closed"
+      if (this.isCaptivePortalMode()) return this._mode
       const reason = wsError instanceof Error ? wsError.message : "wss_handshake_failed"
       await this.enterSseFallbackOrRecover(reason)
       return this._mode
@@ -555,6 +572,10 @@ export class CloudV3HomeTransport {
 
   private isWssActive(): boolean {
     return this._mode === "wss" || this.activeWs !== null
+  }
+
+  private isCaptivePortalMode(): boolean {
+    return this._mode === "captive_portal"
   }
 
   private clearCaptivePortalState(): void {

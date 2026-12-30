@@ -547,4 +547,61 @@ describe("Cloud v3 PromptOutbox (idempotent prompt retry & 409 fail-closed)", ()
     expect(delivered).toEqual(expectedKeysAndHashes)
     expect(outbox.pending()).toHaveLength(0)
   })
+
+  it("throws CaptivePortalError after 1 attempt even with default maxAttempts=4 (no tight retry storm) while keeping entry queued", async () => {
+    let calls = 0
+    let portalCallbacks = 0
+    let portalCleared = false
+
+    const outbox = new PromptOutbox(
+      {
+        baseUrl: "https://mux.test",
+        vmId: "home-01",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 2,
+        fetch: (async () => {
+          calls += 1
+          if (!portalCleared) {
+            return new Response("<html>Hotel Wi-Fi</html>", {
+              status: 511,
+              headers: { "content-type": "text/html" }
+            })
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              vm_id: "home-01",
+              chunks: [{ ok: true }],
+              idempotent_replay: false,
+              woke_from_disk: false,
+              woke_from_frozen: false
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }) as unknown as typeof fetch
+      },
+      {
+        // Default maxAttempts (4): must NOT burn 4 attempts in a tight loop on CaptivePortalError!
+        sleep: async () => {},
+        onCaptivePortal: () => {
+          portalCallbacks += 1
+        }
+      }
+    )
+
+    await expect(outbox.send({ clientMsgId: "single-attempt-portal", prompt: "hello" })).rejects.toBeInstanceOf(
+      CaptivePortalError
+    )
+    expect(calls).toBe(1)
+    expect(portalCallbacks).toBe(1)
+    expect(outbox.pending().map((e) => e.clientMsgId)).toEqual(["single-attempt-portal"])
+    expect(outbox.pending()[0]!.attempts).toBe(1)
+
+    portalCleared = true
+    const flushed = await outbox.flush()
+    expect(flushed).toHaveLength(1)
+    expect(flushed[0]!.ok).toBe(true)
+    expect(outbox.pending()).toHaveLength(0)
+  })
 })
