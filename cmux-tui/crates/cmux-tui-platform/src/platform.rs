@@ -74,8 +74,8 @@ fn peer_uid_of(fd: std::os::fd::RawFd) -> io::Result<u32> {
 
     // SAFETY: ucred is plain data and all-zero is a valid value.
     let mut credentials = unsafe { zeroed::<libc::ucred>() };
-    let mut length = libc::socklen_t::try_from(size_of::<libc::ucred>())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "ucred size overflow"))?;
+    let mut length =
+        libc::socklen_t::try_from(size_of::<libc::ucred>()).map_err(io::Error::other)?;
     // SAFETY: both out-pointers are valid for writes of the lengths passed.
     let result = unsafe {
         libc::getsockopt(
