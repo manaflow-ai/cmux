@@ -10706,7 +10706,7 @@ export class AcpmuxDirectClient {
     if (this.sentFromPrompts.size === 0) return notice;
     return {
       threads: notice.threads.map((thread) => {
-        let added: Record<string, string> | undefined;
+        let added: Record<string, SentFrom> | undefined;
         for (let i = 0; i < thread.promptIds.length; i += 1) {
           const id = thread.promptIds[i]!;
           const from = this.sentFromPrompts.get(id);

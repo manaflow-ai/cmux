@@ -305,7 +305,7 @@ function ChatHeaderToolsView({
         ]
       : [];
     const { lit } = headerState(paneView);
-    const shownIds = new Set<HeaderToolId>();
+    const shownIds = new Set<HeaderQuickTool["id"]>();
     for (let i = 0; i < current.actions.length; i += 1) shownIds.add(current.actions[i]!.id);
     // Only buttons truly overflowed out of the header row (or dormant in contextual/trio layouts).
     const folded: ChatMenuItem[] = [
@@ -377,7 +377,7 @@ function ChatHeaderToolsView({
     glassLook === "off" && (controls ?? headerControls) !== "trio" && !layoutPicked ? iconsPicked : "standard";
   // Contextual styles draw only icons relevant to the chat now (headerRelevance.ts).
   const relevance = headerRelevance({ style: headerIcons, tools, lit, previewUrl });
-  let customize: Map<HeaderToolId, ReturnType<typeof nativeCustomizeMenu>> | undefined;
+  let customize: Map<HeaderQuickTool["id"], ReturnType<typeof nativeCustomizeMenu>> | undefined;
   if (onCustomize) {
     customize = new Map();
     for (let i = 0; i < tools.length; i += 1) {
