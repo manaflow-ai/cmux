@@ -283,14 +283,14 @@ impl FullScreenEcho {
             return false;
         }
         let mut changed = false;
-        if self.pending.iter().any(|p| now >= p.typed_at + lifetime) {
+        if self.pending.iter().any(|p| now >= p.typed_at.saturating_add(lifetime)) {
             // An echo that never came means echo is off or lands elsewhere.
             self.streak = 0;
             changed = self.pending.iter().any(|p| p.is_displayed);
             self.pending.clear();
         }
         let before = self.held.len();
-        self.held.retain(|h| now < h.confirmed_at + hold);
+        self.held.retain(|h| now < h.confirmed_at.saturating_add(hold));
         changed || self.held.len() != before
     }
 
@@ -303,9 +303,13 @@ impl FullScreenEcho {
 
     /// The earliest instant something drawn changes on its own.
     pub(crate) fn next_expiry(&self, lifetime: Duration, hold: Duration) -> Option<Duration> {
-        let pending =
-            self.pending.iter().filter(|p| p.is_displayed).map(|p| p.typed_at + lifetime).min();
-        let held = self.held.iter().map(|h| h.confirmed_at + hold).min();
+        let pending = self
+            .pending
+            .iter()
+            .filter(|p| p.is_displayed)
+            .map(|p| p.typed_at.saturating_add(lifetime))
+            .min();
+        let held = self.held.iter().map(|h| h.confirmed_at.saturating_add(hold)).min();
         [pending, held].into_iter().flatten().min()
     }
 
@@ -322,12 +326,111 @@ impl FullScreenEcho {
         while !rest.is_empty() {
             match self.parse {
                 Parse::Ground => {
-                    if !self.row_has_pending() {
-                        let run = count_printable_ascii(rest);
-                        if run > 0 {
-                            self.column =
-                                self.column.wrapping_add(i32::try_from(run).unwrap_or(i32::MAX));
-                            rest = rest.get(run..).unwrap_or_default();
+                    let row_pending = self.row_has_pending();
+                    if !row_pending {
+                        // Tight steady-state inner loop when the cursor row has no pending keys:
+                        // skips printable runs (16-byte SWAR), common SGR/erase CSIs, CR/LF,
+                        // and complete 2/3-byte UTF-8 glyphs without outer state-machine churn.
+                        loop {
+                            let run = count_printable_ascii(rest);
+                            if run > 0 {
+                                self.column = self
+                                    .column
+                                    .wrapping_add(i32::try_from(run).unwrap_or(i32::MAX));
+                                rest = rest.get(run..).unwrap_or_default();
+                            }
+                            let Some(&b0) = rest.first() else { break };
+                            match b0 {
+                                0x1B => {
+                                    if rest.get(1) != Some(&b'[') {
+                                        break;
+                                    }
+                                    let after_csi = rest.get(2..).unwrap_or_default();
+                                    // Fast-skip common inactive CSIs (0/1/2-digit SGR and EL).
+                                    match after_csi {
+                                        [b'm' | b'K', tail @ ..] => {
+                                            rest = tail;
+                                            continue;
+                                        }
+                                        [b'0'..=b'9', b'm' | b'K', tail @ ..] => {
+                                            rest = tail;
+                                            continue;
+                                        }
+                                        [b'0'..=b'9', b'0'..=b'9', b'm', tail @ ..] => {
+                                            rest = tail;
+                                            continue;
+                                        }
+                                        _ => {}
+                                    }
+                                    let mut pos = 0usize;
+                                    let mut final_byte = None;
+                                    for &byte in after_csi {
+                                        if (0x40..=0x7E).contains(&byte) {
+                                            final_byte = Some(byte);
+                                            break;
+                                        }
+                                        pos = pos.saturating_add(1);
+                                    }
+                                    let Some(final_byte) = final_byte else {
+                                        self.params_len = 0;
+                                        self.push_params_slice(after_csi);
+                                        self.parse = Parse::Csi;
+                                        rest = &[];
+                                        break;
+                                    };
+                                    let param_bytes = after_csi.get(..pos).unwrap_or_default();
+                                    rest =
+                                        after_csi.get(pos.saturating_add(1)..).unwrap_or_default();
+                                    if is_active_csi_final(final_byte) {
+                                        let capped = param_bytes
+                                            .get(..param_bytes.len().min(STRING_LIMIT))
+                                            .unwrap_or_default();
+                                        self.csi_params(capped, final_byte, &mut result);
+                                        if self.row_has_pending() {
+                                            break;
+                                        }
+                                    }
+                                }
+                                b'\r' => {
+                                    self.column = 0;
+                                    rest = rest.get(1..).unwrap_or_default();
+                                }
+                                b'\n' | 0x0B | 0x0C => {
+                                    self.row = self.row.wrapping_add(1);
+                                    rest = rest.get(1..).unwrap_or_default();
+                                    if self.row_has_pending() {
+                                        break;
+                                    }
+                                }
+                                0xE0..=0xEF => {
+                                    if let Some(&[u0, u1, u2]) = rest.first_chunk::<3>()
+                                        && (u1 & 0xC0) == 0x80
+                                        && (u2 & 0xC0) == 0x80
+                                    {
+                                        let cp = (u32::from(u0 & 0x0F) << 12)
+                                            | (u32::from(u1 & 0x3F) << 6)
+                                            | u32::from(u2 & 0x3F);
+                                        self.column = self.column.wrapping_add(cell_width(cp));
+                                        rest = rest.get(3..).unwrap_or_default();
+                                        continue;
+                                    }
+                                    break;
+                                }
+                                0xC0..=0xDF => {
+                                    if let Some(&[u0, u1]) = rest.first_chunk::<2>()
+                                        && (u1 & 0xC0) == 0x80
+                                    {
+                                        let cp = (u32::from(u0 & 0x1F) << 6) | u32::from(u1 & 0x3F);
+                                        self.column = self.column.wrapping_add(cell_width(cp));
+                                        rest = rest.get(2..).unwrap_or_default();
+                                        continue;
+                                    }
+                                    break;
+                                }
+                                _ => break,
+                            }
+                        }
+                        if rest.is_empty() || self.parse != Parse::Ground {
                             continue;
                         }
                     }
@@ -467,7 +570,10 @@ impl FullScreenEcho {
             b'\r' => self.column = 0,
             b'\n' | 0x0B | 0x0C => self.row = self.row.wrapping_add(1),
             0x08 => self.column = self.column.wrapping_sub(1).max(0),
-            b'\t' => self.column = (self.column / 8 + 1) * 8,
+            b'\t' => {
+                self.column =
+                    self.column.checked_div(8).unwrap_or(0).wrapping_add(1).wrapping_mul(8);
+            }
             0x20..=0x7E => self.print(byte, now, result),
             0xC0..=0xDF => {
                 self.code_point = u32::from(byte & 0x1F);
