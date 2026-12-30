@@ -564,7 +564,6 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextCompat",
-        "CmuxNextDaemon",
         "CmuxNextPageContract",
         "CmuxNextWakeups"
       ],
@@ -2060,7 +2059,7 @@
         "CmuxNextActions",
         "CmuxNextBrowserImport",
         "CmuxNextCompat",
-        "CmuxNextDesign",
+        "CmuxNextDesignTokens",
         "CmuxNextImportSuggestions",
         "CmuxNextPageContract",
         "CmuxNextProcessEnvironment"
