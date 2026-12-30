@@ -167,7 +167,8 @@ pub fn plan(cursors: &Cursors, wake: &Wake, budget: u64) -> Vec<Request> {
         Wake::Push { chat } => (chat.as_deref(), RECENT_CHATS),
         Wake::Refresh => (None, RECENT_CHATS),
     };
-    let mut chats: Vec<(&str, u64)> = Vec::with_capacity(usize::from(first.is_some()) + recent);
+    let mut chats: Vec<(&str, u64)> =
+        Vec::with_capacity(usize::from(first.is_some()).saturating_add(recent));
     if let Some(session) = first {
         let after_seq = cursors.chats.get(session).map_or(0, |cursor| cursor.last_seq);
         chats.push((session, after_seq));
@@ -204,9 +205,14 @@ pub fn plan(cursors: &Cursors, wake: &Wake, budget: u64) -> Vec<Request> {
             break;
         }
         // The first chat may take half of what is left; the rest share the remainder evenly.
-        let share = if index == 0 && count > 1 { left / 2 } else { left / (count - index as u64) };
+        let remaining = count.saturating_sub(u64::try_from(index).unwrap_or(u64::MAX)).max(1);
+        let share = if index == 0 && count > 1 {
+            left / 2
+        } else {
+            left.checked_div(remaining).unwrap_or(0)
+        };
         let share = share.max(1).min(left);
-        left -= share;
+        left = left.saturating_sub(share);
         requests.push(Request::Chat { session: session.to_string(), after_seq, max_bytes: share });
     }
     if let Wake::Foreground { terminal: Some(surface), .. } = wake
@@ -306,7 +312,11 @@ impl Cursors {
 
     /// The bytes the app keeps: one line per cursor, fields separated by tabs.
     pub fn encode(&self) -> Vec<u8> {
-        let cap = FORMAT.len() + 64 + self.chats.len() * 48 + self.terminals.len() * 64;
+        let cap = FORMAT
+            .len()
+            .saturating_add(64)
+            .saturating_add(self.chats.len().saturating_mul(48))
+            .saturating_add(self.terminals.len().saturating_mul(64));
         let mut out = String::with_capacity(cap);
         out.push_str(FORMAT);
         out.push('\n');
