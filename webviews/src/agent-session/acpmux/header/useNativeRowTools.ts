@@ -35,6 +35,9 @@ export interface NativeRowMenus {
   t?: Translate;
 }
 
+const EMPTY_BINDINGS: RowToolBinding[] = [];
+const EMPTY_TOOLS_PAYLOAD: Record<string, unknown> = { tools: [] };
+
 export function useNativeRowTools(
   host: NativeRowToolsHost | undefined,
   quick: readonly HeaderQuickTool[],
@@ -45,28 +48,44 @@ export function useNativeRowTools(
   const onFallback = host?.onFallback;
   const callNative = host?.callNative;
   const [menuKeys] = useState(createNativeMenuKeys);
-  const baseBindings = nativeRowToolBindings(quick, host?.panel, menus?.extras, menus?.t, menuKeys, menus?.glass).map(
-    (binding) => {
-      const context = menus?.customize?.get(binding.tool.id);
-      return context
-        ? { ...binding, tool: { ...binding.tool, contextMenu: context.items }, runMenu: context.invoke }
-        : binding;
-    },
-  );
-  const extraBindings = (menus?.extra ?? []).slice(0, 16);
-  // Reserve room for host-owned controls such as the chat menu so the 16-tool protocol cap
-  // cannot silently discard the extra that supplies the native overflow button.
-  const bindings: RowToolBinding[] = fitNativeRowMenus([
-    ...baseBindings.slice(0, Math.max(0, 16 - extraBindings.length)),
-    ...extraBindings,
-  ]);
+  let bindings: RowToolBinding[] = EMPTY_BINDINGS;
+  let payload = "";
+  let payloadParams: Record<string, unknown> = EMPTY_TOOLS_PAYLOAD;
+  if (enabled) {
+    const rawBase = nativeRowToolBindings(quick, host?.panel, menus?.extras, menus?.t, menuKeys, menus?.glass);
+    const customize = menus?.customize;
+    const baseBindings =
+      customize && customize.size > 0
+        ? rawBase.map((binding) => {
+            const context = customize.get(binding.tool.id);
+            return context
+              ? { ...binding, tool: { ...binding.tool, contextMenu: context.items }, runMenu: context.invoke }
+              : binding;
+          })
+        : rawBase;
+    const extra = menus?.extra;
+    const extraBindings = extra && extra.length > 0 ? (extra.length > 16 ? extra.slice(0, 16) : extra) : EMPTY_BINDINGS;
+    // Reserve room for host-owned controls such as the chat menu so the 16-tool protocol cap
+    // cannot silently discard the extra that supplies the native overflow button.
+    const room = Math.max(0, 16 - extraBindings.length);
+    const combined =
+      extraBindings.length === 0
+        ? baseBindings.length > 16
+          ? baseBindings.slice(0, 16)
+          : baseBindings
+        : [...(baseBindings.length > room ? baseBindings.slice(0, room) : baseBindings), ...extraBindings];
+    bindings = fitNativeRowMenus(combined);
+    // A click menu is this page's React menu or popover at the button (Leo 2026-12-09: "the popover/react?").
+    payloadParams = {
+      tools: bindings.map(({ tool }) => (tool.menu?.length ? { ...tool, popup: true } : tool)),
+    };
+    payload = JSON.stringify(payloadParams);
+  }
   const current = useRef(bindings);
+  const currentParams = useRef(payloadParams);
   useLayoutEffect(() => {
     current.current = bindings;
-  });
-  // A click menu is this page's React menu or popover at the button (Leo 2026-12-09: "the popover/react?").
-  const payload = JSON.stringify({
-    tools: bindings.map(({ tool }) => (tool.menu?.length ? { ...tool, popup: true } : tool)),
+    currentParams.current = payloadParams;
   });
   const sent = useRef<string | undefined>(undefined);
   const [failed, setFailed] = useState<string>();
@@ -75,19 +94,19 @@ export function useNativeRowTools(
     setFailed(undefined);
     return () => {
       sent.current = undefined;
-      void callNative("pane.tabRowTools.set", { tools: [] }).catch(() => undefined);
+      void callNative("pane.tabRowTools.set", EMPTY_TOOLS_PAYLOAD).catch(() => undefined);
     };
   }, [enabled, callNative]);
   useEffect(() => {
     if (enabled || !hostCapable || !callNative) return;
     sent.current = undefined;
-    void callNative("pane.tabRowTools.set", { tools: [] }).catch(() => undefined);
+    void callNative("pane.tabRowTools.set", EMPTY_TOOLS_PAYLOAD).catch(() => undefined);
   }, [enabled, hostCapable, callNative]);
   useEffect(() => {
     if (!enabled || !callNative || sent.current === payload) return;
     sent.current = payload;
     let live = true;
-    void callNative("pane.tabRowTools.set", JSON.parse(payload))
+    void callNative("pane.tabRowTools.set", currentParams.current)
       .then(() => {
         if (live) setFailed(undefined);
       })
@@ -95,7 +114,7 @@ export function useNativeRowTools(
         if (!live) return;
         // An unsupported or unavailable host must not strand the person without buttons.
         setFailed(payload);
-        void callNative("pane.tabRowTools.set", { tools: [] }).catch(() => undefined);
+        void callNative("pane.tabRowTools.set", EMPTY_TOOLS_PAYLOAD).catch(() => undefined);
       });
     return () => {
       live = false;

@@ -154,11 +154,11 @@ export function OfferOptionRows({
             labelledBy={ids.agent}
             value={activeHarness ?? ""}
             placeholder={t("offer.options.default")}
-            options={harnesses.map((option) => ({
-              value: option.value,
-              label: option.name,
-              ...(option.disabled ? { disabled: true } : {}),
-            }))}
+            options={harnesses.map((option) =>
+              option.disabled
+                ? { value: option.value, label: option.name, disabled: true }
+                : { value: option.value, label: option.name },
+            )}
             onChange={(harness) => onPick({ harness })}
             buttonClassName="ui-btn acpmux-task-option-select"
             popupClassName="acpmux-task-menu"
@@ -177,11 +177,11 @@ export function OfferOptionRows({
             labelledBy={ids.model}
             value={choice.model ?? ""}
             placeholder={t("offer.options.default")}
-            options={models.map((option) => ({
-              value: option.value,
-              label: option.name,
-              ...(option.disabled ? { disabled: true } : {}),
-            }))}
+            options={models.map((option) =>
+              option.disabled
+                ? { value: option.value, label: option.name, disabled: true }
+                : { value: option.value, label: option.name },
+            )}
             onChange={(model) => onPick({ model })}
             buttonClassName="ui-btn acpmux-task-option-select"
             popupClassName="acpmux-task-menu"

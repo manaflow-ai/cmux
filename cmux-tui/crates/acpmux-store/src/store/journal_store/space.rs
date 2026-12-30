@@ -140,7 +140,7 @@ impl Space {
             while left > 0 {
                 let n = usize::try_from(left.min(1 << 20)).unwrap_or(1 << 20);
                 file.write_all(zeros.get(..n).unwrap_or(&zeros))?;
-                left -= n as u64;
+                left = left.saturating_sub(u64::try_from(n).unwrap_or(u64::MAX));
             }
             file.sync_all()
         })();

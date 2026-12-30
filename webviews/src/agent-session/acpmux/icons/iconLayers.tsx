@@ -7,13 +7,7 @@ export const ACCENT_COLOR = "var(--agent-accent, currentColor)";
 /// Generous mask bounds: row icons crop the grid and draw with overflow visible.
 const MASK_BOUNDS = { x: -24, y: -24, width: 72, height: 72 } as const;
 
-const strokeProps = (layer: IconLayer, strokeWidth?: number) => ({
-  strokeWidth: strokeWidth ?? layer.w ?? 1.5,
-  strokeLinecap: layer.cap ?? "round",
-  strokeLinejoin: layer.join ?? "round",
-  strokeDasharray: layer.dash?.join(" "),
-  strokeDashoffset: layer.dashPhase,
-});
+const joinDash = (dash: readonly number[] | undefined) => (dash ? dash.join(" ") : undefined);
 
 /// A per-layer override of the color: `paint(index, count)` gets a drawing layer's place among the
 /// icon's drawing layers (clear layers do not count) and answers its color and opacity, or undefined
@@ -33,12 +27,35 @@ function shape(
       return <path key={key} d={layer.d} fill={color} fillRule={layer.rule} opacity={opacity} />;
     case "stroke":
       return (
-        <path key={key} d={layer.d} fill="none" stroke={color} opacity={opacity} {...strokeProps(layer, strokeWidth)} />
+        <path
+          key={key}
+          d={layer.d}
+          fill="none"
+          stroke={color}
+          opacity={opacity}
+          strokeWidth={strokeWidth ?? layer.w ?? 1.5}
+          strokeLinecap={layer.cap ?? "round"}
+          strokeLinejoin={layer.join ?? "round"}
+          strokeDasharray={joinDash(layer.dash)}
+          strokeDashoffset={layer.dashPhase}
+        />
       );
     case "clearFill":
       return <path key={key} d={layer.d} fill="black" fillRule={layer.rule} />;
     case "clearStroke":
-      return <path key={key} d={layer.d} fill="none" stroke="black" {...strokeProps(layer, strokeWidth)} />;
+      return (
+        <path
+          key={key}
+          d={layer.d}
+          fill="none"
+          stroke="black"
+          strokeWidth={strokeWidth ?? layer.w ?? 1.5}
+          strokeLinecap={layer.cap ?? "round"}
+          strokeLinejoin={layer.join ?? "round"}
+          strokeDasharray={joinDash(layer.dash)}
+          strokeDashoffset={layer.dashPhase}
+        />
+      );
   }
 }
 
@@ -56,18 +73,32 @@ export function iconLayers(
 ): ReactNode[] {
   let drawn: ReactNode[] = [];
   let masks = 0;
-  const authoredStroke = layers.find((layer) => layer.op === "stroke")?.w ?? 1.5;
-  const drawCount = paint ? layers.filter((layer) => !isClear(layer)).length : 0;
+  let authoredStroke: number | undefined;
+  let drawCount = 0;
+  if (paint) {
+    for (let i = 0; i < layers.length; i += 1) {
+      if (!isClear(layers[i]!)) drawCount += 1;
+    }
+  }
   let drawIndex = 0;
   for (let index = 0; index < layers.length; index += 1) {
-    if (!isClear(layers[index])) {
-      drawn.push(shape(layers[index], index, strokeWidth, paint?.(drawIndex, drawCount)));
+    if (!isClear(layers[index]!)) {
+      drawn.push(shape(layers[index]!, index, strokeWidth, paint?.(drawIndex, drawCount)));
       drawIndex += 1;
       continue;
     }
+    if (authoredStroke === undefined) {
+      authoredStroke = 1.5;
+      for (let i = 0; i < layers.length; i += 1) {
+        if (layers[i]!.op === "stroke") {
+          authoredStroke = layers[i]!.w ?? 1.5;
+          break;
+        }
+      }
+    }
     const clears: ReactNode[] = [];
-    while (index < layers.length && isClear(layers[index])) {
-      const layer = layers[index];
+    while (index < layers.length && isClear(layers[index]!)) {
+      const layer = layers[index]!;
       // Keep knockout gaps proportional when normalizing the visible line.
       const clearWidth =
         strokeWidth === undefined ? undefined : (strokeWidth * (layer.w ?? authoredStroke)) / authoredStroke;

@@ -3,14 +3,17 @@ import CmuxNextDesign
 
 /// The gesture belongs to this list. Its app owns the order and sends new children after a move.
 final class AppSceneReorderableNSView: AppSceneStackNSView, NSGestureRecognizerDelegate {
-    private struct ColorKey: Equatable {
+    struct ColorKey: Equatable {
         let red: CGFloat
         let green: CGFloat
         let blue: CGFloat
         let alpha: CGFloat
 
-        init(_ color: NSColor) {
-            let resolved = color.usingColorSpace(.sRGB) ?? color
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) }
+            guard let resolved else { return nil }
             red = resolved.redComponent
             green = resolved.greenComponent
             blue = resolved.blueComponent
@@ -18,17 +21,10 @@ final class AppSceneReorderableNSView: AppSceneStackNSView, NSGestureRecognizerD
         }
     }
 
-    private struct InsertionKey: Equatable {
-        let isHidden: Bool
-        let frame: CGRect
-        let color: ColorKey?
-    }
-
     private weak var source: AppSceneNodeNSView?
     private let insertion = CALayer()
+    private(set) var appliedInsertionColorKey: ColorKey?
     private lazy var pan = NSPanGestureRecognizer(target: self, action: #selector(reorder(_:)))
-    private var appliedInsertionKey: InsertionKey?
-    var onUpdateInsertion: (@MainActor () -> Void)?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -68,52 +64,79 @@ final class AppSceneReorderableNSView: AppSceneStackNSView, NSGestureRecognizerD
 
     /// The final index excludes the dragged child. A drop outside the list or in the same slot does nothing.
     func placement(of source: AppSceneNodeNSView, at point: CGPoint) -> (index: Int, edge: CGFloat)? {
-        guard bounds.contains(point), childViews.contains(source) else { return nil }
-        let others = childViews.filter { $0 !== source }
-        let index = others.firstIndex { point.y < $0.frame.midY } ?? others.count
-        guard childViews[index] !== source else { return nil }
-        return (index, index < others.count ? others[index].frame.minY : others.last?.frame.maxY ?? 0)
-    }
-
-    func updateInsertion(edge: CGFloat?) {
-        if let edge {
-            let nextFrame = CGRect(x: 0, y: max(0, min(bounds.height - 1, edge)), width: bounds.width, height: 1)
-            let ink = performWithTheme { Palette.textPrimary } // the theme's ink, not the system accent
-            let key = InsertionKey(isHidden: false, frame: nextFrame, color: ColorKey(ink))
-            guard appliedInsertionKey != key else { return }
-            appliedInsertionKey = key
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            insertion.backgroundColor = ink.cgColor
-            insertion.frame = nextFrame
-            insertion.isHidden = false
-            CATransaction.commit()
-            onUpdateInsertion?()
-            return
+        guard bounds.contains(point) else { return nil }
+        var containsSource = false
+        var otherCount = 0
+        var targetIndex: Int?
+        var targetMinY: CGFloat = 0
+        var lastOtherMaxY: CGFloat = 0
+        for child in childViews {
+            if child === source {
+                containsSource = true
+                continue
+            }
+            if targetIndex == nil, point.y < child.frame.midY {
+                targetIndex = otherCount
+                targetMinY = child.frame.minY
+            }
+            lastOtherMaxY = child.frame.maxY
+            otherCount += 1
         }
-        let hiddenKey = InsertionKey(isHidden: true, frame: .zero, color: nil)
-        guard appliedInsertionKey != hiddenKey else { return }
-        appliedInsertionKey = hiddenKey
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        insertion.isHidden = true
-        CATransaction.commit()
-        onUpdateInsertion?()
+        guard containsSource else { return nil }
+        let index = targetIndex ?? otherCount
+        guard childViews[index] !== source else { return nil }
+        return (index, targetIndex != nil ? targetMinY : lastOtherMaxY)
     }
 
     @objc private func reorder(_ sender: NSPanGestureRecognizer) {
         let place = source.flatMap { placement(of: $0, at: sender.location(in: self)) }
         switch sender.state {
         case .began, .changed:
-            updateInsertion(edge: place?.edge)
+            guard let place else {
+                if !insertion.isHidden {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    insertion.isHidden = true
+                    CATransaction.commit()
+                }
+                return
+            }
+            let nextFrame = CGRect(x: 0, y: max(0, min(bounds.height - 1, place.edge)), width: bounds.width, height: 1)
+            let inkColor = performWithTheme { Palette.textPrimary }
+            let colorKey = ColorKey(inkColor, in: effectiveAppearance)
+            let needsColor = colorKey == nil || appliedInsertionColorKey != colorKey
+            let needsFrame = insertion.frame != nextFrame
+            let needsShow = insertion.isHidden
+            guard needsColor || needsFrame || needsShow else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if needsColor {
+                effectiveAppearance.performAsCurrentDrawingAppearance {
+                    insertion.backgroundColor = inkColor.cgColor // the theme's ink, not the system accent
+                }
+                appliedInsertionColorKey = colorKey
+            }
+            if needsFrame { insertion.frame = nextFrame }
+            if needsShow { insertion.isHidden = false }
+            CATransaction.commit()
         case .ended:
-            updateInsertion(edge: nil)
+            if !insertion.isHidden {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                insertion.isHidden = true
+                CATransaction.commit()
+            }
             if let place, let key = source?.node.string("reorderKey") {
                 send("move", ["id": .string(key), "index": .number(Double(place.index))])
             }
             source = nil
         default:
-            updateInsertion(edge: nil)
+            if !insertion.isHidden {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                insertion.isHidden = true
+                CATransaction.commit()
+            }
             source = nil
         }
     }

@@ -66,7 +66,7 @@ pub struct SnapshotRecord<'a> {
 
 impl SnapshotRecord<'_> {
     pub fn payload(&self) -> &[u8] {
-        &self.bytes[SNAPSHOT_RECORD_HEADER_LEN..]
+        self.bytes.get(SNAPSHOT_RECORD_HEADER_LEN..).unwrap_or_default()
     }
 }
 
@@ -74,39 +74,48 @@ impl SnapshotRecord<'_> {
 /// incomplete record, so a READY prefix iterates through READY.
 pub fn snapshot_records(snapshot: &[u8]) -> impl Iterator<Item = SnapshotRecord<'_>> {
     let mut at = if snapshot.len() >= SNAPSHOT_ENVELOPE_LEN { SNAPSHOT_ENVELOPE_LEN } else { 0 };
-    let valid = snapshot.len() >= SNAPSHOT_ENVELOPE_LEN && &snapshot[..8] == SNAPSHOT_MAGIC;
+    let valid = snapshot.len() >= SNAPSHOT_ENVELOPE_LEN
+        && snapshot.get(..8) == Some(SNAPSHOT_MAGIC.as_slice());
     std::iter::from_fn(move || {
         if !valid {
             return None;
         }
-        let end = record_end(snapshot, at)?;
-        let record = SnapshotRecord {
-            tag: u16::from_le_bytes([snapshot[at], snapshot[at + 1]]),
-            bytes: &snapshot[at..end],
-        };
+        let (tag, end) = record_header_and_end(snapshot, at)?;
+        let bytes = snapshot.get(at..end)?;
         at = end;
-        Some(record)
+        Some(SnapshotRecord { tag, bytes })
     })
 }
 
-fn record_end(bytes: &[u8], at: usize) -> Option<usize> {
+fn record_header_and_end(bytes: &[u8], at: usize) -> Option<(u16, usize)> {
     let header = bytes.get(at..at.checked_add(SNAPSHOT_RECORD_HEADER_LEN)?)?;
-    let payload_len = u32::from_le_bytes([header[2], header[3], header[4], header[5]]) as usize;
+    let &[t0, t1, l0, l1, l2, l3, ..] = header else {
+        return None;
+    };
+    let tag = u16::from_le_bytes([t0, t1]);
+    let payload_len = usize::try_from(u32::from_le_bytes([l0, l1, l2, l3])).ok()?;
     let end = at.checked_add(SNAPSHOT_RECORD_HEADER_LEN)?.checked_add(payload_len)?;
-    (end <= bytes.len()).then_some(end)
+    (end <= bytes.len()).then_some((tag, end))
 }
 
 /// The format version in a snapshot envelope.
 pub fn snapshot_envelope_version(snapshot: &[u8]) -> Option<u16> {
-    (snapshot.len() >= SNAPSHOT_ENVELOPE_LEN && &snapshot[..8] == SNAPSHOT_MAGIC)
-        .then(|| u16::from_le_bytes([snapshot[8], snapshot[9]]))
+    let envelope = snapshot.get(..SNAPSHOT_ENVELOPE_LEN)?;
+    let (magic, version) = envelope.split_at_checked(8)?;
+    if magic != SNAPSHOT_MAGIC.as_slice() {
+        return None;
+    }
+    let &[v0, v1] = version else {
+        return None;
+    };
+    Some(u16::from_le_bytes([v0, v1]))
 }
 
 /// Byte length of the READY prefix of a snapshot (envelope through READY).
 pub fn snapshot_ready_len(snapshot: &[u8]) -> Option<usize> {
     let mut end = SNAPSHOT_ENVELOPE_LEN;
     for record in snapshot_records(snapshot) {
-        end += record.bytes.len();
+        end = end.saturating_add(record.bytes.len());
         if record.tag == tag::READY {
             return Some(end);
         }
@@ -129,11 +138,14 @@ pub fn snapshot_digest_input(ready: &[u8]) -> Vec<u8> {
         }
         let payload = record.payload();
         out.extend_from_slice(&record.tag.to_le_bytes());
-        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        let payload_len = u32::try_from(payload.len()).unwrap_or(u32::MAX);
+        out.extend_from_slice(&payload_len.to_le_bytes());
         let start = out.len();
         out.extend_from_slice(payload);
-        if record.tag == tag::SCREEN && payload.len() >= 12 {
-            out[start + 4..start + 12].fill(0);
+        if record.tag == tag::SCREEN
+            && let Some(extent) = out.get_mut(start.saturating_add(4)..start.saturating_add(12))
+        {
+            extent.fill(0);
         }
     }
     out
@@ -170,10 +182,10 @@ impl SnapshotSink {
             self.scanned = SNAPSHOT_ENVELOPE_LEN;
         }
         while self.ready_end.is_none() {
-            let Some(end) = record_end(&self.bytes, self.scanned) else { return };
-            if u16::from_le_bytes([self.bytes[self.scanned], self.bytes[self.scanned + 1]])
-                == tag::READY
-            {
+            let Some((record_tag, end)) = record_header_and_end(&self.bytes, self.scanned) else {
+                return;
+            };
+            if record_tag == tag::READY {
                 self.ready_end = Some(end);
             }
             self.scanned = end;
@@ -311,21 +323,28 @@ pub fn primary_history_pages(complete: &[u8]) -> Result<Vec<SnapshotHistoryPage>
     if !saw_ready {
         return Err(Error::InvalidValue);
     }
-    let mut pages: Vec<(Vec<u8>, u16)> = Vec::new();
     // The primary screen's HISTORY record comes first (TERMINAL declares the
     // primary screen first); stop at the next HISTORY or FINISH.
     let Some(history) = records.next() else { return Err(Error::InvalidValue) };
-    if history.tag != tag::HISTORY || history.payload().len() < 6 {
+    let payload = history.payload();
+    if history.tag != tag::HISTORY {
         return Err(Error::InvalidValue);
     }
-    let payload = history.payload();
-    let page_count = u32::from_le_bytes([payload[2], payload[3], payload[4], payload[5]]) as usize;
+    let &[_, _, c0, c1, c2, c3, ..] = payload else {
+        return Err(Error::InvalidValue);
+    };
+    let page_count =
+        usize::try_from(u32::from_le_bytes([c0, c1, c2, c3])).map_err(|_| Error::InvalidValue)?;
+    let mut pages: Vec<(Vec<u8>, u16)> = Vec::with_capacity(page_count.min(4096));
     for _ in 0..page_count {
         let Some(page) = records.next() else { return Err(Error::InvalidValue) };
-        if page.tag != tag::PAGE || page.payload().len() < 4 {
+        let &[_, _, r0, r1, ..] = page.payload() else {
+            return Err(Error::InvalidValue);
+        };
+        if page.tag != tag::PAGE {
             return Err(Error::InvalidValue);
         }
-        let rows = u16::from_le_bytes([page.payload()[2], page.payload()[3]]);
+        let rows = u16::from_le_bytes([r0, r1]);
         pages.push((page.bytes.to_vec(), rows));
     }
     let total: u64 = pages.iter().map(|(_, rows)| u64::from(*rows)).sum();
@@ -333,7 +352,7 @@ pub fn primary_history_pages(complete: &[u8]) -> Result<Vec<SnapshotHistoryPage>
     Ok(pages
         .into_iter()
         .map(|(record, rows)| {
-            bottom -= u64::from(rows);
+            bottom = bottom.saturating_sub(u64::from(rows));
             SnapshotHistoryPage { record, first_row: bottom, rows }
         })
         .collect())

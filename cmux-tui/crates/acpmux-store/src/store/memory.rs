@@ -55,7 +55,7 @@ impl Store for MemoryStore {
             events.push(record.clone());
             // Bound memory: keep the newest 20k events.
             if events.len() > 20_000 {
-                let drop = events.len() - 20_000;
+                let drop = events.len().saturating_sub(20_000);
                 events.drain(..drop);
             }
         }
