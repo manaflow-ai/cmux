@@ -27,7 +27,7 @@ def resolve_cache_dir() -> Path | None:
     explicit = os.environ.get("CMUX_NIGHTLY_DMG_CACHE_DIR", "").strip()
     if explicit:
         return Path(explicit)
-    shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
+    shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip() or os.environ.get("CMUX_CI_CACHE_DIR", "").strip()
     if shared:
         return Path(shared) / "nightly-dmg-cache"
     if FLEET_CACHE_PARENT.is_dir() and os.access(FLEET_CACHE_PARENT, os.W_OK):

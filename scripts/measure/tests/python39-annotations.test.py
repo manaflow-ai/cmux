@@ -160,5 +160,18 @@ class MeasurePython39AndDmgCacheTest(unittest.TestCase):
             self.assertEqual(bypass_calls, 2)
 
 
+    def test_nightly_dmg_cache_supports_cmux_ci_cache_dir_and_shell_parity(self) -> None:
+        spec = importlib.util.spec_from_file_location("nightly_dmg_cache_w13", ROOT / "nightly_dmg_cache.py")
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with mock.patch.dict(os.environ, {"CMUX_CI_CACHE_DIR": "/fleet/cmux-ci"}, clear=True):
+            self.assertEqual(mod.resolve_cache_dir(), Path("/fleet/cmux-ci/nightly-dmg-cache"))
+        with mock.patch.dict(os.environ, {"CMUX_CI_CACHE_DIR": "/fleet/cmux-ci", "CI_SHARED_CACHE_DIR": "/fleet/shared"}, clear=True):
+            self.assertEqual(mod.resolve_cache_dir(), Path("/fleet/shared/nightly-dmg-cache"))
+        with mock.patch.dict(os.environ, {"CMUX_NIGHTLY_DMG_CACHE_DIR": "/explicit/dmg", "CI_SHARED_CACHE_DIR": "/fleet/shared"}, clear=True):
+            self.assertEqual(mod.resolve_cache_dir(), Path("/explicit/dmg"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -29,6 +29,8 @@ swap_nightly() {
     cache="$CMUX_SWAP_BINARY_ROOT/nightly"
   elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
     cache="${CI_SHARED_CACHE_DIR%/}/cmux-next/swap-binary/nightly"
+  elif [[ -n "${CMUX_CI_CACHE_DIR:-}" ]]; then
+    cache="${CMUX_CI_CACHE_DIR%/}/cmux-next/swap-binary/nightly"
   else
     cache="$HOME/Library/Caches/cmux-next/swap-binary/nightly"
   fi
