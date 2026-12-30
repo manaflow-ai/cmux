@@ -94,8 +94,11 @@ export const TranscriptRowView = memo(function TranscriptRowView({
         </div>
       );
     case "typing": {
-      const names = row.participants.map((id) => people.get(id)?.name ?? id);
-      const label = names.length === 1 ? strings.format("typing.one", names[0]!) : t("typing.many");
+      const firstId = row.participants[0];
+      const label =
+        row.participants.length === 1 && firstId !== undefined
+          ? strings.format("typing.one", people.get(firstId)?.name ?? firstId)
+          : t("typing.many");
       return (
         <output className="mt-typing-row" style={style} aria-label={label}>
           <span className="mt-bubble in tail mt-typing" aria-hidden>
@@ -125,7 +128,15 @@ function BubbleRow({
   const { t } = strings;
   const { message, outgoing, delivery } = row;
   const media = row.parts[0]?.type === "attachment";
-  const text = media ? "" : row.parts.map(partText).join("\n");
+  let text = "";
+  if (!media) {
+    if (row.parts.length === 1) text = partText(row.parts[0]!);
+    else if (row.parts.length > 1) {
+      for (let i = 0; i < row.parts.length; i += 1) {
+        text = i === 0 ? partText(row.parts[i]!) : `${text}\n${partText(row.parts[i]!)}`;
+      }
+    }
+  }
   const pendingKey = message.id.startsWith(PENDING) ? message.id.slice(PENDING.length) : undefined;
   const failed = delivery?.state === "failed";
   const committed = !pendingKey && !row.streaming;
@@ -207,20 +218,9 @@ function BubbleRow({
   ) : (
     <span className="mt-text">{text}</span>
   );
+  const bubbleClass = `${media ? "mt-media" : "mt-bubble"} ${outgoing ? "out" : "in"}${row.tail && !media ? " tail" : ""}${delivery?.state === "sending" ? " sending" : ""}${failed ? " failed" : ""}${row.markdown ? " md" : ""}`;
   const bubble = (
-    <div
-      className={[
-        media ? "mt-media" : "mt-bubble",
-        outgoing ? "out" : "in",
-        row.tail && !media ? "tail" : "",
-        delivery?.state === "sending" ? "sending" : "",
-        failed ? "failed" : "",
-        row.markdown ? "md" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      data-message={message.id}
-    >
+    <div className={bubbleClass} data-message={message.id}>
       {reactions}
       {body}
     </div>

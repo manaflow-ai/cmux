@@ -86,6 +86,12 @@ const writeStored = (key: string, value: number | undefined) => {
 };
 
 /** The width a drag to `clientX` gives a pane spanning `left`..`right`, in `unit`, within bounds. */
+function setSplitResizing(pane: HTMLElement | null | undefined, active: boolean): void {
+  if (!pane) return;
+  if (active) pane.dataset.splitResizing = "";
+  else delete pane.dataset.splitResizing;
+}
+
 export function splitEdgeWidth(
   side: "left" | "right",
   clientX: number,
@@ -119,6 +125,10 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
   >(undefined);
   // The drag's press (pressRelease.ts): it ends the drag also where the page never hears the release.
   const stopPress = useRef<() => void>(undefined);
+  const configRef = useRef({ min, max, on, unit });
+  useLayoutEffect(() => {
+    configRef.current = { min, max, on, unit };
+  });
   const target = () => {
     const pane = handle.current?.parentElement ?? undefined;
     return on === "parent" ? (pane?.parentElement ?? undefined) : pane;
@@ -132,9 +142,13 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
   // Before the first paint, so a saved width never shows the default for a frame first. The parent
   // outlives the edge, so the property leaves with it.
   useLayoutEffect(() => {
-    const element = target();
+    const cfg = configRef.current;
+    const pane = handle.current?.parentElement ?? undefined;
+    const element = cfg.on === "parent" ? (pane?.parentElement ?? undefined) : pane;
     const stored = readStored(storageKey);
-    if (stored !== undefined) apply(Math.min(max, Math.max(min, stored)));
+    if (stored !== undefined && element) {
+      element.style.setProperty(property, `${Math.min(cfg.max, Math.max(cfg.min, stored))}${cfg.unit}`);
+    }
     return () => {
       // A pane that leaves mid-drag gets no pointerup: its markers leave with it.
       stopPress.current?.();
@@ -148,7 +162,6 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
       }
       element?.style.removeProperty(property);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the edge's place and key are fixed for its life
   }, [storageKey, property]);
   const scheduleApply = (state: NonNullable<typeof drag.current>) => {
     if (isPageHidden(state.doc)) {
@@ -185,7 +198,7 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
       writeStored(storageKey, state.value);
     }
     drag.current = undefined;
-    delete handle.current?.parentElement?.dataset.splitResizing;
+    setSplitResizing(handle.current?.parentElement, false);
     delete document.documentElement.dataset.splitResizing;
   };
   return (
@@ -236,7 +249,7 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
           }, doc);
         }
         drag.current = nextDrag;
-        pane.dataset.splitResizing = "";
+        setSplitResizing(pane, true);
         // The page's too: the resize cursor holds over the other pane and its frames while dragging.
         document.documentElement.dataset.splitResizing = "";
         // Its pointerup, pointercancel or lost capture, and also the window's blur or a move with no

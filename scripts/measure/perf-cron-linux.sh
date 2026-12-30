@@ -18,7 +18,7 @@ part="${1:-}"
 [ -n "$part" ] || { echo "usage: perf-cron-linux.sh PART" >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)"
 cd "$root" || { echo "perf-cron-linux.sh: no checkout" >&2; exit 2; }
-cache="${CMUX_CI_CACHE_DIR:-$HOME/.cache/cmux-ci}"
+cache="${CMUX_CI_CACHE_DIR:-${CI_SHARED_CACHE_DIR:-$HOME/.cache/cmux-ci}}"
 tools="$cache/tools"
 out="$root/artifacts/perf-cron-linux"
 work="$(mktemp -d)"

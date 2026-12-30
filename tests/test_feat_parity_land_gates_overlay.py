@@ -318,6 +318,35 @@ def _run_one_parallel_case(item):
         self.assertIn("routed land_gate steps: alpha-gate beta-gate", r.stdout)
         self.assertIn("land gates (alpha-gate beta-gate)", r.stdout)
 
+    def test_merge_conflict_exits_fast_without_worktree_checkout(self):
+        """In-memory git merge-tree detects a conflict immediately before checking out a worktree."""
+        # Create a conflicting change on a new base commit while HEAD modifies the same line.
+        tip_dir = Path(self.tmp.name) / "tip"
+        git(self.work, "clone", "-q", str(self.work), str(tip_dir))
+        git(tip_dir, "checkout", "-q", self.base)
+        (tip_dir / "app.txt").write_text("tip-conflict\n", encoding="utf-8")
+        git(tip_dir, "commit", "-q", "-am", "tip conflict")
+        tip_sha = git(tip_dir, "rev-parse", "HEAD").strip()
+        git(self.work, "fetch", "-q", str(tip_dir), tip_sha)
+
+        log_file = Path(self.tmp.name) / "git.log"
+        real_git = shutil.which("git")
+        assert real_git is not None
+        fake_bin = Path(self.tmp.name) / "fake-bin"
+        fake_bin.mkdir(exist_ok=True)
+        (fake_bin / "git").write_text(
+            f"#!/usr/bin/env bash\nprintf '%s\n' \"$*\" >> {log_file}\nexec {real_git} \"$@\"\n",
+            encoding="utf-8",
+        )
+        (fake_bin / "git").chmod(0o755)
+        env = {**os.environ, "CMUX_CI_STEP_GIT_BASE": "file:///nonexistent", "PATH": f"{fake_bin}:{os.environ['PATH']}"}
+        r = subprocess.run(["bash", str(SCRIPT), "land-gates", tip_sha], cwd=self.work, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAIL (conflict)", r.stdout)
+        git_calls = log_file.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(any("merge-tree --write-tree" in ln for ln in git_calls), git_calls)
+        self.assertFalse(any("worktree add" in ln for ln in git_calls), f"unexpected worktree add on conflict: {git_calls}")
+
 
 def _maybe_run_parallel() -> None:
     import concurrent.futures as _cf

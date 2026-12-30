@@ -124,12 +124,22 @@ class Unpop {
     this.rowRadius = radiusOf(row);
     const copy = copyText(source, this.from.width);
     // Each clamp's look first, then its copy's (reads before writes: one style pass).
-    const looks = [...source.querySelectorAll(".acpmux-queued-clamp")].map((clamp) => {
-      const look = getComputedStyle(clamp);
-      return CLAMP_LOOK.map((property) => [property, look.getPropertyValue(property)] as const);
-    });
-    for (const [index, clamp] of copy.querySelectorAll<HTMLElement>(".acpmux-queued-clamp").entries())
-      for (const [property, value] of looks[index] ?? []) clamp.style.setProperty(property, value);
+    const sourceClamps = source.querySelectorAll(".acpmux-queued-clamp");
+    if (sourceClamps.length > 0) {
+      const propCount = CLAMP_LOOK.length;
+      const values: string[] = [];
+      for (let i = 0; i < sourceClamps.length; i += 1) {
+        const look = getComputedStyle(sourceClamps[i]!);
+        for (let j = 0; j < propCount; j += 1) values.push(look.getPropertyValue(CLAMP_LOOK[j]!));
+      }
+      const copyClamps = copy.querySelectorAll<HTMLElement>(".acpmux-queued-clamp");
+      const count = Math.min(copyClamps.length, sourceClamps.length);
+      for (let i = 0; i < count; i += 1) {
+        const style = copyClamps[i]!.style;
+        const base = i * propCount;
+        for (let j = 0; j < propCount; j += 1) style.setProperty(CLAMP_LOOK[j]!, values[base + j]!);
+      }
+    }
     const list = row.closest<HTMLElement>(".acpmux-composer-queue") ?? undefined;
     const listHeight = list?.getBoundingClientRect().height ?? 0;
     this.layer = overlayLayer(row, "data-unpop-layer");

@@ -265,7 +265,7 @@ impl Hub {
                 let id = session.id.clone();
                 let _ = tokio::task::spawn_blocking(move || tee.forget(&id)).await;
             }
-            let deleted = self.store.delete(&session.id);
+            let deleted = crate::qos::off_worker(|| self.store.delete(&session.id));
             if deleted.is_err()
                 && let Some(tee) = self.book_tee()
             {

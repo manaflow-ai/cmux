@@ -18,18 +18,338 @@ cargo could not judge (exit 2) warns and passes: the runner's registry, not the 
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
+import http.client
+import json
 import os
+import platform
+import posixpath
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
+try:
+    import pwd
+except ImportError:  # Windows
+    pwd = None
 
 HERE = Path(__file__).resolve().parent
 LOCKS = HERE.parent / "cmux-next" / "cargo-locks.py"
 STALE = re.compile(r"^stale: (\S+): ")
 FIX = "python3 scripts/cmux-next/cargo-locks.py fix"
+
+_PRISM_SUBPROCESS_RUN = subprocess.run
+_PRISM_AC_SCOPE = "ci-cargo-locks"
+_PRISM_AC_SCHEMA = "cmux-fast-gate-cargo-locks/v1"
+_PRISM_AC_TTL_S = 604800
+_PRISM_CONNECT_TIMEOUT_S = 0.5
+_PRISM_IO_TIMEOUT_S = 2.0
+_PRISM_MAX_BODY_BYTES = 60000
+_PRISM_MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024
+_PRISM_HAS_BATCH_SIZE = 256
+_PRISM_MANIFEST_BASENAMES = frozenset(("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain"))
+_PRISM_CARGO_VERSION_CACHE: str | None = None
+
+
+class _PrismUnixConn(http.client.HTTPConnection):
+    def __init__(self, sock_path: str, timeout: float = _PRISM_IO_TIMEOUT_S) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self) -> None:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._sock_path)
+        self.sock = s
+
+
+def _prism_is_disabled(env: dict[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if e.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return True
+    if e.get("CMUX_PRISM_DAEMON", "").strip().lower() in ("0", "off", "false", "no"):
+        return True
+    if e.get("CMUX_CARGO_LOCKS_NO_PRISM_CACHE", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if e.get("CMUX_NEW_RED_ONLY_RECHECK_PATHS", "").strip():
+        return True
+    return False
+
+
+def _prism_probe_socket(path: str, timeout_s: float = _PRISM_CONNECT_TIMEOUT_S) -> bool:
+    if not path or not hasattr(socket, "AF_UNIX"):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def _prism_resolve_socket(env: dict[str, str] | None = None) -> str:
+    if not hasattr(socket, "AF_UNIX"):
+        return ""
+    e = os.environ if env is None else env
+    if _prism_is_disabled(e):
+        return ""
+    # Rule #0 (Yield-If-Set): preserve explicit PRISM_DAEMON_SOCKET, including "".
+    if "PRISM_DAEMON_SOCKET" in e:
+        explicit = e.get("PRISM_DAEMON_SOCKET", "").strip()
+        return explicit if (explicit and _prism_probe_socket(explicit)) else ""
+    candidates: list[str] = []
+    if e.get("CMUX_PRISMD_SOCKET"):
+        candidates.append(e["CMUX_PRISMD_SOCKET"].strip())
+    real_home = ""
+    if pwd is not None:
+        try:
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            real_home = ""
+    if real_home:
+        candidates.append(os.path.join(real_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    env_home = e.get("HOME", "")
+    if env_home and env_home != real_home:
+        candidates.append(os.path.join(env_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    candidates.append("/run/cmux-prismd/prismd.sock")
+    if e.get("XDG_RUNTIME_DIR"):
+        candidates.append(os.path.join(e["XDG_RUNTIME_DIR"], "cmux-prismd", "prismd.sock"))
+    seen: set[str] = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if _prism_probe_socket(candidate):
+            return candidate
+    return ""
+
+
+def _prism_ac_has(sock_path: str, digests: list[str]) -> set[str]:
+    if not sock_path or not digests:
+        return set()
+    present: set[str] = set()
+    scope_prefix = f"{_PRISM_AC_SCOPE}/"
+    unique = list(dict.fromkeys(digests))
+    for i in range(0, len(unique), _PRISM_HAS_BATCH_SIZE):
+        chunk = unique[i : i + _PRISM_HAS_BATCH_SIZE]
+        body = json.dumps({"keys": [f"{scope_prefix}{d}" for d in chunk]}).encode("utf-8")
+        conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+        try:
+            conn.request(
+                "POST",
+                "/v1/ac/has",
+                body=body,
+                headers={"Content-Type": "application/json", "Content-Length": str(len(body)), "Connection": "close"},
+            )
+            resp = conn.getresponse()
+            raw = resp.read(262144)
+            if resp.status != 200:
+                continue
+            data = json.loads(raw.decode("utf-8"))
+            raw_present = data.get("present") if isinstance(data, dict) else None
+            if isinstance(raw_present, list):
+                for item in raw_present:
+                    if not isinstance(item, str):
+                        continue
+                    present.add(item[len(scope_prefix):] if item.startswith(scope_prefix) else item)
+        except Exception:  # noqa: BLE001 - fail-open local cache
+            continue
+        finally:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+    return present
+
+
+def _prism_ac_get(sock_path: str, digest_hex: str) -> tuple[int, set[str], str] | None:
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_AC_SCOPE}/{digest_hex}", headers={"Connection": "close"})
+        resp = conn.getresponse()
+        raw = resp.read(_PRISM_MAX_BODY_BYTES + 16384)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict) or data.get("schema") != _PRISM_AC_SCHEMA:
+            return None
+        code = data.get("code")
+        stale_list = data.get("stale")
+        b64 = data.get("output_zlib_b64")
+        if code not in (0, 1) or isinstance(code, bool):
+            return None
+        if not isinstance(stale_list, list) or not all(isinstance(x, str) for x in stale_list):
+            return None
+        if not isinstance(b64, str):
+            return None
+        compressed = base64.b64decode(b64.encode("ascii"), validate=True)
+        dobj = zlib.decompressobj()
+        decompressed = dobj.decompress(compressed, _PRISM_MAX_DECOMPRESSED_BYTES + 1)
+        if len(decompressed) > _PRISM_MAX_DECOMPRESSED_BYTES or not dobj.eof:
+            return None
+        return code, set(stale_list), decompressed.decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_ac_put(sock_path: str, digest_hex: str, code: int, stale: set[str], output: str) -> bool:
+    if code not in (0, 1):
+        return False
+    try:
+        compressed = zlib.compress(output.encode("utf-8", errors="replace"), level=6)
+        payload = {
+            "schema": _PRISM_AC_SCHEMA,
+            "code": code,
+            "stale": sorted(stale),
+            "output_zlib_b64": base64.b64encode(compressed).decode("ascii"),
+        }
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    except Exception:  # noqa: BLE001
+        return False
+    if len(body) > _PRISM_MAX_BODY_BYTES:
+        return False
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_AC_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_AC_TTL_S),
+                "Connection": "close",
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_git(repo: Path, *args: str) -> str | None:
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _prism_repo_is_clean(repo: Path) -> bool:
+    if not (repo / ".git").exists():
+        return False
+    status = _prism_git(repo, "status", "--porcelain", "--untracked-files=normal")
+    return status == ""
+
+
+def _prism_cargo_version() -> str:
+    global _PRISM_CARGO_VERSION_CACHE
+    if _PRISM_CARGO_VERSION_CACHE is not None:
+        return _PRISM_CARGO_VERSION_CACHE
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["cargo", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        _PRISM_CARGO_VERSION_CACHE = proc.stdout.strip() if proc.returncode == 0 else "unknown"
+    except (OSError, subprocess.SubprocessError):
+        _PRISM_CARGO_VERSION_CACHE = "unknown"
+    return _PRISM_CARGO_VERSION_CACHE
+
+
+def _prism_is_cargo_manifest_path(rel: str) -> bool:
+    base = posixpath.basename(rel)
+    if base in _PRISM_MANIFEST_BASENAMES:
+        return True
+    return rel in (".cargo/config.toml", ".cargo/config") or rel.endswith(("/.cargo/config.toml", "/.cargo/config"))
+
+
+def _prism_build_lock_key(repo: Path, rev: str, script: Path) -> str | None:
+    """Compute a content-addressed prismd AC key over every Cargo manifest/lock/toolchain in REV.
+
+    Fails closed (returns None) if REV has no tracked Cargo.toml or Cargo.lock, or if the
+    checker script / runner cannot be hashed.
+    """
+    if not rev:
+        return None
+    try:
+        script_sha = hashlib.sha256(script.read_bytes()).hexdigest()
+        runner_sha = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
+    except OSError:
+        return None
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["git", "-C", str(repo), "ls-tree", "-r", "-z", rev],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    manifests: list[list[str]] = []
+    has_cargo_file = False
+    for rec in proc.stdout.split(b"\0"):
+        if not rec:
+            continue
+        tab = rec.find(b"\t")
+        if tab <= 0:
+            return None
+        meta = rec[:tab].decode("ascii", "replace").split()
+        if len(meta) < 3:
+            return None
+        rel = os.fsdecode(rec[tab + 1 :])
+        if _prism_is_cargo_manifest_path(rel):
+            manifests.append([rel, meta[0], meta[2]])
+            if posixpath.basename(rel) in ("Cargo.toml", "Cargo.lock"):
+                has_cargo_file = True
+    if not has_cargo_file:
+        return None
+    manifests.sort()
+    key_doc = {
+        "schema": _PRISM_AC_SCHEMA,
+        "manifests": manifests,
+        "script_sha256": script_sha,
+        "runner_sha256": runner_sha,
+        "cargo_version": _prism_cargo_version(),
+        "platform": sys.platform,
+        "arch": platform.machine(),
+    }
+    return hashlib.sha256(
+        json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def stale_locks(repo: Path, base: str, deadline: float, script: Path = LOCKS) -> tuple[int, set[str], str]:
@@ -63,20 +383,70 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", required=True, help="the merge's first parent (the base it was merged with)")
     parser.add_argument("--deadline", type=float, default=240, help="seconds each cargo-locks check may take")
     parser.add_argument("--script", type=Path, default=LOCKS, help=argparse.SUPPRESS)
+    parser.add_argument("--no-prism-cache", action="store_true",
+                        help="disable local prismd action cache lookups and writes")
     args = parser.parse_args(argv)
     repo = args.repo.resolve()
     annotate = "::error title=stale Cargo.lock::" if os.environ.get("GITHUB_ACTIONS") == "true" else "error: "
     warn = "::warning title=stale Cargo.lock::" if os.environ.get("GITHUB_ACTIONS") == "true" else "warning: "
 
-    code, stale, output = stale_locks(repo, args.base, args.deadline, args.script)
-    print(output, end="" if output.endswith("\n") else "\n")
+    prism_sock = "" if args.no_prism_cache else _prism_resolve_socket()
+    head_sha = ""
+    head_key: str | None = None
+    base_key: str | None = None
+    prism_present: set[str] = set()
+    if prism_sock and (repo / ".git").exists():
+        if _prism_repo_is_clean(repo):
+            head_sha = _prism_git(repo, "rev-parse", "--verify", "HEAD^{commit}") or ""
+            if head_sha:
+                head_key = _prism_build_lock_key(repo, head_sha, args.script)
+        base_sha = _prism_git(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}") or ""
+        if base_sha:
+            base_key = _prism_build_lock_key(repo, base_sha, args.script)
+        probe_keys = [k for k in (head_key, base_key) if k]
+        if probe_keys:
+            prism_present = _prism_ac_has(prism_sock, probe_keys)
+
+    head_cached = False
+    cached_head = _prism_ac_get(prism_sock, head_key) if (head_key and head_key in prism_present) else None
+    if cached_head is not None:
+        code, stale, output = cached_head
+        head_cached = True
+    else:
+        code, stale, output = stale_locks(repo, args.base, args.deadline, args.script)
+        if (
+            head_key
+            and code in (0, 1)
+            and _prism_git(repo, "rev-parse", "--verify", "HEAD^{commit}") == head_sha
+            and _prism_repo_is_clean(repo)
+        ):
+            if _prism_ac_put(prism_sock, head_key, code, stale, output):
+                prism_present.add(head_key)
+
+    if output:
+        print(output, end="" if output.endswith("\n") else "\n")
+    if head_cached:
+        print("fast_gate_cargo_locks: merge check cached (prismd)")
     if code == 0:
         return 0
     if code not in (0, 1):
         print(f"{warn}cargo locks: a workspace could not be judged on this runner (exit {code}, the unchecked: lines "
               "above); not this change's red")
         return 0
-    before = base_stale(repo, args.base, args.deadline, args.script)
+
+    before: set[str] | None = None
+    base_cached = False
+    cached_base = _prism_ac_get(prism_sock, base_key) if (base_key and base_key in prism_present) else None
+    if cached_base is not None:
+        _, before, _ = cached_base
+        base_cached = True
+    else:
+        before = base_stale(repo, args.base, args.deadline, args.script)
+        if base_key and before is not None:
+            _prism_ac_put(prism_sock, base_key, 1 if before else 0, before, "")
+    if base_cached:
+        print("fast_gate_cargo_locks: base check cached (prismd)")
+
     if before is None:
         print(f"{warn}cargo locks: the base {args.base[:12]} could not be checked, so every stale lock here counts")
         before = set()

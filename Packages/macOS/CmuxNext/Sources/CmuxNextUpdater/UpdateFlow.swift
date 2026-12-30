@@ -1,3 +1,4 @@
+import CmuxNextWebUpdates
 import Foundation
 
 /// The install gate over Sparkle's flow (R114, SIDEBAR-FOOTER-MINIMAL):

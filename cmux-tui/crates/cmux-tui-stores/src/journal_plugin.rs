@@ -82,8 +82,10 @@ impl JournalPluginChild {
                 // The child is placed in a fresh process group before exec.
                 // A negative pid addresses that group, including helpers that
                 // inherited it from the plugin.
-                unsafe {
-                    libc::kill(-self.process_group_id, libc::SIGKILL);
+                if let Some(pgid) = self.process_group_id.checked_neg() {
+                    unsafe {
+                        libc::kill(pgid, libc::SIGKILL);
+                    }
                 }
             }
         }
@@ -728,7 +730,7 @@ fn note_child_failure(
     state.failures = state.failures.saturating_add(1);
     state.restarts = state.restarts.saturating_add(1);
     let delay = restart_delay(state.failures);
-    state.restart_at = Some(now + delay);
+    state.restart_at = Some(now.checked_add(delay).unwrap_or(now));
     JournalPluginRestart { restarts: state.restarts, failures: state.failures, delay }
 }
 

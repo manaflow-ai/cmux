@@ -37,11 +37,17 @@ pub fn masked(msg: &Message) -> Option<Message> {
         Message::Notification { method, params: Some(params) }
             if method != method::SESSION_UPDATE && method != method::MUX_EVENT =>
         {
+            if !needs_mask(params) {
+                return None;
+            }
             let mut params = params.clone();
             mask_text(&mut params)
                 .then(|| Message::Notification { method: method.clone(), params: Some(params) })
         }
         Message::Response { id, result: Some(result), error } => {
+            if !needs_mask(result) {
+                return None;
+            }
             let mut result = result.clone();
             mask_text(&mut result).then(|| Message::Response {
                 id: id.clone(),
@@ -56,6 +62,9 @@ pub fn masked(msg: &Message) -> Option<Message> {
 /// A session row (a summary) as a peer reads it; None when nothing in it changed. What
 /// `session_patch.rs` diffs for a peer, so a patch carries only masked text.
 pub fn masked_row(row: &Value) -> Option<Value> {
+    if !needs_mask(row) {
+        return None;
+    }
     let mut row = row.clone();
     mask_text(&mut row).then_some(row)
 }
@@ -127,16 +136,107 @@ fn is_summary(v: &Value) -> bool {
     SUMMARY_KEYS.iter().all(|k| v.get(*k).is_some())
 }
 
+/// Read-only pre-check matching [`mask_text`] with zero `Value` or `String` allocations on clean
+/// rows/messages (the common case for peer fan-out).
+fn needs_mask(v: &Value) -> bool {
+    match v {
+        Value::Array(items) => items.iter().any(needs_mask),
+        Value::Object(map) => {
+            if SUMMARY_KEYS.iter().all(|k| map.contains_key(*k)) {
+                if map.contains_key("stuckError")
+                    || map.contains_key("stuckSince")
+                    || ["title", "lastPrompt", "preview"]
+                        .iter()
+                        .any(|key| field_needs_mask(map.get(*key)))
+                    || field_needs_mask(map.get("lastMessage").and_then(|m| m.get("text")))
+                    || field_needs_mask(map.get("waitingPrompt"))
+                    || map.get("turn").is_some_and(|turn| {
+                        field_needs_mask(turn.get("prompt"))
+                            || field_needs_mask(turn.get("activity"))
+                    })
+                    || field_needs_mask(map.get("lastTurn").and_then(|t| t.get("errorText")))
+                    || map
+                        .get("queue")
+                        .and_then(Value::as_array)
+                        .is_some_and(|q| q.iter().any(|item| field_needs_mask(item.get("prompt"))))
+                    || map
+                        .get("coldArchive")
+                        .and_then(|cold| cold.get("last"))
+                        .and_then(Value::as_array)
+                        .is_some_and(|last| {
+                            last.iter().any(|msg| field_needs_mask(msg.get("text")))
+                        })
+                {
+                    return true;
+                }
+            } else if map.contains_key("attention") || map.contains_key("turns") {
+                if field_needs_mask(map.get("title")) || field_needs_mask(map.get("preview")) {
+                    return true;
+                }
+            } else if map.get("_meta").and_then(|m| m.get("acpmux")).is_some_and(is_summary)
+                && field_needs_mask(map.get("title"))
+            {
+                return true;
+            }
+            map.values().any(needs_mask)
+        }
+        _ => false,
+    }
+}
+
+fn is_long_text(text: &str) -> bool {
+    // Byte length is an upper bound on char count, skipping the char walk for >99% of fields.
+    text.len() > PEER_TEXT_CHARS && text.chars().nth(PEER_TEXT_CHARS).is_some()
+}
+
+fn field_needs_mask(field: Option<&Value>) -> bool {
+    let Some(Value::String(text)) = field else { return false };
+    is_long_text(text) || !crate::secret_scan::find(text).is_empty()
+}
+
+fn apply_found(text: &str, found: &[crate::secret_scan::Found]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for f in found {
+        out.push_str(text.get(at..f.range.start).unwrap_or_default());
+        out.push('[');
+        out.push_str(f.label);
+        out.push(']');
+        at = f.range.end;
+    }
+    out.push_str(text.get(at..).unwrap_or_default());
+    out
+}
+
 fn mask_field(field: Option<&mut Value>) -> bool {
     let Some(Value::String(text)) = field else { return false };
-    let long = text.chars().nth(PEER_TEXT_CHARS).is_some();
-    let head: String =
-        if long { text.chars().take(PEER_SCAN_CHARS).collect() } else { text.clone() };
-    let mut masked = crate::secret_scan::mask(&head);
-    if long {
-        masked = masked.chars().take(PEER_TEXT_CHARS).collect();
-        masked.push('…');
+    if !is_long_text(text) {
+        let found = crate::secret_scan::find(text);
+        if found.is_empty() {
+            return false;
+        }
+        let masked = apply_found(text, &found);
+        if masked == *text {
+            return false;
+        }
+        *text = masked;
+        return true;
     }
+    let scan_end = text.char_indices().nth(PEER_SCAN_CHARS).map_or(text.len(), |(idx, _)| idx);
+    let head = text.get(..scan_end).unwrap_or(text);
+    let found = crate::secret_scan::find(head);
+    let mut masked = if found.is_empty() {
+        let cut = head.char_indices().nth(PEER_TEXT_CHARS).map_or(head.len(), |(idx, _)| idx);
+        let mut out = String::with_capacity(cut + '…'.len_utf8());
+        out.push_str(head.get(..cut).unwrap_or(head));
+        out
+    } else {
+        let mut out = apply_found(head, &found);
+        let cut = out.char_indices().nth(PEER_TEXT_CHARS).map_or(out.len(), |(idx, _)| idx);
+        out.truncate(cut);
+        out
+    };
+    masked.push('…');
     if masked == *text {
         return false;
     }
