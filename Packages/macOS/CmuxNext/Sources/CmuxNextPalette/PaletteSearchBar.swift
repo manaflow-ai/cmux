@@ -312,7 +312,7 @@ final class PaletteScopeBarView: NSView {
     private var buttons: [PaletteClickView] = []
     private var labels: [PaletteLabel] = []
     private var selected: PaletteScopeSegment?
-    private var lastTrackRect: NSRect = .zero
+    private var lastTrackRect: NSRect = .zero; private(set) var cachedTrackPath: (rect: NSRect, radius: CGFloat, path: CGPath)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -372,7 +372,8 @@ final class PaletteScopeBarView: NSView {
         for (index, button) in buttons.enumerated() {
             let bFrame = pixelAligned(NSRect(x: track.minX + inset + width * CGFloat(index), y: track.minY + inset, width: width, height: track.height - inset * 2))
             if button.frame != bFrame { button.frame = bFrame }
-            button.fillCornerRadius = PaletteLayout.nestedCornerRadius(in: trackRadius, inset: inset, fitting: button.bounds.size)
+            let r = PaletteLayout.nestedCornerRadius(in: trackRadius, inset: inset, fitting: button.bounds.size)
+            if button.fillCornerRadius != r { button.fillCornerRadius = r }
             let lFrame = button.pixelAligned(NSRect(x: 0, y: (button.bounds.height - labelHeight) / 2, width: button.bounds.width, height: labelHeight))
             if labels[index].frame != lFrame { labels[index].frame = lFrame }
         }
@@ -383,9 +384,11 @@ final class PaletteScopeBarView: NSView {
         let track = trackRect
         guard track.width > 0, track.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let radius = max(0, min(PaletteLayout.nestedCornerRadius(inset: PaletteLayout.horizontalPadding, fitting: track.size), min(track.width, track.height) / 2))
+        if cachedTrackPath?.rect != track || cachedTrackPath?.radius != radius {
+            cachedTrackPath = (track, radius, CGPath(roundedRect: track, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        }
         ctx.setFillColor(performWithTheme { Palette.hoverFill.cgColor })
-        ctx.addPath(CGPath(roundedRect: track, cornerWidth: radius, cornerHeight: radius, transform: nil))
-        ctx.fillPath()
+        if let path = cachedTrackPath?.path { ctx.addPath(path); ctx.fillPath() }
     }
 
     override func viewDidChangeEffectiveAppearance() {

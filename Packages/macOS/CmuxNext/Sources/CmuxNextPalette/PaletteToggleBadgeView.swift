@@ -53,6 +53,7 @@ final class PaletteToggleBadgeView: NSView {
 
     private var cachedWordMetrics: WordMetrics?
     private var cachedCheck: (key: CheckKey, image: NSImage)?
+    private(set) var cachedPillPath: (rect: NSRect, radius: CGFloat, path: CGPath)?
 
     private func wordMetrics() -> WordMetrics {
         let font = Typography.caption
@@ -143,8 +144,10 @@ final class PaletteToggleBadgeView: NSView {
             if isOn { ctx.setFillColor(Palette.accentFill.cgColor) } else { ctx.setFillColor(Palette.hoverFill.cgColor) }
             let radius = max(0, min(height / 2, min(rect.width, rect.height) / 2))
             if radius > 0 {
-                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-                ctx.fillPath()
+                if cachedPillPath?.rect != rect || cachedPillPath?.radius != radius {
+                    cachedPillPath = (rect, radius, CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                }
+                if let path = cachedPillPath?.path { ctx.addPath(path); ctx.fillPath() }
             } else {
                 ctx.fill(rect)
             }
