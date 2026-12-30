@@ -23,13 +23,18 @@ export type NowPlayingTrack = {
   labels: { play: string; pause: string; previous: string; next: string };
 };
 
+const EMPTY_LABELS: Partial<NowPlayingTrack["labels"]> = {};
 let track: NowPlayingTrack | null = null;
 const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
   if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
   const snapshot = listenersSnapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
@@ -48,7 +53,7 @@ export function setNowPlaying(value: unknown): void {
   if (!raw || typeof raw !== "object" || typeof raw.title !== "string" || !raw.title) {
     track = null;
   } else {
-    const labels = (raw.labels ?? {}) as Partial<NowPlayingTrack["labels"]>;
+    const labels = (raw.labels ?? EMPTY_LABELS) as Partial<NowPlayingTrack["labels"]>;
     const position = finite(raw.position);
     const duration = finite(raw.duration);
     const next: NowPlayingTrack = {

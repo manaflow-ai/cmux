@@ -29,6 +29,7 @@ const REQUIRED_DIFF_GIT_OPS: readonly string[] = [
   DIFF_GIT_OPS.push,
 ];
 const EMPTY_PATHS: ReadonlySet<string> = new Set();
+const NOOP = () => {};
 
 /** The viewer's git, when the host lists every op it needs; undefined otherwise.
  *  Stage/unstage are optional so remote diffs can offer Commit and Push without local staging. */
@@ -39,17 +40,17 @@ export function diffGitSource(page: PageClient | null, ops: readonly string[] | 
   }
   installGitStrings();
   const call = (op: string, params: Record<string, unknown> = {}) => page.call<unknown>(op, params);
-  const canStage = ops.includes(DIFF_GIT_OPS.stage) && ops.includes(DIFF_GIT_OPS.unstage);
-  return {
+  const source: ChangesSource = {
     diff: (scope) => call(DIFF_GIT_OPS.diff, { scope }),
     status: () => call(DIFF_GIT_OPS.status),
     commit: (params) => call(DIFF_GIT_OPS.commit, params),
     push: (params) => call(DIFF_GIT_OPS.push, params),
-    ...(canStage
-      ? { stage: (paths, unstage) => call(unstage ? DIFF_GIT_OPS.unstage : DIFF_GIT_OPS.stage, { paths }) }
-      : {}),
-    ...(ops.includes(DIFF_GIT_OPS.pullRequest) ? { pullRequest: () => call(DIFF_GIT_OPS.pullRequest) } : {}),
   };
+  if (ops.includes(DIFF_GIT_OPS.stage) && ops.includes(DIFF_GIT_OPS.unstage)) {
+    source.stage = (paths, unstage) => call(unstage ? DIFF_GIT_OPS.unstage : DIFF_GIT_OPS.stage, { paths });
+  }
+  if (ops.includes(DIFF_GIT_OPS.pullRequest)) source.pullRequest = () => call(DIFF_GIT_OPS.pullRequest);
+  return source;
 }
 
 /// A file header's Stage (Unstaged, Uncommitted: the branch against HEAD, and Branch, as the
@@ -74,7 +75,7 @@ export function useDiffStageAction(
       .then((value) => {
         if (current) setWorkTree({ generation, paths: changedPaths(value) });
       })
-      .catch(() => {});
+      .catch(NOOP);
     return () => {
       current = false;
     };
@@ -83,15 +84,16 @@ export function useDiffStageAction(
   if (!stage || !shown) return undefined;
   if (!unstage && shown.kind !== "unstaged" && shown.kind !== "branch") return undefined;
   const paths = workTree?.generation === generation ? workTree.paths : undefined;
-  return {
+  const action: { label: string; run: (path: string) => void; offers?: (path: string) => boolean } = {
     label: translate(unstage ? "changes.unstageFile" : "changes.stageFile"),
     run: (path) =>
       void stage([path], unstage).then(
         () => latest.current.staged(),
         () => latest.current.failed(translate("changes.stageFailed")),
       ),
-    ...(committedToo ? { offers: (path: string) => paths?.has(path) === true } : {}),
   };
+  if (committedToo) action.offers = (path: string) => paths?.has(path) === true;
+  return action;
 }
 
 /// The paths a `git.diff` read names.

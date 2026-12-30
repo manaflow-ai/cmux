@@ -19,7 +19,7 @@ impl Terminal {
         let scrollbar = self.scrollbar()?;
         let (_, cursor_y) = self.cursor_position()?;
         let active_top = scrollbar.total.checked_sub(u64::from(self.rows()))?;
-        let cursor_row = active_top + u64::from(cursor_y);
+        let cursor_row = active_top.saturating_add(u64::from(cursor_y));
         let lowest = cursor_row.saturating_sub(u64::from(max_rows));
         let cols = self.cols();
         let mut first: Option<(u16, u64)> = None;
@@ -48,7 +48,7 @@ impl Terminal {
             if row <= lowest {
                 break;
             }
-            row -= 1;
+            row = row.saturating_sub(1);
         }
         self.selection_text_absolute(first?, last?)
     }

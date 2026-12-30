@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type CSSProperties,
+} from "react";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { setAppLanguage } from "../../shared/appLanguage";
 import type { Strings } from "../../shared/i18n";
@@ -69,7 +78,9 @@ export function ImmersiveSplashEntry({
   const needsFullStages =
     handedOff || (state.surface === "overlay" && state.stageIndex !== 0 && state.stageIndex !== 1);
   const needsFullStagesRef = useRef(needsFullStages);
-  needsFullStagesRef.current = needsFullStages;
+  useLayoutEffect(() => {
+    needsFullStagesRef.current = needsFullStages;
+  }, [needsFullStages]);
   const ActiveFullRoot = FullRoot ?? cachedFullRoot;
   const showingFullRoot = needsFullStages && ActiveFullRoot !== null;
 

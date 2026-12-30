@@ -7,6 +7,7 @@
                                                     to the peer and back LAPS times; one "MMM " JSON line per move and
                                                     matrix.md with p50/p95/n/fail, each stage's p50 and the slowest three
 """
+from __future__ import annotations
 import argparse
 import http.server
 import json

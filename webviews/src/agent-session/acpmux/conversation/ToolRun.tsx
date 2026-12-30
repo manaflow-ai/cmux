@@ -95,15 +95,19 @@ export function ToolRun({
   const list = useId();
   // Read once per run: the row draws again only when its version moves (App.tsx ToolActivityRow),
   // and then only a new list of calls counts again.
-  const { summary, main, failures } = useMemo(
-    () => ({
+  const { summary, main, failures } = useMemo(() => {
+    // A failed call never hides behind the summary: the line counts it, as a group's line does.
+    let failedCount = 0;
+    for (let i = 0; i < items.length; i += 1) {
+      const tool = items[i]!.tool;
+      if (tool && countsFailed(tool)) failedCount += 1;
+    }
+    return {
       summary: toolRunSummary(t, items),
       main: isMixedToolRun(items) ? ("mixed" as const) : mainToolRunCategory(items),
-      // A failed call never hides behind the summary: the line counts it, as a group's line does.
-      failures: items.filter((item) => item.tool && countsFailed(item.tool)).length,
-    }),
-    [t, items],
-  );
+      failures: failedCount,
+    };
+  }, [t, items]);
   // The lines the run's edits added and removed, on its summary line as Claude Code desktop puts
   // them (Leo 2026-10-30: "i like claude code they put the number overarching too").
   const totals = useEditTotals(items);

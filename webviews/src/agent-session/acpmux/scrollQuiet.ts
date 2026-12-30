@@ -183,7 +183,7 @@ let shared: ScrollQuiet | undefined;
 /// The page's own, made on first use; none where there is no window (tests without a DOM, workers).
 export function pageScrollQuiet(): ScrollQuiet | undefined {
   if (typeof window === "undefined") return undefined;
-  shared ??= createScrollQuiet();
+  if (!shared) shared = createScrollQuiet();
   return shared;
 }
 

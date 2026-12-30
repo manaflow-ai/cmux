@@ -7,6 +7,13 @@
 # Each round is a fresh install and a fresh home (a cold launch, the first browser tab of the launch).
 # Prints STEP, PING, SAMPLE and SUMMARY lines and each sample's heaviest main-thread frames; report.tgz keeps it all.
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 cd "$(dirname "$0")/../.." || exit 3
 out="$PWD/.build/codex-login-hang"
 rm -rf "$out" && mkdir -p "$out" && chmod 0777 "$out"
@@ -23,7 +30,7 @@ dmg="$(curl -fsSL --proto '=https' --retry 3 --retry-all-errors -H "Cache-Contro
   | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
 [[ "$dmg" == https://* ]] || { echo "CLH no nightly DMG in the feed"; exit 3; }
 echo "CLH dmg $dmg"
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-codex-login-hang/1 -o "$out/in.dmg" "$dmg" || { echo "CLH download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$out/in.dmg" "cmux-codex-login-hang/1" "CLH" || { echo "CLH download failed"; exit 3; }
 swiftc -O -o "$out/ax-press" scripts/cmux-next/ax-press.swift >"$out/swiftc.log" 2>&1 || { echo "CLH ax-press build failed"; cat "$out/swiftc.log"; exit 3; }
 echo "CLH ax grant: $("$out/ax-press" 1 trusted)"
 
