@@ -47,7 +47,7 @@ import socket
 import stat
 import subprocess
 import sys
-from typing import Iterable, Mapping
+from typing import Collection, Iterable, Mapping
 import zlib
 
 try:
@@ -93,6 +93,14 @@ _GLOBAL_RUNNER_SCRIPTS = (
     "scripts/ci/focused_tests.py",
     "scripts/ci/webviews_test_results.py",
     "scripts/ci/webviews_test_shards.py",
+)
+_WEBVIEWS_OVERLAY_SCRIPTS = frozenset(
+    _GLOBAL_RUNNER_SCRIPTS
+    + (
+        "scripts/ci/ci_process_tree.py",
+        "scripts/ci/ensure-web-bundles.sh",
+        "scripts/ci/hashlib.sh",
+    )
 )
 
 _GLOBAL_WEBVIEW_CONFIGS = (
@@ -229,11 +237,16 @@ def _is_pycache_rel(rel: str) -> bool:
     return "__pycache__" in parts or parts[-1].endswith((".pyc", ".pyo"))
 
 
-def _repo_state(repo: Path) -> tuple[str, str] | None:
+def _repo_state(
+    repo: Path,
+    *,
+    relevant_paths: Collection[str] | None = _WEBVIEWS_OVERLAY_SCRIPTS,
+) -> tuple[str, str] | None:
     """Return ``(head_tree_oid, overlay_digest)`` or ``None`` if repo is dirty/invalid.
 
-    ``overlay_digest`` is ``""`` when clean, or a sha256 digest when ONLY ci-stable
-    overlay roots (``scripts/ci``, ``tests``) have modified/untracked/deleted regular files.
+    ``overlay_digest`` is ``""`` when clean (or when only unrelated overlay files are dirty
+    under ``relevant_paths``), or a sha256 digest when ONLY ci-stable overlay roots
+    (``scripts/ci``, ``tests``) have modified/untracked/deleted regular files (no symlinks).
     """
     if not (repo / ".git").exists():
         return None
@@ -287,7 +300,9 @@ def _repo_state(repo: Path) -> tuple[str, str] | None:
     except OSError:
         return None
 
+    relevant_set = None if relevant_paths is None else frozenset(relevant_paths)
     verified_parents: set[str] = set()
+    hashed_any = False
     h = hashlib.sha256()
     for rel in sorted(records):
         code = records[rel]
@@ -302,15 +317,20 @@ def _repo_state(repo: Path) -> tuple[str, str] | None:
                 return None
             verified_parents.add(parent_rel)
         full = os.path.join(str(repo), rel)
+        in_scope = relevant_set is None or rel in relevant_set
         try:
             st = os.lstat(full)
         except FileNotFoundError:
-            h.update(f"D\0{code}\0{rel}\0".encode("utf-8"))
+            if in_scope:
+                hashed_any = True
+                h.update(f"D\0{code}\0{rel}\0".encode("utf-8"))
             continue
         except OSError:
             return None
         if not stat.S_ISREG(st.st_mode):
             return None
+        if not in_scope:
+            continue
         fh = hashlib.sha256()
         try:
             with open(full, "rb") as f:
@@ -321,8 +341,9 @@ def _repo_state(repo: Path) -> tuple[str, str] | None:
                     fh.update(chunk)
         except OSError:
             return None
+        hashed_any = True
         h.update(f"F\0{code}\0{rel}\0{fh.hexdigest()}\0".encode("utf-8"))
-    return head_tree, h.hexdigest()
+    return head_tree, (h.hexdigest() if hashed_any else "")
 
 
 def _detect_bun_version() -> str | None:

@@ -1342,6 +1342,108 @@ class WorktreeCheckoutAndCleanupTests(unittest.TestCase):
             self.assertIn("core.fsync=none", ln)
         self.assertIn("worktree prune", gr)
 
+
+class Wave4OverlayScopingTests(unittest.TestCase):
+    def test_hash_tree_ignores_pycache_and_scoped_command_survives_unrelated_overlay_churn(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="nro-w4-") as td:
+            root = Path(td)
+            stable = root / "ci_stable"
+            (stable / "scripts" / "ci" / "__pycache__").mkdir(parents=True)
+            (stable / "tests").mkdir(parents=True)
+            (stable / "staged").mkdir(parents=True)
+            (stable / "scripts" / "ci" / "fast_gate_cargo_locks.py").write_text("# v1\n", encoding="utf-8")
+            (stable / "scripts" / "ci" / "staged_tests.py").write_text("# v1\n", encoding="utf-8")
+            (stable / "scripts" / "ci" / "unrelated.py").write_text("u = 1\n", encoding="utf-8")
+            (stable / "tests" / "test_unrelated.py").write_text("t = 1\n", encoding="utf-8")
+            (stable / "infra-only.txt").write_text("", encoding="utf-8")
+            (stable / "scripts" / "ci" / "__pycache__" / "foo.cpython-312.pyc").write_bytes(b"pyc1")
+
+            repo = root / "repo"
+            repo.mkdir()
+            env = {
+                "CMUX_CI_STABLE_ROOT": str(stable),
+                "CMUX_LAND_GATE_WORKTREE": os.path.realpath(str(repo)),
+            }
+
+            d1 = base_cache.compute_overlay_digest(repo, env)
+            self.assertIsNotNone(d1)
+            (stable / "scripts" / "ci" / "__pycache__" / "foo.cpython-312.pyc").write_bytes(b"pyc2-changed")
+            d2 = base_cache.compute_overlay_digest(repo, env)
+            self.assertEqual(d1, d2)
+
+            scoped = base_cache._command_scoped_overlay_paths(
+                ["python3", "scripts/ci/fast_gate_cargo_locks.py", "--base", "abc"],
+                python_reader=False,
+            )
+            self.assertIsNotNone(scoped)
+            s1 = base_cache.compute_overlay_digest(repo, env, relevant_paths=scoped)
+            (stable / "scripts" / "ci" / "unrelated.py").write_text("u = 2\n", encoding="utf-8")
+            (stable / "tests" / "test_unrelated.py").write_text("t = 2\n", encoding="utf-8")
+            s2 = base_cache.compute_overlay_digest(repo, env, relevant_paths=scoped)
+            self.assertEqual(s1, s2, "unrelated overlay churn must not bust scoped command base cache")
+
+            (stable / "scripts" / "ci" / "fast_gate_cargo_locks.py").write_text("# v2\n", encoding="utf-8")
+            s3 = base_cache.compute_overlay_digest(repo, env, relevant_paths=scoped)
+            self.assertNotEqual(s2, s3, "mutating scoped command script must invalidate")
+
+            self.assertIsNone(
+                base_cache._command_scoped_overlay_paths(
+                    ["python3", "scripts/ci/python_tests_reading_changes.py"],
+                    python_reader=True,
+                )
+            )
+            self.assertIsNone(
+                base_cache._command_scoped_overlay_paths(
+                    ["python3", "scripts/ci/unknown_tool.py"],
+                    python_reader=False,
+                )
+            )
+
+    def test_python_lane_shell_guards_and_ci_guards_ignore_pycache_and_scope_overlay_scan(self) -> None:
+        import run_ci_guards
+        import run_python_test_lane
+        import shell_guards_reading_changes
+
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="ovl-scan-w4-") as td:
+            repo = Path(td) / "repo"
+            (repo / "scripts" / "ci" / "__pycache__").mkdir(parents=True)
+            (repo / "tests" / "__pycache__").mkdir(parents=True)
+            (repo / "scripts" / "ci" / "a.py").write_text("a = 1\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "b.py").write_text("b = 1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "scripts/ci/a.py", "scripts/ci/b.py"], check=True)
+            subprocess.run(
+                [
+                    "git", "-C", str(repo),
+                    "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "init",
+                ],
+                check=True,
+            )
+            (repo / "scripts" / "ci" / "__pycache__" / "a.cpython-312.pyc").write_bytes(b"pyc")
+            (repo / "tests" / "__pycache__" / "t.cpython-312.pyc").write_bytes(b"pyc")
+            self.assertEqual(run_python_test_lane._prism_overlay_scan(repo), {})
+            self.assertEqual(shell_guards_reading_changes._prism_overlay_scan(repo), {})
+            self.assertEqual(run_ci_guards._prism_overlay_scan(repo), {})
+
+            (repo / "scripts" / "ci" / "b.py").write_text("b = 2\n", encoding="utf-8")
+            scan = run_ci_guards._prism_overlay_scan(repo)
+            self.assertIsNotNone(scan)
+            assert scan is not None
+            self.assertEqual(
+                run_ci_guards._prism_overlay_digest_from_scan(scan, relevant_paths=("scripts/ci/a.py",)),
+                "",
+            )
+            self.assertTrue(
+                run_ci_guards._prism_overlay_digest_from_scan(scan, relevant_paths=("scripts/ci/b.py",))
+            )
+
+            link = repo / "scripts" / "ci" / "bad_link.py"
+            os.symlink(str(repo / "scripts" / "ci" / "a.py"), str(link))
+            self.assertIsNone(run_python_test_lane._prism_overlay_scan(repo))
+            self.assertIsNone(shell_guards_reading_changes._prism_overlay_scan(repo))
+            self.assertIsNone(run_ci_guards._prism_overlay_scan(repo))
+
 if __name__ == "__main__":
     if (
         unittest.main is unittest.TestProgram

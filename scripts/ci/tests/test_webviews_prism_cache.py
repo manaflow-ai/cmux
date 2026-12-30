@@ -481,11 +481,25 @@ class WebviewsPrismCacheTests(unittest.TestCase):
             self.assertEqual(rf.returncode, 0, rf.stdout + rf.stderr)
             self.assertEqual(len(good_srv.put_calls), 0)
 
-            # 4. ci-stable overlay edit under scripts/ci changes overlay digest and invalidates cleanly.
+            # 4a. Unrelated scripts/ci overlay churn preserves scoped prismd hit (0 bun calls!).
             calls_ov1 = base / "calls_ov1"
             self.assertEqual(self._run_runner(repo, bin_dir, calls_ov1, {"PRISM_DAEMON_SOCKET": str(good_srv.sock_path)}).returncode, 0)
             self.assertEqual(len(good_srv.put_calls), 1)
             (repo / "scripts" / "ci" / "overlay_marker.txt").write_text("overlay-v2\n", encoding="utf-8")
+            calls_ov_unrel = base / "calls_ov_unrel"
+            r_ov_unrel = self._run_runner(repo, bin_dir, calls_ov_unrel, {"PRISM_DAEMON_SOCKET": str(good_srv.sock_path)})
+            self.assertEqual(r_ov_unrel.returncode, 0, r_ov_unrel.stdout + r_ov_unrel.stderr)
+            self.assertFalse(calls_ov_unrel.exists(), "unrelated overlay churn must still hit prismd")
+            self.assertEqual(len(good_srv.put_calls), 1)
+
+            # 4b. Symlink anywhere under scripts/ci (even outside scope) fails closed.
+            bad_link = repo / "scripts" / "ci" / "unrelated_link.txt"
+            os.symlink(str(repo / "webviews" / "package.json"), str(bad_link))
+            self.assertIsNone(wpc._repo_state(repo))
+            bad_link.unlink()
+
+            # 4c. ci-stable overlay edit of a scoped runner script invalidates cleanly and re-records.
+            (repo / "scripts" / "ci" / "ensure-web-bundles.sh").write_text("#!/bin/sh\n# overlay-v2\n", encoding="utf-8")
             calls_ov2 = base / "calls_ov2"
             r_ov2 = self._run_runner(repo, bin_dir, calls_ov2, {"PRISM_DAEMON_SOCKET": str(good_srv.sock_path)})
             self.assertEqual(r_ov2.returncode, 0, r_ov2.stdout + r_ov2.stderr)

@@ -235,6 +235,7 @@ def _hash_tree(root: Path, subpaths: Sequence[str] | None = None) -> str | None:
                         child_rows = [
                             (e.name, e.path, e.stat(follow_symlinks=False).st_mode)
                             for e in children
+                            if e.name != "__pycache__" and not e.name.endswith((".pyc", ".pyo"))
                         ]
                     child_rows.sort(key=lambda item: os.fsencode(item[0]), reverse=True)
                     for cname, cpath, cmode in child_rows:
@@ -269,7 +270,76 @@ def _hash_tree(root: Path, subpaths: Sequence[str] | None = None) -> str | None:
         return None
 
 
-def compute_overlay_digest(cwd: Path, env: Mapping[str, str]) -> tuple[str, str] | None:
+# Closed `scripts/ci/*` script sets for self-contained commands wrapped by `new_red_only.sh`
+# that never read `tests/` or `staged/`. Unlisted commands (including `python-tests-reading-changes`
+# and `shell-guards-reading-changes`) fail safe to hashing the full overlay tree.
+_SCOPED_COMMAND_OVERLAY_COMMON = (
+    "scripts/ci/new_red_only.sh",
+    "scripts/ci/new_red_only_base_cache.py",
+    "scripts/ci/ci_process_tree.py",
+    "scripts/ci/safe_log.py",
+    "scripts/ci/ci_scratch.py",
+    "scripts/ci/hashlib.sh",
+)
+_SCOPED_COMMAND_OVERLAY_MAP: dict[str, tuple[str, ...]] = {
+    "scripts/ci/fast_gate_webviews_checks.py": (
+        "scripts/ci/fast_gate_webviews_checks.py",
+        "scripts/ci/webviews_affected.py",
+        "scripts/ci/web-bundle-matrix.sh",
+        "scripts/ci/ensure-web-bundles.sh",
+    ),
+    "scripts/ci/fast_gate_cargo_locks.py": (
+        "scripts/ci/fast_gate_cargo_locks.py",
+    ),
+    "scripts/ci/react-apps-check-fleet.sh": (
+        "scripts/ci/react-apps-check-fleet.sh",
+        "scripts/ci/fast_gate_webviews_checks.py",
+        "scripts/ci/run-webviews-tests.sh",
+        "scripts/ci/webviews_prism_cache.py",
+        "scripts/ci/webviews_affected.py",
+        "scripts/ci/focused_tests.py",
+        "scripts/ci/webviews_test_results.py",
+        "scripts/ci/webviews_test_shards.py",
+        "scripts/ci/react_doctor_gate.py",
+        "scripts/ci/ensure-web-bundles.sh",
+    ),
+    "scripts/ci/webviews-tests-new-reds.sh": (
+        "scripts/ci/webviews-tests-new-reds.sh",
+        "scripts/ci/run-webviews-tests.sh",
+        "scripts/ci/webviews_prism_cache.py",
+        "scripts/ci/webviews_affected.py",
+        "scripts/ci/focused_tests.py",
+        "scripts/ci/webviews_test_results.py",
+        "scripts/ci/webviews_test_shards.py",
+        "scripts/ci/ensure-web-bundles.sh",
+    ),
+    "scripts/ci/lint-ios-conventions-diff.sh": (
+        "scripts/ci/lint-ios-conventions-diff.sh",
+    ),
+}
+
+
+def _command_scoped_overlay_paths(argv: Sequence[str], *, python_reader: bool) -> tuple[str, ...] | None:
+    if python_reader or not argv:
+        return None
+    for tok in argv:
+        norm = tok.lstrip("./")
+        if norm in _SCOPED_COMMAND_OVERLAY_MAP:
+            return tuple(sorted(set(_SCOPED_COMMAND_OVERLAY_COMMON) | set(_SCOPED_COMMAND_OVERLAY_MAP[norm])))
+    return None
+
+
+def _is_pycache_rel(rel: str) -> bool:
+    parts = rel.rstrip("/").split("/")
+    return "__pycache__" in parts or parts[-1].endswith((".pyc", ".pyo"))
+
+
+def compute_overlay_digest(
+    cwd: Path,
+    env: Mapping[str, str],
+    *,
+    relevant_paths: Sequence[str] | None = None,
+) -> tuple[str, str] | None:
     """Compute (overlay_mode, overlay_digest) matching new_red_only.sh's lay_base_overlay()."""
     ci_stable = (env.get("CMUX_CI_STABLE_ROOT") or "").strip()
     land_wt = (env.get("CMUX_LAND_GATE_WORKTREE") or "").strip()
@@ -282,14 +352,29 @@ def compute_overlay_digest(cwd: Path, env: Mapping[str, str]) -> tuple[str, str]
         stable_path = Path(ci_stable)
         if not all((stable_path / rel).is_dir() for rel in ("scripts/ci", "tests")):
             return None
-        # staged_tests.overlay also reads infra-only.txt to exclude paths.
-        digest = _hash_tree(stable_path, ("scripts/ci", "tests", "staged", "infra-only.txt"))
+        if relevant_paths is not None:
+            scoped_subpaths = tuple(sorted(set(relevant_paths) | {"scripts/ci/staged_tests.py", "infra-only.txt"}))
+            digest = _hash_tree(stable_path, scoped_subpaths)
+        else:
+            # staged_tests.overlay also reads infra-only.txt to exclude paths.
+            digest = _hash_tree(stable_path, ("scripts/ci", "tests", "staged", "infra-only.txt"))
         return ("ci_stable", digest) if digest is not None else None
 
     land_overlay = (env.get("CMUX_LAND_GATE_CI_OVERLAY") or "").strip()
     if land_overlay:
         overlay_path = Path(land_overlay)
-        digest = _hash_tree(overlay_path)
+        if relevant_paths is not None:
+            # CMUX_LAND_GATE_CI_OVERLAY is copied onto scripts/ci/; strip leading scripts/ci/ prefix.
+            rel_subpaths = tuple(
+                sorted(
+                    p[len("scripts/ci/"):]
+                    for p in relevant_paths
+                    if p.startswith("scripts/ci/")
+                )
+            )
+            digest = _hash_tree(overlay_path, rel_subpaths)
+        else:
+            digest = _hash_tree(overlay_path)
         return ("land_gate_overlay", digest) if digest is not None else None
 
     if env.get("GITHUB_ACTIONS") == "true":
@@ -312,7 +397,10 @@ def compute_overlay_digest(cwd: Path, env: Mapping[str, str]) -> tuple[str, str]
             verified_parents: set[str] = set()
             cwd_str = os.fspath(cwd)
             reg_items: list[tuple[str, int, str]] = []
+            relevant_set = None if relevant_paths is None else frozenset(relevant_paths)
             for rel in sorted(paths):
+                if _is_pycache_rel(rel):
+                    continue
                 fpath_str = os.path.join(cwd_str, rel)
                 # lay_base_overlay uses shutil.copy2 (including the source mode,
                 # and following symlinks). Never key a copied symlink as absent;
@@ -331,6 +419,8 @@ def compute_overlay_digest(cwd: Path, env: Mapping[str, str]) -> tuple[str, str]
                     continue
                 if not stat.S_ISREG(mode):
                     return None
+                if relevant_set is not None and rel not in relevant_set:
+                    continue
                 reg_items.append((rel, mode, fpath_str))
             if len(reg_items) >= 16:
                 workers = min(8, os.cpu_count() or 4)
@@ -521,7 +611,9 @@ def compute_cache_key(
     except OSError:
         return None
 
-    overlay = compute_overlay_digest(cwd, source)
+    py_reader = is_python_reader(step_name)
+    scoped_overlay_paths = _command_scoped_overlay_paths(argv, python_reader=py_reader)
+    overlay = compute_overlay_digest(cwd, source, relevant_paths=scoped_overlay_paths)
     if overlay is None:
         return None
     overlay_mode, overlay_digest = overlay
@@ -532,8 +624,6 @@ def compute_cache_key(
         "overlay_mode": overlay_mode,
         "overlay_digest": overlay_digest,
     })
-
-    py_reader = is_python_reader(step_name)
     exit_only = bool((source.get("NEW_RED_ONLY_EXIT_ONLY") or "").strip())
     narrowed_tests = extract_head_failed_paths(head_out_path) if (py_reader and head_out_path is not None) else None
 

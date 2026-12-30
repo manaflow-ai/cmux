@@ -585,13 +585,16 @@ def _prism_is_overlay_rel(rel: str) -> bool:
     return False
 
 
-def _prism_overlay_state(repo: Path) -> tuple[dict[str, tuple[str, str]], str] | None:
-    """Return `(overlay_map, overlay_digest)` when dirty/untracked paths exist ONLY under ci-stable overlay roots.
+def _prism_is_pycache_rel(rel: str) -> bool:
+    parts = rel.rstrip("/").split("/")
+    return "__pycache__" in parts or parts[-1].endswith((".pyc", ".pyo"))
 
-    ci-stable overlays (RFD 0284) write `scripts/ci/` and `tests/` onto the checkout without committing them.
-    Every modified/untracked/deleted overlay path is hashed from disk and merged into `stage_map` (Tier A) and
-    `overlay_digest` (Tier B). Any dirty/untracked path outside `scripts/ci/` and `tests/`, or any overlay symlink,
-    returns None (fail closed).
+
+def _prism_overlay_scan(repo: Path) -> dict[str, bool] | None:
+    """Validate repo cleanliness (only `_PRISM_OVERLAY_ROOTS` dirty, zero symlinks/special files).
+
+    Returns `{rel: exists_as_regular_file}` without eagerly hashing every overlay file's bytes,
+    ignoring untracked `__pycache__` / `.pyc` / `.pyo` files.
     """
     try:
         proc = _PRISM_SUBPROCESS_RUN(
@@ -618,6 +621,8 @@ def _prism_overlay_state(repo: Path) -> tuple[dict[str, tuple[str, str]], str] |
         rel = os.fsdecode(rec[3:])
         if not _prism_is_overlay_rel(rel):
             return None
+        if code == "??" and _prism_is_pycache_rel(rel):
+            continue
         overlay_rels.add(rel)
         if code[0] in ("R", "C") or code[1] in ("R", "C"):
             if idx >= len(tokens) or not tokens[idx]:
@@ -628,26 +633,63 @@ def _prism_overlay_state(repo: Path) -> tuple[dict[str, tuple[str, str]], str] |
                 return None
             overlay_rels.add(orig)
 
-    overlay_map: dict[str, tuple[str, str]] = {}
+    scanned: dict[str, bool] = {}
     for rel in sorted(overlay_rels):
         p = repo / rel
         if p.is_symlink():
             return None
         if not p.exists():
-            overlay_map[rel] = ("deleted", "")
+            scanned[rel] = False
             continue
         if not p.is_file():
             return None
-        try:
-            dig = hashlib.sha256(p.read_bytes()).hexdigest()
-        except OSError:
-            return None
-        overlay_map[rel] = ("overlay-file", dig)
+        scanned[rel] = True
+    return scanned
 
-    digest = hashlib.sha256(
+
+def _prism_hash_overlay_subset(
+    repo: Path,
+    scanned: dict[str, bool],
+    rels=None,
+    cache: dict[str, tuple[str, str]] | None = None,
+) -> dict[str, tuple[str, str]] | None:
+    target = scanned.keys() if rels is None else (r for r in rels if r in scanned)
+    out: dict[str, tuple[str, str]] = {}
+    for rel in sorted(set(target)):
+        if cache is not None and rel in cache:
+            out[rel] = cache[rel]
+            continue
+        if not scanned[rel]:
+            val = ("deleted", "")
+        else:
+            p = repo / rel
+            if p.is_symlink() or not p.is_file():
+                return None
+            try:
+                val = ("overlay-file", hashlib.sha256(p.read_bytes()).hexdigest())
+            except OSError:
+                return None
+        if cache is not None:
+            cache[rel] = val
+        out[rel] = val
+    return out
+
+
+def _prism_overlay_digest_for_map(overlay_map: dict[str, tuple[str, str]]) -> str:
+    return hashlib.sha256(
         json.dumps(sorted(overlay_map.items()), separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    return overlay_map, digest
+
+
+def _prism_overlay_state(repo: Path) -> tuple[dict[str, tuple[str, str]], str] | None:
+    """Return `(overlay_map, overlay_digest)` when dirty/untracked paths exist ONLY under ci-stable overlay roots."""
+    scanned = _prism_overlay_scan(repo)
+    if scanned is None:
+        return None
+    overlay_map = _prism_hash_overlay_subset(repo, scanned)
+    if overlay_map is None:
+        return None
+    return overlay_map, _prism_overlay_digest_for_map(overlay_map)
 
 
 def _prism_repo_is_clean(repo: Path) -> bool:
@@ -688,6 +730,8 @@ def _prism_build_guard_keys(
     *,
     overlay_map: dict[str, tuple[str, str]] | None = None,
     overlay_digest: str = "",
+    overlay_scan: dict[str, bool] | None = None,
+    overlay_usage: dict[str, object] | None = None,
 ) -> dict[str, str]:
     """Compute per-guard content-addressed prismd AC keys for clean-tree shell guards.
 
@@ -704,19 +748,55 @@ def _prism_build_guard_keys(
     if not head_tree:
         return {}
     parent_tree = _prism_git(repo, "rev-parse", "--verify", "HEAD^1^{tree}") or "none"
-    if overlay_map is None:
-        state = _prism_overlay_state(repo)
-        if state is None:
+    lazy_scan = overlay_scan
+    if overlay_map is None and lazy_scan is None:
+        lazy_scan = _prism_overlay_scan(repo)
+        if lazy_scan is None:
             return {}
-        overlay_map, overlay_digest = state
     stage_map = _prism_stage_map(repo)
     if stage_map is None:
         return {}
-    for rel, entry_val in overlay_map.items():
-        if entry_val[0] == "deleted":
-            stage_map.pop(rel, None)
-        else:
-            stage_map[rel] = entry_val
+    ov_cache: dict[str, tuple[str, str]] = {} if overlay_map is None else dict(overlay_map)
+    full_overlay_digest: list[str | None] = [overlay_digest if overlay_map is not None else None]
+    used_overlay_rels: set[str] = set()
+    used_full_overlay = False
+    if overlay_map is not None:
+        for rel, entry_val in overlay_map.items():
+            if entry_val[0] == "deleted":
+                stage_map.pop(rel, None)
+            else:
+                stage_map[rel] = entry_val
+    elif lazy_scan:
+        for rel, exists_flag in lazy_scan.items():
+            if not exists_flag:
+                stage_map.pop(rel, None)
+            else:
+                stage_map[rel] = ("overlay-lazy", "")
+
+    def _resolve_stage_entry(rel: str) -> tuple[str, str] | None:
+        val = stage_map[rel]
+        if val[0] != "overlay-lazy":
+            return val
+        assert lazy_scan is not None
+        hashed = _prism_hash_overlay_subset(repo, lazy_scan, (rel,), ov_cache)
+        if hashed is None or rel not in hashed:
+            return None
+        resolved = hashed[rel]
+        stage_map[rel] = resolved
+        used_overlay_rels.add(rel)
+        return resolved
+
+    def _get_full_overlay_digest() -> str | None:
+        nonlocal used_full_overlay
+        used_full_overlay = True
+        if full_overlay_digest[0] is not None:
+            return full_overlay_digest[0]
+        assert lazy_scan is not None
+        full_map = _prism_hash_overlay_subset(repo, lazy_scan, None, ov_cache)
+        if full_map is None:
+            return None
+        full_overlay_digest[0] = _prism_overlay_digest_for_map(full_map)
+        return full_overlay_digest[0]
     try:
         runner_sha = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
     except OSError:
@@ -797,10 +877,16 @@ def _prism_build_guard_keys(
                     continue
                 if not inp.whole and not inp.opaque:
                     matched: list[list[str]] = []
+                    resolve_ok = True
                     for rel in all_tracked_sorted:
                         if rel == guard or rel in closure or inp.reaches(rel):
-                            mode, oid = stage_map[rel]
-                            matched.append([rel, mode, oid])
+                            resolved = _resolve_stage_entry(rel)
+                            if resolved is None:
+                                resolve_ok = False
+                                break
+                            matched.append([rel, resolved[0], resolved[1]])
+                    if not resolve_ok:
+                        continue
                     for rel in sorted((inp.files | inp.data | closure) - stage_map.keys()):
                         matched.append([rel, "absent", ""])
                     scoped_inputs = matched
@@ -808,16 +894,24 @@ def _prism_build_guard_keys(
         if scoped_inputs is not None:
             key_doc = {**base_doc, "tier": "scoped", "inputs": scoped_inputs}
         else:
+            ov_dig = _get_full_overlay_digest()
+            if ov_dig is None:
+                continue
             key_doc = {
                 **base_doc,
                 "tier": "repo-tree",
                 "head_tree": head_tree,
                 "parent_tree": parent_tree,
-                "overlay_digest": overlay_digest,
+                "overlay_digest": ov_dig,
             }
         keys[guard] = hashlib.sha256(
             json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
+    if overlay_usage is not None:
+        overlay_usage["rels"] = used_overlay_rels
+        overlay_usage["full"] = used_full_overlay
+        overlay_usage["full_digest"] = full_overlay_digest[0]
+        overlay_usage["bound_map"] = {r: ov_cache[r] for r in used_overlay_rels if r in ov_cache}
     return keys
 
 
@@ -832,16 +926,15 @@ def run_guards(
         return []
     prism_sock = "" if no_prism_cache else _prism_resolve_socket()
     prism_head = ""
-    prism_overlay_digest = ""
+    prism_overlay_usage: dict[str, object] = {}
     prism_keys: dict[str, str] = {}
     prism_hits: dict[str, str] = {}
-    overlay_state = _prism_overlay_state(ROOT) if prism_sock else None
-    if prism_sock and overlay_state is not None:
+    overlay_scan = _prism_overlay_scan(ROOT) if prism_sock else None
+    if prism_sock and overlay_scan is not None:
         prism_head = _prism_git(ROOT, "rev-parse", "--verify", "HEAD") or ""
         if prism_head:
-            overlay_map, prism_overlay_digest = overlay_state
             prism_keys = _prism_build_guard_keys(
-                ROOT, names, closures, overlay_map=overlay_map, overlay_digest=prism_overlay_digest
+                ROOT, names, closures, overlay_scan=overlay_scan, overlay_usage=prism_overlay_usage
             )
             if prism_keys:
                 present = _prism_ac_has(prism_sock, list(prism_keys.values()))
@@ -855,13 +948,22 @@ def run_guards(
     cached_count = 0
 
     def _flush_prism_writes() -> None:
-        post_state = _prism_overlay_state(ROOT) if (pending_writes and prism_sock and prism_head) else None
+        post_scan = _prism_overlay_scan(ROOT) if (pending_writes and prism_sock and prism_head) else None
+        post_ok = False
+        if post_scan is not None:
+            if prism_overlay_usage.get("full"):
+                post_full = _prism_hash_overlay_subset(ROOT, post_scan)
+                post_ok = post_full is not None and _prism_overlay_digest_for_map(post_full) == prism_overlay_usage.get("full_digest")
+            else:
+                bound_rels = prism_overlay_usage.get("rels") or set()
+                bound_map = prism_overlay_usage.get("bound_map") or {}
+                post_sub = _prism_hash_overlay_subset(ROOT, post_scan, bound_rels)
+                post_ok = post_sub == bound_map
         if (
             pending_writes
             and prism_sock
             and prism_head
-            and post_state is not None
-            and post_state[1] == prism_overlay_digest
+            and post_ok
             and _prism_git(ROOT, "rev-parse", "--verify", "HEAD") == prism_head
         ):
             for guard, output in pending_writes:
