@@ -59,6 +59,9 @@ pub(crate) enum PassEnd {
     /// the next pass runs after this long (its measured reply period, at least [`DEBOUNCE`]),
     /// when everything owed by then goes out as one digest.
     Busy(Duration),
+    /// The recipient cannot currently take digests (held/stopped, closing, moved, or watched
+    /// read-only), or its harness has a standing small-model unavailability; wait without retries.
+    Paused,
 }
 
 /// How long owed digests wait behind a recipient's digest turn, at most: then they go out.
@@ -167,8 +170,26 @@ async fn off_runtime<T: Send + 'static>(
 }
 
 impl Hub {
+    /// Resumes surge triage when a hold is lifted or a watched chat is taken over, if the chat
+    /// still has held surge messages or open `needYou` counts (without rehydrating cold chats).
+    pub(in crate::hub) fn resume_surge_triage_if_held(self: &Arc<Self>, session: &Arc<Session>) {
+        if state::recipient_paused(self, session) || session.read_meta(|m| m.cold.is_some()) {
+            return;
+        }
+        let has_held = {
+            let inbox = session.inbox();
+            inbox.items.iter().any(|i| i.surge_held) || inbox.surge_counts_need_you() > 0
+        };
+        if has_held {
+            self.schedule_surge_triage(session);
+        }
+    }
+
     /// Triage `session`'s held messages once, [`DEBOUNCE`] from now (module doc).
     pub(crate) fn schedule_surge_triage(self: &Arc<Self>, session: &Arc<Session>) {
+        if state::recipient_paused(self, session) {
+            return;
+        }
         {
             let mut due = self.surge_triage_due.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(again) = due.get_mut(&session.id) {
@@ -212,12 +233,33 @@ impl Hub {
                         backoff_clear(&hub, &session.id);
                         true
                     }
+                    Ok(PassEnd::Paused) => {
+                        backoff_clear(&hub, &session.id);
+                        hub.surge_triage_due
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&session.id);
+                        return;
+                    }
                     // The model left messages undecided: back off, as after a failure.
                     Ok(PassEnd::Undecided) => {
                         failed = true;
                         task_failures = task_failures.saturating_add(1);
                         consecutive_failures = consecutive_failures.saturating_add(1);
                         false
+                    }
+                    Err(e) if state::is_non_deliverable_error(&e) => {
+                        tracing::debug!(
+                            session = %session.id,
+                            "surge triage paused: {}",
+                            e.message
+                        );
+                        backoff_clear(&hub, &session.id);
+                        hub.surge_triage_due
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&session.id);
+                        return;
                     }
                     Err(e) => {
                         failed = true;
@@ -362,7 +404,8 @@ impl Hub {
         let owners = self.surge_owners(session, grants);
         for l in &mut lines {
             let Some(owner) = l.owner.as_deref() else { continue };
-            let reachable = || self.resolve(owner).is_ok_and(|s| !super::queue::closing(&s));
+            let reachable =
+                || self.resolve(owner).is_ok_and(|s| !state::recipient_paused(self, &s));
             if owners.0.get(&l.thread_id).map(String::as_str) == Some(owner) && reachable() {
                 continue;
             }
@@ -380,6 +423,9 @@ impl Hub {
         self: &Arc<Self>,
         session: &Arc<Session>,
     ) -> Result<PassEnd, RpcError> {
+        if state::recipient_paused(self, session) {
+            return Ok(PassEnd::Paused);
+        }
         let (hub, s) = (self.clone(), session.clone());
         let mut journal = off_runtime(move || hub.surge_journal(&s)).await??;
         // A failed write leaves the cached state ahead of the disk: the next pass reads it again.
@@ -531,7 +577,15 @@ impl Hub {
             self.surge_persist(session, json!({"items": []}), open)?;
         }
         Ok(if undecided > 0 {
-            PassEnd::Undecided
+            if state::model_cooldown_is_standing(
+                self,
+                Some(harness.as_str()),
+                std::time::Instant::now(),
+            ) {
+                PassEnd::Paused
+            } else {
+                PassEnd::Undecided
+            }
         } else if left {
             PassEnd::More
         } else {
@@ -813,6 +867,18 @@ impl Hub {
         if let Some(triage_with) = triager {
             return triage_with(prompt);
         }
+        let now = std::time::Instant::now();
+        if let Some((rem, standing, reason)) = state::model_cooldown_get(self, harness, now) {
+            tracing::debug!(
+                recipient = %batch.recipient,
+                batch = %batch.batch_id,
+                reason,
+                cooldown_s = rem.as_secs(),
+                standing,
+                "surge triage: skipping small-model call during harness cooldown"
+            );
+            return None;
+        }
         let timeout = Duration::from_millis(triage::TIMEOUT_MS);
         match self
             .complete_own(
@@ -824,12 +890,19 @@ impl Hub {
             )
             .await
         {
-            Ok(text) => Some(text),
+            Ok(text) => {
+                state::model_cooldown_clear(self, harness);
+                Some(text)
+            }
             Err(e) => {
+                let (wait, standing) =
+                    state::model_cooldown_record(self, harness, &e, std::time::Instant::now());
                 tracing::info!(
                     recipient = %batch.recipient,
                     batch = %batch.batch_id,
                     reason = e.reason(),
+                    cooldown_s = wait.as_secs(),
+                    standing,
                     "surge triage: no model answer; its messages stay held for a later pass"
                 );
                 None

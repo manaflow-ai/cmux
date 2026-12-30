@@ -974,9 +974,9 @@ impl Hub {
             session.keep_fork_start(true);
         }
         self.save_meta(session);
-        // No terminal drives or holds a chat that runs its conversation itself.
         self.unmark_terminal_driven(session);
         self.unmark_held(session);
+        self.resume_surge_triage_if_held(session);
         // Watchers hear it as `_acpmux/session_changed`, with the summary that has no `watching`.
         self.append(
             session,

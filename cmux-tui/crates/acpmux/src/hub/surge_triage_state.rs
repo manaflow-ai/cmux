@@ -39,6 +39,147 @@ pub(super) fn backoff_clear(hub: &Hub, id: &str) {
     BACKOFF.lock().unwrap_or_else(|e| e.into_inner()).remove(&key(hub, id));
 }
 
+/// Standing cooldown for a harness whose small-model completion cannot succeed until the user
+/// installs/signs in/configures it (unsupported recipe, missing binary, signed out, unknown).
+pub(crate) const STANDING_MODEL_COOLDOWN: Duration = Duration::from_secs(15 * 60);
+/// Initial shared per-harness cooldown after a transient small-model outage (timeout, 5xx, CLI
+/// failure), preventing a startup stampede across many held chats on the same broken harness.
+pub(crate) const TRANSIENT_MODEL_COOLDOWN: Duration = Duration::from_secs(30);
+/// Cap on the shared per-harness transient outage cooldown.
+pub(crate) const MAX_TRANSIENT_MODEL_COOLDOWN: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Clone, Copy)]
+struct ModelCooldown {
+    failures: u32,
+    standing: bool,
+    until: std::time::Instant,
+    reason: &'static str,
+}
+
+static MODEL_COOLDOWN: LazyLock<Mutex<HashMap<BackoffKey, ModelCooldown>>> =
+    LazyLock::new(Default::default);
+
+/// Whether a headless small-model completion error is standing (retrying immediately will not
+/// help until the harness is installed, signed in, or configured).
+pub(crate) fn is_standing_complete_error(err: &crate::complete::CompleteError) -> bool {
+    matches!(
+        err,
+        crate::complete::CompleteError::UnknownHarness(_)
+            | crate::complete::CompleteError::Unsupported { .. }
+            | crate::complete::CompleteError::NotInstalled { .. }
+            | crate::complete::CompleteError::SignedOut { .. }
+    )
+}
+
+/// Shared cooldown duration for `failures` consecutive small-model failures on one harness.
+pub(crate) fn model_cooldown_duration(failures: u32, standing: bool) -> Duration {
+    if standing {
+        STANDING_MODEL_COOLDOWN
+    } else {
+        let shift = failures.saturating_sub(1).min(10);
+        TRANSIENT_MODEL_COOLDOWN.saturating_mul(1u32 << shift).min(MAX_TRANSIENT_MODEL_COOLDOWN)
+    }
+}
+
+fn model_key(hub: &Hub, harness: Option<&str>) -> BackoffKey {
+    (hub as *const Hub as usize, harness.unwrap_or("").to_owned())
+}
+
+pub(super) fn model_cooldown_get(
+    hub: &Hub,
+    harness: Option<&str>,
+    now: std::time::Instant,
+) -> Option<(Duration, bool, &'static str)> {
+    let mut map = MODEL_COOLDOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let k = model_key(hub, harness);
+    let entry = *map.get(&k)?;
+    match entry.until.checked_duration_since(now) {
+        Some(rem) if !rem.is_zero() => Some((rem, entry.standing, entry.reason)),
+        _ => {
+            map.remove(&k);
+            None
+        }
+    }
+}
+
+pub(super) fn model_cooldown_is_standing(
+    hub: &Hub,
+    harness: Option<&str>,
+    now: std::time::Instant,
+) -> bool {
+    model_cooldown_get(hub, harness, now).is_some_and(|(_, standing, _)| standing)
+}
+
+pub(super) fn model_cooldown_record(
+    hub: &Hub,
+    harness: Option<&str>,
+    err: &crate::complete::CompleteError,
+    now: std::time::Instant,
+) -> (Duration, bool) {
+    let standing = is_standing_complete_error(err);
+    let mut map = MODEL_COOLDOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let k = model_key(hub, harness);
+    let prev = map.get(&k).map_or(0, |e| e.failures);
+    let failures = prev.saturating_add(1);
+    let wait = model_cooldown_duration(failures, standing);
+    map.insert(k, ModelCooldown { failures, standing, until: now + wait, reason: err.reason() });
+    (wait, standing)
+}
+
+pub(super) fn model_cooldown_clear(hub: &Hub, harness: Option<&str>) {
+    MODEL_COOLDOWN.lock().unwrap_or_else(|e| e.into_inner()).remove(&model_key(hub, harness));
+}
+
+/// Whether `session` is watched in read-only mode (no writable terminal binding and no matching
+/// bridge tag), mirroring `Hub::bridged_prompt` so surge triage skips LLM work for chats that
+/// would refuse every digest with `watch.read_only`.
+pub(super) fn watch_is_read_only(hub: &Hub, session: &Session) -> bool {
+    let (watching, agent_session_id, bridge_tag) = session.read_meta(|m| {
+        (
+            m.watching.clone(),
+            m.agent_session_id.clone(),
+            m.tags.get("bridge").map(|t| t.value.clone()),
+        )
+    });
+    let Some(watching) = watching else { return false };
+    let family = watching.family.as_str();
+    if family != "claude" && family != "codex" {
+        return true;
+    }
+    if agent_session_id.is_none() {
+        return true;
+    }
+    let has_terminal = watching.terminal.is_some() && hub.terminal_chat_writable();
+    let has_bridge = bridge_tag.as_deref() == Some(family);
+    !has_terminal && !has_bridge
+}
+
+/// Whether `session` cannot currently accept surge digests (closing, moved, held/stopped, or
+/// watched read-only). Held messages stay preserved in the journal until the hold is lifted or
+/// the watched chat is taken over.
+pub(super) fn recipient_paused(hub: &Hub, session: &Session) -> bool {
+    super::super::queue::closing(session)
+        || session.read_meta(|m| m.moved_to.is_some())
+        || hub.session_held(session)
+        || watch_is_read_only(hub, session)
+}
+
+/// Whether a digest delivery error came from a non-deliverable recipient state where retrying
+/// immediately will only repeat the refusal (e.g. a race into `watch.read_only`, `session_held`,
+/// `session.closing`, or `transfer.moved`).
+pub(crate) fn is_non_deliverable_error(err: &RpcError) -> bool {
+    if let Some(data) = err.data.as_ref() {
+        if matches!(
+            data.get("reason").and_then(Value::as_str),
+            Some("watch.read_only" | "session_held" | "session.closing")
+        ) || data.get("movedTo").is_some()
+        {
+            return true;
+        }
+    }
+    err.message.starts_with("transfer.moved:")
+}
+
 /// A chat's surge triage state, projected from its records and kept between passes
 /// (`Hub::surge_triage_journals`): a pass reads only the records past [`Journal::cursor`]. A
 /// restart starts from none and reads the chat's records once. Every read is idempotent, so a
