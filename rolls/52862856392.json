@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52862856392",
+  "recorded_at": "2026-12-30T23:48:34Z",
+  "reason": "cmux-tui 5d5b6532d729 changes the image's cmux-tui (pinned ca3dcb703e85)",
+  "dry_run": false,
+  "cmux_tui": "5d5b6532d72974c5cec664e084bbdf961c496b48",
+  "fixes": [
+    {
+      "sha": "5d5b6532d72974c5cec664e084bbdf961c496b48",
+      "mergedAt": "2026-12-30T23:05:23Z",
+      "subject": "perf(cmux-browser-host): zero-alloc hot paths & 154->0 panic-ratchet to deny=yes (Wave 177) (#91726)"
+    },
+    {
+      "sha": "6f714d6054a7b737560e23bcd14f26e09803a899",
+      "mergedAt": "2026-12-30T22:59:58Z",
+      "subject": "perf(cmux-message-preview,cmux-wallpaper-signature,cmux-url-input): single-alloc table image/link cell parsing, early-exit dot candidate search, single-alloc URL space encoding, and 33->0 arith/trunc burn-down (PR #2z) (#91791)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T23:48:34Z",
+    "snapshot_id": "sh-057250ee8fe34337a6d55fd5a11ee512",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52862856392): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "40bc539959c1b658755bccc660c8b8225e9ea0cc",
+    "image": "cloud-native-auto-5d5b6532-52862856392-1",
+    "revision": "ci-52862856392-1",
+    "at": "2026-12-30T23:48:34Z"
+  },
+  "rolled_back": false
+}
