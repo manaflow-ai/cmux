@@ -1499,6 +1499,7 @@ function resolvePickerEntriesAndModes({
           text: t(includedNoteKey(tier)),
           title: t(tier === "retained" ? "cloudIncluded.noteSharedLong" : "cloudIncluded.noteZdrLong"),
         };
+  // What a new Cloud chat's picker lists: the plan's included models first, then the machine's agents.
   const cloudNewEntries = (offers: readonly IncludedOffer[]) =>
     withIncludedEntries(
       cloudPickerEntries(cloudV2PickerEntries(allEntries, undefined, () => undefined)),
@@ -1506,6 +1507,9 @@ function resolvePickerEntriesAndModes({
       includedNote,
       includedAccount,
     );
+  // A started Cloud v2 chat lists them too, around its own entry (Austin 2026-12-06: "we should be able to fork to
+  // other models and stuff for the cloud stuff"): a pick of another entry opens a new Cloud chat on it.
+  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under Antigravity, over OpenCode.
   const localCmuxEntries = (entries: typeof allEntries) =>
     withLocalCmuxEntry(entries, includedAccount, includedAll, includedNote);
   const pickerEntries = v2
@@ -1602,6 +1606,9 @@ function resolveRunningModelOptions({
     runningModel,
   );
   const catalogModel = ownRow ?? kinRows().find((row) => row !== undefined);
+  // Levels and the agent's "default" come from this chat's own model row, else its release's row (Leo 2026-10-22: "this should just show the effort
+  // too right? and then the effort tells you what you're already currrently on?"). A profile's probed row (a claude-sr2 chat's Opus 5.5) names the model but no level; the release's row does.
+  // An alias ("opus") is not a release: it depends on the installed harness, so another profile's row never lends levels. Its release is what its own row names, else acpmux's row, else what the session's model option reports (Claude Code's `opus` running claude-opus-5-5), once no switch or pick is in flight. A release is an id the catalog lists as a model; unknown, the button names no level.
   const modelOption = summary?.configOptions?.find((option) => option.category === "model" || option.id === "model");
   const settled =
     snapshot.switching === undefined && (!summary?.confirmedModel || summary.confirmedModel === summary.model);
@@ -1808,7 +1815,14 @@ function resolveModelNamingState({
         .find((entry) => entry.id === chipHarness)
         ?.models.find((choice) => choice.id === resolvedId && !isDefaultChoice(choice))?.name ??
       modelIdName(resolvedId, t));
+  // A New Tab's chat names the model it will start on (the last pick here), not the default's last
+  // resolution (Leo 2026-10-13: "Claude Sonnet 5", then his Opus 5.5).
   const starting = shown === undefined && chipHarness && fresh && !switching ? startingModel(chipHarness) : undefined;
+  // A reported model is named as people say it, never by its raw id (Leo 2026-10-20: the chip read
+  // "claude-opus-5-5", a profile that lists models without names): the model catalog's row (from
+  // any harness, catalogModel), else the session's own name when that is more than its id, else a
+  // name read off the id ("Opus 5.5").
+  // A v2 chat's own name for its model is the bridge's, often the id again (cloudV2.ts `cloudV2ModelName`).
   const ownName =
     model?.name && ownModelName(model.id, model.name)
       ? isCloudV2Chat(summary)
@@ -1829,6 +1843,11 @@ function resolveModelNamingState({
         ownName ??
         modelIdName(shown, t))
     : undefined;
+  // An alias the harness names by its family alone ("opus" is "Opus" until Claude Code's own list
+  // answers) is named as the release it runs ("Opus 5.5"), never the bare family (Leo 2026-11-02:
+  // "WHY DOES IT ONLY SHOW OPUS"): the release the session's model option reports, else the one this
+  // harness's alias last ran here. A name that says more than the family ("Opus plan · Sonnet
+  // execute") stays.
   const aliasRelease =
     shown && !isKnownModelRelease(modelCatalog, shown) && !isDefaultChoice({ id: shown })
       ? runningRelease && runningRelease !== shown
@@ -2062,6 +2081,18 @@ function resolvePendingAccessState({
     asksStart && startAnswer === undefined
       ? highestMode(summary?.family ?? snapshot.catalog.find((entry) => entry.id === chipHarness)?.family, chipHarness)
       : undefined;
+  // The access chip holds its place from the first frame of a chat that has not reported its modes
+  // (Leo 2026-10-23, the New Tab: "why is this thing still not showing on the very beginning ... It
+  // keeps switching around"): with no mode to name (acpmux sets none, has not answered, or the
+  // chat is another machine's) it is the inert "Mode" chip, which the session's own replaces in
+  // place, so nothing in the row moves when the harness, its model or its modes arrive.
+  // A new chat whose first send starts it on a Cloud machine (`startsOnCloud`) begins there at the
+  // person's start level (cloudStartMode): full access by default, so Claude Code's Auto and the
+  // Codex bridge's Full access; their asking mode (Claude's Manual, Codex's Ask) when new chats
+  // ask. The chip names that mode from the first frame, as the model chip names its model, never the
+  // bare word "Mode" (Leo 2026-11-10: "the "mode" is weird"). A mode the person picked for that start
+  // (`cloudStartMode`, cloudModePick.ts) is what the machine starts it in (Leo 2026-11-10: "but
+  // shouldnt the user be allowed to just go through with stuff?").
   const cloudAsking = startsCloud ? remoteStartMode(cloudFamily, cloudHarness) : undefined;
   const cloudDefault = startsCloud ? cloudStartMode(cloudFamily, cloudHarness, levelAnswer) : undefined;
   const cloudPick = cloudAsking && snapshot.cloudStartMode;
@@ -2075,6 +2106,13 @@ function resolvePendingAccessState({
     : cloudDefault;
   const cloudPickable = cloudAsking ? cloudPickableModes(cloudFamily, cloudHarness) : undefined;
   const cloudDefaultMenu = cloudAsking && !cloudKnown ? harnessFamilyMenu(cloudFamily, cloudHarness) : undefined;
+  // A harness whose chats report no permission modes (Pi: its ACP modes only copy thinking levels,
+  // permissionModes.ts) holds no Mode chip place (Lawrence 2026-11-19: "pi should not have a "mode"").
+  // acpmux's harness list says so (`reported`), else this pane's last session of it. A listed harness
+  // nothing says has modes holds none either (e.g. Pi on a Mac that never ran it, before its probe
+  // answers or after it failed). Something says so when chats or probe reported modes, the last
+  // session here had some, its family has its own menu (Claude Code, Codex), or acpmux names its new
+  // chat start mode. Before acpmux lists harnesses the place is held (#24517).
   const profileModes = harnessProfiles.get(chipHarness);
   const someModes =
     chipCatalogEntry?.reportsModes === true ||
@@ -2136,6 +2174,10 @@ function resolvePendingAccessState({
       ...(harnessProfiles.get(chipHarness)?.modes?.availableModes ?? reportedRows).map((choice) => choice.id),
       ...(startMode && !startMode.borrowed ? [startMode.modeId] : []),
     ]);
+  // The chip names a likely mode, not bare "Mode" (Lucas 2026-10-24: "always show the bypass
+  // permissions or whatever the mode is meant to be"): another folder's answer names it until this
+  // folder's own replaces it in place. "Mode" stays when acpmux answers it sets none here, for another
+  // machine's chat (peer, remote host), or when cmux doesn't know the harness's Cloud start mode.
   const shownStart: StartMode | undefined = startMode?.borrowed
     ? startMode.modeId
       ? startMode
@@ -2163,6 +2205,12 @@ function resolvePendingAccessState({
     (row) => row.id === pendingModeId,
   )?.icon;
   const namedStart = startMode && !startMode.borrowed ? startMode : undefined;
+  // Until the chat reports modes, the access chip is a live menu where a pick is held
+  // (`holdsModePick`): rows from the harness's last mode catalog (else its family's menu), checked at
+  // the start mode acpmux answered (never the last chat's mode), named as acpmux named it. With no
+  // start mode it checks none and says "Mode", still a pick (Lucas 2026-10-24: a New Tab's "Mode"
+  // chip had a chevron but no menu). A Plan start keeps the inert chip: Plan is never an access row.
+  // OpenCode's Build/Plan option stays in Options. Only a live local chat can change its policy.
   const openCodeCurrent =
     !startsChat &&
     !switching &&
@@ -2404,6 +2452,11 @@ function resolveChipDisplayState({
         }
       : undefined;
   const hasStudioEffort = studio && !held && quickEffortLevels !== undefined;
+  // The person's level (Settings row, else saved pick) that the starting model does not offer (acpmux
+  // `start.effortUnfit`, hub/start_defaults.rs): the chip keeps naming it, marked, its title naming
+  // the level the chat starts on, until they pick or the chat reports (Leo 2026-11-28: "Never silently
+  // change the model when reasoning effort is unsupported; show the incompatibility and keep the
+  // human's choice."). Cloud's chip names Cloud's level, never this Mac's.
   const startUnfit =
     awaiting && !opensListed && !effortLabel && !cloudStartChip && !hasStudioEffort
       ? effortStart?.effortUnfit
@@ -2747,6 +2800,8 @@ function ComposerPickersChips({
               })}
         />
       ) : (
+        // No harness installed (Leo 2026-10-14): the chip itself adds one, a plain model-chip-styled button
+        // with no menu or chevron. Before acpmux answers, nothing shows.
         harnessesListed &&
         onAddAgent && (
           <span className="acpmux-picker acpmux-model" data-chip-icon="off">
