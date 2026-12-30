@@ -391,3 +391,60 @@ test("Find reads a message card's Markdown as its words, not its marks", async (
   expect(text).not.toContain("**");
   expect(text).not.toContain("https://example.test/pr/1");
 });
+
+test("a scrolled input field marks data-more-above and fades its top edge clear of the key label", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { MORE_ABOVE, MORE_BELOW } = await import("./moreBelow");
+  const item: AcpmuxActivity = {
+    kind: "tool",
+    text: "Run command",
+    tool: {
+      id: "t-scroll-field",
+      title: "Run command",
+      kind: "other",
+      status: "completed",
+      inputSummary: JSON.stringify({
+        CommandLine: Array.from({ length: 20 }, (_, i) => `echo line-${i}`).join("\n"),
+      }),
+      output: "ok",
+    },
+  };
+  const container = await render(<ToolRow item={item} />);
+  await open(container);
+  const value = container.querySelector<HTMLElement>(".cv-tool-detail__value")!;
+  expect(value).not.toBeNull();
+  Object.defineProperties(value, {
+    clientHeight: { configurable: true, get: () => 168 },
+    scrollHeight: { configurable: true, get: () => 400 },
+  });
+  value.scrollTop = 0;
+  value.dispatchEvent(new window.Event("scroll"));
+  expect(value.hasAttribute(MORE_ABOVE)).toBe(false);
+  expect(value.hasAttribute(MORE_BELOW)).toBe(true);
+
+  value.scrollTop = 40;
+  value.dispatchEvent(new window.Event("scroll"));
+  expect(value.hasAttribute(MORE_ABOVE)).toBe(true);
+  expect(value.hasAttribute(MORE_BELOW)).toBe(true);
+
+  value.scrollTop = 232;
+  value.dispatchEvent(new window.Event("scroll"));
+  expect(value.hasAttribute(MORE_ABOVE)).toBe(true);
+  expect(value.hasAttribute(MORE_BELOW)).toBe(false);
+
+  const css = readFileSync(new URL("./conversation.css", import.meta.url), "utf8");
+  expect(css).toMatch(
+    /\.cv-tool-detail__value\[data-more-above\]\s*\{[^}]*mask-image:\s*linear-gradient\(to bottom,\s*transparent/,
+  );
+  expect(css).toMatch(
+    /\.cv-tool-detail__value\[data-more-above\]\[data-more-below\]\s*\{[^}]*mask-image:\s*linear-gradient\(/,
+  );
+  // Wide, vertically scrollable tool outputs preserve an opaque vertical scrollbar strip (--cv-vbar)
+  // and restrict the wider hover fade to the top-right action button corner.
+  expect(css).toMatch(
+    /\.cv-tool-output__box > \.cv-tool-output\[data-more-right\]:is\(\[data-preview="cut"\], \[data-more-below\], \[data-more-above\]\)\s*\{[^}]*--cv-vbar:\s*var\(--cmux-scroller-size,\s*8px\)/,
+  );
+  expect(css).toMatch(
+    /\.cv-tool-output\[data-wrap="false"\]\[data-more-right\]\s*\{[^}]*--cv-corner-height:[^}]*mask-composite:\s*intersect,\s*intersect,\s*add/,
+  );
+});

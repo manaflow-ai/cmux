@@ -216,3 +216,22 @@ fn the_settings_page_calls_no_settings_operation_itself() {
         }
     }
 }
+
+#[test]
+fn wave176_streaming_params_sha256_matches_canonical_json() {
+    use sha2::{Digest, Sha256};
+
+    let big_str = "x".repeat(600);
+    let samples = [
+        serde_json::json!({}),
+        serde_json::json!({"z": 1, "a": [true, null, "hi\"quote\n"], "m": {"k": -42.5}}),
+        serde_json::json!({"large": big_str, "nested": {"b": [1, 2, 3], "a": "ok"}}),
+    ];
+    for sample in &samples {
+        let mut canonical = String::new();
+        write_canonical_json(sample, &mut canonical);
+        let expected: String =
+            Sha256::digest(canonical.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(params_sha256(sample), expected);
+    }
+}

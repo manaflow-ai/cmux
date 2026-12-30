@@ -8,6 +8,7 @@ import io
 import os
 from pathlib import Path
 import sys
+import threading
 import unittest
 import urllib.error
 
@@ -154,6 +155,40 @@ class PrStatusTests(unittest.TestCase):
         upsert(gh, "checks", "red: web / lint")
         self.assertEqual(list(gh.comments), [first])
         self.assertEqual(gh.status(), {"bead": "Bead: `cx-abc1`", "review": "links", "checks": "red: web / lint"})
+
+    def test_apply_patches_first_then_deletes_duplicates_concurrently(self):
+        gh = FakeGitHub()
+        first = gh.add(pr_status.render({"bead": "Bead: `cx-abc1`"}))
+        gh.add(pr_status.render({"review": "links"}))
+        gh.add(pr_status.render({"tour": "done"}))
+        delete_barrier = threading.Barrier(2, timeout=5)
+        order: list[str] = []
+        lock = threading.Lock()
+        patched = threading.Event()
+        orig = gh.__call__
+
+        def wrapped(method, path, payload):
+            if method == "PATCH":
+                with lock:
+                    res = orig(method, path, payload)
+                    order.append("PATCH")
+                patched.set()
+                return res
+            if method == "DELETE":
+                self.assertTrue(patched.is_set(), "PATCH must complete before DELETEs start")
+                delete_barrier.wait()
+                with lock:
+                    order.append("DELETE")
+                    return orig(method, path, payload)
+            return orig(method, path, payload)
+
+        pr_status.upsert(REPO, PR, "checks", "red: web / lint", api=wrapped, sleep=lambda _: None)
+        self.assertEqual(order[0], "PATCH")
+        self.assertEqual(order.count("DELETE"), 2)
+        self.assertEqual(list(gh.comments), [first])
+        self.assertEqual(gh.status(), {
+            "bead": "Bead: `cx-abc1`", "review": "links", "tour": "done", "checks": "red: web / lint",
+        })
 
     def test_the_legacy_comment_becomes_the_status_comment_and_a_persons_is_kept(self):
         gh = FakeGitHub()
