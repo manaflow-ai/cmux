@@ -53,6 +53,22 @@ function hasCard(lead: readonly CategoryCard[], trail: readonly CategoryCard[], 
   return lead.includes(card) || trail.includes(card);
 }
 
+function filterReleasedCards(
+  cards: readonly CategoryCard[],
+  flags: { cloudOn: boolean; pricingOn: boolean },
+): readonly CategoryCard[] {
+  let out: CategoryCard[] | undefined;
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i]!;
+    if (!releasedCard(card, flags)) {
+      if (!out) out = cards.slice(0, i);
+    } else if (out) {
+      out.push(card);
+    }
+  }
+  return out ?? cards;
+}
+
 /** One category: its title, the cards before its groups, the groups, the cards after, actions. */
 export function SectionView({
   section,
@@ -85,9 +101,9 @@ export function SectionView({
   // Cards behind a release flag (pricing's Billing, cmux Cloud's cards) are left out while it is off.
   const cloudOn = useReleaseFlag("cloudRelease");
   const pricingOn = useReleaseFlag("pricingRelease");
-  const released = (card: CategoryCard) => releasedCard(card, { cloudOn, pricingOn });
-  const lead = (phase1Cards ? phase1Cards.lead : category.lead).filter(released);
-  const trail = (phase1Cards ? phase1Cards.trail : category.trail).filter(released);
+  const releaseFlags = { cloudOn, pricingOn };
+  const lead = filterReleasedCards(phase1Cards ? phase1Cards.lead : category.lead, releaseFlags);
+  const trail = filterReleasedCards(phase1Cards ? phase1Cards.trail : category.trail, releaseFlags);
   const actions = phase1Cards ? phase1Cards.actions : category.actions;
   // The theme studio draws appearance.mode, appearance.theme, appearance.appTheme, appearance.accent,
   // appearance.selection, appearance.highlightColor, appearance.rotateFavoriteThemes,
@@ -143,9 +159,11 @@ export function SectionView({
   const cards = arrangeGroups(category.id, groups, focus);
   // Keyboard renders its Open Keyboard Shortcuts action inline as the first row of Shortcuts and Layout.
   const trailingActions = category.id === "keyboard" ? EMPTY_ACTIONS : actions;
+  const pageTitle = text(category.title);
+  const cloudHelp = category.id === "cloud" ? t("settingsWindow.cloud.workspaces.help") : undefined;
   return (
     <div className="section" data-section={category.id}>
-      <h1 className="section-title">{text(category.title)}</h1>
+      <h1 className="section-title">{pageTitle}</h1>
       {unmatched && <LinkMissing name={unmatched} />}
       {lead.map((card) => (
         <CardSlot key={card} card={card} focus={focus} workspace={workspace} reveal={reveal === card} />
@@ -154,12 +172,12 @@ export function SectionView({
         <GroupList
           groups={cards}
           focus={focus}
-          pageTitle={text(category.title)}
+          pageTitle={pageTitle}
           groupHelp={
-            category.id === "cloud"
+            cloudHelp
               ? {
-                  "settings.group.cloudWorkspaces": t("settingsWindow.cloud.workspaces.help"),
-                  "cloud.cloud-workspaces": t("settingsWindow.cloud.workspaces.help"),
+                  "settings.group.cloudWorkspaces": cloudHelp,
+                  "cloud.cloud-workspaces": cloudHelp,
                 }
               : undefined
           }

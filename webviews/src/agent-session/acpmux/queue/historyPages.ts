@@ -30,6 +30,10 @@ export type HistoryPagesClient = {
 /// At most this many audit pages are read for one export.
 export const AUDIT_PAGES = 50;
 const AUDIT_PAGE = 1000;
+const EMPTY_SESSIONS: readonly AcpmuxSessionEntry[] = [];
+const EMPTY_URLS: readonly string[] = [];
+const NOOP = () => undefined;
+const formatField = (v: string | undefined) => (v === undefined ? "-" : `s${v.length}:${v}`);
 
 /// What the queue's read depends on, as one key the pane's snapshot gives for free: this Mac's
 /// pending asks (by permission id), and for every listed chat, this Mac's and other machines',
@@ -39,23 +43,27 @@ const AUDIT_PAGE = 1000;
 /// title, state, review ready, checks and each URL. It changes when an ask or a pull request the
 /// queue lists comes, goes or moves, on any machine the snapshot lists, so the tab reads again then
 /// and never on a timer. One pass over the snapshot; a chat with none of these adds nothing.
-export function queueKey(asks: readonly WatchedAsk[], sessions: readonly AcpmuxSessionEntry[] = []): string {
-  const parts = asks.map((ask) => ask.permission.permissionId);
-  for (const session of sessions) {
+export function queueKey(
+  asks: readonly WatchedAsk[],
+  sessions: readonly AcpmuxSessionEntry[] = EMPTY_SESSIONS,
+): string {
+  const parts: string[] = [];
+  for (let i = 0; i < asks.length; i += 1) parts.push(asks[i]!.permission.permissionId);
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
     const pending = session.pendingPermissions ?? 0;
     const input = session.indicator === "input";
     const waiting = session.waitingOn?.on ?? "";
     const pr = session.pullRequest;
-    const urls = session.pullRequestUrls ?? [];
+    const urls = session.pullRequestUrls ?? EMPTY_URLS;
     if (!pending && !input && !waiting && session.status !== "waiting" && !pr && urls.length === 0) continue;
-    const f = (v: string | undefined) => (v === undefined ? "-" : `s${v.length}:${v}`);
     const prKey = pr
-      ? `${pr.number}|${f(pr.title)}|${f(pr.state)}|${pr.reviewReady ? 1 : 0}|${f(pr.checks ?? "")}`
+      ? `${pr.number}|${formatField(pr.title)}|${formatField(pr.state)}|${pr.reviewReady ? 1 : 0}|${formatField(pr.checks ?? "")}`
       : "-";
     let urlKey = `${urls.length}[`;
     for (let j = 0; j < urls.length; j += 1) urlKey += `${urls[j]!.length}:${urls[j]!},`;
     parts.push(
-      `${f(session.sessionId)}|${pending}|${input ? 1 : 0}|${f(waiting)}|${f(session.status ?? "")}|${f(session.title ?? "")}|${f(session.name ?? "")}|${prKey.length}:${prKey}|${urlKey}`,
+      `${formatField(session.sessionId)}|${pending}|${input ? 1 : 0}|${formatField(waiting)}|${formatField(session.status ?? "")}|${formatField(session.title ?? "")}|${formatField(session.name ?? "")}|${prKey.length}:${prKey}|${urlKey}`,
     );
   }
   return parts.join(",");
@@ -67,12 +75,16 @@ export function itemSession(item: QueueItem, sessions: readonly AcpmuxSessionEnt
   if (!item.sessionId) return undefined;
   if (!item.host) return item.sessionId;
   const qualified = `${item.host}/${item.sessionId}`;
-  const listed = sessions.find(
-    (session) =>
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
+    if (
       session.sessionId === qualified ||
-      ((session.peer === item.host || session.host === item.host) && session.sessionId === item.sessionId),
-  );
-  return listed?.sessionId ?? qualified;
+      ((session.peer === item.host || session.host === item.host) && session.sessionId === item.sessionId)
+    ) {
+      return session.sessionId;
+    }
+  }
+  return qualified;
 }
 
 export function historyPages({
@@ -80,7 +92,7 @@ export function historyPages({
   callNative,
   selectSession,
   asks,
-  sessions = [],
+  sessions = EMPTY_SESSIONS,
   copy = copyTextResult,
 }: {
   client: () => HistoryPagesClient | undefined;
@@ -161,7 +173,7 @@ export function historyPages({
         if (!(await copy(`${JSON.stringify(entries, null, 2)}\n`))) throw new Error("clipboard refused");
         return entries.length;
       },
-      openReview: () => void callNative("action.run", { id: "agentReview.show" }).catch(() => undefined),
+      openReview: () => void callNative("action.run", { id: "agentReview.show" }).catch(NOOP),
     },
     ledger: {
       load: async (params) => connected().ledger(params),

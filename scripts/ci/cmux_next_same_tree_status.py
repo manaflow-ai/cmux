@@ -57,7 +57,9 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
             fn(want)
 
 import argparse
+import concurrent.futures
 import json
+import math
 import os
 import re
 import sys
@@ -124,13 +126,28 @@ class Jobs:
         if self._jobs is None:
             self._jobs = []
             if self.run_id.isdigit():
-                for page in range(1, 6):  # a cmux-next run has ~150 jobs: two pages, five at most
-                    listing = self.api.get(f"repos/{self.repo}/actions/runs/{self.run_id}/attempts/"
-                                           f"{self.attempt}/jobs?per_page=100&page={page}")
-                    jobs = listing.get("jobs") or []
-                    self._jobs.extend(jobs)
-                    if len(jobs) < 100:
-                        break
+                base = f"repos/{self.repo}/actions/runs/{self.run_id}/attempts/{self.attempt}/jobs?per_page=100"
+                first = self.api.get(f"{base}&page=1")
+                batch = first.get("jobs") or []
+                self._jobs.extend(batch)
+                if len(batch) >= 100:
+                    total = first.get("total_count")
+                    if isinstance(total, int) and total > 100:
+                        last_page = min(5, math.ceil(total / 100))
+                        pages = list(range(2, last_page + 1))
+                        if len(pages) > 1:
+                            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
+                                for listing in pool.map(lambda p: self.api.get(f"{base}&page={p}"), pages):
+                                    self._jobs.extend(listing.get("jobs") or [])
+                        elif pages:
+                            self._jobs.extend(self.api.get(f"{base}&page={pages[0]}").get("jobs") or [])
+                    else:
+                        for page in range(2, 6):  # a cmux-next run has ~150 jobs: two pages, five at most
+                            listing = self.api.get(f"{base}&page={page}")
+                            jobs = listing.get("jobs") or []
+                            self._jobs.extend(jobs)
+                            if len(jobs) < 100:
+                                break
         return self._jobs
 
     def named(self, name: str) -> dict | None:

@@ -22,6 +22,9 @@ import { sliceWhole } from "../../ui/wholeChars";
 const GROUP_GAP_MS = 5 * 60 * 1000;
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const EMPTY_THREAD_STATS: ReadonlyMap<string, HomeThreadStats> = new Map();
+const THREAD_LEAD_MD_RE = /^#+\s+|^[-*>]\s+|^\d+\.\s+/;
+const THREAD_INLINE_MD_RE = /(\*\*|__|~~|\*|_|`)(\S(?:.*?\S)?)\1/g;
+const THREAD_TRAIL_PUNCT_RE = /[:;,]\s*$/;
 
 /** The channels: every group, and every titled room that repeats a member's direct message. With
  * one other member, the oldest conversation (created, then id; the rule HomeChiefName.select uses
@@ -203,11 +206,14 @@ function sameValue(a: unknown, b: unknown): boolean {
 /** The rail and header name: the title, else the other participants' names. */
 export function conversationName(conversation: HomeConversation, me: string | undefined): string {
   if (conversation.title) return conversation.title;
-  const names = conversation.participants
-    .filter((p) => p.id !== me)
-    .map((p) => p.name)
-    .filter(Boolean);
-  return names.join(", ");
+  const participants = conversation.participants;
+  let out = "";
+  for (let i = 0; i < participants.length; i += 1) {
+    const p = participants[i]!;
+    if (p.id === me || !p.name) continue;
+    out = out ? `${out}, ${p.name}` : p.name;
+  }
+  return out;
 }
 
 /** A thread's status from its root's object and the newest live reply's seq (the owner's rule):
@@ -224,16 +230,26 @@ const TITLE_MAX = 120;
  * trailing colon. */
 export function threadTitle(root: HomeMessage): string {
   if (root.thread?.title) return root.thread.title;
-  const line =
-    messageText(root)
-      .split("\n")
-      .map((part) => part.trim())
-      .find((part) => part.length > 0) ?? "";
+  const body = messageText(root);
+  let line = "";
+  let start = 0;
+  const len = body.length;
+  while (start <= len) {
+    const nl = body.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const candidate = (start === 0 && nl < 0 ? body : body.slice(start, end)).trim();
+    if (candidate.length > 0) {
+      line = candidate;
+      break;
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
   const plain = line
-    .replace(/^#+\s+|^[-*>]\s+|^\d+\.\s+/, "")
+    .replace(THREAD_LEAD_MD_RE, "")
     // Paired emphasis and code marks only: `fix_sidebar_bug` and `~/path` keep their characters.
-    .replace(/(\*\*|__|~~|\*|_|`)(\S(?:.*?\S)?)\1/g, "$2")
-    .replace(/[:;,]\s*$/, "");
+    .replace(THREAD_INLINE_MD_RE, "$2")
+    .replace(THREAD_TRAIL_PUNCT_RE, "");
   return plain.length > TITLE_MAX ? `${sliceWhole(plain, TITLE_MAX - 1)}…` : plain;
 }
 
@@ -258,30 +274,57 @@ export function workShownText(part: Extract<HomePart, { type: "work" }>): string
 /** A question as plain text (Swift `AgentQuestion.transcriptText`): each prompt with its numbered
  * options, or with the chosen answers once answered. */
 export function questionText(question: HomeQuestion): string {
-  return question.items
-    .map((item) => {
-      if (question.state.kind === "answered") {
-        const chosen = question.state.selections[item.id];
-        const ids = chosen?.optionIds ?? [];
-        let optMap: Map<string, string> | undefined;
-        if (ids.length > 2 && item.options.length > 4) {
-          optMap = new Map();
-          for (let k = 0; k < item.options.length; k += 1) {
-            const option = item.options[k]!;
-            if (!optMap.has(option.id)) optMap.set(option.id, option.label);
-          }
+  const items = question.items;
+  if (items.length === 0) return "";
+  let out = "";
+  const answered = question.state.kind === "answered";
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    let block: string;
+    if (answered && question.state.kind === "answered") {
+      const chosen = question.state.selections[item.id];
+      const ids = chosen?.optionIds;
+      let optMap: Map<string, string> | undefined;
+      if (ids && ids.length > 2 && item.options.length > 4) {
+        optMap = new Map();
+        for (let k = 0; k < item.options.length; k += 1) {
+          const option = item.options[k]!;
+          if (!optMap.has(option.id)) optMap.set(option.id, option.label);
         }
-        const labels: string[] = [];
+      }
+      let labels = "";
+      let labelCount = 0;
+      if (ids) {
         for (let j = 0; j < ids.length; j += 1) {
           const id = ids[j]!;
-          labels.push(optMap ? (optMap.get(id) ?? id) : (item.options.find((o) => o.id === id)?.label ?? id));
+          let label: string | undefined;
+          if (optMap) {
+            label = optMap.get(id);
+          } else {
+            for (let k = 0; k < item.options.length; k += 1) {
+              const opt = item.options[k]!;
+              if (opt.id === id) {
+                label = opt.label;
+                break;
+              }
+            }
+          }
+          const resolved = label ?? id;
+          labels = labelCount === 0 ? resolved : `${labels}, ${resolved}`;
+          labelCount += 1;
         }
-        if (chosen?.other) labels.push(chosen.other);
-        return `${item.prompt}\n✓ ${labels.join(", ")}`;
       }
-      return [item.prompt, ...item.options.map((option, index) => `${index + 1}. ${option.label}`)].join("\n");
-    })
-    .join("\n\n");
+      if (chosen?.other) labels = labelCount === 0 ? chosen.other : `${labels}, ${chosen.other}`;
+      block = `${item.prompt}\n✓ ${labels}`;
+    } else {
+      block = item.prompt;
+      for (let j = 0; j < item.options.length; j += 1) {
+        block += `\n${j + 1}. ${item.options[j]!.label}`;
+      }
+    }
+    out = i === 0 ? block : `${out}\n\n${block}`;
+  }
+  return out;
 }
 
 /** A place's coordinates as the native copy writes them (`lat, lon`). */
@@ -309,12 +352,29 @@ export function partText(part: HomePart): string {
 }
 
 export function messageText(message: HomeMessage): string {
-  return message.parts.map(partText).join("\n");
+  const parts = message.parts;
+  const len = parts.length;
+  if (len === 0) return "";
+  if (len === 1) return partText(parts[0]!);
+  let out = partText(parts[0]!);
+  for (let i = 1; i < len; i += 1) {
+    out += `\n${partText(parts[i]!)}`;
+  }
+  return out;
 }
 
 export function mentionsMe(message: HomeMessage, me: string | undefined): boolean {
   if (!me) return false;
-  return message.parts.some((part) => part.type === "text" && part.mentions.some((m) => m.participant === me));
+  const parts = message.parts;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (part.type !== "text") continue;
+    const mentions = part.mentions;
+    for (let j = 0; j < mentions.length; j += 1) {
+      if (mentions[j]!.participant === me) return true;
+    }
+  }
+  return false;
 }
 
 export interface ThreadSummary {
@@ -737,7 +797,17 @@ export function lastEditable(
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!;
     if (message.author !== me || message.retracted || threadOf(message) || roots.has(message.id)) continue;
-    if (message.parts.length > 0 && message.parts.every((part) => part.type === "text")) return message;
+    const parts = message.parts;
+    if (parts.length > 0) {
+      let allText = true;
+      for (let j = 0; j < parts.length; j += 1) {
+        if (parts[j]!.type !== "text") {
+          allText = false;
+          break;
+        }
+      }
+      if (allText) return message;
+    }
   }
   return undefined;
 }
@@ -845,8 +915,18 @@ export function chiefState(
   me: string | undefined,
   active: ReadonlySet<string> | undefined,
 ): ChiefState | undefined {
-  const others = conversation.participants.filter((p) => p.id !== me);
-  const chief = others.length === 1 && others[0]!.chief ? others[0]! : undefined;
+  const participants = conversation.participants;
+  let onlyOther: HomeConversation["participants"][number] | undefined;
+  let otherCount = 0;
+  for (let i = 0; i < participants.length; i += 1) {
+    const p = participants[i]!;
+    if (p.id !== me) {
+      onlyOther = p;
+      otherCount += 1;
+      if (otherCount > 1) return undefined;
+    }
+  }
+  const chief = otherCount === 1 && onlyOther?.chief ? onlyOther : undefined;
   if (!chief) return undefined;
   if (active?.has(chief.id)) return "working";
   // The owner's state when it derives one (home-inbox-v1): its typing and runs in every

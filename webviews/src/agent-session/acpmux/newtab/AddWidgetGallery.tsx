@@ -73,6 +73,18 @@ export function AddWidgetGallery({
   onAdd(widget: WidgetInfo, size: WidgetSize): void;
 }) {
   const nt = useNt();
+  const gridButtons: ReturnType<typeof PreviewButton>[] = [];
+  if (widgets.length > 0 && look === "grid") {
+    for (let i = 0; i < widgets.length; i += 1) {
+      const widget = widgets[i]!;
+      for (let j = 0; j < widget.sizes.length; j += 1) {
+        const size = widget.sizes[j]!;
+        gridButtons.push(
+          <PreviewButton key={`${widget.app}:${size}`} widget={widget} size={size} client={client} onAdd={onAdd} />,
+        );
+      }
+    }
+  }
   // The sheet role's glass (ui/popupSurface.css `.ui-dialog.ui-glass`: the sheet veil, its blur, radius and
   // depth), as the paste sheet has: the shipped pane loads no ui.css, whose `.ui-sheet` fill never
   // reaches it, and the New Tab composer read through the bare sheet.
@@ -96,19 +108,7 @@ export function AddWidgetGallery({
           {widgets.length === 0 ? (
             <p className="nt-widget-gallery-empty">{nt("widgets.gallery.empty")}</p>
           ) : look === "grid" ? (
-            <div className="nt-widget-gallery-grid">
-              {widgets.flatMap((widget) =>
-                widget.sizes.map((size) => (
-                  <PreviewButton
-                    key={`${widget.app}:${size}`}
-                    widget={widget}
-                    size={size}
-                    client={client}
-                    onAdd={onAdd}
-                  />
-                )),
-              )}
-            </div>
+            <div className="nt-widget-gallery-grid">{gridButtons}</div>
           ) : (
             <ul className="nt-widget-gallery-list">
               {widgets.map((widget) => (
