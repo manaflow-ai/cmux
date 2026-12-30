@@ -1,5 +1,5 @@
 import { useCallback, useContext, useId, useLayoutEffect, type ReactNode, useRef } from "react";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { useT } from "../i18n";
 import { TranscriptActivityRow } from "./TranscriptActivityRow";
 import { MessageGroupHead } from "./MessageGroupHead";
@@ -19,8 +19,8 @@ import "./LaneNoticeBatch.css";
 import { foldSeverity } from "./laneNoticeBatchModel";
 
 const ROW_ICON = rowIconSize(12);
-const EMPTY_ROWS: AcpmuxRow[] = [];
-const EMPTY_WORK: string[] = [];
+const EMPTY_ROWS: string[] = [];
+const EMPTY_WORK: AcpmuxActivity[] = [];
 
 /// A received message waits for the agent (in the waiting group, PendingMessagesCard.tsx).
 const isWaiting = (row: AcpmuxRow) => row.kind === "queuedMessage" || row.steer === "waiting";

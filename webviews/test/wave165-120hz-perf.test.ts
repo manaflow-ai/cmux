@@ -5,7 +5,7 @@ import {
   tasksSection,
   type TasksSectionInput,
 } from "../src/agent-session/acpmux/session-info/native/tasks";
-import type { NativeInfoActions } from "../src/agent-session/acpmux/session-info/native/model";
+import { NativeInfoActions } from "../src/agent-session/acpmux/session-info/native/model";
 import {
   DEFAULT_ORDER,
   resetSectionOrderForTests,
@@ -26,10 +26,7 @@ import type { Status, Task } from "../src/pages/tasks/types";
 
 describe("Wave 165: 120Hz hot-path allocation cuts", () => {
   test("native/tasks skips finished sorting when collapsed and reconciles empty workflows cleanly", () => {
-    const actions: NativeInfoActions = {
-      add: (id, _run) => id,
-      run: () => false,
-    };
+    const actions = new NativeInfoActions();
     const t = (key: string, vars?: Record<string, string | number>) => (vars ? `${key}:${JSON.stringify(vars)}` : key);
 
     const input: TasksSectionInput = {
@@ -110,8 +107,8 @@ describe("Wave 165: 120Hz hot-path allocation cuts", () => {
   });
 
   test("pages/tasks/model single-pass status updates, scoped, assigneeChoices, intentWire, prototype-safe agentName", () => {
-    const s1: Status = { id: "st-1", name: "Backlog", category: "backlog", position: 1 };
-    const s2: Status = { id: "st-2", name: "Done", category: "completed", position: 2 };
+    const s1: Status = { id: "st-1", name: "Backlog", category: "backlog", position: 1, color: "gray" };
+    const s2: Status = { id: "st-2", name: "Done", category: "completed", position: 2, color: "gray" };
     const t1: Task = {
       id: "task-1",
       number: 1,
@@ -140,6 +137,8 @@ describe("Wave 165: 120Hz hot-path allocation cuts", () => {
 
     const removed = applyEvent(mirror, {
       seq: 1,
+      tx: "tx-1",
+      kind: "status.removed",
       change: { type: "remove", entity: "status", id: "st-2" },
     });
     expect(removed.statuses.map((s) => s.id)).toEqual(["st-1"]);
