@@ -14,6 +14,7 @@ import { postNative } from "./native";
 export type CloudLastPick = { harness: string; model?: string; effort?: string };
 
 const STORAGE_KEY = "cmux.acpmux.cloudLastPick";
+const NOOP = () => undefined;
 
 type HookState = { pick: CloudLastPick | undefined; version: number };
 
@@ -27,7 +28,11 @@ function emit(pick: CloudLastPick | undefined): void {
   pageVersion += 1;
   lastPagePick = pick;
   if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
+  if (listeners.size === 1) {
+    listeners.values().next().value!(pick, pageVersion);
+    return;
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
   const snapshot = listenersSnapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!(pick, pageVersion);
 }
@@ -150,7 +155,7 @@ export function rememberCloudPick(
   const direct = post ? undefined : globalThis.window?.cmuxAcpmuxActions?.["newTab.remember"];
   const send = post ?? ((method: string, body: typeof params) => (direct ? direct(body) : postNative(method, body)));
   try {
-    void Promise.resolve(send("newTab.remember", params)).catch(() => undefined);
+    void Promise.resolve(send("newTab.remember", params)).catch(NOOP);
   } catch {
     // No bridge (a test page): this page still keeps it.
   }

@@ -12,6 +12,8 @@ from pathlib import Path
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml"
 NOTE = Path(__file__).resolve().parents[1] / "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
+# cmux#83375 moved step-level `# Why:` lines into one index per job; the job keeps `# Why: jobs/<job>.md` above its key.
+JOB_INDEX = NOTE.parent / "jobs/republish-nightly-deltas.md"
 
 
 def job_block(name: str) -> str:
@@ -28,6 +30,7 @@ class RepublishOffSigner(unittest.TestCase):
         runs_on = re.search(r"^    runs-on: (.*)$", job_block("republish-nightly-deltas"), re.M).group(1)
         self.assertIn("'cmux-need-xl'", runs_on)
         self.assertNotIn("glaeda-trusted-next-signing", runs_on)
+        self.assertNotIn("mac-trusted-signing", runs_on)
 
     def test_generate_stays_on_the_signer(self) -> None:
         # generate-nightly-deltas holds the Sparkle key: it stays on the trusted signer (#79999 undid #78425's move).
@@ -36,15 +39,14 @@ class RepublishOffSigner(unittest.TestCase):
         if alias:  # nightly.yml shares repeated runs-on values as YAML anchors (#73944's size cut)
             runs_on = re.search(rf"runs-on: &{re.escape(alias.group(1))} (.*)$", WORKFLOW.read_text(), re.M).group(1)
         self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", runs_on)
-        self.assertIn("glaeda-trusted-next-signing", runs_on)
+        self.assertTrue("mac-trusted-signing" in runs_on or "glaeda-trusted-next-signing" in runs_on, runs_on)
         self.assertNotIn("NIGHTLY_NEXT_REPUBLISH_ON_SIGNER", runs_on)
 
     def test_note_exists_and_is_linked(self) -> None:
-        # The job keeps one `# Why: jobs/<job>.md` line; its step and key notes are linked from that file (#83375).
         self.assertTrue(NOTE.exists())
-        job_notes = NOTE.parent / "jobs/republish-nightly-deltas.md"
-        linked = job_block("republish-nightly-deltas") + (job_notes.read_text() if job_notes.exists() else "")
-        self.assertIn(NOTE.name, linked)
+        self.assertRegex(WORKFLOW.read_text(), r"(?m)^  # Why: jobs/republish-nightly-deltas\.md\n  republish-nightly-deltas:$")
+        runs_on = next(line for line in JOB_INDEX.read_text().splitlines() if line.startswith("- `runs-on`:"))
+        self.assertIn(NOTE.name, runs_on)
 
 
 if __name__ == "__main__":

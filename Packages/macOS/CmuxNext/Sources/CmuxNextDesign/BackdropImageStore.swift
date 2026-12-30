@@ -132,7 +132,7 @@ public final class BackdropImageStore {
     /// The decoded image of `selection` (in light or `dark`, for one that follows the
     /// appearance), or nil until it has loaded.
     /// - Parameter desktop: Whether it is drawn for the Desktop Wallpaper (its own entry).
-    func cached(_ selection: BackdropSelection, texture: BackdropTexture = .default, dark: Bool = false, desktop: Bool = false) -> NSImage? {
+    package func cached(_ selection: BackdropSelection, texture: BackdropTexture = .default, dark: Bool = false, desktop: Bool = false) -> NSImage? {
         let key = Key(id: selection.variantID(dark: dark), texture: texture, desktop: desktop)
         guard let image = images[key] else { return nil }
         touch(key)
@@ -226,7 +226,7 @@ public final class BackdropImageStore {
     /// The decoded, textured image of `selection`, loading it off the main actor once.
     /// - Parameter desktop: Whether it is drawn for the Desktop Wallpaper: its own entry, which
     ///   goes when the desktop moves on (``forgetDesktopPicture(olderThan:)``).
-    func image(_ selection: BackdropSelection, texture: BackdropTexture = .default, dark: Bool = false, desktop: Bool = false) async -> NSImage? {
+    package func image(_ selection: BackdropSelection, texture: BackdropTexture = .default, dark: Bool = false, desktop: Bool = false) async -> NSImage? {
         // Light and Dark loads the side the appearance shows, under that side's own key.
         let selection = selection.resolved(dark: dark)
         let key = Key(id: selection.variantID(dark: dark), texture: texture, desktop: desktop)

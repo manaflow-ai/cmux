@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 # Which build owns which state roots (per-build isolation).
-cmux-agent-pane-policy.workspace = true
+cmux-agent-pane-policy = { path = "../cmux-agent-pane-policy", default-features = false }
 # The settings schema (where a setting's value ends) and comment-preserving JSONC edits.
 cmux-config = { path = "../cmux-config", default-features = false, features = ["schema"] }
 serde = { workspace = true }

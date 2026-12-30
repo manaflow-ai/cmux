@@ -40,6 +40,7 @@ names, no maps or a pak in another format it prints a warning and leaves the
 file as it is. A missing resource id has no entry, and Chromium's resource
 bundle answers an empty resource for it.
 """
+import fnmatch
 import gzip
 import os
 import re
@@ -54,15 +55,39 @@ MAGIC = b"fLaC"
 # {uint32_t id, uint32_t pad, const char* name} GRIT table.
 # The native_image guard and alias held_ids check still apply to every matched entry.
 #
-# Never drop IDR_WEB_DISTILLER_* (especially IDR_WEB_DISTILLER_TRIGGERING_JS, id 39136) or
-# IDR_QUERY_SHOPPING_META_JS: Chromium 159's ReadAnythingOmniboxController::DebounceCheckSuggestion
-# -> ReaderModeServiceFactory loads IDR_WEB_DISTILLER_TRIGGERING_JS during normal page loads and
-# CHECK(!script.empty())-crashes the browser process with SIGTRAP when it is missing (#90404).
+# Native C++ resources that Chromium loads via ResourceBundle::LoadDataResourceString /
+# LoadDataResourceBytes with a runtime CHECK(!empty) during normal page loads, background
+# heuristics, or kept browser surfaces. Dropping any of these causes SIGTRAP crash-loops
+# at runtime (#90404 / #90653). Patterns use fnmatchcase syntax and are enforced both
+# statically (test_cef_pak_drop.py) and at trim time (validate_drop_config + post-trim check).
+KEEP_NATIVE_RESOURCES = (
+    "IDR_WEB_DISTILLER_*",          # ReadAnythingOmniboxController::DebounceCheckSuggestion -> CHECK(!script.empty())
+    "IDR_DISTILLER_*",              # DOM distiller C++ runtime scripts/templates
+    "IDR_DOM_DISTILLER_*",          # DOM distiller C++ runtime scripts/templates
+    "IDR_QUERY_SHOPPING_META_JS",   # ShoppingService product JSON-LD / meta extractor
+    "IDR_EXTRACT_PAGE_FEATURES_JS", # Readability / page feature extractor script
+    "IDR_*_SERIALIZED_MODEL",       # Native C++ serialized ML models (e.g. IDR_LONG_PAGE_SERIALIZED_MODEL)
+    "IDR_SECURITY_INTERSTITIAL_*",  # Native SSL / Safe Browsing interstitial pages
+    "IDR_NET_ERROR_*",              # Native network error pages
+    "IDR_PDF_*",                    # Built-in PDF viewer (kept)
+    "IDR_PRINT_PREVIEW_*",          # Built-in print preview (kept)
+)
+
+# Never drop any entry matching KEEP_NATIVE_RESOURCES above.
 NAMED_RESOURCE_DROPS = (
     "IDR_TRACING_ABOUT_TRACING_HTML",
     "IDR_TRACING_ABOUT_TRACING_JS",
     "IDR_HISTOGRAMS_HISTOGRAMS_INTERNALS_JS",
 )
+
+# Every entry in NAMED_RESOURCE_DROPS must register a real-CEF smoke case from
+# scripts/cmux-next/cef-pak-smoke.py (enforced by test_cef_pak_drop.py) so no named
+# resource is dropped without explicit real-CEF smoke coverage.
+NAMED_RESOURCE_DROP_SMOKE_COVERAGE = {
+    "IDR_TRACING_ABOUT_TRACING_HTML": "article",
+    "IDR_TRACING_ABOUT_TRACING_JS": "article",
+    "IDR_HISTOGRAMS_HISTOGRAMS_INTERNALS_JS": "chrome-settings",
+}
 
 # Each group: the top-level .html files of one chrome:// page's resource map.
 WEBUI_PAGES = {
@@ -360,10 +385,39 @@ def header_names(header_text):
     return {int(value): name for name, value in re.findall(r"^\s*#define\s+([A-Z]\w*)\s+(\d+)\s*$", header_text, re.M)}
 
 
+def is_protected_native_resource(name, keep_patterns=KEEP_NATIVE_RESOURCES):
+    """True when GRIT macro `name` matches any KEEP_NATIVE_RESOURCES pattern."""
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in keep_patterns)
+
+
+def validate_drop_config(named_drops=NAMED_RESOURCE_DROPS, keep_patterns=KEEP_NATIVE_RESOURCES):
+    """Return sorted [(drop_name, matching_pattern)] where NAMED_RESOURCE_DROPS overlaps KEEP_NATIVE_RESOURCES."""
+    violations = []
+    for name in named_drops:
+        for pattern in keep_patterns:
+            if fnmatch.fnmatchcase(name, pattern):
+                violations.append((name, pattern))
+                break
+    return sorted(violations)
+
+
+def protected_native_header_ids(header_text, keep_patterns=KEEP_NATIVE_RESOURCES):
+    """{id: name} of header #define entries matching KEEP_NATIVE_RESOURCES."""
+    return {
+        rid: name
+        for rid, name in header_names(header_text).items()
+        if is_protected_native_resource(name, keep_patterns)
+    }
+
+
 def named_drop_ids(header_text):
-    """{id: name} of NAMED_RESOURCE_DROPS defined in cef_pack_resources.h."""
+    """{id: name} of NAMED_RESOURCE_DROPS defined in cef_pack_resources.h (excluding protected native resources)."""
     want = set(NAMED_RESOURCE_DROPS)
-    return {rid: name for rid, name in header_names(header_text).items() if name in want}
+    return {
+        rid: name
+        for rid, name in header_names(header_text).items()
+        if name in want and not is_protected_native_resource(name)
+    }
 
 
 def parse(pak):
@@ -557,12 +611,12 @@ def resource_maps(macho, ids):
     return [[(path, rid) for _, path, rid in run] for run in runs]
 
 
-def binary_named_ids(macho, ids, target_names):
-    """{id: name} for entries in the framework binary's {uint32_t id, uint32_t pad, const char* name}
-    GRIT resource-name table whose macro name is in target_names."""
+def binary_scan_named_table(macho, ids, target_names, keep_patterns=KEEP_NATIVE_RESOURCES):
+    """Single-pass scan of the framework binary's {uint32_t id, uint32_t pad, const char* name}
+    GRIT resource-name table returning ({drop_id: name}, {protected_id: name})."""
     want = set(target_names)
-    if not want:
-        return {}
+    if not want and not keep_patterns:
+        return {}, {}
     secs = sections(macho)
     cstrings = [(addr, addr + length, offset) for _, name, addr, length, offset in secs if name == "__cstring"]
 
@@ -574,7 +628,8 @@ def binary_named_ids(macho, ids, target_names):
                 return macho[at:stop].decode("utf-8", "replace") if stop > at else None
         return None
 
-    matched = {}
+    matched_drops = {}
+    matched_protected = {}
     for segment, name, _, length, offset in secs:
         if not segment.startswith("__DATA") or name not in ("__const", "__data"):
             continue
@@ -583,10 +638,31 @@ def binary_named_ids(macho, ids, target_names):
             if pad or (pointer >> 63) or rid not in ids:
                 continue
             label = cstring(pointer & 0xFFFFFFFFF)
-            if label in want:
-                matched[rid] = label
-    return matched
+            if not label:
+                continue
+            if keep_patterns and is_protected_native_resource(label, keep_patterns):
+                matched_protected[rid] = label
+            elif label in want:
+                matched_drops[rid] = label
+    return matched_drops, matched_protected
 
+
+def binary_named_ids(macho, ids, target_names):
+    """{id: name} for entries in the framework binary's {uint32_t id, uint32_t pad, const char* name}
+    GRIT resource-name table whose macro name is in target_names (excluding KEEP_NATIVE_RESOURCES)."""
+    matched_drops, _ = binary_scan_named_table(macho, ids, target_names)
+    return matched_drops
+
+
+def lost_protected_resources(before, after, protected_ids):
+    """Sorted [(id, name)] of protected native resources present in `before` and missing in `after`."""
+    if not protected_ids:
+        return []
+    _, before_entries, before_aliases = parse(before)
+    _, after_entries, after_aliases = parse(after)
+    before_all = {rid for rid, _ in before_entries} | {rid for rid, _ in before_aliases}
+    after_all = {rid for rid, _ in after_entries} | {rid for rid, _ in after_aliases}
+    return sorted((rid, protected_ids[rid]) for rid in protected_ids if rid in before_all and rid not in after_all)
 
 def _prefix_group(path):
     for label, prefixes in WEBUI_PATH_PREFIXES.items():
@@ -666,6 +742,12 @@ def read_text(path, what):
 
 
 def trim_resources(pak_path, header_path, framework):
+    violations = validate_drop_config()
+    if violations:
+        detail = ", ".join(f"{name} (matches {pat})" for name, pat in violations)
+        print(f"error: cef-pak-drop: NAMED_RESOURCE_DROPS overlaps KEEP_NATIVE_RESOURCES: {detail}",
+              file=sys.stderr)
+        return 1
     header = read_text(header_path, "resources.pak keeps its intro sounds and pages")
     if header is None:
         return 0
@@ -680,6 +762,7 @@ def trim_resources(pak_path, header_path, framework):
     if not sounds:
         print(f"warning: cef-pak-drop: {header_path} names no {PREFIX}*; resources.pak keeps its intro sounds")
     named_drops = named_drop_ids(header)
+    protected_native = protected_native_header_ids(header)
     pages, listed, named = {}, set(), set(header_names(header))
     if framework:
         try:
@@ -690,8 +773,12 @@ def trim_resources(pak_path, header_path, framework):
             maps = resource_maps(macho, pak_ids)
             pages, found = webui_ids(maps, header_names(header))
             listed = {rid for run in maps for _, rid in run}
-            for rid, label in binary_named_ids(macho, pak_ids, NAMED_RESOURCE_DROPS).items():
-                named_drops.setdefault(rid, label)
+            bin_drops, bin_protected = binary_scan_named_table(macho, pak_ids, NAMED_RESOURCE_DROPS)
+            for rid, label in bin_protected.items():
+                protected_native.setdefault(rid, label)
+            for rid, label in bin_drops.items():
+                if rid not in protected_native:
+                    named_drops.setdefault(rid, label)
             missing = sorted((set(WEBUI_PAGES) | set(WEBUI_INDEX_PAGES)) - set(found))
             if not found:
                 print(f"warning: cef-pak-drop: no WebUI resource map in {framework}; resources.pak keeps its pages")
@@ -700,15 +787,30 @@ def trim_resources(pak_path, header_path, framework):
         except (OSError, ValueError, struct.error, IndexError) as error:
             print(f"warning: cef-pak-drop: {framework}: {error}; resources.pak keeps its pages")
             pages, listed = {}, set()
+    # Protected native C++ resources (KEEP_NATIVE_RESOURCES) are never dropped, even if a WebUI
+    # resource map or alias references their ID.
+    protected_ids = set(protected_native)
+    for rid in protected_ids:
+        pages.pop(rid, None)
+        named_drops.pop(rid, None)
+        sounds.pop(rid, None)
     # Keep any named resource that a kept WebUI map also lists.
-    drop_ids = set(pages) | set(named_drops)
-    new, dropped = remove(pak, lambda rid, data: (rid in sounds and data.startswith(MAGIC))
-                          or (rid in drop_ids and not native_image(data)),
-                          held_ids=(listed - drop_ids) | (named - set(sounds) - set(named_drops)))
+    drop_ids = (set(pages) | set(named_drops)) - protected_ids
+    new, dropped = remove(pak, lambda rid, data: rid not in protected_ids
+                          and ((rid in sounds and data.startswith(MAGIC))
+                               or (rid in drop_ids and not native_image(data))),
+                          held_ids=(listed - drop_ids) | (named - set(sounds) - set(named_drops)) | protected_ids)
     lost = lost_images(pak, new)
     if lost:
         print(f"error: cef-pak-drop: the trim would drop {len(lost)} image resources native code may load"
               f" ({', '.join(map(str, lost[:20]))}); a missing bitmap crashes Chromium at launch", file=sys.stderr)
+        return 1
+    lost_native = lost_protected_resources(pak, new, protected_native)
+    if lost_native:
+        detail = ", ".join(f"{name} ({rid})" for rid, name in lost_native[:20])
+        print(f"error: cef-pak-drop: the trim would drop {len(lost_native)} KEEP_NATIVE_RESOURCES entries"
+              f" ({detail}); dropping native C++ LoadDataResourceString resources crashes Chromium",
+              file=sys.stderr)
         return 1
     if not dropped:
         print(f"note: cef-pak-drop: nothing to drop in {pak_path}")

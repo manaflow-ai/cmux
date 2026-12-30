@@ -239,6 +239,9 @@ export function keyRequestRows(state: KeysState | null | undefined): KeyRequestR
   return rows;
 }
 
+const KEY_TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const KEY_DATE_OPTS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+
 /** A date in the page's locale: the day, and the time when it is today. */
 export function keyDate(at: number, now: number, locale: string): string {
   const date = new Date(at);
@@ -247,8 +250,5 @@ export function keyDate(at: number, now: number, locale: string): string {
     date.getFullYear() === nowDate.getFullYear() &&
     date.getMonth() === nowDate.getMonth() &&
     date.getDate() === nowDate.getDate();
-  const format = sameDay
-    ? intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" })
-    : intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
-  return format.format(date);
+  return intl.DateTimeFormat(locale, sameDay ? KEY_TIME_OPTS : KEY_DATE_OPTS).format(date);
 }

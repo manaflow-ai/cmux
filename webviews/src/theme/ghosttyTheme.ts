@@ -21,6 +21,7 @@ export type GhosttyTheme = {
 const ACCENT_LINE = /^#\s*cmux-accent\s*=\s*(#?[0-9a-fA-F]{6})$/;
 
 const HEX = /^#?[0-9a-fA-F]{6}$/;
+const PALETTE_ENTRY_RE = /^(\d+)\s*=\s*(\S+)$/;
 const normal = (value: string) => (value.startsWith("#") ? value : `#${value}`).toLowerCase();
 
 const OPTIONAL_KEYS = {
@@ -37,24 +38,36 @@ export function parseGhosttyTheme(name: string, text: string): GhosttyTheme | nu
   const optional: Partial<Record<(typeof OPTIONAL_KEYS)[keyof typeof OPTIONAL_KEYS], string>> = {};
   const palette: (string | null)[] = Array.from({ length: 16 }, () => null);
   let accent: string | undefined;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/^﻿/, "").trim();
-    const accentMatch = ACCENT_LINE.exec(line);
-    if (accentMatch) accent = normal(accentMatch[1]!);
-    if (!line || line.startsWith("#")) continue;
-    const equals = line.indexOf("=");
-    if (equals < 0) continue;
-    const key = line.slice(0, equals).trim();
-    const value = line.slice(equals + 1).trim();
-    if (key === "palette") {
-      const match = /^(\d+)\s*=\s*(\S+)$/.exec(value);
-      const index = match ? Number(match[1]) : -1;
-      if (match && index >= 0 && index < 16 && HEX.test(match[2]!)) palette[index] = normal(match[2]!);
-    } else if (HEX.test(value)) {
-      if (key === "background") background = normal(value);
-      else if (key === "foreground") foreground = normal(value);
-      else if (key in OPTIONAL_KEYS) optional[OPTIONAL_KEYS[key as keyof typeof OPTIONAL_KEYS]] = normal(value);
+  let start = 0;
+  while (start <= text.length) {
+    const nl = text.indexOf("\n", start);
+    const rawEnd = nl < 0 ? text.length : nl;
+    const end = rawEnd > start && text.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd;
+    const rawStart = start < end && text.charCodeAt(start) === 0xfeff ? start + 1 : start;
+    const line = text.slice(rawStart, end).trim();
+    if (line) {
+      const accentMatch = ACCENT_LINE.exec(line);
+      if (accentMatch) accent = normal(accentMatch[1]!);
+      if (!line.startsWith("#")) {
+        const equals = line.indexOf("=");
+        if (equals >= 0) {
+          const key = line.slice(0, equals).trim();
+          const value = line.slice(equals + 1).trim();
+          if (key === "palette") {
+            const match = PALETTE_ENTRY_RE.exec(value);
+            const index = match ? Number(match[1]) : -1;
+            if (match && index >= 0 && index < 16 && HEX.test(match[2]!)) palette[index] = normal(match[2]!);
+          } else if (HEX.test(value)) {
+            if (key === "background") background = normal(value);
+            else if (key === "foreground") foreground = normal(value);
+            else if (Object.hasOwn(OPTIONAL_KEYS, key))
+              optional[OPTIONAL_KEYS[key as keyof typeof OPTIONAL_KEYS]] = normal(value);
+          }
+        }
+      }
     }
+    if (nl < 0) break;
+    start = nl + 1;
   }
   if (!background || !foreground) return null;
   const theme: GhosttyTheme = { name, background, foreground, palette };

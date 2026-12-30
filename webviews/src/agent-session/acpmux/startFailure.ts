@@ -200,13 +200,14 @@ export function startFailureNotice(t: Translate, harness: string | undefined, er
     return reason ? t("switch.failedUnnamed", { reason }) : t("chat.newFailed");
   }
   const name = agentName(harness);
-  const view = startFailureView(t, {
+  const switching: Parameters<typeof startFailureView>[1] = {
     harness,
     name,
     error: startErrorMessage(error) || t("switch.unknownError"),
-    ...(code ? { code } : {}),
-    ...(cause ? { cause } : {}),
-  });
+  };
+  if (code) switching.code = code;
+  if (cause) switching.cause = cause;
+  const view = startFailureView(t, switching);
   if (!view.unexplained) return view.sentence;
   const reason = plainReason(view.detail);
   return reason ? t("switch.failed", { agent: name, reason }) : view.sentence;
@@ -230,12 +231,13 @@ function startFailureSentence(t: Translate, switching: StartFailure): StartFailu
   const kind = failureKind(raw, { name: switching.name, harness: switching.harness }, switching.code);
   if ((kind === "spawn-failed" || kind === "other") && NOT_INSTALLED.test(raw) && !MISSING_FOLDER.test(raw)) {
     const install = INSTALL_COMMANDS[switching.harness];
-    return {
+    const out: StartFailureView = {
       sentence: t("switch.notInstalled", { agent: switching.name }),
       detail: raw,
       notInstalled: true,
-      ...(install ? { install } : {}),
     };
+    if (install) out.install = install;
+    return out;
   }
   // A sentence written for people (cmux-tui's "build-box did not start the agent in time. Try
   // again.") stays the sentence, after the not-installed check above.
@@ -279,7 +281,9 @@ function missingView(t: Translate, switching: { harness: string; name: string; e
   const agent = switching.name.trim();
   const sentence = agent ? t("switch.notInstalled", { agent }) : t("switch.notInstalledUnnamed");
   const install = INSTALL_COMMANDS[switching.harness];
-  return { ...withDetail(t, sentence, switching.error), notInstalled: true, ...(install ? { install } : {}) };
+  const out: StartFailureView = { ...withDetail(t, sentence, switching.error), notInstalled: true };
+  if (install) out.install = install;
+  return out;
 }
 
 /// A start whose model route cannot serve it (`agent_session.route_unavailable`, hq#11225). The

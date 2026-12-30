@@ -44,6 +44,7 @@ as a comment on the culprit PR. The rule it serves: a PR that broke the base, it
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -54,7 +55,11 @@ import sys
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
 import nightly_next_fix_forward as fix_forward  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 REPO = "manaflow-ai/cmux"
 BASE = "feat-cmux-next"
@@ -88,19 +93,31 @@ def feed_items(text: str) -> list[dict]:
 
 
 def read_feeds(feeds) -> list[dict]:
-    items: list[dict] = []
-    for url in feeds:
+    feed_list = list(feeds)
+
+    def _read_one(url: str) -> tuple[list[dict], str | None]:
         try:
             if url.startswith(("http://", "https://")):
                 req = urllib.request.Request(url, headers={"User-Agent": "app-build-bisect"})
-                with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - our own feed
-                    text = resp.read().decode("utf-8", "replace")
+                _, raw, _ = _HTTP_POOL.request(req, 30.0, follow_redirects=True, raise_errors=True)
+                text = raw.decode("utf-8", "replace")
             else:
                 text = Path(url).read_text()
         except (OSError, ValueError) as err:
-            print(f"app_build_bisect: feed {url} unreadable: {err}", file=sys.stderr)
-            continue
-        items += feed_items(text)
+            return [], f"app_build_bisect: feed {url} unreadable: {err}"
+        return feed_items(text), None
+
+    if len(feed_list) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(feed_list))) as pool:
+            results = [fut.result() for fut in [pool.submit(_read_one, url) for url in feed_list]]
+    else:
+        results = [_read_one(url) for url in feed_list]
+    items: list[dict] = []
+    for parsed, err in results:
+        if err is not None:
+            print(err, file=sys.stderr)
+        else:
+            items += parsed
     return items
 
 
@@ -202,7 +219,7 @@ def fill(cmd: str, c: dict) -> str:
 def run_on(host: str | None, cmd: str, timeout: int) -> tuple[int, str]:
     argv = ["reach", host, cmd] if host else ["bash", "-lc", cmd]
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        done = run_bounded(argv, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as err:
         return 124, f"timed out after {timeout}s: {(err.stdout or '')[-2000:]}"
     return done.returncode, ((done.stdout or "") + (done.stderr or ""))[-4000:]
@@ -288,15 +305,29 @@ def text(v: dict) -> str:
 
 
 def tell(v: dict, tell_cmd: str | None, comment: bool) -> list[str]:
-    done, body = [], text(v)
-    if tell_cmd:
+    body = text(v)
+    want_comment = bool(comment and v["kind"] == "culprit" and v["culprit"]["pr"])
+
+    def _run_tell() -> str:
         sent = subprocess.run(["bash", "-c", tell_cmd], input=body, text=True, capture_output=True)
-        done.append(f"told `{tell_cmd}` (rc {sent.returncode}){': ' + sent.stderr.strip()[-300:] if sent.returncode else ''}")
-    if comment and v["kind"] == "culprit" and v["culprit"]["pr"]:
+        return f"told `{tell_cmd}` (rc {sent.returncode}){': ' + sent.stderr.strip()[-300:] if sent.returncode else ''}"
+
+    def _run_comment() -> str:
         pr = str(v["culprit"]["pr"])
         rc = subprocess.run(["gh", "pr", "comment", pr, "-R", REPO, "--body-file", "-"], input=body, text=True,
                             capture_output=True).returncode
-        done.append(f"commented on #{pr} (rc {rc})")
+        return f"commented on #{pr} (rc {rc})"
+
+    if tell_cmd and want_comment:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            t_fut = pool.submit(_run_tell)
+            c_fut = pool.submit(_run_comment)
+            return [t_fut.result(), c_fut.result()]
+    done: list[str] = []
+    if tell_cmd:
+        done.append(_run_tell())
+    if want_comment:
+        done.append(_run_comment())
     return done
 
 

@@ -26,15 +26,14 @@ impl StoreOps for ForkView {
     }
     /// A fork's view joins two logs: an adoption of it reads it whole (`hub/hosts/checkpoint.rs`).
     fn adoption_checkpoint(&self, id: &str) -> Option<Vec<u8>> {
-        let _held = self.shared();
-        match self.reference(id) {
-            Ok(None) => self.inner.adoption_checkpoint(id),
+        match self.read_access(id) {
+            Ok((_held, None)) => self.inner.adoption_checkpoint(id),
             _ => None,
         }
     }
     fn save_adoption_checkpoint(&self, id: &str, bytes: Vec<u8>) -> Result<()> {
-        let _held = self.shared();
-        match self.reference(id)? {
+        let (_held, r) = self.read_access(id)?;
+        match r {
             None => self.inner.save_adoption_checkpoint(id, bytes),
             Some(_) => Ok(()),
         }
@@ -63,6 +62,7 @@ impl StoreOps for ForkView {
     /// Retention trims a chat's records in place: the forks that show them get them first, as
     /// they were (review of #37020: a fork lost the long tool output a copy had kept).
     fn commit_compaction(&self, id: &str, staged: Staged) -> Result<bool> {
+        self.warm_forks_of(id)?;
         let _dropping = self.exclusive();
         for fork in self.forks_of(id)? {
             self.materialize_locked(&fork)?;
@@ -85,6 +85,10 @@ impl StoreOps for ForkView {
     /// staged archive is removed ([`Self::try_exclusive`]).
     fn commit_cold(&self, id: &str, staged: StagedCold) -> Result<bool> {
         let Some(_dropping) = self.try_exclusive() else { return Ok(false) };
+        let _committing = ColdCommitting::enter(&self.cold_committing);
+        if self.active_reads.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            return Ok(false);
+        }
         self.inner.commit_cold(id, staged)
     }
     fn rehydrate(&self, id: &str) -> Result<bool> {
@@ -143,25 +147,22 @@ impl StoreOps for ForkView {
     /// Under `dropping`, as a reservation is: one that came first is written in here (or, still
     /// being made, fails this), and one after is refused until `end_release`.
     fn release_history(&self, id: &str) -> Result<()> {
+        self.warm_forks_of(id)?;
         self.exclusive_awaiting_forks(|| {
             for fork in self.forks_of(id)? {
                 self.materialize_locked(&fork)?;
             }
             // Under the same hold as the writes: no fork reserves between them and the fence.
-            *self
-                .refs
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .fenced
-                .entry(id.to_owned())
-                .or_default() += 1;
+            let mut refs = self.refs.write().unwrap_or_else(|e| e.into_inner());
+            let entry = refs.fenced.entry(id.to_owned()).or_default();
+            *entry = entry.saturating_add(1);
             Ok(())
         })
     }
     fn end_release(&self, id: &str) {
         let mut refs = self.refs.write().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = refs.fenced.get_mut(id) {
-            *held -= 1;
+            *held = held.saturating_sub(1);
             if *held == 0 {
                 refs.fenced.remove(id);
             }

@@ -85,7 +85,12 @@ export function MoveLandedDetail({ landed, look }: { landed: MoveLanded; look: L
  *  sentence, and the skipped list under it. `done` as it is when there is nothing to say. */
 export function movedToast(done: ToastSpec, landed: MoveLanded | undefined, look: LandedLook): ToastSpec {
   if (!landed || (landed.how !== "copied" && landed.skipped.length === 0)) return done;
-  const message = [done.message, landed.reason].filter(Boolean).join(" ");
+  const baseMessage = done.message ? String(done.message) : "";
+  const message = baseMessage
+    ? landed.reason
+      ? `${baseMessage} ${landed.reason}`
+      : baseMessage
+    : (landed.reason ?? "");
   return {
     ...done,
     title: landed.headline ?? done.title,

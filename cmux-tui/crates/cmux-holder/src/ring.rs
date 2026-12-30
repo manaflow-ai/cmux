@@ -74,6 +74,8 @@ pub struct Ring {
     map: *mut u8,
     map_len: usize,
     capacity: usize,
+    /// `capacity - 1` when `capacity` is a power of two (enables bitmask indexing), else 0.
+    cap_mask: usize,
     base: u64,
     /// The header's layout: [`LAYOUT`], or [`LAYOUT_NO_OLDEST`] for an
     /// adopted layout 1 segment not upgraded ([`Self::upgrade_layout`]).
@@ -109,9 +111,12 @@ impl Ring {
         let segment = new_segment()?;
         #[cfg(not(target_os = "linux"))]
         crate::pty::set_cloexec(segment.as_raw_fd());
-        let map_len = HEADER + capacity;
+        let map_len =
+            HEADER.checked_add(capacity).ok_or_else(|| invalid("bad terminal ring capacity"))?;
+        let off_len =
+            libc::off_t::try_from(map_len).map_err(|_| invalid("bad terminal ring capacity"))?;
         // SAFETY: sizes a descriptor this function owns.
-        if unsafe { libc::ftruncate(segment.as_raw_fd(), map_len as libc::off_t) } != 0 {
+        if unsafe { libc::ftruncate(segment.as_raw_fd(), off_len) } != 0 {
             return Err(io::Error::last_os_error());
         }
         let map = map_shared(segment.as_raw_fd(), map_len)?;
@@ -119,6 +124,7 @@ impl Ring {
             map,
             map_len,
             capacity,
+            cap_mask: power_of_two_mask(capacity),
             base,
             layout: LAYOUT,
             oldest: base,
@@ -131,7 +137,7 @@ impl Ring {
 
     /// A ring in private memory (no descriptor to pass).
     pub fn private(base: u64, capacity: usize) -> Self {
-        let map_len = HEADER + capacity;
+        let map_len = HEADER.saturating_add(capacity);
         // SAFETY: an anonymous private mapping of `map_len` bytes.
         let map = unsafe {
             libc::mmap(
@@ -148,6 +154,7 @@ impl Ring {
             map: map.cast(),
             map_len,
             capacity,
+            cap_mask: power_of_two_mask(capacity),
             base,
             layout: LAYOUT,
             oldest: base,
@@ -175,7 +182,9 @@ impl Ring {
         // Map the full segment in one shot when its size is within the ring
         // ceiling; for normal segments `size == HEADER + capacity`, avoiding a
         // separate header probe mmap + munmap pair.
-        let initial_len = if size <= HEADER as u64 + MAX_CAPACITY { size as usize } else { HEADER };
+        let max_segment = (HEADER as u64).saturating_add(MAX_CAPACITY);
+        let initial_len =
+            if size <= max_segment { usize::try_from(size).unwrap_or(HEADER) } else { HEADER };
         let initial_map = map_shared(segment.as_raw_fd(), initial_len)?;
         // SAFETY: `initial_map` covers at least HEADER bytes; reads are in bounds.
         let (magic, layout, capacity, base, end, published_oldest) = unsafe {
@@ -188,11 +197,12 @@ impl Ring {
             let oldest = (*initial_map.add(OFF_OLDEST).cast::<AtomicU64>()).load(Ordering::Acquire);
             (magic, layout, capacity, base, end, oldest)
         };
+        let needed_size = (HEADER as u64).saturating_add(capacity);
         let valid = magic == MAGIC
             && (layout == LAYOUT || layout == LAYOUT_NO_OLDEST)
             && capacity > 0
             && capacity <= MAX_CAPACITY
-            && HEADER as u64 + capacity <= size
+            && needed_size <= size
             && end >= base;
         if !valid {
             // SAFETY: unmaps the mapping just created on error.
@@ -200,7 +210,7 @@ impl Ring {
             if magic != MAGIC || (layout != LAYOUT && layout != LAYOUT_NO_OLDEST) {
                 return Err(invalid("not a terminal ring segment"));
             }
-            if capacity == 0 || capacity > MAX_CAPACITY || HEADER as u64 + capacity > size {
+            if capacity == 0 || capacity > MAX_CAPACITY || needed_size > size {
                 return Err(invalid("bad terminal ring capacity"));
             }
             return Err(invalid("terminal ring ends before its base"));
@@ -211,8 +221,9 @@ impl Ring {
         // publish: nothing is kept then. Layout 1 published no `oldest`.
         let oldest =
             if layout == LAYOUT { published_oldest.clamp(kept_by_size, end) } else { kept_by_size };
-        let capacity = capacity as usize;
-        let map_len = HEADER + capacity;
+        let capacity =
+            usize::try_from(capacity).map_err(|_| invalid("bad terminal ring capacity"))?;
+        let map_len = HEADER.saturating_add(capacity);
         let map = if initial_len == map_len {
             initial_map
         } else {
@@ -224,6 +235,7 @@ impl Ring {
             map,
             map_len,
             capacity,
+            cap_mask: power_of_two_mask(capacity),
             base,
             layout,
             oldest,
@@ -263,26 +275,45 @@ impl Ring {
 
     /// Append output; the oldest bytes drop out past the capacity. The
     /// writer is never blocked.
+    #[inline]
+    fn offset_index(&self, offset: u64) -> usize {
+        if self.cap_mask != 0 {
+            usize::try_from(offset & (self.cap_mask as u64)).unwrap_or(0)
+        } else {
+            usize::try_from(offset.checked_rem(self.capacity as u64).unwrap_or(0)).unwrap_or(0)
+        }
+    }
+
     pub fn push(&mut self, mut data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
         // Only the last `capacity` bytes of an oversized push can stay: the
         // stream jumps past the rest. The jump is in `oldest` only (nothing
         // is kept until the first chunk's `end` is published), so a reader of
         // a dead writer's segment never sees the skipped offsets as bytes.
         if data.len() > self.capacity {
-            let skip = data.len() - self.capacity;
-            let start = self.end + skip as u64;
+            let skip = data.len().saturating_sub(self.capacity);
+            let start = self.end.saturating_add(skip as u64);
             self.publish_oldest(start);
             self.end = start;
             data = data.get(skip..).unwrap_or_default();
         }
         while !data.is_empty() {
-            let n = self.writable().len().min(data.len());
+            let start = self.offset_index(self.end);
+            let room_len = self.capacity.saturating_sub(start);
+            let n = room_len.min(data.len());
             self.forfeit(n);
             let (now, rest) = data.split_at_checked(n).unwrap_or((data, &[]));
-            if let Some(room) = self.writable().get_mut(..now.len()) {
-                room.copy_from_slice(now);
+            // SAFETY: `start + now.len() <= capacity`, staying inside the data area.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    now.as_ptr(),
+                    self.map.add(HEADER.saturating_add(start)),
+                    now.len(),
+                );
             }
-            self.publish(self.end + n as u64);
+            self.publish(self.end.saturating_add(n as u64));
             data = rest;
         }
     }
@@ -295,17 +326,26 @@ impl Ring {
     /// offset the read started at from before `read` runs until after its
     /// end is published ([`interrupted_read`]).
     pub fn read_with(&mut self, max: usize, read: impl FnOnce(&mut [u8]) -> isize) -> isize {
-        let len = self.writable().len().min(max.max(1));
+        let start = self.offset_index(self.end);
+        let len = self.capacity.saturating_sub(start).min(max.max(1));
         let before = self.oldest;
         self.forfeit(len);
         self.publish_reading(Some(self.end));
-        let n = read(self.writable().get_mut(..len).unwrap_or_default());
+        // SAFETY: `start + len <= capacity`, so the mutable slice stays inside the data area.
+        let room = unsafe {
+            std::slice::from_raw_parts_mut(self.map.add(HEADER.saturating_add(start)), len)
+        };
+        let n = read(room);
         if n > 0 {
-            self.publish(self.end + n as u64);
+            let added = u64::try_from(n).unwrap_or(0);
+            self.publish(self.end.saturating_add(added));
         }
         // A short read overwrote less than the room it was offered: the
         // bytes past it are still whole and kept again.
-        self.publish_oldest(before.max(self.end.saturating_sub(self.capacity as u64)));
+        let restored = before.max(self.end.saturating_sub(self.capacity as u64));
+        if restored != self.oldest {
+            self.publish_oldest(restored);
+        }
         // After the new end: a holder killed between the two stores left a
         // `reading` behind its `end`, which names no loss.
         self.publish_reading(None);
@@ -313,11 +353,13 @@ impl Ring {
     }
 
     /// Offset of the oldest byte kept.
+    #[inline]
     pub fn oldest(&self) -> u64 {
         self.oldest
     }
 
     /// Offset after the newest byte.
+    #[inline]
     pub fn end(&self) -> u64 {
         self.end
     }
@@ -326,7 +368,7 @@ impl Ring {
     /// the offset they start at.
     pub fn read(&self, from: u64, max: usize) -> (u64, Vec<u8>) {
         let (from, head, tail) = self.slices(from, max);
-        let mut out = Vec::with_capacity(head.len() + tail.len());
+        let mut out = Vec::with_capacity(head.len().saturating_add(tail.len()));
         out.extend_from_slice(head);
         out.extend_from_slice(tail);
         (from, out)
@@ -334,38 +376,31 @@ impl Ring {
 
     /// [`Self::read`] without a copy: the offset and the bytes as at most
     /// two slices of the ring's buffer, in order.
+    #[inline]
     pub fn slices(&self, from: u64, max: usize) -> (u64, &[u8], &[u8]) {
         let from = from.clamp(self.oldest(), self.end);
-        let take = max.min((self.end - from) as usize);
-        let start = (from % self.capacity as u64) as usize;
-        let first = take.min(self.capacity - start);
-        let data = self.data();
-        (
-            from,
-            data.get(start..start + first).unwrap_or_default(),
-            data.get(..take - first).unwrap_or_default(),
-        )
-    }
-
-    /// The data area.
-    fn data(&self) -> &[u8] {
-        // SAFETY: the mapping holds HEADER + capacity bytes for this
-        // value's life, and only this process writes it (module docs).
-        unsafe { std::slice::from_raw_parts(self.map.add(HEADER), self.capacity) }
-    }
-
-    /// The free room from `end` to the end of the data area (where the next
-    /// byte goes), never empty.
-    fn writable(&mut self) -> &mut [u8] {
-        let start = (self.end % self.capacity as u64) as usize;
-        // SAFETY: start < capacity, so the slice stays inside the data area.
+        let avail = usize::try_from(self.end.saturating_sub(from)).unwrap_or(usize::MAX);
+        let take = max.min(avail);
+        if take == 0 {
+            return (from, &[], &[]);
+        }
+        let start = self.offset_index(from);
+        let first = take.min(self.capacity.saturating_sub(start));
+        let second = take.saturating_sub(first);
+        // SAFETY: `start + first <= capacity` and `second <= capacity`, staying inside data area.
         unsafe {
-            std::slice::from_raw_parts_mut(self.map.add(HEADER + start), self.capacity - start)
+            let base = self.map.add(HEADER);
+            (
+                from,
+                std::slice::from_raw_parts(base.add(start), first),
+                std::slice::from_raw_parts(base, second),
+            )
         }
     }
 
     /// Make every byte before `end` part of the ring: after the data, so a
     /// reader of a dead holder's segment never sees an unwritten byte.
+    #[inline]
     fn publish(&mut self, end: u64) {
         self.end = end;
         // SAFETY: OFF_END is an 8-byte aligned u64 inside the page-aligned header.
@@ -375,8 +410,9 @@ impl Ring {
     /// Before a write of up to `len` bytes at `end`: drop out of the ring
     /// every kept byte whose room the write reuses, so a reader of a dead
     /// holder's segment never trusts a byte the write overwrote.
+    #[inline]
     fn forfeit(&mut self, len: usize) {
-        let reused = (self.end + len as u64).saturating_sub(self.capacity as u64);
+        let reused = self.end.saturating_add(len as u64).saturating_sub(self.capacity as u64);
         if reused > self.oldest {
             self.publish_oldest(reused);
             // The new `oldest` must be in the segment before the first data
@@ -388,11 +424,14 @@ impl Ring {
     /// Store `reading` (the offset a PTY read in flight starts at), and make
     /// it part of the segment before the kernel takes the first byte from
     /// the PTY: a holder SIGKILLed inside the read leaves it behind.
+    #[inline]
     fn publish_reading(&mut self, at: Option<u64>) {
-        let word = at.map_or(0, |at| at + 1);
+        let word = at.map_or(0, |at| at.saturating_add(1));
         // SAFETY: OFF_READING is an 8-byte aligned u64 inside the page-aligned header.
         unsafe { (*self.map.add(OFF_READING).cast::<AtomicU64>()).store(word, Ordering::Release) };
-        std::sync::atomic::fence(Ordering::SeqCst);
+        if at.is_some() {
+            std::sync::atomic::fence(Ordering::SeqCst);
+        }
     }
 
     /// Store `oldest`: before a write that drops bytes, after one that
@@ -442,41 +481,120 @@ fn put_at(header: &mut [u8], at: usize, value: &[u8]) {
 /// one when it hands a terminal that had none (an older holder's) to a
 /// holder of wire version 5 (`crate::wire::RING_VERSION`), so the next
 /// holder crash loses no byte either.
+#[inline]
+fn power_of_two_mask(capacity: usize) -> usize {
+    if capacity.is_power_of_two() { capacity.saturating_sub(1) } else { 0 }
+}
+
+#[cfg(target_os = "linux")]
+fn pread_exact(fd: RawFd, buf: &mut [u8], offset: libc::off_t) -> io::Result<usize> {
+    let mut got = 0usize;
+    while got < buf.len() {
+        let rest = buf.get_mut(got..).unwrap_or_default();
+        let off = offset.saturating_add(libc::off_t::try_from(got).unwrap_or(0));
+        // SAFETY: `rest` is a live mutable slice of `rest.len()` bytes.
+        let n = unsafe { libc::pread(fd, rest.as_mut_ptr().cast(), rest.len(), off) };
+        if n > 0 {
+            got = got.saturating_add(usize::try_from(n).unwrap_or(0));
+        } else if n == 0 {
+            break;
+        } else {
+            let err = io::Error::last_os_error();
+            if err.kind() != io::ErrorKind::Interrupted {
+                return Err(err);
+            }
+        }
+    }
+    Ok(got)
+}
+
+#[cfg(target_os = "linux")]
+fn pwrite_all(fd: RawFd, buf: &[u8], offset: libc::off_t) -> io::Result<()> {
+    let mut put = 0usize;
+    while put < buf.len() {
+        let rest = buf.get(put..).unwrap_or_default();
+        let off = offset.saturating_add(libc::off_t::try_from(put).unwrap_or(0));
+        // SAFETY: `rest` is a live slice of `rest.len()` bytes.
+        let n = unsafe { libc::pwrite(fd, rest.as_ptr().cast(), rest.len(), off) };
+        if n > 0 {
+            put = put.saturating_add(usize::try_from(n).unwrap_or(0));
+        } else if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "short ring header write"));
+        } else {
+            let err = io::Error::last_os_error();
+            if err.kind() != io::ErrorKind::Interrupted {
+                return Err(err);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn create_segment(base: u64, capacity: usize) -> io::Result<OwnedFd> {
     let segment = new_segment()?;
     // Already close-on-exec on Linux (`MFD_CLOEXEC`); elsewhere close the window.
     #[cfg(not(target_os = "linux"))]
     crate::pty::set_cloexec(segment.as_raw_fd());
-    let size = (HEADER + capacity) as libc::off_t;
+    let total_len =
+        HEADER.checked_add(capacity).ok_or_else(|| invalid("bad terminal ring capacity"))?;
+    let size =
+        libc::off_t::try_from(total_len).map_err(|_| invalid("bad terminal ring capacity"))?;
     // SAFETY: sizes a descriptor this function owns.
     if unsafe { libc::ftruncate(segment.as_raw_fd(), size) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let map = map_shared(segment.as_raw_fd(), HEADER)?;
-    // SAFETY: the header mapping is HEADER bytes.
-    unsafe {
-        let header = std::slice::from_raw_parts_mut(map, HEADER);
-        put_at(header, 0, &MAGIC);
-        put_at(header, 4, &LAYOUT.to_le_bytes());
-        put_at(header, OFF_CAPACITY, &(capacity as u64).to_le_bytes());
-        put_at(header, OFF_BASE, &base.to_le_bytes());
-        (*map.add(OFF_OLDEST).cast::<AtomicU64>()).store(base, Ordering::Release);
-        (*map.add(OFF_END).cast::<AtomicU64>()).store(base, Ordering::Release);
-        libc::munmap(map.cast(), HEADER);
+    #[cfg(target_os = "linux")]
+    {
+        let mut header = [0u8; HEADER];
+        put_at(&mut header, 0, &MAGIC);
+        put_at(&mut header, 4, &LAYOUT.to_le_bytes());
+        put_at(&mut header, OFF_CAPACITY, &(capacity as u64).to_le_bytes());
+        put_at(&mut header, OFF_BASE, &base.to_le_bytes());
+        put_at(&mut header, OFF_END, &base.to_le_bytes());
+        put_at(&mut header, OFF_OLDEST, &base.to_le_bytes());
+        pwrite_all(segment.as_raw_fd(), &header, 0)?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let map = map_shared(segment.as_raw_fd(), HEADER)?;
+        // SAFETY: the header mapping is HEADER bytes.
+        unsafe {
+            let header = std::slice::from_raw_parts_mut(map, HEADER);
+            put_at(header, 0, &MAGIC);
+            put_at(header, 4, &LAYOUT.to_le_bytes());
+            put_at(header, OFF_CAPACITY, &(capacity as u64).to_le_bytes());
+            put_at(header, OFF_BASE, &base.to_le_bytes());
+            (*map.add(OFF_OLDEST).cast::<AtomicU64>()).store(base, Ordering::Release);
+            (*map.add(OFF_END).cast::<AtomicU64>()).store(base, Ordering::Release);
+            libc::munmap(map.cast(), HEADER);
+        }
     }
     Ok(segment)
 }
 
 /// The end offset recorded in a ring segment (what its writer published).
 pub fn segment_end(segment: &OwnedFd) -> io::Result<u64> {
-    let map = map_shared(segment.as_raw_fd(), HEADER)?;
-    // SAFETY: the header mapping is HEADER bytes; OFF_END is aligned.
-    let end = unsafe {
-        let end = (*map.add(OFF_END).cast::<AtomicU64>()).load(Ordering::Acquire);
-        libc::munmap(map.cast(), HEADER);
-        end
-    };
-    Ok(end)
+    #[cfg(target_os = "linux")]
+    {
+        let mut buf = [0u8; 8];
+        let off = libc::off_t::try_from(OFF_END).unwrap_or(24);
+        let n = pread_exact(segment.as_raw_fd(), &mut buf, off)?;
+        if n < buf.len() {
+            return Err(invalid("ring segment smaller than its header"));
+        }
+        Ok(u64::from_le_bytes(buf))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let map = map_shared(segment.as_raw_fd(), HEADER)?;
+        // SAFETY: the header mapping is HEADER bytes; OFF_END is aligned.
+        let end = unsafe {
+            let end = (*map.add(OFF_END).cast::<AtomicU64>()).load(Ordering::Acquire);
+            libc::munmap(map.cast(), HEADER);
+            end
+        };
+        Ok(end)
+    }
 }
 
 /// Where the writer of `segment` died inside a PTY read: `Some(end)` when
@@ -488,25 +606,40 @@ pub fn segment_end(segment: &OwnedFd) -> io::Result<u64> {
 /// segment can read `Some` too, while a read is in flight: ask only about a
 /// segment whose writer is gone (its link ended).
 pub fn interrupted_read(segment: &OwnedFd) -> io::Result<Option<u64>> {
-    // SAFETY: zeroed stat is a valid out-buffer for fstat.
-    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-    // SAFETY: fstat of a live descriptor into a live local.
-    if unsafe { libc::fstat(segment.as_raw_fd(), &mut stat) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // A mapping past the end of the object would fault on the first read.
-    if u64::try_from(stat.st_size).unwrap_or(0) < HEADER as u64 {
-        return Err(invalid("ring segment smaller than its header"));
-    }
-    let map = map_shared(segment.as_raw_fd(), HEADER)?;
-    // SAFETY: the header mapping is HEADER bytes; OFF_END and OFF_READING
-    // are aligned.
-    let (magic, end, reading) = unsafe {
-        let magic: [u8; 4] = std::slice::from_raw_parts(map, 4).try_into().unwrap_or_default();
-        let end = (*map.add(OFF_END).cast::<AtomicU64>()).load(Ordering::Acquire);
-        let reading = (*map.add(OFF_READING).cast::<AtomicU64>()).load(Ordering::Acquire);
-        libc::munmap(map.cast(), HEADER);
+    #[cfg(target_os = "linux")]
+    let (magic, end, reading) = {
+        let mut header = [0u8; HEADER];
+        let n = pread_exact(segment.as_raw_fd(), &mut header, 0)?;
+        if n < HEADER {
+            return Err(invalid("ring segment smaller than its header"));
+        }
+        let magic: [u8; 4] = chunk_at(&header, 0).unwrap_or_default();
+        let end = chunk_at(&header, OFF_END).map_or(0, u64::from_le_bytes);
+        let reading = chunk_at(&header, OFF_READING).map_or(0, u64::from_le_bytes);
         (magic, end, reading)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (magic, end, reading) = {
+        // SAFETY: zeroed stat is a valid out-buffer for fstat.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: fstat of a live descriptor into a live local.
+        if unsafe { libc::fstat(segment.as_raw_fd(), &mut stat) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // A mapping past the end of the object would fault on the first read.
+        if u64::try_from(stat.st_size).unwrap_or(0) < HEADER as u64 {
+            return Err(invalid("ring segment smaller than its header"));
+        }
+        let map = map_shared(segment.as_raw_fd(), HEADER)?;
+        // SAFETY: the header mapping is HEADER bytes; OFF_END and OFF_READING
+        // are aligned.
+        unsafe {
+            let magic: [u8; 4] = std::slice::from_raw_parts(map, 4).try_into().unwrap_or_default();
+            let end = (*map.add(OFF_END).cast::<AtomicU64>()).load(Ordering::Acquire);
+            let reading = (*map.add(OFF_READING).cast::<AtomicU64>()).load(Ordering::Acquire);
+            libc::munmap(map.cast(), HEADER);
+            (magic, end, reading)
+        }
     };
     if magic != MAGIC {
         return Err(invalid("not a terminal ring segment"));

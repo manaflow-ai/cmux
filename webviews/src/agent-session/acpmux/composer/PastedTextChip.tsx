@@ -46,29 +46,26 @@ export function PastedTextChip({
   // Opened in place, a paste folds back as an inspector pick does (one collapse control).
   const { collapse } = useContext(UIPickDesignContext);
   const parts = pastedSizeParts(t, language, text);
-  const actions: ChipAction[] = [
-    ...(onKeep
-      ? [
-          {
-            id: "keep",
-            label: t("composer.pastedText.keepFile"),
-            className: "acpmux-attachment-keep-file",
-            onSelect: onKeep,
-          },
-        ]
-      : []),
-    ...(onEdit
-      ? [
-          {
-            id: "edit",
-            label: t("composer.pastedText.edit"),
-            className: "acpmux-paste-view__edit",
-            primary: true,
-            onSelect: onEdit,
-          },
-        ]
-      : []),
-  ];
+  const actions: ChipAction[] = [];
+  if (onKeep)
+    actions.push({
+      id: "keep",
+      label: t("composer.pastedText.keepFile"),
+      className: "acpmux-attachment-keep-file",
+      onSelect: onKeep,
+    });
+  if (onEdit)
+    actions.push({
+      id: "edit",
+      label: t("composer.pastedText.edit"),
+      className: "acpmux-paste-view__edit",
+      primary: true,
+      onSelect: onEdit,
+    });
+  const labelParts: Array<{ part: string; text: string }> = [{ part: "name", text: name }];
+  for (let i = 0; i < parts.length; i += 1) {
+    labelParts.push({ part: i === parts.length - 1 ? "size" : "lines", text: parts[i]! });
+  }
   return (
     <ContentChip
       host={host}
@@ -76,11 +73,8 @@ export function PastedTextChip({
       design={design}
       opening={design === "expand" ? { kind: "panel", collapse } : { kind: "sheet" }}
       icon={<FileDoc size={16} />}
-      {...(design === "tile" ? {} : { preview: textPreview(text, TEXT_CARD_LINES, PASTE_CHIP_PREVIEW_CHARS) })}
-      label={[
-        { part: "name", text: name },
-        ...parts.map((part, index) => ({ part: index === parts.length - 1 ? "size" : "lines", text: part })),
-      ]}
+      preview={design === "tile" ? undefined : textPreview(text, TEXT_CARD_LINES, PASTE_CHIP_PREVIEW_CHARS)}
+      label={labelParts}
       accessibleName={accessibleName}
       remove={remove}
       text={text}

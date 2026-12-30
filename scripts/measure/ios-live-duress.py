@@ -308,8 +308,13 @@ def main():
     live_root = tempfile.mkdtemp(prefix="ios-live-duress-")
     host = os.path.join(ROOT, "scripts/ios-live/host.sh")
     # The scratch root goes at the end; the pinned xcodegen stays in a cache so a run downloads it once.
+    shared_tools_base = os.environ.get("CI_SHARED_CACHE_DIR", "").strip() or os.environ.get("CMUX_CI_CACHE_DIR", "").strip()
+    default_ios_tools = (
+        os.path.join(shared_tools_base, "cmux-ios-live", "tools")
+        if shared_tools_base else os.path.expanduser("~/Library/Caches/cmux-ios-live/tools")
+    )
     env = dict(os.environ, IOS_LIVE_ROOT=live_root,
-               IOS_LIVE_TOOLS=os.environ.get("IOS_LIVE_TOOLS") or os.path.expanduser("~/Library/Caches/cmux-ios-live/tools"))
+               IOS_LIVE_TOOLS=os.environ.get("IOS_LIVE_TOOLS") or default_ios_tools)
     owner = "ios-live-duress"
     udid = None
     started = time.time()

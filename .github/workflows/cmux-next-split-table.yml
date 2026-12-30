@@ -215,7 +215,7 @@ jobs:
               except Exception:
                   return []
               return [(j["id"], sha) for j in steps if isinstance(j, dict) and j.get("state") == "done"
-                      and str(j.get("step_key") or "").startswith(f"split-scale-nightly-{sha[:12]}")][-1:]
+                      and re.sub(r"^gha-ci-\d+-\d+-", "", str(j.get("step_key") or "")).startswith(f"split-scale-nightly-{sha[:12]}")][-1:]
           # The feed keeps only its two newest builds and the newest is often still queued for the bench Mac: then the
           # newest finished full-matrix split-scale step of the last 3 days (the nightly tick's args, no cell filter).
           found = [hit for _, sha in sorted(builds, reverse=True) for hit in steps_of(sha)][:1]

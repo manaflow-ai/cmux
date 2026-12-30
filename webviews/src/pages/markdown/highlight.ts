@@ -9,6 +9,18 @@ import type { CodeToken } from "./editor";
 
 const LIGHT = "cmux-markdown-light";
 const DARK = "cmux-markdown-dark";
+const NOOP = () => undefined;
+const CODE_TO_TOKENS_THEMES = { light: LIGHT, dark: DARK };
+let shikiLangsPromise: Promise<typeof import("shiki/langs")> | undefined;
+function loadShikiLangs() {
+  if (shikiLangsPromise === undefined) {
+    shikiLangsPromise = import("shiki/langs").catch((err) => {
+      shikiLangsPromise = undefined;
+      throw err;
+    });
+  }
+  return shikiLangsPromise;
+}
 
 /**
  * Starts fetching Shiki's core and regex engine without waiting on them. They stay out of the
@@ -17,8 +29,8 @@ const DARK = "cmux-markdown-dark";
  * takes to load.
  */
 export function preloadHighlighter(): void {
-  void import("shiki/core").catch(() => undefined);
-  void import("shiki/engine/javascript").catch(() => undefined);
+  void import("shiki/core").catch(NOOP);
+  void import("shiki/engine/javascript").catch(NOOP);
 }
 
 function normalizeLangName(language: string): string {
@@ -37,7 +49,7 @@ function normalizeLangName(language: string): string {
 
 /** Shiki's language id for a fence info string (`ts`, `shell`, `TypeScript` ...), or null. */
 export async function languageId(language: string): Promise<string | null> {
-  const { bundledLanguages, bundledLanguagesAlias } = await import("shiki/langs");
+  const { bundledLanguages, bundledLanguagesAlias } = await loadShikiLangs();
   const name = normalizeLangName(language);
   if (!name) return null;
   if (name in bundledLanguages) return name;
@@ -158,7 +170,7 @@ export class CodeHighlighter {
     try {
       const lines = this.highlighter.codeToTokens(code, {
         lang: name,
-        themes: { light: LIGHT, dark: DARK },
+        themes: CODE_TO_TOKENS_THEMES,
         defaultColor: false,
       }).tokens;
       for (const line of lines) {
@@ -198,7 +210,7 @@ export class CodeHighlighter {
         this.failed.add(name);
         return;
       }
-      const { bundledLanguages, bundledLanguagesAlias } = await import("shiki/langs");
+      const { bundledLanguages, bundledLanguagesAlias } = await loadShikiLangs();
       const loader =
         (bundledLanguages as Record<string, () => Promise<{ default: unknown }>>)[id] ??
         (bundledLanguagesAlias as Record<string, () => Promise<{ default: unknown }>>)[id];

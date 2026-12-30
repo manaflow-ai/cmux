@@ -26,13 +26,22 @@ import { isVisiblyEmptyMessage } from "./conversation/visibleMessage";
 /// The rows the pane went around, by id: where the newest snapshot held each and its text there.
 const ahead = new Map<string, { readonly index: number; readonly text: string }>();
 /// The ids of the rows the transcript last drew, from its prompt-free end (`drewHiddenRows`).
-let drawnTail: ReadonlySet<string> | undefined;
+const drawnTailSet = new Set<string>();
+let hasDrawnTail = false;
+let lastDrawnRows: readonly AcpmuxRow[] | undefined;
 let flush: (() => void) | undefined;
 /// Cached quiet-check prefix for sibling replies in the same background turn on the current
 /// `drawn.rows` snapshot so streaming chunks stay O(1) without rescanning earlier rows.
 let siblingTextCache:
   | { readonly rows: readonly AcpmuxRow[]; readonly bg: string; readonly rowId: string; readonly text: string }
   | undefined;
+
+function hasRowId(rows: readonly AcpmuxRow[], id: string): boolean {
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i]!.id === id) return true;
+  }
+  return false;
+}
 
 function priorBackgroundReplyText(rows: readonly AcpmuxRow[], at: number, bg: string, rowId: string): string {
   if (
@@ -43,13 +52,25 @@ function priorBackgroundReplyText(rows: readonly AcpmuxRow[], at: number, bg: st
   ) {
     return siblingTextCache.text;
   }
-  let text = "";
+  let single: string | undefined;
+  let parts: string[] | undefined;
   for (let index = at - 1; index >= 0; index -= 1) {
     const r = rows[index]!;
     if (r.kind === "user" || (r.kind === BACKGROUND_TURN && r.background?.id === bg)) break;
     if (r.inBackground === bg && r.kind === "assistant" && !isVisiblyEmptyMessage(r)) {
-      text = (r.text ?? "") + text;
+      const chunk = r.text ?? "";
+      if (single === undefined) {
+        single = chunk;
+      } else {
+        if (!parts) parts = [single];
+        parts.push(chunk);
+      }
     }
+  }
+  let text = single ?? "";
+  if (parts) {
+    parts.reverse();
+    text = parts.join("");
   }
   siblingTextCache = { rows, bg, rowId, text };
   return text;
@@ -64,9 +85,10 @@ export const hiddenReply = {
   /// The pane draws `next`: an entry whose row there carries the text the pane went around is done.
   redraw(next: AcpmuxSnapshot): void {
     if (ahead.size === 0) return;
+    const rows = next.rows;
     for (const [id, entry] of ahead) {
-      const row = next.rows[entry.index];
-      if (row?.id === id ? row.text === entry.text : !next.rows.some((other) => other.id === id)) ahead.delete(id);
+      const row = rows[entry.index];
+      if (row?.id === id ? row.text === entry.text : !hasRowId(rows, id)) ahead.delete(id);
     }
   },
   /// What draws the client's newest snapshot at once; returns the unregister.
@@ -81,7 +103,9 @@ export const hiddenReply = {
   /// Forgets everything (tests).
   reset(): void {
     ahead.clear();
-    drawnTail = undefined;
+    drawnTailSet.clear();
+    hasDrawnTail = false;
+    lastDrawnRows = undefined;
     siblingTextCache = undefined;
     flush = undefined;
   },
@@ -91,29 +115,41 @@ export const hiddenReply = {
 /// its rows after its last prompt, O(the running turn's rows); and, while the pane went around a
 /// row, whether this pass drew it from the pane's older rows, so the pane draws the newest at once.
 export function drewHiddenRows(rows: readonly AcpmuxRow[] | undefined): void {
-  const tail = new Set<string>();
-  if (rows)
+  if (!rows) {
+    if (drawnTailSet.size > 0) drawnTailSet.clear();
+    hasDrawnTail = false;
+    lastDrawnRows = undefined;
+    return;
+  }
+  if (rows !== lastDrawnRows) {
+    drawnTailSet.clear();
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index]!;
       if (row.kind === "user") break;
-      tail.add(row.id);
+      drawnTailSet.add(row.id);
     }
-  drawnTail = rows ? tail : undefined;
-  if (ahead.size === 0 || !rows) return;
-  if (!rows.some((row) => ahead.has(row.id))) return;
-  ahead.clear();
-  flush?.();
+    hasDrawnTail = true;
+    lastDrawnRows = rows;
+  }
+  if (ahead.size === 0) return;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (ahead.has(rows[i]!.id)) {
+      ahead.clear();
+      flush?.();
+      return;
+    }
+  }
 }
 
 /// The index of the one row `next` changes from `drawn` (the snapshot the pane drew) when it is only
 /// a background turn's streaming reply growing, that reply already had words, it is the running
 /// turn's (no prompt after it), and the transcript's last draw of that turn did not hold it; else -1.
 export function hiddenReplyOnly(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): number {
-  if (!drawnTail || streamingRowBlocked() || !sameButRows(drawn, next)) return -1;
+  if (!hasDrawnTail || streamingRowBlocked() || !sameButRows(drawn, next)) return -1;
   const at = textOnlyRow(drawn.rows, next.rows);
   if (at < 0) return -1;
   const before = drawn.rows[at]!;
-  if (before.inBackground === undefined || isVisiblyEmptyMessage(before) || drawnTail.has(before.id)) return -1;
+  if (before.inBackground === undefined || isVisiblyEmptyMessage(before) || drawnTailSet.has(before.id)) return -1;
   if (backgroundTurnsInline(experimentArm(backgroundTurnLook))) {
     const prior = priorBackgroundReplyText(drawn.rows, at, before.inBackground, before.id);
     if (!isQuietReply(prior + (next.rows[at]!.text ?? ""))) return -1;

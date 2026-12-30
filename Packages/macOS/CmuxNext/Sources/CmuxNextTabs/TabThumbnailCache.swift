@@ -5,11 +5,20 @@ import CoreGraphics
 /// first, bounded by count and by decoded bytes; closed tabs leave at the
 /// next hover and memory pressure empties it.
 struct TabThumbnailCache {
+    private struct Entry {
+        var image: CGImage
+        var bytes: Int
+        var prev: TabID?
+        var next: TabID?
+    }
+
     let maxCount: Int
     let maxBytes: Int
-    private var entries: [TabID: CGImage] = [:]
-    /// Least recently used first.
-    private var order: [TabID] = []
+    private var entries: [TabID: Entry] = [:]
+    /// Least recently used tab.
+    private var head: TabID?
+    /// Most recently used tab.
+    private var tail: TabID?
     private(set) var bytes = 0
 
     init(maxCount: Int = 24, maxBytes: Int = 48 << 20) {
@@ -21,41 +30,79 @@ struct TabThumbnailCache {
 
     /// The image for `tab`, now the most recently used.
     mutating func image(for tab: TabID) -> CGImage? {
-        guard let image = entries[tab] else { return nil }
-        touch(tab)
-        return image
+        guard let entry = entries[tab] else { return nil }
+        moveToTail(tab)
+        return entry.image
     }
 
     mutating func insert(_ image: CGImage, for tab: TabID) {
-        remove(tab)
-        entries[tab] = image
-        order.append(tab)
-        bytes += Self.size(of: image)
-        while let oldest = order.first, entries.count > maxCount || (bytes > maxBytes && entries.count > 1) {
+        let entryBytes = Self.size(of: image)
+        if var existing = entries[tab] {
+            bytes += entryBytes - existing.bytes
+            existing.image = image
+            existing.bytes = entryBytes
+            entries[tab] = existing
+            moveToTail(tab)
+        } else {
+            appendTail(tab, image: image, bytes: entryBytes)
+            bytes += entryBytes
+        }
+        while let oldest = head, entries.count > maxCount || (bytes > maxBytes && entries.count > 1) {
             remove(oldest)
         }
     }
 
     mutating func remove(_ tab: TabID) {
-        guard let image = entries.removeValue(forKey: tab) else { return }
-        bytes -= Self.size(of: image)
-        order.removeAll { $0 == tab }
+        guard let removed = entries.removeValue(forKey: tab) else { return }
+        bytes -= removed.bytes
+        unlink(removed)
     }
 
     /// Drops every tab not in `tabs` (closed tabs).
     mutating func keep(only tabs: Set<TabID>) {
-        for tab in Array(entries.keys) where !tabs.contains(tab) { remove(tab) }
+        var cursor = head
+        while let tab = cursor {
+            let next = entries[tab]?.next
+            if !tabs.contains(tab) { remove(tab) }
+            cursor = next
+        }
     }
 
     mutating func removeAll() {
         entries.removeAll()
-        order.removeAll()
+        head = nil
+        tail = nil
         bytes = 0
     }
 
-    private mutating func touch(_ tab: TabID) {
-        order.removeAll { $0 == tab }
-        order.append(tab)
+    private mutating func moveToTail(_ tab: TabID) {
+        guard tail != tab, let entry = entries[tab] else { return }
+        unlink(entry)
+        appendTail(tab, image: entry.image, bytes: entry.bytes)
+    }
+
+    private mutating func unlink(_ entry: Entry) {
+        if let prev = entry.prev {
+            entries[prev]?.next = entry.next
+        } else {
+            head = entry.next
+        }
+        if let next = entry.next {
+            entries[next]?.prev = entry.prev
+        } else {
+            tail = entry.prev
+        }
+    }
+
+    private mutating func appendTail(_ tab: TabID, image: CGImage, bytes entryBytes: Int) {
+        let oldTail = tail
+        entries[tab] = Entry(image: image, bytes: entryBytes, prev: oldTail, next: nil)
+        if let oldTail {
+            entries[oldTail]?.next = tab
+        } else {
+            head = tab
+        }
+        tail = tab
     }
 
     static func size(of image: CGImage) -> Int { image.bytesPerRow * image.height }

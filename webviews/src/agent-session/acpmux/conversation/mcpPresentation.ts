@@ -18,8 +18,16 @@ export function visibleToolItems(items: AcpmuxActivity[] | undefined, revealing 
   if (!items || revealing) return items;
   const kept = visibleItems.get(items);
   if (kept) return kept;
-  const projected = items.filter((item) => !isToolDiscoveryNoise(item.tool));
-  const result = projected.length === items.length ? items : projected;
+  let projected: AcpmuxActivity[] | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (isToolDiscoveryNoise(item.tool)) {
+      if (!projected) projected = items.slice(0, i);
+    } else if (projected) {
+      projected.push(item);
+    }
+  }
+  const result = projected ?? items;
   visibleItems.set(items, result);
   return result;
 }
@@ -54,7 +62,6 @@ const PROSE_KEY_SET: ReadonlySet<string> = new Set(PROSE_KEYS);
 const META_KEY_SET: ReadonlySet<string> = new Set(["type", "isError", "mimeType", "_meta"]);
 const PATH_KEY_SET: ReadonlySet<string> = new Set(["path", "file", "line"]);
 const STATUS_KEY_SET: ReadonlySet<string> = new Set(["status", "state"]);
-const WRAPPER_KEYS = ["content", "result"] as const;
 
 function humanizeMcpValue(part: unknown, depth: number): string[] {
   if (depth > 8) return [JSON.stringify(part) ?? String(part)];
@@ -116,21 +123,44 @@ function usefulMcpResponseText(text: string): string | undefined {
 function isLifecycleMarker(part: unknown, depth = 0): boolean {
   if (typeof part === "string") return LIFECYCLE_RE.test(part.trim());
   if (!part || typeof part !== "object" || depth > 8) return false;
-  if (Array.isArray(part)) return part.length > 0 && part.every((item) => isLifecycleMarker(item, depth + 1));
+  if (Array.isArray(part)) {
+    if (part.length === 0) return false;
+    for (let i = 0; i < part.length; i += 1) {
+      if (!isLifecycleMarker(part[i], depth + 1)) return false;
+    }
+    return true;
+  }
   const record = part as Record<string, unknown>;
-  const keys = Object.keys(record);
-  if (keys.length === 0 || record.isError === true) return false;
-  if (keys.every((key) => key === "status" || key === "state"))
-    return keys.every((key) => isLifecycleMarker(record[key], depth + 1));
-  if (keys.every((key) => key === "type" || key === "text") && record.type === "text")
-    return isLifecycleMarker(record.text, depth + 1);
-  for (const wrapper of WRAPPER_KEYS) {
-    if (
-      keys.every((key) => key === wrapper || key === "isError") &&
-      wrapper in record &&
-      (record.isError === undefined || record.isError === false)
-    )
-      return isLifecycleMarker(record[wrapper], depth + 1);
+  if (record.isError === true) return false;
+  let keyCount = 0;
+  let allStatusState = true;
+  let allTypeText = true;
+  let allContentOrErr = true;
+  let allResultOrErr = true;
+  let hasContent = false;
+  let hasResult = false;
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    keyCount += 1;
+    if (key !== "status" && key !== "state") allStatusState = false;
+    if (key !== "type" && key !== "text") allTypeText = false;
+    if (key === "content") hasContent = true;
+    else if (key !== "isError") allContentOrErr = false;
+    if (key === "result") hasResult = true;
+    else if (key !== "isError") allResultOrErr = false;
+  }
+  if (keyCount === 0) return false;
+  if (allStatusState) {
+    for (const key in record) {
+      if (Object.hasOwn(record, key) && !isLifecycleMarker(record[key], depth + 1)) return false;
+    }
+    return true;
+  }
+  if (allTypeText && record.type === "text") return isLifecycleMarker(record.text, depth + 1);
+  const notError = record.isError === undefined || record.isError === false;
+  if (notError) {
+    if (allContentOrErr && hasContent) return isLifecycleMarker(record.content, depth + 1);
+    if (allResultOrErr && hasResult) return isLifecycleMarker(record.result, depth + 1);
   }
   return false;
 }

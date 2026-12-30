@@ -120,8 +120,19 @@ export interface WireUpdatesList {
 /** The page asks for the owner's largest page and follows the cursor. */
 export const CATALOG_PAGE = 200;
 
+const GIT_SOURCE_KEYS = ["repository", "path", "commit", "tag"] as const;
+
+/** Copies non-empty string git source fields onto `target` without intermediate object allocation. */
+function applyGitSource(target: AppGitSource, row: WireGitSource): void {
+  for (let i = 0; i < GIT_SOURCE_KEYS.length; i += 1) {
+    const key = GIT_SOURCE_KEYS[i]!;
+    const value = row[key];
+    if (typeof value === "string" && value !== "") target[key] = value;
+  }
+}
+
 export function fromListing(listing: WireListing): CatalogApp {
-  return {
+  const app: CatalogApp = {
     id: listing.app,
     name: listing.name,
     description: listing.summary,
@@ -141,28 +152,21 @@ export function fromListing(listing: WireListing): CatalogApp {
     enabled: listing.install?.enabled,
     hidden: listing.install?.hidden,
     hide_only: listing.hide_only,
-    ...gitSourceFrom(listing),
     new_tab: listing.new_tab === true,
     shelf: listing.shelf ?? "store",
     failed: typeof listing.install?.failure === "string" && listing.install.failure.trim() !== "",
     scopes_digest:
       typeof listing.scopes_digest === "string" && listing.scopes_digest !== "" ? listing.scopes_digest : undefined,
   };
-}
-
-/** The git source fields that are non-empty strings; none for an app that did not come from git. */
-function gitSourceFrom(row: WireGitSource): AppGitSource {
-  const source: AppGitSource = {};
-  for (const key of ["repository", "path", "commit", "tag"] as const) {
-    const value = row[key];
-    if (typeof value === "string" && value !== "") source[key] = value;
-  }
-  return source;
+  applyGitSource(app, listing);
+  return app;
 }
 
 /** A non-blank string, trimmed; anything else (null, absent, a number) is undefined. */
 function textOrUndefined(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed !== "" ? trimmed : undefined;
 }
 
 function wireIcon(icon: WireIcon): AppIconRef | undefined {
@@ -215,7 +219,7 @@ function instanceFrom(value: AppInstance | null | undefined): AppInstance | unde
 }
 
 export function fromInstalled(row: WireInstalledApp): InstalledApp {
-  return {
+  const installed: InstalledApp = {
     id: row.app,
     name: row.name,
     version: row.state.version ?? "",
@@ -229,8 +233,9 @@ export function fromInstalled(row: WireInstalledApp): InstalledApp {
     update: row.state.update ?? undefined,
     failure: row.state.failure ?? undefined,
     instance: instanceFrom(row.instance),
-    ...gitSourceFrom(row),
   };
+  applyGitSource(installed, row);
+  return installed;
 }
 
 export function fromUpdate(row: WireUpdate): AppUpdate {
@@ -252,7 +257,7 @@ export async function listCatalog(client: Pick<PageClient, "call">): Promise<Cat
   do {
     const params: Record<string, unknown> = cursor ? { limit: CATALOG_PAGE, cursor } : { limit: CATALOG_PAGE };
     const page: WireCatalogPage = await client.call<WireCatalogPage>(AppsOps.catalogList, params);
-    apps.push(...page.listings.map(fromListing));
+    for (let i = 0; i < page.listings.length; i += 1) apps.push(fromListing(page.listings[i]!));
     revision = page.revision;
     examples = page.examples === true;
     cursor = page.next_cursor;
