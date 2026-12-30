@@ -155,3 +155,97 @@ fn the_global_records_and_snapshots() {
     // Names and numbers only: no string value anywhere but the metric names.
     assert!(!snapshot.to_string().contains("text"));
 }
+
+#[test]
+fn bucket_lut_and_bitmath_match_reference() {
+    fn ref_bucket_of(micros: u64) -> usize {
+        if micros < SUBS {
+            return usize::try_from(micros).unwrap_or(0);
+        }
+        let power = 63u32.saturating_sub(micros.leading_zeros());
+        if power > TOP_POWER {
+            return BUCKETS - 1;
+        }
+        let sub = (micros >> power.saturating_sub(SUB_BITS)) & (SUBS - 1);
+        usize::try_from(u64::from(power.saturating_sub(1)) * SUBS + sub).unwrap_or(0)
+    }
+
+    fn ref_bucket_upper(index: usize) -> u64 {
+        let index = u64::try_from(index).unwrap_or(u64::MAX);
+        if index < SUBS {
+            return index;
+        }
+        if index >= u64::try_from(BUCKETS).unwrap_or(0).saturating_sub(1) {
+            return u64::MAX;
+        }
+        let power = u32::try_from(index / SUBS).unwrap_or(0).saturating_add(1);
+        let sub = index % SUBS;
+        let step = 1u64 << power.saturating_sub(SUB_BITS);
+        (1u64 << power).saturating_add(step.saturating_mul(sub.saturating_add(1))).saturating_sub(1)
+    }
+
+    for i in 0..=(BUCKETS + 8) {
+        assert_eq!(bucket_upper(i), ref_bucket_upper(i), "bucket_upper({i})");
+    }
+
+    let mut samples = vec![0u64, 1, 2, 3, 4, 5, 7, 8, 15, 16, u64::MAX - 1, u64::MAX];
+    for shift in 2..64u32 {
+        let base = 1u64 << shift;
+        samples.push(base.saturating_sub(1));
+        samples.push(base);
+        samples.push(base.saturating_add(1));
+        if shift >= 2 {
+            samples.push(base | (base >> 1));
+            samples.push(base | (base >> 2));
+        }
+    }
+    for micros in samples {
+        assert_eq!(bucket_of(micros), ref_bucket_of(micros), "bucket_of({micros})");
+    }
+}
+
+#[test]
+fn fused_snapshot_percentiles_match_percentile_us_across_slot_counts() {
+    let felt = Felt::new();
+    let mut rng = Random(0xDEAD_BEEF_CAFE_BABEu64);
+    for slot in 0..6u64 {
+        for _ in 0..300 {
+            let micros = 1 + (rng.next() % 500_000);
+            felt.record_at(Metric::TerminalEcho, micros, slot * SLOT_MS + 100);
+        }
+        let now_ms = slot * SLOT_MS + 500;
+        let snap = felt.snapshot_at(now_ms);
+        let one = &felt.metrics[Metric::TerminalEcho.index()];
+        let epoch = (now_ms / SLOT_MS) + 1;
+        let oldest = epoch.saturating_sub(SLOTS as u64) + 1;
+        let mut expected = [0u64; BUCKETS];
+        let mut max_us = 0u64;
+        for s in &one.slots {
+            let held = s.epoch.load(Ordering::Acquire);
+            if held >= oldest && held <= epoch {
+                for (dst, src) in expected.iter_mut().zip(&s.counts.buckets) {
+                    *dst = dst.saturating_add(src.load(Ordering::Relaxed));
+                }
+                max_us = max_us.max(s.counts.max_us.load(Ordering::Relaxed));
+            }
+        }
+        let last_60s = field(&snap, &["metrics", "terminal_echo", "last_60s"]);
+        assert_eq!(last_60s["count"], expected.iter().sum::<u64>());
+        assert_eq!(last_60s["max_us"], max_us);
+        assert_eq!(last_60s["p50_us"].as_u64(), percentile_us(&expected, max_us, 50));
+        assert_eq!(last_60s["p90_us"].as_u64(), percentile_us(&expected, max_us, 90));
+        assert_eq!(last_60s["p99_us"].as_u64(), percentile_us(&expected, max_us, 99));
+    }
+
+    // Verify edge percentiles (p0, p100, p150, empty).
+    let empty = [0u64; BUCKETS];
+    assert_eq!(percentile_us(&empty, 100, 0), None);
+    assert_eq!(percentile_us(&empty, 100, 50), None);
+    assert_eq!(percentile_us(&empty, 100, 100), None);
+    let mut sparse = [0u64; BUCKETS];
+    sparse[bucket_of(12)] = 3;
+    sparse[bucket_of(500)] = 2;
+    assert_eq!(percentile_us(&sparse, 500, 0), Some(bucket_upper(bucket_of(12))));
+    assert_eq!(percentile_us(&sparse, 500, 100), Some(500));
+    assert_eq!(percentile_us(&sparse, 500, 150), Some(500));
+}

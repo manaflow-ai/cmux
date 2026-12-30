@@ -69,6 +69,7 @@ public final class MacScreenTabView: NSView {
     private weak var content: NSView?
     /// The view that takes the keyboard, resolved when asked (nil: the tab view itself).
     private var keyTarget: @MainActor () -> NSView? = { nil }
+    private(set) var reparentCount = 0
 
     public init() {
         super.init(frame: .zero)
@@ -86,16 +87,24 @@ public final class MacScreenTabView: NSView {
         let hadKeyboard = window.map { window in
             (window.firstResponder as? NSView).map { $0 === self || $0.isDescendant(of: self) } ?? false
         } ?? false
-        content?.removeFromSuperview()
-        content = view
+        let needsMount = content !== view || (view != nil && view?.superview !== self)
+        if needsMount {
+            content?.removeFromSuperview()
+            content = view
+            if let view {
+                addSubview(view)
+                reparentCount += 1
+            }
+        }
         keyTarget = focus
         if let view {
-            view.frame = bounds
-            view.autoresizingMask = [.width, .height]
-            addSubview(view)
+            if view.frame != bounds { view.frame = bounds }
+            if view.autoresizingMask != [.width, .height] { view.autoresizingMask = [.width, .height] }
         }
         // The tab had the keyboard (a focused tab whose screen just came in): its input surface takes it.
-        if hadKeyboard { FocusRoute(.system, "a Mac screen tab refilled").moveKeyboard(in: window, to: focusTarget) }
+        if hadKeyboard, window?.firstResponder !== focusTarget {
+            FocusRoute(.system, "a Mac screen tab refilled").moveKeyboard(in: window, to: focusTarget)
+        }
     }
 
     /// The window said it is not on screen (minimized, fully covered, on another Space, the app hidden):

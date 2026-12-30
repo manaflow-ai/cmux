@@ -114,10 +114,10 @@ export async function stageComposerCopy(copy: ComposerCopy, call: Call, options:
     for (let index = 0; index < payloads.length; index += 1) {
       const payload = payloads[index]!;
       check();
-      const started = await call<{ token: string; batchToken?: string; chunkSize: number }>("composer.copy.begin", {
-        ...manifest[index],
-        ...(batchToken ? { batchToken } : { batch: manifest }),
-      });
+      const started = await call<{ token: string; batchToken?: string; chunkSize: number }>(
+        "composer.copy.begin",
+        batchToken ? { ...manifest[index], batchToken } : { ...manifest[index], batch: manifest },
+      );
       if (!started.token) throw new Error("composer.copy.stage-unavailable");
       tokens.push(started.token);
       if (batchToken === undefined && started.batchToken !== undefined) batchToken = started.batchToken;

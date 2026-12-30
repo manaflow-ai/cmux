@@ -24,6 +24,7 @@ manifest from before the build commit was recorded is refused.
 """
 
 import argparse
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
@@ -35,6 +36,17 @@ import sys
 
 RECOVERY_PREFIX = "cmux-nightly-notarization-recovery-arm64-"
 PUBLISHED_EVENTS = {"push", "schedule", "workflow_dispatch"}
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+
+
+def _sha256_file(path: Path) -> str:
+    with path.open("rb") as fh:
+        if _HAS_FILE_DIGEST:
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+        return digest.hexdigest()
 
 
 def load_nightly_version():
@@ -90,7 +102,7 @@ def check_manifest(argv):
         raise SystemExit("recovery manifest has no valid Apple submission id")
     dmg_name = safe_relative(manifest.get("dmg_path"), "dmg_path")
     dmg = Path(args.dmg_dir) / dmg_name
-    digest = hashlib.sha256(dmg.read_bytes()).hexdigest() if dmg.is_file() else None
+    digest = _sha256_file(dmg) if dmg.is_file() else None
     if digest != manifest.get("dmg_sha256"):
         raise SystemExit(f"{dmg} is not the submitted DMG (SHA-256 {digest}, manifest {manifest.get('dmg_sha256')})")
     values = {
@@ -124,24 +136,28 @@ def main(argv):
     args = parser.parse_args(argv)
 
     nightly_version = load_nightly_version()
+    optional_feeds = set(args.feed_if_present)
+
     def feed_highest(source):
         try:
             root = nightly_version.read_feed(source)
         except nightly_version.Missing:
-            if source not in args.feed_if_present:
+            if source not in optional_feeds:
                 raise
             return 0
         return max(nightly_version.feed_builds(root), default=0)
 
-    try:
-        highest = max((feed_highest(source) for source in [*args.feed, *args.feed_if_present]), default=0)
-    except nightly_version.Refused as error:
-        print(f"find-nightly-next-recovery: {error}", file=sys.stderr)
-        return 1
-
-    runs = gh_api(
-        f"repos/{args.repo}/actions/workflows/nightly.yml/runs?branch=nightly-next&status=completed&per_page=50"
-    )["workflow_runs"]
+    feed_sources = [*args.feed, *args.feed_if_present]
+    runs_path = f"repos/{args.repo}/actions/workflows/nightly.yml/runs?branch=nightly-next&status=completed&per_page=50"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(feed_sources) + 1)) as pool:
+        feed_futs = [pool.submit(feed_highest, source) for source in feed_sources]
+        runs_fut = pool.submit(gh_api, runs_path)
+        try:
+            highest = max((fut.result() for fut in feed_futs), default=0)
+        except nightly_version.Refused as error:
+            print(f"find-nightly-next-recovery: {error}", file=sys.stderr)
+            return 1
+        runs = runs_fut.result()["workflow_runs"]
     runs = [
         run
         for run in runs
@@ -151,30 +167,46 @@ def main(argv):
         and run.get("path", "").split("@")[0] == ".github/workflows/nightly.yml"
         and (run.get("head_repository") or {}).get("full_name") == args.repo
     ]
-    found = []
+    qualifying: list[tuple[dict, str]] = []
     for run in sorted(runs, key=lambda run: run["id"], reverse=True):
         build = f"{run['id']}{int(run.get('run_attempt') or 1):02d}"
         if int(build) <= highest:
             print(f"run {run['id']}: build {build} is not above the feeds' {highest}; stopping", file=sys.stderr)
             break
-        live = [
+        qualifying.append((run, build))
+
+    def _live_recovery(run_id: int) -> list[str]:
+        return [
             artifact["name"]
-            for artifact in gh_api(f"repos/{args.repo}/actions/runs/{run['id']}/artifacts?per_page=100")["artifacts"]
+            for artifact in gh_api(f"repos/{args.repo}/actions/runs/{run_id}/artifacts?per_page=100")["artifacts"]
             if artifact["name"].startswith(RECOVERY_PREFIX) and not artifact.get("expired")
         ]
-        if not live:
-            continue
-        found.append(
-            {
-                "run_id": run["id"],
-                "run_attempt": int(run.get("run_attempt") or 1),
-                "build": build,
-                "head_sha": run["head_sha"],
-                "artifact": live[0],
-            }
-        )
-        if len(found) >= args.limit:
-            break
+
+    found = []
+    idx = 0
+    while idx < len(qualifying) and len(found) < args.limit:
+        batch_size = min(4, max(1, args.limit - len(found)))
+        batch = qualifying[idx:idx + batch_size]
+        idx += len(batch)
+        if len(batch) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                lives = list(pool.map(lambda item: _live_recovery(item[0]["id"]), batch))
+        else:
+            lives = [_live_recovery(batch[0][0]["id"])]
+        for (run, build), live in zip(batch, lives):
+            if not live:
+                continue
+            found.append(
+                {
+                    "run_id": run["id"],
+                    "run_attempt": int(run.get("run_attempt") or 1),
+                    "build": build,
+                    "head_sha": run["head_sha"],
+                    "artifact": live[0],
+                }
+            )
+            if len(found) >= args.limit:
+                break
     print(json.dumps(found))
     return 0
 

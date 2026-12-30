@@ -521,6 +521,14 @@ pub(super) fn fnv(bytes: impl Iterator<Item = u8>) -> u64 {
     bytes.fold(FNV_START, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
 }
 
+#[inline]
+pub(super) fn fnv_update(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+    }
+    h
+}
+
 /// What a copy is of: the segment file (its device, inode and birth time) and its length now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Stamp {
@@ -552,7 +560,11 @@ impl Stamp {
     /// `restartPeakRss` 1.41x the 1 MB chat's (goal infinite-chats, 2026-11-26).
     pub(super) fn cold(index: &super::cold_segments::Index) -> Self {
         let word = |at: usize| {
-            index.sha256.get(at..at + 16).and_then(|h| u64::from_str_radix(h, 16).ok()).unwrap_or(0)
+            index
+                .sha256
+                .get(at..at.saturating_add(16))
+                .and_then(|h| u64::from_str_radix(h, 16).ok())
+                .unwrap_or(0)
         };
         Self { id: (COLD_DEV, word(0), word(16) | 1), len: index.raw_len }
     }

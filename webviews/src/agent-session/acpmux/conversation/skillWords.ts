@@ -27,6 +27,8 @@ export type SkillWords = SkillCatalog & {
 };
 
 const NONE: SkillWords = { dollar: new Set(), plain: new Set(), words: new Map(), leading: new Map() };
+const LEAD_SPACE_RE = /[\s\uFFFC]/g;
+const SKILL_TEXT_RE = /(^|[\s\uFFFC])\/([^\s\uFFFC]+)(?=[\s\uFFFC]|$)/g;
 
 export const SkillWordsContext = createContext<SkillWords>(NONE);
 
@@ -34,21 +36,33 @@ export function skillWords(commands: readonly SlashCommand[] | undefined): Skill
   if (!commands?.length) return NONE;
   const words = new Map<string, string>();
   const leading = new Map<string, string>();
-  for (const command of commands) {
-    const description = goesAsText(command) ? command.description.trim() : "";
-    if (goesAsText(command)) words.set(shownName(command), description);
+  for (let i = 0; i < commands.length; i += 1) {
+    const command = commands[i]!;
+    const asText = goesAsText(command);
+    const name = shownName(command);
+    const description = asText ? command.description.trim() : "";
+    if (asText) words.set(name, description);
     // A skill and a built-in of one shown name: the skill's description, as the composer's tooltip.
-    if (goesAsText(command) || !leading.has(shownName(command))) leading.set(shownName(command), description);
+    if (asText || !leading.has(name)) leading.set(name, description);
   }
   return { ...skillCatalog(commands), words, leading };
+}
+
+function commandsKey(commands: readonly SlashCommand[] | undefined): string {
+  if (!commands?.length) return "";
+  let key = "";
+  for (let i = 0; i < commands.length; i += 1) {
+    const command = commands[i]!;
+    if (i > 0) key += "\n";
+    key += `${command.name}\u0000${command.source ?? ""}\u0000${command.description}`;
+  }
+  return key;
 }
 
 /// The skill words of `commands`, the same object while their names, kinds and descriptions are the
 /// same: a chat's snapshot rebuilds its list on every update.
 export function useSkillWords(commands: readonly SlashCommand[] | undefined): SkillWords {
-  const key = (commands ?? [])
-    .map((command) => `${command.name}\u0000${command.source ?? ""}\u0000${command.description}`)
-    .join("\n");
+  const key = commandsKey(commands);
   const [kept, setKept] = useState<{ key: string; words: SkillWords }>(() => ({ key, words: skillWords(commands) }));
   if (kept.key !== key) {
     const next = { key, words: skillWords(commands) };
@@ -72,9 +86,8 @@ export function leadCommand(
   const start = promptStart(text);
   if (text[start] !== "/") return undefined;
   // Only the first word is read: nothing before it can open code, so it alone decides.
-  const space = /[\s\uFFFC]/g;
-  space.lastIndex = start;
-  const end = space.exec(text)?.index ?? text.length;
+  LEAD_SPACE_RE.lastIndex = start;
+  const end = LEAD_SPACE_RE.exec(text)?.index ?? text.length;
   const first = commandWords(text.slice(0, end)).find((word) => word.start === start);
   if (!first) return undefined;
   const description = leading.get(first.word);
@@ -112,10 +125,12 @@ export function splitSkillText(text: string, words: ReadonlyMap<string, string>)
   if (!words.size || !text.includes("/")) return [text];
   const pieces: SkillPiece[] = [];
   let last = 0;
-  for (const found of text.matchAll(/(^|[\s\uFFFC])\/([^\s\uFFFC]+)(?=[\s\uFFFC]|$)/g)) {
+  SKILL_TEXT_RE.lastIndex = 0;
+  let found: RegExpExecArray | null;
+  while ((found = SKILL_TEXT_RE.exec(text)) !== null) {
     const description = words.get(found[2]!);
     if (description === undefined) continue;
-    const start = found.index! + found[1]!.length;
+    const start = found.index + found[1]!.length;
     if (start > last) pieces.push(text.slice(last, start));
     pieces.push({ word: `/${found[2]!}`, description });
     last = start + found[2]!.length + 1;

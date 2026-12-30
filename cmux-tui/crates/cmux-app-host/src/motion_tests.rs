@@ -143,3 +143,76 @@ fn typescript_types_match() {
         assert!(motion.contains(&format!("\"{curve}\"")), "{curve} in Motion");
     }
 }
+
+#[test]
+fn canonical_motion_objects_preserve_exact_json_and_normalize_ints() {
+    let mut ops = json!([
+        {
+            "id": "n1",
+            "props": {
+                "animation": {"spring": {"response": 0.25, "dampingFraction": 0.8}},
+                "loop": {"effect": "pulse", "period": 1.2, "amount": 1.0},
+                "transition": {"kind": "scale", "motion": {"duration": 0.3, "curve": "easeOut"}},
+                "contentTransition": "numericText"
+            }
+        },
+        {
+            "id": "n2",
+            "props": {
+                "animation": {"spring": {"response": 1, "dampingFraction": 1}},
+                "loop": {"effect": "spin", "period": 2, "amount": -1}
+            }
+        }
+    ]);
+    let mut expected = ops.clone();
+    let refused = sanitize_scene_ops(&mut ops);
+    assert!(refused.is_empty());
+    // Integer inputs normalize to f64 numbers just as normalize_prop does.
+    for op in expected.as_array_mut().unwrap() {
+        for (k, v) in op["props"].as_object_mut().unwrap().iter_mut() {
+            if let Some(Ok(canon)) = normalize_prop(k, v) {
+                *v = canon;
+            }
+        }
+    }
+    assert_eq!(ops, expected);
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn fused_sanitize_scene_batch_matches_sequential_particles_then_motion() {
+    let input = json!([
+        {
+            "id": "bad-both",
+            "props": {
+                "animation": "notAToken",
+                "choreography": {"$schema": "wrong"},
+                "indicator": {"choreography": {"$schema": "also-wrong"}},
+                "loop": {"effect": "nope"}
+            }
+        },
+        {
+            "id": "good-canonical",
+            "props": {
+                "animation": {"spring": {"response": 0.2, "dampingFraction": 0.9}},
+                "transition": "opacity",
+                "text": "hello"
+            }
+        },
+        {
+            "id": "bad-motion-only",
+            "props": {
+                "contentTransition": "bogus"
+            }
+        }
+    ]);
+    let mut seq = input.clone();
+    let mut seq_refused = crate::particles::sanitize_scene_ops(&mut seq);
+    seq_refused.extend(sanitize_scene_ops(&mut seq));
+
+    let mut fused = input;
+    let fused_refused = sanitize_scene_batch(&mut fused);
+
+    assert_eq!(fused, seq);
+    assert_eq!(fused_refused, seq_refused);
+}

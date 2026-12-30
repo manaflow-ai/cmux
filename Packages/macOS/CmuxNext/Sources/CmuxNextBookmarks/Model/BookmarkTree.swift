@@ -75,12 +75,39 @@ public nonisolated struct BookmarkTree: Sendable, Equatable {
     }
 
     /// Every `url` node in tree order.
-    public var bookmarks: [BookmarkNode] { ordered.filter { !$0.isFolder } }
+    public var bookmarks: [BookmarkNode] {
+        var result: [BookmarkNode] = []
+        func visit(_ parent: String) {
+            for id in childIDs[parent] ?? [] {
+                guard let node = nodes[id] else { continue }
+                if node.isFolder {
+                    visit(id)
+                } else {
+                    result.append(node)
+                }
+            }
+        }
+        for root in BookmarkRoot.allCases { visit(root.rawValue) }
+        return result
+    }
 
     /// `url` nodes whose URL is the same page as `url`.
     public func bookmarks(for url: URL) -> [BookmarkNode] {
         let key = BookmarkURL.key(url)
-        return bookmarks.filter { $0.url.map(BookmarkURL.key) == key }
+        guard urlKeys[key, default: 0] > 0 else { return [] }
+        var result: [BookmarkNode] = []
+        func visit(_ parent: String) {
+            for id in childIDs[parent] ?? [] {
+                guard let node = nodes[id] else { continue }
+                if node.isFolder {
+                    visit(id)
+                } else if node.url.map(BookmarkURL.key) == key {
+                    result.append(node)
+                }
+            }
+        }
+        for root in BookmarkRoot.allCases { visit(root.rawValue) }
+        return result
     }
 
     public func isBookmarked(_ url: URL?) -> Bool {
@@ -117,10 +144,11 @@ public nonisolated struct BookmarkTree: Sendable, Equatable {
         var path: [String] = []
         var current = nodes[id]?.parent
         while let value = current, let folder = nodes[value] {
-            path.insert(folder.displayTitle, at: 0)
+            path.append(folder.displayTitle)
             current = folder.parent
         }
-        if let root = current.flatMap(BookmarkRoot.init(rawValue:)) { path.insert(root.rawValue, at: 0) }
+        if let root = current.flatMap(BookmarkRoot.init(rawValue:)) { path.append(root.rawValue) }
+        path.reverse()
         return path
     }
 
@@ -160,7 +188,18 @@ public nonisolated struct BookmarkTree: Sendable, Equatable {
 
     /// The folder created by an import of `sourceKey`, if any.
     public func folder(sourceKey: String) -> BookmarkNode? {
-        ordered.first { $0.isFolder && $0.sourceKey == sourceKey }
+        func visit(_ parent: String) -> BookmarkNode? {
+            for id in childIDs[parent] ?? [] {
+                guard let node = nodes[id], node.isFolder else { continue }
+                if node.sourceKey == sourceKey { return node }
+                if let match = visit(id) { return match }
+            }
+            return nil
+        }
+        for root in BookmarkRoot.allCases {
+            if let match = visit(root.rawValue) { return match }
+        }
+        return nil
     }
 
     /// Whether `parent` can hold children: a root or a folder of this tree.

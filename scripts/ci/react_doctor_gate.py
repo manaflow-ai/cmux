@@ -45,7 +45,9 @@ import socket
 import subprocess
 import sys
 import re
+import secrets
 import tempfile
+import time
 import zlib
 try:
     import pwd
@@ -464,6 +466,12 @@ _PRISM_MAX_BODY_BYTES = 60000
 _PRISM_MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024
 _PRISM_HAS_BATCH_SIZE = 256
 _PRISM_ROOT_CONFIG_FILES = ("package.json", "bun.lock", "bunfig.toml", "tsconfig.json")
+_DISK_CACHE_SUBDIR = "react-doctor-cache"
+_DISK_MAX_BODY_BYTES = 4 * 1024 * 1024
+_DISK_MAX_ENTRIES = 512
+_DISK_STALE_TMP_AGE_S = 600
+_CLOCK_SKEW_TOLERANCE_S = 300
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class _PrismUnixConn(http.client.HTTPConnection):
@@ -583,21 +591,24 @@ def _prism_ac_has(sock_path, digests):
     return present
 
 
-def _prism_ac_get_report_bytes(sock_path, digest_hex, expected_project):
-    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+def _decode_cached_report_bytes(raw_body, expected_project, expected_digest=None, check_ttl=False):
     try:
-        conn.request("GET", f"/v1/ac/{_PRISM_RD_AC_SCOPE}/{digest_hex}", headers={"Connection": "close"})
-        resp = conn.getresponse()
-        raw = resp.read(_PRISM_MAX_BODY_BYTES + 16384)
-        if resp.status != 200:
-            return None
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(raw_body.decode("utf-8"))
         if not isinstance(data, dict):
             return None
         if data.get("schema") != _PRISM_RD_AC_SCHEMA or data.get("ok") is not True:
             return None
         if data.get("project") != expected_project:
             return None
+        if expected_digest is not None and data.get("digest") != expected_digest:
+            return None
+        if check_ttl:
+            stored_at = data.get("stored_at")
+            if not isinstance(stored_at, (int, float)):
+                return None
+            now = time.time()
+            if stored_at > now + _CLOCK_SKEW_TOLERANCE_S or (now - stored_at) > _PRISM_RD_AC_TTL_S:
+                return None
         b64 = data.get("report_zlib_b64")
         if not isinstance(b64, str) or not b64:
             return None
@@ -609,6 +620,46 @@ def _prism_ac_get_report_bytes(sock_path, digest_hex, expected_project):
         return decompressed
     except Exception:  # noqa: BLE001 - fail-open local cache
         return None
+
+
+def _encode_cached_report_body(digest_hex, project, mode, raw_report_bytes, *, minify=False, max_body_bytes=_PRISM_MAX_BODY_BYTES):
+    try:
+        to_compress = raw_report_bytes
+        if minify:
+            try:
+                parsed = json.loads(raw_report_bytes.decode("utf-8"))
+                to_compress = json.dumps(parsed, separators=(",", ":")).encode("utf-8")
+            except Exception:  # noqa: BLE001
+                to_compress = raw_report_bytes
+        compressed = zlib.compress(to_compress, level=9 if minify else 6)
+        payload = {
+            "schema": _PRISM_RD_AC_SCHEMA,
+            "ok": True,
+            "project": project,
+            "mode": mode,
+            "digest": digest_hex,
+            "stored_at": int(time.time()),
+            "report_zlib_b64": base64.b64encode(compressed).decode("ascii"),
+        }
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    except Exception:  # noqa: BLE001
+        return None
+    if len(body) > max_body_bytes:
+        return None
+    return body
+
+
+def _prism_ac_get_report_bytes(sock_path, digest_hex, expected_project):
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_RD_AC_SCOPE}/{digest_hex}", headers={"Connection": "close"})
+        resp = conn.getresponse()
+        raw = resp.read(_PRISM_MAX_BODY_BYTES + 16384)
+        if resp.status != 200:
+            return None
+        return _decode_cached_report_bytes(raw, expected_project)
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return None
     finally:
         try:
             conn.close()
@@ -617,19 +668,10 @@ def _prism_ac_get_report_bytes(sock_path, digest_hex, expected_project):
 
 
 def _prism_ac_put_report_bytes(sock_path, digest_hex, project, mode, raw_report_bytes):
-    try:
-        compressed = zlib.compress(raw_report_bytes, level=6)
-        payload = {
-            "schema": _PRISM_RD_AC_SCHEMA,
-            "ok": True,
-            "project": project,
-            "mode": mode,
-            "report_zlib_b64": base64.b64encode(compressed).decode("ascii"),
-        }
-        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    except Exception:  # noqa: BLE001
-        return False
-    if len(body) > _PRISM_MAX_BODY_BYTES:
+    body = _encode_cached_report_body(
+        digest_hex, project, mode, raw_report_bytes, minify=True, max_body_bytes=_PRISM_MAX_BODY_BYTES
+    )
+    if body is None:
         return False
     conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
     try:
@@ -654,6 +696,104 @@ def _prism_ac_put_report_bytes(sock_path, digest_hex, project, mode, raw_report_
             conn.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+def _disk_cache_is_disabled(env=None):
+    e = os.environ if env is None else env
+    if e.get("CMUX_REACT_DOCTOR_NO_DISK_CACHE", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if e.get("CMUX_REACT_DOCTOR_NO_PRISM_CACHE", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if e.get("CMUX_NEW_RED_ONLY_RECHECK_PATHS", "").strip():
+        return True
+    return False
+
+
+def _disk_cache_dir(env=None):
+    e = os.environ if env is None else env
+    if _disk_cache_is_disabled(e):
+        return ""
+    for var in ("CMUX_CI_SHARED_CACHE_DIR", "CMUX_CI_CACHE_DIR"):
+        base = e.get(var, "").strip()
+        if not base or not os.path.isdir(base):
+            continue
+        target = os.path.join(base, _DISK_CACHE_SUBDIR)
+        try:
+            os.makedirs(target, exist_ok=True)
+        except OSError:
+            continue
+        if os.access(target, os.W_OK):
+            return target
+    return ""
+
+
+def _disk_cache_get_report_bytes(cache_dir, digest_hex, expected_project):
+    if not cache_dir or not _HEX64_RE.fullmatch(digest_hex):
+        return None
+    path = os.path.join(cache_dir, f"{digest_hex}.json")
+    try:
+        st = os.lstat(path)
+        if not os.path.isfile(path) or os.path.islink(path) or st.st_size > _DISK_MAX_BODY_BYTES + 16384:
+            return None
+        with open(path, "rb") as handle:
+            raw = handle.read(_DISK_MAX_BODY_BYTES + 16384)
+    except OSError:
+        return None
+    return _decode_cached_report_bytes(raw, expected_project, expected_digest=digest_hex, check_ttl=True)
+
+
+def _disk_cache_prune(cache_dir):
+    now = time.time()
+    entries = []
+    try:
+        with os.scandir(cache_dir) as it:
+            for entry in it:
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if entry.name.startswith(".tmp."):
+                    if now - st.st_mtime > _DISK_STALE_TMP_AGE_S:
+                        try:
+                            os.unlink(entry.path)
+                        except OSError:
+                            pass
+                elif entry.name.endswith(".json"):
+                    entries.append((st.st_mtime, entry.path))
+    except OSError:
+        return
+    if len(entries) <= _DISK_MAX_ENTRIES:
+        return
+    entries.sort(key=lambda pair: pair[0])
+    for _mtime, path in entries[: len(entries) - _DISK_MAX_ENTRIES]:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _disk_cache_put_report_bytes(cache_dir, digest_hex, project, mode, raw_report_bytes):
+    if not cache_dir or not _HEX64_RE.fullmatch(digest_hex):
+        return False
+    body = _encode_cached_report_body(
+        digest_hex, project, mode, raw_report_bytes, minify=False, max_body_bytes=_DISK_MAX_BODY_BYTES
+    )
+    if body is None:
+        return False
+    final_path = os.path.join(cache_dir, f"{digest_hex}.json")
+    tmp_path = os.path.join(cache_dir, f".tmp.{digest_hex}.{os.getpid()}.{secrets.token_hex(4)}")
+    try:
+        with open(tmp_path, "wb") as handle:
+            handle.write(body)
+        os.replace(tmp_path, final_path)
+    except OSError:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        return False
+    _disk_cache_prune(cache_dir)
+    return True
 
 
 def _prism_git(repo, *args):
@@ -709,7 +849,7 @@ def _prism_stage_map(repo, pathspecs):
     return staged
 
 
-def _prism_build_project_keys(repo, projects, project_scopes):
+def _prism_build_project_keys(repo, projects, project_scopes, stage_map=None):
     """Compute per-project content-addressed prismd AC keys for clean-tree React Doctor scans.
 
     Caches only the raw React Doctor JSON report (not the baseline verdict), so baseline edits,
@@ -730,8 +870,9 @@ def _prism_build_project_keys(repo, projects, project_scopes):
             gate_sha = hashlib.sha256(handle.read()).hexdigest()
     except OSError:
         return {}
-    pathspecs = ["scripts/react-doctor", *_PRISM_ROOT_CONFIG_FILES, *active]
-    stage_map = _prism_stage_map(repo, pathspecs)
+    if stage_map is None:
+        pathspecs = ["scripts/react-doctor", *_PRISM_ROOT_CONFIG_FILES, *active]
+        stage_map = _prism_stage_map(repo, pathspecs)
     if stage_map is None:
         return {}
 
@@ -844,20 +985,37 @@ def main(argv=None):
     os.makedirs(out_dir, exist_ok=True)
 
     prism_sock = "" if (args.from_json_dir or args.no_prism_cache) else _prism_resolve_socket()
+    disk_cache_dir = "" if (args.from_json_dir or args.no_prism_cache) else _disk_cache_dir()
     prism_clean_scope = ("scripts/react-doctor", *_PRISM_ROOT_CONFIG_FILES, *projects)
     prism_head = ""
     prism_keys = {}
     prism_hit_paths = {}
-    if prism_sock and _prism_repo_is_clean(REPO, prism_clean_scope):
-        prism_head = _prism_git(REPO, "rev-parse", "--verify", "HEAD") or ""
-        if prism_head:
-            prism_keys = _prism_build_project_keys(REPO, projects, project_scopes)
+    cache_hit_tiers = set()
+    pending_l1_backfill = []
+    if prism_sock or disk_cache_dir:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            clean_fut = pool.submit(_prism_repo_is_clean, REPO, prism_clean_scope)
+            head_fut = pool.submit(_prism_git, REPO, "rev-parse", "--verify", "HEAD")
+            stage_fut = pool.submit(_prism_stage_map, REPO, ["scripts/react-doctor", *_PRISM_ROOT_CONFIG_FILES, *projects])
+            is_clean = clean_fut.result()
+            head_val = head_fut.result() or ""
+            stage_map = stage_fut.result() if (is_clean and head_val) else None
+        if is_clean and head_val:
+            prism_head = head_val
+            prism_keys = _prism_build_project_keys(REPO, projects, project_scopes, stage_map=stage_map)
             if prism_keys:
-                present = _prism_ac_has(prism_sock, [d for d, _ in prism_keys.values()])
+                present = _prism_ac_has(prism_sock, [d for d, _ in prism_keys.values()]) if prism_sock else set()
                 for project, (digest, _mode) in prism_keys.items():
-                    if digest not in present:
-                        continue
-                    raw_bytes = _prism_ac_get_report_bytes(prism_sock, digest, project)
+                    raw_bytes = None
+                    hit_tier = ""
+                    if prism_sock and digest in present:
+                        raw_bytes = _prism_ac_get_report_bytes(prism_sock, digest, project)
+                        if raw_bytes is not None:
+                            hit_tier = "prismd"
+                    if raw_bytes is None and disk_cache_dir:
+                        raw_bytes = _disk_cache_get_report_bytes(disk_cache_dir, digest, project)
+                        if raw_bytes is not None:
+                            hit_tier = "disk"
                     if raw_bytes is None:
                         continue
                     cached_path = os.path.join(out_dir, report_name(project) + ".json")
@@ -868,6 +1026,9 @@ def main(argv=None):
                         scope = project_scopes.get(project)
                         load_report(cached_path, scoped=scope is not None)
                         prism_hit_paths[project] = cached_path
+                        cache_hit_tiers.add(hit_tier)
+                        if hit_tier == "disk" and prism_sock:
+                            pending_l1_backfill.append((project, raw_bytes))
                     except (OSError, RuntimeError, ValueError):
                         try:
                             os.unlink(cached_path)
@@ -969,17 +1130,25 @@ def main(argv=None):
                     f"python3 scripts/ci/react_doctor_gate.py --project {project} --update-baseline")
             print(f"::notice title=React Doctor::{note}" if GITHUB else f"note: {note}")
     if (
-        pending_prism_writes
-        and prism_sock
+        (pending_prism_writes or pending_l1_backfill)
+        and (prism_sock or disk_cache_dir)
         and prism_head
         and _prism_git(REPO, "rev-parse", "--verify", "HEAD") == prism_head
         and _prism_repo_is_clean(REPO, prism_clean_scope)
     ):
         for project, raw_bytes in pending_prism_writes:
             digest, mode = prism_keys[project]
-            _prism_ac_put_report_bytes(prism_sock, digest, project, mode, raw_bytes)
+            if prism_sock:
+                _prism_ac_put_report_bytes(prism_sock, digest, project, mode, raw_bytes)
+            if disk_cache_dir:
+                _disk_cache_put_report_bytes(disk_cache_dir, digest, project, mode, raw_bytes)
+        if prism_sock:
+            for project, raw_bytes in pending_l1_backfill:
+                digest, mode = prism_keys[project]
+                _prism_ac_put_report_bytes(prism_sock, digest, project, mode, raw_bytes)
     if prism_hit_paths:
-        print(f"react-doctor: {len(prism_hit_paths)}/{len(projects)} project(s) cached (prismd)")
+        tier_label = ", ".join(t for t in ("prismd", "disk") if t in cache_hit_tiers) or "prismd"
+        print(f"react-doctor: {len(prism_hit_paths)}/{len(projects)} project(s) cached ({tier_label})")
 
     if args.update_baseline:
         write_baseline(baseline)

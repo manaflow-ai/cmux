@@ -32,8 +32,15 @@ export class DiagramLightboxStore {
   }
 
   private emit(): void {
-    if (this.listeners.size === 0) return;
-    this.listenersSnapshot ??= Array.from(this.listeners);
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      for (const listener of this.listeners) {
+        listener();
+        return;
+      }
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
     const snapshot = this.listenersSnapshot;
     for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }

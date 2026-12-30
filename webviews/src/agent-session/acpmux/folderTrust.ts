@@ -44,6 +44,7 @@ export type TrustSource = {
 };
 
 const TRUST_RANK: Record<TrustLevel, number> = { untrusted: 0, unknown: 1, trusted: 2 };
+const NOOP = () => {};
 
 function isTrustLevel(value: unknown): value is TrustLevel {
   return value === "trusted" || value === "untrusted" || value === "unknown";
@@ -53,34 +54,30 @@ function isTrustLevel(value: unknown): value is TrustLevel {
 export function readTrust(value: unknown): FolderTrust | undefined {
   const reply = value as Partial<FolderTrust> | null;
   if (!reply || typeof reply.cwd !== "string" || !isTrustLevel(reply.level)) return undefined;
+  const trust: FolderTrust = { cwd: reply.cwd, level: reply.level };
   const rawHarnesses = reply.harnesses as Record<string, unknown> | undefined;
-  const harnesses: HarnessTrust = {};
-  let hasHarness = false;
   if (rawHarnesses) {
+    let harnesses: HarnessTrust | undefined;
     const claude = rawHarnesses.claude;
     if (isTrustLevel(claude)) {
-      harnesses.claude = claude;
-      hasHarness = true;
+      harnesses = { claude };
     }
     const codex = rawHarnesses.codex;
     if (isTrustLevel(codex)) {
-      harnesses.codex = codex;
-      hasHarness = true;
+      if (harnesses === undefined) harnesses = { codex };
+      else harnesses.codex = codex;
     }
+    if (harnesses !== undefined) trust.harnesses = harnesses;
   }
+  if (typeof reply.decided === "boolean") trust.decided = reply.decided;
+  if (typeof reply.auto === "string" && reply.auto) trust.auto = reply.auto;
+  if (typeof reply.via === "string" && reply.via) trust.via = reply.via;
+  if (typeof reply.family === "string" && reply.family) trust.family = reply.family;
   const repo = reply.repo as Partial<TrustRepo> | null | undefined;
-  return {
-    cwd: reply.cwd,
-    level: reply.level,
-    ...(hasHarness ? { harnesses } : {}),
-    ...(typeof reply.decided === "boolean" ? { decided: reply.decided } : {}),
-    ...(typeof reply.auto === "string" && reply.auto ? { auto: reply.auto } : {}),
-    ...(typeof reply.via === "string" && reply.via ? { via: reply.via } : {}),
-    ...(typeof reply.family === "string" && reply.family ? { family: reply.family } : {}),
-    ...(repo && typeof repo.root === "string" && repo.root
-      ? { repo: { root: repo.root, worktree: repo.worktree === true } }
-      : {}),
-  };
+  if (repo && typeof repo.root === "string" && repo.root) {
+    trust.repo = { root: repo.root, worktree: repo.worktree === true };
+  }
+  return trust;
 }
 
 /// Where the page keeps the last answer read per folder (useFolderTrustAsk.ts `knownTrust`): a JSON list of
@@ -152,7 +149,7 @@ export async function readFolderTrust(
   const start = Date.now();
   let done = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let unsubscribe = () => {};
+  let unsubscribe = NOOP;
   const late = new Promise<undefined>((resolve) => {
     const finish = () => {
       if (done) return;

@@ -49,40 +49,58 @@ export function withNetworkRetry(
   { online, probeUrl, pollSeconds = 3, waitSeconds = 15 * 60 }: NetworkRetry = {},
 ): string {
   const check = online ?? (probeUrl ? `curl -sS --max-time 5 -o /dev/null ${probeUrl}` : "true");
-  for (const part of [script, check])
-    // l10n-allow: a caller's bug (a script with a quote), never drawn
-    if (part.includes("'")) throw new Error("an install script must hold no single quote");
+  // l10n-allow: a caller's bug (a script with a quote), never drawn
+  if (script.includes("'") || check.includes("'")) throw new Error("an install script must hold no single quote");
   const polls = Math.max(1, Math.ceil(waitSeconds / pollSeconds));
-  const wrapper = [
-    // The system tools the wrapper uses, after whatever the login shell put first.
-    `PATH="$PATH:/usr/bin:/bin"`,
-    `online() { ${check} ; } >/dev/null 2>&1`,
-    `log=$(mktemp "\${TMPDIR:-/tmp}/cmux-install.XXXXXX") || exit 1`,
-    `trap "rm -f \\"$log\\"" EXIT`,
-    "run=1",
-    "while :; do",
-    `  { ${script} ; } 2>&1 | tee "$log"`,
-    "  code=${PIPESTATUS[0]}",
-    `  [ "$code" -eq 0 ] && exit 0`,
-    "  dropped=0",
-    `  grep -qiE "${NETWORK_ERRORS}" "$log" && dropped=1`,
-    "  online || dropped=1",
-    `  if [ "$dropped" -eq 0 ] || [ "$run" -ge ${RUNS} ]; then exit "$code"; fi`,
-    "  if ! online; then",
-    `    echo "${OFFLINE_MARK}"`,
-    "    polls=0",
-    "    until online; do",
-    `      [ "$polls" -ge ${polls} ] && exit "$code"`,
-    `      sleep ${pollSeconds}`,
-    "      polls=$((polls + 1))",
-    "    done",
-    "  fi",
-    `  echo "${RETRY_MARK}"`,
-    "  run=$((run + 1))",
-    "done",
-  ].join("\n");
+  // The system tools the wrapper uses, after whatever the login shell put first.
+  const wrapper =
+    `PATH="$PATH:/usr/bin:/bin"\n` +
+    `online() { ${check} ; } >/dev/null 2>&1\n` +
+    `log=$(mktemp "\${TMPDIR:-/tmp}/cmux-install.XXXXXX") || exit 1\n` +
+    `trap "rm -f \\"$log\\"" EXIT\n` +
+    `run=1\n` +
+    `while :; do\n` +
+    `  { ${script} ; } 2>&1 | tee "$log"\n` +
+    `  code=\${PIPESTATUS[0]}\n` +
+    `  [ "$code" -eq 0 ] && exit 0\n` +
+    `  dropped=0\n` +
+    `  grep -qiE "${NETWORK_ERRORS}" "$log" && dropped=1\n` +
+    `  online || dropped=1\n` +
+    `  if [ "$dropped" -eq 0 ] || [ "$run" -ge ${RUNS} ]; then exit "$code"; fi\n` +
+    `  if ! online; then\n` +
+    `    echo "${OFFLINE_MARK}"\n` +
+    `    polls=0\n` +
+    `    until online; do\n` +
+    `      [ "$polls" -ge ${polls} ] && exit "$code"\n` +
+    `      sleep ${pollSeconds}\n` +
+    `      polls=$((polls + 1))\n` +
+    `    done\n` +
+    `  fi\n` +
+    `  echo "${RETRY_MARK}"\n` +
+    `  run=$((run + 1))\n` +
+    `done`;
   // l10n-allow: a shell command, not text a person reads
   return `/bin/bash -o pipefail -c '${wrapper}'`;
+}
+
+/// npm, pnpm and yarn warning/notice lines, and blank lines.
+const installerNoise = /^\s*$|^\s*(npm|pnpm|yarn)\s+(warn|notice|WARN|NOTICE)\b|^\s*WARN\s+deprecated\b/;
+
+function isInstallerNoise(line: string): boolean {
+  const len = line.length;
+  let index = 0;
+  while (index < len) {
+    const cc = line.charCodeAt(index);
+    if (cc === 32 || (cc >= 9 && cc <= 13)) {
+      index += 1;
+      continue;
+    }
+    if (cc >= 128) return installerNoise.test(line);
+    // Only lines whose first non-whitespace token begins with npm/pnpm/yarn/WARN can match.
+    if (cc !== 110 && cc !== 112 && cc !== 121 && cc !== 87) return false;
+    return installerNoise.test(line);
+  }
+  return true;
 }
 
 /// What an installing row shows for the command's last output line.
@@ -91,12 +109,9 @@ export function installProgress(line: string, t: Translate): string {
   if (line === RETRY_MARK) return t("harnesses.install.retrying");
   // A package manager's warnings and notices (`npm warn deprecated ...`) say nothing about the
   // install's progress: the row keeps saying it is installing instead of showing them as news.
-  if (installerNoise.test(line)) return t("harnesses.installing");
+  if (isInstallerNoise(line)) return t("harnesses.installing");
   return line;
 }
-
-/// npm, pnpm and yarn warning/notice lines, and blank lines.
-const installerNoise = /^\s*$|^\s*(npm|pnpm|yarn)\s+(warn|notice|WARN|NOTICE)\b|^\s*WARN\s+deprecated\b/;
 
 /// The plain words for an install that failed, from its last output line: a dropped network, an
 /// installer's terminal advice (never shown: "--force"), or the line itself.

@@ -27,6 +27,8 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
     private var loadingOver = false
     private var latestText: UpdatedCardText?
     private var spanLoaded = false
+    private var hasRendered = false
+    private(set) var renderApplyCount = 0
 
     /// At the card's own width; the sidebar asks ``contentHeight(width:)`` at the width it is about to give.
     public var contentHeight: CGFloat { contentHeight(width: card.bounds.width) }
@@ -60,8 +62,12 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
     }
 
     private func render() {
-        card.loading = latestText != nil && !spanLoaded && !loadingOver
-        card.text = latestText
+        let nextLoading = latestText != nil && !spanLoaded && !loadingOver
+        if hasRendered, card.loading == nextLoading, card.text == latestText { return }
+        hasRendered = true
+        if card.loading != nextLoading { card.loading = nextLoading }
+        if card.text != latestText { card.text = latestText }
+        renderApplyCount += 1
         onHeightChange?()
     }
 
@@ -69,5 +75,7 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
         source?.cancel()
         loadingEnds.cancel()
     }
-    public func setPlace(_ place: SidebarCardPlace) { card.place = place }
+    public func setPlace(_ place: SidebarCardPlace) {
+        if card.place != place { card.place = place }
+    }
 }

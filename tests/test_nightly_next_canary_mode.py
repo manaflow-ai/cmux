@@ -498,5 +498,47 @@ echo "$answer" >&2; exit 1
         self.assertEqual(result.calls, 1)
 
 
+class ConcurrencyTests(unittest.TestCase):
+    def test_github_entries_reads_matching_issues_concurrently(self):
+        import threading
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_fetch(path: str, query: dict[str, str]):
+            if path == "search/issues":
+                return {
+                    "items": [
+                        {"number": 10, "title": mode.ISSUE_TITLE, "user": {"login": mode.WRITER},
+                         "created_at": "2026-10-22T00:00:00Z", "body": "body-10"},
+                        {"number": 11, "title": mode.ISSUE_TITLE, "user": {"login": mode.WRITER},
+                         "created_at": "2026-10-23T00:00:00Z", "body": "body-11"},
+                    ]
+                }
+            barrier.wait()
+            num = path.split("/issues/")[1].split("/")[0]
+            return [{"created_at": "2026-10-24T00:00:00Z", "body": f"comment-{num}", "user": {"login": mode.WRITER}}]
+
+        read = mode.github_entries("o/r", "tok", fetch=fake_fetch)
+        entries = read(FLIP - dt.timedelta(days=7))
+        bodies = [body for _, body in entries]
+        self.assertEqual(bodies, ["body-10", "comment-10", "body-11", "comment-11"])
+
+    def test_github_jobs_fetches_remaining_pages_concurrently(self):
+        import threading
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_get(url: str):
+            page = int(url.rsplit("page=", 1)[1])
+            if page > 1:
+                barrier.wait()
+            count = 100 if page < 3 else 12
+            start = (page - 1) * 100
+            return {"total_count": 212, "jobs": [{"id": start + i, "name": f"j-{start + i}"} for i in range(count)]}
+
+        jobs = mode.github_jobs("o/r", "tok", "99", "1", get=fake_get)()
+        self.assertEqual([j["id"] for j in jobs], list(range(212)))
+
+
 if __name__ == "__main__":
     unittest.main()

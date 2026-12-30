@@ -158,12 +158,13 @@ export function cloudSizeLocked(details: unknown): CloudSizeLocked | undefined {
   if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
   const { needed, allowed, upgrade_plan: upgrade, picked } = details as Record<string, unknown>;
   if (!isCloudSize(needed)) return undefined;
-  return {
+  const result: CloudSizeLocked = {
     needed,
     allowed: isCloudSize(allowed) ? allowed : null,
     upgradePlan: isCloudPlanId(upgrade) ? upgrade : null,
-    ...(picked === true ? { picked: true as const } : {}),
   };
+  if (picked === true) result.picked = true;
+  return result;
 }
 
 /// The card's one line for a size refusal: the size it needs and that the plan does not include it, or, on the

@@ -15,6 +15,7 @@ sshd of this run's own on 127.0.0.1, its sessions under a HOME of their own) and
 
 Prints one `MLW step=NAME pass=0|1 ms=N {...}` line per step and writes results.jsonl next to the shots.
 """
+from __future__ import annotations
 import argparse, json, os, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 

@@ -23,13 +23,35 @@ that is not a pass key) is a miss with a notice: the job then runs.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
 import sys
+import threading
 import urllib.parse
 import urllib.error
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
+    return _HTTP_POOL
 
 KEY = re.compile(r"^job-pass-[a-z0-9-]+-[0-9a-f]{40}$")
 
@@ -42,7 +64,7 @@ def pick(artifacts: list[dict], key: str, repository_id: str,
          trusted_branch: str | None = None, trusted_event: str | None = None,
          run_reader=None, trusted_workflow: str | None = None) -> dict | None:
     """The newest unexpired artifact from a trusted producer run."""
-    trusted = []
+    candidates = []
     for item in artifacts:
         run = item.get("workflow_run") or {}
         if item.get("name") != key or item.get("expired"):
@@ -59,37 +81,73 @@ def pick(artifacts: list[dict], key: str, repository_id: str,
             continue
         if trusted_branch is not None and run.get("head_branch") not in (None, trusted_branch):
             continue
-        # The artifact-list response commonly omits ``event`` (and can omit
-        # other producer identity fields).  A narrowed planner lookup must
-        # resolve the authoritative workflow-run record instead of treating a
-        # missing field as a trusted push.  Tests and offline callers provide a
-        # run_reader; production uses the Actions API below.
-        if trusted_event is not None:
-            event = run.get("event")
-            details = run_reader(run.get("id")) if run_reader is not None else None
-            if details is not None:
-                event = details.get("event")
-                if details.get("head_branch") != trusted_branch:
-                    continue
-                repo = details.get("repository") or {}
-                head_repo = details.get("head_repository") or {}
-                if str(repo.get("id", details.get("repository_id"))) != repository_id:
-                    continue
-                if str(head_repo.get("id", details.get("head_repository_id"))) != repository_id:
-                    continue
-                if details.get("status") != "completed" or details.get("conclusion") != "success":
-                    continue
-                if trusted_workflow is not None and details.get("path") != trusted_workflow:
-                    continue
-            else:
-                # A trusted planner lookup never falls back to artifact-list
-                # metadata.  The list can be stale or incomplete, and an API
-                # miss must remain a miss.
-                continue
-            if event != trusted_event:
-                continue
-        trusted.append(item)
-    return max(trusted, key=lambda item: item.get("created_at") or "", default=None)
+        candidates.append(item)
+    if not candidates:
+        return None
+    if trusted_event is None:
+        return max(candidates, key=lambda item: item.get("created_at") or "", default=None)
+    if run_reader is None:
+        # A trusted planner lookup never falls back to artifact-list metadata.
+        return None
+
+    def _details_trusted(details: dict | None) -> bool:
+        if details is None:
+            return False
+        if details.get("head_branch") != trusted_branch:
+            return False
+        repo = details.get("repository") or {}
+        head_repo = details.get("head_repository") or {}
+        if str(repo.get("id", details.get("repository_id"))) != repository_id:
+            return False
+        if str(head_repo.get("id", details.get("head_repository_id"))) != repository_id:
+            return False
+        if details.get("status") != "completed" or details.get("conclusion") != "success":
+            return False
+        if trusted_workflow is not None and details.get("path") != trusted_workflow:
+            return False
+        return details.get("event") == trusted_event
+
+    # Sort newest-first so we return on the first trusted hit without inspecting older runs.
+    ordered = sorted(candidates, key=lambda item: item.get("created_at") or "", reverse=True)
+    run_cache: dict[object, dict | None] = {}
+
+    def _check_item(item: dict) -> bool:
+        rid = (item.get("workflow_run") or {}).get("id")
+        if rid not in run_cache:
+            run_cache[rid] = run_reader(rid)
+        return _details_trusted(run_cache[rid])
+
+    # Probe the newest candidate first (common hit case: 1 API call instead of N).
+    if _check_item(ordered[0]):
+        return ordered[0]
+
+    # Fan out remaining distinct run IDs in bounded batches, returning the newest trusted artifact.
+    rest = ordered[1:]
+    batch_size = 4
+    idx = 0
+    while idx < len(rest):
+        batch_items = []
+        batch_rids = []
+        seen_in_batch: set[object] = set()
+        while idx < len(rest) and len(batch_rids) < batch_size:
+            item = rest[idx]
+            idx += 1
+            batch_items.append(item)
+            rid = (item.get("workflow_run") or {}).get("id")
+            if rid not in run_cache and rid not in seen_in_batch:
+                seen_in_batch.add(rid)
+                batch_rids.append(rid)
+        if len(batch_rids) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(batch_rids)) as pool:
+                for rid, details in zip(batch_rids, pool.map(run_reader, batch_rids)):
+                    run_cache[rid] = details
+        elif batch_rids:
+            run_cache[batch_rids[0]] = run_reader(batch_rids[0])
+        for item in batch_items:
+            rid = (item.get("workflow_run") or {}).get("id")
+            if _details_trusted(run_cache.get(rid)):
+                return item
+    return None
 
 
 def note_call(headers, method: str, path: str) -> None:
@@ -125,9 +183,16 @@ def listing(key: str, path: str | None) -> list[dict]:
                                                        "Accept": "application/vnd.github+json",
                                                        "X-GitHub-Api-Version": "2022-11-28"})
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                note_call(response.headers, "GET", f"/repos/{repo}/actions/artifacts")
-                text = response.read().decode()
+            opener = urllib.request.urlopen
+            pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+            if pool is not None:
+                _, raw, headers = pool.request(request, 20, raise_errors=True)
+                note_call(headers, "GET", f"/repos/{repo}/actions/artifacts")
+                text = raw.decode()
+            else:
+                with opener(request, timeout=20) as response:
+                    note_call(response.headers, "GET", f"/repos/{repo}/actions/artifacts")
+                    text = response.read().decode()
         except OSError as error:
             if isinstance(error, urllib.error.HTTPError):
                 note_call(error.headers, "GET", f"/repos/{repo}/actions/artifacts")
@@ -176,9 +241,16 @@ def producer_run(run_id: object, fixture: dict[int, dict] | None) -> dict | None
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28"})
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            note_call(response.headers, "GET", path)
-            value = json.loads(response.read().decode())
+        opener = urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, raw, headers = pool.request(request, 20, raise_errors=True)
+            note_call(headers, "GET", path)
+            value = json.loads(raw.decode())
+        else:
+            with opener(request, timeout=20) as response:
+                note_call(response.headers, "GET", path)
+                value = json.loads(response.read().decode())
     except OSError as error:
         if isinstance(error, urllib.error.HTTPError):
             note_call(error.headers, "GET", path)
