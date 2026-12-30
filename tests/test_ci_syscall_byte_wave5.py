@@ -1595,6 +1595,155 @@ class CargoLocksAndProductIdentityWave155Tests(unittest.TestCase):
         self.assertEqual(ident["algorithm"], pii.algorithm_fingerprint())
 
 
+class DefaultsGuardWave157Tests(unittest.TestCase):
+    """Wave 157: defaults_guard.py C-regex strip_swift_comments, single-pass freshness/defaults, and batched git ref reads."""
+
+    @staticmethod
+    def _load():
+        return _load_script("defaults_guard_w157", "defaults_guard.py")
+
+    def test_strip_swift_comments_exact_parity_across_edge_cases(self) -> None:
+        dg = self._load()
+
+        def reference_strip(text: str) -> str:
+            output, i, block_depth = [], 0, 0
+            while i < len(text):
+                if block_depth:
+                    if text.startswith("/*", i):
+                        block_depth += 1
+                        output.extend("  ")
+                        i += 2
+                    elif text.startswith("*/", i):
+                        block_depth -= 1
+                        output.extend("  ")
+                        i += 2
+                    else:
+                        output.append("\n" if text[i] == "\n" else " ")
+                        i += 1
+                    continue
+                if text.startswith("//", i):
+                    output.extend("  ")
+                    i += 2
+                    while i < len(text) and text[i] != "\n":
+                        output.append(" ")
+                        i += 1
+                    continue
+                if text.startswith("/*", i):
+                    block_depth = 1
+                    output.extend("  ")
+                    i += 2
+                    continue
+                if text[i] == '"':
+                    end = i + 1
+                    while end < len(text):
+                        if text[end] == "\\":
+                            end += 2
+                        elif text[end] == '"':
+                            end += 1
+                            break
+                        else:
+                            end += 1
+                    output.append(text[i:end])
+                    i = end
+                    continue
+                output.append(text[i])
+                i += 1
+            return "".join(output)
+
+        samples = [
+            "let plain = 42\n",
+            'let url = "https://example.invalid/a/*b*/" // trailing\nlet x = 1\n',
+            'let esc = "quote \\" // still string" // comment\n',
+            "/* outer /* nested \"*/\" still nested */ end */\nlet y = 2\n",
+            "/* line1\n   line2\n   /* inner\n   */\n   line3 */\nlet z = 3\n",
+            'let a = 1 // /* not a block\nlet b = 2\n',
+            "/* unclosed\nstill comment\n",
+            'let unclosed = "abc // def',
+        ]
+        for sample in samples:
+            with self.subTest(sample=sample[:24]):
+                self.assertEqual(dg.strip_swift_comments(sample), reference_strip(sample))
+
+    def test_freshness_single_pass_and_git_ref_batches_ls_tree_and_cat_file(self) -> None:
+        dg = self._load()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "plans/cmux-next").mkdir(parents=True)
+            (repo / "schemas/settings/source").mkdir(parents=True)
+            (repo / "schemas/settings/generator").mkdir(parents=True)
+            (repo / "schemas/defaults").mkdir(parents=True)
+            (repo / "scripts/cmux-next").mkdir(parents=True)
+            (repo / "Packages/macOS/CmuxNext/Sources/CmuxNextSettings").mkdir(parents=True)
+            (repo / "Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests").mkdir(parents=True)
+            (repo / dg.ACTION_SURFACES).write_text(json.dumps({"actions": []}), encoding="utf-8")
+            (repo / dg.SETTINGS_SCHEMA).write_text(json.dumps({"rows": [{"key": "a", "default": True}]}), encoding="utf-8")
+            (repo / "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/S.swift").write_text(
+                'struct Demo {\n  static let flagEnabled = true\n  static let t = Tunable<Bool>.toggle("k", default: true)\n}\n',
+                encoding="utf-8",
+            )
+            (repo / "schemas/settings/source/base.json").write_text("{}\n", encoding="utf-8")
+            (repo / "schemas/settings/generator/gen.py").write_text("x = 1\n", encoding="utf-8")
+            (repo / "schemas/settings/retired-keys.json").write_text("[]\n", encoding="utf-8")
+            (repo / "scripts/cmux-next/gen-settings-sources.py").write_text("y = 2\n", encoding="utf-8")
+            for p in dg.SETTINGS_EXPORTER_FILES:
+                (repo / p).write_text("// test\n", encoding="utf-8")
+            (repo / dg.SNAPSHOT).write_text(json.dumps({"defaults": {}}) + "\n", encoding="utf-8")
+
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
+                check=True,
+            )
+
+            # 1. freshness() calls defaults() ONCE even when snapshot is stale.
+            defaults_calls = 0
+            real_defaults = dg.defaults
+
+            def spy_defaults(tree):
+                nonlocal defaults_calls
+                defaults_calls += 1
+                return real_defaults(tree)
+
+            with mock.patch.object(dg, "defaults", new=spy_defaults):
+                probs = dg.freshness(dg.Tree(None, repo))
+            self.assertTrue(probs)
+            self.assertEqual(defaults_calls, 1)
+
+            # 2. defaults(Tree("HEAD", repo)) matches working tree and uses 0 `git show` calls and 1 strip per Swift file.
+            strip_calls = 0
+            real_strip = dg.strip_swift_comments
+
+            def spy_strip(text):
+                nonlocal strip_calls
+                strip_calls += 1
+                return real_strip(text)
+
+            git_cmds: list[list[str]] = []
+            real_run = dg.subprocess.run
+
+            def spy_run(cmd, *a, **kw):
+                git_cmds.append(list(cmd))
+                return real_run(cmd, *a, **kw)
+
+            wt_defaults = dg.defaults(dg.Tree(None, repo))
+            with mock.patch.object(dg, "strip_swift_comments", new=spy_strip), \
+                    mock.patch.object(dg.subprocess, "run", new=spy_run):
+                git_defaults = dg.defaults(dg.Tree("HEAD", repo))
+            self.assertEqual(git_defaults, wt_defaults)
+            self.assertEqual(strip_calls, 1)  # 1 Swift file stripped once, not 3x
+            self.assertEqual([c for c in git_cmds if "show" in c], [])
+            self.assertEqual(len([c for c in git_cmds if "ls-tree" in c]), 1)
+
+            # 3. settings_source_stamp(Tree("HEAD", repo)) matches working tree using 1 ls-tree (not 6).
+            git_cmds.clear()
+            wt_stamp = dg.settings_source_stamp(dg.Tree(None, repo))
+            with mock.patch.object(dg.subprocess, "run", new=spy_run):
+                git_stamp = dg.settings_source_stamp(dg.Tree("HEAD", repo))
+            self.assertEqual(git_stamp, wt_stamp)
+            self.assertEqual(len([c for c in git_cmds if "ls-tree" in c]), 1)
+
+
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False
 
