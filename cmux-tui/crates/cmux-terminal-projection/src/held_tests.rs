@@ -44,3 +44,33 @@ fn a_frame_with_a_spinner_replaces_the_last_one() {
     held.push_frame(&[row(""), row(""), row(""), row("")]);
     assert_eq!(held.len(), 8, "a blank screen is not held");
 }
+
+#[test]
+fn observe_scratch_reuse_across_shifts_and_resizes() {
+    let mut held = HeldRows::default();
+    let frame = |offset: usize, height: usize| -> Vec<Row> {
+        let mut out = vec![row("header")];
+        for i in 1..height.saturating_sub(1) {
+            out.push(row(&format!("entry-{}", offset + i)));
+        }
+        out.push(row("footer"));
+        out
+    };
+    held.observe(&frame(0, 8));
+    assert_eq!(held.len(), 0);
+    // Shift up by 2 rows inside the band.
+    held.observe(&frame(2, 8));
+    assert_eq!(held.len(), 2);
+    assert_eq!(held.band(), Some((1, 6)));
+    // Identical screen produces no new held rows.
+    held.observe(&frame(2, 8));
+    assert_eq!(held.len(), 2);
+    // Screen shrinks then grows: scratch_seen resizes cleanly without stale rows.
+    held.observe(&frame(4, 5));
+    assert_eq!(held.len(), 2);
+    held.observe(&frame(4, 9));
+    assert_eq!(held.len(), 2);
+    held.observe(&frame(6, 9));
+    assert_eq!(held.len(), 4);
+    assert_eq!(held.band(), Some((1, 7)));
+}

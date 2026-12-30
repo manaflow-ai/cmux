@@ -129,12 +129,34 @@ pub(super) async fn dispatch_conn(
         && conn.origin != Origin::Peer
         && super::super::dual_requests::key_of(Some(params)).is_none();
     if direct_serialized {
-        let text =
-            crate::qos::off_worker(|| handle_serialized(hub, params, caller, slot_key.as_deref()))?;
         let in_order = super::super::outbound::asks_in_order(method, Some(params));
+        let (hub, params, caller, slot_key) =
+            (Arc::clone(hub), params.clone(), caller.map(str::to_owned), slot_key.clone());
+        let text = run_blocking(move || {
+            handle_serialized(&hub, &params, caller.as_deref(), slot_key.as_deref())
+        })
+        .await?;
         return super::super::list_reply::send_events(conn, text, in_order);
     }
-    crate::qos::off_worker(|| handle_with_key(hub, method, params, caller, slot_key.as_deref()))
+    let (hub, method, params, caller, slot_key) = (
+        Arc::clone(hub),
+        method.to_owned(),
+        params.clone(),
+        caller.map(str::to_owned),
+        slot_key.clone(),
+    );
+    run_blocking(move || {
+        handle_with_key(&hub, &method, &params, caller.as_deref(), slot_key.as_deref())
+    })
+    .await
+}
+
+async fn run_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, RpcError> + Send + 'static,
+) -> Result<T, RpcError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| RpcError::internal(format!("events read task failed: {e}")))?
 }
 
 #[cfg(test)]
@@ -156,7 +178,17 @@ pub(super) async fn dispatch(
         Some(key) => hub.page_replies.read_slot(key).await,
         None => None,
     };
-    crate::qos::off_worker(|| handle_with_key(hub, method, params, caller, slot_key.as_deref()))
+    let (hub, method, params, caller, slot_key) = (
+        Arc::clone(hub),
+        method.to_owned(),
+        params.clone(),
+        caller.map(str::to_owned),
+        slot_key.clone(),
+    );
+    run_blocking(move || {
+        handle_with_key(&hub, &method, &params, caller.as_deref(), slot_key.as_deref())
+    })
+    .await
 }
 
 pub(in crate::server) fn handle(
@@ -581,6 +613,10 @@ mod delta_tests;
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "events_lean_tests.rs"]
 mod lean_tests;
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "events_stall_tests.rs"]
+mod stall_tests;
 
 #[cfg(test)]
 #[path = "events_read_bench.rs"]

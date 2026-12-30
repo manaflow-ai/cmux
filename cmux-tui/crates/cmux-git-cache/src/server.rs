@@ -806,8 +806,8 @@ fn decode(headers: &HeaderMap, raw: &[u8], max: usize) -> Option<Vec<u8>> {
     if !gzip {
         return Some(raw.to_vec());
     }
-    let mut out = Vec::new();
-    flate2::read::GzDecoder::new(raw).take(max as u64 + 1).read_to_end(&mut out).ok()?;
+    let (mut out, cap) = (Vec::new(), u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1));
+    flate2::read::GzDecoder::new(raw).take(cap).read_to_end(&mut out).ok()?;
     (out.len() <= max).then_some(out)
 }
 

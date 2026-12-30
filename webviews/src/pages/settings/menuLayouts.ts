@@ -23,75 +23,100 @@ export type VisibleRow = { node: MenuNode; path: Path; depth: number; hidden: bo
 
 /** The rows the editor shows, top to bottom: every node, and the rows of each open submenu. */
 export function visibleRows(layout: MenuLayout, open: ReadonlySet<string>): VisibleRow[] {
-  const hidden = new Set(layout.hidden);
+  const hidden = layout.hidden.length > 0 ? new Set(layout.hidden) : undefined;
   const rows: VisibleRow[] = [];
   const walk = (nodes: MenuNode[], prefix: Path, parentHidden: boolean) => {
-    nodes.forEach((node, index) => {
-      const path = [...prefix, index];
-      const isHidden = hidden.has(keyOf(node));
-      rows.push({ node, path, depth: prefix.length, hidden: isHidden, parentHidden });
+    const depth = prefix.length;
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index]!;
+      const path = depth === 0 ? [index] : [...prefix, index];
+      const isHidden = hidden !== undefined && hidden.has(keyOf(node));
+      rows.push({ node, path, depth, hidden: isHidden, parentHidden });
       if (isFolder(node) && open.has(node.key)) walk(node.items, path, parentHidden || isHidden);
-    });
+    }
   };
   walk(layout.items, [], false);
   return rows;
 }
 
 /** The node at `path`, or undefined. */
-export function nodeAt(items: MenuNode[], path: Path): MenuNode | undefined {
-  let nodes = items;
+export function nodeAt(items: MenuNode[], path: Path, length = path.length): MenuNode | undefined {
+  let nodes: MenuNode[] | undefined = items;
   let node: MenuNode | undefined;
-  for (const index of path) {
-    node = nodes[index];
+  for (let i = 0; i < length; i += 1) {
+    if (!nodes) return undefined;
+    node = nodes[path[i]!];
     if (node === undefined) return undefined;
-    nodes = isFolder(node) ? node.items : [];
+    nodes = isFolder(node) ? node.items : undefined;
   }
   return node;
 }
 
 /** A deep copy of `items`, so an edit never changes the tree React drew. */
 function copy(items: MenuNode[]): MenuNode[] {
-  return items.map((node) => (isFolder(node) ? { ...node, items: copy(node.items) } : node));
+  const out: MenuNode[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const node = items[i]!;
+    out.push(isFolder(node) ? { ...node, items: copy(node.items) } : node);
+  }
+  return out;
 }
 
 /** The container (a node list) at `parent` in `items`: the top level for `[]`. */
-function container(items: MenuNode[], parent: Path): MenuNode[] | undefined {
-  if (parent.length === 0) return items;
-  const node = nodeAt(items, parent);
+function container(items: MenuNode[], parent: Path, length = parent.length): MenuNode[] | undefined {
+  if (length === 0) return items;
+  const node = nodeAt(items, parent, length);
   return node && isFolder(node) ? node.items : undefined;
 }
 
-export const samePath = (a: Path, b: Path) => a.length === b.length && a.every((value, index) => value === b[index]);
+export function samePath(a: Path, b: Path): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /** Whether `path` is `ancestor` or inside it. */
-export const within = (path: Path, ancestor: Path) =>
-  ancestor.length <= path.length && ancestor.every((value, index) => path[index] === value);
+export function within(path: Path, ancestor: Path): boolean {
+  if (ancestor.length > path.length) return false;
+  for (let i = 0; i < ancestor.length; i += 1) {
+    if (path[i] !== ancestor[i]) return false;
+  }
+  return true;
+}
 
 /**
  * Moves the node at `from` to index `index` of the container at `parent`, as counted before the
  * move (the node's old place still counts). A submenu never goes into itself.
  */
 export function move(layout: MenuLayout, from: Path, parent: Path, index: number): MenuLayout {
-  if (within(parent, from)) return layout;
+  if (from.length === 0 || within(parent, from)) return layout;
+  const parentLen = from.length - 1;
+  const at = from[parentLen]!;
+  const origSource = container(layout.items, from, parentLen);
+  const origTarget = container(layout.items, parent);
+  if (!origSource || !origTarget || origSource[at] === undefined) return layout;
+  const clamped = Math.max(0, Math.min(index, origTarget.length));
+  if (origSource === origTarget && (clamped === at || clamped === at + 1)) return layout;
   const items = copy(layout.items);
-  const source = container(items, from.slice(0, -1));
-  const target = container(items, parent);
-  const at = from[from.length - 1]!;
-  if (!source || !target || source[at] === undefined) return layout;
-  // Mark the drop place, take the node out, then put it at the mark: indices stay as they were.
-  const mark: Folder = { key: "\u0000drop", items: [] };
-  target.splice(Math.max(0, Math.min(index, target.length)), 0, mark);
-  const [node] = source.splice(source === target && target.indexOf(mark) <= at ? at + 1 : at, 1);
-  target.splice(target.indexOf(mark), 1, node!);
+  const source = container(items, from, parentLen)!;
+  const target = container(items, parent)!;
+  const [node] = source.splice(at, 1);
+  const insertAt = source === target && clamped > at ? clamped - 1 : clamped;
+  target.splice(insertAt, 0, node!);
   return { ...layout, items };
 }
 
 /** Moves the node at `path` one place up or down inside its submenu. */
 export function step(layout: MenuLayout, path: Path, by: -1 | 1): MenuLayout {
-  const parent = path.slice(0, -1);
-  const at = path[path.length - 1]!;
-  const siblings = container(layout.items, parent);
+  if (path.length === 0) return layout;
+  const parentLen = path.length - 1;
+  const at = path[parentLen]!;
+  const siblings = container(layout.items, path, parentLen);
   if (!siblings || at + by < 0 || at + by >= siblings.length) return layout;
-  return move(layout, path, parent, by > 0 ? at + 2 : at - 1);
+  return move(layout, path, path.slice(0, parentLen), by > 0 ? at + 2 : at - 1);
 }
 
 /** Moves the node at `path` to the end of the submenu at `parent` (`[]`: the top level). */
@@ -102,46 +127,66 @@ export function moveInto(layout: MenuLayout, path: Path, parent: Path): MenuLayo
 
 /** Hides or shows `key` where it is (a hidden submenu hides what it holds). */
 export function toggleHidden(layout: MenuLayout, key: string): MenuLayout {
-  return layout.hidden.includes(key)
-    ? { ...layout, hidden: layout.hidden.filter((item) => item !== key) }
-    : { ...layout, hidden: [...layout.hidden, key] };
+  const idx = layout.hidden.indexOf(key);
+  if (idx < 0) return { ...layout, hidden: [...layout.hidden, key] };
+  const hidden: string[] = [];
+  for (let i = 0; i < layout.hidden.length; i += 1) {
+    const item = layout.hidden[i]!;
+    if (item !== key) hidden.push(item);
+  }
+  return { ...layout, hidden };
 }
 
 /** Adds a separator at the end of the top level. */
 export function addSeparator(layout: MenuLayout): MenuLayout {
-  return { ...layout, items: [...copy(layout.items), SEPARATOR] };
+  const items = copy(layout.items);
+  items.push(SEPARATOR);
+  return { ...layout, items };
 }
 
 /** Takes out the node at `path` when it is a separator. */
 export function removeSeparator(layout: MenuLayout, path: Path): MenuLayout {
-  if (nodeAt(layout.items, path) !== SEPARATOR) return layout;
+  if (path.length === 0 || nodeAt(layout.items, path) !== SEPARATOR) return layout;
   const items = copy(layout.items);
-  container(items, path.slice(0, -1))!.splice(path[path.length - 1]!, 1);
+  container(items, path, path.length - 1)!.splice(path[path.length - 1]!, 1);
   return { ...layout, items };
 }
 
 /** A new submenu of the person's, `title`, at the end of the top level, and its key. */
 export function addGroup(layout: MenuLayout, title: string, id: string): { layout: MenuLayout; key: string } {
   const key = `${GROUP_PREFIX}${id}`;
-  return { layout: { ...layout, items: [...copy(layout.items), { key, title, items: [] }] }, key };
+  const items = copy(layout.items);
+  items.push({ key, title, items: [] });
+  return { layout: { ...layout, items }, key };
 }
 
 /** Renames the person's submenu at `path`. */
 export function renameGroup(layout: MenuLayout, path: Path, title: string): MenuLayout {
+  const existing = nodeAt(layout.items, path);
+  if (!existing || !isFolder(existing) || !isGroup(existing.key)) return layout;
   const items = copy(layout.items);
-  const node = nodeAt(items, path);
-  if (!node || !isFolder(node) || !isGroup(node.key)) return layout;
+  const node = nodeAt(items, path) as Folder;
   node.title = title;
   return { ...layout, items };
 }
 
 /** Deletes the person's submenu at `path`; what it held takes its place. */
 export function deleteGroup(layout: MenuLayout, path: Path): MenuLayout {
+  const existing = nodeAt(layout.items, path);
+  if (!existing || !isFolder(existing) || !isGroup(existing.key)) return layout;
   const items = copy(layout.items);
-  const node = nodeAt(items, path);
-  if (!node || !isFolder(node) || !isGroup(node.key)) return layout;
-  container(items, path.slice(0, -1))!.splice(path[path.length - 1]!, 1, ...node.items);
-  return { ...layout, hidden: layout.hidden.filter((key) => key !== node.key), items };
+  const node = nodeAt(items, path) as Folder;
+  container(items, path, path.length - 1)!.splice(path[path.length - 1]!, 1, ...node.items);
+  const hiddenIdx = layout.hidden.indexOf(node.key);
+  let hidden = layout.hidden;
+  if (hiddenIdx >= 0) {
+    hidden = [];
+    for (let i = 0; i < layout.hidden.length; i += 1) {
+      const k = layout.hidden[i]!;
+      if (k !== node.key) hidden.push(k);
+    }
+  }
+  return { ...layout, hidden, items };
 }
 
 /** A submenu a node can move into: its path and the titles that lead to it. */
@@ -154,33 +199,45 @@ export type Destination = { path: Path; trail: string[] };
 export function destinations(layout: MenuLayout, path: Path, title: (node: Folder) => string): Destination[] {
   const result: Destination[] = [{ path: [], trail: [] }];
   const walk = (nodes: MenuNode[], prefix: Path, trail: string[]) => {
-    nodes.forEach((node, index) => {
-      const at = [...prefix, index];
-      if (!isFolder(node) || within(at, path)) return;
-      const names = [...trail, title(node)];
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index]!;
+      if (!isFolder(node)) continue;
+      const at = prefix.length === 0 ? [index] : [...prefix, index];
+      if (within(at, path)) continue;
+      const names = trail.length === 0 ? [title(node)] : [...trail, title(node)];
       result.push({ path: at, trail: names });
       walk(node.items, at, names);
-    });
+    }
   };
   walk(layout.items, [], []);
   return result;
 }
 
-const equal = (a: MenuNode[], b: MenuNode[]): boolean =>
-  a.length === b.length &&
-  a.every((node, index) => {
+function equal(a: MenuNode[], b: MenuNode[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    const node = a[index]!;
     const other = b[index]!;
-    if (!isFolder(node) || !isFolder(other)) return node === other;
-    return node.key === other.key && (node.title ?? null) === (other.title ?? null) && equal(node.items, other.items);
-  });
+    if (!isFolder(node) || !isFolder(other)) {
+      if (node !== other) return false;
+      continue;
+    }
+    if (node.key !== other.key || (node.title ?? null) !== (other.title ?? null) || !equal(node.items, other.items)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** Whether two layouts arrange the menu the same way (the host re-sends equal layouts as new objects). */
 export function sameLayout(a: MenuLayout, b: MenuLayout): boolean {
-  return (
-    equal(a.items, b.items) &&
-    a.hidden.length === b.hidden.length &&
-    a.hidden.every((key, index) => key === b.hidden[index])
-  );
+  if (a === b) return true;
+  if (a.hidden.length !== b.hidden.length) return false;
+  for (let i = 0; i < a.hidden.length; i += 1) {
+    if (a.hidden[i] !== b.hidden[i]) return false;
+  }
+  return equal(a.items, b.items);
 }
 
 /** Whether `layout` is the app's own arrangement (Reset has nothing to do). */

@@ -33,31 +33,43 @@ export function backgroundTurnRecord(
   if (!msg || typeof msg.id !== "string" || !msg.id) return undefined;
   if (msg.state !== "started" && msg.state !== "ended") return undefined;
   const trigger = typeof msg.trigger === "string" ? msg.trigger : "system";
-  return {
+  const record: AcpmuxBackgroundTurn & { state: "started" | "ended" } = {
     state: msg.state,
     id: msg.id,
     trigger,
     running: msg.state === "started",
-    ...(msg.state === "ended" && { quiet: msg.quiet === true }),
-    ...(msg.state === "ended" && typeof msg.reason === "string" && { reason: msg.reason }),
-    ...(msg.state === "started" && backgroundCause(msg.cause)),
   };
+  if (msg.state === "ended") {
+    record.quiet = msg.quiet === true;
+    if (typeof msg.reason === "string") record.reason = msg.reason;
+  } else {
+    const cause = backgroundCause(msg.cause);
+    if (cause) record.cause = cause;
+  }
+  return record;
 }
 
-const WEIGHTS: readonly AcpmuxBackgroundWeight[] = ["silent", "result", "failure"];
+const WEIGHT_SET: ReadonlySet<AcpmuxBackgroundWeight> = new Set(["silent", "result", "failure"]);
+const SAYS_NOTHING_RE = /^[\s.·•…]*$/u;
 const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 
-/// A started record's `cause`, as `{ cause }`, or nothing for none or a malformed one.
-function backgroundCause(value: unknown): { cause: AcpmuxBackgroundCause } | undefined {
+/// A started record's `cause`, or undefined for none or a malformed one.
+function backgroundCause(value: unknown): AcpmuxBackgroundCause | undefined {
   if (!value || typeof value !== "object") return undefined;
   const cause = value as Record<string, unknown>;
-  const weight = WEIGHTS.find((weight) => weight === cause.weight);
+  const weight =
+    typeof cause.weight === "string" && WEIGHT_SET.has(cause.weight as AcpmuxBackgroundWeight)
+      ? (cause.weight as AcpmuxBackgroundWeight)
+      : undefined;
   const kind = text(cause.kind);
   const status = text(cause.status);
   if (!weight || !kind || !status) return undefined;
   const origin = text(cause.origin);
   const summary = text(cause.summary);
-  return { cause: { kind, status, weight, ...(origin && { origin }), ...(summary && { summary }) } };
+  const out: AcpmuxBackgroundCause = { kind, status, weight };
+  if (origin) out.origin = origin;
+  if (summary) out.summary = summary;
+  return out;
 }
 
 /// How much the task whose end started this turn is worth, in the arms that read it; undefined in
@@ -92,7 +104,7 @@ export const endsDrawingRows = (row: AcpmuxRow): boolean =>
 /// these"). Such a reply is never the agent's own turn: its task's call keeps its mark and the turn
 /// folds as quiet (direct.ts `settleReaction`).
 export function saysNothing(reply: string): boolean {
-  return /^[\s.·•…]*$/u.test(reply);
+  return SAYS_NOTHING_RE.test(reply);
 }
 
 /// Whether a background turn's reply is quiet, as acpmux decides it for the turns Claude Code runs on
@@ -172,12 +184,7 @@ export function collectFoldedBackgroundId(closed: Set<string>, row: AcpmuxRow, e
   // Inline there is no line to open: a running or quiet turn's reply stays hidden whatever `expanded`
   // holds, and any other turn's reply draws, as a silent one that ended with something to say has no
   // line left to open to it.
-  const inline = backgroundTurnsInline(experimentArm(backgroundTurnLook));
-  const hides = inline
-    ? foldsBackground(row) && (row.background.running || row.background.quiet === true)
-    : foldsBackground(row) && !expanded.has(row.id);
-  if (hides) closed.add(row.background.id);
-  else closed.delete(row.background.id);
+  collectFoldedBackgroundIdWithInline(closed, row, expanded, backgroundTurnsInline(experimentArm(backgroundTurnLook)));
 }
 
 /// `rows` with each background turn's line and rows as they draw: a folding line stands alone
@@ -187,26 +194,60 @@ export function collectFoldedBackgroundId(closed: Set<string>, row: AcpmuxRow, e
  * current prompt: a background subagent may end after a newer user prompt, but its done line
  * still belongs behind the original background line. A later owner update wins for an ID.
  */
+function collectFoldedBackgroundIdWithInline(
+  closed: Set<string>,
+  row: AcpmuxRow,
+  expanded: Folds,
+  inline: boolean,
+): void {
+  if (row.kind !== BACKGROUND_TURN || !row.background) return;
+  const hides = inline
+    ? foldsBackground(row) && (row.background.running || row.background.quiet === true)
+    : foldsBackground(row) && !expanded.has(row.id);
+  if (hides) closed.add(row.background.id);
+  else closed.delete(row.background.id);
+}
+
 export function foldedBackgroundIds(rows: readonly AcpmuxRow[], expanded: Folds): Set<string> {
   const closed = new Set<string>();
-  for (const row of rows) collectFoldedBackgroundId(closed, row, expanded);
+  const inline = backgroundTurnsInline(experimentArm(backgroundTurnLook));
+  for (let i = 0; i < rows.length; i += 1) collectFoldedBackgroundIdWithInline(closed, rows[i]!, expanded, inline);
   return closed;
 }
 
 export function foldBackgroundTurns(rows: AcpmuxRow[], expanded: Folds): AcpmuxRow[] {
-  if (!rows.some((row) => row.kind === BACKGROUND_TURN)) return rows;
-  const folding = foldedWithoutWork(rows, 0, rows.length, foldedBackgroundIds(rows, expanded));
+  let hasBackgroundTurn = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i]!.kind === BACKGROUND_TURN) {
+      hasBackgroundTurn = true;
+      break;
+    }
+  }
+  if (!hasBackgroundTurn) return rows;
   const inline = backgroundTurnsInline(experimentArm(backgroundTurnLook));
-  return rows.filter((row) => {
+  const closed = new Set<string>();
+  for (let i = 0; i < rows.length; i += 1) collectFoldedBackgroundIdWithInline(closed, rows[i]!, expanded, inline);
+  const folding = closed.size === 0 ? closed : foldedWithoutWork(rows, 0, rows.length, closed);
+  const out: AcpmuxRow[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     // A line that draws nothing still draws while open (Find opened it), so it can close again.
-    if (row.kind === BACKGROUND_TURN)
-      return (
+    if (row.kind === BACKGROUND_TURN) {
+      if (
         drawsBackgroundLine(row) ||
         headsBackground(row) ||
         (!inline && expanded.has(row.id) && foldsBackground(row) && row.background?.hasRows === true)
-      );
-    return !hiddenInBackground(row, folding);
-  });
+      ) {
+        out.push(row);
+      }
+      continue;
+    }
+    if (row.inBackground !== undefined && folding.has(row.inBackground) && (row.kind === "assistant" || !inline)) {
+      continue;
+    }
+    out.push(row);
+  }
+  return out;
 }
 
 /// Whether `row` is hidden behind its background turn (`folded`, from `foldedBackgroundIds`). With
@@ -227,9 +268,15 @@ export function hiddenInBackground(row: AcpmuxRow, folded: ReadonlySet<string>):
 /// nothing (its reply, its line, its footer).
 const inlineWork = (row: AcpmuxRow): "thought" | "call" | undefined => {
   if (row.kind === "activity") {
-    const items = row.items ?? [];
-    if (items.some((item) => item.tool !== undefined)) return "call";
-    return items.some((item) => isThought(item) && !isQuietThought(item)) ? "thought" : undefined;
+    const items = row.items;
+    if (!items || items.length === 0) return undefined;
+    let hasThought = false;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (item.tool !== undefined) return "call";
+      if (!hasThought && isThought(item) && !isQuietThought(item)) hasThought = true;
+    }
+    return hasThought ? "thought" : undefined;
   }
   return row.kind === "assistant" || row.kind === BACKGROUND_TURN || row.kind === "turnSummary" || row.kind === "typing"
     ? undefined
@@ -248,7 +295,12 @@ const CHANGING_TOOL_KINDS = new Set(["edit", "delete", "move"]);
 
 function hasChangingTool(row: AcpmuxRow): boolean {
   if (row.kind !== "activity" || !row.items) return false;
-  return row.items.some((item) => item.tool?.kind !== undefined && CHANGING_TOOL_KINDS.has(item.tool.kind));
+  const items = row.items;
+  for (let i = 0; i < items.length; i += 1) {
+    const kind = items[i]!.tool?.kind;
+    if (kind !== undefined && CHANGING_TOOL_KINDS.has(kind)) return true;
+  }
+  return false;
 }
 
 export function foldedWithoutWork(
@@ -268,8 +320,13 @@ export function foldedWithoutWork(
   for (let at = start; at < end; at += 1) {
     const row = rows[at]!;
     if (row.kind === BACKGROUND_TURN && row.background && folded.has(row.background.id)) {
-      if (row.background.running) (running ??= new Map()).set(row.background.id, { text: "", loud: false });
-      else (work ??= new Map()).set(row.background.id, undefined);
+      if (row.background.running) {
+        if (!running) running = new Map();
+        running.set(row.background.id, { text: "", loud: false });
+      } else {
+        if (!work) work = new Map();
+        work.set(row.background.id, undefined);
+      }
       continue;
     }
     const id = row.inBackground;
@@ -277,27 +334,33 @@ export function foldedWithoutWork(
     const live = running?.get(id);
     if (live && !live.loud) {
       if (row.kind === "assistant" && !isVisiblyEmptyMessage(row)) {
-        live.text += row.text ?? "";
+        if (row.text) live.text += row.text;
         if (!isQuietReply(live.text)) live.loud = true;
       } else if (hasChangingTool(row)) {
         live.loud = true;
       }
       continue;
     }
-    if (!work?.has(id) || work.get(id) === "call") continue;
+    if (!work) continue;
+    const existing = work.get(id);
+    if (existing === "call" || (existing === undefined && !work.has(id))) continue;
     const drawn = inlineWork(row);
     if (drawn) work.set(id, drawn);
   }
   let out: Set<string> | undefined;
-  for (const [id, drawn] of work ?? []) {
-    if (drawn !== "thought") continue;
-    out ??= new Set(folded);
-    out.delete(id);
+  if (work) {
+    for (const [id, drawn] of work) {
+      if (drawn !== "thought") continue;
+      if (!out) out = new Set(folded);
+      out.delete(id);
+    }
   }
-  for (const [id, state] of running ?? []) {
-    if (!state.loud) continue;
-    out ??= new Set(folded);
-    out.delete(id);
+  if (running) {
+    for (const [id, state] of running) {
+      if (!state.loud) continue;
+      if (!out) out = new Set(folded);
+      out.delete(id);
+    }
   }
   return out ?? folded;
 }

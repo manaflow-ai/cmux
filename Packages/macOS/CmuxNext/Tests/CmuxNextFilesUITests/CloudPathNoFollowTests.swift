@@ -1,9 +1,9 @@
 import CmuxNextFiles
 import CmuxNextFilesUI
 import enum CmuxNextDaemon.DaemonError
-import struct CmuxNextDaemon.FileSystemReadRequest
-import struct CmuxNextDaemon.FileSystemReplaceRequest
-import struct CmuxNextDaemon.FileSystemStatRequest
+import struct CmuxNextDaemonService.FileSystemReadRequest
+import struct CmuxNextDaemonService.FileSystemReplaceRequest
+import struct CmuxNextDaemonService.FileSystemStatRequest
 import protocol CmuxNextDaemonService.RemoteFileClient
 import class CmuxNextDaemonService.RemoteFilePageFiles
 import Foundation

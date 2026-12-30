@@ -101,19 +101,22 @@ pub fn scan_page(
     while cursor > 0 {
         let start = cursor.saturating_sub(chunk);
         let mut rows = fetch(start, cursor);
-        let expected = usize::try_from(cursor - start).unwrap_or(usize::MAX);
+        let expected = usize::try_from(cursor.saturating_sub(start)).unwrap_or(usize::MAX);
         let complete = rows.len() == expected;
+        let fetched_rows = u64::try_from(rows.len()).unwrap_or(u64::MAX);
         // A short read lost its oldest rows: keep the newest ones it has.
-        let first = cursor - rows.len() as u64;
-        page.scanned_rows += rows.len() as u64;
+        let first = cursor.saturating_sub(fetched_rows);
+        page.scanned_rows = page.scanned_rows.saturating_add(fetched_rows);
         for offset in (0..rows.len()).rev() {
-            let number = first + offset as u64;
+            let number = first.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
             let row_wraps = rows.get(offset).is_some_and(|r| r.wraps);
             if !row_wraps && !pending.is_empty() {
                 // `row` ends a line, so the pending one (from `number + 1`) is whole.
                 search_line(matcher, &pending, pending_top, &mut scratch, &mut page.matches);
                 pending.clear();
-                if before - pending_top >= row_budget || page.matches.len() >= max_matches {
+                if before.saturating_sub(pending_top) >= row_budget
+                    || page.matches.len() >= max_matches
+                {
                     page.next_before = Some(pending_top);
                     return page;
                 }
@@ -127,7 +130,8 @@ pub fn scan_page(
                 if let Some(row) = rows.get(offset) {
                     search_single_row(matcher, row, number, &mut scratch, &mut page.matches);
                 }
-                if before - number >= row_budget || page.matches.len() >= max_matches {
+                if before.saturating_sub(number) >= row_budget || page.matches.len() >= max_matches
+                {
                     page.next_before = Some(number);
                     return page;
                 }
@@ -174,7 +178,7 @@ fn row_drawn_end(row: &RowCells) -> usize {
             }
             !cell.text.chars().all(char::is_whitespace)
         })
-        .map_or(0, |at| at + 1)
+        .map_or(0, |at| at.saturating_add(1))
 }
 
 /// Appends the matches of a single non-wrapped row at `top`, rightmost first.
@@ -192,6 +196,7 @@ fn search_single_row(
     scratch.text.clear();
     scratch.text.reserve(last_end);
     let mut direct_columns = true;
+    let mut all_ascii = true;
     for cell in row.cells.iter().take(last_end) {
         match cell.role {
             CellRole::SpacerTail | CellRole::SpacerHead => {
@@ -208,6 +213,9 @@ fn search_single_row(
             [only] => scratch.text.push(*only as char),
             _ => {
                 direct_columns = false;
+                if all_ascii && !cell.text.is_ascii() {
+                    all_ascii = false;
+                }
                 scratch.text.push_str(&cell.text);
             }
         }
@@ -215,11 +223,8 @@ fn search_single_row(
     if scratch.text.is_empty() {
         return;
     }
-    // When `direct_columns` is true, every cell pushed either `' '` or a 1-byte UTF-8 slice
-    // (`0x00..=0x7F`), so `scratch.text` is guaranteed pure ASCII.
-    let known_ascii = direct_columns || scratch.text.is_ascii();
     scratch.found.clear();
-    scratch.found.extend(matcher.ranges_known_ascii(&scratch.text, known_ascii));
+    scratch.found.extend(matcher.ranges_known_ascii(&scratch.text, all_ascii));
     if scratch.found.is_empty() {
         return;
     }
@@ -228,6 +233,7 @@ fn search_single_row(
         return;
     }
     scratch.spans.clear();
+    scratch.spans.reserve(last_end);
     let mut byte = 0usize;
     for (column, cell) in row.cells.iter().enumerate().take(last_end) {
         let width = match cell.role {
@@ -241,9 +247,9 @@ fn search_single_row(
             column: u16::try_from(column).unwrap_or(u16::MAX),
             width,
         });
-        byte += if cell.text.is_empty() { 1 } else { cell.text.len() };
+        byte = byte.saturating_add(if cell.text.is_empty() { 1 } else { cell.text.len() });
     }
-    emit_mapped_spans(&scratch.text, &scratch.spans, &scratch.found, known_ascii, out);
+    emit_mapped_spans(&scratch.text, &scratch.spans, &scratch.found, all_ascii, out);
 }
 
 /// Appends the matches of one logical line (its rows top to bottom, the first at `top`),
@@ -255,21 +261,24 @@ fn search_line(
     scratch: &mut LineScratch,
     out: &mut Vec<ScreenMatch>,
 ) {
-    if rows.is_empty() {
+    let Some(last) = rows.len().checked_sub(1) else {
         return;
-    }
-    if rows.len() == 1 {
+    };
+    if last == 0 {
         if let Some(row) = rows.front() {
             search_single_row(matcher, row, top, scratch, out);
         }
         return;
     }
-    scratch.text.clear();
-    let last = rows.len() - 1;
     let last_end = rows.get(last).map_or(0, row_drawn_end);
-    // Fast-track single-row narrow single-byte lines: byte offsets equal columns directly,
-    // avoiding `spans` construction even on matching lines. For all other lines, defer building
-    // `spans` until `matcher` actually finds a match.
+    let total_cells = rows.iter().enumerate().fold(0usize, |acc, (index, row)| {
+        acc.saturating_add(if index == last { last_end } else { row.cells.len() })
+    });
+    scratch.text.clear();
+    scratch.text.reserve(total_cells);
+    let mut all_ascii = true;
+    // Defer building `spans` until `matcher` actually finds a match, and track ASCII in-flight
+    // so non-matching and matching wrapped lines skip a redundant `is_ascii()` rescan.
     for (index, row) in rows.iter().enumerate() {
         // A line's last row ends at its last drawn cell; a wrapped row runs to its edge.
         let end = if index == last { last_end } else { row.cells.len() };
@@ -277,26 +286,32 @@ fn search_line(
             if matches!(cell.role, CellRole::SpacerTail | CellRole::SpacerHead) {
                 continue;
             }
-            if cell.text.is_empty() {
-                scratch.text.push(' ');
-            } else {
-                scratch.text.push_str(&cell.text);
+            match cell.text.as_bytes() {
+                [] => scratch.text.push(' '),
+                [only] => scratch.text.push(*only as char),
+                _ => {
+                    if all_ascii && !cell.text.is_ascii() {
+                        all_ascii = false;
+                    }
+                    scratch.text.push_str(&cell.text);
+                }
             }
         }
     }
     if scratch.text.is_empty() {
         return;
     }
-    let known_ascii = scratch.text.is_ascii();
     scratch.found.clear();
-    scratch.found.extend(matcher.ranges_known_ascii(&scratch.text, known_ascii));
+    scratch.found.extend(matcher.ranges_known_ascii(&scratch.text, all_ascii));
     if scratch.found.is_empty() {
         return;
     }
     scratch.spans.clear();
+    scratch.spans.reserve(total_cells);
     let mut byte = 0usize;
     for (index, row) in rows.iter().enumerate() {
         let end = if index == last { last_end } else { row.cells.len() };
+        let row_number = top.saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
         for (column, cell) in row.cells.iter().enumerate().take(end) {
             let width = match cell.role {
                 CellRole::SpacerTail | CellRole::SpacerHead => continue,
@@ -305,14 +320,14 @@ fn search_line(
             };
             scratch.spans.push(Span {
                 byte,
-                row: top + index as u64,
+                row: row_number,
                 column: u16::try_from(column).unwrap_or(u16::MAX),
                 width,
             });
-            byte += if cell.text.is_empty() { 1 } else { cell.text.len() };
+            byte = byte.saturating_add(if cell.text.is_empty() { 1 } else { cell.text.len() });
         }
     }
-    emit_mapped_spans(&scratch.text, &scratch.spans, &scratch.found, known_ascii, out);
+    emit_mapped_spans(&scratch.text, &scratch.spans, &scratch.found, all_ascii, out);
 }
 
 #[inline]
@@ -343,16 +358,23 @@ fn emit_mapped_spans(
 ) {
     let mut cursor = spans.len();
     for &(start, end) in found.iter().rev() {
-        while cursor > 0 && spans.get(cursor - 1).is_some_and(|span| span.byte >= end) {
-            cursor -= 1;
+        while let Some(prev) = cursor.checked_sub(1) {
+            if spans.get(prev).is_some_and(|span| span.byte >= end) {
+                cursor = prev;
+            } else {
+                break;
+            }
         }
         let Some(final_span) = cursor.checked_sub(1).and_then(|i| spans.get(i)) else {
             continue;
         };
         let mut start_cursor = cursor;
-        while start_cursor > 0 && spans.get(start_cursor - 1).is_some_and(|span| span.byte > start)
-        {
-            start_cursor -= 1;
+        while let Some(prev) = start_cursor.checked_sub(1) {
+            if spans.get(prev).is_some_and(|span| span.byte > start) {
+                start_cursor = prev;
+            } else {
+                break;
+            }
         }
         let Some(first) = start_cursor.checked_sub(1).and_then(|i| spans.get(i)) else {
             continue;
@@ -364,7 +386,7 @@ fn emit_mapped_spans(
             start: ScreenPoint { row: first.row, column: first.column },
             end: ScreenPoint {
                 row: final_span.row,
-                column: final_span.column.saturating_add(final_span.width - 1),
+                column: final_span.column.saturating_add(final_span.width.saturating_sub(1)),
             },
             snippet,
             snippet_start,

@@ -149,17 +149,45 @@ export function ViewerSendDock({
   const shown = count > 0;
   // Spawned at the host's spot (a page's first annotation): placed before the first paint, kept in the window.
   const [spawned, setSpawned] = useState(false);
+  const [visibleRetry, setVisibleRetry] = useState(0);
+  const deferredSpawn = useRef(false);
   useLayoutEffect(() => {
-    if (!shown) return setSpawned(false);
-    const box = dock.current?.getBoundingClientRect();
-    const at = box && spawn?.({ width: box.width, height: box.height });
-    if (!box || !at) return;
+    if (!shown) {
+      deferredSpawn.current = false;
+      return setSpawned(false);
+    }
+    const el = dock.current;
+    if (!el) return;
+    if (isPageHidden(el.ownerDocument)) {
+      deferredSpawn.current = true;
+      return;
+    }
+    deferredSpawn.current = false;
+    const box = el.getBoundingClientRect();
+    const at = spawn?.({ width: box.width, height: box.height });
+    if (!at) return;
+    const view = el.ownerDocument.defaultView ?? window;
     setMoved({
-      left: Math.min(Math.max(EDGE, at.left), window.innerWidth - box.width - EDGE),
-      top: Math.min(Math.max(EDGE, at.top), window.innerHeight - box.height - EDGE),
+      left: Math.min(Math.max(EDGE, at.left), view.innerWidth - box.width - EDGE),
+      top: Math.min(Math.max(EDGE, at.top), view.innerHeight - box.height - EDGE),
     });
     setSpawned(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, visibleRetry]);
+  useEffect(() => {
+    if (!shown) return;
+    const doc = dock.current?.ownerDocument ?? document;
+    const retry = () => {
+      if (deferredSpawn.current && !isPageHidden(doc)) {
+        deferredSpawn.current = false;
+        setVisibleRetry((tick) => tick + 1);
+      }
+    };
+    const stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) retry();
+    }, doc);
+    retry();
+    return stop;
   }, [shown]);
 
   // The targets, fetched when the dock shows and when the pointer comes to it, never while the menu is

@@ -279,9 +279,19 @@ impl LaunchKeys {
             return Err(VerifyError::Malformed);
         }
         let Some(key) = self.keys.get(kid) else { return Err(VerifyError::UnknownKey) };
-        let signed = &credential[..PREFIX.len() + 1 + kid.len() + 1 + body.len()];
-        let expected = URL_SAFE_NO_PAD.encode(hmac_sha256(key, signed.as_bytes()));
-        if !cmux_local_auth::tokens_match(tag, &expected) {
+        let Some(signed) = credential.get(..PREFIX.len() + 1 + kid.len() + 1 + body.len()) else {
+            return Err(VerifyError::Malformed);
+        };
+        let mac = hmac_sha256(key, signed.as_bytes());
+        let mut expected_buf = [0u8; 43];
+        let Ok(written) = URL_SAFE_NO_PAD.encode_slice(mac, &mut expected_buf) else {
+            return Err(VerifyError::BadMac);
+        };
+        let Ok(expected) = std::str::from_utf8(expected_buf.get(..written).unwrap_or_default())
+        else {
+            return Err(VerifyError::BadMac);
+        };
+        if !cmux_local_auth::tokens_match(tag, expected) {
             return Err(VerifyError::BadMac);
         }
         let json = URL_SAFE_NO_PAD.decode(body).map_err(|_| VerifyError::Malformed)?;

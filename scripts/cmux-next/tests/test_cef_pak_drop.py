@@ -534,6 +534,128 @@ def test_drops_dead_index_html_webui_maps_small_pages_history_component_and_extr
         assert after_s[63001] == b"" and after_s[63002] == b"" and after_s[63003] == b""
         assert after_s[63004] == b"Privacy and security"
 
+
+def test_keep_native_resources_blocks_known_check_fail_resources():
+    # Chromium C++ LoadDataResourceString + CHECK resources that must stay protected.
+    protected_samples = (
+        "IDR_WEB_DISTILLER_TRIGGERING_JS",
+        "IDR_WEB_DISTILLER_VIEWER_HTML",
+        "IDR_WEB_DISTILLER_VIEWER_JS",
+        "IDR_WEB_DISTILLER_JS",
+        "IDR_DISTILLER_IOS_JS",
+        "IDR_DOM_DISTILLER_VIEWER_JS",
+        "IDR_QUERY_SHOPPING_META_JS",
+        "IDR_EXTRACT_PAGE_FEATURES_JS",
+        "IDR_LONG_PAGE_SERIALIZED_MODEL",
+        "IDR_PHISHING_SERIALIZED_MODEL",
+        "IDR_SECURITY_INTERSTITIAL_HTML",
+        "IDR_NET_ERROR_HTML",
+        "IDR_PDF_VIEWER_HTML",
+        "IDR_PRINT_PREVIEW_HTML",
+    )
+    for name in protected_samples:
+        assert tool.is_protected_native_resource(name), f"{name} must match KEEP_NATIVE_RESOURCES"
+
+    # Synthetic overlap detection must flag any attempt to drop protected native resources.
+    synthetic_bad = (
+        "IDR_TRACING_ABOUT_TRACING_HTML",
+        "IDR_WEB_DISTILLER_TRIGGERING_JS",
+        "IDR_QUERY_SHOPPING_META_JS",
+        "IDR_EXTRACT_PAGE_FEATURES_JS",
+        "IDR_LONG_PAGE_SERIALIZED_MODEL",
+    )
+    violations = tool.validate_drop_config(named_drops=synthetic_bad)
+    flagged = {name for name, _ in violations}
+    assert flagged == {
+        "IDR_WEB_DISTILLER_TRIGGERING_JS",
+        "IDR_QUERY_SHOPPING_META_JS",
+        "IDR_EXTRACT_PAGE_FEATURES_JS",
+        "IDR_LONG_PAGE_SERIALIZED_MODEL",
+    }, violations
+
+
+def test_named_resource_drops_never_overlap_keep_native_resources():
+    # Static ratchet: no entry in NAMED_RESOURCE_DROPS may match KEEP_NATIVE_RESOURCES.
+    violations = tool.validate_drop_config()
+    assert violations == [], f"NAMED_RESOURCE_DROPS overlaps KEEP_NATIVE_RESOURCES: {violations}"
+    for name in tool.NAMED_RESOURCE_DROPS:
+        assert not tool.is_protected_native_resource(name), name
+
+
+def test_named_resource_drops_have_smoke_coverage_registry():
+    # Static ratchet: every entry in NAMED_RESOURCE_DROPS must be registered in
+    # NAMED_RESOURCE_DROP_SMOKE_COVERAGE with a valid case in scripts/cmux-next/cef-pak-smoke.py.
+    smoke_script = ROOT / "scripts/cmux-next/cef-pak-smoke.py"
+    assert smoke_script.is_file(), f"missing {smoke_script}"
+    smoke_spec = importlib.util.spec_from_file_location("cef_pak_smoke_ratchet", smoke_script)
+    smoke_mod = importlib.util.module_from_spec(smoke_spec)
+    smoke_spec.loader.exec_module(smoke_mod)
+
+    drops = set(tool.NAMED_RESOURCE_DROPS)
+    registry = dict(tool.NAMED_RESOURCE_DROP_SMOKE_COVERAGE)
+    assert set(registry) == drops, (
+        f"NAMED_RESOURCE_DROP_SMOKE_COVERAGE keys {sorted(registry)} must exactly match "
+        f"NAMED_RESOURCE_DROPS {sorted(drops)}"
+    )
+    for drop_name, smoke_case in registry.items():
+        assert smoke_case in smoke_mod.SMOKE_CASE_NAMES, (
+            f"{drop_name} references unknown smoke case {smoke_case!r}; "
+            f"known cases: {sorted(smoke_mod.SMOKE_CASE_NAMES)}"
+        )
+
+
+def test_trim_resources_protects_keep_native_resources_from_webui_maps_and_aliases():
+    # Even if a dropped WebUI resource map or alias collides with a KEEP_NATIVE_RESOURCES id
+    # (from header or binary GRIT name table), trim_resources must keep it intact.
+    dropped_page = [
+        ("whats_new.html", 64001),
+        ("whats_new.js", 64002),
+        ("distiller_trigger.js", 64003),  # id 64003 is IDR_WEB_DISTILLER_TRIGGERING_JS in binary table
+        ("shopping_meta.js", 64004),      # id 64004 is IDR_QUERY_SHOPPING_META_JS in header
+        ("page_features.js", 64005),      # id 64005 is IDR_EXTRACT_PAGE_FEATURES_JS in binary table
+        ("long_model.bin", 64006),        # id 64006 is IDR_LONG_PAGE_SERIALIZED_MODEL in binary table
+    ]
+    named_rows = [
+        (64003, "IDR_WEB_DISTILLER_TRIGGERING_JS"),
+        (64005, "IDR_EXTRACT_PAGE_FEATURES_JS"),
+        (64006, "IDR_LONG_PAGE_SERIALIZED_MODEL"),
+        (64010, "IDR_TRACING_ABOUT_TRACING_HTML"),
+    ]
+    maps = [dropped_page]
+    strings = sorted({p for run in maps for p, _ in run} | {n for _, n in named_rows})
+    fw = macho_with_named_table(strings, maps, named_rows)
+    # Alias 64099 points to entry index 1 (64002); keep an alias 64098 pointing to 64006 as well.
+    source = pak(
+        [
+            (64001, b"<html>whats-new</html>"),
+            (64002, b"whatsNew()"),
+            (64003, b"triggerDistiller()"),
+            (64004, b"queryShoppingMeta()"),
+            (64005, b"extractPageFeatures()"),
+            (64006, b"serialized-model-bytes"),
+            (64010, b"<html>tracing</html>"),
+        ],
+        aliases=[(64098, 5)],
+    )
+    ext_header = HEADER + "#define IDR_QUERY_SHOPPING_META_JS 64004\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        pak_path = os.path.join(tmp, "resources.pak")
+        hdr_path = os.path.join(tmp, "cef_pack_resources.h")
+        bin_path = os.path.join(tmp, "CEF")
+        Path(pak_path).write_bytes(source)
+        Path(hdr_path).write_text(ext_header)
+        Path(bin_path).write_bytes(fw)
+        done = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), pak_path, hdr_path, "--webui", bin_path],
+            capture_output=True, text=True,
+        )
+        assert done.returncode == 0, done.stderr
+        after = read(Path(pak_path).read_bytes())
+        for dropped_id in (64001, 64002, 64010):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (64003, 64004, 64005, 64006, 64098):
+            assert kept_id in after, (kept_id, sorted(after))
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

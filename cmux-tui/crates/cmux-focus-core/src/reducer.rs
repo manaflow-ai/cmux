@@ -390,7 +390,10 @@ pub fn successor(
             .collect(),
         // No column held the pane: its panes may be in columns now, so they are looked up as a renamed column's are.
         None => {
-            vec![now.get("").cloned().unwrap_or_else(|| renamed_column_refs(&before[0], screen))]
+            let next = now.remove("").unwrap_or_else(|| {
+                before.first().map_or_else(Vec::new, |panes| renamed_column_refs(panes, screen))
+            });
+            vec![next]
         }
     };
     let on_screen: std::collections::HashSet<&str> = after.iter().flatten().copied().collect();

@@ -79,9 +79,15 @@ export function configuredRule(value: unknown, index: number): CommandRule | und
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const item = value as Record<string, unknown>;
   const label = text(item.label);
-  const programs = (Array.isArray(item.program) ? item.program : [item.program]).filter(
-    (program): program is string => typeof program === "string" && program.trim() !== "",
-  );
+  const programs: string[] = [];
+  if (Array.isArray(item.program)) {
+    for (let i = 0; i < item.program.length; i += 1) {
+      const program = item.program[i];
+      if (typeof program === "string" && program.trim() !== "") programs.push(program);
+    }
+  } else if (typeof item.program === "string" && item.program.trim() !== "") {
+    programs.push(item.program);
+  }
   const source = text(item.match);
   if (!label || (!programs.length && !source)) return undefined;
   let pattern: RegExp | undefined;
@@ -91,9 +97,8 @@ export function configuredRule(value: unknown, index: number): CommandRule | und
     pattern = compiled;
   }
   const link = text(item.link);
-  return {
+  const rule: CommandRule = {
     id: `configured-${index}`,
-    ...(programs.length ? { program: programs } : {}),
     icon: text(item.icon) ?? "terminal",
     read: (words) => {
       const line = words.join(" ").slice(0, MATCH_MAX);
@@ -103,9 +108,11 @@ export function configuredRule(value: unknown, index: number): CommandRule | und
       const said = fill(label, match).trim();
       if (!said) return undefined;
       const url = link ? fill(link, match) : undefined;
-      return { text: said, ...(url && HTTP_URL_RE.test(url) ? { link: { url } } : {}) };
+      return url && HTTP_URL_RE.test(url) ? { text: said, link: { url } } : { text: said };
     },
   };
+  if (programs.length > 0) rule.program = programs;
+  return rule;
 }
 
 /// The rules a `commandLabels` value lists: presets expanded, rules of one's own compiled, the rest

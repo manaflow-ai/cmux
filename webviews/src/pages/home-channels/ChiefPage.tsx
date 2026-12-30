@@ -15,6 +15,7 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import type { Strings } from "../shared/i18n";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { Avatar } from "./Avatar";
 import { ChiefBackendPicker, type BackendCheck } from "./ChiefBackendPicker";
 import { describeError, engineChange, type ChiefEditorService } from "./chiefEditing";
@@ -593,9 +594,25 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
     lastHeight: string;
   } | null>(null);
   const [resizing, setResizing] = useState(false);
+  const stopDragVisibility = useRef<(() => void) | null>(null);
+  const stopDragWatch = () => {
+    stopDragVisibility.current?.();
+    stopDragVisibility.current = null;
+  };
+  const cancelResize = () => {
+    stopDragWatch();
+    const drag = dragRef.current;
+    if (!drag) return;
+    if (drag.frame) cancelAnimationFrame(drag.frame);
+    dragRef.current = null;
+    document.documentElement.style.cursor = "";
+    setResizing(false);
+  };
 
   useEffect(
     () => () => {
+      stopDragVisibility.current?.();
+      stopDragVisibility.current = null;
       const drag = dragRef.current;
       if (drag) {
         if (drag.frame) cancelAnimationFrame(drag.frame);
@@ -607,7 +624,7 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
   );
 
   const onPointerDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
-    if (disabled || event.button !== 0) return;
+    if (disabled || event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
     const el = textareaRef.current;
     if (!el) return;
     event.preventDefault();
@@ -622,6 +639,10 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
       pendingHeight: null,
       lastHeight: el.style.height,
     };
+    stopDragWatch();
+    stopDragVisibility.current = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelResize();
+    }, event.currentTarget.ownerDocument);
     event.currentTarget.setPointerCapture(event.pointerId);
     document.documentElement.style.cursor = "ns-resize";
     setResizing(true);
@@ -631,6 +652,10 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
     const drag = dragRef.current;
     const el = textareaRef.current;
     if (!drag || !el || drag.pointerId !== event.pointerId) return;
+    if (isPageHidden(event.currentTarget.ownerDocument)) {
+      cancelResize();
+      return;
+    }
     const next = Math.round(Math.min(600, Math.max(drag.minHeight, drag.startHeight + (event.clientY - drag.startY))));
     drag.pendingHeight = next;
     if (drag.frame) return;
@@ -649,6 +674,7 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
   const endResize = (event: ReactPointerEvent<HTMLSpanElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    stopDragWatch();
     if (drag.frame) cancelAnimationFrame(drag.frame);
     const el = textareaRef.current;
     if (el && drag.pendingHeight !== null) {

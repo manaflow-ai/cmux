@@ -8,6 +8,26 @@ const SWAR_LO: u64 = 0x0101_0101_0101_0101;
 const SWAR_HI: u64 = 0x8080_8080_8080_8080;
 const SWAR_CTRL: u64 = 0x2020_2020_2020_2020;
 
+/// 256-entry ASCII hex nibble decode LUT (`0..=15` valid, `0xff` invalid).
+pub(crate) const HEX_DECODE: [u8; 256] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+];
+
 #[inline]
 pub(crate) fn swar_has_json_special(w: u64) -> bool {
     let q = w ^ u64::from_ne_bytes([b'"'; 8]);
@@ -32,7 +52,7 @@ impl<'a> JsonCursor<'a> {
     pub(crate) fn skip_ws(&mut self) {
         while let Some(&b) = self.bytes.get(self.pos) {
             if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
             } else {
                 break;
             }
@@ -45,7 +65,7 @@ impl<'a> JsonCursor<'a> {
 
     pub(crate) fn bump(&mut self) -> Option<u8> {
         let b = self.bytes.get(self.pos).copied()?;
-        self.pos += 1;
+        self.pos = self.pos.saturating_add(1);
         Some(b)
     }
 
@@ -58,13 +78,11 @@ impl<'a> JsonCursor<'a> {
         let mut val: u16 = 0;
         for _ in 0..4 {
             let b = self.bump().ok_or(())?;
-            let digit = match b {
-                b'0'..=b'9' => u16::from(b - b'0'),
-                b'a'..=b'f' => u16::from(b - b'a' + 10),
-                b'A'..=b'F' => u16::from(b - b'A' + 10),
-                _ => return Err(()),
-            };
-            val = (val << 4) | digit;
+            let digit = HEX_DECODE.get(usize::from(b)).copied().unwrap_or(0xff);
+            if digit >= 16 {
+                return Err(());
+            }
+            val = (val << 4) | u16::from(digit);
         }
         Ok(val)
     }
@@ -89,9 +107,9 @@ impl<'a> JsonCursor<'a> {
                     if !(0xDC00..=0xDFFF).contains(&second) {
                         return Err(());
                     }
-                    let code = 0x10000
-                        + ((u32::from(first) - 0xD800) << 10)
-                        + (u32::from(second) - 0xDC00);
+                    let code = 0x10000u32
+                        .saturating_add(u32::from(first.saturating_sub(0xD800)) << 10)
+                        .saturating_add(u32::from(second.saturating_sub(0xDC00)));
                     out.push(char::from_u32(code).ok_or(())?);
                 } else if (0xDC00..=0xDFFF).contains(&first) {
                     return Err(());
@@ -109,42 +127,50 @@ impl<'a> JsonCursor<'a> {
             return Err(());
         }
         let start = self.pos;
-        while let Some(chunk) = self.bytes.get(self.pos..self.pos + 8) {
+        while let Some(chunk) = self.bytes.get(self.pos..self.pos.saturating_add(8)) {
             let Ok(arr) = <[u8; 8]>::try_from(chunk) else { break };
             if swar_has_json_special(u64::from_ne_bytes(arr)) {
                 break;
             }
-            self.pos += 8;
+            self.pos = self.pos.saturating_add(8);
         }
         while let Some(&b) = self.bytes.get(self.pos) {
             if b == b'"' {
                 let slice = self.bytes.get(start..self.pos).ok_or(())?;
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 return Ok(Cow::Borrowed(std::str::from_utf8(slice).map_err(|_| ())?));
             }
             if b == b'\\' {
                 let prefix = self.bytes.get(start..self.pos).ok_or(())?;
                 let mut out = String::from(std::str::from_utf8(prefix).map_err(|_| ())?);
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 self.decode_escape(&mut out)?;
                 let mut chunk = self.pos;
-                while let Some(&c) = self.bytes.get(self.pos) {
+                loop {
+                    while let Some(word) = self.bytes.get(self.pos..self.pos.saturating_add(8)) {
+                        let Ok(arr) = <[u8; 8]>::try_from(word) else { break };
+                        if swar_has_json_special(u64::from_ne_bytes(arr)) {
+                            break;
+                        }
+                        self.pos = self.pos.saturating_add(8);
+                    }
+                    let Some(&c) = self.bytes.get(self.pos) else { break };
                     if c == b'"' {
                         let tail = self.bytes.get(chunk..self.pos).ok_or(())?;
                         out.push_str(std::str::from_utf8(tail).map_err(|_| ())?);
-                        self.pos += 1;
+                        self.pos = self.pos.saturating_add(1);
                         return Ok(Cow::Owned(out));
                     }
                     if c == b'\\' {
                         let seg = self.bytes.get(chunk..self.pos).ok_or(())?;
                         out.push_str(std::str::from_utf8(seg).map_err(|_| ())?);
-                        self.pos += 1;
+                        self.pos = self.pos.saturating_add(1);
                         self.decode_escape(&mut out)?;
                         chunk = self.pos;
                     } else if c < 0x20 {
                         return Err(());
                     } else {
-                        self.pos += 1;
+                        self.pos = self.pos.saturating_add(1);
                     }
                 }
                 return Err(());
@@ -152,7 +178,7 @@ impl<'a> JsonCursor<'a> {
             if b < 0x20 {
                 return Err(());
             }
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
         }
         Err(())
     }
@@ -162,20 +188,20 @@ impl<'a> JsonCursor<'a> {
             return Err(());
         }
         loop {
-            while let Some(chunk) = self.bytes.get(self.pos..self.pos + 8) {
+            while let Some(chunk) = self.bytes.get(self.pos..self.pos.saturating_add(8)) {
                 let Ok(arr) = <[u8; 8]>::try_from(chunk) else { break };
                 if swar_has_json_special(u64::from_ne_bytes(arr)) {
                     break;
                 }
-                self.pos += 8;
+                self.pos = self.pos.saturating_add(8);
             }
             let Some(&b) = self.bytes.get(self.pos) else { break };
             if b == b'"' {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 return Ok(());
             }
             if b == b'\\' {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 match self.bump().ok_or(())? {
                     b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {}
                     b'u' => {
@@ -197,7 +223,7 @@ impl<'a> JsonCursor<'a> {
             } else if b < 0x20 {
                 return Err(());
             } else {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
             }
         }
         Err(())
@@ -208,18 +234,20 @@ impl<'a> JsonCursor<'a> {
     pub(crate) fn parse_number_u64(&mut self) -> Result<Option<u64>, ()> {
         let neg = self.peek() == Some(b'-');
         if neg {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
         }
         let first = self.bump().ok_or(())?;
         let mut acc: Option<u64> = if neg { None } else { Some(0) };
         match first {
             b'0' => {}
             b'1'..=b'9' => {
-                acc = acc.map(|_| u64::from(first - b'0'));
+                acc = acc.map(|_| u64::from(first.saturating_sub(b'0')));
                 while let Some(&b) = self.bytes.get(self.pos) {
                     if b.is_ascii_digit() {
-                        self.pos += 1;
-                        acc = acc.and_then(|v| v.checked_mul(10)?.checked_add(u64::from(b - b'0')));
+                        self.pos = self.pos.saturating_add(1);
+                        acc = acc.and_then(|v| {
+                            v.checked_mul(10)?.checked_add(u64::from(b.saturating_sub(b'0')))
+                        });
                     } else {
                         break;
                     }
@@ -228,13 +256,13 @@ impl<'a> JsonCursor<'a> {
             _ => return Err(()),
         }
         if self.peek() == Some(b'.') {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             acc = None;
             let mut has_digit = false;
             while let Some(&b) = self.bytes.get(self.pos) {
                 if b.is_ascii_digit() {
                     has_digit = true;
-                    self.pos += 1;
+                    self.pos = self.pos.saturating_add(1);
                 } else {
                     break;
                 }
@@ -244,16 +272,16 @@ impl<'a> JsonCursor<'a> {
             }
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             acc = None;
             if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
             }
             let mut has_digit = false;
             while let Some(&b) = self.bytes.get(self.pos) {
                 if b.is_ascii_digit() {
                     has_digit = true;
-                    self.pos += 1;
+                    self.pos = self.pos.saturating_add(1);
                 } else {
                     break;
                 }
@@ -283,10 +311,10 @@ impl<'a> JsonCursor<'a> {
         match self.peek().ok_or(())? {
             b'"' => self.skip_string(),
             b'{' => {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 self.skip_ws();
                 if self.peek() == Some(b'}') {
-                    self.pos += 1;
+                    self.pos = self.pos.saturating_add(1);
                     return Ok(());
                 }
                 loop {
@@ -296,7 +324,7 @@ impl<'a> JsonCursor<'a> {
                     if self.bump() != Some(b':') {
                         return Err(());
                     }
-                    self.skip_value(depth + 1)?;
+                    self.skip_value(depth.saturating_add(1))?;
                     self.skip_ws();
                     match self.bump() {
                         Some(b',') => continue,
@@ -306,14 +334,14 @@ impl<'a> JsonCursor<'a> {
                 }
             }
             b'[' => {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 self.skip_ws();
                 if self.peek() == Some(b']') {
-                    self.pos += 1;
+                    self.pos = self.pos.saturating_add(1);
                     return Ok(());
                 }
                 loop {
-                    self.skip_value(depth + 1)?;
+                    self.skip_value(depth.saturating_add(1))?;
                     self.skip_ws();
                     match self.bump() {
                         Some(b',') => continue,
@@ -340,7 +368,7 @@ impl<'a> JsonCursor<'a> {
         }
         self.skip_ws();
         if self.peek() == Some(b'}') {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             return Ok(());
         }
         loop {
@@ -371,7 +399,7 @@ impl<'a> JsonCursor<'a> {
         }
         self.skip_ws();
         if self.peek() == Some(b']') {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             return Ok(());
         }
         loop {

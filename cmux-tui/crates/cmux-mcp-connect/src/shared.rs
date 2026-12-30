@@ -44,7 +44,8 @@ pub fn clean_name(raw: &str) -> String {
     let trimmed = raw.trim();
     let first_alnum = trimmed.bytes().find(u8::is_ascii_alphanumeric);
     let needs_prefix = !first_alnum.is_some_and(|b| b.is_ascii_alphabetic());
-    let mut out = String::with_capacity(trimmed.len() + if needs_prefix { 2 } else { 0 });
+    let mut out =
+        String::with_capacity(trimmed.len().saturating_add(if needs_prefix { 2 } else { 0 }));
     if needs_prefix {
         out.push_str("s_");
     }

@@ -422,3 +422,47 @@ fn kitty_frame_throughput() {
         rounds as f64 / reference_s,
     );
 }
+
+#[test]
+fn empty_kitty_probe_filter_bulk_strip_matches_reference() {
+    use crate::terminal::EmptyKittyProbeFilter;
+    use std::borrow::Cow;
+    let cases: &[&[u8]] = &[
+        b"",
+        b"plain ascii without probes",
+        b"\x1b_G\x1b\\",
+        b"\x1b_G\x1b\\\x1b_G\x1b\\",
+        b"lead\x1b_G\x1b\\mid\x1b_G\x1b\\tail",
+        b"\x1b_G\x1b\x1b_G\x1b\\after\x1b_Ga=t;AAAA\x1b\\",
+    ];
+    for &case in cases {
+        let mut fast = EmptyKittyProbeFilter;
+        let mut reference = EmptyKittyProbeFilter;
+        let fast_out = fast.write(Cow::Borrowed(case));
+        let ref_out = reference.write_reference(Cow::Borrowed(case));
+        assert_eq!(fast_out.as_ref(), ref_out.as_ref(), "case={case:?}");
+    }
+    let mut big = Vec::new();
+    for i in 0..64 {
+        big.extend_from_slice(b"hello world \x1b[38;5;196mcolored\x1b[0m ");
+        if i % 5 == 0 {
+            big.extend_from_slice(b"\x1b_G\x1b\\");
+        }
+    }
+    let mut fast = EmptyKittyProbeFilter;
+    let mut reference = EmptyKittyProbeFilter;
+    assert_eq!(
+        fast.write(Cow::Borrowed(&big)).as_ref(),
+        reference.write_reference(Cow::Borrowed(&big)).as_ref()
+    );
+}
+
+#[test]
+fn kitty_inflight_replay_max_bytes_matches_u64_formula() {
+    assert_eq!(
+        crate::kitty::KITTY_INFLIGHT_REPLAY_MAX_BYTES as u64,
+        crate::kitty::kitty_inflight_replay_limit_for_image_bytes(
+            crate::kitty::MAX_KITTY_IMAGE_BYTES as u64
+        )
+    );
+}

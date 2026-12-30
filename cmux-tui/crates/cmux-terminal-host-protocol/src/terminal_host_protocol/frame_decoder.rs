@@ -87,12 +87,12 @@ impl FrameDecoder {
                 }
                 let need = HEADER_LEN.saturating_sub(self.header_len);
                 let take = need.min(input.len());
+                let next_len = self.header_len.saturating_add(take);
                 if let Some((taken, rest)) = input.split_at_checked(take)
-                    && let Some(dst) =
-                        self.header_buf.get_mut(self.header_len..self.header_len + take)
+                    && let Some(dst) = self.header_buf.get_mut(self.header_len..next_len)
                 {
                     dst.copy_from_slice(taken);
-                    self.header_len += take;
+                    self.header_len = next_len;
                     *input = rest;
                 }
                 if self.header_len < HEADER_LEN {

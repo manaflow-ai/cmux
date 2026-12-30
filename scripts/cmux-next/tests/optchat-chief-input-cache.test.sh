@@ -105,12 +105,43 @@ keyed; expect_builds 1 "a dev-dependency change rebuilt the Chief"
 echo '[1]' > "$src/mux/cases.json"; commit test-include
 keyed; expect_builds 1 "a file only a test target includes rebuilt the Chief"
 
+# Integration tests/, benches/, and examples/ not referenced by library/build.rs
+# are not linked into the binary (committed or dirty, including crates with
+# [[test]] path = "tests/it/main.rs" in Cargo.toml).
+echo '// edited test' >> "$chief/tests/corpus.rs"; commit edit-chief-test
+keyed; expect_builds 1 "editing an unreferenced integration test rebuilt the Chief"
+mkdir -p "$src/cmux-tui/crates/cmux-server-core/tests/it" "$src/cmux-tui/crates/cmux-server-core/benches" "$src/cmux-tui/crates/cmux-server-core/examples"
+echo 'fn main() {}' > "$src/cmux-tui/crates/cmux-server-core/tests/it/main.rs"
+echo 'fn main() {}' > "$src/cmux-tui/crates/cmux-server-core/benches/b.rs"
+echo 'fn main() {}' > "$src/cmux-tui/crates/cmux-server-core/examples/e.rs"
+keyed; expect_builds 1 "uncommitted files in tests/benches/examples rebuilt the Chief"
+git_q -C "$src" add -A; commit add-dep-tests
+keyed; expect_builds 1 "committed files in tests/benches/examples rebuilt the Chief"
+# Adding [[test]] path = "tests/it/main.rs" changes Cargo.toml (1 rebuild),
+# and subsequent edits inside tests/ still reuse the binary.
+printf '\n[[test]]\nname = "it"\npath = "tests/it/main.rs"\n' >> "$src/cmux-tui/crates/cmux-server-core/Cargo.toml"
+commit declare-test-target
+keyed; expect_builds 2 "changing Cargo.toml did not rebuild the Chief"
+echo '// edit 2' >> "$src/cmux-tui/crates/cmux-server-core/tests/it/main.rs"; commit edit-declared-test
+keyed; expect_builds 2 "editing a [[test]]-declared integration test rebuilt the Chief"
+# Zero false hits: a library include_str!/#[path] referencing tests/ keeps tests/ as an input.
+echo '{"a":1}' > "$src/cmux-tui/crates/cmux-server-core/tests/fixture.json"
+printf 'pub const FIX: &str = include_str!("../tests/fixture.json");\n' > "$src/cmux-tui/crates/cmux-server-core/src/fix.rs"
+git_q -C "$src" add -A; commit ref-test-fixture
+keyed; expect_builds 3 "adding a library include_str! into tests/ did not rebuild the Chief"
+echo '{"a":2}' > "$src/cmux-tui/crates/cmux-server-core/tests/fixture.json"; commit edit-ref-test-fixture
+keyed; expect_builds 4 "editing a tests/ fixture referenced by src/ failed to rebuild the Chief"
+git_q -C "$src" rm -q cmux-tui/crates/cmux-server-core/src/fix.rs cmux-tui/crates/cmux-server-core/tests/fixture.json
+mkdir -p "$src/cmux-tui/crates/cmux-server-core/src"
+commit unref-test-fixture
+keyed; expect_builds 4 "removing the fixture reference did not reuse the earlier build"
+
 # Without the variable the commit keys the cache, as before.
 run >/dev/null 2>"$TMP/err" || fail "unkeyed build failed: $(cat "$TMP/err")"
-expect_builds 2 "an unkeyed build of a new commit did not run cargo"
+expect_builds 5 "an unkeyed build of a new commit did not run cargo"
 
 # Every input change rebuilds.
-n=2
+n=5
 for change in \
     "Native/OptChat/optchat-core/Cargo.toml" \
     "cmux-tui/crates/cmux-server-core/Cargo.toml" \

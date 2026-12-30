@@ -76,6 +76,8 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
     /// The armed tracking of the model: one at a time, cancelled when the view is released.
     private var modelTracking: CancellableTracking.Held?
     private var shownAction: (symbol: String, title: String)?
+    private(set) var cachedLineHeight: (font: NSFont, height: CGFloat)?
+    private(set) var appliedBackgroundColor: CGColor?
 
     /// Shows the model's text, action and visibility now and on every change.
     private func follow() {
@@ -119,7 +121,10 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
 
     private var lineHeight: CGFloat {
         let font = textView.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        return ceil(textView.layoutManager?.defaultLineHeight(for: font) ?? font.pointSize * 1.2)
+        if let cached = cachedLineHeight, cached.font == font { return cached.height }
+        let height = ceil(textView.layoutManager?.defaultLineHeight(for: font) ?? font.pointSize * 1.2)
+        cachedLineHeight = (font, height)
+        return height
     }
 
     /// The editor's height: its lines, at least one and at most ``maxLines``.
@@ -158,7 +163,14 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
     }
 
     package override func updateLayer() {
-        layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.85).cgColor  // glass-opaque-allow: an editable text box's field fill (85%)
+        guard let hostLayer = layer else { return }
+        var color = NSColor.controlBackgroundColor.withAlphaComponent(0.85).cgColor  // glass-opaque-allow: an editable text box's field fill (85%)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            color = NSColor.controlBackgroundColor.withAlphaComponent(0.85).cgColor  // glass-opaque-allow: an editable text box's field fill (85%)
+        }
+        if appliedBackgroundColor == color, hostLayer.backgroundColor == color { return }
+        hostLayer.backgroundColor = color
+        appliedBackgroundColor = color
     }
 
     package override var wantsUpdateLayer: Bool { true }

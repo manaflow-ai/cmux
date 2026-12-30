@@ -12,10 +12,12 @@ import { formatDuration } from "../conversation/turns";
 import { ElapsedUnits } from "./elapsedUnits";
 import { useNow } from "./subagentGroupModel";
 
+const ELAPSED_DIGIT_RE = /[\d.]+/g;
+
 /// A duration's units, each its own span (elapsedUnits.ts).
 function DurationUnits({ text }: { text: string }): ReactNode {
   return text.split(" ").map((part, place) => (
-    <span key={part.replace(/[\d.]+/g, "")} data-elapsed-place={place}>
+    <span key={part.replace(ELAPSED_DIGIT_RE, "")} data-elapsed-place={place}>
       {place === 0 ? part : ` ${part}`}
     </span>
   ));

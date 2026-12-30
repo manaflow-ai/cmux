@@ -72,15 +72,16 @@ function readAgentCall(tool: Tool): AgentCall | undefined {
   const running = tool.status === "pending" || tool.status === "in_progress";
   const failed = tool.status === "failed";
   const split = running ? undefined : splitReport(tool.output ?? "");
-  return {
-    ...(type ? { type } : {}),
+  const call: AgentCall = {
     description: text(input.description) ?? firstLine(prompt),
     prompt,
-    ...(split?.report ? { report: split.report } : {}),
     running,
     failed,
     ...split?.usage,
   };
+  if (type) call.type = type;
+  if (split?.report) call.report = split.report;
+  return call;
 }
 
 /// The subagent a Claude Agent call ran, as acpmux names it: `<chat>/<call id>`, the id its lines and
@@ -155,7 +156,7 @@ export function splitReport(output: string): {
     end = nl < 0 ? 0 : nl;
   }
   const report = body.slice(0, end).trim();
-  return { ...(report ? { report } : {}), usage };
+  return report ? { report, usage } : { usage };
 }
 
 const parsedCallInputCache = createStringLru<Record<string, unknown> | undefined>(256);

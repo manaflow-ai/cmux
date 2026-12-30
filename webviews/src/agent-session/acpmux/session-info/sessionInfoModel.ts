@@ -1,3 +1,4 @@
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { type ChatColumn } from "../chatWidth";
 import { type AcpmuxRow, transcriptColumn } from "../model";
 import { tryChipHost } from "../chips/host";
@@ -233,7 +234,7 @@ export function chatContentOverflow(
   column?: ChatColumn,
   pinnedFrom?: number,
 ): number {
-  if (chatWidth <= 0) return 0;
+  if (chatWidth <= 0 || isPageHidden(shell.ownerDocument)) return 0;
   const left = shell.getBoundingClientRect().left;
   const end =
     pinnedFrom && pinnedFrom > chatWidth

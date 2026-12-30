@@ -88,7 +88,12 @@ impl Frame {
             .iter()
             .try_fold(3usize, |n, (_, v)| n.checked_add(5)?.checked_add(v.len()))
             .ok_or("a frame over usize")?;
-        let mut out = Vec::with_capacity(size.min(MAX_BODY));
+        if size > MAX_BODY {
+            return Err(
+                format!("a frame of {size} bytes is over the {MAX_BODY} a reader takes").into()
+            );
+        }
+        let mut out = Vec::with_capacity(size);
         out.extend_from_slice(&self.version.to_le_bytes());
         out.push(self.kind);
         for (tag, value) in &self.fields {
@@ -96,13 +101,6 @@ impl Frame {
             out.push(*tag);
             out.extend_from_slice(&len.to_le_bytes());
             out.extend_from_slice(value);
-        }
-        if out.len() > MAX_BODY {
-            return Err(format!(
-                "a frame of {} bytes is over the {MAX_BODY} a reader takes",
-                out.len()
-            )
-            .into());
         }
         Ok(out)
     }
@@ -135,21 +133,55 @@ impl Frame {
         Ok(Self { version, kind, fields })
     }
 
-    /// Writes the frame, length first.
+    /// Writes the frame, length first, in a single write call.
     pub fn write_to(&self, out: &mut dyn Write) -> Result<()> {
-        let body = self.encode_body()?;
-        let len = u32::try_from(body.len()).map_err(|_| "a frame over 4 GiB")?;
-        out.write_all(&len.to_le_bytes())?;
-        out.write_all(&body)?;
+        let body_size = self
+            .fields
+            .iter()
+            .try_fold(3usize, |n, (_, v)| n.checked_add(5)?.checked_add(v.len()))
+            .ok_or("a frame over usize")?;
+        if body_size > MAX_BODY {
+            return Err(format!(
+                "a frame of {body_size} bytes is over the {MAX_BODY} a reader takes"
+            )
+            .into());
+        }
+        let len = u32::try_from(body_size).map_err(|_| "a frame over 4 GiB")?;
+        let mut buf = Vec::with_capacity(body_size.saturating_add(4));
+        buf.extend_from_slice(&len.to_le_bytes());
+        buf.extend_from_slice(&self.version.to_le_bytes());
+        buf.push(self.kind);
+        for (tag, value) in &self.fields {
+            let flen = u32::try_from(value.len()).map_err(|_| "a field over 4 GiB")?;
+            buf.push(*tag);
+            buf.extend_from_slice(&flen.to_le_bytes());
+            buf.extend_from_slice(value);
+        }
+        out.write_all(&buf)?;
         Ok(())
     }
 
     /// The next frame on `input`, or `None` at a clean end of stream.
     pub fn read_from(input: &mut dyn Read) -> Result<Option<Self>> {
         let mut len = [0u8; 4];
-        match input.read(&mut len[..1])? {
-            0 => return Ok(None),
-            _ => input.read_exact(&mut len[1..])?,
+        let mut read = 0usize;
+        while read < 4 {
+            let Some(tail) = len.get_mut(read..) else { break };
+            match input.read(tail) {
+                Ok(0) => {
+                    if read == 0 {
+                        return Ok(None);
+                    }
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "truncated frame length",
+                    )
+                    .into());
+                }
+                Ok(n) => read = read.saturating_add(n),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
+            }
         }
         let len = u32::from_le_bytes(len) as usize;
         if len > MAX_BODY {
@@ -178,6 +210,27 @@ pub enum Message {
     Unknown { version: u16, kind: u8 },
 }
 
+#[inline]
+fn push_field(out: &mut Vec<u8>, field_tag: u8, value: &[u8]) -> Result<()> {
+    let len = u32::try_from(value.len()).map_err(|_| "a field over 4 GiB")?;
+    out.push(field_tag);
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(value);
+    Ok(())
+}
+
+#[inline]
+fn push_ids_field(out: &mut Vec<u8>, field_tag: u8, ids: &[Id]) -> Result<()> {
+    let byte_len = ids.len().checked_mul(32).ok_or("a field over usize")?;
+    let len = u32::try_from(byte_len).map_err(|_| "a field over 4 GiB")?;
+    out.push(field_tag);
+    out.extend_from_slice(&len.to_le_bytes());
+    for id in ids {
+        out.extend_from_slice(&id.0);
+    }
+    Ok(())
+}
+
 impl Message {
     /// The sender's version.
     pub fn version(&self) -> u16 {
@@ -192,10 +245,17 @@ impl Message {
 
     /// The message as a frame.
     pub fn to_frame(&self) -> Frame {
-        let id_list = |ids: &[Id]| ids.iter().flat_map(|id| id.0).collect::<Vec<u8>>();
+        let id_list = |ids: &[Id]| {
+            let mut buf = Vec::with_capacity(ids.len().saturating_mul(32));
+            for id in ids {
+                buf.extend_from_slice(&id.0);
+            }
+            buf
+        };
         let (version, kind, fields) = match self {
             Self::Have { version, root, ids } => {
-                let mut fields = Vec::new();
+                let mut fields =
+                    Vec::with_capacity(1usize.saturating_add(usize::from(root.is_some())));
                 if let Some(root) = root {
                     fields.push((tag::ROOT, root.0.to_vec()));
                 }
@@ -211,7 +271,8 @@ impl Message {
                 (*version, KIND_DATA, vec![(tag::ID, id.0.to_vec()), (tag::BYTES, bytes.clone())])
             }
             Self::Nope { version, ids, kind, reason } => {
-                let mut fields = vec![(tag::IDS, id_list(ids))];
+                let mut fields = Vec::with_capacity(3);
+                fields.push((tag::IDS, id_list(ids)));
                 if let Some(kind) = kind {
                     fields.push((tag::KIND, vec![*kind]));
                 }
@@ -258,14 +319,164 @@ impl Message {
         })
     }
 
-    /// The message's frame body.
+    /// The message's frame body, encoded directly without allocating an intermediate [`Frame`].
     pub fn encode(&self) -> Result<Vec<u8>> {
-        self.to_frame().encode_body()
+        let body_size: usize = match self {
+            Self::Have { root, ids, .. } => {
+                let ids_bytes = ids.len().checked_mul(32).ok_or("a frame over usize")?;
+                let root_bytes = if root.is_some() { 37usize } else { 0usize };
+                3usize
+                    .checked_add(root_bytes)
+                    .and_then(|n| n.checked_add(5))
+                    .and_then(|n| n.checked_add(ids_bytes))
+                    .ok_or("a frame over usize")?
+            }
+            Self::Want { ids, .. } => {
+                let ids_bytes = ids.len().checked_mul(32).ok_or("a frame over usize")?;
+                3usize
+                    .checked_add(5)
+                    .and_then(|n| n.checked_add(ids_bytes))
+                    .and_then(|n| n.checked_add(6))
+                    .ok_or("a frame over usize")?
+            }
+            Self::Data { bytes, .. } => 3usize
+                .checked_add(37)
+                .and_then(|n| n.checked_add(5))
+                .and_then(|n| n.checked_add(bytes.len()))
+                .ok_or("a frame over usize")?,
+            Self::Nope { ids, kind, reason, .. } => {
+                let ids_bytes = ids.len().checked_mul(32).ok_or("a frame over usize")?;
+                let kind_bytes = if kind.is_some() { 6usize } else { 0usize };
+                let reason_bytes = if reason.is_empty() {
+                    0usize
+                } else {
+                    5usize.checked_add(reason.len()).ok_or("a frame over usize")?
+                };
+                3usize
+                    .checked_add(5)
+                    .and_then(|n| n.checked_add(ids_bytes))
+                    .and_then(|n| n.checked_add(kind_bytes))
+                    .and_then(|n| n.checked_add(reason_bytes))
+                    .ok_or("a frame over usize")?
+            }
+            Self::Unknown { .. } => 3usize,
+        };
+        if body_size > MAX_BODY {
+            return Err(format!(
+                "a frame of {body_size} bytes is over the {MAX_BODY} a reader takes"
+            )
+            .into());
+        }
+        let mut out = Vec::with_capacity(body_size);
+        match self {
+            Self::Have { version, root, ids } => {
+                out.extend_from_slice(&version.to_le_bytes());
+                out.push(KIND_HAVE);
+                if let Some(root) = root {
+                    push_field(&mut out, tag::ROOT, &root.0)?;
+                }
+                push_ids_field(&mut out, tag::IDS, ids)?;
+            }
+            Self::Want { version, ids, priority } => {
+                out.extend_from_slice(&version.to_le_bytes());
+                out.push(KIND_WANT);
+                push_ids_field(&mut out, tag::IDS, ids)?;
+                push_field(&mut out, tag::PRIORITY, &[*priority])?;
+            }
+            Self::Data { version, id, bytes } => {
+                out.extend_from_slice(&version.to_le_bytes());
+                out.push(KIND_DATA);
+                push_field(&mut out, tag::ID, &id.0)?;
+                push_field(&mut out, tag::BYTES, bytes)?;
+            }
+            Self::Nope { version, ids, kind, reason } => {
+                out.extend_from_slice(&version.to_le_bytes());
+                out.push(KIND_NOPE);
+                push_ids_field(&mut out, tag::IDS, ids)?;
+                if let Some(k) = kind {
+                    push_field(&mut out, tag::KIND, &[*k])?;
+                }
+                if !reason.is_empty() {
+                    push_field(&mut out, tag::REASON, reason.as_bytes())?;
+                }
+            }
+            Self::Unknown { version, kind } => {
+                out.extend_from_slice(&version.to_le_bytes());
+                out.push(*kind);
+            }
+        }
+        Ok(out)
     }
 
-    /// The message in frame body `body`.
+    /// The message in frame body `body`, decoded directly without intermediate field allocations.
     pub fn decode(body: &[u8]) -> Result<Self> {
-        Self::from_frame(&Frame::decode_body(body)?)
+        let &[v0, v1, kind, ref rest @ ..] = body else {
+            return Err("a frame shorter than its header".into());
+        };
+        let version = u16::from_le_bytes([v0, v1]);
+        if version == 0 {
+            return Err("a frame of version 0".into());
+        }
+        let mut f_root: Option<&[u8]> = None;
+        let mut f_ids: Option<&[u8]> = None;
+        let mut f_priority: Option<&[u8]> = None;
+        let mut f_id: Option<&[u8]> = None;
+        let mut f_bytes: Option<&[u8]> = None;
+        let mut f_kind: Option<&[u8]> = None;
+        let mut f_reason: Option<&[u8]> = None;
+
+        let mut rest = rest;
+        while let &[field_tag, a, b, c, d, ref after @ ..] = rest {
+            let len = u32::from_le_bytes([a, b, c, d]) as usize;
+            if after.len() < len {
+                return Err(format!(
+                    "field {field_tag} says {len} bytes and {} are left",
+                    after.len()
+                )
+                .into());
+            }
+            let (value, next) = after.split_at(len);
+            match field_tag {
+                tag::ROOT if f_root.is_none() => f_root = Some(value),
+                tag::IDS if f_ids.is_none() => f_ids = Some(value),
+                tag::PRIORITY if f_priority.is_none() => f_priority = Some(value),
+                tag::ID if f_id.is_none() => f_id = Some(value),
+                tag::BYTES if f_bytes.is_none() => f_bytes = Some(value),
+                tag::KIND if f_kind.is_none() => f_kind = Some(value),
+                tag::REASON if f_reason.is_none() => f_reason = Some(value),
+                _ => {}
+            }
+            rest = next;
+        }
+        if !rest.is_empty() {
+            return Err("a frame ends inside a field header".into());
+        }
+        Ok(match kind {
+            KIND_HAVE => Self::Have {
+                version,
+                root: f_root.map(one_id).transpose()?,
+                ids: f_ids.map(ids).transpose()?.unwrap_or_default(),
+            },
+            KIND_WANT => Self::Want {
+                version,
+                ids: ids(f_ids.ok_or("a WANT with no ids")?)?,
+                priority: f_priority.and_then(|p| p.first().copied()).unwrap_or(0),
+            },
+            KIND_DATA => Self::Data {
+                version,
+                id: one_id(f_id.ok_or("a DATA with no id")?)?,
+                bytes: f_bytes.ok_or("a DATA with no bytes")?.to_vec(),
+            },
+            KIND_NOPE => Self::Nope {
+                version,
+                ids: f_ids.map(ids).transpose()?.unwrap_or_default(),
+                kind: f_kind.and_then(|k| k.first().copied()),
+                reason: f_reason
+                    .map(|r| String::from_utf8_lossy(r).into_owned())
+                    .unwrap_or_default(),
+            },
+            other => Self::Unknown { version, kind: other },
+        })
     }
 }
 

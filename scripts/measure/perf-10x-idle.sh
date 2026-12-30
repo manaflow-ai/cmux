@@ -75,6 +75,13 @@
 # Output: PERF-IDLE lines (PERF-IDLE-PROC: the app's top processes with their commands, and VMMAP lines); JSON under
 # .build/perf-idle.
 set -euo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
   # shellcheck source=scripts/measure/build-cache-env.sh
   . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
@@ -185,7 +192,7 @@ elif [[ -n "$published_app" ]]; then
     [[ -n "$published_app" ]] || { echo "perf-10x-idle: no DMG in the nightly-next appcast" >&2; exit 3; }
   fi
   echo "PERF-IDLE-APP dmg $published_app"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/app.dmg" "$published_app" || { echo "perf-10x-idle: download failed" >&2; exit 3; }
+  measure_download_nightly_dmg "$published_app" "$work/app.dmg" "cmux-measure/1" "PERF-IDLE-APP" || { echo "perf-10x-idle: download failed" >&2; exit 3; }
   mkdir -p "$work/mnt" "$work/published"
   hdiutil attach -nobrowse -readonly -noverify -mountpoint "$work/mnt" "$work/app.dmg" >/dev/null
   dmg_app="$(ls -d "$work"/mnt/*.app | head -n 1)"

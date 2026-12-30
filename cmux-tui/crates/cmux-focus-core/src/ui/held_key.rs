@@ -84,9 +84,9 @@ fn one_printable(text: &str) -> bool {
 /// Formats `[cmd+][ctrl+][alt+][shift+]<key>` in a single exact-sized allocation.
 fn format_chord(flags: u64, key: &str) -> String {
     let mut cap = key.len();
-    for (bit, len) in [(COMMAND, 4), (CONTROL, 5), (OPTION, 4), (SHIFT, 6)] {
+    for (bit, len) in [(COMMAND, 4usize), (CONTROL, 5), (OPTION, 4), (SHIFT, 6)] {
         if flags & bit != 0 {
-            cap += len;
+            cap = cap.saturating_add(len);
         }
     }
     let mut out = String::with_capacity(cap);
@@ -120,7 +120,7 @@ fn classify<'a>(key: &'a KeyFacts, option_as_alt: Option<&str>) -> Option<Borrow
         if alt_key {
             let base =
                 key.characters_ignoring_modifiers.as_deref().filter(|base| one_printable(base))?;
-            let mut out = String::with_capacity(4 + base.len());
+            let mut out = String::with_capacity(base.len().saturating_add(4));
             out.push_str("alt+");
             out.push_str(base);
             return Some(BorrowedInput::Key(out));
@@ -163,10 +163,10 @@ pub fn input(key: &KeyFacts, option_as_alt: Option<&str>) -> Option<HeldKeyInput
 /// left out (no daemon name) is the second value.
 pub fn inputs(keys: &[KeyFacts], option_as_alt: Option<&str>) -> (Vec<HeldKeyInput>, usize) {
     let mut out: Vec<HeldKeyInput> = Vec::new();
-    let mut skipped = 0;
+    let mut skipped = 0usize;
     for key in keys {
         let Some(one) = classify(key, option_as_alt) else {
-            skipped += 1;
+            skipped = skipped.saturating_add(1);
             continue;
         };
         match (one, out.last_mut()) {

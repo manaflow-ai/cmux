@@ -75,9 +75,11 @@ pub fn unix_epoch_ms() -> anyhow::Result<u64> {
     u64::try_from(duration.as_millis()).context("system clock exceeds journal range")
 }
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
 #[inline]
 fn hex_digit_lower(nibble: u8) -> u8 {
-    if nibble < 10 { b'0' + nibble } else { b'a' + (nibble - 10) }
+    HEX_LOWER.get(usize::from(nibble & 0x0f)).copied().unwrap_or(b'0')
 }
 
 /// Appends `bytes` as lowercase ASCII hex to `out` without intermediate allocations.
@@ -91,7 +93,7 @@ pub(crate) fn push_hex_lower(out: &mut String, bytes: &[u8]) {
                 *lo = hex_digit_lower(byte & 0x0f);
             }
         }
-        if let Some(hex_bytes) = stack.get(..chunk.len() * 2)
+        if let Some(hex_bytes) = stack.get(..chunk.len().saturating_mul(2))
             && let Ok(text) = std::str::from_utf8(hex_bytes)
         {
             out.push_str(text);
@@ -108,7 +110,7 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
 
 pub fn session_storage_component(session: &str) -> String {
     let prefix_cap = if session.is_empty() { 7 } else { session.len().min(48) };
-    let mut out = String::with_capacity(prefix_cap + 1 + 16);
+    let mut out = String::with_capacity(prefix_cap.saturating_add(17));
     let mut hash = 0xcbf29ce484222325u64;
     for byte in session.bytes() {
         hash ^= u64::from(byte);
@@ -140,17 +142,67 @@ fn format_uuid_v4(mut bytes: [u8; 16]) -> String {
     let mut pos = 0usize;
     for (idx, &byte) in bytes.iter().enumerate() {
         if matches!(idx, 4 | 6 | 8 | 10) {
-            pos += 1;
+            pos = pos.saturating_add(1);
         }
-        if let Some(slot) = out.get_mut(pos..pos + 2)
+        if let Some(slot) = out.get_mut(pos..pos.saturating_add(2))
             && let [hi, lo] = slot
         {
             *hi = hex_digit_lower(byte >> 4);
             *lo = hex_digit_lower(byte & 0x0f);
         }
-        pos += 2;
+        pos = pos.saturating_add(2);
     }
     std::str::from_utf8(&out).unwrap_or_default().to_owned()
+}
+
+fn fallback_uuid_bytes() -> [u8; 16] {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let pid = u64::from(std::process::id());
+    let mix = |mut z: u64| {
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let nb = nanos.to_le_bytes();
+    let nanos_lo = u64::from_le_bytes([nb[0], nb[1], nb[2], nb[3], nb[4], nb[5], nb[6], nb[7]]);
+    let nanos_hi =
+        u64::from_le_bytes([nb[8], nb[9], nb[10], nb[11], nb[12], nb[13], nb[14], nb[15]]);
+    let hi = mix(nanos_lo.wrapping_add(seq.wrapping_mul(0x9E37_79B9_7F4A_7C15)));
+    let lo = mix(nanos_hi ^ pid.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seq);
+    let [a0, a1, a2, a3, a4, a5, a6, a7] = hi.to_le_bytes();
+    let [b0, b1, b2, b3, b4, b5, b6, b7] = lo.to_le_bytes();
+    [a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7]
+}
+
+fn uuid_v4_bytes_or_fallback() -> [u8; 16] {
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        bytes = fallback_uuid_bytes();
+    }
+    bytes
+}
+
+pub fn format_prefixed_uuid_v4_compact(prefix: &str, mut bytes: [u8; 16]) -> String {
+    if let Some(b6) = bytes.get_mut(6) {
+        *b6 = (*b6 & 0x0f) | 0x40;
+    }
+    if let Some(b8) = bytes.get_mut(8) {
+        *b8 = (*b8 & 0x3f) | 0x80;
+    }
+    let mut out = String::with_capacity(prefix.len().saturating_add(33));
+    out.push_str(prefix);
+    out.push('_');
+    push_hex_lower(&mut out, &bytes);
+    out
+}
+
+pub fn new_prefixed_uuid_v4_compact(prefix: &str) -> String {
+    format_prefixed_uuid_v4_compact(prefix, uuid_v4_bytes_or_fallback())
 }
 
 pub fn try_new_uuid_v4() -> anyhow::Result<String> {
@@ -161,7 +213,7 @@ pub fn try_new_uuid_v4() -> anyhow::Result<String> {
 }
 
 pub fn new_uuid_v4() -> String {
-    try_new_uuid_v4().expect("operating system randomness unavailable")
+    format_uuid_v4(uuid_v4_bytes_or_fallback())
 }
 
 pub fn hex_sha256(digest: [u8; 32]) -> String {
@@ -171,6 +223,16 @@ pub fn hex_sha256(digest: [u8; 32]) -> String {
 #[cfg(test)]
 mod hex_and_uuid_tests {
     use super::*;
+
+    #[test]
+    fn format_prefixed_uuid_v4_compact_matches_hyphenless_uuid() {
+        let raw = [
+            0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+            0x77, 0x88,
+        ];
+        let expected = format!("chk_{}", format_uuid_v4(raw).replace('-', ""));
+        assert_eq!(format_prefixed_uuid_v4_compact("chk", raw), expected);
+    }
 
     #[test]
     fn format_uuid_v4_sets_version_and_variant_and_matches_reference() {

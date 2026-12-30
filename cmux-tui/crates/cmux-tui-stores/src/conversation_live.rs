@@ -6,7 +6,6 @@
 //! (`run.live`); the run's end frees it. Never stored: not a message, not a
 //! run step, not in a snapshot of the log.
 
-use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -221,11 +220,20 @@ impl LiveBuffers {
         self.runs.retain(|_, run| now.saturating_duration_since(run.touched) < STALE_LIVE);
         let key = (conversation.to_owned(), frame.run().to_owned());
         if !self.runs.contains_key(&key) {
-            let mut held: Vec<_> =
-                self.runs.iter().filter(|((of, _), _)| of == conversation).collect();
-            if held.len() >= MAX_CONVERSATION_RUNS {
-                held.sort_by_key_erased(|(_, run)| run.touched);
-                let oldest = held[0].0.clone();
+            let mut count = 0usize;
+            let mut oldest: Option<(&(String, String), Instant)> = None;
+            for (k, run) in &self.runs {
+                if k.0 == conversation {
+                    count = count.saturating_add(1);
+                    if oldest.is_none_or(|(_, touched)| run.touched < touched) {
+                        oldest = Some((k, run.touched));
+                    }
+                }
+            }
+            if count >= MAX_CONVERSATION_RUNS
+                && let Some((oldest_key, _)) = oldest
+            {
+                let oldest = oldest_key.clone();
                 self.runs.remove(&oldest);
             }
         }
@@ -350,7 +358,9 @@ fn apply_to(run: &mut LiveRun, frame: &LiveFrame) -> anyhow::Result<Applied> {
                     Ok(Applied::Frame)
                 }
                 Some(index) => {
-                    let live = &mut run.steps[index];
+                    let Some(live) = run.steps.get_mut(index) else {
+                        return Err(invalid());
+                    };
                     if live.ended {
                         return Err(RunRejected("step_final").into());
                     }
@@ -363,7 +373,7 @@ fn apply_to(run: &mut LiveRun, frame: &LiveFrame) -> anyhow::Result<Applied> {
                         live.ended = ended;
                         return Ok(Applied::Reset);
                     }
-                    if *seq != live.seq + 1 {
+                    if *seq != live.seq.saturating_add(1) {
                         return Err(RunRejected("seq_gap").into());
                     }
                     live.seq = *seq;
@@ -386,9 +396,6 @@ fn keep_tail(text: &mut String) {
     if text.len() <= MAX_STEP_BYTES {
         return;
     }
-    let mut cut = text.len() - MAX_STEP_BYTES;
-    while !text.is_char_boundary(cut) {
-        cut += 1;
-    }
+    let cut = text.ceil_char_boundary(text.len().saturating_sub(MAX_STEP_BYTES));
     text.drain(..cut);
 }

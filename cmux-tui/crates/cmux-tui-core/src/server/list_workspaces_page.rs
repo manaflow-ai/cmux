@@ -316,18 +316,21 @@ fn list_workspaces_reply_seen(
     let order = SidebarOrder::read(mux)?;
     let mut reply = list_workspaces_reply(mux)?;
     hidden.prune_reply(&mut reply);
-    let sidebar_ids = mux.with_state(|state| {
-        let (seen, _) = order.first(state, usize::MAX, Some(hidden));
-        seen.iter()
-            .filter_map(|index| state.workspaces.get(*index))
-            .map(|workspace| workspace.public_id.to_string())
-            .collect::<Vec<_>>()
-    });
     let mut digest = std::collections::hash_map::DefaultHasher::new();
     let field = |key: &str| reply.get(key).unwrap_or(&Value::Null);
-    field("workspaces").to_string().hash(&mut digest);
-    field("groups").to_string().hash(&mut digest);
-    sidebar_ids.hash(&mut digest);
+    crate::workspace_delta::hash_json_value(field("workspaces"), &mut digest);
+    crate::workspace_delta::hash_json_value(field("groups"), &mut digest);
+    mux.with_state(|state| {
+        let (seen, _) = order.first(state, usize::MAX, Some(hidden));
+        let mut count = 0usize;
+        for index in &seen {
+            if let Some(workspace) = state.workspaces.get(*index) {
+                workspace.public_id.as_str().hash(&mut digest);
+                count = count.saturating_add(1);
+            }
+        }
+        count.hash(&mut digest);
+    });
     let boot = daemon_revision.split_once('.').map_or(daemon_revision.as_str(), |(boot, _)| boot);
     let tree_revision = format!("{boot}.v{:016x}", digest.finish());
     let settled = mux.tree_revision() == daemon_revision;

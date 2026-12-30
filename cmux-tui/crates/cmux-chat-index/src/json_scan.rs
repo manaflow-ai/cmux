@@ -23,7 +23,7 @@ fn skip_ws(bytes: &[u8], mut pos: usize) -> usize {
         if !matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
             break;
         }
-        pos += 1;
+        pos = pos.saturating_add(1);
     }
     pos
 }
@@ -36,7 +36,7 @@ fn skip_string(bytes: &[u8], mut pos: usize) -> Option<(usize, bool)> {
     loop {
         let rest = bytes.get(pos..)?;
         let rel = memchr::memchr2(b'"', b'\\', rest)?;
-        pos += rel;
+        pos = pos.checked_add(rel)?;
         match bytes.get(pos).copied()? {
             b'"' => return Some((pos, escaped)),
             b'\\' => {
@@ -56,21 +56,21 @@ fn skip_string(bytes: &[u8], mut pos: usize) -> Option<(usize, bool)> {
 #[inline]
 fn skip_container(bytes: &[u8], open_pos: usize, open: u8, close: u8) -> Option<usize> {
     let mut depth = 1usize;
-    let mut pos = open_pos + 1;
+    let mut pos = open_pos.checked_add(1)?;
     while depth > 0 {
         let rest = bytes.get(pos..)?;
         let rel = memchr::memchr3(b'"', open, close, rest)?;
-        pos += rel;
+        pos = pos.checked_add(rel)?;
         let b = bytes.get(pos).copied()?;
         if b == b'"' {
-            let (end_quote, _) = skip_string(bytes, pos + 1)?;
-            pos = end_quote + 1;
+            let (end_quote, _) = skip_string(bytes, pos.checked_add(1)?)?;
+            pos = end_quote.checked_add(1)?;
         } else if b == open {
-            depth += 1;
-            pos += 1;
+            depth = depth.checked_add(1)?;
+            pos = pos.checked_add(1)?;
         } else {
-            depth -= 1;
-            pos += 1;
+            depth = depth.saturating_sub(1);
+            pos = pos.checked_add(1)?;
         }
     }
     Some(pos)
@@ -82,18 +82,18 @@ fn skip_value(bytes: &[u8], pos: usize) -> Option<usize> {
     let first = bytes.get(pos).copied()?;
     match first {
         b'"' => {
-            let (end_quote, _) = skip_string(bytes, pos + 1)?;
-            Some(end_quote + 1)
+            let (end_quote, _) = skip_string(bytes, pos.checked_add(1)?)?;
+            end_quote.checked_add(1)
         }
         b'{' => skip_container(bytes, pos, b'{', b'}'),
         b'[' => skip_container(bytes, pos, b'[', b']'),
         _ => {
-            let mut end = pos + 1;
+            let mut end = pos.checked_add(1)?;
             while let Some(&b) = bytes.get(end) {
                 if matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r') {
                     break;
                 }
-                end += 1;
+                end = end.saturating_add(1);
             }
             Some(end)
         }
@@ -158,14 +158,14 @@ pub(crate) fn is_valid_simple_json_str(val: &[u8]) -> bool {
                 if validate_unescaped_str(rest.get(..rel).unwrap_or_default()).is_none() {
                     return false;
                 }
-                let esc_pos = pos + rel + 1;
+                let esc_pos = pos.saturating_add(rel).saturating_add(1);
                 let Some(&esc) = inner.get(esc_pos) else {
                     return false;
                 };
                 if !matches!(esc, b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') {
                     return false;
                 }
-                pos = esc_pos + 1;
+                pos = esc_pos.saturating_add(1);
             }
             None => return validate_unescaped_str(rest).is_some(),
         }
@@ -186,16 +186,16 @@ pub(crate) fn visit_top_level<'a>(
     if bytes.get(pos) != Some(&b'{') {
         return ScanFlow::Continue;
     }
-    pos = skip_ws(bytes, pos + 1);
+    pos = skip_ws(bytes, pos.saturating_add(1));
     if bytes.get(pos) == Some(&b'}') {
-        pos = skip_ws(bytes, pos + 1);
+        pos = skip_ws(bytes, pos.saturating_add(1));
         return if pos == bytes.len() { ScanFlow::Continue } else { ScanFlow::Fallback };
     }
     loop {
         if bytes.get(pos) != Some(&b'"') {
             return ScanFlow::Fallback;
         }
-        let key_start = pos + 1;
+        let key_start = pos.saturating_add(1);
         let Some((key_end, key_escaped)) = skip_string(bytes, key_start) else {
             return ScanFlow::Fallback;
         };
@@ -205,11 +205,11 @@ pub(crate) fn visit_top_level<'a>(
         let Some(key) = bytes.get(key_start..key_end) else {
             return ScanFlow::Fallback;
         };
-        pos = skip_ws(bytes, key_end + 1);
+        pos = skip_ws(bytes, key_end.saturating_add(1));
         if bytes.get(pos) != Some(&b':') {
             return ScanFlow::Fallback;
         }
-        let val_start = skip_ws(bytes, pos + 1);
+        let val_start = skip_ws(bytes, pos.saturating_add(1));
         let Some(val_end) = skip_value(bytes, val_start) else {
             return ScanFlow::Fallback;
         };
@@ -221,9 +221,9 @@ pub(crate) fn visit_top_level<'a>(
         }
         pos = skip_ws(bytes, val_end);
         match bytes.get(pos).copied() {
-            Some(b',') => pos = skip_ws(bytes, pos + 1),
+            Some(b',') => pos = skip_ws(bytes, pos.saturating_add(1)),
             Some(b'}') => {
-                pos = skip_ws(bytes, pos + 1);
+                pos = skip_ws(bytes, pos.saturating_add(1));
                 return if pos == bytes.len() { ScanFlow::Continue } else { ScanFlow::Fallback };
             }
             _ => return ScanFlow::Fallback,

@@ -41,16 +41,15 @@ export function headerStatus(pr: HeaderPullRequest | undefined): Record<string, 
   for (let i = 0; i < pr.checkList.length; i += 1) {
     if (pr.checkList[i]!.state === "failed") failing += 1;
   }
-  return {
-    [pr.url]: {
-      title: pr.title || undefined,
-      state: pr.state || undefined,
-      mergeable: pr.mergeable || undefined,
-      checks: pr.checks.state,
-      ...(failing > 0 ? { failing } : {}),
-      since: pullRequestStateSince(pr.url),
-    },
+  const status: SessionInfoPullRequestStatus = {
+    title: pr.title || undefined,
+    state: pr.state || undefined,
+    mergeable: pr.mergeable || undefined,
+    checks: pr.checks.state,
+    since: pullRequestStateSince(pr.url),
   };
+  if (failing > 0) status.failing = failing;
+  return { [pr.url]: status };
 }
 
 export const ABBREVIATE_FROM = 10_000;

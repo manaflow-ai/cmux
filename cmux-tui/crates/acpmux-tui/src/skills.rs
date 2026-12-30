@@ -316,43 +316,92 @@ fn parse_frontmatter(text: &str, id: &str) -> (String, String, String) {
 }
 
 fn references(text: &str, prefix: &str) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
     let Some(trigger) = prefix.chars().next() else { return vec![] };
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    let mut code = false;
-    while let Some(&ch) = chars.get(i) {
-        if ch == '`' {
-            code = !code;
+    let mut out: Vec<String> = Vec::new();
+    let bytes = text.as_bytes();
+    if let Ok(tb) = u8::try_from(u32::from(trigger))
+        && tb.is_ascii()
+        && text.is_ascii()
+    {
+        let mut i = 0_usize;
+        let mut code = false;
+        while let Some(&b) = bytes.get(i) {
+            if b == b'`' {
+                code = !code;
+                i = i.saturating_add(1);
+                continue;
+            }
+            if !code && b == tb {
+                let boundary = i == 0
+                    || bytes.get(i.saturating_sub(1)).is_some_and(|&p| {
+                        p.is_ascii_whitespace() || matches!(p, 0x0b | b'(' | b'[' | b'{')
+                    });
+                if boundary {
+                    let start = i.saturating_add(1);
+                    let mut end = start;
+                    while bytes.get(end).is_some_and(|&c| {
+                        c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.')
+                    }) {
+                        end = end.saturating_add(1);
+                    }
+                    let id = text.get(start..end).unwrap_or_default().trim_end_matches('.');
+                    // Shell variables and path references remain literal.
+                    if !id.is_empty()
+                        && !id
+                            .bytes()
+                            .all(|c| c.is_ascii_uppercase() || c == b'_' || c.is_ascii_digit())
+                        && bytes.get(end) != Some(&b'/')
+                        && !out.iter().any(|existing| existing == id)
+                    {
+                        out.push(id.to_owned());
+                    }
+                    i = end;
+                    continue;
+                }
+            }
             i = i.saturating_add(1);
+        }
+        return out;
+    }
+    let mut prev: Option<char> = None;
+    let mut code = false;
+    let mut skip_until = 0_usize;
+    for (idx, ch) in text.char_indices() {
+        if idx < skip_until {
             continue;
         }
-        let boundary = i
-            .checked_sub(1)
-            .and_then(|p| chars.get(p))
-            .is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{'));
+        if ch == '`' {
+            code = !code;
+            prev = Some(ch);
+            continue;
+        }
+        let boundary = prev.is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{'));
         if !code && boundary && ch == trigger {
-            let start = i.saturating_add(1);
+            let start = idx.saturating_add(ch.len_utf8());
             let mut end = start;
-            while chars
+            while bytes
                 .get(end)
-                .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                .is_some_and(|&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
             {
                 end = end.saturating_add(1);
             }
-            let id: String = chars.iter().skip(start).take(end.saturating_sub(start)).collect();
-            let id = id.trim_end_matches('.').to_owned();
+            let id = text.get(start..end).unwrap_or_default().trim_end_matches('.');
             // Shell variables and path references remain literal.
             if !id.is_empty()
-                && !id.chars().all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit())
-                && chars.get(end) != Some(&'/')
-                && !out.contains(&id)
+                && !id.bytes().all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
+                && bytes.get(end) != Some(&b'/')
+                && !out.iter().any(|existing| existing == id)
             {
-                out.push(id);
+                out.push(id.to_owned());
             }
-            i = end;
+            prev = if end > start {
+                bytes.get(end.saturating_sub(1)).map(|&b| char::from(b))
+            } else {
+                Some(ch)
+            };
+            skip_until = end;
         } else {
-            i = i.saturating_add(1);
+            prev = Some(ch);
         }
     }
     out
