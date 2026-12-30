@@ -199,26 +199,60 @@ export function collectFoldedBackgroundId(closed: Set<string>, row: AcpmuxRow, e
  * current prompt: a background subagent may end after a newer user prompt, but its done line
  * still belongs behind the original background line. A later owner update wins for an ID.
  */
+function collectFoldedBackgroundIdWithInline(
+  closed: Set<string>,
+  row: AcpmuxRow,
+  expanded: Folds,
+  inline: boolean,
+): void {
+  if (row.kind !== BACKGROUND_TURN || !row.background) return;
+  const hides = inline
+    ? foldsBackground(row) && (row.background.running || row.background.quiet === true)
+    : foldsBackground(row) && !expanded.has(row.id);
+  if (hides) closed.add(row.background.id);
+  else closed.delete(row.background.id);
+}
+
 export function foldedBackgroundIds(rows: readonly AcpmuxRow[], expanded: Folds): Set<string> {
   const closed = new Set<string>();
-  for (const row of rows) collectFoldedBackgroundId(closed, row, expanded);
+  const inline = backgroundTurnsInline(experimentArm(backgroundTurnLook));
+  for (let i = 0; i < rows.length; i += 1) collectFoldedBackgroundIdWithInline(closed, rows[i]!, expanded, inline);
   return closed;
 }
 
 export function foldBackgroundTurns(rows: AcpmuxRow[], expanded: Folds): AcpmuxRow[] {
-  if (!rows.some((row) => row.kind === BACKGROUND_TURN)) return rows;
-  const folding = foldedWithoutWork(rows, 0, rows.length, foldedBackgroundIds(rows, expanded));
+  let hasBackgroundTurn = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i]!.kind === BACKGROUND_TURN) {
+      hasBackgroundTurn = true;
+      break;
+    }
+  }
+  if (!hasBackgroundTurn) return rows;
   const inline = backgroundTurnsInline(experimentArm(backgroundTurnLook));
-  return rows.filter((row) => {
+  const closed = new Set<string>();
+  for (let i = 0; i < rows.length; i += 1) collectFoldedBackgroundIdWithInline(closed, rows[i]!, expanded, inline);
+  const folding = closed.size === 0 ? closed : foldedWithoutWork(rows, 0, rows.length, closed);
+  const out: AcpmuxRow[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     // A line that draws nothing still draws while open (Find opened it), so it can close again.
-    if (row.kind === BACKGROUND_TURN)
-      return (
+    if (row.kind === BACKGROUND_TURN) {
+      if (
         drawsBackgroundLine(row) ||
         headsBackground(row) ||
         (!inline && expanded.has(row.id) && foldsBackground(row) && row.background?.hasRows === true)
-      );
-    return !hiddenInBackground(row, folding);
-  });
+      ) {
+        out.push(row);
+      }
+      continue;
+    }
+    if (row.inBackground !== undefined && folding.has(row.inBackground) && (row.kind === "assistant" || !inline)) {
+      continue;
+    }
+    out.push(row);
+  }
+  return out;
 }
 
 /// Whether `row` is hidden behind its background turn (`folded`, from `foldedBackgroundIds`). With
@@ -305,14 +339,16 @@ export function foldedWithoutWork(
     const live = running?.get(id);
     if (live && !live.loud) {
       if (row.kind === "assistant" && !isVisiblyEmptyMessage(row)) {
-        live.text += row.text ?? "";
+        if (row.text) live.text += row.text;
         if (!isQuietReply(live.text)) live.loud = true;
       } else if (hasChangingTool(row)) {
         live.loud = true;
       }
       continue;
     }
-    if (!work?.has(id) || work.get(id) === "call") continue;
+    if (!work) continue;
+    const existing = work.get(id);
+    if (existing === "call" || (existing === undefined && !work.has(id))) continue;
     const drawn = inlineWork(row);
     if (drawn) work.set(id, drawn);
   }
