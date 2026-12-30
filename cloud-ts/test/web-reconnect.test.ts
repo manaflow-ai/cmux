@@ -470,6 +470,8 @@ for (const working of [true, false]) {
     expect(p.wire).toEqual([sub]);
     expect(p.view().items).toMatchObject([{ text: "continue" }, { text: "adjust" }]);
     expect(p.view().queue).toEqual(working ? [{ id: "p2", text: "later" }] : []);
+    p.snapshot([], 0);
+    expect(p.view().loaded).toBe(false);
     p.store.close(thread.id);
     expect(cache.get(legacyKey)).toBe(before);
     p.store.open(thread.id);
@@ -489,12 +491,26 @@ for (const working of [true, false]) {
       again.snapshot(stopped);
       fresh.snapshot(stopped);
     }
-    expect(again.view()).toMatchObject({ busy: false, queue: [], items: fresh.view().items });
+    expect(again.view()).toMatchObject({ busy: false, queue: [] });
+    expect(again.view().items).toEqual(fresh.view().items);
     expect(again.view().items.slice(1, 4)).toMatchObject([{ status: "done" }, { stale: true }, { stale: true }]);
     expect(page(cache).wire).toEqual([{ ...sub, since: 11 }]);
     expect([...p.wire, ...again.wire].every((m) => m.op === "sub" || m.op === "unsub")).toBe(true);
   });
 }
+
+test("an old working cache may receive its first card only after reconnect", () => {
+  const cache = oldCache(true);
+  const { items } = JSON.parse(cache.get(legacyKey)!);
+  cache.set(legacyKey, JSON.stringify({ items: items.slice(0, 1), lastSeq: 2, working: true }));
+  const a = page(cache);
+  expect(a.wire).toEqual([{ op: "sub", threadId: thread.id, since: 0 }]);
+  a.snapshot(steered, 8, "working");
+  const reopened = page(cache);
+  expect(reopened.wire[0]).toMatchObject({ since: 8 });
+  reopened.snapshot(stopped);
+  expect(reopened.view().items[2]).toMatchObject({ id: "q", stale: true });
+});
 
 test("only ambiguous cards need history, and a later open question stays answerable", () => {
   const clean = page();
