@@ -127,10 +127,22 @@ export function QuickModelMenu({
   const account = ownModel ? undefined : menu.account;
   const families = menu.families;
   const currentFamily = families?.list.find((family) => family.id === families.current);
-  const currentModels = currentFamily ? [...currentFamily.models, ...currentFamily.more] : models;
-  const currentModel = currentModels
-    .flatMap((model) => [model, ...(model.offers ?? [])])
-    .find((model) => model.id === current);
+  const findModel = (list: readonly ModelChoice[]): ModelChoice | undefined => {
+    for (let i = 0; i < list.length; i += 1) {
+      const model = list[i]!;
+      if (model.id === current) return model;
+      const offers = model.offers;
+      if (offers) {
+        for (let j = 0; j < offers.length; j += 1) {
+          if (offers[j]!.id === current) return offers[j]!;
+        }
+      }
+    }
+    return undefined;
+  };
+  const currentModel = currentFamily
+    ? (findModel(currentFamily.models) ?? findModel(currentFamily.more))
+    : findModel(models);
   // Explicitly unsupported effort overrides session options, including the standalone fallback; an absent capability lets the live session supply choices.
   const levels =
     currentModel?.efforts?.length === 0 ? [] : (effort?.levels.filter((choice) => !isDefaultChoice(choice)) ?? []);
@@ -336,7 +348,14 @@ export function QuickModelMenu({
     [found, families, groupLook],
   );
   const rows: QuickModel[] = groups
-    ? groups.flatMap((group) => group.rows)
+    ? (() => {
+        const out: QuickModel[] = [];
+        for (let g = 0; g < groups.length; g += 1) {
+          const groupRows = groups[g]!.rows;
+          for (let i = 0; i < groupRows.length; i += 1) out.push(groupRows[i]!);
+        }
+        return out;
+      })()
     : (found ?? (!families ? models.map((model) => ({ ...model, family: "" })) : (shown?.models ?? [])));
   // During search the rail keeps only harnesses with matches (all if none, so a harness is a click away).
   const railTabs = useMemo(() => {
@@ -851,9 +870,25 @@ export function QuickModelMenu({
       <MenuRadioGroup
         value={currentValue}
         onValueChange={(value) => {
-          const row = rows
-            .flatMap((choice) => [choice, ...(choice.offers ?? [])])
-            .find((choice) => valueOf(choice) === value);
+          let row: QuickModel | undefined;
+          for (let i = 0; i < rows.length; i += 1) {
+            const choice = rows[i]!;
+            if (valueOf(choice) === value) {
+              row = choice;
+              break;
+            }
+            const offers = choice.offers;
+            if (offers) {
+              for (let j = 0; j < offers.length; j += 1) {
+                const offer = offers[j]!;
+                if (valueOf(offer) === value) {
+                  row = offer;
+                  break;
+                }
+              }
+              if (row) break;
+            }
+          }
           if (row) pickRow(row);
         }}
       >

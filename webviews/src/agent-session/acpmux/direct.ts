@@ -4477,7 +4477,8 @@ export class AcpmuxDirectClient {
         })
         .catch(() => this.rereadSessionsLater(true));
     else if (Array.isArray(params?.sessionIds)) {
-      sessionIdSet = new Set(params.sessionIds.map(String));
+      sessionIdSet = new Set<string>();
+      for (let i = 0; i < params.sessionIds.length; i += 1) sessionIdSet.add(String(params.sessionIds[i]));
       this.asks.resync(this.sessions, sessionIdSet);
     }
     const sessionId = this.selectedSessionId;
@@ -6156,7 +6157,8 @@ export class AcpmuxDirectClient {
   /// Claude's stop_task, Codex's terminate; 10 s timeout. The id (`<sessionId>/<taskId>`) scopes it:
   /// pane's chats only.
   killProcess(processId: string): Promise<unknown> {
-    const sessionId = processId.split("/")[0] ?? "";
+    const slash = processId.indexOf("/");
+    const sessionId = slash < 0 ? processId : processId.slice(0, slash);
     return this.request("_acpmux/process/kill", { sessionId, processId }, 10_000);
   }
 
@@ -10099,7 +10101,8 @@ export class AcpmuxDirectClient {
           : entry,
       );
     } else if (event.kind === "queue_order" && Array.isArray(msg.order)) {
-      const at = new Map(msg.order.map((id: unknown, index: number) => [String(id), index]));
+      const at = new Map<string, number>();
+      for (let index = 0; index < msg.order.length; index += 1) at.set(String(msg.order[index]), index);
       // Last send-now is next; it stops turn.
       const next = msg.next === true ? String(msg.promptId ?? "") : undefined;
       // Stops a running turn only while still queued (a replay's prompt already ran), not after Stop.
@@ -10123,7 +10126,12 @@ export class AcpmuxDirectClient {
         );
     } else if (event.kind === "queue_paused" || event.kind === "queue_resumed") {
       // Stop holds agents' messages (`reason: "stop"`, hub/cancel.rs) to next turn or resume (ids/all).
-      const ids = (value: unknown) => (Array.isArray(value) ? new Set(value.map(String)) : undefined);
+      const ids = (value: unknown): Set<string> | undefined => {
+        if (!Array.isArray(value)) return undefined;
+        const out = new Set<string>();
+        for (let i = 0; i < value.length; i += 1) out.add(String(value[i]));
+        return out;
+      };
       // Failed turn: held steers draw as queued rows.
       if (event.kind === "queue_paused" && msg.reason !== "stop")
         for (const id of ids(msg.held) ?? [])
@@ -10698,11 +10706,16 @@ export class AcpmuxDirectClient {
     if (this.sentFromPrompts.size === 0) return notice;
     return {
       threads: notice.threads.map((thread) => {
-        const claims = thread.promptIds.flatMap((id) => {
+        let added: Record<string, string> | undefined;
+        for (let i = 0; i < thread.promptIds.length; i += 1) {
+          const id = thread.promptIds[i]!;
           const from = this.sentFromPrompts.get(id);
-          return from ? [[id, from] as const] : [];
-        });
-        return claims.length ? { ...thread, sentFrom: { ...thread.sentFrom, ...Object.fromEntries(claims) } } : thread;
+          if (from) {
+            if (!added) added = { ...thread.sentFrom };
+            added[id] = from;
+          }
+        }
+        return added ? { ...thread, sentFrom: added } : thread;
       }),
     };
   }
@@ -10817,7 +10830,14 @@ export class AcpmuxDirectClient {
     this.toolRows.delete(callId);
     const row = this.rows.get(id);
     if (!row?.items) return;
-    const items = row.items.filter((item) => item.tool?.id !== callId);
+    const items: typeof row.items = [];
+    let toolCount = 0;
+    for (let i = 0; i < row.items.length; i += 1) {
+      const entry = row.items[i]!;
+      if (entry.tool?.id === callId) continue;
+      items.push(entry);
+      if (entry.kind === "tool" && !isCompletedPlumbingTool(entry.tool)) toolCount += 1;
+    }
     if (items.length === 0) {
       this.rows.delete(id);
       if (this.streamingActivity === id) this.streamingActivity = undefined;
@@ -10826,7 +10846,7 @@ export class AcpmuxDirectClient {
         ...row,
         version: row.version + 1,
         items,
-        toolCount: items.filter((entry) => entry.kind === "tool" && !isCompletedPlumbingTool(entry.tool)).length,
+        toolCount,
       });
   }
 
