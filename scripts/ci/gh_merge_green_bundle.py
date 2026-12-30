@@ -7,9 +7,10 @@ the same error every ten minutes (12-12). It now installs the way glaeda-update 
 hash.
 
     build --root DIR --sha SHA --out DIR    write gh-merge-green.tar.gz and release.json for the commit at DIR
-    unpack --release-json F --archive F --dest DIR
-                                            check the archive against release.json (size, SHA-256), unpack it
-                                            safely, check every file's SHA-256, keep release.json in DIR
+    unpack --release-json F --archive F --dest DIR --repo OWNER/NAME
+                                            check the archive against release.json (size, SHA-256), and every file
+                                            against GitHub's git tree of the commit release.json names, which must
+                                            be on main; unpack it safely, keep release.json in DIR
     verify DIR                              exit 1 when a file of an unpacked bundle differs from its release.json
     sha DIR                                 print the commit an unpacked bundle was built from
 
@@ -17,6 +18,13 @@ release.json: {"schema": "gh-merge-green-bundle/v1", "sha": "<40 hex>", "archive
 "files": {"<path>": "<sha256>"}}. An unpack refuses: an archive of another size or digest; a member that is not a
 regular file or directory, is absolute, has a `..` part, or lies outside the pinned paths; a file release.json does
 not list, or one it lists that the archive lacks.
+
+Two trust roots (cmux#81933 F1). release.json and the archive are both release assets: whoever can write the
+release can replace both, and the hash check above only catches corruption and a half-finished upload. So unpack
+also reads, through `gh api`, the git tree of the commit release.json names, which must be main or an ancestor of
+main (main is protected and reviewed; a release asset is not), and requires every pinned file's git blob SHA-1 and
+executable bit to match it, and the bundle's file list to equal the tree's. A rewritten release must then also
+rewrite main.
 """
 from __future__ import annotations
 
@@ -28,6 +36,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import sys
 import tarfile
 
@@ -115,12 +124,76 @@ def read_release(path: Path) -> dict:
     return release
 
 
+def git_blob_sha1(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def gh_api(gh: str, path: str) -> dict:
+    try:
+        r = subprocess.run([gh, "api", path], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise BundleError(f"gh api {path}: {exc}") from exc
+    if r.returncode != 0:
+        raise BundleError(f"gh api {path} exited {r.returncode}: {r.stderr.strip()[:300]}")
+    try:
+        out = json.loads(r.stdout)
+    except ValueError as exc:
+        raise BundleError(f"gh api {path}: not JSON") from exc
+    if not isinstance(out, dict):
+        raise BundleError(f"gh api {path}: not an object")
+    return out
+
+
+def git_files(gh: str, repo: str, sha: str) -> dict:
+    """{path: (blob SHA-1, executable)} of the pinned files at sha, read from GitHub's git data, never from the
+    release. sha must be main or an ancestor of main: GitHub also serves a fork's commits through this repo."""
+    if not SHA_RE.fullmatch(sha) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise BundleError(f"bad commit or repo: {sha!r} {repo!r}")
+    status = gh_api(gh, f"repos/{repo}/compare/{sha}...main").get("status")
+    if status not in ("ahead", "identical"):
+        raise BundleError(f"{sha[:10]} is not on main of {repo} (compare: {status}); a release names only main commits")
+    tree = (gh_api(gh, f"repos/{repo}/git/commits/{sha}").get("tree") or {}).get("sha")
+    top = gh_api(gh, f"repos/{repo}/git/trees/{tree}") if tree else {}
+    scripts = [e.get("sha") for e in top.get("tree", []) if e.get("path") == "scripts" and e.get("type") == "tree"]
+    if not scripts:
+        raise BundleError(f"{sha[:10]} has no scripts/ tree on GitHub")
+    listing = gh_api(gh, f"repos/{repo}/git/trees/{scripts[0]}?recursive=1")
+    if listing.get("truncated") is not False:
+        raise BundleError(f"GitHub's tree of scripts/ at {sha[:10]} is truncated")
+    files = {}
+    for e in listing.get("tree", []):
+        rel = f"scripts/{e.get('path', '')}"
+        if not pinned(rel) or e.get("type") == "tree":
+            continue
+        if e.get("type") != "blob" or e.get("mode") not in ("100644", "100755"):
+            raise BundleError(f"{rel} at {sha[:10]} is not a regular file in git")
+        files[rel] = (e.get("sha"), e.get("mode") == "100755")
+    return files
+
+
+def check_against_git(seen: dict, want: dict) -> None:
+    """Refuse a bundle whose files differ from the commit's own (seen: {path: (body, executable bits)})."""
+    extra = sorted(set(seen) - set(want))
+    lacking = sorted(set(want) - set(seen))
+    if extra or lacking:
+        raise BundleError(f"the bundle's files are not its commit's: extra {extra[:3]}, lacking {lacking[:3]}")
+    for rel, (body, executable) in sorted(seen.items()):
+        blob, git_exec = want[rel]
+        if git_blob_sha1(body) != blob:
+            raise BundleError(f"{rel}: not the file its commit holds on GitHub (git blob {git_blob_sha1(body)}, "
+                              f"commit has {blob}); the release was rewritten")
+        if bool(executable) != git_exec:
+            raise BundleError(f"{rel}: executable bit differs from its commit")
+
+
 def safe_path(rel: str) -> bool:
     p = PurePosixPath(rel)
     return bool(rel) and not p.is_absolute() and ".." not in p.parts and "\\" not in rel and p.as_posix() == rel
 
 
-def unpack(release_json: Path, archive_path: Path, dest: Path) -> dict:
+def unpack(release_json: Path, archive_path: Path, dest: Path, repo: str | None = None,
+           gh: str | None = None) -> dict:
+    """repo: check every file against GitHub's git tree of the release's commit (the installer always passes it)."""
     release = read_release(release_json)
     data = archive_path.read_bytes()
     want = release["archive"]
@@ -151,6 +224,8 @@ def unpack(release_json: Path, archive_path: Path, dest: Path) -> dict:
     for rel in REQUIRED:
         if rel not in seen:
             raise BundleError(f"the bundle has no {rel}")
+    if repo is not None:
+        check_against_git(seen, git_files(gh or os.environ.get("GH_MERGE_GREEN_GH") or "gh", repo, release["sha"]))
     tmp = dest.with_name(dest.name + ".part")
     if tmp.exists():
         raise BundleError(f"{tmp} exists")
@@ -196,6 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--release-json", type=Path, required=True)
     u.add_argument("--archive", type=Path, required=True)
     u.add_argument("--dest", type=Path, required=True)
+    u.add_argument("--repo", required=True, help="OWNER/NAME whose main holds the commit release.json names")
     v = sub.add_parser("verify")
     v.add_argument("snapshot", type=Path)
     s = sub.add_parser("sha")
@@ -206,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
             release = build(args.root, args.sha, args.out)
             print(f"{args.out / ARCHIVE}: {len(release['files'])} files, sha256 {release['archive']['sha256']}")
         elif args.cmd == "unpack":
-            release = unpack(args.release_json, args.archive, args.dest)
+            release = unpack(args.release_json, args.archive, args.dest, repo=args.repo)
             print(release["sha"])
         elif args.cmd == "verify":
             wrong = verify(args.snapshot)
