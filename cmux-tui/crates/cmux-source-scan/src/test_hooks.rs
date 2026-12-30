@@ -746,32 +746,33 @@ impl<'ast> Visit<'ast> for Sites {
             Item::Mod(m) if m.content.is_some() => Some(m.ident.to_string()),
             _ => None,
         };
-        self.test_depth += usize::from(test);
-        self.scope.extend(inline.clone());
+        let (delta, pushed) = (usize::from(test), inline.is_some());
+        self.test_depth = self.test_depth.saturating_add(delta);
+        self.scope.extend(inline);
         visit::visit_item(self, item);
-        if inline.is_some() {
+        if pushed {
             self.scope.pop();
         }
-        self.test_depth -= usize::from(test);
+        self.test_depth = self.test_depth.saturating_sub(delta);
     }
     fn visit_impl_item_fn(&mut self, i: &'ast syn::ImplItemFn) {
-        let test = is_cfg_test(&i.attrs);
-        self.test_depth += usize::from(test);
+        let d = usize::from(is_cfg_test(&i.attrs));
+        self.test_depth = self.test_depth.saturating_add(d);
         visit::visit_impl_item_fn(self, i);
-        self.test_depth -= usize::from(test);
+        self.test_depth = self.test_depth.saturating_sub(d);
     }
     fn visit_impl_item_macro(&mut self, i: &'ast syn::ImplItemMacro) {
-        let test = is_cfg_test(&i.attrs);
-        self.test_depth += usize::from(test);
+        let d = usize::from(is_cfg_test(&i.attrs));
+        self.test_depth = self.test_depth.saturating_add(d);
         visit::visit_impl_item_macro(self, i);
-        self.test_depth -= usize::from(test);
+        self.test_depth = self.test_depth.saturating_sub(d);
     }
     fn visit_stmt_macro(&mut self, i: &'ast syn::StmtMacro) {
         // `#[cfg(test)] wrapped! { static .. }` in a fn body (#41523 F2).
-        let test = is_cfg_test(&i.attrs);
-        self.test_depth += usize::from(test);
+        let d = usize::from(is_cfg_test(&i.attrs));
+        self.test_depth = self.test_depth.saturating_add(d);
         visit::visit_stmt_macro(self, i);
-        self.test_depth -= usize::from(test);
+        self.test_depth = self.test_depth.saturating_sub(d);
     }
     fn visit_item_static(&mut self, i: &'ast syn::ItemStatic) {
         self.push(&i.ident, &i.ty, &i.attrs);
@@ -992,7 +993,7 @@ impl<'a> Resolver<'a> {
                 let [(full, scope)] = self.uses_of(u)? else {
                     return None;
                 };
-                self.within(scope).absolute(full, depth + 1)?
+                self.within(scope).absolute(full, depth.saturating_add(1))?
             }
         };
         if out.first().map(String::as_str) != Some("crate") {
@@ -1628,19 +1629,17 @@ impl<'a> Resolver<'a> {
         {
             return match def {
                 Def { params, body: Body::Alias(inner), scope } if params.is_empty() => {
-                    self.within(scope).is_serializer(inner, depth + 1)
+                    self.within(scope).is_serializer(inner, depth.saturating_add(1))
                 }
                 _ => false,
             };
         }
-        let shape = self.used_paths(&idents).iter().any(|path| {
-            match path.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-                // A bare `Mutex` no `use` here names is taken as std's (the prelude has none, so it
-                // is an import from another file or a glob).
-                ["Mutex"] => true,
-                ["std" | "tokio", "sync", "Mutex"] => true,
-                _ => false,
-            }
+        let shape = self.used_paths(&idents).iter().any(|path| match path.as_slice() {
+            // A bare `Mutex` no `use` here names is taken as std's (the prelude has none, so it
+            // is an import from another file or a glob).
+            [a] => a == "Mutex",
+            [a, b, c] => (a == "std" || a == "tokio") && b == "sync" && c == "Mutex",
+            _ => false,
         });
         let Some(PathArguments::AngleBracketed(args)) =
             p.path.segments.last().map(|s| &s.arguments)

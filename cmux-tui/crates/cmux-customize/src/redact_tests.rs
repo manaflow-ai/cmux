@@ -188,3 +188,33 @@ fn token_scanners_agree_across_prefixes_boundaries_and_overlaps() {
     assert_eq!(find_secret(&nested), Some((1, "an API key")));
     assert_eq!(text(&nested), MARK);
 }
+
+#[test]
+fn simd_and_swar_scanners_match_across_chunk_boundaries() {
+    let prefixes: &[(&str, usize, &str)] = &[
+        ("sk-", 24, "an API key"),
+        ("ghp_", 30, "a GitHub token"),
+        ("gho_", 30, "a GitHub token"),
+        ("ghs_", 30, "a GitHub token"),
+        ("github_pat_", 30, "a GitHub token"),
+        ("xoxb-", 20, "a chat token"),
+        ("xoxp-", 20, "a chat token"),
+        ("AKIA", 16, "a cloud access key"),
+    ];
+    for pad in [0usize, 1, 7, 8, 15, 16, 31, 32, 33, 63, 64] {
+        let prefix_pad = " ".repeat(pad);
+        for &(prefix, least, what) in prefixes {
+            let tok = format!("{prefix}{}", "z".repeat(least));
+            let line = format!("{prefix_pad}{tok} tail");
+            assert_eq!(
+                tokens(&line),
+                vec![(pad, pad + tok.len(), what)],
+                "pad={pad} prefix={prefix}"
+            );
+            assert_eq!(text(&line), format!("{prefix_pad}{MARK} tail"));
+        }
+        // Named-value scanning across SIMD/SWAR boundaries with escaped quotes & UTF-8.
+        let line = format!("{prefix_pad}\"token\": \"sec\\\"\\éret\", \"other\": \"ok\"");
+        assert_eq!(text(&line), format!("{prefix_pad}\"token\": \"{MARK}\", \"other\": \"ok\""));
+    }
+}

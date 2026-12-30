@@ -189,17 +189,23 @@ def packages_in_play(source_packages: Path, resolved_files: list[Path],
     return packages
 
 
-def expected_artifacts(source_packages: Path, resolved_files: list[Path],
-                       local_roots: list[Path] | None = None) -> dict[Path, str]:
-    """Every binary target xcframework the packages in play need, mapped to why it is expected. LOCAL_ROOTS are
-    local package directories or Xcode projects (read for their local package references)."""
+def _expected_artifacts_for(source_packages: Path, packages: list[tuple[str, Path]],
+                            stripped_manifests: dict[Path, str] | None = None) -> dict[Path, str]:
     expected: dict[Path, str] = {}
     artifacts = source_packages / 'artifacts'
-    for identity, package_dir in packages_in_play(source_packages, resolved_files, local_roots):
+    for identity, package_dir in packages:
         # One target name, each place a declaration of it puts the xcframework: more than one when the manifest
         # selects between declarations (see the module's text).
         places: dict[str, dict[Path, str]] = {}
-        for target, kind, path in binary_targets(package_dir):
+        if stripped_manifests is not None:
+            text = stripped_manifests.get(package_dir)
+            if text is None:
+                text = strip_comments(manifest(package_dir))
+                stripped_manifests[package_dir] = text
+            targets = BINARY_TARGET.findall(text)
+        else:
+            targets = binary_targets(package_dir)
+        for target, kind, path in targets:
             if kind == 'path' and path and not path.endswith('.zip'):
                 places.setdefault(target, {}).setdefault(
                     package_dir / path, f'{identity} declares binary target {target} at {path}')
@@ -211,6 +217,13 @@ def expected_artifacts(source_packages: Path, resolved_files: list[Path],
             place = expected_place(declared, artifacts)
             expected.setdefault(place, declared[place])
     return expected
+
+
+def expected_artifacts(source_packages: Path, resolved_files: list[Path],
+                       local_roots: list[Path] | None = None) -> dict[Path, str]:
+    """Every binary target xcframework the packages in play need, mapped to why it is expected. LOCAL_ROOTS are
+    local package directories or Xcode projects (read for their local package references)."""
+    return _expected_artifacts_for(source_packages, packages_in_play(source_packages, resolved_files, local_roots))
 
 
 def problems(source_packages: Path, resolved_files: list[Path],
@@ -227,16 +240,34 @@ def problems(source_packages: Path, resolved_files: list[Path],
             found.append(f'{STATE} records {recorded}, outside {artifacts}')
         elif not recorded.is_dir():
             found.append(f'{STATE} records {recorded}, which is missing')
+    packages = packages_in_play(source_packages, resolved_files, local_roots)
+    stripped_manifests: dict[Path, str] = {}
     pinned: dict[str, str] = {}
-    for _, package_dir in packages_in_play(source_packages, resolved_files, local_roots):
-        pinned.update(declared_checksums(package_dir))
+    seen_dirs: set[Path] = set()
+    for _, package_dir in packages:
+        if package_dir in seen_dirs:
+            continue
+        seen_dirs.add(package_dir)
+        text = strip_comments(manifest(package_dir))
+        stripped_manifests[package_dir] = text
+        for url, checksum in URL_CHECKSUM.findall(text):
+            pinned[url] = checksum.lower()
+        try:
+            pin_files = sorted(package_dir.glob(PIN_FILE_GLOB)) if package_dir.is_dir() else []
+        except OSError:
+            pin_files = []
+        for pin_file in pin_files:
+            pin = read_json(pin_file)
+            url, checksum = pin.get('url'), pin.get('checksum')
+            if isinstance(url, str) and isinstance(checksum, str) and re.fullmatch(r'[0-9a-fA-F]{64}', checksum):
+                pinned[url] = checksum.lower()
     for artifact in state.get('artifacts') or []:
         source = artifact.get('source') or {}
         url, checksum = str(source.get('url') or ''), str(source.get('checksum') or '').lower()
         if url in pinned and checksum and checksum != pinned[url]:
             found.append(f'{STATE} records checksum {checksum[:12]} for {url}, which the manifest pins as '
                          f'{pinned[url][:12]} (SwiftPM would refuse it: "has changed checksum")')
-    expected = expected_artifacts(source_packages, resolved_files, local_roots)
+    expected = _expected_artifacts_for(source_packages, packages, stripped_manifests)
     for path, why in sorted(expected.items()):
         if not path.is_dir():
             found.append(f'{path} is missing ({why})')

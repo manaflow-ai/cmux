@@ -153,7 +153,9 @@ export type SummaryAsk = (path: string, patch: string) => Promise<string>;
 /** Reads `{text}` from a `cmux.diff.summary` answer. */
 export function summaryText(answer: unknown): string | null {
   const text = (answer as { text?: unknown } | null)?.text;
-  return typeof text === "string" && text.trim() !== "" ? text.trim() : null;
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  return trimmed !== "" ? trimmed : null;
 }
 
 /**
@@ -233,22 +235,27 @@ export class SummaryStore {
       this.running.delete(ref.key);
       if (this.closed) return;
       this.set(ref.key, state);
-      const remaining: HunkRef[] = [];
-      for (let i = 0; i < this.wanted.length; i += 1) {
-        const wanted = this.wanted[i]!;
-        if (wanted.key !== ref.key) remaining.push(wanted);
+      if (this.wanted.length > 0) {
+        const remaining: HunkRef[] = [];
+        for (let i = 0; i < this.wanted.length; i += 1) {
+          const wanted = this.wanted[i]!;
+          if (wanted.key !== ref.key) remaining.push(wanted);
+        }
+        this.wanted = remaining;
       }
-      this.wanted = remaining;
       this.pump();
     };
     const tooBig = utf8ExceedsBytes(ref.patch, MAX_PATCH_BYTES);
     if (tooBig) {
-      queueMicrotask(() => finish({ kind: "failed" }));
+      queueMicrotask(() => finish(FAILED));
       return;
     }
     this.ask(ref.path, ref.patch).then(
-      (text) => finish(text.trim() ? { kind: "ready", text: text.trim() } : { kind: "failed" }),
-      () => finish({ kind: "failed" }),
+      (text) => {
+        const trimmed = text.trim();
+        finish(trimmed ? { kind: "ready", text: trimmed } : FAILED);
+      },
+      () => finish(FAILED),
     );
   }
 
@@ -261,11 +268,17 @@ export class SummaryStore {
       this.states.delete(oldest);
     }
     const listeners = this.listeners.get(key);
-    if (listeners) for (const listener of listeners) listener();
+    if (!listeners || listeners.size === 0) return;
+    if (listeners.size === 1) {
+      listeners.values().next().value!();
+      return;
+    }
+    for (const listener of listeners) listener();
   }
 }
 
 const LOADING: SummaryState = { kind: "loading" };
+const FAILED: SummaryState = { kind: "failed" };
 
 /** Why Plain English is off, as a label key; null when it is offered. */
 export type PlainEnglishAvailability =

@@ -34,6 +34,7 @@ final class StashTopPage: InternalPageProvider {
         return page
     }
 
+    func canHibernateView(for key: String) -> Bool { true }
     func tabClosed(_ key: String) { pages.removeValue(forKey: key)?.close() }
 
     /// Opens the OneTab paste box of the page `show` opens: a page made by `show` opens with it,

@@ -9,6 +9,11 @@
 
 import { computeIdempotencyRequestHash, generateClientMsgId } from "./canonicalHash.ts"
 import {
+  CaptivePortalError,
+  readJsonResponseOrThrowCaptivePortal,
+  type CaptivePortalInfo
+} from "./captivePortal.ts"
+import {
   assertValidV3Id,
   buildV3Headers,
   CloudV3HttpError,
@@ -160,8 +165,10 @@ export interface PromptOutboxOptions {
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   readonly onConflict?: (error: IdempotencyConflictError) => void
   readonly onStaleFencingEpoch?: (error: StaleFencingEpochError) => void
+  readonly onCaptivePortal?: (info: CaptivePortalInfo) => void
   readonly onDeadLetter?: (entry: OutboxEntry, error: CloudV3HttpError) => void
   readonly onStorageError?: (error: Error) => void
+  readonly onChange?: (entries: readonly OutboxEntry[]) => void
 }
 
 export interface OutboxFlushItem {
@@ -335,7 +342,12 @@ export class PromptOutbox {
           this.options.onDeadLetter?.(current, error)
           throw error
         }
-        const retryable = error instanceof CloudV3HttpError ? error.retryable : !(signal?.aborted ?? false)
+        const retryable =
+          error instanceof CaptivePortalError
+            ? false
+            : error instanceof CloudV3HttpError
+              ? error.retryable
+              : !(signal?.aborted ?? false)
         const updated: OutboxEntry = {
           ...current,
           attempts: current.attempts + 1,
@@ -368,7 +380,7 @@ export class PromptOutbox {
         } catch (error) {
           const err = error instanceof Error ? error : new Error(String(error))
           results.push({ clientMsgId: entry.clientMsgId, ok: false, error: err })
-          if (err instanceof StaleFencingEpochError) {
+          if (err instanceof StaleFencingEpochError || err instanceof CaptivePortalError) {
             break
           }
         }
@@ -435,9 +447,18 @@ export class PromptOutbox {
       method: "POST",
       headers,
       body: JSON.stringify(rpcBody),
+      redirect: "manual",
       signal
     })
-    const body: unknown = await res.json().catch(() => undefined)
+    let body: unknown
+    try {
+      body = await readJsonResponseOrThrowCaptivePortal(res, { requestUrl: url, endpoint: "rpc" })
+    } catch (error) {
+      if (error instanceof CaptivePortalError) {
+        this.options.onCaptivePortal?.(error.info)
+      }
+      throw error
+    }
 
     if (!res.ok) {
       if (res.status === 409) {
@@ -495,10 +516,12 @@ export class PromptOutbox {
   }
 
   private persist(): void {
+    const snapshot = Array.from(this.entries.values())
     try {
-      this.storage.save(Array.from(this.entries.values()))
+      this.storage.save(snapshot)
     } catch (error) {
       this.options.onStorageError?.(error instanceof Error ? error : new Error(String(error)))
     }
+    this.options.onChange?.(snapshot)
   }
 }

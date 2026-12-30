@@ -49,6 +49,13 @@ MOVED_BASELINE_PATHS = {
     # #75167 moved server/mod.rs's socket accept loop (1 spawn) into server/unix_serve.rs; mod.rs keeps a row of 6.
     "cmux-tui/crates/acpmux/src/server/unix_serve.rs":
         "cmux-tui/crates/acpmux/src/server/mod.rs",
+    # Wave 56B split subsession_worktree.rs into acpmux-placement/src/subsession_worktree/{mod,lifecycle}.rs.
+    "cmux-tui/crates/acpmux-placement/src/subsession_worktree/mod.rs":
+        "cmux-tui/crates/acpmux/src/subsession_worktree.rs",
+    "cmux-tui/crates/acpmux-placement/src/subsession_worktree/lifecycle.rs":
+        "cmux-tui/crates/acpmux/src/subsession_worktree.rs",
+    "cmux-tui/crates/acpmux-placement/src/placement/registry_queries.rs":
+        "cmux-tui/crates/acpmux/src/placement.rs",
 }
 
 

@@ -15,8 +15,10 @@ import contextlib
 import io
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("mobile_old_phones", ROOT / "scripts/ci/mobile_old_phones.py")
@@ -101,6 +103,37 @@ class Verdict(unittest.TestCase):
             self.assertIn("FAIL", lines[3])
             (root / "head" / ("c" * 40) / "pair.out").write_text("\n".join(json.dumps(r) for r in GOOD_PAIR))
             self.assertFalse(mop.verdict(root)[1])
+
+    def test_verdict_evaluates_multiple_cells_concurrently_and_fetch_uses_pool(self):
+        barrier = threading.Barrier(2, timeout=5)
+        orig_judge = mop.judge_leg_set
+
+        def overlap_judge(pair_rows, hold_rows, meta):
+            barrier.wait()
+            return orig_judge(pair_rows, hold_rows, meta)
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for sha in ("b" * 40, "c" * 40):
+                cell = root / "head" / sha
+                cell.mkdir(parents=True)
+                (cell / "pair.out").write_text("\n".join(json.dumps(r) for r in GOOD_PAIR) + "\n")
+                (cell / "hold.out").write_text("\n".join(json.dumps(r) for r in GOOD_HOLD) + "\n")
+                (cell / "meta.json").write_text(json.dumps(META))
+            with mock.patch.object(mop, "judge_leg_set", side_effect=overlap_judge):
+                lines, failed = mop.verdict(root)
+            self.assertFalse(failed)
+            self.assertEqual(len(lines), 4)
+
+        pool_calls = []
+        payload = json.dumps({"workflow_runs": [{"id": 1}]}).encode()
+        with mock.patch.object(
+            mop._HTTP_POOL, "request",
+            side_effect=lambda req, timeout, **kw: (pool_calls.append(req.full_url), (200, payload, {}))[1],
+        ):
+            runs = mop.fetch_runs("manaflow-ai/cmux", "tok")
+        self.assertEqual(runs, [{"id": 1}])
+        self.assertEqual(len(pool_calls), 1)
 
 
 class Resolve(unittest.TestCase):

@@ -6,6 +6,7 @@ import importlib.util
 import io
 import subprocess
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -116,6 +117,49 @@ class FleetVsBaseTest(unittest.TestCase):
         with mock.patch.object(fvb, "git", side_effect=fake_git):
             self.assertEqual(fvb.resolve("", ""), (BASE, HEAD))
         self.assertEqual(calls[1], ("merge-base", HEAD, "origin/feat-cmux-next"))
+
+    def test_resolve_explicit_base_run_both_and_judge_overlap(self):
+        resolve_barrier = threading.Barrier(2, timeout=5)
+
+        def fake_git(*args):
+            resolve_barrier.wait()
+            return HEAD if args[1] == "head-ref" else BASE
+
+        with mock.patch.object(fvb, "git", side_effect=fake_git):
+            self.assertEqual(fvb.resolve("head-ref", "base-ref"), (BASE, HEAD))
+
+        wait_barrier = threading.Barrier(2, timeout=5)
+
+        class BarrierProc:
+            def __init__(self, code: int):
+                self.code = code
+
+            def wait(self):
+                wait_barrier.wait()
+                return self.code
+
+        with tempfile.TemporaryDirectory() as out:
+            done = fvb.run_both(
+                {"base": ["cmd", "base"], "head": ["cmd", "head"]},
+                Path(out),
+                popen=lambda argv, stdout, stderr: BarrierProc(0 if argv[-1] == "base" else 1),
+            )
+        self.assertEqual(done["base"][0], 0)
+        self.assertEqual(done["head"][0], 1)
+
+        parse_barrier = threading.Barrier(2, timeout=5)
+        orig_read = REDS.read
+
+        def overlap_read(log: str):
+            parse_barrier.wait()
+            return orig_read(log)
+
+        fake_reds = mock.Mock()
+        fake_reds.read.side_effect = overlap_read
+        fake_reds.classify.side_effect = REDS.classify
+        code, lines = fvb.judge(fake_reds, swift_log([], ["ok"]), swift_log([], ["ok"]), 0, 0, "base")
+        self.assertEqual(code, 0)
+        self.assertTrue(lines[0].startswith("head green"))
 
 
 if __name__ == "__main__":

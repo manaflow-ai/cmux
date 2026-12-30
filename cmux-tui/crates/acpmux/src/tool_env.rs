@@ -31,11 +31,13 @@ pub fn caller_cwd() -> Option<std::path::PathBuf> {
 
 /// Runs `f` with [`var`] reading `env` before the process env.
 pub async fn scope<F: Future>(env: HashMap<String, String>, f: F) -> F::Output {
+    acpmux_placement::tool_env::install_reader(var);
     ENV.scope(Arc::new(env), f).await
 }
 
 /// [`scope`] for `f`, which does not wait.
 pub fn sync_scope<R>(env: HashMap<String, String>, f: impl FnOnce() -> R) -> R {
+    acpmux_placement::tool_env::install_reader(var);
     ENV.sync_scope(Arc::new(env), f)
 }
 
