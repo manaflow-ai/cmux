@@ -10,72 +10,86 @@ pub(crate) const UDP_HEADER: usize = 8;
 const UDP: u8 = 17;
 const HOP_LIMIT: u8 = 64;
 
-fn checksum_add(mut sum: u32, bytes: &[u8]) -> u32 {
-    let pairs = bytes.chunks_exact(2);
-    let odd = pairs.remainder().first().map_or(0, |last| u32::from(*last) << 8);
-    for pair in pairs {
-        if let [high, low] = *pair {
-            sum += u32::from(u16::from_be_bytes([high, low]));
-        }
+#[inline]
+fn checksum_add(mut sum: u64, bytes: &[u8]) -> u64 {
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let (next, carry) = sum.overflowing_add(u64::from_be_bytes(*chunk));
+        sum = next.wrapping_add(u64::from(carry));
     }
-    sum + odd
+    let (pairs, tail) = rem.as_chunks::<2>();
+    for pair in pairs {
+        let (next, carry) = sum.overflowing_add(u64::from(u16::from_be_bytes(*pair)));
+        sum = next.wrapping_add(u64::from(carry));
+    }
+    if let Some(&last) = tail.first() {
+        let (next, carry) = sum.overflowing_add(u64::from(last) << 8);
+        sum = next.wrapping_add(u64::from(carry));
+    }
+    sum
 }
 
-fn checksum_finish(mut sum: u32) -> u16 {
+#[inline]
+fn checksum_finish(mut sum: u64) -> u16 {
+    sum = (sum & 0xFFFF_FFFF).wrapping_add(sum >> 32);
     while sum > 0xFFFF {
-        sum = (sum & 0xFFFF) + (sum >> 16);
+        sum = (sum & 0xFFFF).wrapping_add(sum >> 16);
     }
-    !(sum as u16)
+    !u16::try_from(sum).unwrap_or(0)
 }
 
 /// An IPv4 or IPv6 packet holding one UDP datagram, with valid header and
 /// UDP checksums. Empty when the two addresses are of different families.
 pub(crate) fn packet(source: SocketAddr, destination: SocketAddr, payload: &[u8]) -> Vec<u8> {
-    let udp_len = UDP_HEADER + payload.len();
-    let mut udp = Vec::with_capacity(udp_len);
-    udp.extend_from_slice(&source.port().to_be_bytes());
-    udp.extend_from_slice(&destination.port().to_be_bytes());
-    udp.extend_from_slice(&(udp_len as u16).to_be_bytes());
-    let checksum_at = udp.len();
-    udp.extend_from_slice(&[0, 0]);
-    udp.extend_from_slice(payload);
-    let mut pseudo = 0u32;
-    let mut packet = match (source.ip(), destination.ip()) {
-        (IpAddr::V4(source), IpAddr::V4(destination)) => {
+    let udp_len = UDP_HEADER.saturating_add(payload.len());
+    let udp_len_u16 = u16::try_from(udp_len & 0xFFFF).unwrap_or(0);
+    let udp_len_u32 = u32::try_from(udp_len).unwrap_or(u32::MAX);
+    let mut udp_hdr = [0u8; UDP_HEADER];
+    udp_hdr[0..2].copy_from_slice(&source.port().to_be_bytes());
+    udp_hdr[2..4].copy_from_slice(&destination.port().to_be_bytes());
+    udp_hdr[4..6].copy_from_slice(&udp_len_u16.to_be_bytes());
+    let mut packet;
+    let mut pseudo = 0u64;
+    match (source.ip(), destination.ip()) {
+        (IpAddr::V4(src_ip), IpAddr::V4(dst_ip)) => {
+            packet = Vec::with_capacity(IPV4_HEADER.saturating_add(udp_len));
+            let total_u16 =
+                u16::try_from(IPV4_HEADER.saturating_add(udp_len) & 0xFFFF).unwrap_or(0);
             let mut header = [0u8; IPV4_HEADER];
             header[0] = 0x45;
-            header[2..4].copy_from_slice(&((IPV4_HEADER + udp_len) as u16).to_be_bytes());
+            header[2..4].copy_from_slice(&total_u16.to_be_bytes());
             header[8] = HOP_LIMIT;
             header[9] = UDP;
-            header[12..16].copy_from_slice(&source.octets());
-            header[16..20].copy_from_slice(&destination.octets());
+            header[12..16].copy_from_slice(&src_ip.octets());
+            header[16..20].copy_from_slice(&dst_ip.octets());
             let sum = checksum_finish(checksum_add(0, &header));
             header[10..12].copy_from_slice(&sum.to_be_bytes());
             pseudo = checksum_add(pseudo, &header[12..20]);
-            header.to_vec()
+            packet.extend_from_slice(&header);
         }
-        (IpAddr::V6(source), IpAddr::V6(destination)) => {
+        (IpAddr::V6(src_ip), IpAddr::V6(dst_ip)) => {
+            packet = Vec::with_capacity(IPV6_HEADER.saturating_add(udp_len));
             let mut header = [0u8; IPV6_HEADER];
             header[0] = 0x60;
-            header[4..6].copy_from_slice(&(udp_len as u16).to_be_bytes());
+            header[4..6].copy_from_slice(&udp_len_u16.to_be_bytes());
             header[6] = UDP;
             header[7] = HOP_LIMIT;
-            header[8..24].copy_from_slice(&source.octets());
-            header[24..40].copy_from_slice(&destination.octets());
+            header[8..24].copy_from_slice(&src_ip.octets());
+            header[24..40].copy_from_slice(&dst_ip.octets());
             pseudo = checksum_add(pseudo, &header[8..40]);
-            header.to_vec()
+            packet.extend_from_slice(&header);
         }
         _ => return Vec::new(),
-    };
-    pseudo += u32::from(UDP) + udp_len as u32;
-    let sum = match checksum_finish(checksum_add(pseudo, &udp)) {
+    }
+    pseudo = pseudo.wrapping_add(u64::from(UDP).wrapping_add(u64::from(udp_len_u32)));
+    let udp_sum = checksum_add(checksum_add(pseudo, &udp_hdr), payload);
+    let sum = match checksum_finish(udp_sum) {
         0 => 0xFFFF,
         sum => sum,
     };
-    if let Some(field) = udp.get_mut(checksum_at..checksum_at + 2) {
-        field.copy_from_slice(&sum.to_be_bytes());
-    }
-    packet.extend_from_slice(&udp);
+    udp_hdr[6..8].copy_from_slice(&sum.to_be_bytes());
+    packet.extend_from_slice(&udp_hdr);
+    packet.extend_from_slice(payload);
     packet
 }
 

@@ -211,9 +211,9 @@ pub(crate) fn congestion_from_env() -> smoltcp::socket::tcp::CongestionControl {
 
 pub(crate) fn congestion_from(value: Option<&str>) -> smoltcp::socket::tcp::CongestionControl {
     use smoltcp::socket::tcp::CongestionControl;
-    match value.map(|value| value.trim().to_ascii_lowercase()).as_deref() {
-        Some("none") => CongestionControl::None,
-        Some("cubic") => CongestionControl::Cubic,
+    match value.map(str::trim) {
+        Some(v) if v.eq_ignore_ascii_case("none") => CongestionControl::None,
+        Some(v) if v.eq_ignore_ascii_case("cubic") => CongestionControl::Cubic,
         _ => CongestionControl::Bbr,
     }
 }
@@ -235,22 +235,36 @@ pub enum UltraMode {
 impl UltraMode {
     /// `off`, `dup`, `dupN`, `fec`, `fec:K:M`, `rs` or `rs:K:M`; `None` for
     /// anything else.
+    fn strip_prefix_ignore_ascii_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+        let head = text.get(..prefix.len())?;
+        head.eq_ignore_ascii_case(prefix).then(|| text.get(prefix.len()..)).flatten()
+    }
+
     pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim().to_ascii_lowercase();
-        match text.as_str() {
-            "" | "off" | "0" | "false" => return Some(Self::Off),
-            "dup" => return Some(Self::Duplicate { copies: 2 }),
-            "fec" => return Some(Self::Fec { group: 8, parity: 2 }),
-            "rs" => return Some(Self::Rs { group: 4, parity: 4 }),
-            _ => {}
+        let text = text.trim();
+        if text.is_empty()
+            || text == "0"
+            || text.eq_ignore_ascii_case("off")
+            || text.eq_ignore_ascii_case("false")
+        {
+            return Some(Self::Off);
         }
-        if let Some(copies) = text.strip_prefix("dup") {
+        if text.eq_ignore_ascii_case("dup") {
+            return Some(Self::Duplicate { copies: 2 });
+        }
+        if text.eq_ignore_ascii_case("fec") {
+            return Some(Self::Fec { group: 8, parity: 2 });
+        }
+        if text.eq_ignore_ascii_case("rs") {
+            return Some(Self::Rs { group: 4, parity: 4 });
+        }
+        if let Some(copies) = Self::strip_prefix_ignore_ascii_case(text, "dup") {
             let copies: u8 = copies.trim_start_matches(':').parse().ok()?;
             return (2..=MAX_COPIES).contains(&copies).then_some(Self::Duplicate { copies });
         }
-        let (rs, rest) = match text.strip_prefix("rs:") {
+        let (rs, rest) = match Self::strip_prefix_ignore_ascii_case(text, "rs:") {
             Some(rest) => (true, rest),
-            None => (false, text.strip_prefix("fec:")?),
+            None => (false, Self::strip_prefix_ignore_ascii_case(text, "fec:")?),
         };
         let (group, parity) = rest.split_once(':')?;
         let (group, parity): (u8, u8) = (group.parse().ok()?, parity.parse().ok()?);

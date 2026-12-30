@@ -165,10 +165,15 @@ fn stream_window_from_env() -> usize {
 /// `value` as bytes (`262144`, `256K`, `4M`), clamped to the allowed range.
 pub(crate) fn parse_window(value: &str) -> Option<usize> {
     let value = value.trim();
-    let (digits, unit) = match value.as_bytes().last()? {
-        b'k' | b'K' => (&value[..value.len() - 1], 1 << 10),
-        b'm' | b'M' => (&value[..value.len() - 1], 1 << 20),
-        _ => (value, 1),
+    if value.is_empty() {
+        return None;
+    }
+    let (digits, unit) = if let Some(digits) = value.strip_suffix(['k', 'K']) {
+        (digits, 1 << 10)
+    } else if let Some(digits) = value.strip_suffix(['m', 'M']) {
+        (digits, 1 << 20)
+    } else {
+        (value, 1)
     };
     let bytes = digits.trim().parse::<usize>().ok()?.checked_mul(unit)?;
     Some(bytes.clamp(MIN_STREAM_WINDOW, MAX_STREAM_WINDOW))

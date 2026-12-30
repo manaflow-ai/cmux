@@ -141,6 +141,10 @@ pub(crate) struct PeerTable {
     retired: Option<(StaticSecret, PublicKey)>,
     peers: HashMap<PeerKey, Peer>,
     by_index: HashMap<u32, PeerKey>,
+    /// Exact `/32` (IPv4) and `/128` (IPv6) host routes for O(1) lookup.
+    host_routes: HashMap<IpAddr, PeerKey>,
+    /// Non-host CIDR routes sorted longest-prefix-first for early-exit matching.
+    cidr_routes: Vec<(IpNetwork, PeerKey)>,
     next_index: u32,
 }
 
@@ -163,6 +167,8 @@ impl PeerTable {
             retired,
             peers: HashMap::new(),
             by_index: HashMap::new(),
+            host_routes: HashMap::new(),
+            cidr_routes: Vec::new(),
             next_index: u32::from_le_bytes(seed) & INDEX_MASK,
         }
     }
@@ -220,17 +226,19 @@ impl PeerTable {
 
     /// The peer whose `allowed_ips` hold `destination`, longest prefix first.
     pub(crate) fn route(&self, destination: IpAddr) -> Option<PeerKey> {
-        let mut best: Option<(u8, PeerKey)> = None;
-        for (key, peer) in &self.peers {
-            for network in &peer.allowed_ips {
-                if network.contains(destination)
-                    && best.is_none_or(|(prefix, _)| network.netmask() > prefix)
-                {
-                    best = Some((network.netmask(), *key));
-                }
+        if let Some(key) = self.host_routes.get(&destination) {
+            return Some(*key);
+        }
+        for &(network, key) in &self.cidr_routes {
+            if network.contains(destination) {
+                return Some(key);
             }
         }
-        best.map(|(_, key)| key)
+        None
+    }
+
+    fn is_host_network(network: IpNetwork) -> bool {
+        matches!((network, network.netmask()), (IpNetwork::V4(_), 32) | (IpNetwork::V6(_), 128))
     }
 
     /// Refuse a peer that is this side's own key (current or retired), one
@@ -314,6 +322,18 @@ impl PeerTable {
             current,
             probing: None,
         };
+        let mut added_cidr = false;
+        for &network in &entry.allowed_ips {
+            if Self::is_host_network(network) {
+                self.host_routes.insert(network.network_address(), peer.public_key);
+            } else {
+                self.cidr_routes.push((network, peer.public_key));
+                added_cidr = true;
+            }
+        }
+        if added_cidr {
+            self.cidr_routes.sort_by_key(|(b, _)| std::cmp::Reverse(b.netmask()));
+        }
         self.by_index.insert(index, peer.public_key);
         self.peers.entry(peer.public_key).or_insert(entry)
     }
@@ -321,6 +341,14 @@ impl PeerTable {
     pub(crate) fn remove(&mut self, key: &PeerKey) -> Option<Peer> {
         let peer = self.peers.remove(key)?;
         self.by_index.remove(&peer.index);
+        for &network in &peer.allowed_ips {
+            if Self::is_host_network(network)
+                && self.host_routes.get(&network.network_address()) == Some(key)
+            {
+                self.host_routes.remove(&network.network_address());
+            }
+        }
+        self.cidr_routes.retain(|(_, peer_key)| peer_key != key);
         Some(peer)
     }
 

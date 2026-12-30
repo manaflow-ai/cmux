@@ -137,10 +137,13 @@ impl UltraChoice {
     /// `auto`, `always`, or any [`UltraMode::parse`] mode (`off` is Off);
     /// `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "auto" => Some(Self::AUTO),
-            "always" | "on" => Some(Self::ALWAYS),
-            other => UltraMode::parse(other).map(Self::from),
+        let trimmed = text.trim();
+        if trimmed.eq_ignore_ascii_case("auto") {
+            Some(Self::AUTO)
+        } else if trimmed.eq_ignore_ascii_case("always") || trimmed.eq_ignore_ascii_case("on") {
+            Some(Self::ALWAYS)
+        } else {
+            UltraMode::parse(trimmed).map(Self::from)
         }
     }
 
