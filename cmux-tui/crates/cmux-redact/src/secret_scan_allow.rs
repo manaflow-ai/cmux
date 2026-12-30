@@ -8,23 +8,42 @@ use memchr::{memchr, memchr2, memmem};
 
 use super::matchers::{eq_ci_4, eq_ci_8, is_ascii_word};
 
-/// Non-zero for ASCII letters that can begin one of `{key, auth, pass, token, secret, cookie, credential}`.
+/// Branchless 2-byte pair prefilter tables for `{ke, au, pa, to, se, co, cr}`:
+/// `(SENSITIVE_PAIR_TABLES.0[b0] & SENSITIVE_PAIR_TABLES.1[b1]) != 0` iff `(b0, b1)` is a valid
+/// case-insensitive 2-byte prefix of `{key, auth, pass, token, secret, cookie, credential}`.
 #[allow(clippy::indexing_slicing, reason = "const loop b < 256 indexes [u8; 256]")]
-const SENSITIVE_START: [u8; 256] = {
-    let mut t = [0u8; 256];
-    t[b'k' as usize] = 1;
-    t[b'K' as usize] = 1;
-    t[b'a' as usize] = 2;
-    t[b'A' as usize] = 2;
-    t[b'p' as usize] = 3;
-    t[b'P' as usize] = 3;
-    t[b't' as usize] = 4;
-    t[b'T' as usize] = 4;
-    t[b's' as usize] = 5;
-    t[b'S' as usize] = 5;
-    t[b'c' as usize] = 6;
-    t[b'C' as usize] = 6;
-    t
+const SENSITIVE_PAIR_TABLES: ([u8; 256], [u8; 256]) = {
+    const BIT_E: u8 = 1 << 0;
+    const BIT_U: u8 = 1 << 1;
+    const BIT_A: u8 = 1 << 2;
+    const BIT_O: u8 = 1 << 3;
+    const BIT_R: u8 = 1 << 4;
+    let mut need_second = [0u8; 256];
+    need_second[b'k' as usize] = BIT_E;
+    need_second[b'K' as usize] = BIT_E;
+    need_second[b's' as usize] = BIT_E;
+    need_second[b'S' as usize] = BIT_E;
+    need_second[b'a' as usize] = BIT_U;
+    need_second[b'A' as usize] = BIT_U;
+    need_second[b'p' as usize] = BIT_A;
+    need_second[b'P' as usize] = BIT_A;
+    need_second[b't' as usize] = BIT_O;
+    need_second[b'T' as usize] = BIT_O;
+    need_second[b'c' as usize] = BIT_O | BIT_R;
+    need_second[b'C' as usize] = BIT_O | BIT_R;
+
+    let mut second_bit = [0u8; 256];
+    second_bit[b'e' as usize] = BIT_E;
+    second_bit[b'E' as usize] = BIT_E;
+    second_bit[b'u' as usize] = BIT_U;
+    second_bit[b'U' as usize] = BIT_U;
+    second_bit[b'a' as usize] = BIT_A;
+    second_bit[b'A' as usize] = BIT_A;
+    second_bit[b'o' as usize] = BIT_O;
+    second_bit[b'O' as usize] = BIT_O;
+    second_bit[b'r' as usize] = BIT_R;
+    second_bit[b'R' as usize] = BIT_R;
+    (need_second, second_bit)
 };
 
 /// Zero-regex implementation of `sensitive_field_name`.
@@ -39,50 +58,42 @@ pub(super) fn sensitive_field_name_fast(bytes: &[u8]) -> bool {
     if len < 3 {
         return false;
     }
-    let Some(scan) = bytes.get(..len - 2) else { return false };
-    for (i, &b) in scan.iter().enumerate() {
-        let kind = SENSITIVE_START[b as usize];
-        if kind == 0 {
-            continue;
-        }
-        let tail = bytes.get(i..).unwrap_or_default();
-        match kind {
-            1 if tail.get(1).is_some_and(|&x| (x | 0x20) == b'e')
-                && tail.get(2).is_some_and(|&x| (x | 0x20) == b'y') =>
-            {
-                return true;
-            }
-            2 if eq_ci_4(tail, b"auth") => return true,
-            3 if eq_ci_4(tail, b"pass") => return true,
-            4 => {
-                if let Some(rest) = tail.get(1..)
-                    && eq_ci_4(rest, b"oken")
+    let (need_second, second_bit) = &SENSITIVE_PAIR_TABLES;
+    let limit = len.wrapping_sub(2);
+    let mut i = 0usize;
+    while i < limit {
+        let b0 = bytes[i];
+        let b1 = bytes[i.wrapping_add(1)];
+        if (need_second[b0 as usize] & second_bit[b1 as usize]) != 0 {
+            let tail = &bytes[i..];
+            match b0 | 0x20 {
+                b'k' if (tail[2] | 0x20) == b'y' => return true,
+                b'a' if eq_ci_4(tail, b"auth") => return true,
+                b'p' if eq_ci_4(tail, b"pass") => return true,
+                b't' if tail.get(1..).is_some_and(|rest| eq_ci_4(rest, b"oken")) => return true,
+                b's' if tail.get(1..).is_some_and(|rest| eq_ci_4(rest, b"ecre"))
+                    && tail.get(5).is_some_and(|&x| (x | 0x20) == b't') =>
                 {
                     return true;
                 }
-            }
-            5 => {
-                if let Some(rest) = tail.get(1..)
-                    && eq_ci_4(rest, b"ecre")
-                    && tail.get(5).is_some_and(|&x| (x | 0x20) == b't')
-                {
-                    return true;
-                }
-            }
-            6 => {
-                if let Some(rest) = tail.get(1..) {
-                    if eq_ci_4(rest, b"ooki") && tail.get(5).is_some_and(|&x| (x | 0x20) == b'e') {
-                        return true;
-                    }
-                    if eq_ci_8(rest, b"redentia")
-                        && tail.get(9).is_some_and(|&x| (x | 0x20) == b'l')
-                    {
-                        return true;
+                b'c' => {
+                    if let Some(rest) = tail.get(1..) {
+                        if eq_ci_4(rest, b"ooki")
+                            && tail.get(5).is_some_and(|&x| (x | 0x20) == b'e')
+                        {
+                            return true;
+                        }
+                        if eq_ci_8(rest, b"redentia")
+                            && tail.get(9).is_some_and(|&x| (x | 0x20) == b'l')
+                        {
+                            return true;
+                        }
                     }
                 }
+                _ => {}
             }
-            _ => {}
         }
+        i = i.wrapping_add(1);
     }
     false
 }
@@ -123,13 +134,13 @@ fn contains_false_ci(s: &[u8]) -> bool {
     while let Some(rest) = s.get(pos..)
         && let Some(off) = memchr2(b'f', b'F', rest)
     {
-        let at = pos + off;
-        if let Some(tail) = s.get(at + 1..)
+        let at = pos.wrapping_add(off);
+        if let Some(tail) = s.get(at.wrapping_add(1)..)
             && eq_ci_4(tail, b"alse")
         {
             return true;
         }
-        pos = at + 1;
+        pos = at.wrapping_add(1);
     }
     false
 }
@@ -141,13 +152,13 @@ fn contains_alphabet_ci(s: &[u8]) -> bool {
     while let Some(rest) = s.get(pos..)
         && let Some(off) = memchr2(b'a', b'A', rest)
     {
-        let at = pos + off;
-        if let Some(cand) = s.get(at..at + 26)
+        let at = pos.wrapping_add(off);
+        if let Some(cand) = s.get(at..at.wrapping_add(26))
             && cand.eq_ignore_ascii_case(b"abcdefghijklmnopqrstuvwxyz")
         {
             return true;
         }
-        pos = at + 1;
+        pos = at.wrapping_add(1);
     }
     false
 }
@@ -161,13 +172,13 @@ fn contains_gitleaks_uuid_ci(s: &[u8]) -> bool {
     while let Some(rest) = s.get(pos..)
         && let Some(off) = FINDER.find(rest)
     {
-        let at = pos + off;
-        if let Some(cand) = s.get(at..at + 36)
+        let at = pos.wrapping_add(off);
+        if let Some(cand) = s.get(at..at.wrapping_add(36))
             && cand.eq_ignore_ascii_case(b"014df517-39d1-4453-b7b3-9930c563627c")
         {
             return true;
         }
-        pos = at + 3;
+        pos = at.wrapping_add(3);
     }
     false
 }
@@ -183,7 +194,7 @@ pub(super) fn global_allow_fast(s: &[u8]) -> bool {
         return true;
     }
     if len >= 4
-        && let Some(tail) = s.get(len - 4..)
+        && let Some(tail) = s.get(len.wrapping_sub(4)..)
         && eq_ci_4(tail, b"null")
     {
         return true;
@@ -273,7 +284,7 @@ pub(super) fn global_allow_fast(s: &[u8]) -> bool {
                 && let Some(slash) = memchr(b'/', rest)
                 && slash > 0
                 && rest.get(..slash).is_some_and(|u| u.iter().all(u8::is_ascii_alphanumeric))
-                && let Some(tail) = rest.get(slash + 1..)
+                && let Some(tail) = rest.get(slash.wrapping_add(1)..)
                 && !tail.is_empty()
                 && tail.iter().all(|&b| is_ascii_word(b) || matches!(b, b' ' | b'.' | b'/'))
             {
@@ -307,7 +318,7 @@ pub(super) fn global_allow_fast(s: &[u8]) -> bool {
 fn matches_gh_expr_inner(inner: &[u8]) -> bool {
     let mut i = 0usize;
     while inner.get(i).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-        i += 1;
+        i = i.wrapping_add(1);
     }
     let rest = inner.get(i..).unwrap_or_default();
     let after_root = if let Some(r) = rest.strip_prefix(b"env") {
@@ -325,14 +336,14 @@ fn matches_gh_expr_inner(inner: &[u8]) -> bool {
     let mut j = 0usize;
     let mut segs = 0usize;
     while after_root.get(j) == Some(&b'.')
-        && after_root.get(j + 1).is_some_and(u8::is_ascii_alphabetic)
-        && after_root.get(j + 2).is_some_and(|&b| is_ascii_word(b))
+        && after_root.get(j.wrapping_add(1)).is_some_and(u8::is_ascii_alphabetic)
+        && after_root.get(j.wrapping_add(2)).is_some_and(|&b| is_ascii_word(b))
     {
-        j += 3;
+        j = j.wrapping_add(3);
         while after_root.get(j).is_some_and(|&b| is_ascii_word(b)) {
-            j += 1;
+            j = j.wrapping_add(1);
         }
-        segs += 1;
+        segs = segs.wrapping_add(1);
     }
     if segs == 0 {
         return false;
@@ -372,10 +383,10 @@ pub(super) fn is_placeholder_bytes(raw: &[u8]) -> bool {
     let mut start = 0usize;
     let mut end = raw.len();
     while start < end && raw.get(start).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
-        start += 1;
+        start = start.wrapping_add(1);
     }
-    while end > start && raw.get(end - 1).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
-        end -= 1;
+    while end > start && raw.get(end.wrapping_sub(1)).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
+        end = end.wrapping_sub(1);
     }
     let v = raw.get(start..end).unwrap_or_default();
     if v.starts_with(b"<")
@@ -428,7 +439,7 @@ fn is_code_path(v: &[u8]) -> bool {
         {
             return false;
         }
-        parts += 1;
+        parts = parts.wrapping_add(1);
     }
     parts >= 2
 }
