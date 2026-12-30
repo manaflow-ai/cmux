@@ -94,7 +94,10 @@ public final class CmuxDialogPersonClick {
                 lastDown = event.timestamp
             }
             body()
-            guard let up = eventInHand(), up.type == .leftMouseUp else { return nil }
+            guard let up = eventInHand(), up.type == .leftMouseUp else {
+                saysALostMouseUp(after: event)
+                return nil
+            }
             return endClick(up, allows: allows(), in: windowNumber)
         case .leftMouseUp:
             body()
@@ -114,7 +117,8 @@ public final class CmuxDialogPersonClick {
     /// Whether an event between the two halves of a click leaves the click whole. SECURITY: none of these answers
     /// anything; the click still needs the person's own mouse-down and mouse-up on the same enabled Allow, in the same
     /// place (``takePersonClick(on:up:in:)``). Any other event, and any type not known here, ends the click.
-    /// - The held button's own: a drag, its pressure.
+    /// - The held button's own: a drag, its pressure, and the Look Up request (`quickLook`) a Force Touch trackpad sends
+    ///   when the same press goes past its second stage (a force click): a firm press is still one click.
     /// - The pointer's tracking (moved, entered, exited, cursor), only while the button is held (`leftButtonHeld`): with
     ///   it up, the mouse-up was lost and that click is over.
     /// - A trackpad's touches: a finger rests on it all through a click. A gesture made of them (magnify, swipe, rotate)
@@ -124,7 +128,7 @@ public final class CmuxDialogPersonClick {
     ///   (another button's press is also an event of its own, which ends it). Its other kinds carry input (media keys).
     public static func keepsClick(_ event: NSEvent, leftButtonHeld: @MainActor (NSEvent) -> Bool) -> Bool {
         switch event.type {
-        case .leftMouseDragged, .pressure, .gesture, .beginGesture, .endGesture, .appKitDefined, .applicationDefined, .periodic: true
+        case .leftMouseDragged, .pressure, .quickLook, .gesture, .beginGesture, .endGesture, .appKitDefined, .applicationDefined, .periodic: true
         case _ where pointerEvents.contains(event.type): leftButtonHeld(event)
         case .systemDefined: event.subtype.rawValue == mouseButtonsNotice
         default: false
@@ -159,6 +163,17 @@ public final class CmuxDialogPersonClick {
     public static func isStill(_ view: NSView, at place: NSPoint?) -> Bool {
         guard let place, let now = Self.place(of: view) else { return place == nil && view.window == nil }
         return abs(now.x - place.x) < 1 && abs(now.y - place.y) < 1
+    }
+
+    /// The button's tracking loop took the mouse-up inside the mouse-down's dispatch and left another event in hand (a
+    /// trackpad's pressure change as the finger lifts): that mouse-up never passes ``dispatch(_:allows:in:_:)``, so no
+    /// later event would say the click was not taken. Said here, once; the click answers nothing (its mouse-up was
+    /// never seen, so it cannot be checked).
+    private func saysALostMouseUp(after down: NSEvent) {
+        guard personDown != nil, let now = eventInHand(), now !== down, !leftButtonHeld(now) else { return }
+        drop("its mouse-up was taken inside the mouse-down's dispatch and never reached the check")
+        lastMiss = noDown
+        Self.log.notice("a person's click on Allow was not taken: \(self.noDown, privacy: .public)")
     }
 
     private func drop(_ why: String) {

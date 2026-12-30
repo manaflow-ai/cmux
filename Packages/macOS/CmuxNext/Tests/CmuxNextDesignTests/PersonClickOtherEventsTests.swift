@@ -23,9 +23,9 @@ import Testing
 
     nonisolated static let noInput: [NSEvent.EventType] = [.mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate, .appKitDefined,
                                                .applicationDefined, .periodic, .gesture, .beginGesture, .endGesture,
-                                               .pressure, .leftMouseDragged]
+                                               .pressure, .leftMouseDragged, .quickLook]
     nonisolated static let input: [NSEvent.EventType] = [.rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .keyDown, .keyUp, .flagsChanged,
-                                             .scrollWheel, .magnify, .swipe, .rotate, .smartMagnify, .quickLook,
+                                             .scrollWheel, .magnify, .swipe, .rotate, .smartMagnify,
                                              .directTouch, .changeMode, .systemDefined]
 
     /// A prompt with one Allow, and the person's clicks on it.
