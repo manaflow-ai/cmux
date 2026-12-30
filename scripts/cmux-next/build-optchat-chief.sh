@@ -185,6 +185,34 @@ if [[ -f "$cache_bin" && -x "$cache_bin" ]]; then
     exit 0
   fi
 fi
+prism_hydrate="$repo_root/scripts/dev/prism-hydrate-artifacts.py"
+prism_chief_key="${input_key:-$commit}-${environment_key:-default}-${archs// /-}"
+if [[ ! -x "$cache_bin" && "${CMUX_OPTCHAT_CHIEF_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  prism_stage="$(mktemp -d "${TMPDIR:-/tmp}/optchat-chief-prism.XXXXXX")"
+  if python3 -I "$prism_hydrate" hydrate --artifact optchat-chief --repo "$repo_root" --key "$prism_chief_key" --dest "$prism_stage" --strict --json >/dev/null 2>&1 \
+      && [[ -f "$prism_stage/optchat-chief" && ! -L "$prism_stage/optchat-chief" ]]; then
+    mkdir -p "$cache_dir"
+    staged_prism="$cache_bin.prism.$$"
+    cp -c "$prism_stage/optchat-chief" "$staged_prism" 2>/dev/null || cp -f "$prism_stage/optchat-chief" "$staged_prism"
+    chmod 755 "$staged_prism"
+    mv -f "$staged_prism" "$cache_bin"
+    if command -v shasum >/dev/null 2>&1; then
+      prism_sha="$(shasum -a 256 "$cache_bin" | awk '{print $1}')"
+    else
+      prism_sha="$(sha256sum "$cache_bin" | awk '{print $1}')"
+    fi
+    staged_ref="$cache_bin.ref.tmp.$$"
+    printf '%s\n' "commit=$commit" "archs=$archs" ${input_key:+"inputs=$input_key"} ${environment_key:+"environment=$environment_key"} "source=prism-cas" "sha256=$prism_sha" > "$staged_ref"
+    mv -f "$staged_ref" "$cache_bin.ref"
+    rm -rf "$prism_stage"
+    echo "optchat-chief from prism-cas (no Cargo build)" >&2
+    prune_input_keyed
+    deliver "hydrated from prism-cas"
+    report_result reused
+    exit 0
+  fi
+  rm -rf "$prism_stage"
+fi
 if [[ "$cached_only" -eq 1 ]]; then
   [[ "$print_path" -eq 1 ]] || echo "error: no cached optchat-chief at $cache_bin" >&2
   exit 1
@@ -307,6 +335,13 @@ staged_ref="$cache_bin.ref.tmp.$$"
 rm -f "$staged_ref"
 printf '%s\n' "commit=$commit" "archs=$archs" ${input_key:+"inputs=$input_key"} ${environment_key:+"environment=$environment_key"} "sha256=$(shasum -a 256 "$cache_bin" | awk '{print $1}')" > "$staged_ref"
 mv -f "$staged_ref" "$cache_bin.ref"
+if [[ "${CMUX_OPTCHAT_CHIEF_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  prism_pub_dir="$(mktemp -d "${TMPDIR:-/tmp}/optchat-chief-prism-pub.XXXXXX")"
+  cp -c "$cache_bin" "$prism_pub_dir/optchat-chief" 2>/dev/null || cp -f "$cache_bin" "$prism_pub_dir/optchat-chief" || true
+  chmod 755 "$prism_pub_dir/optchat-chief" 2>/dev/null || true
+  python3 -I "$prism_hydrate" publish --artifact optchat-chief --repo "$repo_root" --key "$prism_chief_key" --src "$prism_pub_dir" --json >/dev/null 2>&1 || true
+  rm -rf "$prism_pub_dir"
+fi
 prune_input_keyed
 deliver built
 report_result built

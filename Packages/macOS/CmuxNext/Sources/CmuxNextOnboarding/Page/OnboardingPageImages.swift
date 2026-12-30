@@ -14,10 +14,14 @@ import Observation
 final class OnboardingPageImages {
     typealias Image = OnboardingPageState.Image
 
+    private static let maxDrawn = 64
     private var drawn: [String: Image] = [:]
+    @ObservationIgnored private var drawnOrder: [String] = []
     @ObservationIgnored private var pending: Set<String> = []
     @ObservationIgnored private var installedBrowserCache: [String: URL?] = [:]
     @ObservationIgnored private let grantIcons = ComputerUseGrantIcon.Cache()
+    @ObservationIgnored private(set) var installedBrowserLookupCount = 0
+    @ObservationIgnored private(set) var cachedBrowserURLReuseCount = 0
 
     /// Resolves the installed `.app` bundle for `browser` using the same bundle-id and
     /// `/Applications` + `~/Applications` lookup as `BrowserSourceDetector`; returns nil when
@@ -25,6 +29,7 @@ final class OnboardingPageImages {
     func installedBrowserURL(_ browser: ImportBrowser, appURL: URL?) -> URL? {
         if let appURL { return appURL }
         if let cached = installedBrowserCache[browser.rawValue] { return cached }
+        installedBrowserLookupCount += 1
         let resolved = browser.bundleIDs.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
             ?? browser.appNames.lazy.compactMap(ImportEnvironment.applicationNamed).first
             ?? ImportEnvironment.applicationNamed(browser.displayName)
@@ -48,12 +53,18 @@ final class OnboardingPageImages {
         let key = "browser:\(browser.rawValue):\(appURL?.path ?? "")"
         if let image = drawn[key] { return image }
         guard !pending.contains(key) else { return nil }
+        let cachedInstalled = appURL == nil ? installedBrowserCache[browser.rawValue] : nil
+        if cachedInstalled != nil { cachedBrowserURLReuseCount += 1 }
         let bundleIDs = browser.bundleIDs
         let appNames = browser.appNames
         let name = browser.displayName
         let generic = Self.bitmap(NSImage.icon(.browser, size: 30), side: 30)
         return encode(key, side: 30) {
             if let appURL { return NSWorkspace.shared.icon(forFile: appURL.path) }
+            if let cachedInstalled {
+                if let url = cachedInstalled { return NSWorkspace.shared.icon(forFile: url.path) }
+                return generic.map { NSImage(cgImage: $0, size: .zero) }
+            }
             for bundleID in bundleIDs {
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
                     return NSWorkspace.shared.icon(forFile: url.path)
@@ -128,6 +139,13 @@ final class OnboardingPageImages {
             guard let self else { return }
             pending.remove(key)
             guard let image else { return }
+            if drawn[key] == nil {
+                if drawnOrder.count >= Self.maxDrawn {
+                    let evicted = drawnOrder.removeFirst()
+                    drawn.removeValue(forKey: evicted)
+                }
+                drawnOrder.append(key)
+            }
             drawn[key] = image
         }
         return nil

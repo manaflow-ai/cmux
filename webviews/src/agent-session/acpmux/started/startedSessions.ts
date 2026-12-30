@@ -176,12 +176,16 @@ function pullRequestTone(pr: SessionPullRequest): StartedPullRequests["tone"] {
 
 /// The chats chat `chatId` started, oldest first, but those in `exclude` (an offer's started
 /// task, which its suggested tasks card already shows) and archived ones.
+const EMPTY_STARTED_OPTIONS: { exclude?: ReadonlySet<string>; doing?: boolean } = {};
+
 export function startedSessions(
   sessions: readonly AcpmuxSessionEntry[],
   chatId: string | undefined,
-  { exclude, doing = false }: { exclude?: ReadonlySet<string>; doing?: boolean } = {},
+  options: { exclude?: ReadonlySet<string>; doing?: boolean } = EMPTY_STARTED_OPTIONS,
 ): StartedSession[] {
   if (!chatId) return [];
+  const exclude = options.exclude;
+  const doing = options.doing === true;
   const hasExclude = exclude !== undefined && exclude.size > 0;
   const out: StartedSession[] = [];
   for (let i = 0; i < sessions.length; i += 1) {
@@ -192,24 +196,27 @@ export function startedSessions(
     const pullRequests = startedPullRequests(entry);
     const title = entry.displayTitle || entry.title || entry.sessionId;
     const named = title === entry.name || title === entry.title?.trim();
-    out.push({
+    const item: StartedSession = {
       sessionId: entry.sessionId,
       title,
       state,
-      ...(named ? { named: true } : {}),
-      ...(state === "idle" && entry.unread ? { unread: true } : {}),
-      ...(pullRequests ? { pullRequests } : {}),
-      ...(entry.createdAt !== undefined ? { createdAt: entry.createdAt } : {}),
-      ...(entry.waitsForSlot ? { waitsForSlot: true } : {}),
-      ...(doing && entry.doing ? { doing: entry.doing } : {}),
-      ...(doing && entry.doing && entry.doingTool ? { doingTool: entry.doingTool } : {}),
-      ...(entry.retry ? { retry: entry.retry } : {}),
-      ...(entry.harness ? { harness: entry.harness } : {}),
-      ...(entry.startedBy === chatId ? { subsession: true } : {}),
-      ...(state === "idle" && entry.startedBy === chatId && entry.stoppedAt !== undefined
-        ? { stoppedAt: entry.stoppedAt }
-        : {}),
-    });
+    };
+    if (named) item.named = true;
+    if (state === "idle" && entry.unread) item.unread = true;
+    if (pullRequests) item.pullRequests = pullRequests;
+    if (entry.createdAt !== undefined) item.createdAt = entry.createdAt;
+    if (entry.waitsForSlot) item.waitsForSlot = true;
+    if (doing && entry.doing) {
+      item.doing = entry.doing;
+      if (entry.doingTool) item.doingTool = entry.doingTool;
+    }
+    if (entry.retry) item.retry = entry.retry;
+    if (entry.harness) item.harness = entry.harness;
+    if (entry.startedBy === chatId) {
+      item.subsession = true;
+      if (state === "idle" && entry.stoppedAt !== undefined) item.stoppedAt = entry.stoppedAt;
+    }
+    out.push(item);
   }
   if (out.length > 1) out.sort((a, b) => (a.createdAt ?? Infinity) - (b.createdAt ?? Infinity));
   return out;
@@ -218,9 +225,13 @@ export function startedSessions(
 /// The chats chat `chatId` started that are not archived, as the session list gives them.
 export function spawnedSessions(sessions: readonly AcpmuxSessionEntry[], chatId: string): AcpmuxSessionEntry[] {
   // Among the chats another started only (sessionIndex.ts), not every listed chat.
-  return sessionIndex(sessions)
-    .of("started")
-    .filter((entry) => entry.spawnedBy === chatId && !entry.archived);
+  const started = sessionIndex(sessions).of("started");
+  const out: AcpmuxSessionEntry[] = [];
+  for (let i = 0; i < started.length; i += 1) {
+    const entry = started[i]!;
+    if (entry.spawnedBy === chatId && !entry.archived) out.push(entry);
+  }
+  return out;
 }
 
 /// The chats an offer's started tasks name, which their suggested tasks card draws.
@@ -247,9 +258,10 @@ export type StartedCache = Map<string, { key: string; row: AcpmuxRow }>;
 export function withStartedSessions(
   rows: readonly AcpmuxRow[],
   children: readonly StartedSession[],
-  cache: StartedCache = new Map(),
+  cache?: StartedCache,
 ): readonly AcpmuxRow[] {
   if (children.length === 0) return rows;
+  cache ??= new Map();
   // Each turn opens with its prompt; rows before the first prompt are a turn of their own. Turn 0
   // starts at row 0, turn `t` at `prompts[t - 1]`. The prompts and the summaries come from passes
   // that read only the rows a snapshot changed (conversation/prefixFlatMap.ts).
@@ -581,7 +593,11 @@ function mentionPattern(mentions: readonly SessionMention[]): BuiltMentionPatter
     }
     const rawNames = [...byText.keys()].sort((a, b) => b.length - a.length);
     const minLen = rawNames.length > 0 ? rawNames[rawNames.length - 1]!.length : 0;
-    const escaped = rawNames.map(escapeRegExp).join("|");
+    let escaped = "";
+    for (let i = 0; i < rawNames.length; i += 1) {
+      const part = escapeRegExp(rawNames[i]!);
+      escaped = i === 0 ? part : `${escaped}|${part}`;
+    }
     const pattern = new RegExp(
       `(?<![\\p{L}\\p{N}_\\-/:#?=@~.\\\\])(?:${escaped})(?![\\p{L}\\p{N}_\\-/:#?=@\\\\]|\\.[\\p{L}\\p{N}])`,
       "gu",

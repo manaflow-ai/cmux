@@ -7,6 +7,7 @@ import { valueOfRows, type SettingsState, type SettingsStore } from "./store";
 import { locale } from "./strings";
 
 /** Rows prepared per slice: a few tenths of a millisecond, so a key never waits long behind one. */
+const NOOP = () => {};
 const ROWS_PER_SLICE = 16;
 /** An idle period is used down to this much time left (ms), so a key that arrives meets an idle thread. */
 const IDLE_RESERVE_MS = 2;
@@ -60,7 +61,7 @@ export function usePreparedSearch(store: SettingsStore, devBuild: boolean, onPre
     const view = globalThis.window;
     if (!view) return;
     const doc = view.document;
-    let cancel: () => void = () => {};
+    let cancel: () => void = NOOP;
     let resume: (() => void) | undefined;
     let paused = false;
     let open = false;
@@ -77,7 +78,7 @@ export function usePreparedSearch(store: SettingsStore, devBuild: boolean, onPre
 
     const stopPass = () => {
       cancel();
-      cancel = () => {};
+      cancel = NOOP;
       end();
     };
 
@@ -104,7 +105,7 @@ export function usePreparedSearch(store: SettingsStore, devBuild: boolean, onPre
       const schedule = (delay: number, timer = !idle) => {
         if (isPageHidden(doc)) {
           paused = true;
-          cancel = () => {};
+          cancel = NOOP;
           return;
         }
         paused = false;
@@ -151,7 +152,7 @@ export function usePreparedSearch(store: SettingsStore, devBuild: boolean, onPre
       if (!open) return;
       if (hidden) {
         cancel();
-        cancel = () => {};
+        cancel = NOOP;
         paused = true;
       } else if (paused) {
         paused = false;

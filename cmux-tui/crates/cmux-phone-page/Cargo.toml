@@ -10,5 +10,8 @@ description = "The `phone-page` link service: an agent's `browser.page.*` verbs 
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 serde_json.workspace = true

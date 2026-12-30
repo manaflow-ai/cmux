@@ -14,15 +14,26 @@ import shutil
 import urllib.request
 import zipfile
 
-CACHE = os.path.expanduser("~/Library/Caches/cmux-ext-e2e/crx")
+def default_cache_dir():
+    explicit = os.environ.get("CMUX_EXT_E2E_CRX_CACHE", "").strip()
+    if explicit:
+        return explicit
+    shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip() or os.environ.get("CMUX_CI_CACHE_DIR", "").strip()
+    if shared:
+        return os.path.join(shared, "cmux-ext-e2e", "crx")
+    return os.path.expanduser("~/Library/Caches/cmux-ext-e2e/crx")
+
+
+CACHE = default_cache_dir()
 UPDATE_URL = ("https://clients2.google.com/service/update2/crx?response=redirect&prodversion=154.0.7000.0"
               "&acceptformat=crx2,crx3&x=id%3D{id}%26installsource%3Dondemand%26uc")
 
 
 def fetch(extension_id, refresh=False, source=None):
     """The Web Store CRX, or `source` (a CRX URL) for delisted extensions."""
-    os.makedirs(CACHE, exist_ok=True)
-    path = os.path.join(CACHE, extension_id + ".crx")
+    cache_dir = CACHE if CACHE != os.path.expanduser("~/Library/Caches/cmux-ext-e2e/crx") else default_cache_dir()
+    os.makedirs(cache_dir, exist_ok=True)
+    path = os.path.join(cache_dir, extension_id + ".crx")
     if refresh or not os.path.exists(path) or os.path.getsize(path) == 0:
         url = source or UPDATE_URL.format(id=extension_id)
         request = urllib.request.Request(url, headers={"user-agent": "Mozilla/5.0 Chrome/154.0"})
@@ -30,8 +41,10 @@ def fetch(extension_id, refresh=False, source=None):
             data = response.read()
         if not data.startswith(b"Cr24"):
             raise ValueError(f"not a CRX ({len(data)} bytes, HTTP {response.status})")
-        with open(path, "wb") as out:
+        tmp = f"{path}.part.{os.getpid()}"
+        with open(tmp, "wb") as out:
             out.write(data)
+        os.replace(tmp, path)
     return path
 
 

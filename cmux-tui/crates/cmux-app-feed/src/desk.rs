@@ -184,25 +184,38 @@ pub fn answer(
     let mut chosen: BTreeMap<String, Selection> = BTreeMap::new();
     for selection in selections {
         let (item, value) = target(selection, question)?;
-        let current = chosen.entry(item.id.clone()).or_default();
         let found =
             item.options.iter().find(|option| option.id == value || option.label == value).or_else(
                 || {
                     item.options.iter().find(|option| {
-                        same_ignoring_case(&option.id, &value)
-                            || same_ignoring_case(&option.label, &value)
+                        same_ignoring_case(&option.id, value)
+                            || same_ignoring_case(&option.label, value)
                     })
                 },
             );
         if let Some(found) = found {
+            let current = if let Some(existing) = chosen.get_mut(&item.id) {
+                existing
+            } else {
+                chosen.entry(item.id.clone()).or_default()
+            };
             if !current.option_ids.contains(&found.id) {
                 current.option_ids.push(found.id.clone());
             }
         } else if item.allows_other {
-            current.other = Some(match current.other.take() {
-                Some(other) => format!("{other}, {value}"),
-                None => value,
-            });
+            let current = if let Some(existing) = chosen.get_mut(&item.id) {
+                existing
+            } else {
+                chosen.entry(item.id.clone()).or_default()
+            };
+            match current.other.as_mut() {
+                Some(other) => {
+                    other.reserve(2usize.saturating_add(value.len()));
+                    other.push_str(", ");
+                    other.push_str(value);
+                }
+                None => current.other = Some(value.to_owned()),
+            }
         } else {
             let labels: Vec<&str> =
                 item.options.iter().map(|option| option.label.as_str()).collect();
@@ -217,9 +230,9 @@ pub fn answer(
 }
 
 fn target<'a>(
-    selection: &str,
+    selection: &'a str,
     question: &'a Question,
-) -> Result<(&'a QuestionItem, String), DeskError> {
+) -> Result<(&'a QuestionItem, &'a str), DeskError> {
     let names = |item: &'a QuestionItem| {
         [item.id.as_str(), item.prompt.as_str(), item.header.as_deref().unwrap_or("")]
     };
@@ -235,11 +248,11 @@ fn target<'a>(
             })
         });
         if let Some(item) = item {
-            return Ok((item, trim_inline(value).to_owned()));
+            return Ok((item, trim_inline(value)));
         }
     }
     match question.items.as_slice() {
-        [only] => Ok((only, trim_inline(selection).to_owned())),
+        [only] => Ok((only, trim_inline(selection))),
         _ => Err(DeskError::invalid(
             "This question has several items; give each selection as ITEM=CHOICE (the item's id, prompt or header)",
         )),

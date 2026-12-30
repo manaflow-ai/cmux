@@ -61,7 +61,9 @@ pub fn is_too_large(err: &anyhow::Error) -> bool {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Seals `file`, puts it in the store and checks the store has it. Answers the stub to commit. Changes

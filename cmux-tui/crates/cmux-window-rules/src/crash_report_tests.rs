@@ -263,3 +263,22 @@ fn the_wire_shapes() {
     );
     assert_eq!(serde_json::to_value(LogTarget::Folder).unwrap(), json!({"kind": "folder"}));
 }
+
+#[test]
+fn prune_partial_select_preserves_stable_tie_order_and_edge_stamps() {
+    let files: Vec<Listed> =
+        (0..120).map(|i| file(&format!("r-{i:03}.json"), Some(i / 5))).collect();
+    let dropped = prune(&files, 100);
+    assert_eq!(dropped.len(), 20);
+    let expected: Vec<String> = (0..20).map(|i| format!("r-{i:03}.json")).collect();
+    assert_eq!(dropped, expected);
+
+    // Edge-case stamp outside 0..=9999 uses fmt fallback identically.
+    let edge =
+        Stamp { year: 10000, month: 12, day: 31, hour: 23, minute: 59, second: 59, millis: 999 };
+    assert_eq!(stamp(&edge), "100001231-235959-999");
+
+    // Boundary check for 80 vs 81 chars (both ASCII and multibyte).
+    assert_eq!(notice_cause(&"é".repeat(80)), "é".repeat(80));
+    assert_eq!(notice_cause(&"a".repeat(81)), format!("{}…", "a".repeat(79)));
+}

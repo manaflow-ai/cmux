@@ -86,7 +86,7 @@ impl CompactDfa {
                     if low.is_ascii_lowercase() {
                         byte_class[low.to_ascii_uppercase() as usize] = cls;
                     }
-                    next_class += 1;
+                    next_class = next_class.wrapping_add(1);
                 }
             }
         }
@@ -109,9 +109,9 @@ impl CompactDfa {
                     if num_states >= usize::from(STATE_MASK) {
                         return None;
                     }
-                    let new_st = num_states as u16;
-                    num_states += 1;
-                    goto.resize(num_states * stride, 0);
+                    let new_st = u16::try_from(num_states).ok()?;
+                    num_states = num_states.wrapping_add(1);
+                    goto.resize(num_states.wrapping_mul(stride), 0);
                     outputs.push(Vec::new());
                     goto[slot] = new_st;
                     st = usize::from(new_st);
@@ -119,7 +119,7 @@ impl CompactDfa {
                     st = usize::from(next);
                 }
             }
-            outputs[st].push(pid as u16);
+            outputs[st].push(u16::try_from(pid).ok()?);
         }
 
         // BFS failure links + full DFA transition completion.
@@ -154,16 +154,16 @@ impl CompactDfa {
 
         // Pack outputs into CSR and set `MATCH_BIT` on every transition targeting a match state.
         let mut has_match = vec![false; num_states];
-        let mut out_offsets = Vec::with_capacity(num_states + 1);
+        let mut out_offsets = Vec::with_capacity(num_states.wrapping_add(1));
         let mut out_pats = Vec::new();
         for (st, outs) in outputs.into_iter().enumerate() {
-            out_offsets.push(out_pats.len() as u32);
+            out_offsets.push(u32::try_from(out_pats.len()).ok()?);
             if !outs.is_empty() {
                 has_match[st] = true;
                 out_pats.extend(outs);
             }
         }
-        out_offsets.push(out_pats.len() as u32);
+        out_offsets.push(u32::try_from(out_pats.len()).ok()?);
 
         for entry in &mut goto {
             if has_match[usize::from(*entry)] {
@@ -223,7 +223,7 @@ impl CompactDfa {
         on_match: &mut impl FnMut(usize, usize, usize),
     ) {
         let lo = self.out_offsets[st] as usize;
-        let hi = self.out_offsets[st + 1] as usize;
+        let hi = self.out_offsets[st.wrapping_add(1)] as usize;
         for &pid in &self.out_pats[lo..hi] {
             let pid_usize = usize::from(pid);
             let plen = usize::from(self.pat_lens[pid_usize]);
@@ -265,16 +265,20 @@ impl CompactDfa {
                             [usize::from(bc[b as usize]) & FAST_CLASS_MASK];
                         replay = usize::from(n & STATE_MASK);
                         if (n & MATCH_BIT) != 0 {
-                            self.emit_state(replay, base + k + 1, &mut on_match);
+                            self.emit_state(
+                                replay,
+                                base.wrapping_add(k).wrapping_add(1),
+                                &mut on_match,
+                            );
                         }
                     }
                 }
-                base += 4;
+                base = base.wrapping_add(4);
             }
             for &b in rem {
                 let n = rows[st & FAST_STATE_MASK][usize::from(bc[b as usize]) & FAST_CLASS_MASK];
                 st = usize::from(n & STATE_MASK);
-                base += 1;
+                base = base.wrapping_add(1);
                 if (n & MATCH_BIT) != 0 {
                     self.emit_state(st, base, &mut on_match);
                 }
@@ -284,7 +288,7 @@ impl CompactDfa {
         for &b in bytes {
             let n = self.step(st, b);
             st = usize::from(n & STATE_MASK);
-            base += 1;
+            base = base.wrapping_add(1);
             if (n & MATCH_BIT) != 0 {
                 self.emit_state(st, base, &mut on_match);
             }
@@ -309,14 +313,14 @@ impl CompactDfa {
             self.scan_with_positions(bytes, on_match);
             return;
         };
-        if len < 96 + overlap {
+        if len < 96usize.wrapping_add(overlap) {
             self.scan_with_positions(bytes, on_match);
             return;
         }
         let bc = &self.byte_class;
         let mid = len / 2;
         let s0_base = 0usize;
-        let s1_base = mid - overlap;
+        let s1_base = mid.wrapping_sub(overlap);
         let s0 = &bytes[0..mid];
         let s1 = &bytes[s1_base..len];
         let common = s0.len().min(s1.len());
@@ -355,16 +359,21 @@ impl CompactDfa {
             hit |= na3 | nb3;
 
             if (hit & MATCH_BIT) != 0 {
-                let off = idx * 4;
+                let off = idx.wrapping_mul(4);
                 self.replay_positions(p0, &[a0, a1, a2, a3], s0_base + off, &mut on_match);
-                self.replay_positions(p1, &[b0, b1, b2, b3], s1_base + off, &mut on_match);
+                self.replay_positions(
+                    p1,
+                    &[b0, b1, b2, b3],
+                    s1_base.wrapping_add(off),
+                    &mut on_match,
+                );
             }
         }
-        let chunk_bytes = c0.len() * 4;
+        let chunk_bytes = c0.len().wrapping_mul(4);
         st0 = self.replay_positions(st0, r0, s0_base + chunk_bytes, &mut on_match);
-        st1 = self.replay_positions(st1, r1, s1_base + chunk_bytes, &mut on_match);
+        st1 = self.replay_positions(st1, r1, s1_base.wrapping_add(chunk_bytes), &mut on_match);
         self.replay_positions(st0, &s0[common..], s0_base + common, &mut on_match);
-        self.replay_positions(st1, &s1[common..], s1_base + common, &mut on_match);
+        self.replay_positions(st1, &s1[common..], s1_base.wrapping_add(common), &mut on_match);
     }
 
     #[inline]
@@ -379,7 +388,7 @@ impl CompactDfa {
             let n = self.step(st, b);
             st = usize::from(n & STATE_MASK);
             if (n & MATCH_BIT) != 0 {
-                self.emit_state(st, base + k + 1, on_match);
+                self.emit_state(st, base.wrapping_add(k).wrapping_add(1), on_match);
             }
         }
         st
@@ -407,14 +416,14 @@ impl CompactDfa {
         };
         let bc = &self.byte_class;
 
-        if len >= 256 + overlap * 3 {
+        if len >= 256usize.wrapping_add(overlap.wrapping_mul(3)) {
             let q1 = len / 4;
             let q2 = len / 2;
-            let q3 = (len * 3) / 4;
+            let q3 = (len.wrapping_mul(3)) / 4;
             let s0 = &bytes[0..q1];
-            let s1 = &bytes[q1 - overlap..q2];
-            let s2 = &bytes[q2 - overlap..q3];
-            let s3 = &bytes[q3 - overlap..len];
+            let s1 = &bytes[q1.wrapping_sub(overlap)..q2];
+            let s2 = &bytes[q2.wrapping_sub(overlap)..q3];
+            let s3 = &bytes[q3.wrapping_sub(overlap)..len];
             let common = s0.len().min(s1.len()).min(s2.len()).min(s3.len());
 
             let (mut st0, mut st1, mut st2, mut st3) = (0usize, 0usize, 0usize, 0usize);
@@ -504,10 +513,10 @@ impl CompactDfa {
             return;
         }
 
-        if len >= 96 + overlap {
+        if len >= 96usize.wrapping_add(overlap) {
             let mid = len / 2;
             let s0 = &bytes[0..mid];
-            let s1 = &bytes[mid - overlap..len];
+            let s1 = &bytes[mid.wrapping_sub(overlap)..len];
             let common = s0.len().min(s1.len());
             let (mut st0, mut st1) = (0usize, 0usize);
             let (c0, r0) = s0[..common].as_chunks::<4>();
@@ -597,7 +606,7 @@ impl CompactDfa {
             st = usize::from(n & STATE_MASK);
             if (n & MATCH_BIT) != 0 {
                 let lo = self.out_offsets[st] as usize;
-                let hi = self.out_offsets[st + 1] as usize;
+                let hi = self.out_offsets[st.wrapping_add(1)] as usize;
                 for &pid in &self.out_pats[lo..hi] {
                     let pid_usize = usize::from(pid);
                     if seen.insert(pid_usize) {
@@ -676,15 +685,16 @@ impl KeywordPrefilter {
                 let mut seen_exact = 0u64;
                 for m in exact_ac.find_overlapping_iter(tail) {
                     let pat = m.pattern().as_usize();
-                    let bit = 1u64.checked_shl(pat as u32).unwrap_or(0);
+                    let bit =
+                        u32::try_from(pat).ok().and_then(|p| 1u64.checked_shl(p)).unwrap_or(0);
                     if bit != 0 && (seen_exact & bit) != 0 {
                         continue;
                     }
                     let Some(trigger) = self.exact_triggers.get(pat) else { continue };
-                    let abs_start = from + m.start();
+                    let abs_start = from.wrapping_add(m.start());
                     if trigger.word_boundary_before
                         && abs_start > 0
-                        && bytes.get(abs_start - 1).is_some_and(|&b| is_ascii_word(b))
+                        && bytes.get(abs_start.wrapping_sub(1)).is_some_and(|&b| is_ascii_word(b))
                     {
                         continue;
                     }

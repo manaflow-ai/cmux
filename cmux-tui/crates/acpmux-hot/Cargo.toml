@@ -15,6 +15,9 @@ workspace = true
 # wasmtime is not built. acpmux's `hot-modules` feature turns it on; no shipped build does.
 wasm = ["dep:wasmtime", "dep:arc-swap", "dep:sha2", "dep:hex", "dep:libc"]
 
+[lib]
+doctest = false
+
 [dependencies]
 arc-swap = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }

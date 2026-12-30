@@ -194,7 +194,7 @@ mod queue {
                         std::ptr::null(),
                         0,
                         events.as_mut_ptr(),
-                        events.len() as libc::c_int,
+                        libc::c_int::try_from(events.len()).unwrap_or(libc::c_int::MAX),
                         std::ptr::null(),
                     )
                 };
@@ -244,7 +244,9 @@ mod queue {
                 return Err(io::Error::last_os_error());
             }
             // SAFETY: fd is a fresh pidfd owned by nobody else.
-            let pidfd = unsafe { OwnedFd::from_raw_fd(fd as libc::c_int) };
+            let raw_fd =
+                libc::c_int::try_from(fd).map_err(|_| io::Error::other("pidfd out of range"))?;
+            let pidfd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
             let mut event = libc::epoll_event { events: libc::EPOLLIN as u32, u64: pid as u64 };
             // SAFETY: both descriptors are valid and event is a valid pointer.
             let result = unsafe {
@@ -267,7 +269,7 @@ mod queue {
                     libc::epoll_wait(
                         self.0.as_raw_fd(),
                         events.as_mut_ptr(),
-                        events.len() as libc::c_int,
+                        libc::c_int::try_from(events.len()).unwrap_or(libc::c_int::MAX),
                         -1,
                     )
                 };
@@ -282,7 +284,7 @@ mod queue {
                     events
                         .iter()
                         .take(usize::try_from(count).unwrap_or(0))
-                        .map(|event| event.u64 as u32),
+                        .filter_map(|event| u32::try_from(event.u64).ok()),
                 );
                 return Ok(());
             }

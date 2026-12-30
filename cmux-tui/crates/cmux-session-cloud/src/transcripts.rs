@@ -172,7 +172,7 @@ pub fn scan(home: &Path) -> Vec<Found> {
     for (agent, dir, depth) in SOURCES {
         walk(home, &home.join(dir), *depth, agent, &mut out);
     }
-    out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    out.sort_unstable_by(|a, b| a.rel.cmp(&b.rel));
     out
 }
 
@@ -182,8 +182,8 @@ fn walk(home: &Path, dir: &Path, depth: usize, agent: &'static str, out: &mut Ve
         let Ok(kind) = entry.file_type() else { continue };
         let path = entry.path();
         if kind.is_dir() {
-            if depth > 0 {
-                walk(home, &path, depth - 1, agent, out);
+            if let Some(next_depth) = depth.checked_sub(1) {
+                walk(home, &path, next_depth, agent, out);
             }
             continue;
         }
@@ -215,7 +215,7 @@ fn mtime_ms(meta: &std::fs::Metadata) -> u64 {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_millis() as u64)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Whether the transcript at `rel` belongs to session `sid`: Codex's `rollout-<time>-<sid>.jsonl`,
@@ -241,7 +241,7 @@ pub(crate) fn session_of_str(rel: &str) -> Option<&str> {
     if rel.starts_with(".codex/") {
         // rollout-2026-01-01T00-00-00-<uuid>: a uuid is the last 5 dash-separated groups.
         let (dash_idx, _) = name.rmatch_indices('-').nth(4)?;
-        return name.get(dash_idx + 1..);
+        return name.get(dash_idx.saturating_add(1)..);
     }
     // ~/.claude/projects/<cwd>/<sid>.jsonl or <cwd>/<sid>/subagents/agent-*.jsonl
     let mut parts = rel.split('/');
@@ -292,7 +292,7 @@ pub struct Report {
 impl Report {
     fn skip(&mut self, why: &str) {
         if let Some(count) = self.skipped.get_mut(why) {
-            *count += 1;
+            *count = count.saturating_add(1);
         } else {
             self.skipped.insert(why.to_owned(), 1);
         }
@@ -300,8 +300,8 @@ impl Report {
 
     fn record_agent(&mut self, agent: &str, bytes: u64) {
         if let Some(slot) = self.by_agent.get_mut(agent) {
-            slot.0 += 1;
-            slot.1 += bytes;
+            slot.0 = slot.0.saturating_add(1);
+            slot.1 = slot.1.saturating_add(bytes);
         } else {
             self.by_agent.insert(agent.to_owned(), (1, bytes));
         }
@@ -323,10 +323,11 @@ impl Report {
 /// The GC root the transcript copies register under: like [`Cloud::root_pair`], a hash of the
 /// key, with its own label so it never replaces the chat archives' tree.
 pub fn root_pair(cloud: &Cloud) -> String {
-    let id = crate::sha256_hex(
-        &[b"cmux-session-cloud transcripts root\0".as_slice(), cloud.key.id_material()].concat(),
-    );
-    format!("{}csh.{}", cloud.root_prefix, id.get(..32).unwrap_or(&id))
+    crate::root_pair_with_label(
+        &cloud.root_prefix,
+        b"cmux-session-cloud transcripts root\0",
+        cloud.key.id_material(),
+    )
 }
 
 /// Reads `entry`'s copy back from the store and checks it: the blob's address, then the
@@ -336,7 +337,8 @@ pub fn read_back(cloud: &Cloud, record: &Stub) -> anyhow::Result<Vec<u8>> {
     if crate::sha256_hex(&sealed) != record.blob {
         bail!("blob {} came back with other bytes", record.blob);
     }
-    let plain = seal::open(&cloud.key, &sealed, record.plain_bytes as usize)?;
+    let plain_len = usize::try_from(record.plain_bytes).context("plain_bytes overflows usize")?;
+    let plain = seal::open(&cloud.key, &sealed, plain_len)?;
     if plain.len() as u64 != record.plain_bytes || crate::sha256_hex(&plain) != record.plain_sha256
     {
         bail!("blob {} decrypted to other bytes than were copied", record.blob);
@@ -370,9 +372,10 @@ pub fn pass(
     let cutoff = policy.now_ms.saturating_sub(policy.older_than_ms);
     // Files to remove once every copy of this pass is in the ledger and the GC root.
     let mut to_remove: Vec<(Found, Entry, Option<String>)> = Vec::new();
+    let max_blob_u64 = u64::try_from(crate::store::MAX_BLOB).unwrap_or(u64::MAX);
     for found in scan(home) {
-        report.files += 1;
-        report.bytes += found.size;
+        report.files = report.files.saturating_add(1);
+        report.bytes = report.bytes.saturating_add(found.size);
         report.record_agent(found.agent, found.size);
         if stop() {
             report.skip("stopped");
@@ -391,17 +394,17 @@ pub fn pass(
         let remove = policy.delete_local && !kept;
         if dry_run {
             if current.is_some() {
-                report.unchanged += 1;
-            } else if found.size as usize > crate::store::MAX_BLOB {
+                report.unchanged = report.unchanged.saturating_add(1);
+            } else if found.size > max_blob_u64 {
                 report.skip("over 64 MiB");
                 continue;
             } else {
-                report.copied += 1;
-                report.copied_bytes += found.size;
+                report.copied = report.copied.saturating_add(1);
+                report.copied_bytes = report.copied_bytes.saturating_add(found.size);
             }
             if remove {
-                report.removed += 1;
-                report.removed_bytes += found.size;
+                report.removed = report.removed.saturating_add(1);
+                report.removed_bytes = report.removed_bytes.saturating_add(found.size);
                 report.list(&found.rel, found.size, "would remove");
             } else {
                 if kept && policy.delete_local {
@@ -416,7 +419,7 @@ pub fn pass(
         let Some(cloud) = cloud else { bail!("cloud history is off: no session-cloud.json") };
         let entry = match current {
             Some(entry) => {
-                report.unchanged += 1;
+                report.unchanged = report.unchanged.saturating_add(1);
                 if !remove {
                     if kept && policy.delete_local {
                         report.skip("kept");
@@ -433,9 +436,11 @@ pub fn pass(
                         mtime_ms: found.mtime_ms,
                         removed_at_ms: None,
                     };
-                    report.copied += 1;
-                    report.copied_bytes += entry.stub.plain_bytes;
-                    report.stored_bytes += entry.stub.stored_bytes;
+                    report.copied = report.copied.saturating_add(1);
+                    report.copied_bytes =
+                        report.copied_bytes.saturating_add(entry.stub.plain_bytes);
+                    report.stored_bytes =
+                        report.stored_bytes.saturating_add(entry.stub.stored_bytes);
                     report.list(&found.rel, found.size, "copied");
                     if remove {
                         changes.insert(found.rel.clone(), entry.clone());
@@ -448,7 +453,7 @@ pub fn pass(
                         continue;
                     }
                 }
-                Err(e) if e.to_string().contains("64 MiB") => {
+                Err(e) if crate::offload::is_too_large(&e) || e.to_string().contains("64 MiB") => {
                     report.skip("over 64 MiB");
                     continue;
                 }
@@ -504,8 +509,8 @@ pub fn pass(
         }
         match crate::offload::commit(&found.path, &entry.stub) {
             Ok(Some(bytes)) => {
-                report.removed += 1;
-                report.removed_bytes += bytes;
+                report.removed = report.removed.saturating_add(1);
+                report.removed_bytes = report.removed_bytes.saturating_add(bytes);
                 report.list(&found.rel, bytes, "removed");
                 // Only this file's row: a row a restore wrote since stays as it is.
                 let row = BTreeMap::from([(
@@ -564,7 +569,7 @@ fn restore_where(
 ) -> anyhow::Result<usize> {
     let _held = lock(state)?;
     let mut ledger = Ledger::load(state)?;
-    let mut back = 0;
+    let mut back = 0usize;
     let mut dirty = false;
     let mut first_error = None;
     for (rel, entry) in ledger.files.iter_mut() {
@@ -580,7 +585,7 @@ fn restore_where(
                     crate::write_durable(&stub_file, &serde_json::to_vec(&entry.stub)?)?;
                 }
                 crate::fetch::fetch_file(&stub_file, cloud)?;
-                back += 1;
+                back = back.saturating_add(1);
             }
             match std::fs::remove_file(&stub_file) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),

@@ -24,9 +24,9 @@ export class RowMemo<K extends object, V> {
   get(key: K): V | undefined {
     const young = this.#young.get(key);
     if (young !== undefined || this.#young.has(key)) return young;
-    if (!this.#old.has(key)) return undefined;
-    const old = this.#old.get(key) as V;
-    this.set(key, old);
+    const old = this.#old.get(key);
+    if (old === undefined && !this.#old.has(key)) return undefined;
+    this.set(key, old as V);
     return old;
   }
 
@@ -46,7 +46,13 @@ export class RowMemo<K extends object, V> {
 
   /// The value for `key`, computed once while the key stays in either generation.
   read(key: K, compute: (key: K) => V): V {
-    if (this.has(key)) return this.get(key) as V;
+    const young = this.#young.get(key);
+    if (young !== undefined || this.#young.has(key)) return young as V;
+    const old = this.#old.get(key);
+    if (old !== undefined || this.#old.has(key)) {
+      this.set(key, old as V);
+      return old as V;
+    }
     const value = compute(key);
     this.set(key, value);
     return value;

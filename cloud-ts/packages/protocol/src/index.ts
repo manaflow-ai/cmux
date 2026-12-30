@@ -73,7 +73,7 @@ export const SIZES: Record<MachineSize, { vcpu: number; memGiB: number; diskGiB:
  * `{ t: "raw" }`. `parent` is the tool call id of the subagent run an event belongs to.
  */
 export type ChatEvent =
-  | { t: "user"; text: string; id?: string; content?: PromptPart[]; steer?: boolean }
+  | { t: "user"; text: string; id?: string; submissionId?: string; content?: PromptPart[]; steer?: boolean }
   | { t: "text"; text: string; parent?: string; messageId?: string; raw?: unknown } // assistant text delta
   | { t: "thinking"; text: string; parent?: string; messageId?: string; raw?: unknown }
   | {
@@ -110,7 +110,7 @@ export type ChatEvent =
   | { t: "config"; options: SessionOptions } // model, effort and mode now, with their choices
   | { t: "usage"; usage: Usage; raw?: unknown }
   | { t: "info"; title?: string; raw?: unknown } // session info, e.g. the harness's title
-  | { t: "queue"; items: QueuedPrompt[] } // prompts waiting behind the running turn, replacing the last
+  | { t: "queue"; items: QueuedPrompt[]; leftIds?: string[] } // prompts waiting behind the running turn, replacing the last
   | { t: "resumed"; how: "resume" | "load" | "new"; reason: string } // the agent was restarted; "new" lost its context
   | { t: "raw"; kind: string; data: unknown } // an ACP update or notification with no mapping
   // While "starting", `detail` names the stage the start is in (a StartStage); on "error", the reason.
@@ -253,7 +253,7 @@ export type FromMachine =
 export type ToControl =
   | { op: "sub"; threadId: string; since?: number }
   | { op: "unsub"; threadId: string }
-  | { op: "prompt"; threadId: string; text: string; content?: PromptPart[]; steer?: boolean }
+  | { op: "prompt"; threadId: string; text: string; submissionId?: string; content?: PromptPart[]; steer?: boolean }
   | { op: "cancel"; threadId: string }
   | { op: "permission"; threadId: string; requestId: string; optionId: string }
   | { op: "config"; threadId: string; model?: string; effort?: Effort; mode?: PermissionMode; config?: Record<string, string> }
@@ -273,7 +273,7 @@ export type ToControl =
   | Ext;
 
 export type FromControl =
-  | { op: "snapshot"; threadId: string; events: StoredEvent[]; thread: ThreadInfo }
+  | { op: "snapshot"; promptReceipts?: true; threadId: string; events: StoredEvent[]; thread: ThreadInfo }
   | { op: "event"; threadId: string; e: StoredEvent }
   | { op: "thread"; thread: ThreadInfo }
   | { op: "machine"; machine: MachineInfo }
@@ -285,7 +285,7 @@ export type FromControl =
   // `repeats`: this control plane takes what is sent again with `wake: false` as the numbered input it is. One that does
   // not say so drops the number on the way, and the machine would type it a second time.
   | { op: "term.typed"; termId: string; w: string; at: number | null; repeats?: true }
-  | { op: "error"; message: string }
+  | { op: "error"; message: string; threadId?: string; submissionId?: string }
   | Ext;
 
 export type MachineInfo = {

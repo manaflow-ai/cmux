@@ -75,17 +75,32 @@ export function diffRevertSource(
   page: PageClient | null,
   ops: readonly string[] | undefined,
 ): DiffRevertSource | undefined {
-  if (!page) return undefined;
-  const call = (op: string, params: Record<string, unknown>) => page.call<unknown>(op, params);
-  const opsSet = ops && ops.length > 0 ? new Set(ops) : undefined;
-  const reverts =
-    opsSet !== undefined &&
-    opsSet.has(DIFF_REVERT_OPS.discard) &&
-    opsSet.has(DIFF_REVERT_OPS.discardHunk) &&
-    opsSet.has(DIFF_REVERT_OPS.undoDiscard);
-  const stages =
-    opsSet !== undefined && opsSet.has(DIFF_HUNK_STAGE_OPS.stage) && opsSet.has(DIFF_HUNK_STAGE_OPS.unstage);
+  if (!page || !ops || ops.length === 0) return undefined;
+  let mask = 0;
+  for (let i = 0; i < ops.length; i += 1) {
+    switch (ops[i]) {
+      case DIFF_REVERT_OPS.discard:
+        mask |= 1;
+        break;
+      case DIFF_REVERT_OPS.discardHunk:
+        mask |= 2;
+        break;
+      case DIFF_REVERT_OPS.undoDiscard:
+        mask |= 4;
+        break;
+      case DIFF_HUNK_STAGE_OPS.stage:
+        mask |= 8;
+        break;
+      case DIFF_HUNK_STAGE_OPS.unstage:
+        mask |= 16;
+        break;
+    }
+    if (mask === 31) break;
+  }
+  const reverts = (mask & 7) === 7;
+  const stages = (mask & 24) === 24;
   if (!reverts && !stages) return undefined;
+  const call = (op: string, params: Record<string, unknown>) => page.call<unknown>(op, params);
   const result: DiffRevertSource = {};
   if (reverts) {
     result.revert = {
@@ -127,12 +142,29 @@ export function hunkIndexAt(
   side: "additions" | "deletions",
   lineNumber: number,
 ): number | undefined {
-  const index = fileDiff.hunks.findIndex((hunk) =>
-    side === "additions"
-      ? lineNumber >= hunk.additionStart && lineNumber < hunk.additionStart + hunk.additionCount
-      : lineNumber >= hunk.deletionStart && lineNumber < hunk.deletionStart + hunk.deletionCount,
-  );
-  return index >= 0 ? index : undefined;
+  const hunks = fileDiff.hunks;
+  const len = hunks.length;
+  if (len === 0) return undefined;
+  const isAdd = side === "additions";
+  // Hunks are ordered by ascending line number; binary search for the last hunk starting <= lineNumber.
+  let lo = 0;
+  let hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const start = isAdd ? hunks[mid]!.additionStart : hunks[mid]!.deletionStart;
+    if (start <= lineNumber) lo = mid + 1;
+    else hi = mid;
+  }
+  let idx = lo - 1;
+  while (idx >= 0) {
+    const hunk = hunks[idx]!;
+    const start = isAdd ? hunk.additionStart : hunk.deletionStart;
+    const count = isAdd ? hunk.additionCount : hunk.deletionCount;
+    if (lineNumber >= start && lineNumber < start + count) return idx;
+    if (count > 0 || start < lineNumber) return undefined;
+    idx -= 1;
+  }
+  return undefined;
 }
 
 /**
@@ -148,7 +180,9 @@ export function hunkFirstChange(
   if (!hunk) return undefined;
   let additions = 0;
   let deletions = 0;
-  for (const content of hunk.hunkContent) {
+  const contents = hunk.hunkContent;
+  for (let i = 0; i < contents.length; i += 1) {
+    const content = contents[i]!;
     if (content.type === "context") {
       additions += content.lines;
       deletions += content.lines;
@@ -214,7 +248,9 @@ export function hunkLines(
   if (!hunk) return undefined;
   const lines: string[] = [];
   let changed = false;
-  for (const content of hunk.hunkContent) {
+  const contents = hunk.hunkContent;
+  for (let i = 0; i < contents.length; i += 1) {
+    const content = contents[i]!;
     if (content.type === "context") {
       for (let at = 0; at < content.lines; at += 1)
         lines.push(" " + bare(fileDiff.additionLines[content.additionLineIndex + at]));

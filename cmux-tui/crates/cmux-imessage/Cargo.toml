@@ -17,6 +17,9 @@ autotests = false
 default = ["reader"]
 reader = ["dep:rusqlite"]
 
+[lib]
+doctest = false
+
 [dependencies]
 rusqlite = { workspace = true, optional = true }
 serde = { workspace = true }

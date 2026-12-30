@@ -64,19 +64,19 @@ pub struct RepairTurns {
 
 impl RepairTurns {
     fn slot(n: u64) -> usize {
-        usize::try_from(n % KEPT as u64).unwrap_or(0)
+        usize::try_from(n.checked_rem(KEPT as u64).unwrap_or(0)).unwrap_or(0)
     }
 
     fn push(&mut self, turn: RepairState) {
         if let Some(slot) = self.kept.get_mut(Self::slot(self.count)) {
             *slot = turn;
         }
-        self.count += 1;
+        self.count = self.count.saturating_add(1);
     }
 
     /// Turn `n`, while it is kept.
     fn turn(&self, n: u64) -> Option<RepairState> {
-        (n < self.count && self.count - n <= KEPT as u64)
+        (n < self.count && self.count.saturating_sub(n) <= KEPT as u64)
             .then(|| self.kept.get(Self::slot(n)).copied())
             .flatten()
     }
@@ -106,7 +106,7 @@ impl RepairWatch {
         while self.read < turns.count {
             self.read = self.read.max(turns.count.saturating_sub(KEPT as u64));
             let turn = turns.turn(self.read);
-            self.read += 1;
+            self.read = self.read.saturating_add(1);
             if turn.is_some() {
                 return turn;
             }

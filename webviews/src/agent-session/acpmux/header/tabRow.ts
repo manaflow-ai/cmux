@@ -52,13 +52,20 @@ export function setTabRow(value: unknown, view: string | null = null): void {
   const nativeRowTools = raw.nativeRowTools === true;
   const current: TabRow =
     height > 0
-      ? {
-          height,
-          trailingInset: pixels(raw.trailingInset),
-          nativeRowTools,
-          soloTab: raw.soloTab === true,
-          ...(accessoryRoom === undefined ? {} : { accessoryRoom }),
-        }
+      ? accessoryRoom !== undefined
+        ? {
+            height,
+            trailingInset: pixels(raw.trailingInset),
+            nativeRowTools,
+            soloTab: raw.soloTab === true,
+            accessoryRoom,
+          }
+        : {
+            height,
+            trailingInset: pixels(raw.trailingInset),
+            nativeRowTools,
+            soloTab: raw.soloTab === true,
+          }
       : nativeRowTools
         ? { height: 0, trailingInset: 0, nativeRowTools: true }
         : NONE;

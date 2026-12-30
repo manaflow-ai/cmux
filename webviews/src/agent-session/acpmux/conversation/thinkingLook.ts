@@ -159,12 +159,15 @@ export function configureThinkingLook(values: Record<string, unknown> | undefine
   if (target) applyThinkingLook(target, next);
   if (same(next, current)) return;
   current = next;
-  if (listeners.size === 0) return;
-  if (listenersSnapshot === null) {
-    const snap: (() => void)[] = [];
-    for (const listener of listeners) snap.push(listener);
-    listenersSnapshot = snap;
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
   }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
   const snap = listenersSnapshot;
   for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }

@@ -16,6 +16,9 @@ autotests = false
 default = ["sqlite"]
 sqlite = ["dep:rusqlite"]
 
+[lib]
+doctest = false
+
 [dependencies]
 getrandom = { workspace = true }
 icu_normalizer = { workspace = true }

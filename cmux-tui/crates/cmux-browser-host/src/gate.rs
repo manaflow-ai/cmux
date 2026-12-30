@@ -723,8 +723,8 @@ impl VmHost for Gate {
     }
 
     fn native(&self, name: &str, call: Value) -> Result<Value, String> {
-        let op = call["op"].as_str().unwrap_or("");
-        let args = &call["args"];
+        let op = call.get("op").and_then(Value::as_str).unwrap_or("");
+        let args = call.get("args").unwrap_or(&Value::Null);
         match name {
             "secrets" => self.secrets_op(op, args),
             "policy" => self.policy_op(op, args),

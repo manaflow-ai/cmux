@@ -25,6 +25,7 @@ Consumers (rc/* and rc-dry/* runs of nightly.yml):
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import json
 import os
@@ -236,13 +237,16 @@ def try_record(api: reuse.Api, item: dict, key: str, source: str, env: dict[str,
     # A later rerun must not erase a successful checkpoint or vouch for a failed
     # producer. The manifest's attempt is immutable; the latest jobs view is not.
     attempt = manifest["run_attempt"]
-    page = api.json(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
-    check_producer_job(page, manifest, workflow_sha)
     query = urllib.parse.urlencode({"name": manifest["product_artifact"], "per_page": 10})
-    artifacts = [
-        a for a in api.json(f"actions/runs/{run_id}/artifacts?{query}").get("artifacts", [])
-        if a.get("name") == manifest["product_artifact"] and not a.get("expired")
-    ]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        page_fut = pool.submit(api.json, f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+        arts_fut = pool.submit(api.json, f"actions/runs/{run_id}/artifacts?{query}")
+        page = page_fut.result()
+        check_producer_job(page, manifest, workflow_sha)
+        artifacts = [
+            a for a in arts_fut.result().get("artifacts", [])
+            if a.get("name") == manifest["product_artifact"] and not a.get("expired")
+        ]
     if len(artifacts) != 1:
         raise reuse.Miss(f"run {run_id} has no unexpired {manifest['product_artifact']}")
     product_run = artifacts[0].get("workflow_run") or {}

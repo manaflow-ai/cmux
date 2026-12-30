@@ -885,3 +885,6 @@ mod checked_source_tests;
 #[cfg(test)]
 #[path = "sync_cli_drain_tests.rs"]
 mod drain_tests;
+
+#[cfg(test)]
+mod wave172_parity_tests;

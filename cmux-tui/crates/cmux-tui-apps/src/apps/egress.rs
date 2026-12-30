@@ -105,11 +105,9 @@ pub fn admit(
 pub fn host_granted(host: &str, grants: &BTreeSet<String>) -> bool {
     grants.iter().filter_map(|g| g.strip_prefix("net:")).any(|pattern| {
         match pattern.strip_prefix("*.") {
-            Some(domain) => {
-                host.len() > domain.len() + 1
-                    && host.ends_with(domain)
-                    && host.as_bytes()[host.len() - domain.len() - 1] == b'.'
-            }
+            Some(domain) => host
+                .strip_suffix(domain)
+                .is_some_and(|prefix| prefix.len() > 1 && prefix.ends_with('.')),
             None => host == pattern,
         }
     })

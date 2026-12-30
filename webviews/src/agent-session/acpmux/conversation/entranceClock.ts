@@ -57,14 +57,16 @@ function postAfterFrame(run: () => void): () => void {
   return cancel;
 }
 
+const NOOP = () => {};
+const SUBTREE_OPT = { subtree: true } as const;
+const WINDOW_FRAMES: Frames = {
+  request: (run) => requestAnimationFrame(() => run()),
+  cancel: (handle) => cancelAnimationFrame(handle),
+  post: postAfterFrame,
+};
+
 export const windowFrames = (): Frames | undefined =>
-  typeof requestAnimationFrame === "function"
-    ? {
-        request: (run) => requestAnimationFrame(() => run()),
-        cancel: (handle) => cancelAnimationFrame(handle),
-        post: postAfterFrame,
-      }
-    : undefined;
+  typeof requestAnimationFrame === "function" ? WINDOW_FRAMES : undefined;
 
 /// Whether `animation` is the row's own finite entrance.
 function isEntrance(animation: Animation): boolean {
@@ -82,13 +84,17 @@ export function holdEntranceForFirstFrame(
   frames: Frames | undefined = windowFrames(),
   subtree = false,
 ): () => void {
-  if (!frames || typeof row.getAnimations !== "function") return () => {};
-  return holdForFirstFrame(
-    row
-      .getAnimations(subtree ? { subtree: true } : undefined)
-      .filter((animation) => animation.playState === "running" && isEntrance(animation)),
-    frames,
-  );
+  if (!frames || typeof row.getAnimations !== "function") return NOOP;
+  const all = row.getAnimations(subtree ? SUBTREE_OPT : undefined);
+  let matched: Animation[] | undefined;
+  for (let i = 0; i < all.length; i += 1) {
+    const animation = all[i]!;
+    if (animation.playState === "running" && isEntrance(animation)) {
+      if (!matched) matched = [];
+      matched.push(animation);
+    }
+  }
+  return matched ? holdForFirstFrame(matched, frames) : NOOP;
 }
 
 /// Holds `animations` at time zero through the next frame's rendering and plays them from a task that
@@ -99,7 +105,7 @@ export function holdForFirstFrame(
   animations: readonly Animation[],
   frames: Frames | undefined = windowFrames(),
 ): () => void {
-  if (!frames || animations.length === 0) return () => {};
+  if (!frames || animations.length === 0) return NOOP;
   for (const animation of animations) {
     animation.pause();
     animation.currentTime = 0;
@@ -165,15 +171,21 @@ function timeOf(animation: Animation): number | null {
 /// One sample: finishes the row CSS animations that have not moved since the last sample, records
 /// the rest. Returns how many are still unfinished (and so still watched), and how many it finished.
 export function sampleStalledEntrances(doc: Document): { watching: number; finished: number } {
-  const watch = watches.get(doc) ?? { armed: false, seen: new WeakMap() };
-  watches.set(doc, watch);
-  const all = (doc as Document & { getAnimations?: () => Animation[] }).getAnimations?.() ?? [];
+  let watch = watches.get(doc);
+  if (!watch) {
+    watch = { armed: false, seen: new WeakMap() };
+    watches.set(doc, watch);
+  }
+  const all = (doc as Document & { getAnimations?: () => Animation[] }).getAnimations?.();
+  if (!all || all.length === 0) return { watching: 0, finished: 0 };
   let watching = 0;
   let finished = 0;
-  for (const animation of all) {
+  for (let i = 0; i < all.length; i += 1) {
+    const animation = all[i]!;
     if (!rowCssAnimation(animation)) continue;
     const now = timeOf(animation);
-    if (watch.seen.has(animation) && watch.seen.get(animation) === now) {
+    const prev = watch.seen.get(animation);
+    if ((prev !== undefined || watch.seen.has(animation)) && prev === now) {
       try {
         animation.finish();
         finished += 1;
@@ -196,8 +208,11 @@ export function watchStalledEntrances(
 ): void {
   if (!doc || typeof (doc as Document & { getAnimations?: unknown }).getAnimations !== "function") return;
   if (isPageHidden(doc)) return;
-  const watch = watches.get(doc) ?? { armed: false, seen: new WeakMap() };
-  watches.set(doc, watch);
+  let watch = watches.get(doc);
+  if (!watch) {
+    watch = { armed: false, seen: new WeakMap() };
+    watches.set(doc, watch);
+  }
   if (watch.armed) return;
   watch.armed = true;
   const tick = () => {

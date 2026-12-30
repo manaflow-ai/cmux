@@ -218,8 +218,9 @@ pub(crate) fn refusal_of(answer: &Value) -> FsRefusal {
 }
 
 pub(crate) fn revision_of(data: &Value) -> anyhow::Result<String> {
-    data["entry"]["revision"]
-        .as_str()
+    data.get("entry")
+        .and_then(|entry| entry.get("revision"))
+        .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| anyhow!("the write answered no revision"))
 }

@@ -48,6 +48,7 @@ recorded on merged PRs. Test: tests/test_ci_affected_tests.py.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -107,26 +108,80 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def git_path_records(root: Path, *args: str, check: bool = True) -> list[str]:
+    """Read Git's NUL-delimited path output without interpreting whitespace or quoting."""
+    result = subprocess.run(["git", "-C", str(root), *args], check=check, capture_output=True)
+    return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
+
+
 def split(items: list[str], shards: int) -> list[list[str]]:
     """Round-robin over at most `shards` parts, none empty, each in input order."""
     n = max(1, min(shards, len(items)))
     return [items[i::n] for i in range(n)]
 
 
+_SWIFT_PKG_PRUNE = frozenset({".build", "Tests", "Sources", ".git", ".swiftpm", "node_modules"})
+_NATIVE_LOCK_PRUNE = frozenset({"target", ".git", "node_modules", ".build"})
+
+
 def swift_test_targets(root: Path, package: str) -> list[str]:
     tests = root / package / "Tests"
-    return sorted(p.name for p in tests.iterdir() if p.is_dir()) if tests.is_dir() else []
+    try:
+        with os.scandir(tests) as entries:
+            return sorted(e.name for e in entries if e.is_dir())
+    except OSError:
+        return []
 
 
 def swift_packages(root: Path) -> list[str]:
-    found = []
-    for manifest in sorted((root / "Packages").glob("**/Package.swift")):
-        rel = manifest.parent.relative_to(root).as_posix()
-        if "/.build" in rel or "/Tests/" in rel or "/Sources/" in rel:
+    packages_dir = root / "Packages"
+    if not packages_dir.is_dir():
+        return []
+    found: list[str] = []
+    stack: list[tuple[str, str]] = [(str(packages_dir), "Packages")]
+    while stack:
+        cur_dir, rel = stack.pop()
+        has_manifest = False
+        subdirs: list[tuple[str, str]] = []
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if name == "Package.swift":
+                        if entry.is_file():
+                            has_manifest = True
+                        continue
+                    if name in _SWIFT_PKG_PRUNE:
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append((entry.path, f"{rel}/{name}"))
+        except OSError:
             continue
-        if swift_test_targets(root, rel):
+        if has_manifest and swift_test_targets(root, rel):
             found.append(rel)
-    return found
+        stack.extend(subdirs)
+    return sorted(found)
+
+
+def _native_cargo_locks(root: Path) -> list[str]:
+    native_dir = root / "Native"
+    if not native_dir.is_dir():
+        return []
+    locks: list[str] = []
+    stack: list[tuple[str, str]] = [(str(native_dir), "Native")]
+    while stack:
+        cur_dir, rel = stack.pop()
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if name == "Cargo.lock" and entry.is_file():
+                        locks.append(f"{rel}/{name}")
+                    elif name not in _NATIVE_LOCK_PRUNE and entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, f"{rel}/{name}"))
+        except OSError:
+            continue
+    return locks
 
 
 def web_tests(root: Path) -> list[str]:
@@ -137,8 +192,11 @@ def web_tests(root: Path) -> list[str]:
 def is_browser_test(root: Path, test: str) -> bool:
     """A test that launches a browser engine (requireBrowserLane, playwright) skips unless CMUX_BROWSER_TESTS=1."""
     path = root / focused_tests.WEB / test
-    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-    return "requireBrowserLane" in text or "playwright" in text
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    return b"requireBrowserLane" in raw or b"playwright" in raw
 
 
 def webviews_source_changed(files: list[str]) -> list[str]:
@@ -169,9 +227,9 @@ def tests_naming(root: Path, paths: list[str]) -> tuple[dict[str, list[str]], li
     python: set[str] = set()
     if not names:
         return {}, [], []
-    args = ["grep", "-l", "-F"] + [x for n in names for x in ("-e", n)]
-    out = subprocess.run(["git", "-C", str(root), *args, "--", "Packages/**/Tests/**/*.swift", focused_tests.WEB + "test", "tests"],
-                         capture_output=True, text=True).stdout.split()
+    args = ["grep", "-l", "-z", "-F"] + [x for n in names for x in ("-e", n)]
+    out = git_path_records(root, *args, "--", "Packages/**/Tests/**/*.swift",
+                           focused_tests.WEB + "test", "tests", check=False)
     for path in out:
         if path.startswith("tests/") and path.endswith(".py"):
             python.add(path)
@@ -196,9 +254,8 @@ def web_app_reached(root: Path, files: list[str]) -> list[str]:
     names |= {parent.as_posix() for p in outside for parent in PurePosixPath(p).parents if len(parent.parts) >= 3}
     names = sorted(names)
     if not reasons and names:
-        args = ["grep", "-l", "-F"] + [x for n in names for x in ("-e", n)]
-        reasons = subprocess.run(["git", "-C", str(root), *args, "--", WEB_APP + "tests"],
-                                 capture_output=True, text=True).stdout.split()[:3]
+        args = ["grep", "-l", "-z", "-F"] + [x for n in names for x in ("-e", n)]
+        reasons = git_path_records(root, *args, "--", WEB_APP + "tests", check=False)[:3]
     return reasons
 
 
@@ -270,8 +327,14 @@ class Planner:
             self.run_step("web", "web", "every webviews test, browser lane included (one step)", WEB_SCRIPT, "light", [],
                           env={"CMUX_BROWSER_TESTS": "1"})
             return
-        browser = [f for f in chosen if is_browser_test(self.root, f)]
-        plain = [f for f in chosen if f not in browser]
+        if len(chosen) > 8:
+            with ThreadPoolExecutor(max_workers=min(8, len(chosen))) as pool:
+                flags = list(pool.map(lambda f: is_browser_test(self.root, f), chosen))
+            browser = [f for f, is_b in zip(chosen, flags) if is_b]
+        else:
+            browser = [f for f in chosen if is_browser_test(self.root, f)]
+        browser_set = set(browser)
+        plain = [f for f in chosen if f not in browser_set]
         for label, picked, env in (("web", plain, {}), ("web-browser", browser, {"CMUX_BROWSER_TESTS": "1"})):
             if not picked:
                 continue
@@ -350,17 +413,27 @@ def extra_python(root: Path, files: list[str]) -> list[str]:
     two-level area (cmux-tui/scripts, scripts/cmux-next) as a changed file, or one that names a
     changed path or its distinctive basename."""
     tests = unregistered_python_tests(root)
+    files_set = set(files)
     areas = {area(f) for f in files if "/" in f}
-    names = {f: focused_tests.distinctive(f) for f in files}
-    out = []
-    for test in tests:
-        if test in files or area(test) in areas:
-            out.append(test)
-            continue
-        text = (root / test).read_text(encoding="utf-8", errors="replace")
-        if any(f in text or (n and n in text) for f, n in names.items()):
-            out.append(test)
-    return out
+    needles = tuple(dict.fromkeys(
+        s for f in files for s in (f, focused_tests.distinctive(f)) if s
+    ))
+    to_scan = [t for t in tests if t not in files_set and area(t) not in areas]
+    matched: set[str] = set()
+    if to_scan and needles:
+        def _matches_test(test: str) -> str | None:
+            try:
+                text = (root / test).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return None
+            return test if any(n in text for n in needles) else None
+
+        if len(to_scan) > 8:
+            with ThreadPoolExecutor(max_workers=min(8, len(to_scan))) as pool:
+                matched = {t for t in pool.map(_matches_test, to_scan) if t is not None}
+        else:
+            matched = {t for t in (_matches_test(x) for x in to_scan) if t is not None}
+    return [test for test in tests if test in files_set or area(test) in areas or test in matched]
 
 
 def rust_references(root: Path) -> set[str]:
@@ -368,16 +441,33 @@ def rust_references(root: Path) -> set[str]:
     (cargo_affected.py's crate_references; resolved against every folder up to cmux-tui/, since the
     anchor is the file's folder or its crate's) and the tree inputs (cmux-tui-tree-inputs.txt)."""
     refs = set(cargo_affected.tree_inputs(root, cargo_affected.WORKSPACE))
-    out = subprocess.run(["git", "-C", str(root), "grep", "-l", "-F", '"../', "--", f"{cargo_affected.WORKSPACE}/**/*.rs"],
-                         capture_output=True, text=True).stdout
-    found = [(path, literal.lstrip("/")) for path in out.split()
-             for literal in cargo_affected.RELATIVE_REF.findall((root / path).read_text(encoding="utf-8", errors="replace"))]
+    out = git_path_records(root, "grep", "-l", "-z", "-F", '"../', "--",
+                           f"{cargo_affected.WORKSPACE}/**/*.rs", check=False)
+
+    def _scan_rs(path: str) -> list[tuple[str, str]]:
+        try:
+            text = (root / path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+        return [(path, literal.lstrip("/")) for literal in cargo_affected.RELATIVE_REF.findall(text)]
+
+    if len(out) > 8:
+        with ThreadPoolExecutor(max_workers=min(8, len(out))) as pool:
+            found = [item for sub in pool.map(_scan_rs, out) for item in sub]
+    else:
+        found = [item for p in out for item in _scan_rs(p)]
+    exists_cache: dict[str, bool] = {}
     for path, literal in found:
         folder = PurePosixPath(path).parent
         while folder != PurePosixPath(".") and folder.as_posix() != cargo_affected.WORKSPACE:
             target = os.path.normpath(os.path.join(folder.as_posix(), literal))
-            if not target.startswith(("..", cargo_affected.WORKSPACE + "/")) and (root / target).exists():
-                refs.add(target)
+            if not target.startswith(("..", cargo_affected.WORKSPACE + "/")):
+                ex = exists_cache.get(target)
+                if ex is None:
+                    ex = (root / target).exists()
+                    exists_cache[target] = ex
+                if ex:
+                    refs.add(target)
             folder = folder.parent
     return refs
 
@@ -425,69 +515,82 @@ def everything_reasons(files: list[str], focused: dict, workspaces: set[str] = f
 
 def plan(root: Path, base: str, head: str, files: list[str] | None, shards: int, everything: bool) -> dict:
     if files is None:
-        files = sorted({line for line in git(root, "diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if line})
-    focused = focused_tests.plan(root, files)
-    workspaces = rust_workspaces(root, None if everything else files)
-    reasons = ["--all"] if everything else everything_reasons(files, focused, workspaces)
-    if reasons and not everything:
-        workspaces = rust_workspaces(root, None)
-    p = Planner(root, base, head, shards)
-    if files or reasons:
-        p.guards(bool(reasons))  # docs too: guards read docs (plans/*.md ratchets) as much as code
-    if reasons:
-        p.rust(everything=True)
-        p.swift({pkg: swift_test_targets(root, pkg) for pkg in swift_packages(root)}, "every Swift package test target")
-        p.web(None)
-        p.web_app("every web/ test")
-        p.python(None)
-        unregistered = unregistered_python_tests(root)
-        if unregistered:
-            p.not_run.append({"what": f"{len(unregistered)} Python tests outside the lane registry", "why": UNREGISTERED_WHY})
-        locks = {focused_tests.native_manifest(root, m.relative_to(root).as_posix()) or "" for m in root.glob("Native/**/Cargo.lock")}
-        p.native(sorted(locks - {""}), workspaces)
-    else:
-        if focused["cargo"]["changed"] or rust_may_read(root, files):
-            p.rust(everything=False)
-        targets: dict[str, list[str]] = {}
-        for item in focused["swift"]:
-            targets.setdefault(item["package"], []).append(item["filter"])
-        if focused["swift_deferred"]:
-            # focused_tests drops its whole Swift selection when it defers, dependents of a changed
-            # package included, so no subset is known to hold the dependent closure: every Swift
-            # package's every test target, as the everything plan runs them.
-            targets = {pkg: swift_test_targets(root, pkg) for pkg in swift_packages(root)}
-        web_python: list[str] = []
-        # Every changed doc or plans file, not only focused_tests' "docs" (those no Python test names): a
-        # Python test naming plans/cmux-next/actions.md took it out of "docs", and the Swift target that
-        # reads it (CmuxNextActionsTests) then ran in no plan.
-        named_swift, named_web, named_python = tests_naming(root, [f for f in files if focused_tests.is_doc(f)])
-        for pkg, names in named_swift.items():
-            targets.setdefault(pkg, []).extend(names)
-        p.swift({k: sorted(set(v)) for k, v in targets.items() if v}, focused["swift_deferred"] or "test targets that import a changed target")
-        if webviews_source_changed(files) or any(f.startswith(focused_tests.WEB) for f in focused.get("unmapped", [])):
+        files = sorted(set(git_path_records(root, "diff", "--name-only", "-z", "--no-renames", f"{base}...{head}")))
+    with ThreadPoolExecutor(max_workers=3) as top_pool:
+        f_focused = top_pool.submit(focused_tests.plan, root, files)
+        f_workspaces = top_pool.submit(rust_workspaces, root, None if everything else files)
+        f_ci_jobs = top_pool.submit(ci_jobs, root, base, head, None if everything else files)
+        focused = f_focused.result()
+        workspaces = f_workspaces.result()
+        reasons = ["--all"] if everything else everything_reasons(files, focused, workspaces)
+        if reasons and not everything:
+            workspaces = rust_workspaces(root, None)
+        p = Planner(root, base, head, shards)
+        if files or reasons:
+            p.guards(bool(reasons))  # docs too: guards read docs (plans/*.md ratchets) as much as code
+        if reasons:
+            p.rust(everything=True)
+            p.swift({pkg: swift_test_targets(root, pkg) for pkg in swift_packages(root)}, "every Swift package test target")
             p.web(None)
-            web_python = web_workflow_python_tests(root)
-        elif focused["web"] or named_web:
-            p.web([f["path"] for f in focused["web"]] + named_web)
-        if reached := web_app_reached(root, files):
-            p.web_app("web/ tests: " + ", ".join(reached))
-        lanes = python_lane_tests(root)
-        lane_paths = [item["path"] for item in focused["python"]]
-        if any(focused_tests.REGISTRY_FRAGMENT.fullmatch(f) for f in files):
-            # A registry change moves tests between lanes or changes how they run: the whole Linux lane.
-            lane_paths = None
-        if lane_paths is not None:
-            lane_paths += [t for t in web_python if lanes.get(t) == LINUX_PYTHON_LANE and t not in lane_paths]
-            lane_paths += [t for t in named_python if t not in lane_paths]  # p.python lists off-lane ones as not run
-        p.python(lane_paths)
-        extra = extra_python(root, files)
-        extra += [t for t in web_python + (lane_paths or []) if t not in lanes and t not in extra]
-        for test in extra:
-            p.not_run.append({"what": test, "why": UNREGISTERED_WHY})
-        p.native([item["manifest"] for item in focused["native"]], workspaces)
+            p.web_app("every web/ test")
+            p.python(None)
+            unregistered = unregistered_python_tests(root)
+            if unregistered:
+                p.not_run.append({"what": f"{len(unregistered)} Python tests outside the lane registry", "why": UNREGISTERED_WHY})
+            locks = {focused_tests.native_manifest(root, rel) or "" for rel in _native_cargo_locks(root)}
+            p.native(sorted(locks - {""}), workspaces)
+        else:
+            docs_changed = [f for f in files if focused_tests.is_doc(f)]
+            with ThreadPoolExecutor(max_workers=4) as sub_pool:
+                f_rust_read = None if focused["cargo"]["changed"] else sub_pool.submit(rust_may_read, root, files)
+                f_naming = sub_pool.submit(tests_naming, root, docs_changed)
+                f_web_app = sub_pool.submit(web_app_reached, root, files)
+                f_extra_py = sub_pool.submit(extra_python, root, files)
+                if focused["cargo"]["changed"] or (f_rust_read is not None and f_rust_read.result()):
+                    p.rust(everything=False)
+                named_swift, named_web, named_python = f_naming.result()
+                reached = f_web_app.result()
+                extra = f_extra_py.result()
+            targets: dict[str, list[str]] = {}
+            for item in focused["swift"]:
+                targets.setdefault(item["package"], []).append(item["filter"])
+            if focused["swift_deferred"]:
+                # focused_tests drops its whole Swift selection when it defers, dependents of a changed
+                # package included, so no subset is known to hold the dependent closure: every Swift
+                # package's every test target, as the everything plan runs them.
+                targets = {pkg: swift_test_targets(root, pkg) for pkg in swift_packages(root)}
+            web_python: list[str] = []
+            # Every changed doc or plans file, not only focused_tests' "docs" (those no Python test names): a
+            # Python test naming plans/cmux-next/actions.md took it out of "docs", and the Swift target that
+            # reads it (CmuxNextActionsTests) then ran in no plan.
+            for pkg, names in named_swift.items():
+                targets.setdefault(pkg, []).extend(names)
+            p.swift({k: sorted(set(v)) for k, v in targets.items() if v}, focused["swift_deferred"] or "test targets that import a changed target")
+            if webviews_source_changed(files) or any(f.startswith(focused_tests.WEB) for f in focused.get("unmapped", [])):
+                p.web(None)
+                web_python = web_workflow_python_tests(root)
+            elif focused["web"] or named_web:
+                p.web([f["path"] for f in focused["web"]] + named_web)
+            if reached:
+                p.web_app("web/ tests: " + ", ".join(reached))
+            lanes = python_lane_tests(root)
+            lane_paths = [item["path"] for item in focused["python"]]
+            if any(focused_tests.REGISTRY_FRAGMENT.fullmatch(f) for f in files):
+                # A registry change moves tests between lanes or changes how they run: the whole Linux lane.
+                lane_paths = None
+            if lane_paths is not None:
+                lane_paths += [t for t in web_python if lanes.get(t) == LINUX_PYTHON_LANE and t not in lane_paths]
+                lane_paths += [t for t in named_python if t not in lane_paths]  # p.python lists off-lane ones as not run
+            p.python(lane_paths)
+            extra = list(extra)
+            extra += [t for t in web_python + (lane_paths or []) if t not in lanes and t not in extra]
+            for test in extra:
+                p.not_run.append({"what": test, "why": UNREGISTERED_WHY})
+            p.native([item["manifest"] for item in focused["native"]], workspaces)
+        jobs_out = f_ci_jobs.result()
     return {"base": base, "head": head, "all": bool(reasons), "reasons": reasons, "files": files,
             "units": p.units, "not_run": p.not_run, "docs": focused.get("docs", []),
-            "ci_jobs": ci_jobs(root, base, head, None if everything else files)}
+            "ci_jobs": jobs_out}
 
 
 def ci_jobs(root: Path, base: str, head: str, files: list[str] | None) -> list[dict]:
@@ -497,6 +600,11 @@ def ci_jobs(root: Path, base: str, head: str, files: list[str] | None) -> list[d
     (cmux#45420 review P3-F2: it reported every job skipped)."""
     try:
         with affected_jobs.git_tree.GitTree(root, head) as tree, affected_jobs.git_tree.GitTree(root, base) as base_tree:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_head = pool.submit(tree.entries)
+                f_base = pool.submit(base_tree.entries)
+                f_head.result()
+                f_base.result()
             route = affected_jobs.route(tree, files, base_tree=base_tree)
     except affected_jobs.git_tree.Unreadable as why:
         return [{"workflow": "*", "job": "*", "run": True, "why": f"the graph could not be read: {why}"}]

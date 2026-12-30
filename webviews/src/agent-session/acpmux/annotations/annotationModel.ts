@@ -79,9 +79,14 @@ export type AttachmentRefusal = "limit" | "duplicate" | "size" | "unsupported" |
 
 /** The characters one file carries (its base64 bytes, text, or video poster/frames). */
 export function attachmentChars(attachment: Pick<AnnotationAttachment, "data" | "text" | "poster" | "video">): number {
-  const videoChars = attachment.video
-    ? attachment.video.poster.length + attachment.video.frames.reduce((sum, frame) => sum + frame.data.length, 0)
-    : (attachment.poster?.length ?? 0);
+  let videoChars = 0;
+  if (attachment.video) {
+    videoChars = attachment.video.poster.length;
+    const frames = attachment.video.frames;
+    for (let i = 0; i < frames.length; i += 1) videoChars += frames[i]!.data.length;
+  } else {
+    videoChars = attachment.poster?.length ?? 0;
+  }
   return (attachment.data?.length ?? 0) + (attachment.text?.length ?? 0) + videoChars;
 }
 
@@ -95,8 +100,13 @@ export function fittingAttachments(
   others = 0,
 ): { kept: AnnotationAttachment[]; refused: string[]; reasons: AttachmentRefusal[] } {
   let count = has.length;
-  let chars = others + has.reduce((sum, item) => sum + attachmentChars(item), 0);
-  const ids = new Set(has.map((item) => item.id));
+  let chars = others;
+  const ids = new Set<string>();
+  for (let i = 0; i < has.length; i += 1) {
+    const item = has[i]!;
+    chars += attachmentChars(item);
+    ids.add(item.id);
+  }
   const kept: AnnotationAttachment[] = [];
   const refused: string[] = [];
   const reasons: AttachmentRefusal[] = [];
@@ -131,7 +141,13 @@ export function annotationTag(annotation: Pick<ResponseAnnotation, "where">): st
   const where = annotation.where;
   if (!where) return null;
   if (where.kind === "browser") return where.selector || null;
-  const name = where.path.split("/").filter(Boolean).pop() ?? where.path;
+  let end = where.path.length;
+  while (end > 0 && where.path.charCodeAt(end - 1) === 47) end -= 1;
+  let name = where.path;
+  if (end > 0) {
+    const start = where.path.lastIndexOf("/", end - 1) + 1;
+    name = where.path.slice(start, end);
+  }
   const { startLine, endLine } = where;
   if (startLine === undefined) return name;
   return endLine !== undefined && endLine !== startLine ? `${name}:${startLine}-${endLine}` : `${name}:${startLine}`;
@@ -259,25 +275,36 @@ function heardStorage(event: StorageEvent) {
     const draft = drafts.get(session);
     // A words-only write (another pane's storage was full) left the bytes out, it did not remove
     // them: the crop and files this pane holds stay on the comment.
-    const held = new Map((draft?.annotations ?? []).map((item) => [item.id, item]));
-    const annotations = withinDraftCap(
-      (stored.get(session) ?? []).map((item) => {
-        if (!dropped.has(item.id)) {
-          unheld.delete(item.id);
-          return item;
-        }
-        const live = held.get(item.id);
-        if (!live || !holdsBytes(live)) {
-          unheld.add(item.id);
-          return item;
-        }
-        return {
-          ...item,
-          ...(live.image ? { image: live.image } : {}),
-          ...(live.attachments ? { attachments: live.attachments } : {}),
-        };
-      }),
-    );
+    let held: Map<string, ResponseAnnotation> | undefined;
+    if (dropped.size > 0 && draft?.annotations.length) {
+      held = new Map();
+      for (let i = 0; i < draft.annotations.length; i += 1) {
+        const item = draft.annotations[i]!;
+        held.set(item.id, item);
+      }
+    }
+    const storedList = stored.get(session) ?? [];
+    const hydrated: ResponseAnnotation[] = [];
+    for (let i = 0; i < storedList.length; i += 1) {
+      const item = storedList[i]!;
+      if (!dropped.has(item.id)) {
+        unheld.delete(item.id);
+        hydrated.push(item);
+        continue;
+      }
+      const live = held?.get(item.id);
+      if (!live || !holdsBytes(live)) {
+        unheld.add(item.id);
+        hydrated.push(item);
+        continue;
+      }
+      hydrated.push({
+        ...item,
+        ...(live.image ? { image: live.image } : {}),
+        ...(live.attachments ? { attachments: live.attachments } : {}),
+      });
+    }
+    const annotations = withinDraftCap(hydrated);
     if (sameAnnotations(draft?.annotations ?? [], annotations)) continue;
     drafts.set(session, { ...draft, annotations, editing: annotations.length ? draft?.editing : undefined });
     emit(session);
@@ -500,17 +527,24 @@ export function removeAnnotation(session: string, id: string) {
  *  files past it are left out, first come first kept. */
 export function withinDraftCap(annotations: ResponseAnnotation[]): ResponseAnnotation[] {
   let others = 0;
-  let changed = false;
-  const out = annotations.map((item) => {
-    if (!item.attachments?.length) return item;
+  let out: ResponseAnnotation[] | undefined;
+  for (let i = 0; i < annotations.length; i += 1) {
+    const item = annotations[i]!;
+    if (!item.attachments?.length) {
+      if (out) out.push(item);
+      continue;
+    }
     const { kept } = fittingAttachments([], item.attachments, others);
-    others += kept.reduce((sum, file) => sum + attachmentChars(file), 0);
-    if (kept.length === item.attachments.length) return item;
-    changed = true;
+    for (let j = 0; j < kept.length; j += 1) others += attachmentChars(kept[j]!);
+    if (kept.length === item.attachments.length) {
+      if (out) out.push(item);
+      continue;
+    }
+    if (!out) out = annotations.slice(0, i);
     const { attachments: _, ...rest } = item;
-    return kept.length ? { ...rest, attachments: kept } : rest;
-  });
-  return changed ? out : annotations;
+    out.push(kept.length ? { ...rest, attachments: kept } : rest);
+  }
+  return out ?? annotations;
 }
 
 /** Adds files to annotation `id`'s comment, as many as fit (`fittingAttachments`); the names of those
@@ -530,11 +564,12 @@ export function addAnnotationAttachments(
       reasons: attachments.map(() => "gone"),
       saved: true,
     };
-  const others = draft.annotations.reduce(
-    (sum, item) =>
-      item.id === id ? sum : sum + (item.attachments ?? []).reduce((total, file) => total + attachmentChars(file), 0),
-    0,
-  );
+  let others = 0;
+  for (let i = 0; i < draft.annotations.length; i += 1) {
+    const item = draft.annotations[i]!;
+    if (item.id === id || !item.attachments) continue;
+    for (let j = 0; j < item.attachments.length; j += 1) others += attachmentChars(item.attachments[j]!);
+  }
   const { kept, refused, reasons } = fittingAttachments(target.attachments ?? [], attachments, others);
   if (!kept.length) return { added: 0, refused, reasons, saved: true };
   const annotations = draft.annotations.map((item) =>
@@ -543,10 +578,10 @@ export function addAnnotationAttachments(
   write(session, { ...draft, annotations }, true);
   unheld.delete(id);
   // Whether the files will be in the record after a reload (past the storage budget the largest go out).
-  const stored = [...drafts.values()].reduce(
-    (sum, one) => sum + one.annotations.reduce((total, item) => total + bytesOf(item) + 400, 0),
-    0,
-  );
+  let stored = 0;
+  drafts.forEach((one) => {
+    for (let i = 0; i < one.annotations.length; i += 1) stored += bytesOf(one.annotations[i]!) + 400;
+  });
   return { added: kept.length, refused, reasons, saved: stored <= STORAGE_BUDGET_CHARS };
 }
 
@@ -603,7 +638,12 @@ export const MAX_MESSAGE_FILE_CHARS = 30 * 1024 * 1024;
 export function filesTooLargeForMessage(
   files: readonly Partial<Pick<AnnotationAttachment, "data" | "text">>[],
 ): boolean {
-  return files.reduce((sum, file) => sum + attachmentChars(file), 0) > MAX_MESSAGE_FILE_CHARS;
+  let total = 0;
+  for (let i = 0; i < files.length; i += 1) {
+    total += attachmentChars(files[i]!);
+    if (total > MAX_MESSAGE_FILE_CHARS) return true;
+  }
+  return false;
 }
 
 /** Takes file `attachmentId` off annotation `id`'s comment. */
@@ -637,12 +677,15 @@ export function clearAnnotations(session: string, ids?: ReadonlySet<string>) {
 export function restoreAnnotations(session: string, restored: readonly ResponseAnnotation[]) {
   if (!restored.length) return;
   const draft = annotationDraft(session);
-  const have = new Set(draft.annotations.map((item) => item.id));
-  write(
-    session,
-    { ...draft, annotations: [...draft.annotations, ...restored.filter((item) => !have.has(item.id))] },
-    true,
-  );
+  const have = new Set<string>();
+  const existing = draft.annotations;
+  for (let i = 0; i < existing.length; i += 1) have.add(existing[i]!.id);
+  const next = existing.slice();
+  for (let i = 0; i < restored.length; i += 1) {
+    const item = restored[i]!;
+    if (!have.has(item.id)) next.push(item);
+  }
+  write(session, { ...draft, annotations: next }, true);
 }
 
 // ---- Annotations made in a viewer -------------------------------------------------------------
@@ -680,13 +723,23 @@ export function applyViewerAnnotation(session: string, change: ViewerAnnotationC
     applyViewerAnnotation(session, { op: "put", annotation: change.annotation });
     const composer = composers.get(session);
     if (!composer) return;
-    const named = new Set(change.with ?? []);
+    const named = change.with?.length ? new Set(change.with) : undefined;
     const after = annotationDraft(session).annotations;
-    const others = after.filter((item) => named.has(item.id) && item.id !== change.annotation.id);
+    const sent: ResponseAnnotation[] = [];
+    let primary: ResponseAnnotation | undefined;
+    for (let i = 0; i < after.length; i += 1) {
+      const item = after[i]!;
+      if (item.id === change.annotation.id) {
+        if (!primary) primary = item;
+      } else if (named?.has(item.id)) {
+        sent.push(item);
+      }
+    }
     // The draft's copy: the put kept the files the chat holds for it.
-    const sent = [...others, after.find((item) => item.id === change.annotation.id) ?? change.annotation];
+    sent.push(primary ?? change.annotation);
     composer.send(sent, () => {
-      const removed = new Set(sent.map((item) => item.id));
+      const removed = new Set<string>();
+      for (let i = 0; i < sent.length; i += 1) removed.add(sent[i]!.id);
       const current = annotationDraft(session);
       const annotations = current.annotations.filter((item) => !removed.has(item.id));
       const editing = current.editing && removed.has(current.editing.id) ? undefined : current.editing;
@@ -715,9 +768,15 @@ export function viewerAnnotations(
 ): (ResponseAnnotation & { number: number })[] {
   // Each keeps its number in the whole draft, the one the agent reads, so a viewer's marker shows it.
   // A crop and files stay in the chat: the viewers need the place and the number, not the bytes.
-  return numberedAnnotations(draft.annotations, session).flatMap(({ image: _, attachments: __, ...item }) =>
-    item.where ? [item] : [],
-  );
+  const numbered = numberedAnnotations(draft.annotations, session);
+  const out: (ResponseAnnotation & { number: number })[] = [];
+  for (let i = 0; i < numbered.length; i += 1) {
+    const entry = numbered[i]!;
+    if (!entry.where) continue;
+    const { image: _, attachments: __, ...item } = entry;
+    out.push(item);
+  }
+  return out;
 }
 
 export function openAnnotationEditor(session: string, editing: AnnotationEditing | undefined) {
@@ -961,12 +1020,14 @@ export function parseAnnotatedPrompt(text: string): AnnotatedPrompt | undefined 
     return undefined;
   }
   if (!Array.isArray(items)) return undefined;
-  const annotations = items.flatMap((item) => {
+  const annotations: ResponseAnnotation[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
     const annotation = annotationOf(item);
-    if (!annotation) return [];
+    if (!annotation) continue;
     if (Number.isSafeInteger(item.index) && item.index > 0) annotation.number = item.index;
-    return [annotation];
-  });
+    annotations.push(annotation);
+  }
   let at = close + ANNOTATIONS_CLOSE.length + 1;
   while (at < start.length && /\s/.test(start[at]!)) at++;
   if (start.startsWith(REQUEST_HEADING, at)) {
@@ -974,7 +1035,10 @@ export function parseAnnotatedPrompt(text: string): AnnotatedPrompt | undefined 
     while (start[at] === " " || start[at] === "\t") at++;
     if (start[at] === "\n") at++;
   }
-  return { annotations, request: start.slice(at).replace(/\n$/, ""), requestStart: at + lead };
+  const rawRequest = start.slice(at);
+  const request =
+    rawRequest.length > 0 && rawRequest.charCodeAt(rawRequest.length - 1) === 10 ? rawRequest.slice(0, -1) : rawRequest;
+  return { annotations, request, requestStart: at + lead };
 }
 
 /** A sent row with its annotations block taken out of its text and text parts (the bubble's words). */
@@ -986,21 +1050,34 @@ export function withoutAnnotationsRow<
   let changed = text !== row.text;
   // A paste's range counts from the sent text's start: it moves back by the block taken out.
   const shift = parsed?.requestStart ?? 0;
-  const pasted =
-    parsed && row.pasted
-      ? row.pasted.flatMap((range) => {
-          const start = range.start - shift;
-          const end = Math.min(range.end - shift, parsed.request.length);
-          return end > 0 && end > start ? [{ start: Math.max(0, start), end }] : [];
-        })
-      : undefined;
-  const parts = row.inlineParts?.flatMap((part) => {
-    if (part.kind !== "text" || typeof part.text !== "string") return [part];
-    const kept = withoutAnnotationsBlock(part.text);
-    if (kept === part.text) return [part];
-    changed = true;
-    return kept ? [{ ...part, text: kept }] : [];
-  });
+  let pasted: PasteRange[] | undefined;
+  if (parsed && row.pasted) {
+    pasted = [];
+    for (let i = 0; i < row.pasted.length; i += 1) {
+      const range = row.pasted[i]!;
+      const start = range.start - shift;
+      const end = Math.min(range.end - shift, parsed.request.length);
+      if (end > 0 && end > start) pasted.push({ start: Math.max(0, start), end });
+    }
+  }
+  let parts: { kind: string; text?: string }[] | undefined;
+  if (row.inlineParts) {
+    parts = [];
+    for (let i = 0; i < row.inlineParts.length; i += 1) {
+      const part = row.inlineParts[i]!;
+      if (part.kind !== "text" || typeof part.text !== "string") {
+        parts.push(part);
+        continue;
+      }
+      const kept = withoutAnnotationsBlock(part.text);
+      if (kept === part.text) {
+        parts.push(part);
+        continue;
+      }
+      changed = true;
+      if (kept) parts.push({ ...part, text: kept });
+    }
+  }
   if (!changed) return row;
   return {
     ...row,
@@ -1038,7 +1115,11 @@ function sessionKey(session?: string): string {
 }
 
 function allPending(): ResponseAnnotation[] {
-  return [...pendingSent.values()].flat();
+  const out: ResponseAnnotation[] = [];
+  for (const list of pendingSent.values()) {
+    for (let i = 0; i < list.length; i += 1) out.push(list[i]!);
+  }
+  return out;
 }
 
 /** Gives pending annotations the numbers the person and agent share. Draft items follow outstanding sent items. */
@@ -1047,40 +1128,73 @@ export function numberedAnnotations(
   session?: string,
   extend = true,
 ): (ResponseAnnotation & { number: number })[] {
-  const pending = pendingSent.get(sessionKey(session)) ?? [];
-  const numbers = new Map(pending.map((annotation) => [annotation.id, annotation.number]));
-  let next = extend ? (pending.at(-1)?.number ?? 0) + 1 : 1;
-  return annotations.map((annotation) => ({
-    ...annotation,
-    number: extend
-      ? (numbers.get(annotation.id) ?? next++)
-      : (annotation.number ?? sentById.get(annotation.id)?.index ?? next++),
-  }));
+  const pending = extend ? pendingSent.get(sessionKey(session)) : undefined;
+  let numbers: Map<string, number> | undefined;
+  if (pending && pending.length > 0) {
+    numbers = new Map();
+    for (let i = 0; i < pending.length; i += 1) {
+      const item = pending[i]!;
+      numbers.set(item.id, item.number);
+    }
+  }
+  let next = pending && pending.length > 0 ? pending[pending.length - 1]!.number + 1 : 1;
+  const out: (ResponseAnnotation & { number: number })[] = [];
+  for (let i = 0; i < annotations.length; i += 1) {
+    const annotation = annotations[i]!;
+    out.push({
+      ...annotation,
+      number: extend
+        ? (numbers?.get(annotation.id) ?? next++)
+        : (annotation.number ?? sentById.get(annotation.id)?.index ?? next++),
+    });
+  }
+  return out;
 }
 
 /** The running numbers a chip names, as runs: [2, 3, 4] reads "2–4", [2, 5] "2, 5", [1, 2, 3, 5] "1–3, 5". */
 export function annotationNumberRuns(numbers: readonly number[]): string {
-  const sorted = [...new Set(numbers)].sort((a, b) => a - b);
-  const runs: string[] = [];
-  for (let start = 0; start < sorted.length;) {
-    let end = start;
-    while (end + 1 < sorted.length && sorted[end + 1] === sorted[end] + 1) end++;
-    runs.push(end > start ? `${sorted[start]}\u2013${sorted[end]}` : `${sorted[start]}`);
-    start = end + 1;
+  if (numbers.length === 0) return "";
+  if (numbers.length === 1) return `${numbers[0]}`;
+  const sorted = numbers.slice().sort((a, b) => a - b);
+  let out = "";
+  let i = 0;
+  while (i < sorted.length) {
+    const first = sorted[i]!;
+    let last = first;
+    i += 1;
+    while (i < sorted.length) {
+      const cur = sorted[i]!;
+      if (cur === last) {
+        i += 1;
+        continue;
+      }
+      if (cur === last + 1) {
+        last = cur;
+        i += 1;
+        continue;
+      }
+      break;
+    }
+    if (out) out += ", ";
+    out += last > first ? `${first}\u2013${last}` : `${first}`;
   }
-  return runs.join(", ");
+  return out;
+}
+
+function subscribePending(listener: () => void) {
+  pendingListeners.add(listener);
+  return () => {
+    pendingListeners.delete(listener);
+  };
+}
+
+function getPendingVersion(): number {
+  return pendingVersion;
 }
 
 /** Re-renders when pending annotation numbers change. */
 export function useAnnotationNumberVersion(): number {
-  return useSyncExternalStore(
-    (listener) => {
-      pendingListeners.add(listener);
-      return () => void pendingListeners.delete(listener);
-    },
-    () => pendingVersion,
-    () => pendingVersion,
-  );
+  return useSyncExternalStore(subscribePending, getPendingVersion, getPendingVersion);
 }
 
 function emitPending() {
@@ -1093,23 +1207,39 @@ export function trackSentAnnotations(session: string | undefined, annotations: r
   if (!annotations.length) return;
   const key = sessionKey(session);
   const current = pendingSent.get(key) ?? [];
-  const ids = new Set(current.map((annotation) => annotation.id));
-  const added = numberedAnnotations(
-    annotations.filter((annotation) => !ids.has(annotation.id)),
-    session,
-  );
-  if (!added.length) return;
-  pendingSent.set(key, [...current, ...added]);
+  let fresh: readonly ResponseAnnotation[];
+  if (current.length === 0) {
+    fresh = annotations;
+  } else {
+    const ids = new Set<string>();
+    for (let i = 0; i < current.length; i += 1) ids.add(current[i]!.id);
+    const filtered: ResponseAnnotation[] = [];
+    for (let i = 0; i < annotations.length; i += 1) {
+      const annotation = annotations[i]!;
+      if (!ids.has(annotation.id)) filtered.push(annotation);
+    }
+    fresh = filtered;
+  }
+  if (!fresh.length) return;
+  const added = numberedAnnotations(fresh, session);
+  pendingSent.set(key, current.length ? [...current, ...added] : added);
   rememberSentAnnotations(added);
   emitPending();
 }
 
 /** Removes annotations from the pending sequence when an accepted send later fails. */
 export function untrackSentAnnotations(session: string | undefined, annotations: readonly ResponseAnnotation[]) {
-  const ids = new Set(annotations.map((annotation) => annotation.id));
+  if (!annotations.length) return;
   const key = sessionKey(session);
-  const current = pendingSent.get(key) ?? [];
-  const next = current.filter((annotation) => !ids.has(annotation.id));
+  const current = pendingSent.get(key);
+  if (!current?.length) return;
+  const ids = new Set<string>();
+  for (let i = 0; i < annotations.length; i += 1) ids.add(annotations[i]!.id);
+  const next: (ResponseAnnotation & { number: number })[] = [];
+  for (let i = 0; i < current.length; i += 1) {
+    const item = current[i]!;
+    if (!ids.has(item.id)) next.push(item);
+  }
   if (next.length === current.length) return;
   if (next.length) pendingSent.set(key, next);
   else pendingSent.delete(key);
@@ -1140,29 +1270,34 @@ export function markAnnotationAnswered(index: number, id?: string) {
  *  before its prompt's bubble (a cold open) hears it and draws its card then. */
 export function rememberSentAnnotations(annotations: readonly ResponseAnnotation[]) {
   let added = false;
-  annotations.forEach((annotation, index) => {
-    if (sentById.get(annotation.id)?.annotation.text !== annotation.text) added = true;
+  for (let index = 0; index < annotations.length; index += 1) {
+    const annotation = annotations[index]!;
     const existing = sentById.get(annotation.id);
+    if (existing?.annotation.text !== annotation.text) added = true;
     const number = annotation.number ?? existing?.index ?? index + 1;
     sentById.set(annotation.id, { annotation, index: number });
     sentByNumber.set(number, annotation);
-  });
+  }
   if (annotations.length) lastSent = annotations;
   if (!added) return;
   sentVersion++;
   for (const listener of sentListeners) listener();
 }
 
+function subscribeSent(listener: () => void) {
+  sentListeners.add(listener);
+  return () => {
+    sentListeners.delete(listener);
+  };
+}
+
+function getSentVersion(): number {
+  return sentVersion;
+}
+
 /** Re-renders when a sent prompt's annotations are noted; the version number. */
 export function useSentAnnotationsVersion(): number {
-  return useSyncExternalStore(
-    (listener) => {
-      sentListeners.add(listener);
-      return () => void sentListeners.delete(listener);
-    },
-    () => sentVersion,
-    () => sentVersion,
-  );
+  return useSyncExternalStore(subscribeSent, getSentVersion, getSentVersion);
 }
 
 /** The sent annotation a reply's marker names: by id, else by its one-based place in the latest list. */

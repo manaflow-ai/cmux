@@ -65,4 +65,19 @@ run
 [[ "$status" != 0 ]] || fail "a checksum mismatch must fail: $out"
 [[ ! -s "$TMP/runner/path" ]] || fail "a refused download must not reach GITHUB_PATH"
 
+# When TOOLCHAIN_BUN_STORE is unset on a fleet runner with CI_SHARED_CACHE_DIR, private-bun reuses
+# $CI_SHARED_CACHE_DIR/cmux-toolchains/bun across ephemeral $HOME steps without downloading.
+mkdir -p "$TMP/ci-shared/cmux-toolchains/bun/9.9.9" "$TMP/ephem-home"
+shim "$TMP/ci-shared/cmux-toolchains/bun/9.9.9/bun" 9.9.9
+rm -rf "$TMP/runner" && mkdir -p "$TMP/runner" && : > "$TMP/runner/path" && : > "$TMP/runner/env"
+set +e
+out="$(env -u TOOLCHAIN_BUN_STORE HOME="$TMP/ephem-home" CI_SHARED_CACHE_DIR="$TMP/ci-shared" \
+  PATH="$TMP/shared:$PATH" RUNNER_TEMP="$TMP/runner" GITHUB_PATH="$TMP/runner/path" GITHUB_ENV="$TMP/runner/env" \
+  BUN_TMPDIR= CMUX_BUN_RELEASE_BASE="file://$TMP/does-not-exist" \
+  bash "$src/scripts/cmux-next/private-bun.sh" 2>&1)"
+status=$?
+set -e
+[[ "$status" == 0 ]] || fail "CI_SHARED_CACHE_DIR bun store must satisfy the pin offline (exit $status): $out"
+[[ "$("$(private)/bun" --version)" == 9.9.9 ]] || fail "the CI_SHARED_CACHE_DIR stored bun must be installed"
+
 echo "private-bun tests: ok"

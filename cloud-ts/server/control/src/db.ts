@@ -125,7 +125,10 @@ export class Store {
  */
 export function compact(events: StoredEvent[]): StoredEvent[] {
   const out: StoredEvent[] = [];
-  for (const e of events) {
+  // Only the final queue needs its text. Keep one ID per prompt that was in
+  // the run but has since left: it may have been removed or be about to start.
+  let queued: Set<string> | undefined;
+  for (const [i, e] of events.entries()) {
     const last = out[out.length - 1];
     const a = last?.ev;
     const b = e.ev;
@@ -137,7 +140,18 @@ export function compact(events: StoredEvent[]): StoredEvent[] {
     else if (b.t === "tool_output" && a.t === "tool_output" && a.id === b.id && a.terminalId === b.terminalId) merged = { ...a, data: a.data + b.data };
     else if (b.t === "usage" && a.t === "usage" && a.raw === undefined && b.raw === undefined) merged = { t: "usage", usage: { ...a.usage, ...b.usage } };
     else if (b.t === "plan" && a.t === "plan" && a.parent === b.parent) merged = b;
-    else if ((b.t === "queue" || b.t === "commands" || b.t === "config") && a.t === b.t) merged = b;
+    else if (b.t === "queue" && a.t === "queue") {
+      queued ??= new Set();
+      for (const item of a.items) queued.add(item.id);
+      for (const id of a.leftIds ?? []) queued.add(id);
+      merged = b;
+      if (events[i + 1]?.ev.t !== "queue") {
+        for (const id of b.leftIds ?? []) queued.add(id);
+        for (const item of b.items) queued.delete(item.id);
+        if (queued.size) merged = { ...b, leftIds: [...queued] };
+        queued = undefined;
+      }
+    } else if ((b.t === "commands" || b.t === "config") && a.t === b.t) merged = b;
     if (merged) out[out.length - 1] = { seq: e.seq, ts: e.ts, ev: merged };
     else out.push(e);
   }
