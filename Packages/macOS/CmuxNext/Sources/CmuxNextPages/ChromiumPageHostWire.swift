@@ -13,10 +13,13 @@ nonisolated struct ChromiumPageHostWire {
         /// Nil unless `event` is a `Runtime.bindingCalled` message.
         init?(event: String) {
             guard DevToolsMessageHead(json: event).method == "Runtime.bindingCalled",
-                  let message = ChromiumPageHostWire.object(event), message["method"] as? String == "Runtime.bindingCalled",
-                  let params = message["params"] as? [String: Any],
-                  let name = params["name"] as? String, let payload = params["payload"] as? String,
-                  let context = params["executionContextId"] as? Int
+                  let root = try? JSONValue.parse(utf8: event),
+                  case .object(let message) = root,
+                  message["method"]?.stringValue == "Runtime.bindingCalled",
+                  case .object(let params)? = message["params"],
+                  let name = params["name"]?.stringValue,
+                  let payload = params["payload"]?.stringValue,
+                  let context = params["executionContextId"]?.intValue
             else { return nil }
             self.name = name
             self.payload = payload
@@ -29,20 +32,30 @@ nonisolated struct ChromiumPageHostWire {
         var name: String
         /// Set for the replying handler.
         var seq: Int?
-        var body: Any
+        private let bodyValue: JSONValue
+        /// Lazily bridges ``bodyValue`` to Foundation objects only for fire-and-forget callers or tests;
+        /// replying page calls read ``json`` directly without allocating `NSDictionary`/`NSArray` graphs.
+        var body: Any { bodyValue.foundationObject }
         /// The replying handler's envelope as the router reads it, made here with the parse (off the main
         /// actor, ``ChromiumPageHostBridge``): the main actor converts nothing of a page call's payload.
         var json: JSONValue?
 
         init?(payload: String) {
-            guard let object = ChromiumPageHostWire.object(payload), let name = object["name"] as? String,
+            guard let root = try? JSONValue.parse(utf8: payload),
+                  case .object(let object) = root,
+                  let name = object["name"]?.stringValue,
                   let body = object["body"] else { return nil }
-            let seq = object["seq"] as? Int
+            let seq = object["seq"]?.intValue
             if let seq, seq <= 0 { return nil }
             self.name = name
             self.seq = seq
-            self.body = body
-            json = seq == nil ? nil : JSONValue(foundation: body)
+            self.bodyValue = body
+            json = seq == nil ? nil : body
+        }
+
+        @MainActor func pageHostMessage(sender: Sender) -> PageHostMessage {
+            if let json { return PageHostMessage(frameURL: sender.url, isMainFrame: sender.isTop, json: json) }
+            return PageHostMessage(frameURL: sender.url, isMainFrame: sender.isTop, body: body, json: nil)
         }
     }
 

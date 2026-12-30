@@ -51,6 +51,18 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
     private let accepts: @Sendable (JSONValue) -> Bool
     /// Told each time a ``read(_:)`` is queued, before it runs (a test holds the queue there).
     private let readQueued: @Sendable () -> Void
+    /// In-memory file-size bookkeeping on ``queue`` so writes well within ``limitFiles`` and
+    /// ``limitTotal`` skip full `contentsOfDirectory` (`getattrlistbulk`) scans.
+    private struct TrimBookkeeping: Sendable {
+        var seeded = false
+        var sizes: [String: Int] = [:]
+        var totalBytes = 0
+        var scanCount = 0
+        var lastWrittenBytes = 0
+    }
+    private let trimBookkeeping = Mutex(TrimBookkeeping())
+    /// Diagnostic counter for tests verifying that under-budget writes skip redundant directory scans.
+    var trimScanCount: Int { trimBookkeeping.withLock { $0.scanCount } }
 
     /// - Parameters:
     ///   - accepts: Whether a value read back is one this keeps: a chat tail when nil; the chats'
@@ -82,18 +94,29 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
     /// Saves `tail` for `sessionId` off the main thread; nil removes its file.
     public func write(_ tail: JSONValue?, for sessionId: String) {
         let file = url(for: sessionId)
+        let name = file.lastPathComponent
         guard let tail else {
             // A forgotten chat's copy goes now: a crash in the window must not bring it back.
-            writer.save(to: file) { nil }
+            writer.save(to: file) { [self] in
+                trimBookkeeping.withLock { state in
+                    if let old = state.sizes.removeValue(forKey: name) {
+                        state.totalBytes = max(0, state.totalBytes - old)
+                    }
+                }
+                return nil
+            }
             writer.flushNow()
             return
         }
         let limitBytes = limitBytes, directory = directory
-        writer.save(to: file, then: { [self] in trim() }) {
-            var text = ""
-            tail.appendCompactText(to: &text)
-            let data = Data(text.utf8)
+        writer.save(to: file, then: { [self] in
+            let bytes = trimBookkeeping.withLock { $0.lastWrittenBytes }
+            trimIfNeeded(afterWriting: name, bytes: bytes)
+        }) { [self] in
+            guard tail.fitsCompactUTF8(maxBytes: limitBytes) else { return nil }
+            let data = tail.utf8JSONData(sortedKeys: true)
             guard data.count <= limitBytes else { return nil }
+            trimBookkeeping.withLock { $0.lastWrittenBytes = data.count }
             try? FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: true)
             return data
         }
@@ -169,7 +192,14 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
     /// Removes every kept tail, after the saves queued before this call.
     public func clear() {
         writer.discardPending()
-        queue.async { [directory] in try? FileManager.checked.removeItem(at: directory) }
+        queue.async { [self, directory] in
+            try? FileManager.checked.removeItem(at: directory)
+            trimBookkeeping.withLock { state in
+                state.seeded = false
+                state.sizes.removeAll(keepingCapacity: true)
+                state.totalBytes = 0
+            }
+        }
     }
 
     /// Whether a save is queued and has not run yet (the quit deadline's record names the folder).
@@ -197,6 +227,18 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         return tail
     }
 
+    /// Updates in-memory byte accounting on ``queue`` and skips scanning the directory when
+    /// already seeded and within both ``limitFiles`` and ``limitTotal`` (or holding at most one file).
+    private func trimIfNeeded(afterWriting name: String, bytes: Int) {
+        let needsScan = trimBookkeeping.withLock { state -> Bool in
+            guard state.seeded else { return true }
+            let previous = state.sizes.updateValue(bytes, forKey: name) ?? 0
+            state.totalBytes = max(0, state.totalBytes - previous) + bytes
+            return state.sizes.count > 1 && (state.sizes.count > limitFiles || state.totalBytes > limitTotal)
+        }
+        if needsScan { trim() }
+    }
+
     /// Walks the files newest first, keeping each while under ``limitFiles`` and it fits in ``limitTotal``;
     /// one that does not is removed and the walk goes on. The newest is always kept. On the queue only.
     private func trim() {
@@ -209,13 +251,22 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         }
         var kept = 0
         var total = 0
+        var keptSizes: [String: Int] = [:]
+        keptSizes.reserveCapacity(min(dated.count, limitFiles))
         for (file, _, size) in dated.sorted(by: { $0.1 > $1.1 }) {
             if kept == 0 || (kept < limitFiles && total + size <= limitTotal) {
                 kept += 1
                 total += size
+                keptSizes[file.lastPathComponent] = size
             } else {
                 try? FileManager.checked.removeItem(at: file)
             }
+        }
+        trimBookkeeping.withLock { state in
+            state.seeded = true
+            state.sizes = keptSizes
+            state.totalBytes = total
+            state.scanCount += 1
         }
     }
 }

@@ -367,13 +367,13 @@ public final class ChromiumPageHostBridge: PageHostBridge {
             _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "contextId": context, "silent": true])
             return
         }
-        let request = PageHostMessage(frameURL: sender.url, isMainFrame: sender.isTop, body: message.body, json: message.json)
         if message.name != PageHostTrust.handlerName {
-            guard fireAndForget.contains(message.name), request.isMainFrame else { return }
+            guard fireAndForget.contains(message.name), sender.isTop else { return }
             noteReached()
             onMessage?(message.name, message.body)
             return
         }
+        let request = message.pageHostMessage(sender: sender)
         guard let handler, let seq = message.seq else { return }
         noteReached()
         let epoch = documentEpoch
