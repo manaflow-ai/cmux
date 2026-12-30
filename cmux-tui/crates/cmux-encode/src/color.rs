@@ -105,7 +105,7 @@ pub fn parse_sps(nal: &[u8]) -> Option<Vui> {
                     let (mut last, mut next) = (8i64, 8i64);
                     for _ in 0..size {
                         if next != 0 {
-                            next = (last + r.se()? + 256) % 256;
+                            next = last.wrapping_add(r.se()?).wrapping_add(256).rem_euclid(256);
                         }
                         last = if next == 0 { last } else { next };
                     }
@@ -158,7 +158,9 @@ pub fn parse_sps(nal: &[u8]) -> Option<Vui> {
     if r.u(1)? == 0 {
         return Some(Vui { full_range, ..UNTAGGED });
     }
-    let (primaries, transfer, matrix) = (r.u(8)? as u8, r.u(8)? as u8, r.u(8)? as u8);
+    let primaries = u8::try_from(r.u(8)?).ok()?;
+    let transfer = u8::try_from(r.u(8)?).ok()?;
+    let matrix = u8::try_from(r.u(8)?).ok()?;
     Some(Vui { primaries, transfer, matrix, full_range })
 }
 
@@ -170,16 +172,16 @@ fn unescape(data: &[u8]) -> Cow<'_, [u8]> {
         return Cow::Borrowed(data);
     };
     let mut out = Vec::with_capacity(data.len().saturating_sub(1));
-    if let Some(prefix) = data.get(..first + 2) {
+    if let Some(prefix) = data.get(..first.saturating_add(2)) {
         out.extend_from_slice(prefix);
     }
     let mut zeros = 0u32;
-    for &b in data.get(first + 3..).unwrap_or(&[]) {
+    for &b in data.get(first.saturating_add(3)..).unwrap_or(&[]) {
         if zeros >= 2 && b == 3 {
             zeros = 0;
             continue;
         }
-        zeros = if b == 0 { zeros + 1 } else { 0 };
+        zeros = if b == 0 { zeros.saturating_add(1) } else { 0 };
         out.push(b);
     }
     Cow::Owned(out)
@@ -196,14 +198,14 @@ impl Bits<'_> {
         let mut v = 0u32;
         while n > 0 {
             let byte = *self.data.get(self.pos >> 3)?;
-            let bit_off = (self.pos & 7) as u32;
-            let avail = 8 - bit_off;
+            let bit_off = u32::try_from(self.pos & 7).unwrap_or(0);
+            let avail = 8u32.saturating_sub(bit_off);
             let take = n.min(avail);
-            let shift = avail - take;
-            let mask = (1u32 << take) - 1;
-            v = (v << take) | ((u32::from(byte) >> shift) & mask);
-            self.pos += take as usize;
-            n -= take;
+            let shift = avail.saturating_sub(take);
+            let mask = 1u32.checked_shl(take).map_or(u32::MAX, |m| m.wrapping_sub(1));
+            v = v.checked_shl(take).unwrap_or(0) | ((u32::from(byte) >> shift) & mask);
+            self.pos = self.pos.saturating_add(usize::try_from(take).unwrap_or(0));
+            n = n.saturating_sub(take);
         }
         Some(v)
     }
@@ -212,18 +214,19 @@ impl Bits<'_> {
     fn ue(&mut self) -> Option<u32> {
         let mut zeros = 0u32;
         while self.u(1)? == 0 {
-            zeros += 1;
+            zeros = zeros.saturating_add(1);
             if zeros > 31 {
                 return None;
             }
         }
-        Some((1u32 << zeros) - 1 + self.u(zeros)?)
+        let base = 1u32.checked_shl(zeros)?.wrapping_sub(1);
+        base.checked_add(self.u(zeros)?)
     }
 
     #[inline]
     fn se(&mut self) -> Option<i64> {
         let k = i64::from(self.ue()?);
-        Some(if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) })
+        Some(if k & 1 == 1 { k.saturating_add(1) >> 1 } else { (k >> 1).wrapping_neg() })
     }
 }
 
@@ -272,8 +275,9 @@ pub fn i420_to_bgrx(
 fn code(v: i32) -> u8 {
     let x = v >> 16;
     let x = x & !(x >> 31);
-    let over = (255 - x) >> 31;
-    (x | over) as u8
+    let over = 255i32.wrapping_sub(x) >> 31;
+    let [lo, ..] = (x | over).to_le_bytes();
+    lo
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -293,16 +297,21 @@ fn i420_to_bgrx_impl<
     h: usize,
     out: &mut [u8],
 ) {
-    let row_bytes = w * 4;
+    let row_bytes = w.saturating_mul(4);
+    if row_bytes == 0 {
+        return;
+    }
     let cw = w.div_ceil(2);
     let mut rows_out = out.chunks_exact_mut(row_bytes).take(h);
     let mut row = 0usize;
+    #[cfg(target_arch = "x86_64")]
+    let use_avx2 = crate::color_simd::has_avx2();
 
     while let Some(o0) = rows_out.next() {
-        let Some(ur) = u.get((row / 2).saturating_mul(strides.1)..) else {
+        let Some(ur) = u.get((row >> 1).saturating_mul(strides.1)..) else {
             return;
         };
-        let Some(vr) = v.get((row / 2).saturating_mul(strides.2)..) else {
+        let Some(vr) = v.get((row >> 1).saturating_mul(strides.2)..) else {
             return;
         };
         let Some(yr0) = y.get(row.saturating_mul(strides.0)..).and_then(|r| r.get(..w)) else {
@@ -312,11 +321,50 @@ fn i420_to_bgrx_impl<
         // Fast path: full row pair sharing one chroma row (`row` is even and `row + 1 < h`).
         if let (Some(ur_c), Some(vr_c)) = (ur.get(..cw), vr.get(..cw)) {
             if let Some(o1) = rows_out.next() {
-                if let Some(yr1) =
-                    y.get((row + 1).saturating_mul(strides.0)..).and_then(|r| r.get(..w))
+                if let Some(yr1) = y
+                    .get(row.saturating_add(1).saturating_mul(strides.0)..)
+                    .and_then(|r| r.get(..w))
                 {
-                    convert_row_pair::<KY, Y0, RV, GU, GV, BU>(yr0, yr1, ur_c, vr_c, o0, o1);
-                    row += 2;
+                    let done = {
+                        #[cfg(target_arch = "x86_64")]
+                        {
+                            if use_avx2 {
+                                // SAFETY: runtime AVX2 feature verified above.
+                                unsafe {
+                                    crate::color_simd::convert_row_pair_avx2::<KY, Y0, RV, GU, GV, BU>(
+                                        yr0, yr1, ur_c, vr_c, o0, o1,
+                                    )
+                                }
+                            } else {
+                                0
+                            }
+                        }
+                        #[cfg(target_arch = "aarch64")]
+                        {
+                            crate::color_simd::convert_row_pair_neon::<KY, Y0, RV, GU, GV, BU>(
+                                yr0, yr1, ur_c, vr_c, o0, o1,
+                            )
+                        }
+                        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+                        {
+                            0
+                        }
+                    };
+                    if done < w {
+                        let cdone = done >> 1;
+                        let odone = done.saturating_mul(4);
+                        if let (Some(y0t), Some(y1t), Some(ut), Some(vt), Some(o0t), Some(o1t)) = (
+                            yr0.get(done..),
+                            yr1.get(done..),
+                            ur_c.get(cdone..),
+                            vr_c.get(cdone..),
+                            o0.get_mut(odone..),
+                            o1.get_mut(odone..),
+                        ) {
+                            convert_row_pair::<KY, Y0, RV, GU, GV, BU>(y0t, y1t, ut, vt, o0t, o1t);
+                        }
+                    }
+                    row = row.saturating_add(2);
                     continue;
                 }
                 // Second row's Y plane was truncated: convert row 0 cleanly, then stop.
@@ -330,15 +378,20 @@ fn i420_to_bgrx_impl<
 
         // Truncated chroma plane fallback: match exact pixel-by-pixel early stop.
         for (col, (px, &luma)) in o0.chunks_exact_mut(4).zip(yr0).enumerate() {
-            let (Some(&cb), Some(&cr)) = (ur.get(col / 2), vr.get(col / 2)) else {
+            let (Some(&cb), Some(&cr)) = (ur.get(col >> 1), vr.get(col >> 1)) else {
                 return;
             };
-            let c = (i32::from(luma) - Y0) * KY + 32768;
-            let d = i32::from(cb) - 128;
-            let e = i32::from(cr) - 128;
-            px.copy_from_slice(&[code(c + BU * d), code(c - GU * d - GV * e), code(c + RV * e), 0]);
+            let c = i32::from(luma).wrapping_sub(Y0).wrapping_mul(KY).wrapping_add(32768);
+            let d = i32::from(cb).wrapping_sub(128);
+            let e = i32::from(cr).wrapping_sub(128);
+            px.copy_from_slice(&[
+                code(c.wrapping_add(BU.wrapping_mul(d))),
+                code(c.wrapping_sub(GU.wrapping_mul(d)).wrapping_sub(GV.wrapping_mul(e))),
+                code(c.wrapping_add(RV.wrapping_mul(e))),
+                0,
+            ]);
         }
-        row += 1;
+        row = row.saturating_add(1);
     }
 }
 
@@ -361,6 +414,7 @@ fn convert_row_pair<
     o0: &mut [u8],
     o1: &mut [u8],
 ) {
+    let yoff = 32768i32.wrapping_sub(Y0.wrapping_mul(KY));
     let (y0_pairs, y0_odd) = y0.as_chunks::<2>();
     let (y1_pairs, y1_odd) = y1.as_chunks::<2>();
     let (o0_pairs, o0_odd) = o0.as_chunks_mut::<8>();
@@ -369,35 +423,35 @@ fn convert_row_pair<
     for (((((&[y0a, y0b], &[y1a, y1b]), &cb), &cr), dst0), dst1) in
         y0_pairs.iter().zip(y1_pairs).zip(ur).zip(vr).zip(o0_pairs).zip(o1_pairs)
     {
-        let d = i32::from(cb) - 128;
-        let e = i32::from(cr) - 128;
-        let bc = BU * d;
-        let gc = -(GU * d + GV * e);
-        let rc = RV * e;
+        let d = i32::from(cb).wrapping_sub(128);
+        let e = i32::from(cr).wrapping_sub(128);
+        let bc = BU.wrapping_mul(d);
+        let gc = GU.wrapping_mul(d).wrapping_add(GV.wrapping_mul(e)).wrapping_neg();
+        let rc = RV.wrapping_mul(e);
 
-        let c0a = i32::from(y0a) * KY + (32768 - Y0 * KY);
-        let c0b = i32::from(y0b) * KY + (32768 - Y0 * KY);
+        let c0a = i32::from(y0a).wrapping_mul(KY).wrapping_add(yoff);
+        let c0b = i32::from(y0b).wrapping_mul(KY).wrapping_add(yoff);
         *dst0 = [
-            code(c0a + bc),
-            code(c0a + gc),
-            code(c0a + rc),
+            code(c0a.wrapping_add(bc)),
+            code(c0a.wrapping_add(gc)),
+            code(c0a.wrapping_add(rc)),
             0,
-            code(c0b + bc),
-            code(c0b + gc),
-            code(c0b + rc),
+            code(c0b.wrapping_add(bc)),
+            code(c0b.wrapping_add(gc)),
+            code(c0b.wrapping_add(rc)),
             0,
         ];
 
-        let c1a = i32::from(y1a) * KY + (32768 - Y0 * KY);
-        let c1b = i32::from(y1b) * KY + (32768 - Y0 * KY);
+        let c1a = i32::from(y1a).wrapping_mul(KY).wrapping_add(yoff);
+        let c1b = i32::from(y1b).wrapping_mul(KY).wrapping_add(yoff);
         *dst1 = [
-            code(c1a + bc),
-            code(c1a + gc),
-            code(c1a + rc),
+            code(c1a.wrapping_add(bc)),
+            code(c1a.wrapping_add(gc)),
+            code(c1a.wrapping_add(rc)),
             0,
-            code(c1b + bc),
-            code(c1b + gc),
-            code(c1b + rc),
+            code(c1b.wrapping_add(bc)),
+            code(c1b.wrapping_add(gc)),
+            code(c1b.wrapping_add(rc)),
             0,
         ];
     }
@@ -410,15 +464,25 @@ fn convert_row_pair<
         o0_odd.get_mut(..4),
         o1_odd.get_mut(..4),
     ) {
-        let d = i32::from(cb) - 128;
-        let e = i32::from(cr) - 128;
-        let bc = BU * d;
-        let gc = -(GU * d + GV * e);
-        let rc = RV * e;
-        let c0 = (i32::from(y0a) - Y0) * KY + 32768;
-        let c1 = (i32::from(y1a) - Y0) * KY + 32768;
-        dst0.copy_from_slice(&[code(c0 + bc), code(c0 + gc), code(c0 + rc), 0]);
-        dst1.copy_from_slice(&[code(c1 + bc), code(c1 + gc), code(c1 + rc), 0]);
+        let d = i32::from(cb).wrapping_sub(128);
+        let e = i32::from(cr).wrapping_sub(128);
+        let bc = BU.wrapping_mul(d);
+        let gc = GU.wrapping_mul(d).wrapping_add(GV.wrapping_mul(e)).wrapping_neg();
+        let rc = RV.wrapping_mul(e);
+        let c0 = i32::from(y0a).wrapping_mul(KY).wrapping_add(yoff);
+        let c1 = i32::from(y1a).wrapping_mul(KY).wrapping_add(yoff);
+        dst0.copy_from_slice(&[
+            code(c0.wrapping_add(bc)),
+            code(c0.wrapping_add(gc)),
+            code(c0.wrapping_add(rc)),
+            0,
+        ]);
+        dst1.copy_from_slice(&[
+            code(c1.wrapping_add(bc)),
+            code(c1.wrapping_add(gc)),
+            code(c1.wrapping_add(rc)),
+            0,
+        ]);
     }
 }
 
@@ -436,24 +500,25 @@ fn convert_row<
     vr: &[u8],
     out: &mut [u8],
 ) {
+    let yoff = 32768i32.wrapping_sub(Y0.wrapping_mul(KY));
     let (y_pairs, y_odd) = yr.as_chunks::<2>();
     let (o_pairs, o_odd) = out.as_chunks_mut::<8>();
     for (((&[ya, yb], &cb), &cr), dst) in y_pairs.iter().zip(ur).zip(vr).zip(o_pairs) {
-        let d = i32::from(cb) - 128;
-        let e = i32::from(cr) - 128;
-        let bc = BU * d;
-        let gc = -(GU * d + GV * e);
-        let rc = RV * e;
-        let ca = (i32::from(ya) - Y0) * KY + 32768;
-        let cb_l = (i32::from(yb) - Y0) * KY + 32768;
+        let d = i32::from(cb).wrapping_sub(128);
+        let e = i32::from(cr).wrapping_sub(128);
+        let bc = BU.wrapping_mul(d);
+        let gc = GU.wrapping_mul(d).wrapping_add(GV.wrapping_mul(e)).wrapping_neg();
+        let rc = RV.wrapping_mul(e);
+        let ca = i32::from(ya).wrapping_mul(KY).wrapping_add(yoff);
+        let cb_l = i32::from(yb).wrapping_mul(KY).wrapping_add(yoff);
         *dst = [
-            code(ca + bc),
-            code(ca + gc),
-            code(ca + rc),
+            code(ca.wrapping_add(bc)),
+            code(ca.wrapping_add(gc)),
+            code(ca.wrapping_add(rc)),
             0,
-            code(cb_l + bc),
-            code(cb_l + gc),
-            code(cb_l + rc),
+            code(cb_l.wrapping_add(bc)),
+            code(cb_l.wrapping_add(gc)),
+            code(cb_l.wrapping_add(rc)),
             0,
         ];
     }
@@ -461,10 +526,15 @@ fn convert_row<
     if let (Some(&ya), Some(&cb), Some(&cr), Some(dst)) =
         (y_odd.first(), ur.get(y_pairs.len()), vr.get(y_pairs.len()), o_odd.get_mut(..4))
     {
-        let d = i32::from(cb) - 128;
-        let e = i32::from(cr) - 128;
-        let c = (i32::from(ya) - Y0) * KY + 32768;
-        dst.copy_from_slice(&[code(c + BU * d), code(c - GU * d - GV * e), code(c + RV * e), 0]);
+        let d = i32::from(cb).wrapping_sub(128);
+        let e = i32::from(cr).wrapping_sub(128);
+        let c = i32::from(ya).wrapping_mul(KY).wrapping_add(yoff);
+        dst.copy_from_slice(&[
+            code(c.wrapping_add(BU.wrapping_mul(d))),
+            code(c.wrapping_sub(GU.wrapping_mul(d)).wrapping_sub(GV.wrapping_mul(e))),
+            code(c.wrapping_add(RV.wrapping_mul(e))),
+            0,
+        ]);
     }
 }
 

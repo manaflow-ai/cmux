@@ -368,8 +368,12 @@ fn view(path: &str, text: &str, files: &BTreeMap<String, Vec<u8>>, found: &mut V
 
 fn line_column(text: &str, offset: usize) -> (u32, u32) {
     let before = text.as_bytes().get(..offset.min(text.len())).unwrap_or_default();
-    let line = before.iter().filter(|byte| **byte == b'\n').count() as u32 + 1;
-    let column = before.iter().rev().take_while(|byte| **byte != b'\n').count() as u32 + 1;
+    let line = u32::try_from(before.iter().filter(|byte| **byte == b'\n').count())
+        .unwrap_or(u32::MAX)
+        .saturating_add(1);
+    let column = u32::try_from(before.iter().rev().take_while(|byte| **byte != b'\n').count())
+        .unwrap_or(u32::MAX)
+        .saturating_add(1);
     (line, column)
 }
 
@@ -391,7 +395,9 @@ fn line_of_key(text: &str, dotted: &str) -> Option<(u32, u32)> {
     let needle = format!("\"{name}\"");
     text.match_indices(&needle)
         .find(|(at, _)| {
-            text.get(at + needle.len()..).is_some_and(|after| after.trim_start().starts_with(':'))
+            at.checked_add(needle.len())
+                .and_then(|end| text.get(end..))
+                .is_some_and(|after| after.trim_start().starts_with(':'))
         })
         .map(|(at, _)| line_column(text, at))
 }

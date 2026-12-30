@@ -101,19 +101,7 @@ pub(crate) fn revive_peer_scratch(cwd: &Path) -> std::io::Result<bool> {
     revive_peer_scratch_in(cwd, &std::env::temp_dir(), unsafe { libc::geteuid() })
 }
 
-/// A device chat's folder name below `~/chats` on a Cloud machine (`server/remote_guard.rs`
-/// `peer_folder`): `device-<32 hex>`, new for every chat.
-pub(crate) fn device_chat_name() -> String {
-    format!("{DEVICE_CHAT}{}", uuid::Uuid::now_v7().simple())
-}
-
-const DEVICE_CHAT: &str = "device-";
-
-/// Whether `name` is one `device_chat_name` makes.
-pub(crate) fn is_device_chat_name(name: &str) -> bool {
-    name.strip_prefix(DEVICE_CHAT)
-        .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
-}
+pub(crate) use acpmux_placement::device_chat::{device_chat_name, is_device_chat_name};
 
 /// Makes the missing device chat folder `cwd` (`<home>/chats/device-<32 hex>`) again, empty, by
 /// the rules of `revive_peer_scratch_in`: `Ok(true)` when it made it, `Ok(false)` when `cwd` is

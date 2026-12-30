@@ -4,6 +4,7 @@
 import argparse
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 
@@ -67,6 +68,55 @@ def skip_report(output: str) -> tuple[int, int, list[str]]:
     if not ran and not skipped:
         raise ValueError("no completed nonzero Swift test execution was recorded")
     return ran, skipped, reasons
+
+
+# "◇ Suite X started." / "◇ Test a() started." ("◇ Test case passing 1 argument ... started." is a test that runs
+# too; "◇ Test run started." is the run's own line), and "✔ Suite X passed after ...".
+SWIFT_STARTED = re.compile(r"^\s*[^\sA-Za-z]+ (?P<kind>Suite|Test) (?P<name>(?!run started).+?) started\.\s*$")
+SWIFT_SUITE_DONE = re.compile(r"^\s*[^\sA-Za-z]+ Suite (?P<name>.+?) (?:passed|failed) after .+$")
+# The words package-test-lane.sh knows a display trait by: "the drag tests need a display", "run on a GUI host".
+# Whole words: "the style guide" and "a GUID" name no display.
+DISPLAY_REASON = re.compile(r"\b(?:displays?|screens?|GUI)\b", re.IGNORECASE)
+
+
+def suites_not_run(output: str) -> tuple[list[str], list[str]]:
+    """(suites that only a display kept from running, suites another trait kept from running) of a --no-parallel
+    log: a suite its own trait skipped, or one that started, started no test and skipped at least one."""
+    display: dict[str, None] = {}
+    other: dict[str, None] = {}
+    started: list[dict] = []
+
+    def not_run(name: str, reasons: list[str]) -> None:
+        (display if all(DISPLAY_REASON.search(reason) for reason in reasons) else other)[name] = None
+
+    for line in ANSI.sub("", output).splitlines():
+        if skipped := SWIFT_SKIPPED_SUITE.fullmatch(line):
+            not_run(skipped["name"], [skipped["reason"] or ""])
+        elif skipped := SWIFT_SKIPPED_TEST.fullmatch(line):
+            if started:
+                started[-1]["skips"].append(skipped["reason"] or "")
+        elif start := SWIFT_STARTED.fullmatch(line):
+            if start["kind"] == "Suite":
+                started.append({"name": start["name"], "ran": False, "skips": []})
+            for suite in started if start["kind"] == "Test" else ():
+                suite["ran"] = True
+        elif done := SWIFT_SUITE_DONE.fullmatch(line):
+            for at in range(len(started) - 1, -1, -1):
+                if started[at]["name"] == done["name"]:
+                    suite = started.pop(at)
+                    if suite["skips"] and not suite["ran"]:
+                        not_run(suite["name"], suite["skips"])
+                    break
+    return list(display), [name for name in other if name not in display]
+
+
+def not_run_lines(output: str) -> list[str]:
+    """One line per kind of suite that did not run, for a job's summary and title: 'not run: 2 display suites (A, B)'."""
+    display, other = suites_not_run(output)
+    return [f"not run: {len(names)} {kind}suite{'' if len(names) == 1 else 's'} ({', '.join(names)}); {why}"
+            for names, kind, why in (
+                (display, "display ", "nothing here says they pass: each needs a display, which the full suite has"),
+                (other, "", "nothing here says they pass: their own traits skipped every test")) if names]
 
 
 def execution_count(output: str) -> int:
@@ -139,29 +189,111 @@ def require_discovery_filters(output: str, requested: list[str]) -> None:
             raise ValueError(f"no discovered test matches {requested_filter!r}")
 
 
+def require_priority_discovery(output: str, priority_filter: str, skip_filter: str) -> list[str]:
+    """Require every selected suite to exist, accounting for the isolated-suite skip."""
+    discovery_filters(output)
+    names = r"([A-Za-z_][A-Za-z_0-9]*(?:\|[A-Za-z_][A-Za-z_0-9]*)*)"
+    match = (re.fullmatch(r"\[\./\]\(" + names + r"\)\[\./\]", priority_filter)
+             or re.fullmatch(r"\.\*\(" + names + r"\)\\\.", priority_filter))
+    if not match:
+        raise ValueError("unrecognized changed-suite filter")
+    identifiers = [line.strip() for line in output.splitlines() if line.strip()]
+    selected = re.compile(priority_filter)
+    excluded = re.compile(skip_filter) if skip_filter else None
+    rows = []
+    active = 0
+    for name in dict.fromkeys(match[1].split("|")):
+        boundary = re.compile(r"[./]" + re.escape(name) + r"[./]")
+        found = [identifier for identifier in identifiers if boundary.search(identifier)]
+        if not found:
+            raise ValueError(f"no discovered test matches suite {name!r}")
+        eligible = [identifier for identifier in found if not excluded or not excluded.search(identifier)]
+        if not eligible:
+            rows.append(f"{name}: deferred (isolated suite)")
+            continue
+        if any(not selected.search(identifier) for identifier in eligible):
+            raise ValueError(f"changed-suite filter does not select every eligible test in {name!r}")
+        active += len(eligible)
+        rows.append(f"{name}: {len(eligible)} discovered eligible test(s)")
+    if not active:
+        raise ValueError("no eligible changed-suite tests after isolated-suite exclusions")
+    return rows
+
+def require_selected_inventory(full: str, selected: str, targets: list[str]) -> None:
+    """Require exactly the full inventory's tests in the selected test modules."""
+    requested = set(targets)
+    if (not requested or len(requested) != len(targets)
+            or any(not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", target) for target in targets)):
+        raise ValueError("selected target names must be distinct Swift module identifiers")
+    discovery_filters(full)
+    discovery_filters(selected)
+    full_ids = Counter(line.strip() for line in full.splitlines() if line.strip())
+    selected_ids = Counter(line.strip() for line in selected.splitlines() if line.strip())
+    available = {identifier.split(".", 1)[0] for identifier in full_ids}
+    if requested - available:
+        raise ValueError(f"no full-inventory tests for selected targets: {', '.join(sorted(requested - available))}")
+    expected = Counter({identifier: count for identifier, count in full_ids.items()
+                        if identifier.split(".", 1)[0] in requested})
+    missing, extra = expected - selected_ids, selected_ids - expected
+    if missing or extra:
+        raise ValueError(f"selected test inventory mismatch: missing {sum(missing.values())} "
+                         f"({', '.join(sorted(missing)[:3])}); unexpected {sum(extra.values())} "
+                         f"({', '.join(sorted(extra)[:3])})")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--log", type=Path)
     source.add_argument("--list-filters", type=Path)
     parser.add_argument("--require-filter", action="append", default=[])
+    parser.add_argument("--require-priority-filter", help="with --list-filters: require every selected suite")
+    parser.add_argument("--exclude-priority-filter", default="", help="the execution lane's isolated-suite skip")
+    parser.add_argument("--require-executed", action="store_true",
+                        help="with --log: require at least one completed, non-skipped test")
+    parser.add_argument("--not-run-report", type=Path,
+                        help="with --require-executed: write one 'not run: ...' line per kind of suite that did not run; "
+                             "a run that only a display kept from running is then no failure (a pull request cannot "
+                             "give its job a display), and the line is what says so")
     parser.add_argument("--skip-report", type=Path,
                         help="with --log: write 'RAN SKIPPED', then the skipped suites and the skips by reason")
+    parser.add_argument("--full-discovery", type=Path,
+                        help="with --list-filters: full-package discovery for selected-product parity")
+    parser.add_argument("--selected-target", action="append", default=[],
+                        help="with --full-discovery: expected Swift test module, repeatable")
     args = parser.parse_args()
+    if bool(args.full_discovery) != bool(args.selected_target) or (args.full_discovery and not args.list_filters):
+        parser.error("--full-discovery and --selected-target require each other and --list-filters")
     try:
         if args.log:
             output = args.log.read_text(encoding="utf-8", errors="replace")
-            if args.skip_report:
-                # a run whose every test skipped passes here; the caller reads ran 0 and calls it skipped
+            if args.skip_report or args.require_executed:
                 ran, skipped, reasons = skip_report(output)
-                args.skip_report.write_text("\n".join([f"{ran} {skipped}", *reasons]) + "\n", encoding="utf-8")
+                if args.skip_report:
+                    args.skip_report.write_text("\n".join([f"{ran} {skipped}", *reasons]) + "\n", encoding="utf-8")
+                if args.not_run_report:
+                    lines = not_run_lines(output)
+                    args.not_run_report.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+                    display, other = suites_not_run(output)
+                    if not ran and display and not other:
+                        print(ran)
+                        return 0
+                if args.require_executed and not ran:
+                    raise ValueError(f"required tests did not run: all {skipped} tests skipped")
                 print(ran)
             else:
                 print(execution_count(output))
         else:
             output = args.list_filters.read_text(encoding="utf-8")
-            require_discovery_filters(output, args.require_filter)
-            print("\n".join(discovery_filters(output)))
+            if args.require_priority_filter is not None:
+                print("\n".join(require_priority_discovery(
+                    output, args.require_priority_filter, args.exclude_priority_filter)))
+            else:
+                require_discovery_filters(output, args.require_filter)
+                if args.full_discovery:
+                    require_selected_inventory(args.full_discovery.read_text(encoding="utf-8"),
+                                               output, args.selected_target)
+                print("\n".join(discovery_filters(output)))
     except (OSError, ValueError) as error:
         print(f"Swift test execution guard: {error}", file=sys.stderr)
         return 1

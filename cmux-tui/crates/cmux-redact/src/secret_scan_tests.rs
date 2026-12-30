@@ -557,3 +557,41 @@ mod bench_tests;
 
 #[path = "secret_scan_oracle_tests.rs"]
 mod oracle_tests;
+
+#[test]
+fn block_definitely_clean_agrees_with_find_and_pair_prefilter_handles_edges() {
+    let clean = "Reading src/main.rs and running cargo test cleanly.\nAnother ordinary line.\n";
+    assert!(block_definitely_clean(clean.as_bytes()));
+    assert!(find(clean).is_empty());
+
+    let token = format!("gh{}_{}", "p", "aZ3kQ9mX7pL2vB8nR4tW6yC1dF5gH0jS1234");
+    let dirty = format!("{clean}export TOKEN={token}\n");
+    assert!(!block_definitely_clean(dirty.as_bytes()));
+    assert!(!find(&dirty).is_empty());
+
+    // Pair prefilter edge lengths and case sensitivity parity.
+    for &(name, want) in &[
+        ("", false),
+        ("a", false),
+        ("ke", false),
+        ("key", true),
+        ("KEY", true),
+        ("xKeYz", true),
+        ("auth", true),
+        ("PASS", true),
+        ("tOkEn", true),
+        ("sEcReT", true),
+        ("CoOkIe", true),
+        ("CrEdEnTiAl", true),
+        ("content", false),
+        ("timestamp", false),
+        ("status", false),
+        ("stdout", false),
+        ("stderr", false),
+        ("command", false),
+        ("column", false),
+        ("path", false),
+    ] {
+        assert_eq!(sensitive_field_name(name), want, "field={name:?}");
+    }
+}

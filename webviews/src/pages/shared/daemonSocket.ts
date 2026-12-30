@@ -32,6 +32,9 @@ const OPERATION_TIMEOUT_MS = 20_000;
  *  fails (`unreachable`, `unresponsive`) and the caller's backoff tries again, instead of a page
  *  that stays on "connecting" with no error (the protocol adapter's 5 s, protocol/adapters/websocket.ts). */
 export const CONNECT_TIMEOUT_MS = 8_000;
+const NOOP = () => {};
+const EMPTY_PARAMS: Record<string, unknown> = {};
+const EMPTY_ERROR: { code?: unknown; message?: unknown } = {};
 
 /** What the daemon says about itself (`identify`), read once as the connect's first command. */
 export type DaemonIdentity = { capabilities?: string[] } & Record<string, unknown>;
@@ -47,7 +50,7 @@ function scheduleVisibleTimeout(delayMs: number, onFire: () => void): () => void
   const start = Date.now();
   let done = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let unsubscribe = () => {};
+  let unsubscribe = NOOP;
   const finish = () => {
     if (done) return;
     done = true;
@@ -204,18 +207,27 @@ export class DaemonSocket {
           this.operations.clear();
           for (let i = 0; i < opWaiters.length; i += 1) opWaiters[i]!.reject(err);
         }
-        let closeSnap = this.closeListenerSnapshot;
-        if (closeSnap === null) {
-          closeSnap = Array.from(this.closeListeners);
-          this.closeListenerSnapshot = closeSnap;
+        if (this.closeListeners.size === 1) {
+          this.closeListeners.values().next().value!(reason);
+        } else if (this.closeListeners.size > 1) {
+          let closeSnap = this.closeListenerSnapshot;
+          if (closeSnap === null) {
+            closeSnap = Array.from(this.closeListeners);
+            this.closeListenerSnapshot = closeSnap;
+          }
+          for (let i = 0; i < closeSnap.length; i += 1) closeSnap[i]!(reason);
         }
-        for (let i = 0; i < closeSnap.length; i += 1) closeSnap[i]!(reason);
       });
     });
   }
 
   private receive(value: Record<string, unknown>): void {
     if (typeof value.event === "string") {
+      if (this.listeners.size === 0) return;
+      if (this.listeners.size === 1) {
+        this.listeners.values().next().value!(value);
+        return;
+      }
       let snap = this.listenerSnapshot;
       if (snap === null) {
         snap = Array.from(this.listeners);
@@ -230,7 +242,7 @@ export class DaemonSocket {
       this.operations.delete(value.id);
       if (value.ok === true) waiter.resolve(value.result);
       else {
-        const error = (value.error ?? {}) as { code?: unknown; message?: unknown };
+        const error = (value.error ?? EMPTY_ERROR) as { code?: unknown; message?: unknown };
         const code = String(error.code ?? "error");
         waiter.reject(daemonError(code, String(error.message ?? code)));
       }
@@ -251,7 +263,7 @@ export class DaemonSocket {
    *  `timeoutMs`, one left unanswered rejects with `timeout`, naming the command. */
   request<T = Record<string, unknown>>(
     cmd: string,
-    params: Record<string, unknown> = {},
+    params: Record<string, unknown> = EMPTY_PARAMS,
     timeoutMs?: number,
   ): Promise<T> {
     const socket = this.socket;
@@ -301,16 +313,15 @@ export class DaemonSocket {
         resolve: (data) => settle(() => resolve(data as T)),
         reject: (error) => settle(() => reject(error)),
       });
-      socket.send(
-        JSON.stringify({
-          protocol: OPERATION_PROTOCOL,
-          type: "request",
-          id,
-          operation,
-          ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
-          params,
-        }),
-      );
+      const frame: Record<string, unknown> = {
+        protocol: OPERATION_PROTOCOL,
+        type: "request",
+        id,
+        operation,
+        params,
+      };
+      if (idempotencyKey) frame.idempotency_key = idempotencyKey;
+      socket.send(JSON.stringify(frame));
     });
   }
 

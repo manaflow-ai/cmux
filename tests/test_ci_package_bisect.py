@@ -213,6 +213,25 @@ class JobLogTests(unittest.TestCase):
             MODULE.job_log(5)
         self.assertEqual(len(calls), 1)
 
+    def test_refresh_fetches_pending_probes_in_parallel(self):
+        import threading
+
+        barrier = threading.Barrier(3, timeout=5.0)
+        s, shas = state([None, None, None])
+        for idx, sha in enumerate(shas, start=101):
+            s.probes[sha].run_id = idx
+
+        def fake_log(run_id: int):
+            barrier.wait()
+            return "completed", "2026-09-25T08:46:15Z ✔ Test run with 1 tests passed after 1s.\n"
+
+        with mock.patch.object(MODULE, "package_job_log", side_effect=fake_log), \
+                mock.patch.object(MODULE.State, "save"):
+            MODULE.refresh(s)
+        for sha in shas:
+            self.assertEqual(s.probes[sha].status, "done")
+            self.assertTrue(s.probes[sha].complete)
+
 
 class OverlayTests(unittest.TestCase):
     def test_linux_package_job_has_no_lint_gate_so_the_workflow_is_unchanged(self):

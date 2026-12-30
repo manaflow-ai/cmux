@@ -86,7 +86,7 @@ impl LocalStore {
             match decode_into(&from, &tmp) {
                 Ok(n) => {
                     crate::home_fs::rename(&tmp, events.join(plain))?;
-                    bytes += n;
+                    bytes = bytes.saturating_add(n);
                     thawed.push(from);
                 }
                 Err(e) => {
@@ -111,7 +111,7 @@ impl LocalStore {
             session = %id,
             segments = thawed.len(),
             bytes,
-            ms = started.elapsed().as_millis() as u64,
+            ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "decoded segments zstd'd in place back into the log"
         );
         Ok(thawed.len())

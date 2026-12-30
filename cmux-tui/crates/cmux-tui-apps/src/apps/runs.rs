@@ -289,11 +289,11 @@ impl Supervisor {
         gesture: Option<String>,
         respond: Responder,
     ) -> Vec<Out> {
-        let fresh = !inner.hosts.contains_key(key);
-        if fresh {
-            inner.hosts.insert(key.clone(), super::hosts::new_host());
-        }
-        let host = inner.hosts.get_mut(key).expect("host");
+        let mut fresh = false;
+        let host = inner.hosts.entry(key.clone()).or_insert_with(|| {
+            fresh = true;
+            super::hosts::new_host()
+        });
         if let Some(timer) = host.idle.take() {
             self.timers.cancel(timer);
         }

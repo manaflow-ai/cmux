@@ -403,17 +403,20 @@ pub(super) fn to_value(value: impl Serialize) -> Result<Value, ApiError> {
 }
 
 /// The en text of a manifest string or `{en: ...}` object.
-pub(super) fn text(value: &Value) -> String {
+pub(super) fn text_str(value: &Value) -> &str {
     match value {
-        Value::String(s) => s.clone(),
+        Value::String(s) => s.as_str(),
         Value::Object(map) => map
             .get("en")
             .or_else(|| map.values().next())
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        _ => String::new(),
+            .unwrap_or_default(),
+        _ => "",
     }
+}
+
+pub(super) fn text(value: &Value) -> String {
+    text_str(value).to_string()
 }
 
 fn state(record: &Record, package: Option<&Package>) -> InstallState {
@@ -501,7 +504,10 @@ fn switch(switches: &HashMap<String, bool>, app: &str, state: Option<&mut Instal
 fn installed_app(app: &str, record: &Record, package: Option<&Package>) -> InstalledApp {
     InstalledApp {
         app: app.to_string(),
-        name: package.map_or_else(|| app.to_string(), |p| text(&p.manifest["name"])),
+        name: package.map_or_else(
+            || app.to_string(),
+            |p| p.manifest.get("name").map(text).unwrap_or_default(),
+        ),
         tier: package.map_or(Tier::Unverified, |p| p.tier),
         hide_only: package.is_some_and(|p| p.tier == Tier::FirstParty),
         new_tab: package.is_some_and(|p| draws_new_tab(&p.manifest)),
@@ -527,11 +533,14 @@ pub(super) fn risk(scope: &str) -> &'static str {
 fn matches(package: &Package, query: &str) -> bool {
     let query = query.to_lowercase();
     let m = &package.manifest;
-    let keywords = m["keywords"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    [package.id.clone(), text(&m["name"]), text(&m["description"])]
+    let name = m.get("name").map_or("", text_str);
+    let description = m.get("description").map_or("", text_str);
+    let keywords =
+        m.get("keywords").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    [package.id.as_str(), name, description]
         .into_iter()
-        .chain(keywords.map(str::to_string))
-        .any(|field| field.to_lowercase().contains(&query))
+        .chain(keywords)
+        .any(|field| super::contains_ignore_case_lower(field, &query))
 }
 
 /// Whether App Store op `op` changes the install mirror (`set`, `install`, `update`,
@@ -622,8 +631,10 @@ impl Supervisor {
             .filter(|package| p.shelf.is_none_or(|shelf| Shelf::of(package) == shelf))
             .filter(|package| {
                 p.category.as_deref().is_none_or(|category| {
-                    package.manifest["categories"]
-                        .as_array()
+                    package
+                        .manifest
+                        .get("categories")
+                        .and_then(Value::as_array)
                         .is_some_and(|list| list.iter().any(|c| c == category))
                 })
             })
@@ -663,7 +674,9 @@ impl Supervisor {
         let mut scopes = Vec::new();
         let facts = package.facts();
         for (field, optional) in [("scopes", false), ("optionalScopes", true)] {
-            for (scope, reason) in package.manifest[field].as_object().into_iter().flatten() {
+            for (scope, reason) in
+                package.manifest.get(field).and_then(Value::as_object).into_iter().flatten()
+            {
                 scopes.push(ScopeRow {
                     scope: scope.clone(),
                     reason: text(reason),

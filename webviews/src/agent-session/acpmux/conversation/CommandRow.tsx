@@ -51,7 +51,11 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
     },
   );
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
-  const menuPart = menuPartRef({ command: tool.command, output: tool.output?.replace(/\n$/, "") });
+  const rawOutput = tool.output;
+  const menuPart = menuPartRef({
+    command: tool.command,
+    output: rawOutput && rawOutput.endsWith("\n") ? rawOutput.slice(0, -1) : rawOutput,
+  });
   const detailsId = useId();
   // Running in the foreground; a call that went on in the background shows BackgroundMark instead.
   const foreground = isRunning(tool);
@@ -61,7 +65,8 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
   // Why it failed, in a word at the row's edge and one line under it (toolFailure.ts).
   const failure = useMemo(() => (failed ? toolFailure(tool) : undefined), [failed, tool]);
   // Claude Code says its exit code only in the output ("Exit code 1"): the Shell block says it once.
-  const output = (failure?.output ?? tool.output)?.replace(/\n$/, "");
+  const candidateOutput = failure?.output ?? tool.output;
+  const output = candidateOutput && candidateOutput.endsWith("\n") ? candidateOutput.slice(0, -1) : candidateOutput;
   // How long it took, said in its opened Shell card once it ended (RunningTime.tsx says it while it runs).
   const took = running ? undefined : toolDuration(t, tool);
   // Codex marks no command as passed or failed (Lawrence and Lucas, 2026-11-11 standup): the row

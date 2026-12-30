@@ -20,6 +20,7 @@
 //! through it and measures the link's bytes against the PTY's.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 #[cfg(test)]
 use crate::Cell;
@@ -48,11 +49,33 @@ const RUN: u8 = 2;
 /// A run of fewer equal cells is written cell by cell.
 const MIN_RUN: usize = 4;
 
+#[derive(Default)]
+struct FnvHasher(u64);
+
+impl Hasher for FnvHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = if self.0 == 0 { 0xcbf2_9ce4_8422_2325 } else { self.0 };
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FastStyleMap = HashMap<Style, usize, BuildHasherDefault<FnvHasher>>;
+
 /// One connection's encoder: what its viewer was sent so far.
 #[derive(Debug, Default)]
 pub struct LeanEncoder {
     styles: Vec<Style>,
-    style_index: HashMap<Style, usize>,
+    style_index: FastStyleMap,
     last: Option<u64>,
     cursor: Option<Cursor>,
     size: Option<(u16, u16)>,
@@ -81,7 +104,7 @@ impl LeanEncoder {
         let mut flags = 0;
         let follows = self.last.is_some()
             && frame.base == self.last
-            && Some(frame.frame) == self.last.map(|n| n + 1);
+            && Some(frame.frame) == self.last.map(|n| n.saturating_add(1));
         if frame.base.is_none() {
             flags |= KEYFRAME;
         }
@@ -152,7 +175,7 @@ impl LeanEncoder {
             for _ in 0..n {
                 let Some(text) = r.text_slice(V1_EMPTY) else { return false };
                 match run_text {
-                    Some(prev) if prev == text => run_len += 1,
+                    Some(prev) if prev == text => run_len = run_len.saturating_add(1),
                     Some(prev) => {
                         flush_run(out, prev, run_len);
                         run_text = Some(text);
@@ -171,6 +194,7 @@ impl LeanEncoder {
         true
     }
 
+    #[inline]
     fn put_style(&mut self, out: &mut Vec<u8>, style: Style) {
         if let Some(&index) = self.style_index.get(&style) {
             put(out, index as u64);
@@ -239,7 +263,7 @@ impl LeanDecoder {
             (number, base)
         } else {
             let last = self.last?;
-            (last + 1, Some(last))
+            (last.saturating_add(1), Some(last))
         };
         let mut next_cursor = self.cursor;
         if flags & CURSOR != 0 {
@@ -250,6 +274,7 @@ impl LeanDecoder {
         let shift = r.shift()?;
         let count = r.varint()?;
         let mut data = Vec::with_capacity(input_len.saturating_mul(2).saturating_add(16));
+        let mut repeat_buf = Vec::new();
         // v1 Delta header: seq = 0, at_ms = 0, shift, span count.
         put(&mut data, 0);
         put(&mut data, 0);
@@ -272,6 +297,14 @@ impl LeanDecoder {
             let mut written = 0usize;
             let total = usize::from(n);
             while written < total {
+                // Fast path: printable ASCII bytes (`0x20..=0x7e`) have identical v2 and v1
+                // wire representation, so bulk-copy them with one SWAR-accelerated memcpy.
+                let ascii_run = r.take_ascii_run(total.saturating_sub(written));
+                if !ascii_run.is_empty() {
+                    data.extend_from_slice(ascii_run);
+                    written = written.saturating_add(ascii_run.len());
+                    continue;
+                }
                 if r.peek()? == RUN {
                     r.byte()?;
                     let times = usize::try_from(r.varint()?).ok()?;
@@ -279,14 +312,27 @@ impl LeanDecoder {
                     if times == 0 || written.checked_add(times).is_none_or(|end| end > total) {
                         return None;
                     }
-                    for _ in 0..times {
-                        put_text(&mut data, text, V1_EMPTY);
+                    match text.as_bytes() {
+                        [b @ 0x20..=0x7e] => {
+                            data.resize(data.len().saturating_add(times), *b);
+                        }
+                        [] => {
+                            data.resize(data.len().saturating_add(times), V1_EMPTY);
+                        }
+                        _ => {
+                            repeat_buf.clear();
+                            put_text(&mut repeat_buf, text, V1_EMPTY);
+                            data.reserve(repeat_buf.len().saturating_mul(times));
+                            for _ in 0..times {
+                                data.extend_from_slice(&repeat_buf);
+                            }
+                        }
                     }
-                    written += times;
+                    written = written.saturating_add(times);
                 } else {
                     let text = r.text_slice(EMPTY)?;
                     put_text(&mut data, text, V1_EMPTY);
-                    written += 1;
+                    written = written.saturating_add(1);
                 }
             }
         }
@@ -308,6 +354,7 @@ impl LeanDecoder {
         })
     }
 
+    #[inline]
     fn read_style(&mut self, r: &mut Reader<'_>) -> Option<Style> {
         let index = usize::try_from(r.varint()?).ok()?;
         if let Some(style) = self.styles.get(index) {
@@ -323,14 +370,21 @@ impl LeanDecoder {
 }
 
 /// Emits a run of `len` equal cells (`RUN` token when `len >= MIN_RUN`, else raw cells).
+#[inline]
 fn flush_run(out: &mut Vec<u8>, text: &str, len: usize) {
     if len >= MIN_RUN {
         out.push(RUN);
         put(out, len as u64);
         put_text(out, text, EMPTY);
     } else {
-        for _ in 0..len {
-            put_text(out, text, EMPTY);
+        match text.as_bytes() {
+            [b @ 0x20..=0x7e] => out.resize(out.len().saturating_add(len), *b),
+            [] => out.resize(out.len().saturating_add(len), EMPTY),
+            _ => {
+                for _ in 0..len {
+                    put_text(out, text, EMPTY);
+                }
+            }
         }
     }
 }

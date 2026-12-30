@@ -670,3 +670,90 @@ fn github_actions_plan_their_effect() {
         json!({"open": "tab", "reported": null, "terminal": "t1", "agent_session": null})
     );
 }
+
+#[test]
+fn wave67a_parity_zero_dom_jwt_github_control_and_ops() {
+    use base64::Engine;
+    use cmux_app_feed::ops::AppFeed;
+    use cmux_app_feed::{control, github, proof};
+    use serde_json::json;
+
+    let encode_jwt = |payload: &Value| {
+        let b64 = URL_SAFE_NO_PAD;
+        let h = b64.encode(br#"{"alg":"ES256"}"#);
+        let p = b64.encode(serde_json::to_vec(payload).unwrap());
+        format!("{h}.{p}.sig")
+    };
+
+    let small = encode_jwt(&json!({
+        "iss": "https://cmux-api/prod",
+        "sub": "usr_123",
+        "inst": "inst_mac_1",
+        "extra": {"nested": [1, 2, 3]},
+        "exp": 9999999999i64
+    }));
+    let ctx = proof::context_of_token(&small).unwrap();
+    assert_eq!(ctx.environment, "prod");
+    assert_eq!(ctx.user, "usr_123");
+    assert_eq!(ctx.mac_install, "inst_mac_1");
+    assert_eq!(proof::install_of_token(&small).as_deref(), Some("inst_mac_1"));
+
+    let big_pad = "x".repeat(1400);
+    let large = encode_jwt(&json!({
+        "pad": big_pad,
+        "iss": "https://cmux-api/staging",
+        "sub": "usr_big",
+        "inst": "inst_big"
+    }));
+    assert_eq!(proof::context_of_token(&large).unwrap().environment, "staging");
+    assert_eq!(proof::install_of_token(&large).as_deref(), Some("inst_big"));
+
+    let non_str = encode_jwt(&json!({"iss": 123, "sub": true, "inst": ["a"]}));
+    assert!(proof::context_of_token(&non_str).is_none());
+    assert!(proof::install_of_token(&non_str).is_none());
+
+    let arr_jwt = encode_jwt(&json!(["not", "an", "object"]));
+    assert!(proof::context_of_token(&arr_jwt).is_none());
+
+    let item = json!({
+        "github_actions": ["checkout", "approve", "comment", "start_agent"],
+        "github": {
+            "url": "https://github.com/org/repo/pull/42",
+            "number": 42,
+            "branch": "feat/o'neil",
+            "repo": "org/sub/repo",
+            "title": "Fix bug"
+        }
+    });
+    assert_eq!(
+        github::plan("checkout", &item, None, "/tmp/my'dir"),
+        github::Plan::Type {
+            command: "mkdir -p '/tmp/my'\\''dir' && if [ ! -d '/tmp/my'\\''dir/org-sub-repo-pr-42' ]; then gh repo clone 'org/sub/repo' '/tmp/my'\\''dir/org-sub-repo-pr-42'; fi; git -C '/tmp/my'\\''dir/org-sub-repo-pr-42' fetch origin pull/42/head:'feat/o'\\''neil'; git -C '/tmp/my'\\''dir/org-sub-repo-pr-42' checkout 'feat/o'\\''neil'".into()
+        }
+    );
+    assert_eq!(
+        control::connection_line(Some(&json!({"state": "connected", "reason": "ok"}))),
+        "connected: ok"
+    );
+    assert_eq!(control::connection_line(Some(&json!({"state": "connected"}))), "connected");
+    assert_eq!(control::connection_line(Some(&json!({}))), "");
+    assert_eq!(control::connection_line(None), "unavailable");
+
+    let mut feed = AppFeed::new();
+    let answered: Vec<_> = (0..55).map(|i| json!({"id": i})).collect();
+    let res = feed
+        .call("app_feed_desk_remember", json!({"answered": answered, "entry": {"id": 55}}))
+        .unwrap();
+    let list = res["answered"].as_array().unwrap();
+    assert_eq!(list.len(), 50);
+    assert_eq!(list[0]["id"], json!(6));
+    assert_eq!(list[49]["id"], json!(55));
+
+    let ctrl = feed
+        .call(
+            "app_feed_control_result",
+            json!({"wait": 10, "read": {"value": {"item": {"id": "it1", "state": "open"}}}}),
+        )
+        .unwrap();
+    assert_eq!(ctrl, json!({"item": {"id": "it1", "state": "open"}, "timed_out": true}));
+}

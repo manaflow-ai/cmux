@@ -50,7 +50,7 @@ impl Rect {
         let y0 = self.y.min(other.y);
         let x1 = self.x.saturating_add(self.width).max(other.x.saturating_add(other.width));
         let y1 = self.y.saturating_add(self.height).max(other.y.saturating_add(other.height));
-        Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+        Rect { x: x0, y: y0, width: x1.saturating_sub(x0), height: y1.saturating_sub(y0) }
     }
 }
 
@@ -87,7 +87,9 @@ impl FrameGate {
     pub fn new(max_in_flight: u32, max_fps: u32) -> Self {
         Self {
             max_in_flight: max_in_flight.max(1),
-            min_interval_us: 1_000_000 / u64::from(max_fps.max(1)),
+            min_interval_us: 1_000_000u64
+                .checked_div(u64::from(max_fps.max(1)))
+                .unwrap_or(1_000_000),
             last_sent: 0,
             acked: 0,
             last_encode_us: None,
@@ -100,7 +102,8 @@ impl FrameGate {
 
     /// Changes the frame rate cap (resolution ladder).
     pub fn set_max_fps(&mut self, max_fps: u32) {
-        self.min_interval_us = 1_000_000 / u64::from(max_fps.max(1));
+        self.min_interval_us =
+            1_000_000u64.checked_div(u64::from(max_fps.max(1))).unwrap_or(1_000_000);
     }
 
     /// Changes the maximum number of frames that may be unacknowledged.
@@ -177,7 +180,7 @@ impl FrameGate {
         // Inside an input's window the frame may go at the window's floor, however slow the
         // cap (an earlier wakeup than the cap, never a later one).
         let windowed = self.input_at_us.and_then(|at| {
-            let fast = at.max(last + self.input_interval_us());
+            let fast = at.max(last.saturating_add(self.input_interval_us()));
             (fast < self.input_until_us()?).then_some(fast)
         });
         Some(windowed.map_or(capped, |fast| fast.min(capped)))
@@ -195,7 +198,8 @@ impl FrameGate {
             self.input_at_us = None;
         }
         let in_window = self.input_at_us.is_some_and(|at| now_us >= at);
-        let floor_due = self.last_encode_us.map(|last| last + self.input_interval_us());
+        let floor_due =
+            self.last_encode_us.map(|last| last.saturating_add(self.input_interval_us()));
         if let Some(capped) = self.cap_due_us() {
             // Inside an input's window the floor spaces frames from the last send instead.
             let due = match floor_due {
@@ -213,14 +217,14 @@ impl FrameGate {
         match self.cap_slot_us {
             // On the schedule: the next slot is one interval on, from this slot or from now if
             // this frame went late (a frame never owes the schedule a burst).
-            Some(slot) if !in_window && now_us < slot + self.min_interval_us => {
-                self.cap_slot_us = Some(slot.max(now_us) + self.min_interval_us);
+            Some(slot) if !in_window && now_us < slot.saturating_add(self.min_interval_us) => {
+                self.cap_slot_us = Some(slot.max(now_us).saturating_add(self.min_interval_us));
                 self.on_schedule = true;
             }
             // The first frame, one after an idle gap, or one inside an input's window: the next
             // is spaced from this send, as the cap always did.
             _ => {
-                self.cap_slot_us = Some(now_us + self.min_interval_us);
+                self.cap_slot_us = Some(now_us.saturating_add(self.min_interval_us));
                 self.on_schedule = false;
             }
         }

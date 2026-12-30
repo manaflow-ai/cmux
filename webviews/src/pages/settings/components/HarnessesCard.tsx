@@ -45,6 +45,8 @@ import { useSettingsSignIn } from "./useSettingsSignIn";
 const CARD_FAMILIES = new Set(["codex", "claude"]);
 
 const SOURCES = new Set(["managed", "user-file", "cmux-json", "registry", "path", "config"]);
+const EMPTY_HARNESSES: HarnessRow[] = [];
+const EMPTY_JOBS: NonNullable<HarnessesState["jobs"]> = [];
 
 function sourceText(row: HarnessRow): string {
   return t(`settingsWindow.harnesses.source.${SOURCES.has(row.source) ? row.source : "config"}`);
@@ -233,7 +235,7 @@ function Row({ row, family }: { row: HarnessRow; family: string | null }) {
         </div>
       )}
       {family && accounts && accounts.length > 0 && (
-        <ProviderAccounts family={family} accounts={accounts} {...(cardFamily ? { signIn } : {})} />
+        <ProviderAccounts family={family} accounts={accounts} signIn={cardFamily ? signIn : undefined} />
       )}
     </div>
   );
@@ -244,10 +246,13 @@ export function HarnessesCard() {
   const harnesses = useSettingsSelector((state) => state.harnesses);
   // A harness that runs Particle's inference is left out while its release flag is off (experiments/particleGate.ts).
   const particleOn = useReleaseFlag("particleInferenceRelease");
-  const listed = (harnesses?.harnesses ?? []).filter((row) => particleOn || !isParticle(row));
+  const rawHarnesses = harnesses?.harnesses ?? EMPTY_HARNESSES;
+  const listed = particleOn ? rawHarnesses : rawHarnesses.filter((row) => !isParticle(row));
   const { value: previewFeatures } = useRowState("labs.previewFeatures");
   const showUpdateCard = previewFeatures === true;
-  const outdated = updatable(harnesses && { ...harnesses, harnesses: listed });
+  const outdated = updatable(
+    harnesses && (listed === harnesses.harnesses ? harnesses : { ...harnesses, harnesses: listed }),
+  );
   const families = accountRows(harnesses);
   const checked = newestCheck(harnesses);
   const ago = checked === null ? null : agoText(checked, Date.now(), locale());
@@ -321,7 +326,7 @@ export function HarnessesCard() {
           ))}
         </div>
       )}
-      {(harnesses?.jobs ?? []).map((job, index) => (
+      {(harnesses?.jobs ?? EMPTY_JOBS).map((job, index) => (
         <div key={`${job.machine}:${job.terminal ?? index}`} className="row-help" data-agent-update-job={job.state}>
           <output>
             {agentDisplayName(job.cli)}

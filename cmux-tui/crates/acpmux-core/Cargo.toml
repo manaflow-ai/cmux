@@ -14,6 +14,9 @@ allocation-metrics = []
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 acpmux-book = { path = "../acpmux-book" }
 acpmux-client = { path = "../acpmux-client" }

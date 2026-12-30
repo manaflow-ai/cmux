@@ -13,8 +13,15 @@ const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
-  if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
   const snapshot = listenersSnapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }

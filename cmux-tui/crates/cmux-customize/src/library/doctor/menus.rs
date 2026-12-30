@@ -244,7 +244,7 @@ fn nodes(items: &Value, depth: usize, rows: &mut Vec<String>) -> bool {
         if !key.starts_with("group:") {
             rows.push(key.to_owned());
         }
-        nodes(item.get("items").unwrap_or(&Value::Array(Vec::new())), depth + 1, rows)
+        nodes(item.get("items").unwrap_or(&Value::Array(Vec::new())), depth.saturating_add(1), rows)
     })
 }
 
@@ -272,7 +272,7 @@ fn group_menu_problems(path: &str, rows: &Value, names: &[String], out: &mut Vec
                 Level::Warning,
                 format!(
                     "Row {} of the {group} group's menu names no action, so it is left out",
-                    index + 1
+                    index.saturating_add(1)
                 ),
                 Look::Value { value: "contextMenu".into(), after: group.clone() },
             );
@@ -306,19 +306,19 @@ impl MenuProblem {
                 // Only inside `after`'s block: from its key to the next line indented no deeper,
                 // so a name repeated in another menu or action is not taken for this one.
                 let start = line_of_key(text, after).unwrap_or(1).saturating_sub(1) as usize;
-                let indent = |line: &str| line.len() - line.trim_start().len();
+                let indent = |line: &str| line.len().saturating_sub(line.trim_start().len());
                 let lines: Vec<&str> = text.lines().collect();
                 let depth = lines.get(start).map_or(0, |line| indent(line));
                 let end = lines
                     .iter()
                     .enumerate()
-                    .skip(start + 1)
+                    .skip(start.saturating_add(1))
                     .find(|(_, line)| !line.trim().is_empty() && indent(line) <= depth)
                     .map_or(lines.len(), |(n, _)| n);
                 let needle = format!("\"{value}\"");
                 (start..end)
                     .find(|&n| lines.get(n).is_some_and(|line| line.contains(&needle)))
-                    .map(|n| n as u32 + 1)
+                    .and_then(|n| u32::try_from(n).ok().map(|n| n.saturating_add(1)))
             }
         }
     }

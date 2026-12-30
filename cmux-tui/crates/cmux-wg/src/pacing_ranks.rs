@@ -92,8 +92,8 @@ pub(super) fn banked(
 ) -> (u64, u64) {
     let (guard, transfers) =
         (guard.map_or(0, |share| share.0), transfers.map_or(0, |share| share.0));
-    let holder = 100 - guard - transfers;
-    ((sent * guard).div_ceil(holder), (sent * transfers).div_ceil(holder))
+    let holder = 100u64.saturating_sub(guard).saturating_sub(transfers).max(1);
+    (sent.saturating_mul(guard).div_ceil(holder), sent.saturating_mul(transfers).div_ceil(holder))
 }
 /// The transfers' share: of the bytes the strict ranks past [`ABSOLUTE_RANKS`] and the weighted
 /// ranks they hold send together, the weighted ones' part in percent (Aziz, 2026-12-14: media
@@ -133,7 +133,7 @@ pub(super) const VTIME_SLACK: u64 = 1500 * VTIME_SCALE / 3;
 
 /// The weight of a rank past [`STRICT_RANKS`] among its like.
 pub(super) fn weight_of(rank: u8) -> u64 {
-    (600 / u64::from(rank.max(1))).max(1)
+    600u64.checked_div(u64::from(rank.max(1))).unwrap_or(1).max(1)
 }
 
 /// What may hold a connection for its rank at one moment ([`Pacer::holders`]).

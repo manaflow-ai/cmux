@@ -36,9 +36,10 @@
 
 use std::collections::VecDeque;
 
+use crate::csi::push_u64_dec;
 use crate::project::write_style;
 use crate::style::Style;
-use crate::terminal::{Cell, Row, SPACER_HEAD, Terminal, WIDE_TAIL};
+use crate::terminal::{Cell, NARROW, Row, SPACER_HEAD, Terminal, WIDE_TAIL};
 
 /// The most rows held (about 4.8 MB at 200 full columns, 8 bytes a cell;
 /// rows are held without their trailing empty cells, so usually far less).
@@ -59,6 +60,9 @@ pub struct HeldRows {
     /// The screen at the end of the last batch, rows without trailing empty
     /// cells, for a repaint's inferred move.
     last_seen: Vec<Vec<Cell>>,
+    /// Reusable staging buffer swapped with `last_seen` on each `observe` call
+    /// so row `Vec<Cell>` capacities stay warm across alternate-screen frames.
+    scratch_seen: Vec<Vec<Cell>>,
     /// The app scrolled, or cleared a page, in this batch: nothing to infer.
     moved: bool,
     /// The screen rows (first, last) a repaint's move was seen in: a pan
@@ -98,14 +102,17 @@ impl HeldRows {
 
     /// Bytes the store holds (rows and their cells, by capacity).
     pub fn bytes(&self) -> usize {
-        self.rows.capacity() * size_of::<Row>()
-            + self.rows.iter().map(|r| r.cells.capacity() * size_of::<Cell>()).sum::<usize>()
+        let cell_bytes = self.rows.iter().fold(0usize, |acc, r| {
+            acc.saturating_add(r.cells.capacity().saturating_mul(size_of::<Cell>()))
+        });
+        self.rows.capacity().saturating_mul(size_of::<Row>()).saturating_add(cell_bytes)
     }
 
     pub fn clear(&mut self) {
         self.rows.clear();
         self.last_frame = None;
         self.last_seen.clear();
+        self.scratch_seen.clear();
         self.moved = false;
         self.band = None;
         self.framed = false;
@@ -131,18 +138,26 @@ impl HeldRows {
     /// When the app did not scroll or clear in the batch, compare it with
     /// the screen before: a band that moved up holds the rows that left it.
     pub fn observe(&mut self, screen: &[Row]) {
-        let now: Vec<Vec<Cell>> = screen.iter().map(trimmed_cells).collect();
+        let mut now = std::mem::take(&mut self.scratch_seen);
+        if now.len() < screen.len() {
+            now.resize_with(screen.len(), Vec::new);
+        } else {
+            now.truncate(screen.len());
+        }
+        for (dst, row) in now.iter_mut().zip(screen) {
+            trim_cells_into(row, dst);
+        }
         if !std::mem::take(&mut self.moved)
             && let Some((top, k, bottom)) = inferred_shift(&self.last_seen, &now)
         {
             self.last_frame = None;
-            for i in top..top + k {
+            for i in top..top.saturating_add(k) {
                 let cells = self.last_seen.get(i).cloned().unwrap_or_default();
-                self.push_row(Row { cells, wrapped: false, prompt: false });
+                self.push_trimmed_row(Row { cells, wrapped: false, prompt: false });
             }
             self.band = Some((top, bottom));
         }
-        self.last_seen = now;
+        self.scratch_seen = std::mem::replace(&mut self.last_seen, now);
     }
 
     /// A row left the top of the app's scroll region.
@@ -154,11 +169,19 @@ impl HeldRows {
     }
 
     fn push_row(&mut self, mut row: Row) {
-        let keep = row.cells.iter().rposition(|c| *c != Cell::default()).map_or(0, |i| i + 1);
+        let keep = row
+            .cells
+            .iter()
+            .rposition(|c| *c != Cell::default())
+            .map_or(0, |i| i.saturating_add(1));
         row.cells.truncate(keep);
         row.cells.shrink_to_fit();
+        self.push_trimmed_row(row);
+    }
+
+    fn push_trimmed_row(&mut self, row: Row) {
         self.rows.push_back(row);
-        self.pushed += 1;
+        self.pushed = self.pushed.saturating_add(1);
         while self.rows.len() > HELD_ROW_CAP {
             self.rows.pop_front();
         }
@@ -173,7 +196,7 @@ impl HeldRows {
             self.pushed = self.pushed.saturating_sub(1);
         }
         if let Some((start, len)) = self.last_frame
-            && start + len as u64 > self.pushed
+            && start.saturating_add(len as u64) > self.pushed
         {
             self.last_frame = None;
         }
@@ -189,21 +212,25 @@ impl HeldRows {
         if screen.iter().all(blank) {
             return;
         }
-        let trimmed = |row: &Row| {
-            let keep = row.cells.iter().rposition(|c| *c != Cell::default()).map_or(0, |i| i + 1);
-            row.cells.get(..keep).unwrap_or_default().to_vec()
-        };
+        fn trimmed(row: &Row) -> &[Cell] {
+            let keep = row
+                .cells
+                .iter()
+                .rposition(|c| *c != Cell::default())
+                .map_or(0, |i| i.saturating_add(1));
+            row.cells.get(..keep).unwrap_or_default()
+        }
         if let Some((start, len)) = self.last_frame
             && len == screen.len()
-            && start + len as u64 == self.pushed
+            && start.saturating_add(len as u64) == self.pushed
             && let Some(first) = self.rows.len().checked_sub(len)
         {
             let changed = screen
                 .iter()
                 .enumerate()
                 .filter(|(i, row)| {
-                    self.rows.get(first + i).map(|held| held.cells.as_slice())
-                        != Some(trimmed(row).as_slice())
+                    self.rows.get(first.saturating_add(*i)).map(|held| held.cells.as_slice())
+                        != Some(trimmed(row))
                 })
                 .count();
             if changed == 0 {
@@ -213,31 +240,32 @@ impl HeldRows {
                 for _ in 0..len {
                     self.rows.pop_back();
                 }
-                self.pushed -= len as u64;
+                self.pushed = self.pushed.saturating_sub(len as u64);
             }
         }
         let start = self.pushed;
         for row in screen {
-            self.push_row(row.clone());
+            let cells = trimmed(row).to_vec();
+            self.push_trimmed_row(Row { cells, wrapped: row.wrapped, prompt: row.prompt });
         }
         self.last_frame = Some((start, screen.len()));
     }
 }
 
-/// A row as it looks: an empty cell is a space (an app that moves the
-/// cursor past blank cells instead of writing spaces draws the same row),
-/// and trailing blank cells are dropped.
-fn trimmed_cells(row: &Row) -> Vec<Cell> {
-    let blank = Cell::blank(0);
-    let mut cells: Vec<Cell> = row
+/// Normalizes a row as it looks into `dst`: an empty cell is a space (an app
+/// that moves the cursor past blank cells instead of writing spaces draws the
+/// same row), and trailing blank cells are dropped before copying.
+fn trim_cells_into(row: &Row, dst: &mut Vec<Cell>) {
+    let keep = row
         .cells
         .iter()
-        .map(|&c| if c.is_empty_or_space() { Cell { ch: 0, ..c } } else { c })
-        .collect();
-    let keep =
-        cells.iter().rposition(|c| *c != blank && *c != Cell::default()).map_or(0, |i| i + 1);
-    cells.truncate(keep);
-    cells
+        .rposition(|&c| !(c.is_empty_or_space() && c.style == 0 && c.kind == NARROW))
+        .map_or(0, |i| i.saturating_add(1));
+    dst.clear();
+    dst.reserve(keep);
+    for &c in row.cells.get(..keep).unwrap_or_default() {
+        dst.push(if c.is_empty_or_space() { Cell { ch: 0, ..c } } else { c });
+    }
 }
 
 fn has_text(cells: &[Cell]) -> bool {
@@ -252,23 +280,23 @@ fn has_text(cells: &[Cell]) -> bool {
 /// the row above it, wins.
 fn inferred_shift(before: &[Vec<Cell>], now: &[Vec<Cell>]) -> Option<(usize, usize, usize)> {
     let n = now.len();
-    if before.len() != n || n < SHIFT_MATCH_ROWS + 1 {
+    if before.len() != n || n < SHIFT_MATCH_ROWS.saturating_add(1) {
         return None;
     }
     let top = before.iter().zip(now).position(|(was, row)| was != row)?;
-    for k in 1..n - top {
-        let mut run = 0;
-        let mut text = 0;
+    for k in 1..n.saturating_sub(top) {
+        let mut run = 0usize;
+        let mut text = 0usize;
         let mut above: Option<&Vec<Cell>> = None;
-        for (was, row) in before.iter().skip(top + k).zip(now.iter().skip(top)) {
+        for (was, row) in before.iter().skip(top.saturating_add(k)).zip(now.iter().skip(top)) {
             if was != row {
                 break;
             }
             if has_text(row) && above != Some(row) {
-                text += 1;
+                text = text.saturating_add(1);
             }
             above = Some(row);
-            run += 1;
+            run = run.saturating_add(1);
         }
         // The run starts at the band's top: the rows the move brought there
         // are the ones that were `k` rows lower. Rows that left are gone from
@@ -281,14 +309,23 @@ fn inferred_shift(before: &[Vec<Cell>], now: &[Vec<Cell>]) -> Option<(usize, usi
             // highest row the move also explains, or the rows held would be
             // one rule out of step with the entries.
             let mut start = top;
-            while start > 0 && before.get(start - 1 + k) == now.get(start - 1) {
-                start -= 1;
+            while start > 0 {
+                let prev = start.saturating_sub(1);
+                if before.get(prev.saturating_add(k)) != now.get(prev) {
+                    break;
+                }
+                start = prev;
             }
-            let left = before.get(start..start + k)?;
+            let left = before.get(start..start.saturating_add(k))?;
             if now.windows(k).any(|block| block == left) {
                 return None;
             }
-            return Some((start, k, (top + run + k - 1).min(n - 1)));
+            let bottom = top
+                .saturating_add(run)
+                .saturating_add(k)
+                .saturating_sub(1)
+                .min(n.saturating_sub(1));
+            return Some((start, k, bottom));
         }
     }
     None
@@ -299,7 +336,7 @@ fn inferred_shift(before: &[Vec<Cell>], now: &[Vec<Cell>]) -> Option<(usize, usi
 /// draw on the surface exactly as on the Mac.
 pub fn paint_live(term: &Terminal) -> Vec<u8> {
     let rows: Vec<&Row> = term.screen_rows().iter().collect();
-    let mut out = Vec::with_capacity(term.cols * term.rows * 2);
+    let mut out = Vec::with_capacity(term.cols.saturating_mul(term.rows).saturating_mul(2));
     paint_rows(term, &rows, &mut out);
     term.write_pen(&mut out);
     out.extend_from_slice(b"\x1b[?2026l");
@@ -314,22 +351,26 @@ pub fn paint_back(term: &Terminal, held: &HeldRows, back: usize) -> Vec<u8> {
     let screen = term.screen_rows();
     let (top, bottom) = held.band().unwrap_or_else(|| term.scroll_region());
     let bottom = bottom.min(screen.len().saturating_sub(1));
-    let height = bottom + 1 - top;
+    let height = bottom.saturating_add(1).saturating_sub(top);
     let back = back.min(held.len());
     // The run: held rows, then the region's rows; the window ends `back`
     // rows before its end.
-    let run_len = held.len() + height;
-    let start = run_len - height - back;
+    let run_len = held.len().saturating_add(height);
+    let start = run_len.saturating_sub(height).saturating_sub(back);
     let mut rows: Vec<&Row> = Vec::with_capacity(screen.len());
     rows.extend(screen.iter().take(top));
-    for i in start..start + height {
-        let row = if i < held.len() { held.get(i) } else { screen.get(top + i - held.len()) };
+    for i in start..start.saturating_add(height) {
+        let row = if i < held.len() {
+            held.get(i)
+        } else {
+            screen.get(top.saturating_add(i.saturating_sub(held.len())))
+        };
         if let Some(row) = row {
             rows.push(row);
         }
     }
-    rows.extend(screen.iter().skip(bottom + 1));
-    let mut out = Vec::with_capacity(term.cols * term.rows * 2);
+    rows.extend(screen.iter().skip(bottom.saturating_add(1)));
+    let mut out = Vec::with_capacity(term.cols.saturating_mul(term.rows).saturating_mul(2));
     paint_rows(term, &rows, &mut out);
     out.extend_from_slice(b"\x1b[?25l\x1b[?2026l");
     out
@@ -344,25 +385,26 @@ pub fn paint_back(term: &Terminal, held: &HeldRows, back: usize) -> Vec<u8> {
 /// begins at (the held rows above it).
 pub fn paint_document(term: &Terminal, held: &HeldRows) -> (Vec<u8>, usize, usize) {
     let screen = term.screen_rows();
-    let mut rows: Vec<&Row> = Vec::with_capacity(held.len() + screen.len());
+    let mut rows: Vec<&Row> = Vec::with_capacity(held.len().saturating_add(screen.len()));
     rows.extend(held.rows.iter());
     rows.extend(screen.iter());
     let screen_top = held.len();
-    let mut out = Vec::with_capacity(rows.len() * (term.cols + 8));
+    let mut out = Vec::with_capacity(rows.len().saturating_mul(term.cols.saturating_add(8)));
     out.extend_from_slice(b"\x1b[0m\x1b[H\x1b[2J");
     let mut style = Style::default();
+    let mut style_id: Option<u16> = Some(0);
     for (n, row) in rows.iter().enumerate() {
         if n > 0 {
             out.extend_from_slice(b"\r\n");
         }
-        let mut width = 0;
+        let mut width = 0usize;
         // Plain blanks past the last glyph are not written (the fresh
         // terminal's cells are blank already).
         let keep = row
             .cells
             .iter()
             .rposition(|c| !c.is_empty_or_space() || c.style != 0)
-            .map_or(0, |i| i + 1);
+            .map_or(0, |i| i.saturating_add(1));
         for cell in row.cells.iter().take(keep) {
             if width >= term.cols {
                 break;
@@ -370,21 +412,27 @@ pub fn paint_document(term: &Terminal, held: &HeldRows) -> (Vec<u8>, usize, usiz
             if cell.kind == WIDE_TAIL || cell.kind == SPACER_HEAD {
                 continue;
             }
-            let next = term.styles.get(cell.style);
-            if next != style {
-                write_style(term, &mut out, Some(style), next);
-                style = next;
+            if style_id != Some(cell.style) {
+                let next = term.styles.get(cell.style);
+                if next != style {
+                    write_style(term, &mut out, Some(style), next);
+                    style = next;
+                }
+                style_id = Some(cell.style);
             }
             if cell.ch == 0 {
                 out.push(b' ');
+            } else if cell.ch < 0x80 {
+                out.push(u8::try_from(cell.ch).unwrap_or(b' '));
             } else {
                 term.write_cell(*cell, &mut out);
             }
-            width += cell.width();
+            width = width.saturating_add(cell.width());
         }
         if style != Style::default() {
             write_style(term, &mut out, Some(style), Style::default());
             style = Style::default();
+            style_id = Some(0);
         }
     }
     (out, rows.len(), screen_top)
@@ -395,9 +443,12 @@ pub fn paint_document(term: &Terminal, held: &HeldRows) -> (Vec<u8>, usize, usiz
 fn paint_rows(term: &Terminal, rows: &[&Row], out: &mut Vec<u8>) {
     out.extend_from_slice(b"\x1b[?2026h\x1b[?25l\x1b[?6l\x1b(B\x1b)B\x0f\x1b[0m");
     for (y, row) in rows.iter().enumerate().take(term.rows) {
-        out.extend_from_slice(format!("\x1b[{};1H", y + 1).as_bytes());
+        out.extend_from_slice(b"\x1b[");
+        push_u64_dec(out, u64::try_from(y.saturating_add(1)).unwrap_or(u64::MAX));
+        out.extend_from_slice(b";1H");
         let mut previous: Option<Style> = None;
-        let mut x = 0;
+        let mut prev_style_id: Option<u16> = None;
+        let mut x = 0usize;
         // Trailing blanks in the default pen end in an erase, whether the row
         // is held (stored without them) or still on the screen: a row paints
         // the same bytes before and after it is held.
@@ -405,21 +456,26 @@ fn paint_rows(term: &Terminal, rows: &[&Row], out: &mut Vec<u8>) {
         let keep = cells
             .iter()
             .rposition(|c| !(c.is_empty_or_space() && c.style == 0 && c.kind == 0))
-            .map_or(0, |i| i + 1);
+            .map_or(0, |i| i.saturating_add(1));
         for cell in cells.get(..keep).unwrap_or_default() {
             if cell.kind == WIDE_TAIL {
-                x += 1;
+                x = x.saturating_add(1);
                 continue;
             }
-            let style = term.styles.get(cell.style);
-            write_style(term, out, previous, style);
-            previous = Some(style);
+            if prev_style_id != Some(cell.style) {
+                let style = term.styles.get(cell.style);
+                write_style(term, out, previous, style);
+                previous = Some(style);
+                prev_style_id = Some(cell.style);
+            }
             if cell.ch == 0 || cell.kind == SPACER_HEAD {
                 out.push(b' ');
+            } else if cell.ch < 0x80 {
+                out.push(u8::try_from(cell.ch).unwrap_or(b' '));
             } else {
                 term.write_cell(*cell, out);
             }
-            x += 1;
+            x = x.saturating_add(1);
         }
         if previous.is_some_and(|p| p != Style::default()) {
             out.extend_from_slice(b"\x1b]8;;\x1b\\\x1b[0m");

@@ -563,3 +563,116 @@ async fn the_phones_presence_check_hears_here_and_gone_from_this_daemon() {
     assert_eq!(rows["code"], fixture["acpmux"]["rowsByKey"]["code"]);
     assert_eq!(rows["message"], fixture["acpmux"]["rowsByKey"]["message"]);
 }
+
+/// `_acpmux/info` (default `waitLogs` and `waitLogs: false`, even with a saved
+/// `time-breakdown.json` on disk) and empty-queue lookups on a cold-archived chat must return
+/// metadata immediately without rehydrating `cold.zst`.
+#[tokio::test]
+async fn info_and_queue_reads_do_not_rehydrate_cold_archived_chat() {
+    struct DropDir(std::path::PathBuf);
+    impl Drop for DropDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir =
+        DropDir(std::env::temp_dir().join(format!("acpmux-info-cold-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let id = "cold-info-chat";
+    {
+        let store = crate::store::open(&cfg.store, &dir.0).unwrap();
+        let meta = json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": id,
+            "name": id,
+            "harness": "claude",
+            "cwd": "/tmp",
+            "status": "closed",
+            "createdAt": 1,
+            "updatedAt": 2,
+            "lastSeq": 2,
+            "eventCount": 2,
+        });
+        store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+        for (seq, kind, msg) in [
+            (1, "user_message", json!({"text": "hello"})),
+            (2, "turn_result", json!({"status": "completed"})),
+        ] {
+            store
+                .append(
+                    id,
+                    &crate::store::EventRecord {
+                        seq,
+                        at: 1_000 + seq,
+                        dir: "mux".into(),
+                        kind: kind.into(),
+                        msg,
+                        host_seq: None,
+                    },
+                )
+                .unwrap();
+        }
+        store.close_log(id);
+        store.flush().unwrap();
+    }
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &dir.0).unwrap());
+    hub.load_logs();
+    let session = hub.resolve(id).unwrap();
+    hub.seed_time_breakdown_backfill_for_test(&session);
+    assert!(
+        dir.0.join("sessions").join(id).join("time-breakdown.json").is_file(),
+        "precondition: time-breakdown.json saved before cold archive"
+    );
+    hub.cold_archive_request(session, true).await.unwrap();
+    hub.store.flush().unwrap();
+    hub.shutdown_all().await;
+    drop(hub);
+
+    // Restart: cold-archived chat has `log_skipped == true` and `cold.zst` on disk.
+    let hub = Hub::new_deferred(
+        cfg.clone(),
+        crate::store::open(&cfg.store, &dir.0).unwrap(),
+        crate::mailbox::Mailbox::memory(),
+    );
+    hub.load_logs();
+    assert!(hub.store.is_cold(id), "precondition: chat is cold-archived on disk");
+
+    // Both default `_acpmux/info` (as `acpmux-mesh-read`, CLI, and app send) and
+    // `waitLogs: false` must answer with `coldArchive`, `logsLoading: false`, and keep it cold.
+    let info_replies = exchange(
+        &hub,
+        Origin::Peer,
+        &[
+            (method::MUX_INFO, json!({"sessionId": id})),
+            (method::MUX_INFO, json!({"sessionId": id, "waitLogs": false})),
+        ],
+    )
+    .await;
+    for idx in [1, 2] {
+        let info = info_replies[idx].as_ref().expect("info must succeed on cold chat");
+        assert_eq!(info["sessionId"], json!(id));
+        assert_eq!(info["logsLoading"], json!(false));
+        assert!(info["coldArchive"].is_object(), "coldArchive preview preserved: {info}");
+    }
+    // Wait briefly for any mistakenly-spawned background time-breakdown task to run.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(hub.store.is_cold(id), "_acpmux/info must never rehydrate a cold-archived chat");
+
+    let queue_replies = exchange(
+        &hub,
+        Origin::Peer,
+        &[
+            (method::MUX_QUEUE_GET, json!({"sessionId": id, "promptId": "missing"})),
+            (method::MUX_QUEUE_TEXT, json!({"sessionId": id, "promptId": "missing"})),
+        ],
+    )
+    .await;
+    assert!(queue_replies[1].is_err(), "queue_get on cold chat reports missing prompt");
+    assert!(queue_replies[2].is_err(), "queue_text on cold chat reports missing prompt");
+    assert!(
+        hub.store.is_cold(id),
+        "_acpmux/queue_get and _acpmux/queue_text must never rehydrate a cold-archived chat"
+    );
+    hub.shutdown_all().await;
+}

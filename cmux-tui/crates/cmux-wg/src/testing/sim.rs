@@ -68,7 +68,11 @@ impl ByteQueue {
             return None;
         }
         let start = self.leaves.back().copied().unwrap_or(at).max(at);
-        let done = start + Duration::from_secs_f64((len + 28) as f64 / f64::from(rate.max(1)));
+        let done = start
+            .checked_add(Duration::from_secs_f64(
+                len.saturating_add(28) as f64 / f64::from(rate.max(1)),
+            ))
+            .unwrap_or(start);
         self.leaves.push_back(done);
         Some(done)
     }
@@ -94,7 +98,7 @@ struct Pacer {
 impl Pacer {
     fn new(rate_pps: u32, capacity: u32) -> Option<Self> {
         (rate_pps > 0).then(|| Self {
-            interval: Duration::from_secs(1) / rate_pps,
+            interval: Duration::from_secs(1).checked_div(rate_pps).unwrap_or(Duration::ZERO),
             capacity: capacity.max(1),
             next_free: None,
         })
@@ -116,15 +120,19 @@ impl Pacer {
     /// Queue one datagram arriving at `at`; returns when it has left, or
     /// `None` if the queue is full.
     fn admit(&mut self, at: Instant) -> Option<Instant> {
-        let done = self.start(at)? + self.interval;
+        let done = self.start(at)?.checked_add(self.interval)?;
         self.next_free = Some(done);
         Some(done)
     }
 
     /// The earliest time a datagram would be admitted.
     fn free_at(&self) -> Instant {
-        let full = self.interval * self.capacity;
-        self.next_free.map_or_else(Instant::now, |free| free - full + Duration::from_nanos(1))
+        let full = self.interval.saturating_mul(self.capacity);
+        self.next_free.map_or_else(Instant::now, |free| {
+            free.checked_sub(full)
+                .and_then(|t| t.checked_add(Duration::from_nanos(1)))
+                .unwrap_or(free)
+        })
     }
 }
 
@@ -188,7 +196,7 @@ impl SimNet {
             return Err(io::Error::new(io::ErrorKind::AddrInUse, format!("{addr} is bound")));
         }
         let (sender, receiver) = mpsc::unbounded_channel();
-        inner.generation += 1;
+        inner.generation = inner.generation.saturating_add(1);
         let generation = inner.generation;
         inner.endpoints.insert(addr, (generation, sender));
         Ok(SimSocket { net: self.clone(), addr, generation, inbound: receiver, egress })
@@ -223,14 +231,16 @@ impl SimNet {
     }
 
     fn drop_one(&self) {
-        self.dropped.send_modify(|dropped| *dropped += 1);
+        self.dropped.send_modify(|dropped| *dropped = dropped.saturating_add(1));
     }
 
     /// Carry one datagram that leaves its socket at `release`.
     fn send(&self, from: SocketAddr, to: SocketAddr, datagram: &[u8], release: Instant) {
         let mut inner = self.lock();
-        *inner.sent.entry(from).or_default() += 1;
-        *inner.sent_bytes.entry(from).or_default() += datagram.len() as u64;
+        let s = inner.sent.entry(from).or_default();
+        *s = s.saturating_add(1);
+        let sb = inner.sent_bytes.entry(from).or_default();
+        *sb = sb.saturating_add(datagram.len() as u64);
         let profile = inner.links.get(&link_key(from, to)).copied().unwrap_or_default();
         let Some((_, endpoint)) = inner.endpoints.get(&to).cloned() else {
             drop(inner);
@@ -269,7 +279,7 @@ impl SimNet {
                 }
             }
         }
-        at += profile.latency;
+        at = at.checked_add(profile.latency).unwrap_or(at);
         let delivery = (datagram.to_vec(), from);
         if at <= Instant::now() && !inner.lines.contains_key(&(from, to)) {
             let _ = endpoint.send(delivery);
@@ -329,10 +339,10 @@ impl DatagramSocket for SimSocket {
     ) -> Poll<io::Result<(usize, SocketAddr)>> {
         match self.inbound.poll_recv(cx) {
             Poll::Ready(Some((datagram, from))) => {
-                let mut len = 0;
+                let mut len = 0usize;
                 for (slot, byte) in buffer.iter_mut().zip(&datagram) {
                     *slot = *byte;
-                    len += 1;
+                    len = len.saturating_add(1);
                 }
                 Poll::Ready(Ok((len, from)))
             }

@@ -79,13 +79,23 @@ collect_process_tree() {
   done
 }
 
+collect_process_tree_bottom_up() {
+  local pid="$1"
+  local descendant
+  for descendant in $(pgrep -P "$pid" 2>/dev/null); do
+    collect_process_tree_bottom_up "$descendant"
+  done
+  printf '%s\n' "$pid"
+}
+
 pid_is_live() {
   local pid="$1"
   kill -0 "$pid" 2>/dev/null || return 1
   if [[ -r "/proc/$pid/stat" ]]; then
     local stat_line
     stat_line="$(cat "/proc/$pid/stat" 2>/dev/null)" || return 1
-    case "${stat_line#*) }" in
+    # Greedy strip up to the last ") " so process names containing ")" do not misparse the state character.
+    case "${stat_line##*) }" in
       Z*) return 1 ;;
     esac
     return 0
@@ -101,7 +111,9 @@ pid_is_live() {
 terminate_child() {
   local process_tree
   local pid
-  process_tree="$(collect_process_tree "$child_pid")"
+  # Signal descendants before $child_pid so leaf build services are terminated
+  # before $child_pid can exit and unblock the parent shell's wait.
+  process_tree="$(collect_process_tree_bottom_up "$child_pid")"
   for pid in $process_tree; do
     kill -TERM "$pid" 2>/dev/null || true
   done
@@ -149,12 +161,23 @@ build_tree_snapshot() {
   pids="$(collect_process_tree "$child_pid" | sort -n | paste -sd, -)"
   [[ -n "$pids" ]] || return 0
   if [[ -r /proc/self/stat ]]; then
-    local tck stats=() pid
+    local tck
     tck="$(getconf CLK_TCK 2>/dev/null || echo 100)"
-    for pid in ${pids//,/ }; do stats+=("/proc/$pid/stat"); done
     # Fields after "pid (comm) ": state is $1, so utime (field 14) is $12 and stime (15) is $13.
-    awk -v tck="$tck" '{ f = FILENAME; gsub(/[^0-9]/, "", f); sub(/^.*\) /, "")
-      printf "%d %.2f\n", f, ($12 + $13) / tck }' "${stats[@]}" 2>/dev/null | sort -n
+    # Read each /proc/$pid/stat via getline in BEGIN so a short-lived descendant exiting between
+    # collect_process_tree and awk is skipped instead of aborting awk mid-list.
+    awk -v tck="$tck" -v pids="$pids" 'BEGIN {
+      n = split(pids, list, ",")
+      for (i = 1; i <= n; i++) {
+        p = list[i]
+        path = "/proc/" p "/stat"
+        rc = (getline line < path)
+        if (rc >= 0) close(path)
+        if (rc > 0 && sub(/^.*\) /, "", line) && split(line, a) >= 13) {
+          printf "%d %.2f\n", p, (a[12] + a[13]) / tck
+        }
+      }
+    }' 2>/dev/null | sort -n
     return 0
   fi
   ps -o pid=,time= -p "$pids" 2>/dev/null | awk '
@@ -308,7 +331,9 @@ status=$?
 if [[ "$interrupted_signal" -ne 0 ]]; then
   status=$((128 + interrupted_signal))
 fi
-kill "$heartbeat_pid" 2>/dev/null || true
+if [[ ! -f "$output_dir/stalled" ]]; then
+  kill "$heartbeat_pid" 2>/dev/null || true
+fi
 wait "$heartbeat_pid" 2>/dev/null || true
 build_stalled=0
 if [[ -f "$output_dir/stalled" && "$interrupted_signal" -eq 0 ]]; then

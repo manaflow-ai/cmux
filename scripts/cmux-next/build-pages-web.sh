@@ -96,7 +96,7 @@ bun scripts/gen-github-refs-wasm.mjs
 # web-bundle-matrix.sh, and warm rebuilds on the same host (matching build-web-bundles.sh). An
 # explicit caller setting (including empty string to opt out) is preserved.
 if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
-  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
+  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${CI_SHARED_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}}/webviews-transform-cache"
 fi
 # No CSP meta: the scheme handler sends each page's policy as a header (PageCSP, strict unless a
 # first-party page widens it). A meta policy would also apply and could only narrow it.

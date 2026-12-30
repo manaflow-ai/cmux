@@ -33,6 +33,7 @@ Needs GH_TOKEN with actions: read and contents: read. The detector is tests/test
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import subprocess
@@ -40,6 +41,8 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Callable
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -57,7 +60,7 @@ Git = Callable[..., str]
 
 def run_git(*args: str, cwd: str | None = None) -> str:
     """One git command's stdout; CalledProcessError (or TimeoutExpired) when it fails."""
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
+    return run_bounded(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
                           timeout=GIT_TIMEOUT_S).stdout.strip()
 
 
@@ -125,14 +128,21 @@ def decide(api, repo: str, head: str, base_ref: str, labels: str, git: Git = run
     if len(parents) != 2 or not all(SHA.match(parent) for parent in parents):
         return "", None, "the head is not a merge commit"
     try:
-        for older, base in (parents, parents[::-1]):
-            if not in_base(api, repo, base, base_ref):
+        candidates = (parents, parents[::-1])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_first = pool.submit(in_base, api, repo, candidates[0][1], base_ref)
+            f_second = pool.submit(in_base, api, repo, candidates[1][1], base_ref)
+            in_base_flags = (f_first.result(), f_second.result())
+        for (older, base), is_in_base in zip(candidates, in_base_flags):
+            if not is_in_base:
                 continue
-            run_id = passed_at(api, repo, older)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_run = pool.submit(passed_at, api, repo, older)
+                f_ancestor = pool.submit(merge_base, api, repo, older, base)
+                run_id, ancestor = f_run.result(), f_ancestor.result()
             if run_id is None:
                 return "", None, (f"the head merges {base_ref} {base[:12]} into {older[:12]}, which has no passing "
                                   f"{WORKFLOW} pull_request run")
-            ancestor = merge_base(api, repo, older, base)
             if not ancestor:
                 return "", None, f"the merge base of {older[:12]} and {base[:12]} could not be read"
             if not tree_check(repo, older, base, ancestor, head, git=git):

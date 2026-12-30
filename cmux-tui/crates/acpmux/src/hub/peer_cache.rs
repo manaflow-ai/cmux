@@ -21,21 +21,56 @@ pub(super) fn mark_stale(summary: &mut Value, last_seen: Option<u64>) -> bool {
     if summary["status"] == "closed" {
         return false;
     }
-    let before = summary.clone();
-    summary["status"] = Value::String("unreachable".into());
-    if summary.get("state").is_some() {
-        summary["state"] = Value::String("unreachable".into());
+    let Some(map) = summary.as_object_mut() else {
+        let before = summary.clone();
+        summary["status"] = Value::String("unreachable".into());
+        summary["stale"] = Value::Bool(true);
+        summary["lastSeen"] = json!(last_seen);
+        super::views::decide(summary);
+        return *summary != before;
+    };
+    let mut changed = false;
+    if map.get("status").and_then(Value::as_str) != Some("unreachable") {
+        map.insert("status".into(), Value::String("unreachable".into()));
+        changed = true;
+    }
+    if let Some(state) = map.get_mut("state")
+        && state.as_str() != Some("unreachable")
+    {
+        *state = Value::String("unreachable".into());
+        changed = true;
     }
     // Unreachable is not stuck: last-known stuck details would contradict `state`.
     for key in ["stuckReason", "stuckSince", "stuckError"] {
-        if summary.get(key).is_some() {
-            summary[key] = Value::Null;
+        if let Some(val) = map.get_mut(key)
+            && !val.is_null()
+        {
+            *val = Value::Null;
+            changed = true;
         }
     }
-    summary["stale"] = Value::Bool(true);
-    summary["lastSeen"] = json!(last_seen);
+    if map.get("stale") != Some(&Value::Bool(true)) {
+        map.insert("stale".into(), Value::Bool(true));
+        changed = true;
+    }
+    let want_last_seen = last_seen.map_or(Value::Null, Value::from);
+    if map.get("lastSeen") != Some(&want_last_seen) {
+        map.insert("lastSeen".into(), want_last_seen);
+        changed = true;
+    }
+    if changed {
+        super::views::decide(summary);
+        return true;
+    }
+    // Direct fields were already stale; only snapshot the three derived fields `views::decide`
+    // writes (`indicator`, `lane`, `sessionState`) instead of cloning the whole row tree.
+    let prev_indicator = map.get("indicator").cloned();
+    let prev_lane = map.get("lane").cloned();
+    let prev_session_state = map.get("sessionState").cloned();
     super::views::decide(summary);
-    *summary != before
+    summary.get("indicator") != prev_indicator.as_ref()
+        || summary.get("lane") != prev_lane.as_ref()
+        || summary.get("sessionState") != prev_session_state.as_ref()
 }
 
 impl Hub {

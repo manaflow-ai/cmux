@@ -206,10 +206,12 @@ function sectionsFor(
   // Counted for tests: a parent render with the same catalog rebuilds no harness's sections.
   acpmuxPerf.render("modelPicker:sections");
   const seen = new Set<string>();
-  const choices = entry.models.flatMap((model): ModelChoice[] => {
+  const choices: ModelChoice[] = [];
+  for (let i = 0; i < entry.models.length; i += 1) {
+    const model = entry.models[i]!;
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
-    if (isDefaultChoice(model) && !defaultChoice) return [];
-    if (seen.has(model.id)) return [];
+    if (isDefaultChoice(model) && !defaultChoice) continue;
+    if (seen.has(model.id)) continue;
     seen.add(model.id);
     const rawName = readableShortName(model.shortName) || model.name || model.id;
     const name = defaultChoice
@@ -217,27 +219,25 @@ function sectionsFor(
       : rawName === model.id
         ? modelIdName(model.id, (key, vars) => translate(key, vars, lang))
         : rawName;
-    return [
-      {
-        id: model.id,
-        name,
-        ...(defaultChoice ? { defaultChoice: true } : {}),
-        ...(model.family ? { family: model.family } : {}),
-        ...(model.unavailable ? { unavailable: model.unavailable, codexUpdateVersion: model.codexUpdateVersion } : {}),
-        // Catalog normalization turns omitted capabilities into [] marked false; direct entries without
-        // provenance keep their explicit empty declaration.
-        ...((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined)
-          ? { efforts: model.efforts }
-          : {}),
-        ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
-        ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
-        ...(model.fast !== undefined ? { fast: model.fast } : {}),
-        ...(model.release ? { release: model.release } : {}),
-        ...(model.included ? { included: model.included } : {}),
-        ...(model.includedTitle ? { includedTitle: model.includedTitle } : {}),
-      },
-    ];
-  });
+    choices.push({
+      id: model.id,
+      name,
+      ...(defaultChoice ? { defaultChoice: true } : {}),
+      ...(model.family ? { family: model.family } : {}),
+      ...(model.unavailable ? { unavailable: model.unavailable, codexUpdateVersion: model.codexUpdateVersion } : {}),
+      // Catalog normalization turns omitted capabilities into [] marked false; direct entries without
+      // provenance keep their explicit empty declaration.
+      ...((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined)
+        ? { efforts: model.efforts }
+        : {}),
+      ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
+      ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
+      ...(model.fast !== undefined ? { fast: model.fast } : {}),
+      ...(model.release ? { release: model.release } : {}),
+      ...(model.included ? { included: model.included } : {}),
+      ...(model.includedTitle ? { includedTitle: model.includedTitle } : {}),
+    });
+  }
   const curated = curatedSections(modelSections(choices, entry.name), entry.top);
   // Each line's bigger version first, in the place the list gave the line (modelRank.ts).
   const placed = newestFirstInPlaces(curated.latest, curated.older, choiceName, {
@@ -333,13 +333,27 @@ function railByHarness(
   setupRoute: (route: QuickFamily) => QuickFamily = (route) => route,
 ): QuickFamily[] {
   const seen = new Set<string>();
-  const byId = new Map(list.map((family) => [family.id, family]));
+  const byId = new Map<string, QuickFamily>();
+  for (let i = 0; i < list.length; i += 1) {
+    const family = list[i]!;
+    byId.set(family.id, family);
+  }
   // Only a pickable row starts the entry; a failed probe (unavailable, or all rows disabled)
   // keeps its launch tab.
-  const hasModels = (family: QuickFamily | undefined) =>
-    !!family && !family.unavailable && [...family.models, ...family.more].some((model) => !model.disabled);
-  return list.flatMap((family) => {
-    if (seen.has(family.id)) return [];
+  const hasModels = (family: QuickFamily | undefined) => {
+    if (!family || family.unavailable) return false;
+    for (let i = 0; i < family.models.length; i += 1) {
+      if (!family.models[i]!.disabled) return true;
+    }
+    for (let i = 0; i < family.more.length; i += 1) {
+      if (!family.more[i]!.disabled) return true;
+    }
+    return false;
+  };
+  const out: QuickFamily[] = [];
+  for (let f = 0; f < list.length; f += 1) {
+    const family = list[f]!;
+    if (seen.has(family.id)) continue;
     seen.add(family.id);
     const folded = profiles[family.id] ?? [];
     const named = folded.map((profile) => ({
@@ -351,8 +365,19 @@ function railByHarness(
     const names = ensureDistinctLaunchNames(
       distinguishLaunchNames(distinguishLaunchNames(named, launchSuffix), readableLaunchId),
     );
-    const currentName =
-      names.find((profile) => profile.id === family.id)?.name ?? launchName(family.name, family.name, family.id);
+    let currentName: string | undefined;
+    const nameToFirstId = new Map<string, string>();
+    const ambiguousNames = new Set<string>();
+    for (let i = 0; i < names.length; i += 1) {
+      const profile = names[i]!;
+      if (currentName === undefined && profile.id === family.id) currentName = profile.name;
+      if (profile.name) {
+        const firstId = nameToFirstId.get(profile.name);
+        if (firstId === undefined) nameToFirstId.set(profile.name, profile.id);
+        else if (firstId !== profile.id) ambiguousNames.add(profile.name);
+      }
+    }
+    const resolvedName = currentName ?? launchName(family.name, family.name, family.id);
     // Only a launch setup of another harness's family (`claude-work`, `codex-acp`) is one: an agent of
     // its own family whose id merely reads as a brand and a word (the ACP Registry's `factory-droid`,
     // `qwen-code`, `muse-code`) is a harness, and its tab shows its sign-in or models, never closing
@@ -362,24 +387,26 @@ function railByHarness(
     // keys never reach a row that can't start a model.
     const own = {
       ...family,
-      name: currentName,
+      name: resolvedName,
       ...(alternate ? { launch: true, models: [], more: [] } : {}),
     };
-    return [
-      own,
-      ...names.flatMap((profile): QuickFamily[] => {
-        if (
-          seen.has(profile.id) ||
-          profile.unavailable ||
-          !profile.name ||
-          profile.name === own.name ||
-          names.some((other) => other.id !== profile.id && other.name === profile.name)
-        )
-          return [];
-        seen.add(profile.id);
-        const entry = byId.get(profile.id);
-        if (hasModels(entry)) return [{ ...entry!, name: profile.name, mark: entry!.mark ?? family.mark }];
-        return [
+    out.push(own);
+    for (let i = 0; i < names.length; i += 1) {
+      const profile = names[i]!;
+      if (
+        seen.has(profile.id) ||
+        profile.unavailable ||
+        !profile.name ||
+        profile.name === own.name ||
+        ambiguousNames.has(profile.name)
+      )
+        continue;
+      seen.add(profile.id);
+      const entry = byId.get(profile.id);
+      if (hasModels(entry)) {
+        out.push({ ...entry!, name: profile.name, mark: entry!.mark ?? family.mark });
+      } else {
+        out.push(
           setupRoute({
             id: profile.id,
             name: profile.name,
@@ -389,10 +416,11 @@ function railByHarness(
             more: [],
             launch: true,
           }),
-        ];
-      }),
-    ];
-  });
+        );
+      }
+    }
+  }
+  return out;
 }
 
 function distinguishLaunchNames(

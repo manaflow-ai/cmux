@@ -367,7 +367,7 @@ impl WalDurability {
             slow_flush,
             flush_each_commit,
             commit_delay,
-            frame_bytes: page_size + WAL_FRAME_HEADER_BYTES,
+            frame_bytes: page_size.saturating_add(WAL_FRAME_HEADER_BYTES),
             writer_gate: std::sync::OnceLock::new(),
             policy: attach_policy(),
         });
@@ -524,7 +524,7 @@ fn note_commit(shared: &Shared, frames: std::ffi::c_int) {
         );
     }
     let mut state = shared.state.lock().recover_poison();
-    state.committed += 1;
+    state.committed = state.committed.saturating_add(1);
     let frames = u64::try_from(frames).unwrap_or(0);
     // A smaller count: the WAL restarted from its first frame (a checkpoint had copied all of it), so every
     // frame is new. A restart whose first commit writes more frames than the WAL held before counts only the

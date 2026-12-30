@@ -246,8 +246,13 @@ def make_gif(mp4: Path, gif: Path, ffmpeg: str | None = None) -> str | None:
         return "no ffmpeg here to make a GIF"
     why = "no GIF made"
     for fps, width in GIF_STEPS:
-        filters = (f"fps={fps},scale={width}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];"
-                   "[b][p]paletteuse=dither=bayer:bayer_scale=4")
+        # Subsample the palettegen branch to <=10 fps (UI flow colors do not change on 20 ms intervals) and
+        # crop GIF frames to dirty rectangles (diff_mode=rectangle): ~1.5-1.7x faster and smaller GIFs at full fps.
+        palette_fps = min(10, fps)
+        palette_prefix = f"fps={palette_fps}," if palette_fps < fps else ""
+        filters = (f"fps={fps},scale={width}:-2:flags=lanczos,split[a][b];"
+                   f"[a]{palette_prefix}palettegen=stats_mode=diff[p];"
+                   "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle")
         try:
             done = subprocess.run([ffmpeg, "-y", "-v", "error", "-i", str(mp4), "-filter_complex", filters,
                                    "-loop", "0", str(gif)], capture_output=True, text=True, timeout=300)

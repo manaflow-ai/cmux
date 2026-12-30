@@ -50,9 +50,14 @@ export function sessionStateText(
 
 /// The started chats in list order: waiting on the person first, then running, failed and idle,
 /// each newest first.
+const SESSION_STATE_RANK = { waiting: 0, running: 1, failed: 2, idle: 3 } as const;
+
 export function orderedSessions(sessions: readonly StartedSession[]): StartedSession[] {
-  const rank = { waiting: 0, running: 1, failed: 2, idle: 3 } as const;
-  return [...sessions].sort(
-    (a, b) => rank[a.state] - rank[b.state] || (b.createdAt ?? -Infinity) - (a.createdAt ?? -Infinity),
+  const out = sessions.slice();
+  if (out.length <= 1) return out;
+  return out.sort(
+    (a, b) =>
+      SESSION_STATE_RANK[a.state] - SESSION_STATE_RANK[b.state] ||
+      (b.createdAt ?? -Infinity) - (a.createdAt ?? -Infinity),
   );
 }

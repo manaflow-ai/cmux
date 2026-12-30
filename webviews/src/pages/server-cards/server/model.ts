@@ -76,7 +76,13 @@ export interface ChecklistRow {
 export const HealthOrdering = {
   /** Open alerts: critical, warning, info; newest first within a severity; check id breaks ties. */
   open(alerts: readonly HealthAlert[]): HealthAlert[] {
-    return alerts.filter(isOpen).sort(urgency);
+    const out: HealthAlert[] = [];
+    for (let i = 0; i < alerts.length; i += 1) {
+      const alert = alerts[i]!;
+      if (isOpen(alert)) out.push(alert);
+    }
+    if (out.length > 1) out.sort(urgency);
+    return out;
   },
 
   /** One row per check: checks with an open alert first (urgency order), then the passing checks in
@@ -99,7 +105,9 @@ export const HealthOrdering = {
 
   /** Every alert, newest event first (a resolve counts at its resolve time). */
   timeline(alerts: readonly HealthAlert[]): HealthAlert[] {
-    return [...alerts].sort((a, b) => {
+    const out = alerts.slice();
+    if (out.length <= 1) return out;
+    return out.sort((a, b) => {
       const ta = a.resolvedAt ?? a.raisedAt;
       const tb = b.resolvedAt ?? b.raisedAt;
       return ta !== tb ? tb - ta : byCheck(a, b);
@@ -126,20 +134,30 @@ export type ServerOverall =
   | { kind: "serving" }
   | { kind: "attention"; severity: HealthSeverity };
 
+const OVERALL_UNAVAILABLE: ServerOverall = { kind: "unavailable" };
+const OVERALL_OFF: ServerOverall = { kind: "off" };
+const OVERALL_UNPAIRED: ServerOverall = { kind: "unpaired" };
+const OVERALL_PAIRING: ServerOverall = { kind: "pairing" };
+const OVERALL_SERVING: ServerOverall = { kind: "serving" };
+
 /** The overall line, most important state first. */
 export function overallOf(status: Pick<ServerStatus, "connection" | "snapshot">): ServerOverall {
   const { connection, snapshot } = status;
-  if (connection.state !== "connected" || !snapshot) return { kind: "unavailable" };
-  if (!snapshot.enabled) return { kind: "off" };
-  if (snapshot.pairing.state === "unpaired") return { kind: "unpaired" };
-  if (snapshot.pairing.state === "pairing") return { kind: "pairing" };
+  if (connection.state !== "connected" || !snapshot) return OVERALL_UNAVAILABLE;
+  if (!snapshot.enabled) return OVERALL_OFF;
+  if (snapshot.pairing.state === "unpaired") return OVERALL_UNPAIRED;
+  if (snapshot.pairing.state === "pairing") return OVERALL_PAIRING;
   const worst = HealthOrdering.worst(snapshot.alerts);
   if (worst !== undefined && worst !== "info") return { kind: "attention", severity: worst };
-  return { kind: "serving" };
+  return OVERALL_SERVING;
 }
 
 export function roleState(snapshot: ServerSnapshot, role: string) {
-  return snapshot.roles.find((entry) => entry.role === role)?.state ?? "off";
+  for (let i = 0; i < snapshot.roles.length; i += 1) {
+    const entry = snapshot.roles[i]!;
+    if (entry.role === role) return entry.state;
+  }
+  return "off";
 }
 
 /** Used share of a database's quota, 0...1 (0 without a quota). */
@@ -168,7 +186,7 @@ export function panelFacts(snapshot: ServerSnapshot) {
     const alert = snapshot.alerts[i]!;
     if (isOpen(alert) && alert.severity !== "info") issues.push(alert);
   }
-  issues.sort(urgency);
+  if (issues.length > 1) issues.sort(urgency);
   return {
     appsValue: hostedCount === 0 ? "–" : `${running}/${hostedCount}`,
     appsTroubled,

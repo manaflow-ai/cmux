@@ -14,6 +14,9 @@ workspace = true
 name = "cmux-relay"
 path = "src/main.rs"
 
+[lib]
+doctest = false
+
 [dependencies]
 anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }

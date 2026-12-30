@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "../icons/Icon";
@@ -858,21 +859,47 @@ function OtherRow({
     const node = field.current;
     const view = node?.ownerDocument.defaultView;
     if (!node || view?.CSS?.supports?.("field-sizing", "content")) return;
+    const doc = node.ownerDocument;
+    let active = true;
+    let pending = false;
     // macOS 14 WebKit keeps rows=1 fixed; resize before painting each edit.
     const resize = () => {
       node.style.height = "auto";
       node.style.height = `${node.scrollHeight}px`;
     };
-    resize();
-    let width = node.clientWidth;
-    return observeElementResize(node, () => {
+    let width = 0;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      resize();
+      width = node.clientWidth;
+    }
+    const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const nextWidth = node.clientWidth;
       if (nextWidth <= 0 || nextWidth === width) return;
       width = nextWidth;
       return () => {
-        if (node.isConnected && node.clientWidth > 0) resize();
+        if (active && node.isConnected && node.clientWidth > 0) resize();
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const nextWidth = node.clientWidth;
+      if (nextWidth <= 0) return;
+      width = nextWidth;
+      if (node.isConnected) resize();
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [draft, editing]);
 
   const key = row < 9 ? String(row + 1) : undefined;

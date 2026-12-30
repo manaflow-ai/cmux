@@ -38,7 +38,7 @@ impl Shape {
         let (cursor_x, cursor_y) = term.primary_cursor();
         let rows: Vec<&Row> =
             term.history.iter().skip(from).chain(term.primary_rows().iter()).collect();
-        let cursor_row = history_len - from + cursor_y;
+        let cursor_row = history_len.saturating_sub(from).saturating_add(cursor_y);
         let mut continues = Vec::new();
         let mut prompts = Vec::new();
         let mut keep = 0;
@@ -47,16 +47,17 @@ impl Shape {
         let mut start = 0;
         while start < rows.len() {
             let mut end = start;
-            while end + 1 < rows.len() && joins_at(term, &rows, end, compact) {
-                end += 1;
+            while end.saturating_add(1) < rows.len() && joins_at(term, &rows, end, compact) {
+                end = end.saturating_add(1);
             }
-            let in_line =
-                (start..=end).contains(&cursor_row).then(|| (cursor_row - start, cursor_x));
+            let in_line = (start..=end)
+                .contains(&cursor_row)
+                .then(|| (cursor_row.saturating_sub(start), cursor_x));
             let line = rows.get(start..=end).unwrap_or_default();
             let wrapped = wrap_line(term, line, term.cols, cols, in_line, compact);
             let first = continues.len();
             if let Some((row, _)) = wrapped.cursor {
-                cursor = Some(first + row);
+                cursor = Some(first.saturating_add(row));
             }
             // The line's last row with text. Compact drops spaces a program
             // printed, which are text: the line's first row stands for them.
@@ -67,22 +68,29 @@ impl Shape {
                 .rposition(|row| has_text(&row.cells))
                 .or_else(|| line.iter().any(|row| has_text(&row.cells)).then_some(0));
             if let Some(row) = text_row {
-                text_end = first + row + 1;
+                text_end = first.saturating_add(row).saturating_add(1);
             }
             continues.extend((0..wrapped.rows.len()).map(|k| k > 0));
             prompts.resize(continues.len(), line.iter().any(|row| row.prompt));
             if !wrapped.empty {
                 keep = continues.len();
             }
-            start = end + 1;
+            start = end.saturating_add(1);
         }
         let cursor = cursor?;
-        Some(Shape { continues, prompts, end: keep.max(cursor + 1), text_end, cursor, above: from })
+        Some(Shape {
+            continues,
+            prompts,
+            end: keep.max(cursor.saturating_add(1)),
+            text_end,
+            cursor,
+            above: from,
+        })
     }
 
     /// Rows below the cursor's, with `pad` rows below the content.
     fn below_cursor(&self, pad: usize) -> usize {
-        self.end + pad - self.cursor - 1
+        self.end.saturating_add(pad).saturating_sub(self.cursor).saturating_sub(1)
     }
 
     /// Soft-wrap continuations from the top of the active area (the last
@@ -91,7 +99,7 @@ impl Shape {
         if self.below_cursor(pad) >= rows {
             return 0;
         }
-        let top = (self.end + pad).saturating_sub(rows);
+        let top = self.end.saturating_add(pad).saturating_sub(rows);
         self.continues.get(top..=self.cursor).map_or(0, |c| c.iter().filter(|&&w| w).count())
     }
 
@@ -106,17 +114,17 @@ impl Shape {
     /// more rows pull the rows the running command drew. A row with no text
     /// is a blank row for this rule, also one that holds a background color.
     fn rows_changed(&self, rows: usize, pad: usize, new_rows: usize) -> usize {
-        let frame = self.text_end > self.cursor + 1;
+        let frame = self.text_end > self.cursor.saturating_add(1);
         // Counted from the bottom of the grid: in the compact layout the
         // last row with text can be below `end` (a row of printed spaces).
-        let blank = (self.end + pad).saturating_sub(self.text_end);
+        let blank = self.end.saturating_add(pad).saturating_sub(self.text_end);
         match new_rows.cmp(&rows) {
             Ordering::Less => {
                 let trim = if frame { pad.min(blank.saturating_sub(1)) } else { pad };
-                pad - trim.min(rows - new_rows)
+                pad.saturating_sub(trim.min(rows.saturating_sub(new_rows)))
             }
             Ordering::Greater => {
-                let more = new_rows - rows;
+                let more = new_rows.saturating_sub(rows);
                 let pull = if self.below_cursor(pad) == 0 {
                     more
                 } else if frame && blank <= 1 {
@@ -125,12 +133,15 @@ impl Shape {
                     0
                 };
                 if pull == 0 {
-                    return pad + more;
+                    return pad.saturating_add(more);
                 }
                 // Blank rows for what is not pulled, and for the rows the
                 // scrollback does not have.
-                let pad = pad + (more - pull);
-                pad + new_rows.saturating_sub(self.above + self.end + pad)
+                let pad = pad.saturating_add(more.saturating_sub(pull));
+                pad.saturating_add(
+                    new_rows
+                        .saturating_sub(self.above.saturating_add(self.end).saturating_add(pad)),
+                )
             }
             Ordering::Equal => pad,
         }
@@ -141,7 +152,7 @@ impl Shape {
     /// (PageList.frameRowsInHistory). A prompt row on the screen, at the
     /// cursor's row or above it, means none: the frame started there.
     fn frame_rows_above(&self, pad: usize, rows: usize, max: usize) -> usize {
-        let top = (self.end + pad).saturating_sub(rows);
+        let top = self.end.saturating_add(pad).saturating_sub(rows);
         let on_screen = self.prompts.get(top..=self.cursor);
         if on_screen.is_none_or(|marks| marks.contains(&true)) {
             return 0;
@@ -153,7 +164,7 @@ impl Shape {
             // A phone wider than the host joins wrapped lines, so the rows
             // laid out can be fewer than the pull, and a prompt row older
             // than them is not seen.
-            return max.min(drawn + self.above);
+            return max.min(drawn.saturating_add(self.above));
         }
         drawn
     }
@@ -166,13 +177,13 @@ impl Shape {
 fn reflowed(before: &Shape, pad: usize, after: &Shape, rows: usize) -> usize {
     let remaining = before.below_cursor(pad).min(rows.saturating_sub(1));
     let wrapped_before = before.wraps_to_cursor(pad, rows);
-    let pad = rows.saturating_sub(after.above + after.end);
+    let pad = rows.saturating_sub(after.above.saturating_add(after.end));
     let current = after.below_cursor(pad);
     if current >= rows {
         return pad;
     }
     let grew = after.wraps_to_cursor(pad, rows).saturating_sub(wrapped_before);
-    pad + remaining.saturating_sub(grew).saturating_sub(current)
+    pad.saturating_add(remaining.saturating_sub(grew).saturating_sub(current))
 }
 
 /// The blank rows a terminal keeps below the host's content after it is
@@ -187,7 +198,7 @@ pub fn rows_below_after_resize(
     new: (usize, usize),
 ) -> Option<usize> {
     let ((old_cols, old_rows, pad), (cols, rows)) = (old, new);
-    let want = old_rows.max(rows) + 1;
+    let want = old_rows.max(rows).saturating_add(1);
     let before = Shape::of(term, old_cols, compact, want)?;
     if cols == old_cols {
         return Some(before.rows_changed(old_rows, pad, rows));
@@ -205,6 +216,6 @@ pub fn rows_below_after_resize(
 
 /// The blank rows the host's own grid has below its content.
 pub fn host_rows_below(term: &Terminal) -> Option<usize> {
-    let shape = Shape::of(term, term.cols, false, term.rows + 1)?;
+    let shape = Shape::of(term, term.cols, false, term.rows.saturating_add(1))?;
     Some(shape.continues.len().saturating_sub(shape.end))
 }

@@ -29,15 +29,19 @@ pub(super) fn install<'js>(
                     return Ok(0.0);
                 }
                 let (name, params, options) = (text(&name)?, text(&params)?, text(&options)?);
-                let cb = cb as u64;
+                let cb = crate::particles::f64_to_u64_sat(cb);
                 let mut shared = s.borrow_mut();
                 let sub = shared.next_sub;
-                shared.next_sub += 1;
+                shared.next_sub = shared.next_sub.saturating_add(1);
                 // A repeated id (app code calling the native function itself) opens nothing.
                 if shared.pending_calls.contains(&cb) {
                     return Ok(sub as f64);
                 }
-                let live = shared.subscriptions.len() + shared.watches.len() + shared.streams.len();
+                let live = shared
+                    .subscriptions
+                    .len()
+                    .saturating_add(shared.watches.len())
+                    .saturating_add(shared.streams.len());
                 if live >= MAX_SUBSCRIPTIONS {
                     shared.flood();
                     return Ok(sub as f64);
@@ -54,7 +58,7 @@ pub(super) fn install<'js>(
                 }
                 shared.pending_calls.insert(cb);
                 shared.streams.insert(sub);
-                let bytes = name.len() + params.len() + options.len();
+                let bytes = name.len().saturating_add(params.len()).saturating_add(options.len());
                 let (params, options) = (parse(&params), parse(&options));
                 shared.push(FromHost::Open { cb, sub, name, params, options }, bytes);
                 Ok(sub as f64)

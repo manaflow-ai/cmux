@@ -44,18 +44,25 @@ pub struct SpawnRequest {
 impl SpawnRequest {
     /// The wire payload of a [`wire::Kind::Spawn`].
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = wire::Out::default()
+        let mut cap = 36usize.saturating_add(self.cwd.len());
+        for arg in &self.argv {
+            cap = cap.saturating_add(4).saturating_add(arg.len());
+        }
+        for entry in &self.env {
+            cap = cap.saturating_add(4).saturating_add(entry.len());
+        }
+        let mut out = wire::Out::with_capacity(cap)
             .bytes(&self.id)
             .u16(self.cols)
             .u16(self.rows)
             .u16(self.px_w)
             .u16(self.px_h)
             .string(&self.cwd)
-            .u32(self.argv.len() as u32);
+            .u32(u32::try_from(self.argv.len()).unwrap_or(u32::MAX));
         for arg in &self.argv {
             out = out.string(arg);
         }
-        out = out.u32(self.env.len() as u32);
+        out = out.u32(u32::try_from(self.env.len()).unwrap_or(u32::MAX));
         for entry in &self.env {
             out = out.string(entry);
         }
@@ -68,12 +75,14 @@ impl SpawnRequest {
         let id = input.array::<16>()?;
         let (cols, rows, px_w, px_h) = (input.u16()?, input.u16()?, input.u16()?, input.u16()?);
         let cwd = input.string()?.to_vec();
-        let mut argv = Vec::new();
-        for _ in 0..input.u32()?.min(4096) {
+        let argc = (input.u32()?.min(4096)) as usize;
+        let mut argv = Vec::with_capacity(argc.min(input.0.len() / 4));
+        for _ in 0..argc {
             argv.push(input.string()?.to_vec());
         }
-        let mut env = Vec::new();
-        for _ in 0..input.u32()?.min(65536) {
+        let envc = (input.u32()?.min(65536)) as usize;
+        let mut env = Vec::with_capacity(envc.min(input.0.len() / 4));
+        for _ in 0..envc {
             env.push(input.string()?.to_vec());
         }
         Ok(Self { id, cols, rows, px_w, px_h, cwd, argv, env })
@@ -102,11 +111,11 @@ pub struct Listed {
 
 impl Listed {
     pub(crate) fn encode(&self) -> Vec<u8> {
-        wire::Out::default()
+        wire::Out::with_capacity(37)
             .i32(self.pid)
             .u64(self.oldest)
             .u64(self.end)
-            .u8(self.exited as u8)
+            .u8(u8::from(self.exited))
             .bytes(&self.id)
             .0
     }
@@ -358,13 +367,27 @@ fn hold_copy_in_use() {
     }
 }
 
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b.wrapping_sub(b'0')),
+        b'a'..=b'f' => Some(b.wrapping_sub(b'a').wrapping_add(10)),
+        b'A'..=b'F' => Some(b.wrapping_sub(b'A').wrapping_add(10)),
+        _ => None,
+    }
+}
+
 pub(crate) fn parse_token(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 64 {
         return None;
     }
     let mut token = [0u8; 32];
-    for (index, byte) in token.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(hex.get(index * 2..index * 2 + 2)?, 16).ok()?;
+    for (slot, pair) in token.iter_mut().zip(bytes.chunks_exact(2)) {
+        let [hi_b, lo_b] = *pair else { return None };
+        let hi = hex_nibble(hi_b)?;
+        let lo = hex_nibble(lo_b)?;
+        *slot = (hi << 4) | lo;
     }
     Some(token)
 }

@@ -1,4 +1,5 @@
 import CmuxNextResources
+import CmuxNextTaskManagerPage
 import Foundation
 import Testing
 

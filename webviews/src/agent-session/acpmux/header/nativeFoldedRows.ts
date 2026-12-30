@@ -46,14 +46,13 @@ export function nativeFoldedRows(
       children = [];
       appendChildRows(id, tool.menu, run, children);
     }
-    out.push({
-      key: `folded-${id}`,
-      label: shown?.label ?? tool.label,
-      icon: shown?.icon ?? ICON_FOR_SYMBOL.get(tool.symbol) ?? tool.symbol,
-      ...(shortcutAction ? { shortcutAction } : {}),
-      disabled: !tool.enabled,
-      ...(children ? { children } : { onSelect: () => run(id) }),
-    });
+    const label = shown?.label ?? tool.label;
+    const icon = shown?.icon ?? ICON_FOR_SYMBOL.get(tool.symbol) ?? tool.symbol;
+    const row: ChatMenuItem = children
+      ? { key: `folded-${id}`, label, icon, disabled: !tool.enabled, children }
+      : { key: `folded-${id}`, label, icon, disabled: !tool.enabled, onSelect: () => run(id) };
+    if (shortcutAction) row.shortcutAction = shortcutAction;
+    out.push(row);
   }
   return out;
 }
@@ -80,17 +79,18 @@ function appendChildRows(
       });
       appendChildRows(id, item.children, run, out);
     } else {
-      out.push({
+      const child: ChatMenuChild = {
         key: `folded-${id}-${item.id}`,
         label: item.label,
         disabled: !item.enabled,
         separatorBefore: item.separatorBefore,
-        ...(item.checked === undefined ? {} : { checked: item.checked }),
         onSelect: () => {
           if (item.url) window.open(item.url, "_blank", "noopener");
           run(id, item.id);
         },
-      });
+      };
+      if (item.checked !== undefined) child.checked = item.checked;
+      out.push(child);
     }
   }
 }

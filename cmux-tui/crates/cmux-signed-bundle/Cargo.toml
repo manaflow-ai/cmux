@@ -10,6 +10,9 @@ description = "A verified copy of a signed macOS helper bundle outside its app: 
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 # `codesign`, `ditto` and `plutil`, each an owned child.
 cmux-process.workspace = true

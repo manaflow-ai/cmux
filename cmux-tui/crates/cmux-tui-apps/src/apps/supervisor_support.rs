@@ -155,7 +155,7 @@ pub(super) fn load_mirror(state_dir: Option<&std::path::Path>) -> Mirror {
     // A record or field of a newer build is kept, not a reason to set the file aside.
     match serde_json::from_slice::<Value>(&raw)
         .ok()
-        .and_then(|mut v| Mirror::from_stored(v["mirror"].take()))
+        .and_then(|mut v| v.get_mut("mirror").map(Value::take).and_then(Mirror::from_stored))
     {
         Some(mirror) => mirror,
         None => {
