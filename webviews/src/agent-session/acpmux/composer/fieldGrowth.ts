@@ -640,6 +640,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         let claimed = !outside;
         if (outside) motion.ridden = true;
         const detail: FieldGrowthDetail = {
+          from,
           to,
           easing,
           duration,

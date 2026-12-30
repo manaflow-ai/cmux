@@ -8,8 +8,9 @@
 // - while following (`riseFirst` deferred room), `dockSpace` stays at the start height until the
 //   idle lane, so the rising composer hat covers the button until idle runs.
 //
-// Animating CSS `translate` composes independently of `.acpmux-jump-latest`'s horizontal centering
-// `transform: translate3d(-50%, 0, 0)` and stays entirely on the compositor.
+// Animating CSS `translate` with `composite: "add"` composes independently of `.acpmux-jump-latest`'s
+// horizontal centering `transform: translate3d(-50%, 0, 0)` AND preserves `jumpPlace.css`'s underlying
+// `translate` clearance (e.g. `middle` hat pill placement), staying entirely on the compositor.
 import { type FieldGrowthDetail, growthTranslate, shiftTranslate } from "../composer/fieldGrowthEvent";
 
 const DEFAULT_PROGRESS: readonly number[] = [0, 1];
@@ -51,6 +52,7 @@ export function createJumpDockRide(getView: () => HTMLElement | null): JumpDockR
     const move = button.animate(frames, {
       duration: detail.duration,
       easing: detail.progress ? "linear" : detail.easing,
+      composite: "add",
       fill,
     });
     if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;

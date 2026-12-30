@@ -218,6 +218,7 @@ describe("composer hat newline & JumpToLatest synchronization", () => {
         natural = 69;
         view.dispatch(view.state.tr.split(view.state.selection.from));
         expect(events.length).toBe(1);
+        expect(events[0]!.from).toBe(48);
         expect(events[0]!.to).toBe(69);
         expect(anims[0]!.startTime).toBe(200);
         expect(Number.parseFloat(String(anims[0]!.keyframes[0]!.height))).toBeCloseTo(48);
@@ -404,6 +405,7 @@ describe("composer hat newline & JumpToLatest synchronization", () => {
         expect(dockSpace).toBe(161);
         expect(jumpAnims.length).toBe(1);
         expect(jumpAnims[0]!.startTime).toBe(300);
+        expect(jumpAnims[0]!.options.composite).toBe("add");
         expect(jumpAnims[0]!.options.fill).toBe("none");
         expect(jumpAnims[0]!.keyframes[0]!.translate).toBe("0 21px");
         expect(jumpAnims[0]!.keyframes.at(-1)!.translate).toBe("0 0px");
@@ -527,6 +529,7 @@ describe("composer hat newline & JumpToLatest synchronization", () => {
         expect(dockSpace).toBe(140);
         expect(jumpAnims.length).toBe(1);
         expect(jumpAnims[0]!.startTime).toBe(700);
+        expect(jumpAnims[0]!.options.composite).toBe("add");
         expect(jumpAnims[0]!.options.fill).toBe("forwards");
         expect(jumpAnims[0]!.keyframes[0]!.translate).toBe("0 0px");
         expect(jumpAnims[0]!.keyframes.at(-1)!.translate).toBe("0 -21px");
@@ -541,6 +544,109 @@ describe("composer hat newline & JumpToLatest synchronization", () => {
         expect(jumpAnims[1]!.options.fill).toBe("none");
         expect(jumpAnims[1]!.keyframes[0]!.translate).toBe("0 21px");
         expect(jumpAnims[1]!.keyframes.at(-1)!.translate).toBe("0 0px");
+      } finally {
+        motion.stop();
+        main.remove();
+      }
+    });
+  });
+
+  test("backdated soft-wrap uses detail.from so deferred rows and jump controls travel the full growth distance, preserving CSS translate clearance", async () => {
+    await withTestDom(async ({ window }) => {
+      const main = window.document.createElement("div");
+      main.setAttribute("data-jump-place", "center");
+      main.setAttribute("data-hat-pill", "middle");
+      const stage = window.document.createElement("div");
+      const view = window.document.createElement("div");
+      view.className = "acpmux-scroll";
+      const spacer = window.document.createElement("div");
+      spacer.className = "acpmux-spacer";
+      const thread = window.document.createElement("div");
+      thread.className = "acpmux-thread";
+      spacer.append(thread);
+      view.append(spacer);
+
+      const jumpBtn = window.document.createElement("button");
+      jumpBtn.className = "ui-glass acpmux-jump-latest";
+      stage.append(view, jumpBtn);
+
+      const dock = window.document.createElement("div");
+      dock.className = "acpmux-dock";
+      const field = window.document.createElement("div");
+      field.className = "acpmux-md-field";
+      dock.append(field);
+      main.append(stage, dock);
+      window.document.body.append(main);
+
+      let dockSpace = 140;
+      const VIEW_HEIGHT = 600;
+      const BTN_SIZE = 32;
+      // jumpPlace.css `middle` placement lifts the jump control by -12px via CSS `translate`.
+      const CSS_MIDDLE_TRANSLATE_Y = -12;
+
+      view.getBoundingClientRect = () => new window.DOMRect(0, 0, 760, VIEW_HEIGHT);
+      dock.getBoundingClientRect = () => new window.DOMRect(0, VIEW_HEIGHT - dockSpace, 760, dockSpace);
+      // Simulate backdated soft-wrap: field started at 48px, targets 69px, and has already advanced
+      // to 60px (+12px) by the time the microtask reads getBoundingClientRect().
+      field.getBoundingClientRect = () => new window.DOMRect(0, 0, 700, 60);
+      thread.getBoundingClientRect = () => new window.DOMRect(0, 0, 760, 400);
+      Object.defineProperties(view, {
+        clientHeight: { get: () => VIEW_HEIGHT },
+        scrollHeight: { get: () => 1200 },
+        scrollTop: { get: () => 600, set: () => {} },
+      });
+
+      const jumpAnims: RecordedAnim[] = [];
+      const rowAnims: RecordedAnim[] = [];
+      jumpBtn.getBoundingClientRect = () => {
+        const layoutTop = VIEW_HEIGHT - (12 + dockSpace) - BTN_SIZE + CSS_MIDDLE_TRANSLATE_Y;
+        return new window.DOMRect(360, layoutTop, BTN_SIZE, BTN_SIZE);
+      };
+      jumpBtn.animate = (keyframes, options) => {
+        const anim = makeFakeAnimation(window, keyframes as Keyframe[], (options ?? {}) as KeyframeAnimationOptions);
+        jumpAnims.push(anim.__rec);
+        return anim;
+      };
+      thread.animate = (keyframes, options) => {
+        const anim = makeFakeAnimation(window, keyframes as Keyframe[], (options ?? {}) as KeyframeAnimationOptions);
+        rowAnims.push(anim.__rec);
+        return anim;
+      };
+
+      const fieldAnim = makeFakeAnimation(window, [{ height: "48px" }, { height: "69px" }], { duration: 60 });
+      fieldAnim.__rec.startTime = 500;
+      field.getAnimations = () => [fieldAnim];
+
+      const motion = watchDockMotion(
+        dock,
+        view,
+        (toGrow) => {
+          dockSpace = 140 + (60 - 48) + toGrow;
+        },
+        { follows: () => true, moveBy: () => 0 },
+      );
+
+      try {
+        const detail: FieldGrowthDetail = {
+          from: 48,
+          to: 69,
+          progress: [0, 0.5, 1],
+          easing: "linear",
+          duration: 60,
+          animation: fieldAnim,
+        };
+        field.dispatchEvent(new window.CustomEvent(FIELD_GROWTH_EVENT, { bubbles: true, detail }));
+        await Promise.resolve();
+
+        // Both rows and jumpBtn must travel the full -21px (not shortened -9px!), and jumpBtn must
+        // compose additively so jumpPlace.css's -12px middle-placement translate is never clobbered.
+        expect(rowAnims.length).toBe(1);
+        expect(rowAnims[0]!.keyframes[0]!.translate).toBe("0 0px");
+        expect(rowAnims[0]!.keyframes.at(-1)!.translate).toBe("0 -21px");
+        expect(jumpAnims.length).toBe(1);
+        expect(jumpAnims[0]!.options.composite).toBe("add");
+        expect(jumpAnims[0]!.keyframes[0]!.translate).toBe("0 0px");
+        expect(jumpAnims[0]!.keyframes.at(-1)!.translate).toBe("0 -21px");
       } finally {
         motion.stop();
         main.remove();
