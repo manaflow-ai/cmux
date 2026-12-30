@@ -565,6 +565,61 @@ def git_show(repo: Path, ref: str, path: str) -> str | None:
         return None
 
 
+def _git_show_many(repo: Path, specs: list[str], *, timeout: float = 20.0) -> dict[str, str | None] | None:
+    """Read many `<ref>:<path>` UTF-8 blobs in one `git cat-file --batch` call; None on error/timeout."""
+    unique = list(dict.fromkeys(specs))
+    if not unique:
+        return {}
+    if any("\n" in s or "\r" in s for s in unique):
+        return None
+    payload = "".join(f"{s}\n" for s in unique).encode("utf-8")
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "cat-file", "--batch"],
+            input=payload,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    stdout = proc.stdout
+    pos = 0
+    n = len(stdout)
+    obj_types = (b"blob", b"tree", b"commit", b"tag")
+    result: dict[str, str | None] = {}
+    for spec in unique:
+        if pos >= n:
+            result[spec] = None
+            continue
+        nl = stdout.find(b"\n", pos)
+        if nl < 0:
+            result[spec] = None
+            pos = n
+            continue
+        header = stdout[pos:nl]
+        pos = nl + 1
+        parts = header.split(b" ")
+        if len(parts) == 3 and parts[1] in obj_types and parts[2].isdigit():
+            size = int(parts[2])
+            body = stdout[pos:pos + size]
+            pos += size + 1
+            if parts[1] == b"blob":
+                try:
+                    result[spec] = body.decode("utf-8")
+                except UnicodeDecodeError:
+                    result[spec] = None
+            else:
+                result[spec] = None
+        else:
+            result[spec] = None
+    return result
+
+
+_DEFAULT_GIT_SHOW = git_show
+
+
 def strip_comments(text: str, path: str) -> str:
     """TEXT without its comments and blank space, for telling a comment-only edit."""
     if path.endswith(SLASH_COMMENT):
@@ -608,13 +663,32 @@ def doc_unread(selector: "wa.Selector", f: str) -> bool:
     return not any(name in text for text in selector.text.values())
 
 
-def fast_why(repo: Path, selector: "wa.Selector | None", base: str, head: str, f: str) -> str:
+def fast_why(
+    repo: Path,
+    selector: "wa.Selector | None",
+    base: str,
+    head: str,
+    f: str,
+    *,
+    _blobs: dict[str, str | None] | None = None,
+) -> str:
     """Why F alone is a fast-track change ("" when it is not)."""
     if selector is not None and doc_unread(selector, f):
         return f"{f} is a doc no webviews file reads"
-    if comment_only(f, git_show(repo, base, f), git_show(repo, head, f)):
+    if not (f.endswith(SLASH_COMMENT) or f.endswith(HASH_COMMENT)):
+        return ""
+    if _blobs is not None:
+        before = _blobs.get(f"{base}:{f}")
+        after = _blobs.get(f"{head}:{f}")
+    else:
+        before = git_show(repo, base, f)
+        after = git_show(repo, head, f)
+    if comment_only(f, before, after):
         return f"{f} changes only comments"
     return ""
+
+
+_DEFAULT_FAST_WHY = fast_why
 
 
 def classify(repo: Path, base: str, head: str, count: int,
@@ -640,7 +714,21 @@ def classify(repo: Path, base: str, head: str, count: int,
         if global_only:
             _ctx["has_selected"] = True
             _ctx["selected"] = None
-    fast = {f: fast_why(repo, selector, base, head, f) for f in files}
+    batched_blobs: dict[str, str | None] | None = None
+    if git_show is _DEFAULT_GIT_SHOW and fast_why is _DEFAULT_FAST_WHY and len(files) > 1:
+        comment_specs: list[str] = []
+        for f in files:
+            if (f.endswith(SLASH_COMMENT) or f.endswith(HASH_COMMENT)) and not (
+                selector is not None and doc_unread(selector, f)
+            ):
+                comment_specs.append(f"{base}:{f}")
+                comment_specs.append(f"{head}:{f}")
+        if comment_specs:
+            batched_blobs = _git_show_many(repo, comment_specs)
+    if batched_blobs is not None and fast_why is _DEFAULT_FAST_WHY:
+        fast = {f: fast_why(repo, selector, base, head, f, _blobs=batched_blobs) for f in files}
+    else:
+        fast = {f: fast_why(repo, selector, base, head, f) for f in files}
     rest = [f for f in files if not fast[f]]
     if not rest and not why:
         shown = "; ".join(fast[f] for f in files[:3]) + (f"; and {len(files) - 3} more" if len(files) > 3 else "")

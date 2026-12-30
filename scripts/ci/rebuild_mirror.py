@@ -38,15 +38,45 @@ def under(path: str, prefix: str) -> bool:
     return path == prefix or path.startswith(prefix + "/")
 
 
-def policy_identity(root: str, rev: str, job: str) -> str:
+def _rev_parse_batch(root: str, rev: str, paths: list[str]) -> dict[str, str] | None:
+    if not paths or any("\n" in p or "\r" in p for p in paths):
+        return None
+    payload = "".join(f"{rev}:{p}\n" for p in paths).encode("utf-8")
+    proc = subprocess.run(["git", "-C", root, "cat-file", "--batch-check"], input=payload, capture_output=True)
+    if proc.returncode != 0:
+        return None
+    lines = proc.stdout.splitlines()
+    if len(lines) != len(paths):
+        return None
+    obj_types = (b"blob", b"tree", b"commit", b"tag")
+    out: dict[str, str] = {}
+    for p, line in zip(paths, lines):
+        parts = line.split(b" ")
+        if len(parts) == 3 and parts[1] in obj_types and parts[2].isdigit():
+            out[p] = parts[0].decode("ascii")
+        else:
+            return None
+    return out
+
+
+_DEFAULT_INPUTS_GIT = inputs.git
+
+
+def policy_identity(root: str, rev: str, job: str, *, _table: dict | None = None) -> str:
     """Identity of the declarations and planner code used by mirror evidence."""
-    table = json.loads(inputs.git(root, "show", f"{rev}:{TABLE}"))
+    table = _table if _table is not None else json.loads(inputs.git(root, "show", f"{rev}:{TABLE}"))
     policy = table["jobs"][f"cmux-next.yml:{job}"]["rebuild_mirror"]
-    return digest({"policy": policy, "script": inputs.git(root, "rev-parse", f"{rev}:{SCRIPT}"),
-                   "fingerprint": inputs.git(root, "rev-parse", f"{rev}:scripts/ci/job_input_fingerprint.py"),
-                   "job_reuse": inputs.git(root, "rev-parse", f"{rev}:scripts/ci/job_reuse.py"),
-                   "workflow": inputs.git(root, "rev-parse", f"{rev}:{inputs.WORKFLOW}"),
-                   "graph": inputs.git(root, "rev-parse", f"{rev}:{inputs.GRAPH}")})
+    id_paths = [
+        ("script", SCRIPT),
+        ("fingerprint", "scripts/ci/job_input_fingerprint.py"),
+        ("job_reuse", "scripts/ci/job_reuse.py"),
+        ("workflow", inputs.WORKFLOW),
+        ("graph", inputs.GRAPH),
+    ]
+    batched = _rev_parse_batch(root, rev, [p for _, p in id_paths]) if inputs.git is _DEFAULT_INPUTS_GIT else None
+    if batched is not None:
+        return digest({"policy": policy, **{k: batched[p] for k, p in id_paths}})
+    return digest({"policy": policy, **{k: inputs.git(root, "rev-parse", f"{rev}:{p}") for k, p in id_paths}})
 
 
 def candidate(root: str, rev: str, job: str, full: dict) -> tuple[str, dict]:
@@ -90,7 +120,7 @@ def candidate(root: str, rev: str, job: str, full: dict) -> tuple[str, dict]:
     value = {key: val for key, val in full.items() if key != "tree"}
     value.update(schema=SCHEMA, inputs=selected)
     # Bind evidence to the actual planner and declarations, never a mutable version label.
-    policy_key = policy_identity(root, rev, job)
+    policy_key = policy_identity(root, rev, job, _table=table)
     value["policy"] = policy_key
     return digest(value), {"policy": policy_key, "omitted_paths": len(omitted),
                            "input_paths": len(selected)}
