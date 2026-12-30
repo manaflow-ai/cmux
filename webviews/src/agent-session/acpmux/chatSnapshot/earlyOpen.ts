@@ -216,18 +216,27 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
         const meta = reply.result?._meta?.acpmux;
         // A failed handshake sends nothing more: the bundle's own handles it.
         if (!reply.result) return;
-        const capabilities = Array.isArray(meta?.capabilities) ? meta.capabilities.map(String) : [];
-        wire.settledCapable = capabilities.includes(SETTLED_ATTACH_CAPABILITY);
+        let settledCapable = false;
+        let holdAttachCapable = false;
+        const rawCapabilities = meta?.capabilities;
+        if (Array.isArray(rawCapabilities)) {
+          for (let i = 0; i < rawCapabilities.length; i += 1) {
+            const cap = String(rawCapabilities[i]);
+            if (cap === SETTLED_ATTACH_CAPABILITY) settledCapable = true;
+            else if (cap === HOLD_ATTACH_CAPABILITY) holdAttachCapable = true;
+          }
+        }
+        wire.settledCapable = settledCapable;
         const requests: { method: string; params: Record<string, unknown> }[] = [];
         // An acpmux with the row store's hold asks the app's switch before its attach (direct.ts
         // `sendAttachAfterSwitch`), whose answer picks the hold or the plain page: neither is known
         // here, so only the draft read goes. Every other one sends the plain attach the bundle sends.
-        if (!capabilities.includes(HOLD_ATTACH_CAPABILITY)) {
+        if (!holdAttachCapable) {
           wire.session = sessionId;
           requests.push({
             method: "_acpmux/attach",
             params: plainAttach(sessionId!, {
-              settled: capabilities.includes(SETTLED_ATTACH_CAPABILITY),
+              settled: settledCapable,
               // direct.ts `readerHere`: the page shows; the reader counts as here until two idle minutes pass.
               visible:
                 typeof document === "undefined" ||

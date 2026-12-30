@@ -11,6 +11,9 @@ autotests = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 # The typed app global compiled in compressed (src/capabilities.rs).
 cmux-embed.workspace = true

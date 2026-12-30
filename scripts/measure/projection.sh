@@ -8,6 +8,13 @@
 #     --artifact .build/projection/report.tgz --timeout 1800  (build=dev: 5400, a DEV build and maybe a Zig download)
 # Prints L10-STEP lines and one L10 {json} verdict (exit 3: the NIGHTLY predates projection windows).
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 cd "$(dirname "$0")/../.." || exit 3
 out="$PWD/.build/projection"
 rm -rf "$out" && mkdir -p "$out"
@@ -104,7 +111,7 @@ if [[ "$dmg" == nightly ]]; then
   dmg="$(sed -n 's/^url=//p' < <(printf '%s\n' "$picked"))"
 fi
 echo "L10 dmg $dmg"
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-projection/1 -o "$out/in.dmg" "$dmg" || { echo "L10 download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$out/in.dmg" "cmux-projection/1" "L10" || { echo "L10 download failed"; exit 3; }
 python3 scripts/ci/projection_check.py --dmg "$out/in.dmg" --out "$out/run" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$out/run.log"
 rc=${PIPESTATUS[0]}
 rm -f "$out/in.dmg"

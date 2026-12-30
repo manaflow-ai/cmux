@@ -125,7 +125,11 @@ export class TaskManagerStore {
   private set(state: TaskManagerState) {
     this.state = state;
     if (this.listeners.size === 0) return;
-    this.listenersSnapshot ??= Array.from(this.listeners);
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
     const listeners = this.listenersSnapshot;
     for (let i = 0; i < listeners.length; i += 1) listeners[i]!();
   }

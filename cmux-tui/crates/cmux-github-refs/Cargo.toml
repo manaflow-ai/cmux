@@ -8,6 +8,7 @@ publish.workspace = true
 description = "The chat's known GitHub references: an app-wide store of owner/repo#N the chats showed (tool output, addresses, gh results), short names derived from the repositories seen, and the linker that binds a reply's `hq#N`, `cmux-infra #N` and bare `#N` to a repository only on that evidence. Built to wasm for the webview (webviews/scripts/gen-github-refs-wasm.mjs)"
 
 [lib]
+doctest = false
 crate-type = ["rlib", "cdylib"]
 
 [lints]

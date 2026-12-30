@@ -66,8 +66,8 @@ impl Terminal {
         else {
             return Ok(None);
         };
-        let range = ReplayRowRange { start, end: scrollbar.total - 1 };
-        let skip = ReplayRowRange { start: window_end, end: screen_start - 1 };
+        let range = ReplayRowRange { start, end: scrollbar.total.saturating_sub(1) };
+        let skip = ReplayRowRange { start: window_end, end: screen_start.saturating_sub(1) };
         let Some(text) = self.vt_replay_text_range_skipping(
             range,
             Some(skip),
@@ -90,7 +90,7 @@ impl Terminal {
         Ok(Some(VtReplayWindow {
             replay,
             history_rows_omitted: start,
-            history_rows_skipped: skip.end - skip.start + 1,
+            history_rows_skipped: skip.end.saturating_sub(skip.start).saturating_add(1),
         }))
     }
 }

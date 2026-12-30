@@ -8,7 +8,32 @@ import QuartzCore
 /// here: each selected row and item paints its own fill in place
 /// (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION).
 final class SidebarDecorationView: NSView {
+    struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    struct ThemeKey: Equatable {
+        let hoverFill: ColorKey
+        let cornerRadius: CGFloat
+        let scale: CGFloat
+    }
+
     private let gap = CALayer()
+    private(set) var appliedThemeKey: ThemeKey?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -36,19 +61,35 @@ final class SidebarDecorationView: NSView {
         updateColors()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateColors()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         updateColors()
     }
 
-    private func updateColors() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+    func updateColors() {
+        let scale = window?.backingScaleFactor ?? 2
+        let cornerRadius = SidebarStyle.rowCornerRadius
         performWithTheme {
-            gap.backgroundColor = Palette.hoverFill.cgColor
+            let hoverFill = Palette.hoverFill
+            let key = ColorKey(hoverFill, in: effectiveAppearance).map {
+                ThemeKey(hoverFill: $0, cornerRadius: cornerRadius, scale: scale)
+            }
+            if let key, appliedThemeKey == key { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                let bg = hoverFill.cgColor
+                if gap.backgroundColor != bg { gap.backgroundColor = bg }
+            }
+            if gap.cornerRadius != cornerRadius { gap.cornerRadius = cornerRadius }
+            CATransaction.commit()
+            appliedThemeKey = key
         }
-        gap.cornerRadius = SidebarStyle.rowCornerRadius
-        CATransaction.commit()
     }
 
     /// Moves the gap by `dy` at once, from where it shows now, with the rows
@@ -56,9 +97,10 @@ final class SidebarDecorationView: NSView {
     /// close; close-focus.md): no visible change.
     func shift(by dy: CGFloat) {
         let current = gap.presentation()?.frame ?? gap.frame
-        gap.removeAnimation(forKey: "position")
-        gap.removeAnimation(forKey: "bounds")
-        Motion.sidebar.transaction(nil) { gap.frame = current.offsetBy(dx: 0, dy: dy) }
+        if gap.animation(forKey: "position") != nil { gap.removeAnimation(forKey: "position") }
+        if gap.animation(forKey: "bounds") != nil { gap.removeAnimation(forKey: "bounds") }
+        let next = current.offsetBy(dx: 0, dy: dy)
+        if gap.frame != next { Motion.sidebar.transaction(nil) { gap.frame = next } }
     }
 
     /// Shows the drag gap placeholder (nil hides it): springs it to `frame`
@@ -82,17 +124,17 @@ final class SidebarDecorationView: NSView {
                     Motion.sidebar.set(layer, "bounds", to: bounds, spring: spring)
                 }
             } else {
-                layer.removeAnimation(forKey: "position")
-                layer.removeAnimation(forKey: "bounds")
-                Motion.sidebar.transaction(nil) { layer.frame = frame }
+                if layer.animation(forKey: "position") != nil { layer.removeAnimation(forKey: "position") }
+                if layer.animation(forKey: "bounds") != nil { layer.removeAnimation(forKey: "bounds") }
+                if layer.frame != frame { Motion.sidebar.transaction(nil) { layer.frame = frame } }
             }
         } else if !animated {
-            layer.removeAnimation(forKey: "position")
-            layer.removeAnimation(forKey: "bounds")
+            if layer.animation(forKey: "position") != nil { layer.removeAnimation(forKey: "position") }
+            if layer.animation(forKey: "bounds") != nil { layer.removeAnimation(forKey: "bounds") }
         }
         let opacity: Float = visible ? 1 : 0
         if !animated {
-            layer.removeAnimation(forKey: "opacity")
+            if layer.animation(forKey: "opacity") != nil { layer.removeAnimation(forKey: "opacity") }
             if layer.opacity != opacity {
                 Motion.sidebar.transaction(nil) { layer.opacity = opacity }
             }

@@ -90,17 +90,86 @@ pub fn classify(name: &str, head: &[u8]) -> Kind {
     if looks_text(head) { Kind::Text(TextGroup::Other) } else { Kind::Binary }
 }
 
+/// Lookup table marking non-printable non-NUL bytes (`1` for control chars outside
+/// `\t`/`\n`/`\x0c`/`\r` and `0x7f`; `0` otherwise).
+const NON_PRINTABLE_LUT: [u8; 256] = [
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 1,
+    1, // 0x00..=0x0f (TAB=9, LF=10, FF=12, CR=13)
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x10..=0x1f
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x20..=0x2f
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x30..=0x3f
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x40..=0x4f
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x50..=0x5f
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x60..=0x6f
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, // 0x70..=0x7f (DEL=0x7f)
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x80..=0x8f
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x90..=0x9f
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xa0..=0xaf
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xb0..=0xbf
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xc0..=0xcf
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xd0..=0xdf
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xe0..=0xef
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xf0..=0xff
+];
+
+#[inline(always)]
+fn is_non_printable(b: u8) -> usize {
+    usize::from(NON_PRINTABLE_LUT.get(usize::from(b)).copied().unwrap_or(0))
+}
+
+#[inline(always)]
+fn count_word_non_printable(chunk: &[u8; 8]) -> usize {
+    let &[b0, b1, b2, b3, b4, b5, b6, b7] = chunk;
+    is_non_printable(b0)
+        .wrapping_add(is_non_printable(b1))
+        .wrapping_add(is_non_printable(b2))
+        .wrapping_add(is_non_printable(b3))
+        .wrapping_add(is_non_printable(b4))
+        .wrapping_add(is_non_printable(b5))
+        .wrapping_add(is_non_printable(b6))
+        .wrapping_add(is_non_printable(b7))
+}
+
 /// No NUL and mostly printable in the first bytes.
 fn looks_text(head: &[u8]) -> bool {
+    const LO_01: u64 = 0x0101_0101_0101_0101;
+    const LO_20: u64 = 0x2020_2020_2020_2020;
+    const DEL_7F: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    const HI_80: u64 = 0x8080_8080_8080_8080;
+
     let head = head.get(..head.len().min(4096)).unwrap_or(head);
-    if head.contains(&0) {
-        return false;
+    if head.is_empty() {
+        return true;
     }
-    let printable = head
-        .iter()
-        .filter(|&&b| (b >= 0x20 && b != 0x7f) || matches!(b, b'\t' | b'\n' | 0x0c | b'\r'))
-        .count();
-    head.is_empty() || printable * 10 >= head.len() * 9
+    let mut non_printable = 0usize;
+    let (chunks, rem) = head.as_chunks::<8>();
+    for chunk in chunks {
+        let w = u64::from_ne_bytes(*chunk);
+        // Fast path: every byte is >= 0x20 (excluding NUL and controls) and != 0x7f.
+        let lt20 = w.wrapping_sub(LO_20) & !w;
+        let x7f = w ^ DEL_7F;
+        let is7f = x7f.wrapping_sub(LO_01) & !x7f;
+        if ((lt20 | is7f) & HI_80) == 0 {
+            continue;
+        }
+        if (w.wrapping_sub(LO_01) & !w & HI_80) != 0 {
+            return false;
+        }
+        let bad = count_word_non_printable(chunk);
+        if bad != 0 {
+            non_printable = non_printable.wrapping_add(bad);
+            if non_printable.wrapping_mul(10) > head.len() {
+                return false;
+            }
+        }
+    }
+    for &b in rem {
+        if b == 0 {
+            return false;
+        }
+        non_printable = non_printable.wrapping_add(is_non_printable(b));
+    }
+    non_printable.wrapping_mul(10) <= head.len()
 }
 
 #[cfg(test)]

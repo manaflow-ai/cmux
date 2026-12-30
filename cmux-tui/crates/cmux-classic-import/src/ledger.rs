@@ -209,7 +209,9 @@ impl Folder {
         if let Ok(ledger) = serde_json::from_slice::<Ledger>(&data) {
             return Load::Ledger(ledger);
         }
-        let millis = (crate::source::seconds(std::time::SystemTime::now()) * 1000.0) as i64;
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
         let aside = self.directory.join(format!("ledger.unreadable-{millis}.json"));
         let _ = std::fs::rename(self.ledger_path(), aside);
         Load::Unreadable
@@ -319,15 +321,27 @@ pub fn backup_stamp(seconds_since_1970: i64, suffix: &str) -> String {
     let days = seconds_since_1970.div_euclid(86_400);
     let second = seconds_since_1970.rem_euclid(86_400);
     // Civil date from days since 1970 (Howard Hinnant's algorithm).
-    let z = days + 719_468;
+    let z = days.saturating_add(719_468);
     let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
+    let doe = z.saturating_sub(era.saturating_mul(146_097));
+    let yoe = doe
+        .saturating_sub(doe.checked_div(1_460).unwrap_or(0))
+        .saturating_add(doe.checked_div(36_524).unwrap_or(0))
+        .saturating_sub(doe.checked_div(146_096).unwrap_or(0))
+        .checked_div(365)
+        .unwrap_or(0);
+    let doy = doe.saturating_sub(
+        365i64
+            .saturating_mul(yoe)
+            .saturating_add(yoe.checked_div(4).unwrap_or(0))
+            .saturating_sub(yoe.checked_div(100).unwrap_or(0)),
+    );
+    let mp = 5i64.saturating_mul(doy).saturating_add(2).checked_div(153).unwrap_or(0);
+    let day = doy
+        .saturating_sub(153i64.saturating_mul(mp).saturating_add(2).checked_div(5).unwrap_or(0))
+        .saturating_add(1);
+    let month = if mp < 10 { mp.saturating_add(3) } else { mp.saturating_sub(9) };
+    let year = yoe.saturating_add(era.saturating_mul(400)).saturating_add(i64::from(month <= 2));
     format!(
         "{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z-{suffix}",
         second / 3_600,

@@ -84,12 +84,14 @@ turn a good publication red; it prints a ::warning:: instead.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import http.client
 import io
 import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -99,6 +101,9 @@ from typing import Callable, Protocol
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402  - every call's transport: nothing is sent past its bound
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 ISO_TIME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
@@ -176,12 +181,18 @@ class GitHub:
         self.spares = [t for i, t in enumerate((spare or "").split()) if t != token and t not in (spare or "").split()[:i]]
         self.spare = self.spares[0] if self.spares else ""
         self.api_url = api_url.rstrip("/")
+        self._lock = threading.Lock()
+        self._thread_local = threading.local()
         # The last answer, (status, payload, headers): a caller that may wait out a rate limit (the same-tree
         # status post) reads its Retry-After or x-ratelimit-reset here. This client itself never sleeps.
         self.last: tuple[int, bytes, dict[str, str]] = (0, b"", {})
 
     def _send(self, method: str, url: str, body: dict | None = None) -> tuple[int, bytes, dict[str, str]]:
         """One call, with its response headers. RequestTimeout past self.timeout."""
+        token = getattr(self._thread_local, "token", None)
+        if token is None:
+            with self._lock:
+                token = self.token
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(url, data=data, method=method, headers={
             "Accept": "application/vnd.github+json",
@@ -189,19 +200,33 @@ class GitHub:
         })
         # Unredirected: an artifact download redirects to blob storage, which
         # must not receive the token.
-        request.add_unredirected_header("Authorization", f"Bearer {self.token}")
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            return _HTTP_POOL.request(request, self.timeout, follow_redirects=True)
         return deadline_http.request(request, self.timeout)
 
     def _request(self, method: str, url: str, body: dict | None = None):
-        status, payload, headers = self._send(method, url, body)
-        while self.spares and rate_limited(status, headers, payload):
-            print(f"::notice title=tree notify token::{method} {url.removeprefix(self.api_url + '/')} was refused "
-                  f"on a spent rate limit (HTTP {status}); the notify continues on the spare token")
-            self.token = self.spares.pop(0)
-            self.spare = self.spares[0] if self.spares else ""
-            status, payload, headers = self._send(method, url, body)
-        self.last = (status, payload, headers)
-        return status, payload
+        while True:
+            with self._lock:
+                token = self.token
+            self._thread_local.token = token
+            try:
+                status, payload, headers = self._send(method, url, body)
+            finally:
+                self._thread_local.token = None
+            if rate_limited(status, headers, payload):
+                with self._lock:
+                    if self.token != token:
+                        continue
+                    if self.spares:
+                        print(f"::notice title=tree notify token::{method} {url.removeprefix(self.api_url + '/')} was refused "
+                              f"on a spent rate limit (HTTP {status}); the notify continues on the spare token")
+                        self.token = self.spares.pop(0)
+                        self.spare = self.spares[0] if self.spares else ""
+                        continue
+            with self._lock:
+                self.last = (status, payload, headers)
+            return status, payload
 
     def get(self, path: str):
         status, payload = self._request("GET", f"{self.api_url}/{path}")
@@ -229,7 +254,10 @@ def fetch_completion(key: str) -> object | None:
     # The query string bypasses a cached 404 at the CDN edge.
     url = f"{TREE_BASE}/{key}/completion.json?notify={int(time.time())}"
     try:
-        status, payload, _ = deadline_http.request(url, REQUEST_TIMEOUT_S)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            status, payload, _ = _HTTP_POOL.request(url, REQUEST_TIMEOUT_S, follow_redirects=True)
+        else:
+            status, payload, _ = deadline_http.request(url, REQUEST_TIMEOUT_S)
         return json.loads(payload) if status == 200 else None
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return None
@@ -497,13 +525,14 @@ def cancel_superseded_same_tree(api: Api, repo: str, branch: str, head: str,
     if len(runs) < 2:
         return []
     newest = runs[-1]
+    to_check = [run for run in runs[:-1] if run.get("run_attempt", 1) == 1 and run["head_sha"] != head]
+    if isinstance(api, GitHub) and len(to_check) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(to_check))) as executor:
+            job_lists = list(executor.map(lambda r: run_jobs(api, repo, r["id"]), to_check))
+    else:
+        job_lists = [run_jobs(api, repo, r["id"]) for r in to_check]
     candidates = []
-    for run in runs[:-1]:
-        if run.get("run_attempt", 1) != 1:
-            continue
-        if run["head_sha"] == head:
-            continue
-        jobs = run_jobs(api, repo, run["id"])
+    for run, jobs in zip(to_check, job_lists):
         if jobs is None or not is_same_tree(jobs):
             continue
         if mac_job_running(jobs):
@@ -516,8 +545,13 @@ def cancel_superseded_same_tree(api: Api, repo: str, branch: str, head: str,
     log(f"same-tree run {oldest['id']} ({oldest['head_sha'][:12]}) on {branch} is the oldest superseded run "
         f"waiting for a Mac; kept, with the newest run {newest['id']} ({newest['head_sha'][:12]})")
     cancelled: list[int] = []
-    for run in candidates[1:]:
-        status = api.post(f"repos/{repo}/actions/runs/{run['id']}/cancel", {})
+    to_cancel = candidates[1:]
+    if isinstance(api, GitHub) and len(to_cancel) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(to_cancel))) as executor:
+            statuses = list(executor.map(lambda r: api.post(f"repos/{repo}/actions/runs/{r['id']}/cancel", {}), to_cancel))
+    else:
+        statuses = [api.post(f"repos/{repo}/actions/runs/{r['id']}/cancel", {}) for r in to_cancel]
+    for run, status in zip(to_cancel, statuses):
         if status in (202, 204):
             cancelled.append(run["id"])
             log(f"cancelled same-tree run {run['id']} ({run['head_sha'][:12]}) on {branch}: superseded by "
@@ -562,8 +596,16 @@ def notify(api: Api, *, repo: str, key: str, state: str, reason: str,
     # A failed state: the first waiting feat-cmux-next commit that can take the publish over does, and no
     # marker is reported red (cmux_tui_tree_takeover.py). Each commit is tried once per notify.
     # A fork's marker (from_same_repository) is not read: it neither starts a takeover nor a same-tree run.
-    markers = {id(artifact): read_marker(api, artifact, key) if from_same_repository(artifact) else None
-               for artifact in artifacts[:MAX_MARKERS]}
+    window = artifacts[:MAX_MARKERS]
+    readable = [artifact for artifact in window if from_same_repository(artifact)]
+    if isinstance(api, GitHub) and len(readable) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(readable))) as executor:
+            read_list = list(executor.map(lambda a: read_marker(api, a, key), readable))
+        read_by_id = {id(a): m for a, m in zip(readable, read_list)}
+        markers = {id(artifact): read_by_id.get(id(artifact)) for artifact in window}
+    else:
+        markers = {id(artifact): read_marker(api, artifact, key) if from_same_repository(artifact) else None
+                   for artifact in window}
     taken_over = False
     if state == "failed" and quota_only():
         # Like the hand-off (cmux_tui_tree_handoff.py): a re-run would spend the same exhausted quota.
@@ -851,22 +893,42 @@ def sweep_pending(api: Api, repo: str, log: Callable[[str], None] = print,
     # main()'s record callback carries the dict it writes failed keys from (record.failed_out).
     failed_out = failed_out if failed_out is not None else getattr(record, "failed_out", None)
     failed_of: dict[str, dict] = {} if failed_out is None else failed_out
-    for name in (PENDING_ARTIFACT, PENDING_SWEEP_ARTIFACT):
-        listing = api.get(f"repos/{repo}/actions/artifacts?name={name}&per_page=100")
-        for artifact in listing.get("artifacts", []) if isinstance(listing, dict) else []:
-            if not isinstance(artifact, dict) or artifact.get("expired") or not from_same_repository(artifact):
-                continue
-            read = read_pending(api, artifact)
-            if read is None:
-                log(f"pending record {artifact.get('id')} is not one a publish wrote; ignored")
-                continue
-            keys_of[id(artifact)] = read["keys"]
-            for key in read["keys"]:
-                records.setdefault(key, []).append(artifact)
-                if key in read["failed"]:
-                    failed_of.setdefault(key, read["failed"][key])
+    names = (PENDING_ARTIFACT, PENDING_SWEEP_ARTIFACT)
+    if isinstance(api, GitHub):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            listings = list(executor.map(
+                lambda name: api.get(f"repos/{repo}/actions/artifacts?name={name}&per_page=100"), names
+            ))
+    else:
+        listings = [api.get(f"repos/{repo}/actions/artifacts?name={name}&per_page=100") for name in names]
+    pending_artifacts = [
+        artifact
+        for listing in listings
+        for artifact in (listing.get("artifacts", []) if isinstance(listing, dict) else [])
+        if isinstance(artifact, dict) and not artifact.get("expired") and from_same_repository(artifact)
+    ]
+    if isinstance(api, GitHub) and len(pending_artifacts) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pending_artifacts))) as executor:
+            parsed_pending = list(executor.map(lambda a: read_pending(api, a), pending_artifacts))
+    else:
+        parsed_pending = [read_pending(api, a) for a in pending_artifacts]
+    for artifact, read in zip(pending_artifacts, parsed_pending):
+        if read is None:
+            log(f"pending record {artifact.get('id')} is not one a publish wrote; ignored")
+            continue
+        keys_of[id(artifact)] = read["keys"]
+        for key in read["keys"]:
+            records.setdefault(key, []).append(artifact)
+            if key in read["failed"]:
+                failed_of.setdefault(key, read["failed"][key])
     left: list[str] = []
-    attested = {key for key in records if completion_attests(fetch_completion(key), key)}
+    record_keys = list(records)
+    if isinstance(api, GitHub) and len(record_keys) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(record_keys))) as executor:
+            completions = list(executor.map(fetch_completion, record_keys))
+        attested = {key for key, comp in zip(record_keys, completions) if completion_attests(comp, key)}
+    else:
+        attested = {key for key in record_keys if completion_attests(fetch_completion(key), key)}
     # A published key makes its ready notify; an unpublished one with a failed record gets a filler (refill).
     actionable = attested | set(failed_of)
     for key in records:
