@@ -83,6 +83,10 @@ final class SidebarIconView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        swatch.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "backgroundColor": NSNull(), "cornerRadius": NSNull(), "cornerCurve": NSNull(), "hidden": NSNull(),
+        ]
         swatch.cornerCurve = .continuous
         layer?.addSublayer(swatch)
         // The optical size can draw an image with a transparent margin larger than its square (`SidebarOpticalGlyph`).

@@ -45,6 +45,12 @@ public final class NativeClickCursorOverlay {
     private var exitTask: Task<Void, Never>?
 
     public init() {
+        let noActions: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "hidden": NSNull(), "opacity": NSNull(), "backgroundColor": NSNull(),
+            "transform": NSNull(), "path": NSNull(), "contents": NSNull(),
+        ]
+        for layer in [rootLayer, hoverTileLayer, rippleLayer, cursorLayer] { layer.actions = noActions }
         rootLayer.masksToBounds = true
         rootLayer.isHidden = true
 

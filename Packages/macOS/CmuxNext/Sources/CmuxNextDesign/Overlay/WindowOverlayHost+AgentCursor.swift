@@ -24,6 +24,10 @@ final class AgentCursorCarrierView: NSView {
         wantsLayer = true
         cursorView.wantsLayer = true
         cursorView.autoresizingMask = [.width, .height]
+        cursorLayer.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "sublayers": NSNull(), "hidden": NSNull(), "opacity": NSNull(),
+        ]
         cursorLayer.name = "agentCursor"
         // Content-view coordinates, y-down (the agent cursor's geometry).
         cursorLayer.isGeometryFlipped = true
