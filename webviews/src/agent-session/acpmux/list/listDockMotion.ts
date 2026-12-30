@@ -39,6 +39,7 @@ import {
 import { pageLanes } from "../schedule";
 import { TRAY_GHOST } from "../subagents/trayMotionModel";
 import { TRANSCRIPT_ROW } from "../transcriptSelectors";
+import { createJumpDockRide } from "./jumpDockMotion";
 import { playRoomGiven } from "./useListTailRoom";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
@@ -76,6 +77,7 @@ export function watchDockMotion(
   list?: DockMotionView,
 ): DockMotion {
   const thread = () => view.querySelector<HTMLElement>(":scope > .acpmux-spacer > .acpmux-thread");
+  const jumps = createJumpDockRide(() => view);
   const roomKey = `list:growth-room:${++roomKeys}`;
   /// Reads where the rows are drawn: the top of the last row drawn, the one the room under the rows
   /// moves. The thread's own box moves with each height read over the view too (a row that mounts
@@ -167,6 +169,7 @@ export function watchDockMotion(
     if (held && !left) return 0;
     // A motion cut short (Reduce Motion turned on, the chat left) lands the rows with the field.
     release(false);
+    jumps.cancel();
     rise?.cancel();
     rise = undefined;
     return 0;
@@ -214,6 +217,7 @@ export function watchDockMotion(
         cancelAnimationFrame(waited);
         waited = 0;
       }
+      jumps.cancel();
       if (rise) {
         rise.cancel();
         rise = undefined;
@@ -317,11 +321,13 @@ export function watchDockMotion(
     const growing = deferred;
     if (!growing) return;
     deferred = undefined;
+    const stillGrowing = Boolean(growth && growth.field.isConnected && growth.field.getAnimations().length > 0);
+    const measureWithJumps = () => jumps.settleDeferred(() => measure(toGrow()), growing.detail, stillGrowing);
     const rows = thread();
-    if (!rows) return measure(toGrow());
+    if (!rows) return measureWithJumps();
     if (held && rise === held.move) {
       // The reader holds the rise up in the chat: the room goes in under the rows, which stay where drawn.
-      measure(toGrow());
+      measureWithJumps();
       held.over = growing.detail.to - growing.from;
       return;
     }
@@ -330,7 +336,7 @@ export function watchDockMotion(
     const riding = rise;
     const keys = riseKeys;
     // The room is taken under the rise as drawn, so what the render moved is the room's alone.
-    measure(toGrow());
+    measureWithJumps();
     if (riding && rise === riding && keys && riding.playState === "running" && growth) {
       // Mid-growth (a wheel, a resize): the same rise on the same clock, laid over by the room, draws
       // the rows where they were in this frame and goes on with the field, so the wheel's hold pauses
@@ -400,6 +406,7 @@ export function watchDockMotion(
       const rows = thread();
       if (stopped || !rows || growth?.field !== target) return;
       if (isPageHidden(dock.ownerDocument)) {
+        jumps.cancel();
         deferred = undefined;
         growth = undefined;
         deferVisibleResize();
@@ -423,6 +430,7 @@ export function watchDockMotion(
         rise = undefined;
         deferred = { detail, from: start };
         playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
+        jumps.rideDeferred(detail, whole);
         return;
       }
       // Else as it always played: the room takes the end height now and the rows go home from where
@@ -430,11 +438,13 @@ export function watchDockMotion(
       // measure, with no rise replayed between (on the last growth's clock, under load it had ended and
       // drew nothing, so the rows started a line off: a 8.6 px bounce on a shrink).
       const from = top();
+      const jumpBefore = jumps.capture();
       if (held) takeRoom();
       else deferred = undefined;
       rise?.cancel();
       rise = undefined;
       measure(toGrow());
+      jumps.followCaptured(jumpBefore, detail);
       const delta = from - top();
       if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
       playRise(rows, detail, growthTranslate(detail, delta), "none");
@@ -456,6 +466,7 @@ export function watchDockMotion(
       clearTimeout(held?.timer);
       held = undefined;
       if (waited) cancelAnimationFrame(waited);
+      jumps.cancel();
       rise?.cancel();
       growth = undefined;
     },
