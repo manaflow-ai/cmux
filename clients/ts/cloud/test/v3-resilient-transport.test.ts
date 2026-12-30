@@ -1135,6 +1135,76 @@ describe("Cloud v3 corporate-proxy WSS -> SSE + POST fallback & backoff recovery
     expect(timersB.scheduled.filter((t) => t.active)).toHaveLength(0)
     tB.close()
   })
+
+  it("delivers eagerly-enqueued first SSE chunk (frame + truncated) without dropping before activeSse assignment", async () => {
+    const enc = new TextEncoder()
+    const received: Array<{ seq: number; source: "wss" | "sse" }> = []
+    const truncated: Array<SseTruncatedEvent> = []
+    let tailHydrateCalls = 0
+
+    const transport = createCloudV3HomeTransport({
+      baseUrl: "https://mux.eager.test",
+      vmId: "home-eager",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      createWebSocket: () => {
+        const ws = new FakeWebSocket()
+        queueMicrotask(() => ws.emitError(new Error("403 proxy")))
+        return ws
+      },
+      fetch: (async (url: string) => {
+        if (url.includes("/events")) {
+          // Synchronously enqueue initial replay frame + truncated event inside start(controller).
+          const eagerStream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                enc.encode(
+                  'id: 1\nevent: frame\ndata: {"seq":1,"ts_unix_ms":100,"event":"chat.delta","payload":{"text":"eager-1"}}\n\n' +
+                    'event: truncated\ndata: {"vm_id":"home-eager","requested_after_seq":0,"oldest_seq":1,"newest_seq":1}\n\n'
+                )
+              )
+            }
+          })
+          return new Response(eagerStream, {
+            status: 200,
+            headers: { "content-type": "text/event-stream; charset=utf-8" }
+          })
+        }
+        if (url.includes("/tail")) {
+          tailHydrateCalls += 1
+          const page: HomeTailPage = {
+            ok: true,
+            vm_id: "home-eager",
+            frames: [{ seq: 1, ts_unix_ms: 100, event: "chat.delta", payload: { text: "eager-1" } }],
+            oldest_seq: 1,
+            newest_seq: 1,
+            next_after_seq: 1,
+            next_before_seq: null,
+            has_more_before: false,
+            has_more_after: false,
+            truncated: false,
+            buffer_bytes: 64
+          }
+          return new Response(JSON.stringify(page), { status: 200 })
+        }
+        return new Response("not found", { status: 404 })
+      }) as unknown as typeof fetch,
+      onFrame: (frame, source) => received.push({ seq: frame.seq, source }),
+      onTruncated: (evt) => truncated.push(evt)
+    })
+
+    expect(await transport.connect()).toBe("sse_fallback")
+    await flushMicrotasks(10)
+
+    expect(received).toEqual([{ seq: 1, source: "sse" }])
+    expect(truncated).toHaveLength(1)
+    expect(tailHydrateCalls).toBe(1)
+    expect(transport.lastSeenSeq).toBe(1)
+    transport.close()
+  })
 })
 
 describe("Cloud v3 security & SSE parser hardening", () => {

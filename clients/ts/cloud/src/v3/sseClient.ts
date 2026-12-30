@@ -479,7 +479,11 @@ export async function openSseEventStream(
     clearWatchdog()
     detachExternalSignal()
     closed = true
-    queueMicrotask(() => options.onClose?.({ clean: false, error: new Error("empty SSE response body"), lastEventId }))
+    queueMicrotask(() =>
+      queueMicrotask(() =>
+        options.onClose?.({ clean: false, error: new Error("empty SSE response body"), lastEventId })
+      )
+    )
     return {
       get closed() {
         return closed
@@ -498,9 +502,12 @@ export async function openSseEventStream(
   void (async () => {
     let closeErr: Error | undefined
     try {
+      // Yield one microtask so `openSseEventStream()` resolves and callers can bind the returned
+      // handle (e.g. `this.activeSse = stream`) before eagerly-enqueued chunks fire callbacks.
+      await Promise.resolve()
       while (!closed && !timedOutError) {
         const { done, value } = await reader.read()
-        if (done) break
+        if (done || closed || timedOutError) break
         if (value) {
           parser.feed(decoder.decode(value, { stream: true }))
         }
