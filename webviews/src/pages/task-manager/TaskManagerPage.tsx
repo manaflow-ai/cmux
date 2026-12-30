@@ -31,6 +31,18 @@ export const WINDOW_FROM = 200;
 const OVERSCAN = 12;
 /** The control-row height plus the 1px separator: the stride until the first two rows are measured. */
 const ROW_STRIDE = 29;
+const emptyMenu: ContextMenuItem[] = [];
+const scrollNearestOpts: ScrollIntoViewOptions = { block: "nearest" };
+const scrollAutoOpts = { align: "auto" } as const;
+
+function findRowById(items: readonly TaskManagerRow[], id: string | null): TaskManagerRow | undefined {
+  if (id === null) return undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const row = items[i]!;
+    if (row.id === id) return row;
+  }
+  return undefined;
+}
 
 /** The rows a windowed table draws, and the room the rows it skips take above and below them. */
 function useRowWindow(table: HTMLTableElement | null, count: number) {
@@ -79,7 +91,7 @@ export function TaskManagerPage({ store, state, strings }: TaskManagerPageProps)
   const rowWindow = useRowWindow(table, state.rows.length);
   const shown = rowWindow.windowed ? state.rows.slice(rowWindow.start, rowWindow.end) : state.rows;
   const killable = killableRow(state.snapshot.rows, state.selected);
-  const selectedRow = state.rows.find((row) => row.id === state.selected);
+  const selectedRow = findRowById(state.rows, state.selected);
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -93,11 +105,27 @@ export function TaskManagerPage({ store, state, strings }: TaskManagerPageProps)
     // A windowed table draws only some rows: one drawn is found by its id; one not drawn yet is
     // scrolled to by its index, which draws it.
     if (isPageHidden(event.currentTarget.ownerDocument)) return;
-    const drawn = [...(event.currentTarget.tBodies[0]?.rows ?? [])].find((tr) => tr.dataset.rowId === next);
-    if (drawn) drawn.scrollIntoView?.({ block: "nearest" });
+    const bodyRows = event.currentTarget.tBodies[0]?.rows;
+    let drawn: HTMLTableRowElement | undefined;
+    if (bodyRows && next !== null) {
+      for (let i = 0; i < bodyRows.length; i += 1) {
+        const tr = bodyRows[i]!;
+        if (tr.dataset.rowId === next) {
+          drawn = tr;
+          break;
+        }
+      }
+    }
+    if (drawn) drawn.scrollIntoView?.(scrollNearestOpts);
     else if (rowWindow.windowed && next !== null) {
-      const index = state.rows.findIndex((row) => row.id === next);
-      if (index >= 0) rowWindow.virtualizer.scrollToIndex(index, { align: "auto" });
+      let index = -1;
+      for (let i = 0; i < state.rows.length; i += 1) {
+        if (state.rows[i]!.id === next) {
+          index = i;
+          break;
+        }
+      }
+      if (index >= 0) rowWindow.virtualizer.scrollToIndex(index, scrollAutoOpts);
     }
   };
   // The row menu: a right-click's mouse-down selects its row first, so the menu is about that row.
@@ -112,7 +140,7 @@ export function TaskManagerPage({ store, state, strings }: TaskManagerPageProps)
           onSelect: () => store.kill({ isTrusted: true }),
         },
       ]
-    : [];
+    : emptyMenu;
   return (
     <div className="tm-page">
       <ContextMenu className="tm-table-scroll" items={menu}>

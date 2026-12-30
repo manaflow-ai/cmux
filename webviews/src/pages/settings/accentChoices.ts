@@ -45,8 +45,15 @@ function oklab(hex: string): [number, number, number] | null {
  * setting value is the choice, not the final swatch color. The chosen theme value always shows.
  * Choices with no swatch yet (theme colors still loading) all stay. */
 export function distinctSwatches(choices: readonly AccentChoice[], current: string): AccentChoice[] {
-  const theme = choices.find((choice) => choice.value === "theme");
-  if (!theme || theme.value === current || !theme.swatch) return [...choices];
+  let theme: AccentChoice | undefined;
+  for (let i = 0; i < choices.length; i += 1) {
+    const choice = choices[i]!;
+    if (choice.value === "theme") {
+      theme = choice;
+      break;
+    }
+  }
+  if (!theme || theme.value === current || !theme.swatch) return choices.slice();
   const themeLab = oklab(theme.swatch);
   let repeatsNamedAccent = false;
   if (themeLab !== null) {

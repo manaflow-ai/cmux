@@ -8,12 +8,12 @@ import type { SettingsStore } from "../store";
 import type { Run } from "./modelConnections";
 import type { StackItem } from "./modelStacks";
 
+const HARNESS_REFRESH_PARAMS = { action: "refresh" } as const;
+const HARNESS_REFRESH_FAIL = () => ({ ok: false as const });
+
 /** Refreshes both Settings > Models and Swift's cached Harnesses accounts from acpmux. */
 export async function refreshModelsAndHarnesses(store: SettingsStore): Promise<void> {
-  await Promise.all([
-    store.refreshModels(),
-    store.runHarnesses({ action: "refresh" }).catch(() => ({ ok: false as const })),
-  ]);
+  await Promise.all([store.refreshModels(), store.runHarnesses(HARNESS_REFRESH_PARAMS).catch(HARNESS_REFRESH_FAIL)]);
 }
 
 export function isNotFoundText(text: string | undefined): boolean {
@@ -42,8 +42,20 @@ export function isNotFoundError(err: unknown): boolean {
 }
 
 export function collectMemberIds(members: readonly StackItem[]): string[] {
+  const len = members.length;
+  if (len === 0) return [];
+  if (len === 1) {
+    const member = members[0]!;
+    if (member.kind === "connection") {
+      const cid = member.connection.id;
+      const hid = member.harnessAccount?.id;
+      return hid && hid !== cid ? [cid, hid] : [cid];
+    }
+    return [member.account.id];
+  }
   const ids = new Set<string>();
-  for (const member of members) {
+  for (let i = 0; i < len; i += 1) {
+    const member = members[i]!;
     if (member.kind === "connection") {
       ids.add(member.connection.id);
       if (member.harnessAccount) ids.add(member.harnessAccount.id);
@@ -51,7 +63,7 @@ export function collectMemberIds(members: readonly StackItem[]): string[] {
       ids.add(member.account.id);
     }
   }
-  return [...ids];
+  return Array.from(ids);
 }
 
 export function familyForSubscription(
@@ -137,7 +149,17 @@ export async function disconnectStackMembers({
         }
         continue;
       }
-      const live = store.getSnapshot().models?.personal.connections.find((c) => c.id === conn.id);
+      const personalConns = store.getSnapshot().models?.personal.connections;
+      let live: ModelConnection | undefined;
+      if (personalConns) {
+        for (let i = 0; i < personalConns.length; i += 1) {
+          const c = personalConns[i]!;
+          if (c.id === conn.id) {
+            live = c;
+            break;
+          }
+        }
+      }
       const instance = conn.credentialInstance ?? live?.credentialInstance ?? null;
 
       if (conn.kind === "claude-login" || conn.kind === "codex-login") {

@@ -77,6 +77,17 @@ const refusals: Record<string, EnvironmentState["error"]> = {
   "cmux.settings.user_only": "click",
 };
 
+const EMPTY_OPEN: EnvironmentOpen = {};
+const EMPTY_SAVE_OPTS: { stayOpen?: boolean; silentInvalid?: boolean; silentGesture?: boolean } = {};
+
+function findPersonalDefault(items: readonly CloudEnvironment[]): CloudEnvironment | undefined {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.scope === "personal" && item.is_default) return item;
+  }
+  return undefined;
+}
+
 /** One draft for every entry point; stale reads never resurrect a closed or different editor. */
 export class EnvironmentStore {
   private state: EnvironmentState = { open: false, section: "overview", loading: false, saving: false };
@@ -85,7 +96,7 @@ export class EnvironmentStore {
   private generation = 0;
   private fileGeneration = 0;
   private draftRevision = 0;
-  private options: EnvironmentOpen = {};
+  private options: EnvironmentOpen = EMPTY_OPEN;
   constructor(private client: EnvironmentClient) {}
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => {
@@ -104,7 +115,7 @@ export class EnvironmentStore {
     }
     let snapshot = this.listenersSnapshot;
     if (snapshot === null) {
-      snapshot = [...this.listeners];
+      snapshot = Array.from(this.listeners);
       this.listenersSnapshot = snapshot;
     }
     for (let i = 0; i < snapshot.length; i += 1) {
@@ -122,7 +133,7 @@ export class EnvironmentStore {
    * Opens the editor and reads the environment. `again` (a re-read after a failed one) keeps the
    * failure until the read answers, so the sheet's quiet stretch spans its re-reads (EnvironmentSheet).
    */
-  async open(options: EnvironmentOpen = {}, again = false) {
+  async open(options: EnvironmentOpen = EMPTY_OPEN, again = false) {
     if (this.state.saving) return;
     this.options = options;
     const generation = ++this.generation;
@@ -151,7 +162,7 @@ export class EnvironmentStore {
         created ??
         (options.environmentId
           ? await this.client.get(options.environmentId)
-          : (await this.client.list()).find((item) => item.scope === "personal" && item.is_default));
+          : findPersonalDefault(await this.client.list()));
       if (generation !== this.generation) return;
       if (!environment) return this.set({ loading: false, error: "missing" });
       this.set({ original: environment, draft: environmentDraft(environment), loading: false, error: undefined });
@@ -224,7 +235,7 @@ export class EnvironmentStore {
     stayOpen = false,
     silentInvalid = false,
     silentGesture = false,
-  }: { stayOpen?: boolean; silentInvalid?: boolean; silentGesture?: boolean } = {}): Promise<boolean> {
+  }: { stayOpen?: boolean; silentInvalid?: boolean; silentGesture?: boolean } = EMPTY_SAVE_OPTS): Promise<boolean> {
     const { original, draft, saving } = this.state;
     if (!original || !draft || saving) return false;
     const invalid = validateEnvironment(draft, { routes: secretRoutesSupported(original) });

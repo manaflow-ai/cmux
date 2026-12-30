@@ -22,6 +22,10 @@ export const TURN_PREVIEW_RETRY_CAP_MS = 60_000;
 
 /// Reads made (`load`s that reached `read`), for the measure harness and tests.
 export const turnPreviewStats = { reads: 0 };
+const RAW_STEER_OPTS = { raw: true } as const;
+const TRANSCRIPT_KINDS = ["transcript"];
+const defaultNow = () => Date.now();
+const compareBySeq = (a: EventRecord, b: EventRecord) => a.seq - b.seq;
 
 /// Whether `event` opens the next rail prompt (turn opener or person-typed steer), ending the prior preview.
 function stopsReplyPreview(event: EventRecord, withdrawn: ReadonlySet<string> | undefined): boolean {
@@ -35,7 +39,7 @@ function stopsReplyPreview(event: EventRecord, withdrawn: ReadonlySet<string> | 
     withdrawn.has(event.msg.promptId)
   )
     return false;
-  return isPersonSteerEvent(event, { raw: true });
+  return isPersonSteerEvent(event, RAW_STEER_OPTS);
 }
 
 /// The start of the reply in PAGE (records after the prompt at PROMPT_SEQ): the first agent message's
@@ -66,7 +70,7 @@ export function replyFromPage(page: readonly EventRecord[], promptSeq: number): 
     }
   }
   if (!hasChunk) return "";
-  const ordered = sorted ? page : [...page].sort((a, b) => a.seq - b.seq);
+  const ordered = sorted ? page : page.slice().sort(compareBySeq);
   let messageId: string | undefined;
   let text = "";
   const textLimit = TURN_PREVIEW_CHARS + 200;
@@ -94,7 +98,7 @@ export function turnPreviewParams(sessionId: string, promptSeq: number) {
     afterSeq: promptSeq,
     limit: TURN_PREVIEW_RECORDS,
     maxBytes: TURN_PREVIEW_BYTES,
-    kinds: ["transcript"],
+    kinds: TRANSCRIPT_KINDS,
   };
 }
 
@@ -114,7 +118,7 @@ export class TurnPreviews {
   constructor(
     private readonly read: (seq: number) => Promise<string | undefined>,
     private readonly cap = TURN_PREVIEWS,
-    private readonly now: () => number = () => Date.now(),
+    private readonly now: () => number = defaultNow,
   ) {}
 
   get size(): number {

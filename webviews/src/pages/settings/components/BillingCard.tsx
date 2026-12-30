@@ -24,13 +24,38 @@ import { locale, t } from "../strings";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
+const emptyActionParams: Record<string, unknown> = {};
+const usdOpts: Intl.NumberFormatOptions = { style: "currency", currency: "USD" };
+const usdWholeOpts: Intl.NumberFormatOptions = { style: "currency", currency: "USD", maximumFractionDigits: 0 };
+const usdCentsOpts: Intl.NumberFormatOptions = { style: "currency", currency: "USD", maximumFractionDigits: 2 };
+const creditsOpts: Intl.NumberFormatOptions = { maximumFractionDigits: 0 };
+const hoursOpts: Intl.NumberFormatOptions = {
+  style: "unit",
+  unitDisplay: "short",
+  maximumFractionDigits: 1,
+  unit: "hour",
+};
+const gibOpts: Intl.NumberFormatOptions = {
+  style: "unit",
+  unitDisplay: "short",
+  maximumFractionDigits: 1,
+  unit: "gigabyte",
+};
+const defaultNumOpts: Intl.NumberFormatOptions = { maximumFractionDigits: 1 };
+const dateMediumOpts: Intl.DateTimeFormatOptions = { dateStyle: "medium" };
+
+function hasSignInButton(buttons: readonly { id: string }[] | undefined): boolean {
+  if (!buttons) return false;
+  for (let i = 0; i < buttons.length; i += 1) {
+    if (buttons[i]!.id === "cmux.signIn") return true;
+  }
+  return false;
+}
 
 /** Reads on mount, on Refresh/Retry, and when the window regains focus after checkout/portal; never polls. */
 export function BillingCard() {
   const store = useStore();
-  const explicitlySignedOut = useSettingsSelector((state) =>
-    Boolean(state.accounts?.cmux?.buttons.some((button) => button.id === "cmux.signIn")),
-  );
+  const explicitlySignedOut = useSettingsSelector((state) => hasSignInButton(state.accounts?.cmux?.buttons));
   const [busy, setBusy] = useState(false);
   const [actionFailed, setActionFailed] = useState(false);
   const query = useQuery(
@@ -66,7 +91,7 @@ export function BillingCard() {
     setBusy(true);
     setActionFailed(false);
     return store
-      .runAction("billing.openPortal", {})
+      .runAction("billing.openPortal", emptyActionParams)
       .then((reply) => {
         if (!reply.ok) setActionFailed(true);
       })
@@ -117,20 +142,13 @@ const METER_TITLE: Record<BillingMeter["id"], string> = {
 
 function amount(unit: BillingMeter["unit"], value: number): string {
   const language = locale();
-  if (unit === "usd") return intl.NumberFormat(language, { style: "currency", currency: "USD" }).format(value);
+  if (unit === "usd") return intl.NumberFormat(language, usdOpts).format(value);
   // Plan credits (the AI models a plan includes): whole numbers, worded by the catalog.
   if (unit === "credits")
-    return t("settingsPage.billing.credits", intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(value));
+    return t("settingsPage.billing.credits", intl.NumberFormat(language, creditsOpts).format(value));
   // Hours and gigabytes are worded by Intl in the page's language: no catalog string to keep.
-  const style = unit === "hours" ? { unit: "hour" } : unit === "gib" ? { unit: "gigabyte" } : null;
-  return intl
-    .NumberFormat(
-      language,
-      style
-        ? { style: "unit", unitDisplay: "short", maximumFractionDigits: 1, ...style }
-        : { maximumFractionDigits: 1 },
-    )
-    .format(value);
+  const opts = unit === "hours" ? hoursOpts : unit === "gib" ? gibOpts : defaultNumOpts;
+  return intl.NumberFormat(language, opts).format(value);
 }
 
 function MeterRow({
@@ -225,24 +243,28 @@ export function BillingCardView({
       ? null
       : t(
           "settingsPage.billing.periodEnds",
-          intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(summary.period_end_ms)),
+          intl.DateTimeFormat(locale(), dateMediumOpts).format(new Date(summary.period_end_ms)),
         );
   // What the plan costs, where the account's own answer says it ("$50 a month"), beside when the period ends.
   const price = summary.account_usage?.plan.price_usd;
   const priceWords =
     typeof price === "number" && price > 0
       ? p("cloudIncluded.settings.billingPlanPrice", {
-          price: intl
-            .NumberFormat(locale(), { style: "currency", currency: "USD", maximumFractionDigits: price % 1 ? 2 : 0 })
-            .format(price),
+          price: intl.NumberFormat(locale(), price % 1 ? usdCentsOpts : usdWholeOpts).format(price),
         })
       : null;
   // The two rows: machine time is the summary's own meter; the rest of the meters are under Details.
   const usage = summary.account_usage ?? undefined;
-  const machineTime = summary.meters.find((meter) => meter.id === "machine_hours");
-  const otherMeters = summary.meters.filter(
-    (meter) => meter.id !== "machine_hours" && (particleOn || meter.id !== "ai_models"),
-  );
+  let machineTime: BillingMeter | undefined;
+  const otherMeters: BillingMeter[] = [];
+  for (let i = 0; i < summary.meters.length; i += 1) {
+    const meter = summary.meters[i]!;
+    if (meter.id === "machine_hours") {
+      if (machineTime === undefined) machineTime = meter;
+    } else if (particleOn || meter.id !== "ai_models") {
+      otherMeters.push(meter);
+    }
+  }
   const details = otherMeters.length > 0 || (usage !== undefined && hasUsageDetails(usage));
   return (
     <section

@@ -76,10 +76,30 @@ export function judgeMotion(frames: readonly JudgeFrame[]): MotionVerdict {
     const previous = frames[index - 1]!.samples;
     const { samples, declared } = frames[index]!;
     // A move made in the frame a declaration ends is still the declaration's (it laid out that frame).
-    const open = [
-      ...declared,
-      ...frames[index - 1]!.declared.filter((was) => !declared.some((now) => now.key === was.key)),
-    ];
+    const prevDeclared = frames[index - 1]!.declared;
+    let open: readonly JudgeDeclaration[];
+    if (prevDeclared.length === 0) {
+      open = declared;
+    } else if (declared.length === 0) {
+      open = prevDeclared;
+    } else {
+      let merged: JudgeDeclaration[] | null = null;
+      for (let j = 0; j < prevDeclared.length; j += 1) {
+        const was = prevDeclared[j]!;
+        let exists = false;
+        for (let k = 0; k < declared.length; k += 1) {
+          if (declared[k]!.key === was.key) {
+            exists = true;
+            break;
+          }
+        }
+        if (!exists) {
+          if (merged === null) merged = declared.slice();
+          merged.push(was);
+        }
+      }
+      open = merged ?? declared;
+    }
     for (const [id, now] of samples) {
       const was = previous.get(id);
       if (!was) {
@@ -104,14 +124,18 @@ export function judgeMotion(frames: readonly JudgeFrame[]): MotionVerdict {
         still.set(id, 0);
         continue;
       }
-      const by = open.find((declaration) => {
-        if (!covers(declaration, now, dx, dy)) return false;
-        if (!declaration.once) return true;
-        const key = `${declaration.key}:${id}`;
-        if (usedOnce.has(key)) return false;
-        usedOnce.add(key);
-        return true;
-      });
+      let by: JudgeDeclaration | undefined;
+      for (let j = 0; j < open.length; j += 1) {
+        const declaration = open[j]!;
+        if (!covers(declaration, now, dx, dy)) continue;
+        if (declaration.once) {
+          const key = `${declaration.key}:${id}`;
+          if (usedOnce.has(key)) continue;
+          usedOnce.add(key);
+        }
+        by = declaration;
+        break;
+      }
       if (by) {
         const set = counted.get(by.event) ?? new Set();
         set.add(id);
