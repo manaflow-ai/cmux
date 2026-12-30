@@ -2,6 +2,7 @@
 //! chunk by chunk. Its id is the BLAKE3 of its own JSON bytes, so a pointer naming the id names
 //! every byte of the tree.
 
+use crate::id::IdHashSet;
 use crate::{Id, Result, cdc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -52,7 +53,7 @@ impl Manifest {
         files: &BTreeMap<String, (Vec<u8>, bool)>,
         mut chunk: impl FnMut(Id, &[u8]) -> Result<()>,
     ) -> Result<Self> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = IdHashSet::default();
         let mut out = Vec::with_capacity(files.len());
         for (path, (bytes, exec)) in files {
             check_path(path)?;
@@ -65,7 +66,9 @@ impl Manifest {
                 }
                 (id, vec![Chunk { id, len: u32::try_from(bytes.len())? }])
             } else {
-                let mut chunks = Vec::with_capacity(bytes.len() / cdc::AVG + 1);
+                let mut chunks = Vec::with_capacity(
+                    (bytes.len() >> cdc::AVG.trailing_zeros()).saturating_add(1),
+                );
                 let mut rest = bytes.as_slice();
                 while !rest.is_empty() {
                     let len = cdc::cut(rest);
@@ -134,7 +137,7 @@ impl Manifest {
 
     /// Every distinct chunk, first appearance order, with its length.
     pub fn distinct_chunks(&self) -> Vec<Chunk> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = IdHashSet::default();
         self.files.iter().flat_map(|f| &f.chunks).filter(|c| seen.insert(c.id)).copied().collect()
     }
 
@@ -175,7 +178,8 @@ fn walk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, (Vec<u8>, bool)>) -
         let rel = if prefix.is_empty() {
             name
         } else {
-            let mut s = String::with_capacity(prefix.len() + 1 + name.len());
+            let mut s =
+                String::with_capacity(prefix.len().saturating_add(1).saturating_add(name.len()));
             s.push_str(prefix);
             s.push('/');
             s.push_str(&name);
@@ -205,7 +209,7 @@ fn walk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, (Vec<u8>, bool)>) -
                 let Some(tail) = bytes.get_mut(len..) else { break };
                 match file.read(tail) {
                     Ok(0) => break,
-                    Ok(n) => len += n,
+                    Ok(n) => len = len.saturating_add(n),
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(e) => return Err(e.into()),
                 }
