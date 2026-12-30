@@ -18,10 +18,19 @@ export const postComposerFilled = composerFilledReporter(
 /// composer took (`kept`, a new chat in another folder by then): the host keeps them all, so a held
 /// prompt outlives the tab moving to another chat or folder as typed text does.
 export const newChatDraft = { typed: "", held: [] as string[], kept: [] as string[] };
-export const postNewChatDraft = () =>
-  postUnsentDraft(
-    [...newChatDraft.kept, ...newChatDraft.held, newChatDraft.typed].filter((part) => part.trim()).join("\n\n"),
-  );
+export const postNewChatDraft = () => {
+  let out = "";
+  for (let i = 0; i < newChatDraft.kept.length; i += 1) {
+    const part = newChatDraft.kept[i]!;
+    if (part.trim()) out = out ? `${out}\n\n${part}` : part;
+  }
+  for (let i = 0; i < newChatDraft.held.length; i += 1) {
+    const part = newChatDraft.held[i]!;
+    if (part.trim()) out = out ? `${out}\n\n${part}` : part;
+  }
+  if (newChatDraft.typed.trim()) out = out ? `${out}\n\n${newChatDraft.typed}` : newChatDraft.typed;
+  return postUnsentDraft(out);
+};
 /// The host's store of each chat's unsent chips (AgentPaneDraftAttachments.swift), where they lived
 /// before acpmux kept them. A host without the store (the gallery, an older app) keeps none.
 const hostKeptAttachments: KeptAttachments = {

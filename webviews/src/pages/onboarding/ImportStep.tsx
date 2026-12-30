@@ -26,19 +26,36 @@ export const IMPORT_ROW_SLOTS = 4;
 /** The other ways in (another browser's export files, a passwords CSV), in the footer: one button when
  * only the files are offered, else a menu of both. Hidden in place while an explainer shows, so the
  * footer never moves. */
+type ProfileImportRow = Extract<ImportRow, { kind: "profile" }>;
+
+function findImportingProfile(rows: readonly ImportRow[]): ProfileImportRow | undefined {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind === "profile" && row.state.kind === "importing") return row;
+  }
+  return undefined;
+}
+
+function findProfileRow(rows: readonly ImportRow[], id: string | undefined): ProfileImportRow | undefined {
+  if (id === undefined) return undefined;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind === "profile" && row.id === id) return row;
+  }
+  return undefined;
+}
+
 export function ImportSources({ importer }: { importer: ImportState }) {
   const { strings, store } = useOnboarding();
   const explaining = importer.phase === "confirmingPasswords" || importer.phase === "explainingAccess";
   const fromFiles = strings.t("onboarding.import.fromFiles");
+  const otherSources = importer.offersPasswordCSV ? strings.t("onboarding.import.otherSources") : "";
   return (
     <div className={cx("onb-footer-sources", explaining && "is-hidden")} inert={explaining}>
       {importer.offersPasswordCSV ? (
         <Menu>
-          <MenuButton
-            className="ui-btn onb-link-button onb-sources-button"
-            label={strings.t("onboarding.import.otherSources")}
-          >
-            <span>{strings.t("onboarding.import.otherSources")}</span>
+          <MenuButton className="ui-btn onb-link-button onb-sources-button" label={otherSources}>
+            <span>{otherSources}</span>
             <span className="onb-sources-chevron" aria-hidden="true" />
           </MenuButton>
           <MenuPopup side="top" align="start">
@@ -72,22 +89,23 @@ export function ImportStep({
 }) {
   const { strings, store } = useOnboarding();
   const status = importStatus(strings, importer);
-  const profiles = importer.rows.filter(
-    (row): row is Extract<ImportRow, { kind: "profile" }> => row.kind === "profile",
-  );
-  const currentImporting = profiles.find((row) => row.state.kind === "importing");
-
   let subtitle = "";
   if (importer.phase === "explainingAccess" || importer.phase === "confirmingPasswords") {
     subtitle = "";
   } else if (importer.phase === "idle" || importer.phase === "detecting") {
     subtitle = status;
   } else if (importer.phase === "importing") {
+    const currentImporting = findImportingProfile(importer.rows);
     subtitle = currentImporting
       ? strings.format("onboarding.import.express.importing", importProfileLabel(currentImporting))
       : "";
   } else if (importer.phase === "ready" || importer.phase === "cancelled") {
-    const names = checkedBrowsers(importer).map((browser) => browserWithProfiles(strings, browser.name, browser.count));
+    const checked = checkedBrowsers(importer);
+    const names: string[] = [];
+    for (let i = 0; i < checked.length; i += 1) {
+      const browser = checked[i]!;
+      names.push(browserWithProfiles(strings, browser.name, browser.count));
+    }
     subtitle =
       names.length > 0
         ? strings.format("onboarding.import.express.lead", listOf(names, strings.language))
@@ -96,8 +114,10 @@ export function ImportStep({
           : status;
   }
 
+  const titleLabel = strings.t("onboarding.import.title2");
+  const fdaSubtitle = strings.t("onboarding.import.fda.subtitle");
   const labels: BrowserImportLabels = {
-    title: strings.t("onboarding.import.title2"),
+    title: titleLabel,
     subtitle,
     notSearched: strings.t("onboarding.import.notSearched"),
     checking: strings.t("onboarding.import.detecting"),
@@ -105,7 +125,7 @@ export function ImportStep({
     emptyDetail: "",
     folderAccessNeeded: strings.t("onboarding.access.needed"),
     allowAccess: strings.t("onboarding.access.allow"),
-    needsFullDiskAccess: strings.t("onboarding.import.fda.subtitle"),
+    needsFullDiskAccess: fdaSubtitle,
     openSystemSettings: strings.t("onboarding.button.openSystemSettings"),
     defaultProfile: "",
     done: strings.t("onboarding.button.done"),
@@ -129,11 +149,11 @@ export function ImportStep({
     rowDetail: (row, needsFDA) => {
       if (row.kind !== "profile") return { text: "", tooltip: null };
       const stateKind = row.state?.kind ?? "idle";
-      if (needsFDA) return { text: strings.t("onboarding.import.fda.subtitle"), tooltip: null };
+      if (needsFDA) return { text: fdaSubtitle, tooltip: null };
       // The title carries the profile name; an idle row needs no second line.
       if (stateKind === "idle") return { text: "", tooltip: null };
-      const typedRow = importer.rows.find((candidate) => candidate.kind === "profile" && candidate.id === row.id);
-      if (typedRow && typedRow.kind === "profile") {
+      const typedRow = findProfileRow(importer.rows, row.id);
+      if (typedRow) {
         const detail = importRowDetail(strings, typedRow);
         if (stateKind === "failed") {
           return { text: row.state?.reason || detail.text, tooltip: detail.tooltip };
@@ -149,7 +169,7 @@ export function ImportStep({
     targetLabel: strings.t("onboarding.import.target.label"),
     targetNew: strings.t("onboarding.import.target.new"),
     importFromBrowserAria: (browserName, profileName) => importProfileLabel({ browserName, profileName }),
-    dataGroupAria: strings.t("onboarding.import.title2"),
+    dataGroupAria: titleLabel,
   };
 
   return (

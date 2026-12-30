@@ -21,17 +21,25 @@ const WORKTREE_STORAGE_KEYS = [
   "worktrees.location",
   "worktrees.branchPrefix",
 ] as const;
+const WORKTREE_ROWS = (() => {
+  const out: NonNullable<ReturnType<typeof rowsByKey.get>>[] = [];
+  for (let i = 0; i < WORKTREE_STORAGE_KEYS.length; i += 1) {
+    const row = rowsByKey.get(WORKTREE_STORAGE_KEYS[i]!);
+    if (row) out.push(row);
+  }
+  return out;
+})();
+const BYTE_UNITS = ["KB", "MB", "GB", "TB"] as const;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
   let value = bytes / 1024;
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
+  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  return `${value >= 10 ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`;
+  return `${value >= 10 ? value.toFixed(0) : value.toFixed(1)} ${BYTE_UNITS[unit]}`;
 }
 
 export function Phase1CustomRow({ rowKey }: { rowKey: Phase1CustomRowKey }) {
@@ -48,7 +56,15 @@ export function Phase1CustomRow({ rowKey }: { rowKey: Phase1CustomRowKey }) {
 function KeyboardShortcutsRow() {
   const store = useStore();
   const actions = useQuery(sectionActionsQuery(store, "keyboard")).data;
-  const openAction = actions?.find((action) => action.id === "keybindings.open");
+  let openAction: NonNullable<typeof actions>[number] | undefined;
+  if (actions) {
+    for (let i = 0; i < actions.length; i += 1) {
+      if (actions[i]!.id === "keybindings.open") {
+        openAction = actions[i];
+        break;
+      }
+    }
+  }
   return (
     <div className="row" data-row-key="keyboard.shortcuts" data-kind="action" tabIndex={-1}>
       <div className="row-main">
@@ -142,21 +158,14 @@ function LocalStorageRow() {
   }, [store, open]);
 
   const archivedCount = archived?.available ? (archived.rows?.length ?? 0) : 0;
-  const parts: string[] = [];
-  if (archivedCount > 0) {
-    parts.push(`${archivedCount} archived ${archivedCount === 1 ? "workspace" : "workspaces"}`);
-  }
-  if (usage && usage.bytes > 0) {
-    parts.push(`${formatBytes(usage.bytes)} in custom wallpapers`);
-  }
-  const summary =
-    parts.length > 0
-      ? `${parts.join(" · ")} · Worktree cleanup and build caches.`
-      : "Manage archived workspaces, worktree cleanup and build caches.";
-
-  const worktreeRows = WORKTREE_STORAGE_KEYS.map((key) => rowsByKey.get(key)).filter(
-    (row): row is NonNullable<typeof row> => Boolean(row),
-  );
+  const archivedPart =
+    archivedCount > 0 ? `${archivedCount} archived ${archivedCount === 1 ? "workspace" : "workspaces"}` : "";
+  const usagePart = usage && usage.bytes > 0 ? `${formatBytes(usage.bytes)} in custom wallpapers` : "";
+  const prefix = archivedPart && usagePart ? `${archivedPart} · ${usagePart}` : archivedPart || usagePart;
+  const summary = prefix
+    ? `${prefix} · Worktree cleanup and build caches.`
+    : "Manage archived workspaces, worktree cleanup and build caches.";
+  const worktreeRows = WORKTREE_ROWS;
 
   return (
     <>

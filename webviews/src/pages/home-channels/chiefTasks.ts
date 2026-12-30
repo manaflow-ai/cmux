@@ -23,6 +23,7 @@ export const MAX_RUNS = 40;
 /** Characters of a result line. */
 const RESULT_CHARS = 120;
 const SPAWN_TOOLS = new Set(["spawn", "optchat.spawn", "mcp__optchat__spawn"]);
+const EMPTY_TASKS: readonly ChiefTask[] = [];
 
 export type ChiefTaskState = "running" | "stalled" | "done" | "stopped";
 
@@ -89,11 +90,11 @@ function clip(text: string): string {
 
 /** The background tasks a spawn step started: `- aN: hidden: …` lines, with the task's
  * title when the input's tasks line up with the answer's ids. */
-function spawned(step: HomeRunStep): ChiefTask[] {
+function spawned(step: HomeRunStep): readonly ChiefTask[] {
   const tool = step.tool;
-  if (step.kind !== "tool" || !tool || !SPAWN_TOOLS.has(tool.name) || !tool.output) return [];
+  if (step.kind !== "tool" || !tool || !SPAWN_TOOLS.has(tool.name) || !tool.output) return EMPTY_TASKS;
   const output = tool.output;
-  if (!output.includes("- a")) return [];
+  if (!output.includes("- a")) return EMPTY_TASKS;
   const tasks = (tool.input as { tasks?: unknown } | undefined)?.tasks;
   const parsed: { id: string; hidden: boolean }[] = [];
   let start = 0;
@@ -116,7 +117,7 @@ function spawned(step: HomeRunStep): ChiefTask[] {
     if (nl < 0) break;
     start = nl + 1;
   }
-  if (!parsed.length) return [];
+  if (!parsed.length) return EMPTY_TASKS;
   const aligned = Array.isArray(tasks) && tasks.length === parsed.length ? tasks : undefined;
   const out: ChiefTask[] = [];
   const startedAt = tool.startedAt ?? step.at;
@@ -156,6 +157,7 @@ function noted(step: HomeRunStep): { id: string; text: string } | undefined {
 /** The hat's tasks at `now` from a conversation's run entries: running first (oldest first), then
  * finished ones not yet expired (latest first). */
 export function chiefTasks(entries: readonly RunEntry[], now: number): ChiefTask[] {
+  if (entries.length === 0) return [];
   let sorted = true;
   for (let i = 1; i < entries.length; i++) {
     if (entries[i - 1]!.run.startedAt > entries[i]!.run.startedAt) {
@@ -170,10 +172,15 @@ export function chiefTasks(entries: readonly RunEntry[], now: number): ChiefTask
     : [...entries].sort((a, b) => a.run.startedAt - b.run.startedAt).slice(-MAX_RUNS);
   // Subagent ids are each Chief's own: a task is keyed by its Chief (the run's author) too.
   const tasks = new Map<string, ChiefTask>();
-  for (const { run, steps } of runs) {
+  for (let r = 0; r < runs.length; r += 1) {
+    const { run, steps } = runs[r]!;
+    if (steps.length === 0) continue;
     const prefix = `${run.author}\0`;
-    for (const step of steps) {
-      for (const task of spawned(step)) {
+    for (let s = 0; s < steps.length; s += 1) {
+      const step = steps[s]!;
+      const created = spawned(step);
+      for (let c = 0; c < created.length; c += 1) {
+        const task = created[c]!;
         const k = prefix + task.id;
         task.key = k;
         tasks.set(k, task);
@@ -205,11 +212,11 @@ export function chiefTasks(entries: readonly RunEntry[], now: number): ChiefTask
     if (t.state === "running" || t.state === "stalled") live.push(t);
     if (t.endedAt !== undefined && now - t.endedAt < HAT_TTL_MS) ended.push(t);
   }
-  live.sort((a, b) => a.startedAt - b.startedAt);
-  ended.sort((a, b) => b.endedAt! - a.endedAt!);
+  if (live.length > 1) live.sort((a, b) => a.startedAt - b.startedAt);
+  if (ended.length > 1) ended.sort((a, b) => b.endedAt! - a.endedAt!);
   if (!ended.length) return live;
   if (!live.length) return ended;
-  for (const t of ended) live.push(t);
+  for (let i = 0; i < ended.length; i += 1) live.push(ended[i]!);
   return live;
 }
 

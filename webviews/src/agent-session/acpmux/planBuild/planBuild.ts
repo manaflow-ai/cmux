@@ -53,8 +53,19 @@ export type PlanBuildDiff = {
 
 export type PlanBuildReply = { buildId: string; keptSessionId?: string; builds: PlanBuildDiff[] };
 
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() ? value.trim() : undefined;
+function text(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function findBuildIndex(builds: readonly PlanBuildChild[], sessionId: string | undefined): number {
+  if (!sessionId) return -1;
+  for (let i = 0; i < builds.length; i += 1) {
+    if (builds[i]!.sessionId === sessionId) return i;
+  }
+  return -1;
+}
 const count = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 const object = (value: unknown): Record<string, unknown> | undefined =>
@@ -98,7 +109,13 @@ export function planBuildStarted(msg: Record<string, unknown>): PlanBuild | unde
 /// `build` after a `kept` record.
 export function planBuildKept(build: PlanBuild, msg: Record<string, unknown>): PlanBuild {
   const kept = text(msg.keptSessionId);
-  const archived = Array.isArray(msg.archived) ? msg.archived.filter((id): id is string => typeof id === "string") : [];
+  const archived: string[] = [];
+  if (Array.isArray(msg.archived)) {
+    for (let i = 0; i < msg.archived.length; i += 1) {
+      const id = msg.archived[i];
+      if (typeof id === "string") archived.push(id);
+    }
+  }
   return { ...build, keptSessionId: kept ?? build.keptSessionId, archived };
 }
 
@@ -106,8 +123,7 @@ export function planBuildKept(build: PlanBuild, msg: Record<string, unknown>): P
 /// the build was stopped and closed), or undefined when the record is not about it.
 export function planBuildChildEnded(build: PlanBuild, msg: Record<string, unknown>): PlanBuild | undefined {
   if (msg.event !== "turn_ended" && msg.event !== "closed") return undefined;
-  const child = text(msg.childSessionId);
-  const index = build.builds.findIndex((b) => b.sessionId === child);
+  const index = findBuildIndex(build.builds, text(msg.childSessionId));
   if (index < 0) return undefined;
   const state: PlanBuildState =
     msg.event === "closed"
@@ -125,8 +141,7 @@ export function planBuildChildEnded(build: PlanBuild, msg: Record<string, unknow
 /// A sub-session record that starts a build's turn again (a message sent to it): running again.
 export function planBuildChildStarted(build: PlanBuild, msg: Record<string, unknown>): PlanBuild | undefined {
   if (msg.event !== "started" && msg.event !== "reopened") return undefined;
-  const child = text(msg.childSessionId);
-  const index = build.builds.findIndex((b) => b.sessionId === child);
+  const index = findBuildIndex(build.builds, text(msg.childSessionId));
   if (index < 0 || build.builds[index]!.state === "running") return undefined;
   const builds = build.builds.slice();
   builds[index] = { ...builds[index]!, state: "running" };
