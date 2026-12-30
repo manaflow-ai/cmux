@@ -349,6 +349,72 @@ final class RemoteTmuxControlConnection {
     /// would silently become false — a login that was seen and then forgotten. Reset per spawn along
     /// with the buffer it summarises.
     private var sawUnansweredCredentialPrompt = false
+    /// How long an attempt over a transport that signs in by itself is kept after it prints a login
+    /// prompt, before it is treated like any other failed attempt.
+    ///
+    /// Such a transport is still logging in when the prompt appears. A security-key tap, for one,
+    /// is answered outside the stream, and the process that asked is the only one the answer can
+    /// reach. Two minutes because that is how long the macOS Touch ID sheet for such a login stayed
+    /// up before cancelling itself, measured during a reconnect loop, so a longer wait would mostly
+    /// hold a process nobody can answer any more. It also caps how late the next attempt starts
+    /// when another program signs in to the host first and a fresh connection would get in at once.
+    private let transportLoginWindow: Duration
+    nonisolated static let defaultTransportLoginWindow: Duration = .seconds(120)
+    /// The clock ``transportLoginWindow`` is measured on, fixed at init. Tests pass a manual one to
+    /// move time by hand.
+    private let transportLoginClock: any Clock<Duration>
+    /// Waits out ``transportLoginWindow`` for the current spawn. Cancelled when that spawn is torn
+    /// down or reaches control mode.
+    private var transportLoginWindowTask: Task<Void, Never>?
+    /// Callers waiting for the current hold to end; see ``waitUntilTransportLoginSettles()``.
+    private var transportLoginSettleWaiters: [UUID: () -> Void] = [:]
+
+    /// Set by `remote.tmux.attach` when it launched this connection rather than reusing one. Such a
+    /// connection has no owner until an attach on it completes or a mirror picks it up.
+    var launchedByControlAttach = false
+    /// Set when a `remote.tmux.attach` on this connection completed. Its caller now owns it, before
+    /// any mirror registers it, so a cancelled attach waiting on it must leave it running.
+    var handedOffByControlAttach = false
+
+    /// Whether the current spawn printed a login prompt and is being kept while its transport's own
+    /// login runs. A first-attach deadline does not count this time: see
+    /// ``RemoteTmuxController/waitOutFirstAttachDeadline(_:connections:clock:)``.
+    var isHoldingForTransportLogin: Bool { transportLoginWindowTask != nil }
+
+    /// How many holds this connection has ended, across all its spawns, however they ended. A
+    /// first-attach deadline compares it across a window to learn whether a login finished inside
+    /// it, whether that login began before the window or during it.
+    private(set) var transportLoginHoldsEnded = 0
+
+    /// Returns once the current hold ends: control mode arrived, the window closed, or the spawn was
+    /// torn down. Returns at once when nothing is held, and when the calling task is cancelled.
+    func waitUntilTransportLoginSettles() async {
+        guard isHoldingForTransportLogin else { return }
+        let token = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                guard isHoldingForTransportLogin, !Task.isCancelled else {
+                    continuation.resume()
+                    return
+                }
+                transportLoginSettleWaiters[token] = { continuation.resume() }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.transportLoginSettleWaiters.removeValue(forKey: token)?()
+            }
+        }
+    }
+
+    /// Ends the current hold, if any, and releases everyone waiting on it.
+    private func endTransportLoginHold() {
+        if transportLoginWindowTask != nil { transportLoginHoldsEnded += 1 }
+        transportLoginWindowTask?.cancel()
+        transportLoginWindowTask = nil
+        let waiters = Array(transportLoginSettleWaiters.values)
+        transportLoginSettleWaiters.removeAll()
+        for waiter in waiters { waiter() }
+    }
     /// Where this connection's attach stands, or nil when there is nothing left to wait for: it
     /// was never started, it ended, or it is parked until someone logs in.
     func attachProgress(now: ContinuousClock.Instant = .now) -> RemoteTmuxAttachProgress? {
@@ -381,17 +447,52 @@ final class RemoteTmuxControlConnection {
 
     /// Latches the observation while the bytes that carry it are still in the region.
     ///
-    /// A prompt is also the moment to offer the login. The transport asking for a
+    /// Over ssh a prompt is also the moment to offer the login. The transport asking for a
     /// passcode does not fail and does not exit — it prints the prompt and waits — so
     /// nothing else is coming, and leaving it to the attach deadline means the user
     /// stares at a frozen mirror for the length of the timeout and then gets an error
     /// about the host instead of the login that would have worked.
+    ///
+    /// A transport that signs in by itself gets no login offer (see `authenticationIsSSHShaped`),
+    /// and its prompt does not mean it is stuck: it may be waiting for a security-key tap, which
+    /// the user gives outside the stream. Ending it here meant every tap answered a process that was
+    /// already gone, and every retry asked for a new one. So it keeps running until it reaches
+    /// control mode, exits, or ``transportLoginWindow`` passes.
     private func noteCredentialPromptIfSeen() {
         guard !enterReceived, !sawUnansweredCredentialPrompt else { return }
-        guard RemoteTmuxSSHTransport.indicatesUnansweredCredentialPrompt(
-            preControlOutputBuffer + parser.unterminatedTail) else { return }
+        guard let prompt = RemoteTmuxSSHTransport.unansweredCredentialPrompt(
+            in: preControlOutputBuffer + parser.unterminatedTail) else { return }
         sawUnansweredCredentialPrompt = true
+        guard transportProfile.authenticationIsSSHShaped else {
+            holdForTransportLogin(prompt: prompt)
+            return
+        }
         parkForInteractiveAuth(reason: "credential-prompt")
+    }
+
+    /// Keeps the current spawn for ``transportLoginWindow`` while its own login runs.
+    ///
+    /// Reaching control mode moves the connection on, and a process that exits is classified by
+    /// `handleStreamEnd` as it always was. The window covers the remaining case, a login nobody
+    /// answers, which would otherwise hold the mirror frozen with no further attempt. When it
+    /// passes, the prompt is handled the way it was before this wait existed.
+    private func holdForTransportLogin(prompt: String) {
+        let generation = processGeneration
+        let window = transportLoginWindow
+        let clock = transportLoginClock
+        record("credential-prompt-holding-for-login prompt=\"\(prompt)\" window=\(window)")
+        transportLoginWindowTask?.cancel()
+        transportLoginWindowTask = Task { @MainActor [weak self] in
+            do {
+                try await clock.sleep(for: window)
+            } catch {
+                return
+            }
+            guard let self, self.processGeneration == generation, !self.enterReceived else { return }
+            self.endTransportLoginHold()
+            self.record("credential-prompt-login-window-closed")
+            self.parkForInteractiveAuth(reason: "credential-prompt")
+        }
     }
     /// Last client size applied via ``setClientSize(columns:rows:)``, re-applied
     /// after a reconnect so the resumed session keeps the mirror's grid instead of
@@ -606,9 +707,13 @@ final class RemoteTmuxControlConnection {
         sessionName: String,
         attachMode: RemoteTmuxControlAttachMode = .attach,
         transportProfile: RemoteTmuxTransportProfile? = nil,
-        pendingPaneSeedByteLimit: Int = RemoteTmuxControlConnection.maximumPendingPaneSeedBytes
+        pendingPaneSeedByteLimit: Int = RemoteTmuxControlConnection.maximumPendingPaneSeedBytes,
+        transportLoginWindow: Duration = RemoteTmuxControlConnection.defaultTransportLoginWindow,
+        transportLoginClock: any Clock<Duration> = ContinuousClock()
     ) {
         self.transportProfile = transportProfile ?? host.transportProfile
+        self.transportLoginWindow = transportLoginWindow
+        self.transportLoginClock = transportLoginClock
         self.host = host
         self.sessionName = sessionName
         self.attachMode = attachMode
@@ -1083,6 +1188,7 @@ final class RemoteTmuxControlConnection {
     /// (reconnect) from a clean slate.
     private func teardownProcessHandles() {
         processGeneration &+= 1
+        endTransportLoginHold()
         ingestTask?.cancel()
         ingestTask = nil
         stderrTask?.cancel()
@@ -1398,6 +1504,8 @@ final class RemoteTmuxControlConnection {
         // see `authenticationIsSSHShaped`. It keeps retrying instead of parking behind an edge
         // that says nothing about it.
         guard transportProfile.authenticationIsSSHShaped else {
+            // Reached when an attempt that printed a prompt has exited, or when its prompt went
+            // unanswered for `transportLoginWindow` (see `holdForTransportLogin`).
             record("\(reason)-auth-required-not-ssh-shaped")
             // On a first attach a retry cannot help: it is a new connection, which prompts again.
             // Ending here also releases the attach's wait, and the latched prompt makes the error
@@ -1556,6 +1664,7 @@ final class RemoteTmuxControlConnection {
             enterReceived = true
             everReachedControlMode = true
             controlModeEnteredAt = .now
+            endTransportLoginHold()
             record("enter")
             // First connect, or a reconnect attempt that reached control mode.
             if connectionState != .connected {

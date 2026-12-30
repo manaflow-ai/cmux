@@ -198,6 +198,18 @@ def delayed_attach_handler(conn: socket.socket, stop_event: threading.Event) -> 
     conn.sendall(json.dumps(response).encode() + b"\n")
 
 
+def slow_rpc_attach_handler(conn: socket.socket, stop_event: threading.Event) -> None:
+    request = json.loads(read_one_command(conn, stop_event))
+    if request.get("method") != "remote.tmux.attach":
+        return
+    # Past the CLI's ordinary 15-second default: an attach that waited out a security-key
+    # login answers this late, and the caller must still hear it.
+    if stop_event.wait(timeout=16.0):
+        return
+    response = {"id": request["id"], "ok": True, "result": {"surface_id": "attached"}}
+    conn.sendall(json.dumps(response).encode() + b"\n")
+
+
 def capabilities_response_handler(conn: socket.socket, stop_event: threading.Event) -> None:
     command = read_one_command(conn, stop_event)
     try:
@@ -234,9 +246,17 @@ def trickle_relay_challenge_handler(conn: socket.socket, stop_event: threading.E
             conn.sendall(b"PONG\n")
 
 
-def run_cli(cli_path: str, socket_path: str, timeout: float = 3.0, args: tuple[str, ...] = ("ping",)) -> RunResult:
+def run_cli(
+    cli_path: str,
+    socket_path: str,
+    timeout: float = 3.0,
+    args: tuple[str, ...] = ("ping",),
+    response_timeout: str | None = "0.2",
+) -> RunResult:
     env = cli_environment(socket_path)
-    env["CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC"] = "0.2"
+    env.pop("CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC", None)
+    if response_timeout is not None:
+        env["CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC"] = response_timeout
     env["CMUX_CLI_SENTRY_DISABLED"] = "1"
     env["CMUX_CLAUDE_HOOK_SENTRY_DISABLED"] = "1"
     if socket_path.startswith("127.0.0.1:"):
@@ -303,6 +323,23 @@ def main() -> int:
                 failures.append(
                     f"attach did not wait for its result: rc={result.returncode} "
                     f"stdout={result.stdout!r} stderr={result.stderr!r}"
+                )
+
+        rpc_attach_args = ("rpc", "remote.tmux.attach", '{"host":"fixture","session":"work"}')
+        with FakeUnixServer(slow_rpc_attach_handler) as server:
+            result = run_cli(cli_path, server.path, timeout=30.0, args=rpc_attach_args, response_timeout=None)
+            if result.returncode != 0 or "attached" not in result.stdout:
+                failures.append(
+                    f"rpc remote.tmux.attach gave up before a slow attach answered: rc={result.returncode} "
+                    f"elapsed={result.elapsed:.1f}s stdout={result.stdout!r} stderr={result.stderr!r}"
+                )
+        with FakeUnixServer(slow_rpc_attach_handler) as server:
+            result = run_cli(cli_path, server.path, args=rpc_attach_args)
+            # Well short of the fixture's 16-second answer: the explicit 0.2 seconds won.
+            if result.returncode == 0 or result.elapsed > 10.0:
+                failures.append(
+                    f"rpc remote.tmux.attach ignored an explicit response timeout: rc={result.returncode} "
+                    f"elapsed={result.elapsed:.1f}s"
                 )
 
         with FakeUnixServer(close_after_command_handler) as server:

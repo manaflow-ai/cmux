@@ -26,3 +26,37 @@ final class RemoteTmuxProcessCancellation: @unchecked Sendable {
         try? stderr.close()
     }
 }
+
+/// A pipe whose read end a blocked output drain polls next to its output, so a caller can wake the
+/// drain without closing a descriptor another thread is reading.
+///
+/// Safety: the descriptors are fixed at init, `signal` only writes, and `close` runs once the
+/// drains that poll `readFD` have returned.
+final class RemoteTmuxDrainWake: @unchecked Sendable {
+    /// -1 when the pipe could not be made; `poll` skips a negative descriptor, so the drain then
+    /// waits for EOF as it did before.
+    let readFD: Int32
+    private let writeFD: Int32
+
+    init() {
+        var fds: [Int32] = [-1, -1]
+        if pipe(&fds) == 0 {
+            readFD = fds[0]
+            writeFD = fds[1]
+        } else {
+            readFD = -1
+            writeFD = -1
+        }
+    }
+
+    func signal() {
+        guard writeFD >= 0 else { return }
+        var byte: UInt8 = 1
+        _ = write(writeFD, &byte, 1)
+    }
+
+    func close() {
+        if readFD >= 0 { Darwin.close(readFD) }
+        if writeFD >= 0 { Darwin.close(writeFD) }
+    }
+}

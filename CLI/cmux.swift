@@ -3181,7 +3181,10 @@ final class SocketClient {
     private static let maxSocketTimeoutSeconds: TimeInterval = 9_007_199_254_740_991
     private static let connectRetryDeadline: TimeInterval = 0.35
     private static let connectRetryIntervalMicros: useconds_t = 25_000
-    static let responseTimeoutSeconds: TimeInterval = {
+    static let responseTimeoutSeconds: TimeInterval = explicitResponseTimeoutSeconds ?? defaultResponseTimeoutSeconds
+
+    /// `CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC` when it is set to a usable value.
+    static let explicitResponseTimeoutSeconds: TimeInterval? = {
         let env = ProcessInfo.processInfo.environment
         if let raw = env["CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC"],
            let seconds = Double(raw),
@@ -3189,8 +3192,19 @@ final class SocketClient {
            seconds > 0 {
             return seconds
         }
-        return defaultResponseTimeoutSeconds
+        return nil
     }()
+
+    /// How long `cmux rpc remote.tmux.attach` waits when no timeout is set. The attach can wait out
+    /// a security-key login and answers by its 240-second ceiling, and the app's socket gives it
+    /// 250 seconds, so the default 15 seconds would stop listening before a slow tap's success.
+    static let remoteTmuxAttachResponseTimeoutSeconds: TimeInterval = 260
+
+    /// The response budget for a raw `cmux rpc` call: an explicit timeout always wins.
+    static func rpcResponseTimeout(method: String) -> TimeInterval? {
+        guard explicitResponseTimeoutSeconds == nil, method == "remote.tmux.attach" else { return nil }
+        return remoteTmuxAttachResponseTimeoutSeconds
+    }
 
     private static func isCompleteSingleLineResponse(_ data: Data) -> Bool {
         guard data.contains(UInt8(0x0A)),
@@ -8308,7 +8322,9 @@ struct CMUXCLI {
             }
             let response: [String: Any]
             do {
-                response = try client.sendV2(method: method, params: params)
+                response = try client.sendV2(
+                    method: method, params: params,
+                    responseTimeout: SocketClient.rpcResponseTimeout(method: method))
             } catch let error as CLIError
                 where method == "workspace.remote.terminal_session_launching"
                 && (error.message == "Command timed out"
