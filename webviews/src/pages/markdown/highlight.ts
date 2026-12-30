@@ -21,10 +21,24 @@ export function preloadHighlighter(): void {
   void import("shiki/engine/javascript").catch(() => undefined);
 }
 
+function normalizeLangName(language: string): string {
+  const len = language.length;
+  let start = 0;
+  while (start < len && language.charCodeAt(start) <= 32) start += 1;
+  if (start === len) return "";
+  let end = start;
+  while (end < len) {
+    const code = language.charCodeAt(end);
+    if (code <= 32 || code === 123) break;
+    end += 1;
+  }
+  return end > start ? language.slice(start, end).toLowerCase() : "";
+}
+
 /** Shiki's language id for a fence info string (`ts`, `shell`, `TypeScript` ...), or null. */
 export async function languageId(language: string): Promise<string | null> {
   const { bundledLanguages, bundledLanguagesAlias } = await import("shiki/langs");
-  const name = language.trim().toLowerCase().split(/[\s{]/)[0];
+  const name = normalizeLangName(language);
   if (!name) return null;
   if (name in bundledLanguages) return name;
   const alias = (bundledLanguagesAlias as Record<string, unknown>)[name];
@@ -82,19 +96,21 @@ export class CodeHighlighter {
   constructor(private themes: ThemeRegistrationAny[] | Promise<ThemeRegistrationAny[]>) {}
 
   private start(): Promise<HighlighterCore> {
-    this.starting ??= (async () => {
-      const [{ createHighlighterCore }, { createJavaScriptRegexEngine }] = await Promise.all([
-        import("shiki/core"),
-        import("shiki/engine/javascript"),
-      ]);
-      const highlighter = await createHighlighterCore({
-        themes: await this.themes,
-        langs: [],
-        engine: createJavaScriptRegexEngine({ forgiving: true }),
-      });
-      this.highlighter = highlighter;
-      return highlighter;
-    })();
+    if (!this.starting) {
+      this.starting = (async () => {
+        const [{ createHighlighterCore }, { createJavaScriptRegexEngine }] = await Promise.all([
+          import("shiki/core"),
+          import("shiki/engine/javascript"),
+        ]);
+        const highlighter = await createHighlighterCore({
+          themes: await this.themes,
+          langs: [],
+          engine: createJavaScriptRegexEngine({ forgiving: true }),
+        });
+        this.highlighter = highlighter;
+        return highlighter;
+      })();
+    }
     return this.starting;
   }
 
@@ -108,7 +124,7 @@ export class CodeHighlighter {
   }
 
   tokens(code: string, language: string, refresh: () => void): CodeToken[] | null {
-    const name = language.trim().toLowerCase().split(/[\s{]/)[0];
+    const name = normalizeLangName(language);
     if (!name || this.failed.has(name)) return [];
     if (!this.highlighter || !this.loaded.has(name)) {
       // Every code block in this language asks while its grammar loads, and the editor asks again on
@@ -151,15 +167,14 @@ export class CodeHighlighter {
           if (!style) continue;
           const light = style["--shiki-light"];
           const dark = style["--shiki-dark"];
-          const parts: string[] = [];
-          if (light) parts.push(`--md-tok-light:${light}`);
-          if (dark) parts.push(`--md-tok-dark:${dark}`);
+          let css = "";
+          if (light) css = `--md-tok-light:${light}`;
+          if (dark) css = css ? `${css};--md-tok-dark:${dark}` : `--md-tok-dark:${dark}`;
           const fontStyle = style["--shiki-light-font-style"] ?? style["font-style"];
-          if (fontStyle) parts.push(`font-style:${fontStyle}`);
+          if (fontStyle) css = css ? `${css};font-style:${fontStyle}` : `font-style:${fontStyle}`;
           const fontWeight = style["--shiki-light-font-weight"] ?? style["font-weight"];
-          if (fontWeight) parts.push(`font-weight:${fontWeight}`);
-          if (parts.length)
-            tokens.push({ from: token.offset, to: token.offset + token.content.length, style: parts.join(";") });
+          if (fontWeight) css = css ? `${css};font-weight:${fontWeight}` : `font-weight:${fontWeight}`;
+          if (css) tokens.push({ from: token.offset, to: token.offset + token.content.length, style: css });
         }
       }
     } catch {

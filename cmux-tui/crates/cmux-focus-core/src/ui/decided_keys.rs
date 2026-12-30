@@ -46,7 +46,8 @@ impl DecidedKeys {
         }
         self.recent.push(key.masked());
         if self.recent.len() > LIMIT {
-            self.recent.drain(..self.recent.len() - LIMIT);
+            let extra = self.recent.len().saturating_sub(LIMIT);
+            self.recent.drain(..extra);
         }
     }
 

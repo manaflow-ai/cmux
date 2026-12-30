@@ -3,6 +3,7 @@
 // started in a layout effect after the commit that changed the prop, so the browser (Core
 // Animation in WebKit) runs every frame and React renders once per change, never per frame.
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { parseMotion, sceneMotionEnv, sceneTiming, type SceneMotionEnv, type SceneTiming } from "./motionProps";
 import { offsetInTransform, sceneNumber, sceneRecord } from "./sceneStyle";
 import type { SceneNode, SceneProps } from "./store";
@@ -76,6 +77,7 @@ export class MotionTrack {
   private target: Record<string, string> | null = null;
   private running: Animation | null = null;
   private runningProps: string[] = [];
+  private stopVisibility: (() => void) | undefined;
 
   /** After a commit: animate each of `properties` that changed from where it is on screen to its
    * new value. `tracked` is every property the element may animate, read on each commit so a
@@ -86,7 +88,8 @@ export class MotionTrack {
     timing: SceneTiming | null,
     tracked: readonly string[] = properties,
   ): void {
-    if (!canAnimate(element) || tracked.length === 0) {
+    const doc = element?.ownerDocument;
+    if (!canAnimate(element) || tracked.length === 0 || isPageHidden(doc)) {
       this.cancel();
       this.target = null;
       return;
@@ -118,15 +121,31 @@ export class MotionTrack {
     const animation = element.animate([from, to], { duration: timing.duration, easing: timing.easing });
     this.running = animation;
     this.runningProps = moved;
-    animation.onfinish = () => {
-      if (this.running === animation) this.running = null;
+    const settle = () => {
+      if (this.running !== animation) return;
+      this.stopVisibility?.();
+      this.stopVisibility = undefined;
+      this.running = null;
+      this.runningProps = [];
     };
+    animation.onfinish = settle;
+    animation.oncancel = settle;
+    if (typeof doc?.addEventListener === "function") {
+      this.stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden) return;
+        this.cancel();
+        this.target = null;
+      }, doc);
+    }
   }
 
   cancel(): void {
-    this.running?.cancel();
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    const running = this.running;
     this.running = null;
     this.runningProps = [];
+    running?.cancel();
   }
 }
 
@@ -180,6 +199,12 @@ export function useSceneMotion(
     const s = state.current;
     const element = ref.current;
     if (!node || !element) return;
+    if (isPageHidden(element.ownerDocument)) {
+      s.track.update(null, [], null);
+      s.partTrack.update(null, [], null);
+      s.props = node.props;
+      return;
+    }
     if (parseMotion(node.props.animation)) {
       const timing = sceneTiming(node.props.animation, currentMotionEnv(element.ownerDocument), element.ownerDocument);
       // A prop the app just cleared (a glow set to null) animates back too.

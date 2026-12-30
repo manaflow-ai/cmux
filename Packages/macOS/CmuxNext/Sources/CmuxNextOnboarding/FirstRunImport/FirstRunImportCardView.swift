@@ -12,6 +12,15 @@ import os
 /// back, and the app runs the existing importer.
 @MainActor
 public final class FirstRunImportCardView: NSView {
+    private struct RenderedStateKey: Equatable {
+        let destinationIndex: Int
+        let kinds: Set<ImportDataKind>
+        let replacesCookies: Bool
+        let offersMirror: Bool
+        let mirrorOn: Bool
+        let canImport: Bool
+    }
+
     /// The plan as the person left it, after every click.
     public private(set) var plan: FirstRunImportPlan
     /// Called on Import with the plan to run.
@@ -31,6 +40,8 @@ public final class FirstRunImportCardView: NSView {
     private let mirrorRow = NSStackView()
     private let mirrorSwitch = NSSwitch()
     private let importButton = ThemedDefaultButton(title: OnboardingStrings.importButton, target: nil, action: nil)
+    private var renderedStateKey: RenderedStateKey?
+    var onRenderState: (@MainActor () -> Void)?
 
     /// `icon` is the source browser's app icon (``InstalledImportBrowser/icon``), when known.
     public init(plan: FirstRunImportPlan, icon: NSImage?) {
@@ -172,14 +183,33 @@ public final class FirstRunImportCardView: NSView {
 
     // MARK: State
 
-    private func render() {
-        destination.selectItem(at: plan.destinationIndex)
-        for (kind, box) in checkboxes { box.state = plan.kinds.contains(kind) ? .on : .off }
-        replaceLine.isHidden = !plan.replacesCookies
-        mirrorRow.isHidden = !plan.offersMirror
-        mirrorSwitch.state = plan.mirrorOn ? .on : .off
-        mirrorSwitch.isEnabled = plan.kinds.contains(.cookies)
-        importButton.isEnabled = plan.canImport
+    func render() {
+        let key = RenderedStateKey(
+            destinationIndex: plan.destinationIndex,
+            kinds: plan.kinds,
+            replacesCookies: plan.replacesCookies,
+            offersMirror: plan.offersMirror,
+            mirrorOn: plan.mirrorOn,
+            canImport: plan.canImport
+        )
+        let controlsAligned = destination.indexOfSelectedItem == key.destinationIndex
+            && mirrorSwitch.state == (key.mirrorOn ? .on : .off)
+            && checkboxes.allSatisfy { $0.value.state == (key.kinds.contains($0.key) ? .on : .off) }
+        guard renderedStateKey != key || !controlsAligned else { return }
+        renderedStateKey = key
+        if destination.indexOfSelectedItem != key.destinationIndex { destination.selectItem(at: key.destinationIndex) }
+        for (kind, box) in checkboxes {
+            let next: NSControl.StateValue = key.kinds.contains(kind) ? .on : .off
+            if box.state != next { box.state = next }
+        }
+        if replaceLine.isHidden != !key.replacesCookies { replaceLine.isHidden = !key.replacesCookies }
+        if mirrorRow.isHidden != !key.offersMirror { mirrorRow.isHidden = !key.offersMirror }
+        let mirrorState: NSControl.StateValue = key.mirrorOn ? .on : .off
+        if mirrorSwitch.state != mirrorState { mirrorSwitch.state = mirrorState }
+        let cookiesOn = key.kinds.contains(.cookies)
+        if mirrorSwitch.isEnabled != cookiesOn { mirrorSwitch.isEnabled = cookiesOn }
+        if importButton.isEnabled != key.canImport { importButton.isEnabled = key.canImport }
+        onRenderState?()
     }
 
     @objc private func destinationChanged() {

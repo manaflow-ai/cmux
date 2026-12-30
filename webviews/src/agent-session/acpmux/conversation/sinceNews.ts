@@ -77,7 +77,12 @@ export function sinceNews(rows: readonly AcpmuxRow[], index: number, held: reado
   const end = Math.min(rows.length, index + 1 + SINCE_NEWS_REACH);
   for (let at = index + 1; at < end; at += 1) if (newsAt(rows[at]!, at, held)) return true;
   // Past the reach, a run of rows still counts as news, unless all of it is a held turn.
-  return end < rows.length && !held.some((span) => span.from <= end && span.to >= rows.length);
+  if (end >= rows.length) return false;
+  for (let i = 0; i < held.length; i += 1) {
+    const span = held[i]!;
+    if (span.from <= end && span.to >= rows.length) return false;
+  }
+  return true;
 }
 
 /// The most messages the line counts: past it the label reads "999+", and counting stays bounded
@@ -131,8 +136,8 @@ export function runningTurnFrom(rows: readonly AcpmuxRow[], index: number): numb
     const row = rows[at]!;
     if (row.kind === "turnSummary") return at + 1;
     if (row.kind === "assistant" && row.turnId !== undefined) {
-      turn ??= row.turnId;
-      if (row.turnId !== turn) return at + 1;
+      if (turn === undefined) turn = row.turnId;
+      else if (row.turnId !== turn) return at + 1;
     }
   }
   return index + 1;
@@ -181,7 +186,7 @@ export class SinceTurnHold {
       this.running = undefined;
       this.read = [];
       this.latest = undefined;
-      this.latestHint = { current: -1 };
+      this.latestHint.current = -1;
       this.based = false;
     }
     if (mark === undefined || index < 0) return NO_SPANS;
@@ -197,12 +202,15 @@ export class SinceTurnHold {
         this.read.push({ from: this.running, through, hints: [hint, { current: -1 }] });
       this.running = undefined;
     }
-    const spans: HeldSpan[] = [];
-    for (const turn of this.read) {
+    let spans: HeldSpan[] | undefined;
+    for (let i = 0; i < this.read.length; i += 1) {
+      const turn = this.read[i]!;
       const from = indexOfRow(rows, turn.from, turn.hints[0]);
       const through = indexOfRow(rows, turn.through, turn.hints[1]);
-      if (from >= 0 && through >= from)
-        spans.push({ from, to: through + 1, ...(turn.seen && { seen: true as const }) });
+      if (from >= 0 && through >= from) {
+        if (!spans) spans = [];
+        spans.push(turn.seen ? { from, to: through + 1, seen: true } : { from, to: through + 1 });
+      }
     }
     if (working) {
       const from = runningTurnFrom(rows, index);
@@ -210,10 +218,11 @@ export class SinceTurnHold {
         if (this.running === undefined)
           for (let at = from; at < rows.length && this.running === undefined; at += 1)
             if (isNews(rows[at]!)) this.running = rows[at]!.id;
+        if (!spans) spans = [];
         spans.push({ from, to: rows.length });
       }
     }
-    return spans.length > 0 ? spans : NO_SPANS;
+    return spans ?? NO_SPANS;
   }
 
   /// News that came in under the line since the last read, with the reader at the latest row: read
@@ -227,7 +236,7 @@ export class SinceTurnHold {
     const before = this.latest;
     const beforeAt = before === undefined ? -1 : indexOfRow(rows, before, this.latestHint);
     this.latest = latest;
-    this.latestHint = { current: latestAt };
+    this.latestHint.current = latestAt;
     const based = this.based;
     this.based = true;
     if (!based || !following || latest === undefined || latest === before) return;
@@ -245,7 +254,7 @@ export class SinceTurnHold {
     const last = this.read[this.read.length - 1];
     if (last?.seen && before !== undefined && last.through === before) {
       last.through = latest;
-      last.hints[1] = { current: latestAt };
+      last.hints[1].current = latestAt;
       return;
     }
     this.read.push({

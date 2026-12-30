@@ -215,8 +215,10 @@ extension GlassParityPlayground {
         return (bytes, a.width, a.height)
     }
 
+    private nonisolated static let measureSRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     private nonisolated static func image(_ crop: Pixels) -> CGImage? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = measureSRGBSpace,
               let provider = CGDataProvider(data: Data(crop.bytes) as CFData) else { return nil }
         return CGImage(width: crop.width, height: crop.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: crop.width * 4,
                        space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),

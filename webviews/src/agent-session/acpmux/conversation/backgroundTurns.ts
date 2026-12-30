@@ -33,31 +33,43 @@ export function backgroundTurnRecord(
   if (!msg || typeof msg.id !== "string" || !msg.id) return undefined;
   if (msg.state !== "started" && msg.state !== "ended") return undefined;
   const trigger = typeof msg.trigger === "string" ? msg.trigger : "system";
-  return {
+  const record: AcpmuxBackgroundTurn & { state: "started" | "ended" } = {
     state: msg.state,
     id: msg.id,
     trigger,
     running: msg.state === "started",
-    ...(msg.state === "ended" && { quiet: msg.quiet === true }),
-    ...(msg.state === "ended" && typeof msg.reason === "string" && { reason: msg.reason }),
-    ...(msg.state === "started" && backgroundCause(msg.cause)),
   };
+  if (msg.state === "ended") {
+    record.quiet = msg.quiet === true;
+    if (typeof msg.reason === "string") record.reason = msg.reason;
+  } else {
+    const cause = backgroundCause(msg.cause);
+    if (cause) record.cause = cause;
+  }
+  return record;
 }
 
-const WEIGHTS: readonly AcpmuxBackgroundWeight[] = ["silent", "result", "failure"];
+const WEIGHT_SET: ReadonlySet<AcpmuxBackgroundWeight> = new Set(["silent", "result", "failure"]);
+const SAYS_NOTHING_RE = /^[\s.·•…]*$/u;
 const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 
-/// A started record's `cause`, as `{ cause }`, or nothing for none or a malformed one.
-function backgroundCause(value: unknown): { cause: AcpmuxBackgroundCause } | undefined {
+/// A started record's `cause`, or undefined for none or a malformed one.
+function backgroundCause(value: unknown): AcpmuxBackgroundCause | undefined {
   if (!value || typeof value !== "object") return undefined;
   const cause = value as Record<string, unknown>;
-  const weight = WEIGHTS.find((weight) => weight === cause.weight);
+  const weight =
+    typeof cause.weight === "string" && WEIGHT_SET.has(cause.weight as AcpmuxBackgroundWeight)
+      ? (cause.weight as AcpmuxBackgroundWeight)
+      : undefined;
   const kind = text(cause.kind);
   const status = text(cause.status);
   if (!weight || !kind || !status) return undefined;
   const origin = text(cause.origin);
   const summary = text(cause.summary);
-  return { cause: { kind, status, weight, ...(origin && { origin }), ...(summary && { summary }) } };
+  const out: AcpmuxBackgroundCause = { kind, status, weight };
+  if (origin) out.origin = origin;
+  if (summary) out.summary = summary;
+  return out;
 }
 
 /// How much the task whose end started this turn is worth, in the arms that read it; undefined in
@@ -92,7 +104,7 @@ export const endsDrawingRows = (row: AcpmuxRow): boolean =>
 /// these"). Such a reply is never the agent's own turn: its task's call keeps its mark and the turn
 /// folds as quiet (direct.ts `settleReaction`).
 export function saysNothing(reply: string): boolean {
-  return /^[\s.·•…]*$/u.test(reply);
+  return SAYS_NOTHING_RE.test(reply);
 }
 
 /// Whether a background turn's reply is quiet, as acpmux decides it for the turns Claude Code runs on
@@ -227,9 +239,15 @@ export function hiddenInBackground(row: AcpmuxRow, folded: ReadonlySet<string>):
 /// nothing (its reply, its line, its footer).
 const inlineWork = (row: AcpmuxRow): "thought" | "call" | undefined => {
   if (row.kind === "activity") {
-    const items = row.items ?? [];
-    if (items.some((item) => item.tool !== undefined)) return "call";
-    return items.some((item) => isThought(item) && !isQuietThought(item)) ? "thought" : undefined;
+    const items = row.items;
+    if (!items || items.length === 0) return undefined;
+    let hasThought = false;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (item.tool !== undefined) return "call";
+      if (!hasThought && isThought(item) && !isQuietThought(item)) hasThought = true;
+    }
+    return hasThought ? "thought" : undefined;
   }
   return row.kind === "assistant" || row.kind === BACKGROUND_TURN || row.kind === "turnSummary" || row.kind === "typing"
     ? undefined
@@ -248,7 +266,12 @@ const CHANGING_TOOL_KINDS = new Set(["edit", "delete", "move"]);
 
 function hasChangingTool(row: AcpmuxRow): boolean {
   if (row.kind !== "activity" || !row.items) return false;
-  return row.items.some((item) => item.tool?.kind !== undefined && CHANGING_TOOL_KINDS.has(item.tool.kind));
+  const items = row.items;
+  for (let i = 0; i < items.length; i += 1) {
+    const kind = items[i]!.tool?.kind;
+    if (kind !== undefined && CHANGING_TOOL_KINDS.has(kind)) return true;
+  }
+  return false;
 }
 
 export function foldedWithoutWork(
@@ -268,8 +291,13 @@ export function foldedWithoutWork(
   for (let at = start; at < end; at += 1) {
     const row = rows[at]!;
     if (row.kind === BACKGROUND_TURN && row.background && folded.has(row.background.id)) {
-      if (row.background.running) (running ??= new Map()).set(row.background.id, { text: "", loud: false });
-      else (work ??= new Map()).set(row.background.id, undefined);
+      if (row.background.running) {
+        if (!running) running = new Map();
+        running.set(row.background.id, { text: "", loud: false });
+      } else {
+        if (!work) work = new Map();
+        work.set(row.background.id, undefined);
+      }
       continue;
     }
     const id = row.inBackground;
@@ -289,15 +317,19 @@ export function foldedWithoutWork(
     if (drawn) work.set(id, drawn);
   }
   let out: Set<string> | undefined;
-  for (const [id, drawn] of work ?? []) {
-    if (drawn !== "thought") continue;
-    out ??= new Set(folded);
-    out.delete(id);
+  if (work) {
+    for (const [id, drawn] of work) {
+      if (drawn !== "thought") continue;
+      if (!out) out = new Set(folded);
+      out.delete(id);
+    }
   }
-  for (const [id, state] of running ?? []) {
-    if (!state.loud) continue;
-    out ??= new Set(folded);
-    out.delete(id);
+  if (running) {
+    for (const [id, state] of running) {
+      if (!state.loud) continue;
+      if (!out) out = new Set(folded);
+      out.delete(id);
+    }
   }
   return out ?? folded;
 }

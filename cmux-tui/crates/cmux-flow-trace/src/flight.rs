@@ -16,7 +16,7 @@
 //! [`RECENT_PER_SHARD`] hops; with more threads than shards, two share one.
 //!
 //! Cost: a clock read, one `fetch_add` on the shard's position, one compare-and-swap on the slot and
-//! ten relaxed stores; no allocation, no lock, no system call (the thread id and shard are read once
+//! relaxed stores; no allocation, no lock, no system call (the thread id and shard are read once
 //! per thread). Memory: [`RECENT_EVENTS`] slots of 128 bytes in a static, never more.
 //!
 //! Each ring overwrites its oldest slot. Each slot is a seqlock: a writer claims it by moving its
@@ -31,10 +31,14 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering, fence};
 use std::time::Duration;
 
+use crate::{fmt_u64_stack, is_json_safe_byte};
+
 /// Rings of the flight recorder; a thread writes to one.
 pub const RECENT_SHARDS: usize = 8;
 /// Hops one ring keeps; its oldest is overwritten. A power of two.
 pub const RECENT_PER_SHARD: usize = 64;
+/// Bitmask for indexing into a shard's power-of-two slot array.
+const RECENT_PER_SHARD_MASK: u64 = (RECENT_PER_SHARD - 1) as u64;
 /// Hops the flight recorder keeps in all.
 pub const RECENT_EVENTS: usize = RECENT_SHARDS * RECENT_PER_SHARD;
 
@@ -117,15 +121,57 @@ impl RecentEvent {
     pub fn write_json(&self, out: &mut impl std::fmt::Write) -> std::fmt::Result {
         out.write_str("{\"hop\":\"")?;
         write_safe(out, self.name)?;
-        write!(out, "\",\"flow\":{},\"terminal\":\"", self.flow)?;
+        out.write_str("\",\"flow\":")?;
+        let mut num = [0u8; 20];
+        out.write_str(fmt_u64_stack(self.flow, &mut num))?;
+        out.write_str(",\"terminal\":\"")?;
         write_safe(out, self.terminal())?;
-        write!(out, "\",\"tid\":{},\"ago_ms\":{:.3}}}", self.tid, self.age_ns as f64 / 1e6)
+        out.write_str("\",\"tid\":")?;
+        out.write_str(fmt_u64_stack(self.tid, &mut num))?;
+        out.write_str(",\"ago_ms\":")?;
+        write_ago_ms(out, self.age_ns)?;
+        out.write_char('}')
     }
 }
 
+/// Formats nanoseconds as milliseconds with three fractional digits (half-to-even rounding to the
+/// nearest microsecond) using integer arithmetic without float formatting overhead.
+fn write_ago_ms(out: &mut impl std::fmt::Write, age_ns: u64) -> std::fmt::Result {
+    let q = age_ns / 1_000;
+    let r = age_ns % 1_000;
+    let us = if r > 500 || (r == 500 && (q & 1) == 1) { q.saturating_add(1) } else { q };
+    let whole_ms = us / 1_000;
+    let frac_us = us % 1_000;
+    let mut num = [0u8; 20];
+    out.write_str(fmt_u64_stack(whole_ms, &mut num))?;
+    let d0 = u8::try_from(frac_us / 100).unwrap_or(0).wrapping_add(b'0');
+    let d1 = u8::try_from((frac_us / 10) % 10).unwrap_or(0).wrapping_add(b'0');
+    let d2 = u8::try_from(frac_us % 10).unwrap_or(0).wrapping_add(b'0');
+    let frac = [b'.', d0, d1, d2];
+    let frac_str = std::str::from_utf8(&frac).unwrap_or(".000");
+    out.write_str(frac_str)
+}
+
 fn write_safe(out: &mut impl std::fmt::Write, text: &str) -> std::fmt::Result {
-    for c in text.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
-        out.write_char(c)?;
+    let bytes = text.as_bytes();
+    if bytes.iter().all(|&b| is_json_safe_byte(b)) {
+        return out.write_str(text);
+    }
+    let mut start = 0usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if !is_json_safe_byte(b) {
+            if idx > start
+                && let Some(chunk) = text.get(start..idx)
+            {
+                out.write_str(chunk)?;
+            }
+            start = idx.saturating_add(1);
+        }
+    }
+    if start < bytes.len()
+        && let Some(chunk) = text.get(start..)
+    {
+        out.write_str(chunk)?;
     }
     Ok(())
 }
@@ -145,12 +191,17 @@ pub fn write_json_array(
     out.write_char(']')
 }
 
-/// Keeps one hop. `terminal` is at most 32 bytes (the caller cut it).
-pub(crate) fn record(name: &'static str, flow: u64, terminal: &[u8], t_ns: u64) {
-    let (tid, shard) = this_thread();
-    let Some(shard) = SHARDS.get(shard) else { return };
+#[inline]
+fn slot_index(position: u64) -> usize {
+    usize::try_from(position & RECENT_PER_SHARD_MASK).unwrap_or(0)
+}
+
+/// Keeps one hop and returns the calling thread's cached id. `terminal` is at most 32 bytes.
+pub(crate) fn record(name: &'static str, flow: u64, terminal: &[u8], t_ns: u64) -> u64 {
+    let (tid, shard_idx) = this_thread();
+    let Some(shard) = SHARDS.get(shard_idx) else { return tid };
     let position = shard.next.0.fetch_add(1, Ordering::Relaxed);
-    let Some(slot) = shard.slots.get(position as usize & (RECENT_PER_SHARD - 1)) else { return };
+    let Some(slot) = shard.slots.get(slot_index(position)) else { return tid };
     let current = slot.sequence.load(Ordering::Relaxed);
     if current & 1 == 1
         || slot
@@ -158,24 +209,39 @@ pub(crate) fn record(name: &'static str, flow: u64, terminal: &[u8], t_ns: u64) 
             .compare_exchange(current, current | 1, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
     {
-        return; // a writer a lap behind still holds this slot: drop this record rather than mix them
+        return tid; // a writer a lap behind still holds this slot: drop this record rather than mix them
     }
     slot.name_ptr.store(name.as_ptr() as usize, Ordering::Relaxed);
     slot.name_len.store(name.len(), Ordering::Relaxed);
     slot.flow.store(flow, Ordering::Relaxed);
     let len = terminal.len().min(32);
-    let mut bytes = [0u8; 32];
-    if let (Some(into), Some(from)) = (bytes.get_mut(..len), terminal.get(..len)) {
-        into.copy_from_slice(from);
-    }
-    for (into, word) in slot.terminal.iter().zip(bytes.chunks_exact(8)) {
-        let word: [u8; 8] = word.try_into().unwrap_or_default();
-        into.store(u64::from_le_bytes(word), Ordering::Relaxed);
+    if len == 32 {
+        for (into, word) in slot.terminal.iter().zip(terminal.chunks_exact(8)) {
+            let word: [u8; 8] = word.try_into().unwrap_or_default();
+            into.store(u64::from_le_bytes(word), Ordering::Relaxed);
+        }
+    } else if len > 0 {
+        let mut bytes = [0u8; 32];
+        if let (Some(into), Some(from)) = (bytes.get_mut(..len), terminal.get(..len)) {
+            into.copy_from_slice(from);
+        }
+        let words_needed = len.saturating_add(7) >> 3;
+        for (into, word) in slot.terminal.iter().take(words_needed).zip(bytes.chunks_exact(8)) {
+            let word: [u8; 8] = word.try_into().unwrap_or_default();
+            into.store(u64::from_le_bytes(word), Ordering::Relaxed);
+        }
     }
     slot.terminal_len.store(len as u64, Ordering::Relaxed);
     slot.tid.store(tid, Ordering::Relaxed);
     slot.t_ns.store(t_ns, Ordering::Relaxed);
     slot.sequence.store(position.wrapping_mul(2).wrapping_add(2), Ordering::Release);
+    tid
+}
+
+/// Returns the calling thread's cached system thread id (read once per thread).
+#[inline]
+pub(crate) fn cached_thread_id() -> u64 {
+    this_thread().0
 }
 
 /// The calling thread's id and shard, read once per thread. A thread past its thread-locals (a
@@ -214,7 +280,7 @@ pub fn dump_recent(out: &mut [RecentEvent], max_age: Option<Duration>) -> usize 
         cursor.advance(now);
         cursor
     });
-    let mut written = 0;
+    let mut written = 0usize;
     // Newest first across the shards, so a full `out` keeps the newest; reversed at the end.
     while let Some(into) = out.get_mut(written) {
         let Some(newest) = cursors
@@ -229,7 +295,7 @@ pub fn dump_recent(out: &mut [RecentEvent], max_age: Option<Duration>) -> usize 
             break;
         }
         *into = event;
-        written += 1;
+        written = written.saturating_add(1);
         newest.advance(now);
     }
     if let Some(filled) = out.get_mut(..written) {
@@ -253,7 +319,7 @@ impl Cursor {
     fn advance(&mut self, now: u64) {
         self.head = None;
         while self.position > self.oldest {
-            self.position -= 1;
+            self.position = self.position.saturating_sub(1);
             if let Some(event) = read(self.shard, self.position, now) {
                 self.head = Some(event);
                 return;
@@ -264,7 +330,7 @@ impl Cursor {
 
 /// The record of `position`, if its slot still holds it whole.
 fn read(shard: usize, position: u64, now: u64) -> Option<RecentEvent> {
-    let slot = SHARDS.get(shard)?.slots.get(position as usize & (RECENT_PER_SHARD - 1))?;
+    let slot = SHARDS.get(shard)?.slots.get(slot_index(position))?;
     let expected = position.wrapping_mul(2).wrapping_add(2);
     if slot.sequence.load(Ordering::Acquire) != expected {
         return None;
@@ -272,10 +338,13 @@ fn read(shard: usize, position: u64, now: u64) -> Option<RecentEvent> {
     let name_ptr = slot.name_ptr.load(Ordering::Relaxed);
     let name_len = slot.name_len.load(Ordering::Relaxed);
     let flow = slot.flow.load(Ordering::Relaxed);
-    let words: [u64; 4] = std::array::from_fn(|index| {
-        slot.terminal.get(index).map_or(0, |word| word.load(Ordering::Relaxed))
-    });
-    let terminal_len = slot.terminal_len.load(Ordering::Relaxed).min(32) as u8;
+    let terminal_len =
+        u8::try_from(slot.terminal_len.load(Ordering::Relaxed).min(32)).unwrap_or(32);
+    let words_needed = usize::from(terminal_len).saturating_add(7) >> 3;
+    let mut words = [0u64; 4];
+    for (dst, src) in words.iter_mut().zip(slot.terminal.iter()).take(words_needed) {
+        *dst = src.load(Ordering::Relaxed);
+    }
     let tid = slot.tid.load(Ordering::Relaxed);
     let t_ns = slot.t_ns.load(Ordering::Relaxed);
     fence(Ordering::Acquire);
@@ -289,8 +358,10 @@ fn read(shard: usize, position: u64, now: u64) -> Option<RecentEvent> {
         std::str::from_utf8_unchecked(std::slice::from_raw_parts(name_ptr as *const u8, name_len))
     };
     let mut terminal = [0u8; 32];
-    for (into, word) in terminal.chunks_exact_mut(8).zip(words) {
-        into.copy_from_slice(&word.to_le_bytes());
+    if words_needed > 0 {
+        for (into, word) in terminal.chunks_exact_mut(8).zip(words).take(words_needed) {
+            into.copy_from_slice(&word.to_le_bytes());
+        }
     }
     Some(RecentEvent { name, flow, terminal, terminal_len, tid, age_ns: now.saturating_sub(t_ns) })
 }
@@ -302,7 +373,7 @@ fn read(shard: usize, position: u64, now: u64) -> Option<RecentEvent> {
 pub(crate) fn hold_next_slot() -> (&'static AtomicU64, u64) {
     let shard = &SHARDS[this_thread().1];
     let position = shard.next.0.fetch_add(1, Ordering::Relaxed);
-    let sequence = &shard.slots[position as usize & (RECENT_PER_SHARD - 1)].sequence;
+    let sequence = &shard.slots[slot_index(position)].sequence;
     let old = sequence.load(Ordering::Relaxed);
     sequence.store(old | 1, Ordering::Relaxed);
     (sequence, old)

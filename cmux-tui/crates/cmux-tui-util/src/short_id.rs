@@ -40,11 +40,13 @@ pub fn short_id_without_set(id: u64) -> Option<String> {
     (id < SPACE).then(|| encode_base36(id))
 }
 
+const BASE36_DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+
 fn encode_base36(mut n: u64) -> String {
     let mut chars = [b'0'; WIDTH];
     for slot in chars.iter_mut().rev() {
-        let digit = (n % BASE) as u8;
-        *slot = if digit < 10 { b'0' + digit } else { b'a' + digit - 10 };
+        let idx = usize::try_from(n % BASE).unwrap_or(0);
+        *slot = BASE36_DIGITS.get(idx).copied().unwrap_or(b'0');
         n /= BASE;
     }
     std::str::from_utf8(&chars).unwrap_or_default().to_owned()

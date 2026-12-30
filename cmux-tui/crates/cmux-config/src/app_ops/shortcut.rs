@@ -262,7 +262,7 @@ pub fn key_equivalent(raw_token: &str) -> Option<String> {
             && let Some(number) = swift_int(digits)
             && (1..=20).contains(&number)
         {
-            return Some(function_key(F1 + number - 1));
+            return Some(function_key(F1.saturating_add(number.saturating_sub(1))));
         }
         return (trimmed.len() == 1).then(|| trimmed.to_ascii_lowercase());
     }
@@ -273,7 +273,7 @@ pub fn key_equivalent(raw_token: &str) -> Option<String> {
     if let Some(number) = lowered.strip_prefix('f').and_then(swift_int)
         && (1..=20).contains(&number)
     {
-        return Some(function_key(F1 + number - 1));
+        return Some(function_key(F1.saturating_add(number.saturating_sub(1))));
     }
     // One character as a person sees it (Swift's `count`: grapheme clusters).
     (lowered.graphemes(true).count() == 1).then_some(lowered)
@@ -431,7 +431,7 @@ fn push_config_token(key: &str, out: &mut String) {
             return;
         }
         if (F1..=F1 + 19).contains(&code) {
-            let _ = write!(out, "f{}", code - F1 + 1);
+            let _ = write!(out, "f{}", code.saturating_sub(F1).saturating_add(1));
             return;
         }
     }

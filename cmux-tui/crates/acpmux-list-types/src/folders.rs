@@ -52,6 +52,6 @@ impl FolderRow {
     }
 
     pub fn encoded_len(&self) -> usize {
-        serde_json::to_vec(self).map_or(0, |bytes| bytes.len())
+        crate::json_len::folder_row_json_len(self)
     }
 }

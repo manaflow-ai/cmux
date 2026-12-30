@@ -15,7 +15,6 @@ use quick_xml::events::Event;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cmp::Ordering;
-use std::collections::HashMap;
 
 pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
     #[derive(Deserialize)]
@@ -62,16 +61,21 @@ type System = (u64, u64, u64);
 
 /// `"26"`, `"26.0"` or `"15.6.1"`; none for anything else.
 fn parse_system(text: &str) -> Option<System> {
-    let parts: Vec<&str> = text.trim().split('.').collect();
-    if !(1..=3).contains(&parts.len()) {
-        return None;
-    }
+    let mut parts = text.trim().split('.');
     let mut n = [0u64; 3];
-    for (slot, part) in n.iter_mut().zip(&parts) {
+    let mut count = 0usize;
+    for slot in &mut n {
+        let Some(part) = parts.next() else {
+            break;
+        };
         if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
         *slot = part.parse().ok()?;
+        count = count.saturating_add(1);
+    }
+    if count == 0 || parts.next().is_some() {
+        return None;
     }
     Some((n[0], n[1], n[2]))
 }
@@ -81,32 +85,54 @@ fn system_text((major, minor, patch): System) -> String {
     if patch == 0 { format!("{major}.{minor}") } else { format!("{major}.{minor}.{patch}") }
 }
 
-/// An item as `parse` reads it.
-fn item(
-    fields: &HashMap<String, String>,
-    enclosure: &HashMap<String, String>,
+#[derive(Default)]
+struct EnclosureFields {
+    version: Option<String>,
+    short_version: Option<String>,
+    url: Option<String>,
+    ed_signature: Option<String>,
+    length: Option<i64>,
+}
+
+#[derive(Default)]
+struct ItemFields {
+    version: Option<String>,
+    short_version: Option<String>,
+    title: Option<String>,
+    min_system: Option<String>,
+    max_system: Option<String>,
+    full_release_notes: Option<String>,
+    release_notes: Option<String>,
+    description: Option<String>,
+    pub_date: Option<i64>,
+    channel: Option<String>,
+    enclosure: EnclosureFields,
     lists_deltas: bool,
-) -> Option<Value> {
-    let version = fields.get("sparkle:version").or_else(|| enclosure.get("sparkle:version"))?;
-    let display = fields
-        .get("sparkle:shortVersionString")
-        .or_else(|| enclosure.get("sparkle:shortVersionString"));
-    let system = |key: &str| fields.get(key).and_then(|v| parse_system(v)).map(system_text);
-    Some(json!({
-        "version": version,
-        "displayVersion": display.unwrap_or(version),
-        "title": fields.get("title"),
-        "minimumSystemVersion": system("sparkle:minimumSystemVersion"),
-        "maximumSystemVersion": system("sparkle:maximumSystemVersion"),
-        "releaseNotesURL": fields.get("sparkle:fullReleaseNotesLink").or_else(|| fields.get("sparkle:releaseNotesLink")),
-        "downloadURL": enclosure.get("url"),
-        "description": fields.get("description"),
-        "date": fields.get("pubDate").and_then(|d| rfc822(d)),
-        "channel": fields.get("sparkle:channel"),
-        "listsDeltas": lists_deltas,
-        "edSignature": enclosure.get("sparkle:edSignature"),
-        "length": enclosure.get("length").and_then(|l| l.parse::<i64>().ok()),
-    }))
+}
+
+impl ItemFields {
+    fn into_value(self) -> Option<Value> {
+        let version = self.version.or(self.enclosure.version)?;
+        let display = self.short_version.or(self.enclosure.short_version);
+        let min_sys = self.min_system.as_deref().and_then(parse_system).map(system_text);
+        let max_sys = self.max_system.as_deref().and_then(parse_system).map(system_text);
+        let release_notes = self.full_release_notes.or(self.release_notes);
+        Some(json!({
+            "version": &version,
+            "displayVersion": display.as_deref().unwrap_or(&version),
+            "title": self.title,
+            "minimumSystemVersion": min_sys,
+            "maximumSystemVersion": max_sys,
+            "releaseNotesURL": release_notes,
+            "downloadURL": self.enclosure.url,
+            "description": self.description,
+            "date": self.pub_date,
+            "channel": self.channel,
+            "listsDeltas": self.lists_deltas,
+            "edSignature": self.enclosure.ed_signature,
+            "length": self.enclosure.length,
+        }))
+    }
 }
 
 /// The items of `xml`, or why it is not a Sparkle feed. Only the fields an update needs; deltas are skipped.
@@ -114,63 +140,107 @@ pub fn parse(xml: &str) -> Result<Vec<Value>, String> {
     let mut reader = Reader::from_str(xml);
     let mut items = Vec::new();
     let mut saw_channel = false;
-    let mut fields: Option<HashMap<String, String>> = None;
-    let mut enclosure: Option<HashMap<String, String>> = None;
+    let mut current: Option<ItemFields> = None;
     let mut delta_depth = 0u32;
-    let mut lists_deltas = false;
     let mut text = String::new();
     loop {
         let event = reader.read_event().map_err(|e| e.to_string())?;
         let (start, end) = match &event {
-            Event::Start(e) => (Some((e, false)), None),
-            Event::Empty(e) => (Some((e, true)), Some(e.name())),
+            Event::Start(e) => (Some(e), None),
+            Event::Empty(e) => (Some(e), Some(e.name())),
             Event::End(e) => (None, Some(e.name())),
             _ => (None, None),
         };
-        if let Some((e, _)) = start {
-            let name = e.name().as_ref().to_owned();
+        if let Some(e) = start {
             text.clear();
-            match name.as_str() {
+            match e.name().as_ref() {
                 "channel" => saw_channel = true,
-                "item" => {
-                    fields = Some(HashMap::new());
-                    enclosure = None;
-                    lists_deltas = false;
-                }
+                "item" => current = Some(ItemFields::default()),
                 "sparkle:deltas" => {
-                    delta_depth += 1;
-                    lists_deltas |= fields.is_some();
-                }
-                "enclosure" if fields.is_some() && delta_depth == 0 => {
-                    let mut attrs = HashMap::new();
-                    for a in e.attributes().flatten() {
-                        let value = a
-                            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                            .map_err(|e| e.to_string())?;
-                        attrs.insert(a.key.as_ref().to_owned(), value.into_owned());
+                    delta_depth = delta_depth.saturating_add(1);
+                    if let Some(it) = current.as_mut() {
+                        it.lists_deltas = true;
                     }
-                    enclosure = Some(attrs);
+                }
+                "enclosure" if delta_depth == 0 => {
+                    if let Some(it) = current.as_mut() {
+                        let mut enc = EnclosureFields::default();
+                        for a in e.attributes().flatten() {
+                            let key = a.key.as_ref();
+                            if !matches!(
+                                key,
+                                "sparkle:version"
+                                    | "sparkle:shortVersionString"
+                                    | "url"
+                                    | "sparkle:edSignature"
+                                    | "length"
+                            ) {
+                                continue;
+                            }
+                            let value = a
+                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                .map_err(|e| e.to_string())?;
+                            match key {
+                                "sparkle:version" => enc.version = Some(value.into_owned()),
+                                "sparkle:shortVersionString" => {
+                                    enc.short_version = Some(value.into_owned());
+                                }
+                                "url" => enc.url = Some(value.into_owned()),
+                                "sparkle:edSignature" => {
+                                    enc.ed_signature = Some(value.into_owned());
+                                }
+                                "length" => enc.length = value.parse::<i64>().ok(),
+                                _ => {}
+                            }
+                        }
+                        it.enclosure = enc;
+                    }
                 }
                 _ => {}
             }
         }
         if let Some(name) = end {
-            let name = name.as_ref().to_owned();
-            let value = text.trim().to_owned();
-            text.clear();
-            match name.as_str() {
+            let tag = name.as_ref();
+            match tag {
                 "sparkle:deltas" => delta_depth = delta_depth.saturating_sub(1),
                 "item" => {
-                    if let Some(f) = fields.take() {
-                        items.extend(item(&f, &enclosure.take().unwrap_or_default(), lists_deltas));
+                    if let Some(it) = current.take() {
+                        items.extend(it.into_value());
                     }
                 }
-                _ => {
-                    if let (Some(f), 0, false) = (fields.as_mut(), delta_depth, value.is_empty()) {
-                        f.insert(name, value);
+                _ if delta_depth == 0 => {
+                    let trimmed = text.trim();
+                    if let Some(it) = current.as_mut()
+                        && !trimmed.is_empty()
+                    {
+                        match tag {
+                            "sparkle:version" => it.version = Some(trimmed.to_owned()),
+                            "sparkle:shortVersionString" => {
+                                it.short_version = Some(trimmed.to_owned());
+                            }
+                            "title" => it.title = Some(trimmed.to_owned()),
+                            "sparkle:minimumSystemVersion" => {
+                                it.min_system = Some(trimmed.to_owned());
+                            }
+                            "sparkle:maximumSystemVersion" => {
+                                it.max_system = Some(trimmed.to_owned());
+                            }
+                            "sparkle:fullReleaseNotesLink" => {
+                                it.full_release_notes = Some(trimmed.to_owned());
+                            }
+                            "sparkle:releaseNotesLink" => {
+                                it.release_notes = Some(trimmed.to_owned());
+                            }
+                            "description" => it.description = Some(trimmed.to_owned()),
+                            "pubDate" => it.pub_date = rfc822(trimmed),
+                            "sparkle:channel" => it.channel = Some(trimmed.to_owned()),
+                            _ => {}
+                        }
                     }
                 }
+                _ => {}
             }
+            text.clear();
         }
         match event {
             Event::Text(t) => text.push_str(&t),
@@ -199,28 +269,41 @@ fn rfc822(text: &str) -> Option<i64> {
     let first = words.next()?;
     let day = if first.ends_with(',') { words.next()? } else { first };
     let (month, year, clock, zone) = (words.next()?, words.next()?, words.next()?, words.next()?);
-    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        .iter()
-        .position(|m| m.eq_ignore_ascii_case(month))? as i64
-        + 1;
+    let month_idx =
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+            .iter()
+            .position(|m| m.eq_ignore_ascii_case(month))?;
+    let month = i64::try_from(month_idx).ok()?.checked_add(1)?;
     let (day, year): (i64, i64) = (day.parse().ok()?, year.parse().ok()?);
     let mut hms = clock.split(':').map(|p| p.parse::<i64>().ok());
     let (h, m, s) = (hms.next()??, hms.next()??, hms.next()??);
-    let sign = match zone.as_bytes().first()? {
+    let sign: i64 = match zone.as_bytes().first()? {
         b'+' => 1,
         b'-' => -1,
         _ => return None,
     };
     let z: i64 = zone.get(1..)?.parse().ok()?;
-    let offset = sign * ((z / 100) * 3600 + (z % 100) * 60);
+    let offset = sign.checked_mul(
+        z.checked_div(100)?.checked_mul(3600)?.checked_add(z.checked_rem(100)?.checked_mul(60)?)?,
+    )?;
     // Days from the civil date (Howard Hinnant's algorithm).
-    let y = if month <= 2 { year - 1 } else { year };
+    let y = if month <= 2 { year.checked_sub(1)? } else { year };
     let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + h * 3600 + m * 60 + s - offset)
+    let yoe = y.checked_sub(era.checked_mul(400)?)?;
+    let mp = if month > 2 { month.checked_sub(3)? } else { month.checked_add(9)? };
+    let doy =
+        mp.checked_mul(153)?.checked_add(2)?.checked_div(5)?.checked_add(day)?.checked_sub(1)?;
+    let doe = yoe
+        .checked_mul(365)?
+        .checked_add(yoe.checked_div(4)?)?
+        .checked_sub(yoe.checked_div(100)?)?
+        .checked_add(doy)?;
+    let days = era.checked_mul(146_097)?.checked_add(doe)?.checked_sub(719_468)?;
+    days.checked_mul(86_400)?
+        .checked_add(h.checked_mul(3600)?)?
+        .checked_add(m.checked_mul(60)?)?
+        .checked_add(s)?
+        .checked_sub(offset)
 }
 
 #[derive(Deserialize)]
@@ -240,15 +323,17 @@ impl Candidate {
     }
 }
 
-/// The index of the newest of `items` (the first of equals), by Sparkle's order.
-fn newest<'a>(items: impl Iterator<Item = (usize, &'a Candidate)>) -> Option<usize> {
-    let mut best: Option<(usize, &Candidate)> = None;
+/// The newest of `items` (the first of equals), by Sparkle's order.
+fn newest<'a>(
+    items: impl Iterator<Item = (usize, &'a Candidate)>,
+) -> Option<(usize, &'a Candidate)> {
+    let mut best: Option<(usize, &'a Candidate)> = None;
     for (i, c) in items {
         if best.is_none_or(|(_, b)| is_older(&b.version, &c.version)) {
             best = Some((i, c));
         }
     }
-    best.map(|(i, _)| i)
+    best
 }
 
 /// What a feed offers a Mac on `current_build` and `system`: the newest item it can run when that is
@@ -256,16 +341,16 @@ fn newest<'a>(items: impl Iterator<Item = (usize, &'a Candidate)>) -> Option<usi
 fn select(items: &[Candidate], current_build: &str, system: System) -> Value {
     let newest_any = newest(items.iter().enumerate());
     let compatible = newest(items.iter().enumerate().filter(|(_, c)| c.supports(system)));
-    if let Some(i) = compatible.filter(|&i| is_older(current_build, &items[i].version)) {
+    if let Some((i, _)) = compatible.filter(|(_, c)| is_older(current_build, &c.version)) {
         return json!({ "kind": "updateAvailable", "item": i });
     }
-    if let Some(i) = newest_any
-        .filter(|&i| is_older(current_build, &items[i].version) && !items[i].supports(system))
+    if let Some((i, c)) =
+        newest_any.filter(|(_, c)| is_older(current_build, &c.version) && !c.supports(system))
     {
-        let required = items[i].min.as_deref().and_then(parse_system).unwrap_or(system);
+        let required = c.min.as_deref().and_then(parse_system).unwrap_or(system);
         return json!({ "kind": "requiresNewerSystem", "item": i, "required": system_text(required) });
     }
-    json!({ "kind": "upToDate", "latest": compatible })
+    json!({ "kind": "upToDate", "latest": compatible.map(|(i, _)| i) })
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -285,62 +370,77 @@ fn kind(c: char) -> Kind {
     }
 }
 
-/// Sparkle's parts of a version: runs of digits, runs of other characters, each separator alone.
-fn parts(version: &str) -> Vec<(Kind, String)> {
-    let mut out: Vec<(Kind, String)> = Vec::new();
-    for c in version.chars() {
-        let k = kind(c);
-        match out.last_mut() {
-            Some((last, text)) if *last == k && k != Kind::Separator => text.push(c),
-            _ => out.push((k, c.to_string())),
-        }
+/// Zero-allocation streaming iterator over Sparkle's version segments: runs of
+/// digits, runs of other characters, and each separator individually.
+struct Parts<'a>(&'a str);
+
+impl<'a> Iterator for Parts<'a> {
+    type Item = (Kind, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut chars = self.0.char_indices();
+        let (_, first) = chars.next()?;
+        let k = kind(first);
+        let end = if k == Kind::Separator {
+            first.len_utf8()
+        } else {
+            chars.find_map(|(idx, c)| (kind(c) != k).then_some(idx)).unwrap_or(self.0.len())
+        };
+        let (head, tail) = self.0.split_at_checked(end)?;
+        self.0 = tail;
+        Some((k, head))
     }
-    out
 }
 
-/// Sparkle's `SUStandardVersionComparator` ordering of two build strings.
-pub fn compare(lhs: &str, rhs: &str) -> Ordering {
-    let (a, b) = (parts(lhs), parts(rhs));
-    for ((ka, ta), (kb, tb)) in a.iter().zip(&b) {
-        let order = if ka == kb {
-            match ka {
-                Kind::Number => {
-                    let n = |t: &str| {
-                        t.chars()
-                            .filter_map(|c| c.to_digit(10))
-                            .fold(0u128, |n, d| n.saturating_mul(10).saturating_add(d as u128))
-                    };
-                    n(ta).cmp(&n(tb))
-                }
-                Kind::String => ta.cmp(tb),
-                Kind::Separator => Ordering::Equal,
-            }
-        } else {
-            let rank = |k: Kind| match k {
-                Kind::String => 0,
-                Kind::Separator => 1,
-                Kind::Number => 2,
-            };
-            rank(*ka).cmp(&rank(*kb))
-        };
-        if order != Ordering::Equal {
-            return order;
-        }
-    }
-    // The longer one's remainder: a word (1.0beta) makes it older, a nonzero number newer.
-    let (longer, sign) = if a.len() > b.len() {
-        (&a[b.len()..], Ordering::Greater)
-    } else {
-        (&b[a.len()..], Ordering::Less)
-    };
-    for (k, t) in longer {
+fn remainder_order(first: (Kind, &str), rest: Parts<'_>, sign: Ordering) -> Ordering {
+    for (k, t) in std::iter::once(first).chain(rest) {
         match k {
             Kind::String => return sign.reverse(),
-            Kind::Number if t.chars().any(|c| c != '0') => return sign,
+            Kind::Number if t.bytes().any(|b| b != b'0') => return sign,
             _ => {}
         }
     }
     Ordering::Equal
+}
+
+/// Sparkle's `SUStandardVersionComparator` ordering of two build strings.
+pub fn compare(lhs: &str, rhs: &str) -> Ordering {
+    let mut a = Parts(lhs);
+    let mut b = Parts(rhs);
+    loop {
+        match (a.next(), b.next()) {
+            (Some((ka, ta)), Some((kb, tb))) => {
+                let order = if ka == kb {
+                    match ka {
+                        Kind::Number => {
+                            let parse_num = |t: &str| {
+                                t.bytes().fold(0u128, |n, b| {
+                                    n.saturating_mul(10)
+                                        .saturating_add(u128::from(b.saturating_sub(b'0')))
+                                })
+                            };
+                            parse_num(ta).cmp(&parse_num(tb))
+                        }
+                        Kind::String => ta.cmp(tb),
+                        Kind::Separator => Ordering::Equal,
+                    }
+                } else {
+                    let rank = |k: Kind| match k {
+                        Kind::String => 0u8,
+                        Kind::Separator => 1u8,
+                        Kind::Number => 2u8,
+                    };
+                    rank(ka).cmp(&rank(kb))
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(first), None) => return remainder_order(first, a, Ordering::Greater),
+            (None, Some(first)) => return remainder_order(first, b, Ordering::Less),
+            (None, None) => return Ordering::Equal,
+        }
+    }
 }
 
 pub fn is_older(lhs: &str, rhs: &str) -> bool {

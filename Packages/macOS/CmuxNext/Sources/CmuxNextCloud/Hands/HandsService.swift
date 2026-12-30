@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-import CmuxNextWakeups
+public import CmuxNextWakeups
 import CryptoKit
 public import Foundation
 public import Observation

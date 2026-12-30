@@ -21,7 +21,19 @@ final class DragLiftView: NSView {
     private let content: NSView
     /// The card stands on the overlay material; false: the content alone (a Pin flight's picture of a row).
     private let hasSurface: Bool
-    private var stack: [NSView] = []
+    private(set) var stack: [NSView] = []
+    private struct PeekMaskKey: Equatable {
+        let back: CGRect
+        let card: CGRect
+        let radius: CGFloat
+    }
+    private var stackMaskKeys: [PeekMaskKey?] = []
+    private struct BadgeMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+    }
+    private var cachedBadgeSize: (key: BadgeMetricsKey, size: NSSize)?
+    private var lastShadowKey: (bounds: CGRect, radius: CGFloat)?
     private let countBadge = ChromeLabel(labelWithString: "")
     let badgeBackground = NSView()
     private var lifted = false
@@ -54,6 +66,7 @@ final class DragLiftView: NSView {
             back.identifier = NSUserInterfaceItemIdentifier("\(depth)")
             addSubview(back)
             stack.append(back)
+            stackMaskKeys.append(nil)
         }
         addSubview(card)
         if surface {
@@ -94,33 +107,59 @@ final class DragLiftView: NSView {
         background.frame = card.bounds
         content.frame = hasSurface ? background.contentView.bounds : card.bounds
         if let liftCap { liftCap.place(height: bounds.height, width: bounds.width, animated: false) }
-        for back in stack {
+        let radius = SidebarStyle.rowCornerRadius
+        for (index, back) in stack.enumerated() {
             let depth = CGFloat(Int(back.identifier?.rawValue ?? "1") ?? 1)
             back.frame = bounds.insetBy(dx: Metrics.space2 * depth, dy: 0).offsetBy(dx: 0, dy: Metrics.space2 * depth)
-            back.layer?.mask = Self.peekMask(back: back.bounds, card: convert(bounds, to: back))
+            let cardInBack = convert(bounds, to: back)
+            let maskKey = PeekMaskKey(back: back.bounds, card: cardInBack, radius: radius)
+            if stackMaskKeys[index] != maskKey || back.layer?.mask == nil {
+                if let existing = back.layer?.mask as? CAShapeLayer {
+                    existing.frame = back.bounds
+                    existing.path = Self.peekMaskPath(back: back.bounds, card: cardInBack, radius: radius)
+                } else {
+                    back.layer?.mask = Self.peekMask(back: back.bounds, card: cardInBack)
+                }
+                stackMaskKeys[index] = maskKey
+            }
         }
-        let size = countBadge.intrinsicContentSize
-        let h = SidebarStyle.badgeHeight + Metrics.space1
-        let w = max(h, size.width + Metrics.space4)
-        badgeBackground.frame = NSRect(x: bounds.maxX - w + Metrics.space3, y: -h / 2, width: w, height: h)
-        badgeBackground.layer?.cornerRadius = Metrics.chipCornerRadius(height: h)
-        countBadge.frame = NSRect(x: badgeBackground.frame.minX, y: badgeBackground.frame.midY - size.height / 2, width: w, height: size.height)
+        if countBadge.superview != nil {
+            let badgeKey = BadgeMetricsKey(text: countBadge.stringValue, font: countBadge.font)
+            let size: NSSize
+            if let cached = cachedBadgeSize, cached.key == badgeKey {
+                size = cached.size
+            } else {
+                size = countBadge.intrinsicContentSize
+                cachedBadgeSize = (badgeKey, size)
+            }
+            let h = SidebarStyle.badgeHeight + Metrics.space1
+            let w = max(h, size.width + Metrics.space4)
+            badgeBackground.frame = NSRect(x: bounds.maxX - w + Metrics.space3, y: -h / 2, width: w, height: h)
+            badgeBackground.layer?.cornerRadius = Metrics.chipCornerRadius(height: h)
+            countBadge.frame = NSRect(x: badgeBackground.frame.minX, y: badgeBackground.frame.midY - size.height / 2, width: w, height: size.height)
+        }
         guard let layer else { return }
         // The shadow keeps the card's shape: `morph` springs it with the size.
         // The model always holds the current shape; a running spring (morph) keeps showing its own path until it ends there.
-        Motion.sidebar.transaction(nil) { layer.shadowPath = shadowPath(bounds) }
+        if lastShadowKey?.bounds != bounds || lastShadowKey?.radius != radius || layer.shadowPath == nil {
+            Motion.sidebar.transaction(nil) { layer.shadowPath = shadowPath(bounds) }
+            lastShadowKey = (bounds, radius)
+        }
+    }
+
+    private static func peekMaskPath(back: CGRect, card: CGRect, radius: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        path.addRect(back)
+        path.addRoundedRect(in: card, cornerWidth: radius, cornerHeight: radius)
+        return path
     }
 
     /// A stacked card's mask: all of it but the part under the front card, which the clear glass
     /// would show through.
     static func peekMask(back: CGRect, card: CGRect) -> CAShapeLayer {
-        let radius = SidebarStyle.rowCornerRadius
-        let path = CGMutablePath()
-        path.addRect(back)
-        path.addRoundedRect(in: card, cornerWidth: radius, cornerHeight: radius)
         let mask = CAShapeLayer()
         mask.frame = back
-        mask.path = path
+        mask.path = peekMaskPath(back: back, card: card, radius: SidebarStyle.rowCornerRadius)
         mask.fillRule = .evenOdd
         return mask
     }

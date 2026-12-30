@@ -1,6 +1,7 @@
 import { foldFind } from "./fold";
 import type { FindMatch } from "./model";
 import { clearAdaptiveFind, paintAdaptiveFind, releaseAdaptiveFind, type FindColors } from "../ui/findPaint";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 
 export const FIND_HIGHLIGHT_NAME = "cmux-find-match";
 export const FIND_ACTIVE_HIGHLIGHT_NAME = "cmux-find-active";
@@ -496,6 +497,8 @@ export function installFindHighlightPainter(options: PainterOptions): FindHighli
     return shadowRoots;
   };
 
+  const doc = container.ownerDocument;
+  let pendingPaint = false;
   const paintNow = () => {
     frame = null;
     if (disposed) {
@@ -503,22 +506,64 @@ export function installFindHighlightPainter(options: PainterOptions): FindHighli
     }
     const snapshot = getSnapshot();
     if (snapshot.query === "") {
+      pendingPaint = false;
       if (hasPainted) {
         clearHighlights();
         hasPainted = false;
       }
       return;
     }
+    if (isPageHidden(doc)) {
+      pendingPaint = true;
+      return;
+    }
+    pendingPaint = false;
     // Re-walk shadow roots only after DOM mutations; scroll frames reuse the cached list.
     const shadowRoots = shadowRootsDirty ? syncShadowRoots() : cachedShadowRoots;
     paint(container, snapshot, shadowRoots, collect);
     hasPainted = true;
   };
   const schedule = () => {
-    if (frame == null && !disposed) {
+    if (disposed) return;
+    if (isPageHidden(doc)) {
+      if (getSnapshot().query === "") {
+        pendingPaint = false;
+        if (hasPainted) {
+          clearHighlights();
+          hasPainted = false;
+        }
+      } else {
+        pendingPaint = true;
+      }
+      return;
+    }
+    if (frame == null) {
       frame = requestAnimationFrame(paintNow);
     }
   };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (disposed) return;
+    if (hidden) {
+      if (frame != null) {
+        cancelAnimationFrame(frame);
+        frame = null;
+        if (getSnapshot().query === "") {
+          pendingPaint = false;
+          if (hasPainted) {
+            clearHighlights();
+            hasPainted = false;
+          }
+        } else {
+          pendingPaint = true;
+        }
+      }
+      return;
+    }
+    if (pendingPaint) {
+      pendingPaint = false;
+      schedule();
+    }
+  }, doc);
 
   const observer = new MutationObserver(() => {
     shadowRootsDirty = true;
@@ -543,6 +588,8 @@ export function installFindHighlightPainter(options: PainterOptions): FindHighli
     repaint: schedule,
     dispose() {
       disposed = true;
+      pendingPaint = false;
+      stopVisibility();
       if (frame != null) {
         cancelAnimationFrame(frame);
         frame = null;

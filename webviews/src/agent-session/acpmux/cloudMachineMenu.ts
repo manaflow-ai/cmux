@@ -68,17 +68,20 @@ export function chatCloudMachine(
   summary: { peer?: unknown; host?: unknown; hostKind?: unknown } | undefined,
   machines: readonly CloudMachine[],
 ): CloudMachine | undefined {
-  if (summary?.hostKind !== "cloud") return undefined;
-  const names = new Set(
-    [summary.peer, summary.host]
-      .filter((name): name is string => typeof name === "string" && name !== "")
-      .map((name) => name.toLowerCase()),
-  );
+  if (summary?.hostKind !== "cloud" || machines.length === 0) return undefined;
+  const peer = typeof summary.peer === "string" && summary.peer !== "" ? summary.peer.toLowerCase() : undefined;
+  const host = typeof summary.host === "string" && summary.host !== "" ? summary.host.toLowerCase() : undefined;
+  if (peer === undefined && host === undefined) return undefined;
   // Both the peer's and the host's name: exactly one of the account's machines, or none.
-  const named = new Map(
-    machines.filter((machine) => names.has(machine.name.toLowerCase())).map((machine) => [machine.id, machine]),
-  );
-  return named.size === 1 ? [...named.values()][0] : undefined;
+  let matched: CloudMachine | undefined;
+  for (let i = 0; i < machines.length; i += 1) {
+    const machine = machines[i]!;
+    const lower = machine.name.toLowerCase();
+    if (lower !== peer && lower !== host) continue;
+    if (matched !== undefined && matched.id !== machine.id) return undefined;
+    matched = machine;
+  }
+  return matched;
 }
 
 /// The menu rows for the chat's machine: Pause while it runs (stopping a running turn first),
@@ -169,13 +172,15 @@ export function cloudMachineRows(
 /// What a paused machine's pause means, as rows no click runs: opening the chat resumes it, and the
 /// date the server deletes it unless it resumes (when the record carries `evictAt`), a warning
 /// within EVICT_WARN_MS of it.
+const EVICT_DATE_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium" };
+
 export function pausedInfoRows(machine: CloudMachine, t: Translate, now: number = Date.now()): ChatMenuItem[] {
   const rows: ChatMenuItem[] = [
     { key: "machinePaused", label: t("chatMenu.machinePausedInfo"), icon: "agent.paused", disabled: true },
   ];
   if (machine.evictAt !== undefined) {
     const language = currentLanguage() || globalThis.navigator?.language || "en";
-    const date = intl.DateTimeFormat(language, { dateStyle: "medium" }).format(new Date(machine.evictAt));
+    const date = intl.DateTimeFormat(language, EVICT_DATE_FORMAT).format(new Date(machine.evictAt));
     const soon = machine.evictAt - now <= EVICT_WARN_MS;
     rows.push({
       key: "machineEvicts",

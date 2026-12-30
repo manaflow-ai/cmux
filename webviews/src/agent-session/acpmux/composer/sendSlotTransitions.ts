@@ -154,7 +154,8 @@ const MORPHS: SlotMorphSet["morphs"] = {
 };
 
 const no = (why: string): StateRow => ({ reachable: false, why });
-const yes = (why: string, morph?: SlotTransition): StateRow => ({ reachable: true, why, ...(morph ? { morph } : {}) });
+const yes = (why: string, morph?: SlotTransition): StateRow =>
+  morph ? { reachable: true, why, morph } : { reachable: true, why };
 
 /// Every ordered pair of states: can it happen, and does it take its own morph.
 const STATES: SlotMorphSet["states"] = {

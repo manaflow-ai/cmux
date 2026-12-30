@@ -10,6 +10,13 @@ final class AppSceneSliderNSView: AppSceneNodeNSView {
     private let slider = TrackingSlider()
     /// The last value sent or shown, so a drag sends each snapped value once.
     private var shown: Double = 0
+    struct SliderHeightKey: Equatable {
+        let controlSize: NSControl.ControlSize
+        let scale: CGFloat
+    }
+
+    private(set) var cachedSliderHeight: (key: SliderHeightKey, height: CGFloat)?
+    private(set) var appliedTrackFillColor: CGColor?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -26,34 +33,55 @@ final class AppSceneSliderNSView: AppSceneNodeNSView {
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        slider.minValue = range.lowerBound
-        slider.maxValue = range.upperBound
-        slider.isEnabled = node.flag("onChange") && !node.flag("disabled")
+        let currentRange = range
+        if slider.minValue != currentRange.lowerBound { slider.minValue = currentRange.lowerBound }
+        if slider.maxValue != currentRange.upperBound { slider.maxValue = currentRange.upperBound }
+        let enabled = node.flag("onChange") && !node.flag("disabled")
+        if slider.isEnabled != enabled { slider.isEnabled = enabled }
         if !slider.isDragging { showAppValue() }
     }
 
     /// Shows the app's value, snapped.
     private func showAppValue() {
-        shown = AppSceneSlider.snap(node.number("value") ?? range.lowerBound, range, step)
-        slider.doubleValue = shown
+        let currentRange = range
+        shown = AppSceneSlider.snap(node.number("value") ?? currentRange.lowerBound, currentRange, AppSceneSlider.step(node, currentRange))
+        if slider.doubleValue != shown { slider.doubleValue = shown }
     }
 
     @objc private func moved() {
         guard node.flag("onChange") else { return }
-        let snapped = AppSceneSlider.snap(slider.doubleValue, range, step)
+        let currentRange = range
+        let snapped = AppSceneSlider.snap(slider.doubleValue, currentRange, AppSceneSlider.step(node, currentRange))
         guard snapped != shown else { return }
         shown = snapped
         send("change", ["value": .number(snapped)])
     }
 
-    override func contentHeight(width: CGFloat) -> CGFloat { ceil(slider.fittingSize.height) }
-
-    override func layoutContent(in rect: CGRect) {
+    private func resolvedSliderHeight() -> CGFloat {
+        let key = SliderHeightKey(controlSize: slider.controlSize, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedSliderHeight, cached.key == key { return cached.height }
         let height = ceil(slider.fittingSize.height)
-        slider.frame = CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height).integral
+        cachedSliderHeight = (key, height)
+        return height
     }
 
-    override func paint() { slider.trackFillColor = Palette.textPrimary }
+    override func contentHeight(width: CGFloat) -> CGFloat { resolvedSliderHeight() }
+
+    override func layoutContent(in rect: CGRect) {
+        let height = resolvedSliderHeight()
+        let nextFrame = CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height).integral
+        if slider.frame != nextFrame { slider.frame = nextFrame }
+    }
+
+    override func paint() {
+        performWithTheme {
+            let color = Palette.textPrimary
+            let colorCG = color.cgColor
+            if appliedTrackFillColor == colorCG, slider.trackFillColor != nil { return }
+            slider.trackFillColor = color
+            appliedTrackFillColor = colorCG
+        }
+    }
 }
 
 /// An `NSSlider` that says when a drag runs: AppKit's `mouseDown` runs the whole tracking loop.

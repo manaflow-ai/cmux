@@ -10,6 +10,7 @@
 import { useLayoutEffect, useRef } from "react";
 import "./dropOverlay.css";
 import { createPortal } from "react-dom";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import { type DropOverlayState, landingDeadlineMs } from "./dropOverlayState";
 import { DROP_LABELS, dropHint } from "./dropOverlayModel";
@@ -44,36 +45,89 @@ export function DropOverlay({
       overlay.removeAttribute("data-target");
       return;
     }
+    // Read computed corner radius before mutating overlay styles to avoid a forced synchronous layout.
+    const radius = target.ownerDocument.defaultView?.getComputedStyle(target).borderTopLeftRadius;
     overlay.setAttribute("data-target", "composer");
     overlay.style.setProperty("--acpmux-drop-ring-x", `${to.left - from.left}px`);
     overlay.style.setProperty("--acpmux-drop-ring-y", `${to.top - from.top}px`);
     overlay.style.setProperty("--acpmux-drop-ring-w", `${to.width}px`);
     overlay.style.setProperty("--acpmux-drop-ring-h", `${to.height}px`);
-    // The ring follows the box's own corners (the chat's composer and New Tab's card differ).
-    const radius = target.ownerDocument.defaultView?.getComputedStyle(target).borderTopLeftRadius;
     if (radius && Number.parseFloat(radius) > 0) overlay.style.setProperty("--acpmux-drop-ring-radius", radius);
     else overlay.style.removeProperty("--acpmux-drop-ring-radius");
   }, [shown, landingTarget]);
   // The landing ends on the ring's fade, or when the fade is cancelled; a fade that never ends (a
-  // webview too busy or hidden to run it) ends at its deadline, so the ring never stays.
+  // webview too busy or hidden to run it) ends at its deadline, so the ring never stays. Hibernates
+  // the fallback timer while hidden and catches up immediately on reveal.
   useLayoutEffect(() => {
     const element = sheet.current;
     if (!landing || !element) return;
-    const view = element.ownerDocument.defaultView;
-    const end = (event: Event) => {
-      if (event.target === element) onLanded();
-    };
-    element.addEventListener("animationend", end);
-    element.addEventListener("animationcancel", end);
+    const doc = element.ownerDocument;
+    const view = doc.defaultView;
     const style = view?.getComputedStyle(element);
     const deadline = landingDeadlineMs(style?.animationName ?? "none", style?.animationDuration ?? "");
     // No animation runs (the app's animations off): nothing will end it, so it ends now.
-    if (deadline === null) onLanded();
-    const timer = deadline === null || !view ? undefined : view.setTimeout(onLanded, deadline);
-    return () => {
+    if (deadline === null) {
+      onLanded();
+      return;
+    }
+    let timer: number | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        view?.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimer();
+      unsubscribe();
       element.removeEventListener("animationend", end);
       element.removeEventListener("animationcancel", end);
-      if (timer !== undefined) view?.clearTimeout(timer);
+      onLanded();
+    };
+    const end = (event: Event) => {
+      if (event.target === element) finish();
+    };
+    element.addEventListener("animationend", end);
+    element.addEventListener("animationcancel", end);
+    if (view) {
+      const start = Date.now();
+      const dueAt = start + deadline;
+      const arm = (now: number) => {
+        if (done || timer !== undefined) return;
+        const left = dueAt - now;
+        if (left <= 0) {
+          finish();
+          return;
+        }
+        // timeout: drop overlay landing fade fallback; hibernates while hidden.
+        timer = view.setTimeout(() => {
+          timer = undefined;
+          if (done) return;
+          const nowAt = Date.now();
+          if (dueAt - nowAt > 0) {
+            arm(nowAt);
+            return;
+          }
+          finish();
+        }, left);
+      };
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clearTimer();
+        else arm(Date.now());
+      }, doc);
+      if (!isPageHidden(doc)) arm(start);
+    }
+    return () => {
+      done = true;
+      clearTimer();
+      unsubscribe();
+      element.removeEventListener("animationend", end);
+      element.removeEventListener("animationcancel", end);
     };
   }, [landing, onLanded]);
   if (state.phase === "hidden") return null;

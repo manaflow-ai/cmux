@@ -202,10 +202,14 @@ impl Hub {
                 }
                 // A compacted old failure can retain only lastTurn. Once no matching turn
                 // can still finish, preserve that failure instead of returning a success.
-                if let Some(last) = session.read_meta(|m| m.last_turn.clone()).filter(|last| {
-                    last.get("promptId").and_then(Value::as_str) == Some(prompt_id)
-                        && last.get("status").and_then(Value::as_str) == Some("failed")
-                }) {
+                if let Some(last) = session
+                    .read_meta(|m| m.last_turn.clone())
+                    .map(|t| t.to_value())
+                    .filter(|last| {
+                        last.get("promptId").and_then(Value::as_str) == Some(prompt_id)
+                            && last.get("status").and_then(Value::as_str) == Some("failed")
+                    })
+                {
                     return persisted_outcome(result, last);
                 }
                 return Ok(result);
@@ -849,7 +853,7 @@ impl Hub {
         session: &Session,
         prompt_id: &str,
     ) -> Option<(Result<Value, RpcError>, Option<Value>)> {
-        let last = session.read_meta(|m| m.last_turn.clone());
+        let last = session.read_meta(|m| m.last_turn.clone()).map(|t| t.to_value());
         let last = last.filter(|l| l.get("promptId").and_then(Value::as_str) == Some(prompt_id))?;
         let result = json!({
             "stopReason": last.get("stopReason").cloned().unwrap_or(Value::Null),

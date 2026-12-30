@@ -1,9 +1,9 @@
-public import CmuxNextProcessEnvironment
+public import CmuxNextCompat
 public import Foundation
 
-public typealias ProcessResult = CmuxNextProcessEnvironment.ProcessResult
-public typealias PipeOutput = CmuxNextProcessEnvironment.PipeOutput
-package typealias ProcessBox = CmuxNextProcessEnvironment.ProcessBox
+public typealias ProcessResult = CmuxNextCompat.ProcessResult
+public typealias PipeOutput = CmuxNextCompat.PipeOutput
+package typealias ProcessBox = CmuxNextCompat.ProcessBox
 
 /// Runs a child process off the main actor via ``ChildProcessRunner``, mapping ``ProcessRunnerError``
 /// to ``DaemonError`` so daemon callers and tests keep exact error types.

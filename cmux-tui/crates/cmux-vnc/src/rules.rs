@@ -23,16 +23,17 @@ pub struct Address {
 /// any path or query is dropped. `None`: not an address.
 pub fn parse_address(raw: &str) -> Option<Address> {
     let mut text = raw.trim();
-    if text.get(..6).is_some_and(|scheme| scheme.eq_ignore_ascii_case("vnc://")) {
-        text = &text[6..];
+    if let Some(scheme) = text.get(..6)
+        && scheme.eq_ignore_ascii_case("vnc://")
+    {
+        text = text.get(6..)?;
     }
     if let Some(cut) = text.find(['/', '?']) {
-        text = &text[..cut];
+        text = text.get(..cut)?;
     }
     let (mut username, mut password) = (None, None);
-    if let Some(at) = text.rfind('@') {
-        let info = &text[..at];
-        text = &text[at + 1..];
+    if let Some((info, host_part)) = text.rsplit_once('@') {
+        text = host_part;
         match info.split_once(':') {
             Some((user, pass)) => {
                 username = percent_decode(user);
@@ -46,50 +47,63 @@ pub fn parse_address(raw: &str) -> Option<Address> {
     if text.is_empty() {
         return None;
     }
-    let address = |host: &str, port: u16| Address {
-        host: host.to_owned(),
-        port,
-        username: username.clone(),
-        password: password.clone(),
-    };
-    if let Some(rest) = text.strip_prefix('[')
+    let (host, port) = if let Some(rest) = text.strip_prefix('[')
         && let Some((host, tail)) = rest.split_once(']')
     {
         let port = match tail.strip_prefix(':') {
             Some(raw) => raw.parse::<u16>().ok()?,
             None => BASE_PORT,
         };
-        return (!host.is_empty()).then(|| address(host, port));
-    }
-    if let Some((host, raw)) = text.split_once("::") {
-        let port = raw.parse::<u16>().ok()?;
-        return (!host.is_empty()).then(|| address(host, port));
-    }
-    if let Some((host, raw)) = text.rsplit_once(':') {
-        let value: i64 = raw.parse().ok()?;
-        if host.is_empty() || !(0..=65535).contains(&value) {
+        if host.is_empty() {
             return None;
         }
-        let port = if value < 100 { BASE_PORT as i64 + value } else { value };
-        return Some(address(host, port as u16));
+        (host, port)
+    } else if let Some((host, raw)) = text.split_once("::") {
+        let port = raw.parse::<u16>().ok()?;
+        if host.is_empty() {
+            return None;
+        }
+        (host, port)
+    } else if let Some((host, raw)) = text.rsplit_once(':') {
+        let value = raw.parse::<u16>().ok()?;
+        if host.is_empty() {
+            return None;
+        }
+        let port = if value < 100 { BASE_PORT.saturating_add(value) } else { value };
+        (host, port)
+    } else {
+        (text, BASE_PORT)
+    };
+    Some(Address { host: host.to_owned(), port, username, password })
+}
+
+const fn hex_val(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte.saturating_sub(b'0')),
+        b'a'..=b'f' => Some(byte.saturating_sub(b'a').saturating_add(10)),
+        b'A'..=b'F' => Some(byte.saturating_sub(b'A').saturating_add(10)),
+        _ => None,
     }
-    Some(address(text, BASE_PORT))
 }
 
 /// Foundation's `removingPercentEncoding`: `None` for a bad escape or bytes
 /// that are not UTF-8.
 fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return Some(text.to_owned());
+    }
     let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
+    let mut i = 0usize;
     while let Some(&byte) = bytes.get(i) {
         if byte == b'%' {
-            let hex = text.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
+            let hi = hex_val(*bytes.get(i.checked_add(1)?)?)?;
+            let lo = hex_val(*bytes.get(i.checked_add(2)?)?)?;
+            out.push((hi << 4) | lo);
+            i = i.saturating_add(3);
         } else {
             out.push(byte);
-            i += 1;
+            i = i.saturating_add(1);
         }
     }
     String::from_utf8(out).ok()
@@ -116,7 +130,8 @@ pub fn character_keysym(character: &str) -> u32 {
 
 /// F1 to F24, clamped.
 pub fn function_keysym(number: i64) -> u32 {
-    0xFFBE + (number.clamp(1, 24) - 1) as u32
+    let offset = u32::try_from(number.clamp(1, 24).saturating_sub(1)).unwrap_or(0);
+    0xFFBE_u32.saturating_add(offset)
 }
 
 /// The keysym of a physical key by USB HID usage (keyboard page 7, as
@@ -129,13 +144,19 @@ pub fn hid_keysym(usage: u32) -> Option<u32> {
     }
     let id = usage & 0xFFFF;
     Some(match id {
-        0x04..=0x1D => 0x61 + id - 0x04,
-        0x1E..=0x26 => 0x31 + id - 0x1E,
+        0x04..=0x1D => 0x61_u32.saturating_add(id.saturating_sub(0x04)),
+        0x1E..=0x26 => 0x31_u32.saturating_add(id.saturating_sub(0x1E)),
         0x27 => 0x30,
-        0x3A..=0x45 => function_keysym(i64::from(id - 0x3A) + 1),
-        0x68..=0x73 => function_keysym(i64::from(id - 0x68) + 13),
-        0x59..=0x61 => 0xFFB1 + id - 0x59,
-        _ => return HID_TABLE.iter().find(|(key, _)| *key == id).map(|(_, sym)| *sym),
+        0x3A..=0x45 => function_keysym(i64::from(id.saturating_sub(0x3A)).saturating_add(1)),
+        0x68..=0x73 => function_keysym(i64::from(id.saturating_sub(0x68)).saturating_add(13)),
+        0x59..=0x61 => 0xFFB1_u32.saturating_add(id.saturating_sub(0x59)),
+        _ => {
+            return HID_TABLE
+                .binary_search_by_key(&id, |&(key, _)| key)
+                .ok()
+                .and_then(|idx| HID_TABLE.get(idx))
+                .map(|&(_, sym)| sym);
+        }
     })
 }
 
@@ -238,17 +259,19 @@ pub fn server_chosen_security(word: u32, has_username: bool) -> Result<u8, Refus
         1 => Ok(security::NONE),
         2 if has_username => Err(Refusal::CredentialsRequired),
         2 => Ok(security::VNC),
-        other => Err(Refusal::NoSupportedSecurityType(vec![other as u8])),
+        other => {
+            let [low, ..] = other.to_le_bytes();
+            Err(Refusal::NoSupportedSecurityType(vec![low]))
+        }
     }
 }
 
 /// The server's minor version from its 12-byte banner (`RFB 003.008\n`;
 /// Apple sends 003.889), or `None` for anything that is not RFB 3.x.
 pub fn server_minor(banner: &[u8]) -> Option<u32> {
-    let text = String::from_utf8_lossy(banner);
-    let rest = text.strip_prefix("RFB 003.")?;
-    let digits: String = rest.chars().take(3).collect();
-    digits.parse().ok()
+    let rest = banner.strip_prefix(b"RFB 003.")?;
+    let head = rest.get(..rest.len().min(3))?;
+    std::str::from_utf8(head).ok()?.parse().ok()
 }
 
 /// The minor this client answers with: 8 for any 8 or later, 7 for 7, else 3.

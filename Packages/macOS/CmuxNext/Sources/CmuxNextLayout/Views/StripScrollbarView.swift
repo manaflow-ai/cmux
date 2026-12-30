@@ -15,6 +15,31 @@ import QuartzCore
 /// Chromium page under it (a child window above every view) leaves the thumb
 /// showing and its clicks to the bar (cx-6so.44).
 final class StripScrollbarView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct ThumbLayoutKey: Equatable {
+        let frame: CGRect
+        let thickness: CGFloat
+    }
+
     struct Input: Equatable {
         var mode: StripScrollbarMode
         /// The track in this view's superview, full hit band height.
@@ -43,7 +68,15 @@ final class StripScrollbarView: NSView {
     private let hideTimer: DemandTimer
     /// The window whose overlay host holds this bar's occluder.
     private weak var occludedWindow: NSWindow?
+    private weak var appliedOccluderHost: WindowOverlayHost?
     private var occluderID: String { "strip-scrollbar-\(ObjectIdentifier(self).hashValue)" }
+    private var appliedThumbLayoutKey: ThumbLayoutKey?
+    private var appliedThemeKey: ThemeKey?
+    private var hasAppliedOccluder = false
+    private var appliedOccluderRect: CGRect?
+    var onLayoutThumb: (@MainActor () -> Void)?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onSyncOccluder: (@MainActor () -> Void)?
 
     /// Idle time before `auto` fades out.
     static let idleDelay: Duration = .milliseconds(1200)
@@ -123,11 +156,15 @@ final class StripScrollbarView: NSView {
         guard let rect = thumbRect else { return }
         let thickness = isHovered || drag != nil ? Self.hoverThickness : Self.thickness
         let frame = CGRect(x: rect.minX, y: bounds.height - thickness - Metrics.space1, width: rect.width, height: thickness)
+        let key = ThumbLayoutKey(frame: frame, thickness: thickness)
+        if appliedThumbLayoutKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        thumb.frame = frame
-        thumb.cornerRadius = thickness / 2
+        if thumb.frame != frame { thumb.frame = frame }
+        if thumb.cornerRadius != thickness / 2 { thumb.cornerRadius = thickness / 2 }
         CATransaction.commit()
+        appliedThumbLayoutKey = key
+        onLayoutThumb?()
     }
 
     /// Shows the thumb and schedules the `auto` fade-out.
@@ -154,8 +191,15 @@ final class StripScrollbarView: NSView {
     }
 
     private func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
+        let alpha: CGFloat = isHovered || drag != nil ? 0.7 : 0.5
         performWithTheme {
-            thumb.backgroundColor = Palette.textTertiary.withAlphaComponent(isHovered || drag != nil ? 0.7 : 0.5).cgColor
+            let color = Palette.textTertiary.withAlphaComponent(alpha)
+            let key = ColorKey(color).map { ThemeKey(color: $0, scale: scale) }
+            if let key, appliedThemeKey == key { return }
+            thumb.backgroundColor = color.cgColor
+            appliedThemeKey = key
+            onApplyColors?()
         }
     }
 
@@ -172,6 +216,7 @@ final class StripScrollbarView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applyColors()
         syncOccluder()
     }
 
@@ -182,12 +227,26 @@ final class StripScrollbarView: NSView {
         let rect = isShown && !isHiddenOrHasHiddenAncestor ? thumbRect.map { convert($0, to: nil) } : nil
         // A window in deallocation counts as none: a weak reference to it aborts the runtime.
         let window = self.window.flatMap { $0.isBeingDeallocated ? nil : $0 }
-        if let old = occludedWindow, old !== window {
+        let host = window.flatMap(WindowOverlayHost.existingHost(for:))
+        if occludedWindow === window, appliedOccluderHost === host, hasAppliedOccluder, appliedOccluderRect == rect {
+            return
+        }
+        if let oldHost = appliedOccluderHost, oldHost !== host {
+            oldHost.setOccluder(id: occluderID, rect: nil)
+        } else if let old = occludedWindow, old !== window {
             WindowOverlayHost.existingHost(for: old)?.setOccluder(id: occluderID, rect: nil)
         }
         occludedWindow = window
-        guard let window else { return }
-        WindowOverlayHost.existingHost(for: window)?.setOccluder(id: occluderID, rect: rect)
+        appliedOccluderHost = host
+        guard let host else {
+            hasAppliedOccluder = false
+            appliedOccluderRect = nil
+            return
+        }
+        hasAppliedOccluder = true
+        appliedOccluderRect = rect
+        host.setOccluder(id: occluderID, rect: rect)
+        onSyncOccluder?()
     }
 
     override func viewDidChangeEffectiveAppearance() {

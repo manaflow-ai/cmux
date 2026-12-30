@@ -135,20 +135,20 @@ impl Rollout {
 
     /// Why this host waits, for the reader's status line, or `None` when it takes the build.
     pub fn held_back(self, host: Option<&str>, build: &str) -> Option<String> {
-        if self.takes(host, build) {
+        if self.pct >= 100 {
             return None;
         }
-        Some(match host.filter(|h| !h.is_empty()) {
-            None => format!(
+        let Some(h) = host.filter(|h| !h.is_empty()) else {
+            return Some(format!(
                 "staged rollout at {}%: this host has no id, so it waits for 100%",
                 self.pct
-            ),
-            Some(h) => format!(
-                "staged rollout at {}%: this host's bucket for {build} is {}",
-                self.pct,
-                bucket(h, build)
-            ),
-        })
+            ));
+        };
+        let b = bucket(h, build);
+        if b < self.pct {
+            return None;
+        }
+        Some(format!("staged rollout at {}%: this host's bucket for {build} is {b}", self.pct))
     }
 }
 

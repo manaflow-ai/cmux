@@ -4,7 +4,7 @@
 // attempt, and nothing shifts when the banner goes); when the app takes the link it stays with "Continue in
 // browser", and with no app it goes by itself.
 import "./guest.css";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../acpmux/i18n";
 import { APP_OPEN_WAIT_MS, type AppOpenWindow, tryOpenApp } from "./appLink";
 
@@ -22,7 +22,9 @@ export function OpenInApp({ appUrl, onContinue, win, waitMs = APP_OPEN_WAIT_MS }
   const t = useT();
   const [opened, setOpened] = useState(false);
   const continued = useRef(onContinue);
-  continued.current = onContinue;
+  useLayoutEffect(() => {
+    continued.current = onContinue;
+  });
   useEffect(() => {
     const controller = new AbortController();
     void tryOpenApp(win ?? (window as unknown as AppOpenWindow), appUrl, waitMs, controller.signal).then((took) => {

@@ -48,7 +48,8 @@ pub fn revision(value: Option<&Value>) -> Option<u64> {
                 return Some(u);
             }
             let f = n.as_f64()?;
-            ((0.0..1.8e19).contains(&f) && f.round() == f).then_some(f as u64)
+            ((0.0..1.8e19).contains(&f) && f.round() == f)
+                .then(|| crate::ops::f64_to_u64_saturating(f))
         }
         _ => None,
     }
@@ -115,7 +116,7 @@ pub fn inbox_page(req: PageRequest) -> PageReply {
             entries.push(entry);
         }
     }
-    let pages = req.pages + 1;
+    let pages = req.pages.saturating_add(1);
     let next_cursor = match page.next_cursor {
         Some(next) if Some(&next) != req.cursor.as_ref() && pages < INBOX_PAGES => Some(next),
         _ => None,
@@ -284,7 +285,7 @@ pub fn hydrate(req: HydrateRequest) -> HydrateReply {
     }
     let room = HYDRATION_WIDTH.saturating_sub(state.workers);
     let start = room.min(u32::try_from(state.queue.len()).unwrap_or(u32::MAX));
-    state.workers += start;
+    state.workers = state.workers.saturating_add(start);
     HydrateReply { state, start }
 }
 
@@ -349,8 +350,8 @@ pub fn masked(contact: &Contact) -> String {
             if !(11..=15).contains(&count) || !digits.chars().all(|c| c.is_ascii_digit()) {
                 return "***".to_owned();
             }
-            let country: String = digits.chars().take(count - 10).collect();
-            let last: String = digits.chars().skip(count - 4).collect();
+            let country: String = digits.chars().take(count.saturating_sub(10)).collect();
+            let last: String = digits.chars().skip(count.saturating_sub(4)).collect();
             format!("+{country} *** *** {last}")
         }
     }

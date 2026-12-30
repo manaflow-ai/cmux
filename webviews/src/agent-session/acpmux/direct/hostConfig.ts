@@ -74,38 +74,38 @@ export function newSessionParams(
       mcpServers: [],
       _meta: { acpmux: { harness: harness ?? host.adopt.harness, adopt: host.adopt } },
     };
-  return {
-    ...(host.cwd ? { cwd: host.cwd } : {}),
+  const acpmuxMeta: Record<string, unknown> = { harness };
+  if (host.peer) {
+    acpmuxMeta.peer = host.peer;
+    if (cloudRegistryId) acpmuxMeta.cloudRegistryId = cloudRegistryId;
+  }
+  // The model the page showed, for a chat on another machine (acpmux `model_request`).
+  if (model) acpmuxMeta.model = model;
+  // Do not work in a project: the host starts the chat in its agent-home folder, not the
+  // workspace's (AcpmuxPathPolicy), and strips this before acpmux sees it.
+  if (noProject) acpmuxMeta.noProject = true;
+  // Read-only in a folder the person declined (acpmux hub/restricted.rs).
+  if (restricted) acpmuxMeta.restricted = true;
+  // The person's place pick was Auto: with no room anywhere acpmux may wait for a machine
+  // being added (hub/admission.rs). An explicit This Mac or machine never sends it.
+  if (autoPlace) acpmuxMeta.autoPlace = true;
+  const params: Record<string, unknown> = {
     mcpServers: [],
-    // The folders the chat sees beside its own (extraFolders.ts, cmux#32811): the machine's own
-    // paths, never its cwd; left out for none.
-    ...(additionalDirectories?.length ? { additionalDirectories: [...additionalDirectories] } : {}),
-    _meta: {
-      acpmux: {
-        harness,
-        ...(host.peer ? { peer: host.peer } : {}),
-        ...(host.peer && cloudRegistryId ? { cloudRegistryId } : {}),
-        // The model the page showed, for a chat on another machine (acpmux `model_request`).
-        ...(model ? { model } : {}),
-        // Do not work in a project: the host starts the chat in its agent-home folder, not the
-        // workspace's (AcpmuxPathPolicy), and strips this before acpmux sees it.
-        ...(noProject ? { noProject: true } : {}),
-        // Read-only in a folder the person declined (acpmux hub/restricted.rs).
-        ...(restricted ? { restricted: true } : {}),
-        // The person's place pick was Auto: with no room anywhere acpmux may wait for a machine
-        // being added (hub/admission.rs). An explicit This Mac or machine never sends it.
-        ...(autoPlace ? { autoPlace: true } : {}),
-      },
-    },
+    _meta: { acpmux: acpmuxMeta },
   };
+  if (host.cwd) params.cwd = host.cwd;
+  // The folders the chat sees beside its own (extraFolders.ts, cmux#32811): the machine's own
+  // paths, never its cwd; left out for none.
+  if (additionalDirectories?.length) params.additionalDirectories = [...additionalDirectories];
+  return params;
 }
 
 export function liveDetails(details: unknown): { canFork: boolean; command?: string } {
-  const d = details && typeof details === "object" ? (details as Record<string, unknown>) : {};
-  return {
-    canFork: d.canFork === true,
-    ...(typeof d.command === "string" && d.command ? { command: d.command } : {}),
-  };
+  if (!details || typeof details !== "object") return { canFork: false };
+  const d = details as Record<string, unknown>;
+  const out: { canFork: boolean; command?: string } = { canFork: d.canFork === true };
+  if (typeof d.command === "string" && d.command) out.command = d.command;
+  return out;
 }
 
 /** True when a `session/new` result resumed `adopt`. A daemon without adopt ignores the request

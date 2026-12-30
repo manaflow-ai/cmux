@@ -7,6 +7,7 @@ use crate::frame_guard::{FrameGuard, keyframe_max_bytes, next_keyframe_floor};
 use crate::spend_ceiling::SpendCeiling;
 use crate::{H264Encoder, I420, Res};
 
+mod convert;
 mod surface;
 use std::ffi::c_void;
 use std::os::raw::{c_int, c_long};
@@ -638,24 +639,16 @@ extern "C" fn on_output(
         }
         let block = CMSampleBufferGetDataBuffer(sb);
         let len = CMBlockBufferGetDataLength(block);
-        let mut avcc = vec![0u8; len];
-        if CMBlockBufferCopyDataBytes(block, 0, len, avcc.as_mut_ptr().cast()) != 0 {
+        let base = out.annexb.len();
+        out.annexb.resize(base.saturating_add(len), 0);
+        if CMBlockBufferCopyDataBytes(block, 0, len, out.annexb.as_mut_ptr().add(base).cast()) != 0
+        {
+            out.annexb.truncate(base);
             out.status = -1;
             return;
         }
-        // Length-prefixed (4 bytes, big-endian) NAL units to Annex-B start codes.
-        let mut at = 0usize;
-        while at + 4 <= avcc.len() {
-            let n =
-                u32::from_be_bytes([avcc[at], avcc[at + 1], avcc[at + 2], avcc[at + 3]]) as usize;
-            at += 4;
-            if at + n > avcc.len() {
-                break;
-            }
-            out.annexb.extend_from_slice(&[0, 0, 0, 1]);
-            out.annexb.extend_from_slice(&avcc[at..at + n]);
-            at += n;
-        }
+        let valid = out.annexb.get_mut(base..).map_or(0, convert::avcc_to_annexb_in_place);
+        out.annexb.truncate(base.saturating_add(valid));
     }
 }
 
@@ -1222,12 +1215,16 @@ impl VideoToolbox {
             }
             let uv = CVPixelBufferGetBaseAddressOfPlane(self.pixel_buffer, 1);
             let uvs = CVPixelBufferGetBytesPerRowOfPlane(self.pixel_buffer, 1);
-            for row in 0..(h / 2).min(pic.u.len() / cw.max(1)) {
-                let dst = uv.add(row * uvs);
-                for col in 0..(w / 2) {
-                    *dst.add(2 * col) = pic.u[row * cw + col];
-                    *dst.add(2 * col + 1) = pic.v[row * cw + col];
-                }
+            let (copy_cw, dst_w) = (w / 2, (w / 2).saturating_mul(2));
+            let rows = (h / 2).min(pic.u.len() / cw.max(1)).min(pic.v.len() / cw.max(1));
+            for row in 0..rows {
+                let off = row.saturating_mul(cw);
+                let end = off.saturating_add(copy_cw);
+                let (Some(u_row), Some(v_row)) = (pic.u.get(off..end), pic.v.get(off..end)) else {
+                    break;
+                };
+                let dst = std::slice::from_raw_parts_mut(uv.add(row.saturating_mul(uvs)), dst_w);
+                convert::interleave_chroma_row(u_row, v_row, dst);
             }
             CVPixelBufferUnlockBaseAddress(self.pixel_buffer, 0);
         }

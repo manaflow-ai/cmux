@@ -1,4 +1,4 @@
-package import CmuxNextCloud
+package import CmuxNextCompat
 package import Foundation
 
 /// The feed's own calls on the cmux API Worker (`POST /v1/ops` and `/v1/read`): the daemon's `cloud.owner.op`
@@ -34,15 +34,15 @@ package nonisolated struct FeedOwnerCall: Sendable {
         }
     }
 
-    let daemon: CloudDaemon
-    let configuration: CloudConfiguration
+    let daemon: any CloudOwnerDaemonCalling
+    let configuration: any CloudOwnerCallConfiguration
     let clientVersion: String?
 
     /// `credential` is the bearer (the Stack session or an install token); `team` the `x-cmux-team` (nil: none);
     /// `clientVersion` goes as `x-cmux-client-version` (the app's version, no secret). `run`: a test's child.
-    package init(baseURL: URL, credential: @escaping Credential, team: String? = nil, configuration: CloudConfiguration,
-         machineIO: CloudMachineIO?, clientVersion: String? = nil, run: Run? = nil) {
-        daemon = .owner(baseURL: baseURL, credential: credential, teamID: { team }, machineIO: machineIO, run: run)
+    package init(baseURL: URL, credential: @escaping Credential, team: String? = nil, configuration: any CloudOwnerCallConfiguration,
+         machineIO: (any CloudOwnerMachineIOProviding)?, clientVersion: String? = nil, run: Run? = nil) {
+        daemon = configuration.makeOwnerDaemon(baseURL: baseURL, credential: credential, teamID: { team }, machineIO: machineIO, run: run)
         self.configuration = configuration
         self.clientVersion = clientVersion
     }
@@ -78,14 +78,15 @@ package nonisolated struct FeedOwnerCall: Sendable {
     }
 
     @concurrent private func send(_ route: Route, json text: String) async throws -> Reply {
-        try configuration.buildSpace.check()
+        try configuration.checkOwnerBuildSpace()
         var args: [String: any Sendable] = ["route": route.rawValue, "body_json": text]
         if let clientVersion, !clientVersion.isEmpty { args["client_version"] = clientVersion }
         let data: Data
         do {
-            data = try await daemon.daemon("owner.op", args, timeout: Self.bound)
-        } catch CloudAPIError.notSignedIn {
-            throw FeedServiceError.signedOut
+            data = try await daemon.ownerOp(args, timeout: Self.bound)
+        } catch {
+            if daemon.isNotSignedInError(error) { throw FeedServiceError.signedOut }
+            throw error
         }
         guard let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let status = answer["status"] as? Int else { throw FeedServiceError.badReply }

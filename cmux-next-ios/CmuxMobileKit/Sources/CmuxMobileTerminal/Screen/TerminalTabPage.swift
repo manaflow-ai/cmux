@@ -490,6 +490,7 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // window (I24: the keyboard rose and fell during the slide).
         // A settled page has its dock, whatever the zoom left (`TerminalZoomDock`): an alpha, never a
         // first responder change.
+        controller.setBlankWatchInteractive(isInteractive)
         if isInteractive { controller.zoomDock(.takesInput) }
         home.inPass = true
         defer { home.inPass = false }

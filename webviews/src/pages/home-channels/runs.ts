@@ -19,6 +19,8 @@ export interface RunEntry {
 
 const MAX_RUNS = 400;
 const MAX_REPLIED = 20_000;
+const EMPTY_STEPS: readonly HomeRunStep[] = [];
+const NOOP = () => {};
 /** A running run with no write for this long stopped answering (its agent crashed or lost the
  * owner): it shows as stalled and no longer makes its Chief look working. */
 export const STALE_RUN_MS = 30 * 60_000;
@@ -57,11 +59,15 @@ export class RunBook {
   /** The one answer row currently chosen for each run (a report must not render twice). */
   private readonly runAnswers = new Map<string, string | undefined>();
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private version = 0;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   getVersion = (): number => this.version;
@@ -107,7 +113,8 @@ export class RunBook {
   /** Messages the page loaded or was sent: a run whose reply arrived leaves its live place. */
   noteMessages(messages: readonly HomeMessage[]): void {
     let changed = false;
-    for (const message of messages) {
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i]!;
       if (!message.clientMessageId) continue;
       const key = `${message.conversation}\0${message.clientMessageId}\0${message.author}`;
       if (this.replied.has(key)) continue;
@@ -145,7 +152,17 @@ export class RunBook {
       const message = messages[i]!;
       if (message.clientMessageId && agents.has(message.author)) keys.add(message.clientMessageId);
     }
-    return keys.size <= 200 ? [...keys] : [...keys].slice(-200);
+    if (keys.size <= 200) return [...keys];
+    const out: string[] = [];
+    let skip = keys.size - 200;
+    for (const key of keys) {
+      if (skip > 0) {
+        skip -= 1;
+        continue;
+      }
+      out.push(key);
+    }
+    return out;
   }
 
   /** Runs of a conversation still working (a Chief's live state); a stalled run is not. */
@@ -208,7 +225,10 @@ export class RunBook {
     let changed = false;
     // Some Cloud owners expose neither revision nor update time. Only a fresh summary lookup
     // invalidates those cached steps; live events and repeated card loads do not trigger retries.
-    for (const run of runs) changed = this.put(run, [], false, run.rev === 0 && run.updatedAt === 0) || changed;
+    for (let i = 0; i < runs.length; i += 1) {
+      const run = runs[i]!;
+      changed = this.put(run, EMPTY_STEPS, false, run.rev === 0 && run.updatedAt === 0) || changed;
+    }
     if (changed) this.bump();
   }
 
@@ -220,7 +240,10 @@ export class RunBook {
   /** One owner event per changed run. */
   apply(changes: readonly HomeRunChange[]): void {
     let changed = false;
-    for (const change of changes) changed = this.put(change.run, change.steps, false) || changed;
+    for (let i = 0; i < changes.length; i += 1) {
+      const change = changes[i]!;
+      changed = this.put(change.run, change.steps, false) || changed;
+    }
     if (changed) this.bump();
   }
 
@@ -310,7 +333,15 @@ export class RunBook {
 
   /** One loaded question anchors the run even when the first answer is outside the window. */
   private indexAnswer(key: string, run: HomeRun): boolean {
-    const asked = run.answers.find((id) => this.loadedMessages.has(`${run.conversation}\0${id}`)) ?? run.answers[0];
+    let asked: string | undefined;
+    for (let i = 0; i < run.answers.length; i += 1) {
+      const id = run.answers[i]!;
+      if (this.loadedMessages.has(`${run.conversation}\0${id}`)) {
+        asked = id;
+        break;
+      }
+    }
+    if (asked === undefined) asked = run.answers[0];
     const answer = asked ? `${run.conversation}\0${asked}` : undefined;
     const previous = this.runAnswers.get(key);
     if (previous === answer) return false;
@@ -379,13 +410,27 @@ export class RunBook {
 
   private bump(): void {
     this.version += 1;
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 }
 
 /** A row's run (its reply's run, or one run by id): re-renders only when that entry changes. */
 export function useRunEntry(book: RunBook | undefined, select: (book: RunBook) => RunEntry | undefined) {
-  const subscribe = useCallback((listener: () => void) => (book ? book.subscribe(listener) : () => {}), [book]);
+  const subscribe = useCallback((listener: () => void) => (book ? book.subscribe(listener) : NOOP), [book]);
   return useSyncExternalStore(subscribe, () => (book ? select(book) : undefined));
 }
 
@@ -395,7 +440,7 @@ export function useLiveRuns(
   message: HomeMessage,
   includeSilent = false,
 ): readonly RunEntry[] {
-  const subscribe = useCallback((listener: () => void) => (book ? book.subscribe(listener) : () => {}), [book]);
+  const subscribe = useCallback((listener: () => void) => (book ? book.subscribe(listener) : NOOP), [book]);
   const id = `${message.conversation}\0${message.id}\0${includeSilent}`;
   return useSyncExternalStore(subscribe, () =>
     liveKey(book, id, () => (book ? book.liveFor(message, includeSilent) : NONE)),

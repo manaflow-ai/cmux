@@ -158,7 +158,9 @@ fn first_prompt(session: &Value) -> Option<String> {
 fn date_ms(value: Option<&Value>) -> Option<i64> {
     match value? {
         Value::String(text) => text.trim().parse().ok(),
-        Value::Number(number) => number.as_i64().or_else(|| number.as_f64().map(|ms| ms as i64)),
+        Value::Number(number) => {
+            number.as_i64().or_else(|| number.as_f64().and_then(crate::time::f64_trunc_to_i64))
+        }
         _ => None,
     }
 }
@@ -170,15 +172,14 @@ fn folder(value: Option<&Value>) -> Option<String> {
         Some(rest) => {
             // `file:///c%3A/x` on Windows: drop the slash before a drive letter.
             let decoded = percent_decode(rest);
-            let bytes = decoded.as_bytes();
-            if bytes.len() >= 3
-                && bytes[0] == b'/'
-                && bytes[2] == b':'
-                && bytes[1].is_ascii_alphabetic()
-            {
-                decoded[1..].to_owned()
+            let is_win_drive = matches!(
+                decoded.as_bytes(),
+                [b'/', drive, b':', ..] if drive.is_ascii_alphabetic()
+            );
+            if is_win_drive {
+                decoded.get(1..).map(str::to_owned).unwrap_or_else(|| decoded.into_owned())
             } else {
-                decoded
+                decoded.into_owned()
             }
         }
         None => raw.to_owned(),
@@ -186,23 +187,28 @@ fn folder(value: Option<&Value>) -> Option<String> {
     (!path.is_empty()).then_some(path)
 }
 
-fn percent_decode(text: &str) -> String {
+fn percent_decode(text: &str) -> std::borrow::Cow<'_, str> {
     let bytes = text.as_bytes();
+    if memchr::memchr(b'%', bytes).is_none() {
+        return std::borrow::Cow::Borrowed(text);
+    }
     let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'%'
-            && let (Some(high), Some(low)) =
-                (bytes.get(at + 1).and_then(hex), bytes.get(at + 2).and_then(hex))
+    let mut at = 0usize;
+    while let Some(&byte) = bytes.get(at) {
+        if byte == b'%'
+            && let (Some(high), Some(low)) = (
+                bytes.get(at.saturating_add(1)).and_then(hex),
+                bytes.get(at.saturating_add(2)).and_then(hex),
+            )
         {
-            out.push(high * 16 + low);
-            at += 3;
+            out.push((high << 4) | low);
+            at = at.saturating_add(3);
             continue;
         }
-        out.push(bytes[at]);
-        at += 1;
+        out.push(byte);
+        at = at.saturating_add(1);
     }
-    String::from_utf8_lossy(&out).into_owned()
+    std::borrow::Cow::Owned(String::from_utf8_lossy(&out).into_owned())
 }
 
 fn hex(byte: &u8) -> Option<u8> {

@@ -66,10 +66,10 @@ impl<K: Ord + Copy, P: Clone> ReplayLog<K, P> {
     {
         let entry = self.streams.entry(stream).or_default();
         let sequence = entry.next;
-        entry.next += 1;
+        entry.next = entry.next.saturating_add(1);
         let size = payload.byte_len();
-        entry.bytes += size;
-        self.bytes += size;
+        entry.bytes = entry.bytes.saturating_add(size);
+        self.bytes = self.bytes.saturating_add(size);
         entry.unacked.push_back((sequence, payload));
         if last {
             entry.last = Some(sequence);
@@ -84,16 +84,16 @@ impl<K: Ord + Copy, P: Clone> ReplayLog<K, P> {
         P: ByteLen,
     {
         let Some(entry) = self.streams.get_mut(&stream) else { return 0 };
-        let mut freed = 0;
+        let mut freed = 0usize;
         while let Some((front, _)) = entry.unacked.front()
             && *front <= sequence
         {
             if let Some((_, payload)) = entry.unacked.pop_front() {
-                freed += payload.byte_len();
+                freed = freed.saturating_add(payload.byte_len());
             }
         }
-        entry.bytes -= freed;
-        self.bytes -= freed;
+        entry.bytes = entry.bytes.saturating_sub(freed);
+        self.bytes = self.bytes.saturating_sub(freed);
         if entry.last.is_some_and(|last| last <= sequence) {
             self.streams.remove(&stream);
         }
@@ -103,7 +103,7 @@ impl<K: Ord + Copy, P: Clone> ReplayLog<K, P> {
     /// Forget `stream` whole (the peer dropped it; nothing of it matters).
     pub fn forget(&mut self, stream: K) -> usize {
         let Some(entry) = self.streams.remove(&stream) else { return 0 };
-        self.bytes -= entry.bytes;
+        self.bytes = self.bytes.saturating_sub(entry.bytes);
         entry.bytes
     }
 
@@ -182,13 +182,14 @@ impl<K: Ord + Copy> Cursors<K> {
             }
             None => return Inbound::Unknown,
         };
+        let expected = cursor.saturating_add(1);
         if sequence <= *cursor {
             Inbound::Duplicate
-        } else if sequence == *cursor + 1 {
+        } else if sequence == expected {
             *cursor = sequence;
             Inbound::Deliver
         } else {
-            Inbound::Gap { expected: *cursor + 1 }
+            Inbound::Gap { expected }
         }
     }
 

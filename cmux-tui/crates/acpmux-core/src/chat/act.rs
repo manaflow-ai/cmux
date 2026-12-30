@@ -248,7 +248,7 @@ fn last_map_entry(file: &mut File) -> io::Result<Option<Value>> {
         return Ok(None);
     }
     let window = length.min(MAX_RAW_LINE_BYTES as u64);
-    file.seek(SeekFrom::Start(length - window))?;
+    file.seek(SeekFrom::Start(length.saturating_sub(window)))?;
     let mut bytes = vec![0; usize::try_from(window).map_err(io::Error::other)?];
     file.read_exact(&mut bytes)?;
     let end = if bytes.last().copied() == Some(b'\n') {
@@ -278,18 +278,20 @@ fn repair_torn_tail_inner(file: &mut File, cap: usize) -> io::Result<()> {
     if length == 0 {
         return Ok(());
     }
-    file.seek(SeekFrom::Start(length - 1))?;
+    file.seek(SeekFrom::Start(length.saturating_sub(1)))?;
     let mut last = [0u8; 1];
     file.read_exact(&mut last)?;
     if last[0] == b'\n' {
         return Ok(());
     }
     let window = length.min(cap as u64);
-    file.seek(SeekFrom::Start(length - window))?;
+    file.seek(SeekFrom::Start(length.saturating_sub(window)))?;
     let mut bytes = vec![0; usize::try_from(window).map_err(io::Error::other)?];
     file.read_exact(&mut bytes)?;
     if let Some(newline) = bytes.iter().rposition(|byte| *byte == b'\n') {
-        file.set_len(length - window + newline as u64 + 1)?;
+        file.set_len(
+            length.saturating_sub(window).saturating_add(newline as u64).saturating_add(1),
+        )?;
     } else {
         // A torn first line has no durable record and is cut to zero.
         file.set_len(0)?;

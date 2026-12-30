@@ -28,20 +28,29 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
 let surfaceKeys: string[] | null = null;
 /** Every surface's opacity key (each inherits the window's while unset). */
 export function surfaceOpacityKeys(): string[] {
-  surfaceKeys ??= [...rowsByKey.keys()].filter((key) => SURFACE_OPACITY.test(key));
+  if (surfaceKeys === null) {
+    const keys: string[] = [];
+    for (const key of rowsByKey.keys()) {
+      if (SURFACE_OPACITY.test(key)) keys.push(key);
+    }
+    surfaceKeys = keys;
+  }
   return surfaceKeys;
 }
 
 /** The states a preset puts the window and the surfaces in. */
 export function presetTargets(state: SettingsState, preset: AppearancePreset): KeyState[] {
-  return [
+  const out: KeyState[] = [
     { kind: "setting", key: MATERIAL_KEY, value: preset.material, customized: true },
     { kind: "setting", key: OPACITY_KEY, value: preset.opacity, customized: true },
-    ...surfaceOpacityKeys().flatMap((key) => {
-      const row = state.rows.get(key);
-      return row ? [{ kind: "setting" as const, key, value: row.default, customized: false }] : [];
-    }),
   ];
+  const keys = surfaceOpacityKeys();
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i]!;
+    const row = state.rows.get(key);
+    if (row) out.push({ kind: "setting", key, value: row.default, customized: false });
+  }
+  return out;
 }
 
 /** The preset the page's values match now, or null when the person's look is their own. */
@@ -49,9 +58,13 @@ export function activePreset(state: SettingsState): string | null {
   const opacity = state.rows.get(OPACITY_KEY);
   const material = state.rows.get(MATERIAL_KEY);
   if (!opacity?.customized || !material?.customized) return null;
-  if (surfaceOpacityKeys().some((key) => state.rows.get(key)?.customized)) return null;
-  const match = APPEARANCE_PRESETS.find(
-    (preset) => preset.opacity === opacity.value && preset.material === material.value,
-  );
-  return match?.id ?? null;
+  const keys = surfaceOpacityKeys();
+  for (let i = 0; i < keys.length; i += 1) {
+    if (state.rows.get(keys[i]!)?.customized) return null;
+  }
+  for (let i = 0; i < APPEARANCE_PRESETS.length; i += 1) {
+    const preset = APPEARANCE_PRESETS[i]!;
+    if (preset.opacity === opacity.value && preset.material === material.value) return preset.id;
+  }
+  return null;
 }

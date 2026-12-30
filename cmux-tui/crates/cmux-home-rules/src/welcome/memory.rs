@@ -206,7 +206,7 @@ pub fn reload_calls(trail: &[String]) -> Vec<Call> {
 pub fn open_trail(trail: &[String], name: &str) -> Vec<String> {
     let mut next = trail.to_vec();
     match next.iter().position(|n| n == name) {
-        Some(k) => next.truncate(k + 1),
+        Some(k) => next.truncate(k.saturating_add(1)),
         None => next.push(name.to_string()),
     }
     next

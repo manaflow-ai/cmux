@@ -32,17 +32,39 @@ export interface Presence {
 
 /// The longest transition on `element`, delay included, in milliseconds (0 when none runs: motion
 /// off, a test document).
+function parseCssTime(raw: string): number {
+  const text = raw.trim();
+  const number = Number.parseFloat(text);
+  if (!Number.isFinite(number)) return 0;
+  return text.endsWith("ms") ? number : number * 1000;
+}
+
+function parseCssTimes(value: string): number[] {
+  const out: number[] = [];
+  let start = 0;
+  while (true) {
+    const comma = value.indexOf(",", start);
+    if (comma < 0) {
+      out.push(parseCssTime(value.slice(start)));
+      break;
+    }
+    out.push(parseCssTime(value.slice(start, comma)));
+    start = comma + 1;
+  }
+  return out;
+}
+
 function transitionMs(element: HTMLElement): number {
   const style = getComputedStyle(element);
-  const times = (value: string) =>
-    value.split(",").map((part) => {
-      const text = part.trim();
-      const number = Number.parseFloat(text);
-      if (!Number.isFinite(number)) return 0;
-      return text.endsWith("ms") ? number : number * 1000;
-    });
-  const durations = times(style.transitionDuration ?? "");
-  const delays = times(style.transitionDelay ?? "");
+  const rawDuration = style.transitionDuration ?? "";
+  const rawDelay = style.transitionDelay ?? "";
+  // Common case: single duration & single delay -> zero intermediate arrays.
+  if (!rawDuration.includes(",") && !rawDelay.includes(",")) {
+    const total = parseCssTime(rawDuration) + parseCssTime(rawDelay);
+    return total > 0 ? total : 0;
+  }
+  const durations = parseCssTimes(rawDuration);
+  const delays = parseCssTimes(rawDelay);
   let longest = 0;
   for (let i = 0; i < durations.length; i += 1) {
     const total = durations[i]! + (delays[i % delays.length] ?? 0);
@@ -137,14 +159,29 @@ export function useArrivals(
       return { seen: current.seen, arrived };
     });
   }, []);
-  const fresh = keys.filter((key) => !state.seen.has(key));
-  if (fresh.length === 0) return { arrived: state.arrived, played };
+  let firstFresh = -1;
+  for (let i = 0; i < keys.length; i += 1) {
+    if (!state.seen.has(keys[i]!)) {
+      firstFresh = i;
+      break;
+    }
+  }
+  if (firstFresh < 0) return { arrived: state.arrived, played };
   // Follow the keys during render, as usePresence follows `shown`.
-  const onScreen = new Set(drawn);
-  const next = {
-    seen: new Set([...state.seen, ...fresh]),
-    arrived: new Set([...state.arrived, ...fresh.filter((key) => onScreen.has(key))]),
-  };
+  const allDrawn = drawn === keys;
+  const onScreen = allDrawn ? undefined : new Set(drawn);
+  const seen = new Set(state.seen);
+  let arrived: Set<string> | undefined;
+  for (let i = firstFresh; i < keys.length; i += 1) {
+    const key = keys[i]!;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (allDrawn || onScreen!.has(key)) {
+      if (!arrived) arrived = new Set(state.arrived);
+      arrived.add(key);
+    }
+  }
+  const next = { seen, arrived: arrived ?? state.arrived };
   setState(next);
   return { arrived: next.arrived, played };
 }

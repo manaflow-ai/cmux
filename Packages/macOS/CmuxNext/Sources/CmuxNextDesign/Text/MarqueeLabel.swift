@@ -9,9 +9,15 @@ import CmuxNextDesignTokens
 /// `leadingPadding` points left of it, which the owner keeps free (its
 /// padding), so the view draws outside its bounds there.
 public final class MarqueeLabel: NSView {
+    struct LayoutState: Equatable {
+        let bounds: NSRect
+        let geometry: TitleFadeGeometry
+    }
+
     private let text = ChromeTextLayer()
     private let gate: MotionGate
     private lazy var fade = TitleFade(textLayer: text, gate: gate)
+    private(set) var appliedLayoutState: LayoutState?
 
     public var stringValue: String {
         get { text.string }
@@ -35,7 +41,10 @@ public final class MarqueeLabel: NSView {
     /// Set inside the owner's `performWithTheme`, so it resolves against
     /// the owner's theme scope.
     public var textColor: NSColor = .labelColor {
-        didSet { text.foregroundColor = textColor.cgColor }
+        didSet {
+            let nextColor = textColor.cgColor
+            if text.foregroundColor != nextColor { text.foregroundColor = nextColor }
+        }
     }
 
     public var leadingPadding: CGFloat = 0 { didSet { if oldValue != leadingPadding { needsLayout = true } } }
@@ -106,7 +115,8 @@ public final class MarqueeLabel: NSView {
 
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        text.contentsScale = window?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? 2
+        if text.contentsScale != scale { text.contentsScale = scale }
     }
 
     public override func layout() {
@@ -115,10 +125,24 @@ public final class MarqueeLabel: NSView {
             textWidth: text.textWidth, span: bounds.width, visibleWidth: max(0, bounds.width - trailingOcclusion),
             leadingPadding: leadingPadding, trailingPadding: 0, fadeWidth: fadeWidth, wordStarts: text.wordStarts
         )
+        let nextState = LayoutState(bounds: bounds, geometry: geometry)
+        let maskReady = geometry.isTruncated ? (text.mask != nil) : (text.mask == nil)
+        if !fadesOcclusion,
+           !isMarqueeActive,
+           text.animation(forKey: TitleFade.keyPath) == nil,
+           appliedLayoutState == nextState,
+           fade.geometry == geometry,
+           maskReady,
+           text.frame.origin == bounds.origin,
+           text.frame.height == bounds.height,
+           text.frame.width == geometry.layerWidth(marquee: false) {
+            return
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         fade.apply(geometry, frame: bounds, animated: fadesOcclusion)
         CATransaction.commit()
         fadesOcclusion = false
+        appliedLayoutState = nextState
     }
 }

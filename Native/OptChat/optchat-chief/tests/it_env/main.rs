@@ -1,8 +1,9 @@
 //! Consolidated env-mutating integration test harness for `optchat-chief`.
 //!
-//! All tests here serialize through `env_guard::lock()` and restore any
-//! environment variables they change on drop, allowing 13 env-mutating suites
-//! to share one compiled binary without interfering with each other or `it`.
+//! Env-mutating tests acquire `env_guard::lock()` (exclusive write lock) and
+//! restore any environment variables they change on drop, while non-mutating
+//! sibling tests acquire `env_guard::read()` (shared read lock), allowing 14
+//! suites to share one compiled binary without interfering with each other or `it`.
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -23,6 +24,8 @@ mod brain_daemon;
 mod brain_gateway;
 #[path = "../compactor_setup_acpmux.rs"]
 mod compactor_setup_acpmux;
+#[path = "../mcp_hub.rs"]
+mod mcp_hub;
 #[path = "../memory_files_cli.rs"]
 mod memory_files_cli;
 #[path = "../replay_live.rs"]

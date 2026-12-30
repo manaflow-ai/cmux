@@ -13,7 +13,7 @@ package func withDeadline<T: Sendable>(
     label: String,
     _ operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    try await CmuxNextProcessEnvironment.withDeadline(duration, label: label, operation)
+    try await CmuxNextCompat.withDeadline(duration, label: label, operation)
 }
 
 package func withDeadline<T: Sendable, C: Clock & Sendable>(
@@ -22,7 +22,7 @@ package func withDeadline<T: Sendable, C: Clock & Sendable>(
     clock: C,
     _ operation: @escaping @Sendable () async throws -> T
 ) async throws -> T where C.Duration == Duration {
-    try await CmuxNextProcessEnvironment.withDeadline(duration, label: label, clock: clock, operation)
+    try await CmuxNextCompat.withDeadline(duration, label: label, clock: clock, operation)
 }
 
 public typealias FeedServiceError = CmuxNextCompat.FeedServiceError

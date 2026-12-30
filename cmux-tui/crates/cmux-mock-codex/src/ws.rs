@@ -19,45 +19,88 @@ const OP_CLOSE: u8 = 0x8;
 const OP_PING: u8 = 0x9;
 const OP_PONG: u8 = 0xA;
 
-/// SHA-1 of `data` (FIPS 180-4): the handshake's accept key needs it, nothing else here does.
-pub fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0];
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
-    for block in msg.chunks_exact(64) {
-        let mut w: Vec<u32> = Vec::with_capacity(80);
-        w.extend(
-            block
-                .chunks_exact(4)
-                .map(|bytes| bytes.iter().fold(0u32, |acc, b| (acc << 8) | u32::from(*b))),
-        );
-        // Each next word is made of the ones 3, 8, 14 and 16 back: the last sixteen, read by a
-        // slice pattern so no index can go out of bounds (the panic ratchet's indexing_slicing).
-        while w.len() < 80 {
-            let [.., w16, _, w14, _, _, _, _, _, w8, _, _, _, _, w3, _, _] = w.as_slice() else {
-                break;
-            };
-            let next = (w3 ^ w8 ^ w14 ^ w16).rotate_left(1);
-            w.push(next);
+/// Streaming stack-allocated SHA-1 (FIPS 180-4) with zero heap allocations.
+struct Sha1 {
+    h: [u32; 5],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_len: u64,
+}
+
+impl Sha1 {
+    fn new() -> Self {
+        Self {
+            h: [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_len: 0,
         }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, word) in w.iter().enumerate() {
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.wrapping_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let need = 64 - self.buf_len;
+            let take = need.min(data.len());
+            if let (Some(dst), Some(src)) =
+                (self.buf.get_mut(self.buf_len..self.buf_len + take), data.get(..take))
+            {
+                dst.copy_from_slice(src);
+            }
+            self.buf_len += take;
+            data = data.get(take..).unwrap_or(&[]);
+            if self.buf_len == 64 {
+                Self::compress(&mut self.h, &self.buf);
+                self.buf_len = 0;
+            }
+        }
+        let mut chunks = data.chunks_exact(64);
+        for block in &mut chunks {
+            Self::compress(&mut self.h, block);
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            if let Some(dst) = self.buf.get_mut(..rem.len()) {
+                dst.copy_from_slice(rem);
+            }
+            self.buf_len = rem.len();
+        }
+    }
+
+    fn compress(h: &mut [u32; 5], block: &[u8]) {
+        let mut w = [0u32; 16];
+        for (dst, bytes) in w.iter_mut().zip(block.chunks_exact(4)) {
+            if let &[b0, b1, b2, b3] = bytes {
+                *dst = u32::from_be_bytes([b0, b1, b2, b3]);
+            }
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = *h;
+        // Each next word is made of the ones 3, 8, 14 and 16 back, kept in a rolling 16-word
+        // stack window and read with `.get()` so no index can go out of bounds (the panic
+        // ratchet's indexing_slicing).
+        for i in 0..80usize {
+            let slot = i & 15;
+            let word = if i < 16 {
+                w.get(slot).copied().unwrap_or(0)
+            } else {
+                let w3 = w.get((i + 13) & 15).copied().unwrap_or(0);
+                let w8 = w.get((i + 8) & 15).copied().unwrap_or(0);
+                let w14 = w.get((i + 2) & 15).copied().unwrap_or(0);
+                let w16 = w.get(slot).copied().unwrap_or(0);
+                let next = (w3 ^ w8 ^ w14 ^ w16).rotate_left(1);
+                if let Some(cell) = w.get_mut(slot) {
+                    *cell = next;
+                }
+                next
+            };
             let (f, k) = match i {
                 0..=19 => ((b & c) | (!b & d), 0x5A82_7999),
                 20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
                 40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
                 _ => (b ^ c ^ d, 0xCA62_C1D6),
             };
-            let next = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(*word);
+            let next =
+                a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(word);
             e = d;
             d = c;
             c = b.rotate_left(30);
@@ -68,37 +111,81 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
             *sum = sum.wrapping_add(add);
         }
     }
-    let mut out = [0u8; 20];
-    for (bytes, word) in out.chunks_exact_mut(4).zip(h) {
-        bytes.copy_from_slice(&word.to_be_bytes());
+
+    fn finish(mut self) -> [u8; 20] {
+        let bit_len = self.total_len.wrapping_mul(8);
+        if let Some(slot) = self.buf.get_mut(self.buf_len) {
+            *slot = 0x80;
+        }
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            if let Some(rest) = self.buf.get_mut(self.buf_len..) {
+                rest.fill(0);
+            }
+            Self::compress(&mut self.h, &self.buf);
+            self.buf_len = 0;
+        }
+        if let Some(zeros) = self.buf.get_mut(self.buf_len..56) {
+            zeros.fill(0);
+        }
+        if let Some(len_dst) = self.buf.get_mut(56..64) {
+            len_dst.copy_from_slice(&bit_len.to_be_bytes());
+        }
+        Self::compress(&mut self.h, &self.buf);
+        let mut out = [0u8; 20];
+        for (bytes, word) in out.chunks_exact_mut(4).zip(self.h) {
+            bytes.copy_from_slice(&word.to_be_bytes());
+        }
+        out
     }
-    out
+}
+
+/// SHA-1 of `data` (FIPS 180-4): the handshake's accept key needs it, nothing else here does.
+pub fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut hasher = Sha1::new();
+    hasher.update(data);
+    hasher.finish()
 }
 
 /// `data` in base64 with padding.
 pub fn base64(data: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let mut n = 0u32;
-        for (i, b) in chunk.iter().enumerate() {
-            n |= u32::from(*b) << (16 - 8 * i);
-        }
-        for i in 0..4 {
-            if i <= chunk.len() {
-                let index = ((n >> (18 - 6 * i)) & 0x3f) as usize;
-                out.push(ALPHABET.get(index).copied().map_or('=', char::from));
-            } else {
-                out.push('=');
-            }
-        }
+    let mut out = Vec::with_capacity(data.len().div_ceil(3) * 4);
+    let mut chunks = data.chunks_exact(3);
+    for chunk in &mut chunks {
+        let &[b0, b1, b2] = chunk else { continue };
+        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        out.push(ALPHABET.get(((n >> 18) & 0x3f) as usize).copied().unwrap_or(b'='));
+        out.push(ALPHABET.get(((n >> 12) & 0x3f) as usize).copied().unwrap_or(b'='));
+        out.push(ALPHABET.get(((n >> 6) & 0x3f) as usize).copied().unwrap_or(b'='));
+        out.push(ALPHABET.get((n & 0x3f) as usize).copied().unwrap_or(b'='));
     }
-    out
+    match *chunks.remainder() {
+        [b0] => {
+            let n = u32::from(b0) << 16;
+            out.push(ALPHABET.get(((n >> 18) & 0x3f) as usize).copied().unwrap_or(b'='));
+            out.push(ALPHABET.get(((n >> 12) & 0x3f) as usize).copied().unwrap_or(b'='));
+            out.push(b'=');
+            out.push(b'=');
+        }
+        [b0, b1] => {
+            let n = (u32::from(b0) << 16) | (u32::from(b1) << 8);
+            out.push(ALPHABET.get(((n >> 18) & 0x3f) as usize).copied().unwrap_or(b'='));
+            out.push(ALPHABET.get(((n >> 12) & 0x3f) as usize).copied().unwrap_or(b'='));
+            out.push(ALPHABET.get(((n >> 6) & 0x3f) as usize).copied().unwrap_or(b'='));
+            out.push(b'=');
+        }
+        _ => {}
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// The `Sec-WebSocket-Accept` value for a client's `Sec-WebSocket-Key`.
 pub fn accept_key(key: &str) -> String {
-    base64(&sha1(format!("{key}{GUID}").as_bytes()))
+    let mut hasher = Sha1::new();
+    hasher.update(key.as_bytes());
+    hasher.update(GUID.as_bytes());
+    base64(&hasher.finish())
 }
 
 fn bad(why: &str) -> io::Error {
@@ -110,18 +197,19 @@ fn bad(why: &str) -> io::Error {
 pub fn accept(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()> {
     let mut key = None;
     let mut read = 0;
+    let mut line = String::with_capacity(128);
     loop {
-        let mut line = String::new();
+        line.clear();
         let n = input.by_ref().take((MAX_HEAD - read) as u64 + 1).read_line(&mut line)?;
         read += n;
         if n == 0 || read > MAX_HEAD {
             return Err(bad("the opening request did not end"));
         }
-        let line = line.trim_end();
-        if line.is_empty() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
             break;
         }
-        if let Some((name, value)) = line.split_once(':')
+        if let Some((name, value)) = trimmed.split_once(':')
             && name.trim().eq_ignore_ascii_case("sec-websocket-key")
         {
             key = Some(value.trim().to_owned());
@@ -145,6 +233,22 @@ pub enum Message {
     /// A pong or a binary message: nothing the app-server protocol uses.
     Other,
     Close,
+}
+
+#[inline]
+fn unmask_in_place(payload: &mut [u8], mask: [u8; 4]) {
+    let [m0, m1, m2, m3] = mask;
+    let mask8 = u64::from_ne_bytes([m0, m1, m2, m3, m0, m1, m2, m3]);
+    let mut chunks = payload.chunks_exact_mut(8);
+    for chunk in &mut chunks {
+        if let Ok(arr) = <&mut [u8; 8]>::try_from(chunk) {
+            let v = u64::from_ne_bytes(*arr) ^ mask8;
+            *arr = v.to_ne_bytes();
+        }
+    }
+    for (i, b) in chunks.into_remainder().iter_mut().enumerate() {
+        *b ^= mask.get(i & 3).copied().unwrap_or(0);
+    }
 }
 
 /// The next message from `input`, its fragments joined and its mask taken off.
@@ -179,17 +283,20 @@ pub fn read(input: &mut impl Read) -> io::Result<Message> {
         let mut payload = vec![0u8; len as usize];
         input.read_exact(&mut payload)?;
         if masked {
-            for (b, m) in payload.iter_mut().zip(mask.iter().cycle()) {
-                *b ^= m;
-            }
+            unmask_in_place(&mut payload, mask);
         }
         match op {
             OP_CLOSE => return Ok(Message::Close),
             OP_PING => return Ok(Message::Ping(payload)),
             OP_PONG => return Ok(Message::Other),
             OP_TEXT | OP_CONTINUE if op == OP_TEXT || text.is_some() => {
-                let mut whole = text.take().unwrap_or_default();
-                whole.extend_from_slice(&payload);
+                let whole = match text.take() {
+                    Some(mut prev) => {
+                        prev.extend_from_slice(&payload);
+                        prev
+                    }
+                    None => payload,
+                };
                 if fin {
                     return String::from_utf8(whole)
                         .map(Message::Text)
@@ -208,19 +315,31 @@ pub fn read(input: &mut impl Read) -> io::Result<Message> {
 }
 
 fn frame(output: &mut impl Write, op: u8, payload: &[u8]) -> io::Result<()> {
-    let mut head = vec![0x80 | op];
-    match payload.len() {
-        n if n < 126 => head.push(n as u8),
+    let mut head = [0u8; 10];
+    head[0] = 0x80 | op;
+    let head_len = match payload.len() {
+        n if n < 126 => {
+            head[1] = n as u8;
+            2
+        }
         n if n <= usize::from(u16::MAX) => {
-            head.push(126);
-            head.extend_from_slice(&(n as u16).to_be_bytes());
+            head[1] = 126;
+            let b = (n as u16).to_be_bytes();
+            head[2] = b[0];
+            head[3] = b[1];
+            4
         }
         n => {
-            head.push(127);
-            head.extend_from_slice(&(n as u64).to_be_bytes());
+            head[1] = 127;
+            if let Some(dst) = head.get_mut(2..10) {
+                dst.copy_from_slice(&(n as u64).to_be_bytes());
+            }
+            10
         }
+    };
+    if let Some(hdr) = head.get(..head_len) {
+        output.write_all(hdr)?;
     }
-    output.write_all(&head)?;
     output.write_all(payload)?;
     output.flush()
 }
@@ -250,12 +369,43 @@ impl<S: Write> Lines<S> {
 
 impl<S: Write> Write for Lines<S> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.line.extend_from_slice(bytes);
-        while let Some(end) = self.line.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = self.line.drain(..=end).collect();
-            frame(&mut self.stream, OP_TEXT, line.strip_suffix(b"\n").unwrap_or(&line))?;
+        if self.line.is_empty() {
+            let mut start = 0usize;
+            while let Some(rest) = bytes.get(start..) {
+                let Some(rel) = rest.iter().position(|&b| b == b'\n') else { break };
+                if let Some(msg) = rest.get(..rel) {
+                    frame(&mut self.stream, OP_TEXT, msg)?;
+                }
+                start += rel + 1;
+            }
+            if let Some(rem) = bytes.get(start..)
+                && !rem.is_empty()
+            {
+                self.line.extend_from_slice(rem);
+            }
+            return Ok(bytes.len());
         }
-        Ok(bytes.len())
+
+        self.line.extend_from_slice(bytes);
+        let mut start = 0usize;
+        let mut result = Ok(bytes.len());
+        while let Some(rest) = self.line.get(start..) {
+            let Some(rel) = rest.iter().position(|&b| b == b'\n') else { break };
+            if let Some(msg) = rest.get(..rel)
+                && let Err(err) = frame(&mut self.stream, OP_TEXT, msg)
+            {
+                start += rel + 1;
+                result = Err(err);
+                break;
+            }
+            start += rel + 1;
+        }
+        if start == self.line.len() {
+            self.line.clear();
+        } else if start > 0 {
+            self.line.drain(..start);
+        }
+        result
     }
 
     fn flush(&mut self) -> io::Result<()> {

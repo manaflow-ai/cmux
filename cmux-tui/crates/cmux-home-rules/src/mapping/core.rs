@@ -3,6 +3,7 @@
 //! does (message authors, mentions, reactions, thread owners), so the thread and page reads serve
 //! both owners.
 
+use super::core_owned;
 use super::home::{
     self, AttachmentRef, DerivedImage, LinkPreview, Mention, MessagePart, PartRef, Reaction,
     ReactionKind, ThreadInfo, WireQuestion, WorkRef,
@@ -550,7 +551,8 @@ pub fn summary_op(request: &Value) -> Result<Value, OpError> {
 }
 
 fn summary_reply(request: SummaryRequest) -> Result<SummaryReply, OpError> {
-    Ok(SummaryReply { summary: summary(&request.summary, chief_name(&request.chief_name)) })
+    let chief = chief_name(&request.chief_name);
+    Ok(SummaryReply { summary: core_owned::summary_owned(request.summary, chief) })
 }
 
 #[derive(Deserialize)]
@@ -584,7 +586,7 @@ pub fn thread_page_op(request: &Value) -> Result<Value, OpError> {
 }
 
 fn thread_page_reply(request: ThreadPageRequest) -> Result<home::ThreadPage, OpError> {
-    Ok(thread_page(&request.page, request.identity.as_ref()))
+    Ok(core_owned::thread_page_owned(request.page, request.identity.as_ref()))
 }
 
 /// `ConversationSnapshot` and `ConversationHistoryPage` as the daemon sends them.
@@ -616,13 +618,24 @@ pub fn conversation_page_op(request: &Value) -> Result<Value, OpError> {
 
 fn conversation_page_reply(request: PageRequest) -> Result<home::ConversationPage, OpError> {
     let identity = request.identity.as_ref();
-    let Some(head) = request.page.conversation.as_ref() else {
+    let Some(head) = request.page.conversation else {
         return Err(OpError::Invalid("page.conversation is required".into()));
     };
+    let chief = chief_name(&request.chief_name);
     Ok(home::ConversationPage {
-        conversation: summary(head, chief_name(&request.chief_name)),
-        messages: request.page.messages.iter().map(|m| message(m, identity)).collect(),
-        threads: request.page.threads.iter().map(|t| thread(t, identity)).collect(),
+        conversation: core_owned::summary_owned(head, chief),
+        messages: request
+            .page
+            .messages
+            .into_iter()
+            .map(|m| core_owned::message_owned(m, identity))
+            .collect(),
+        threads: request
+            .page
+            .threads
+            .into_iter()
+            .map(|t| core_owned::thread_owned(t, identity))
+            .collect(),
     })
 }
 
@@ -634,20 +647,70 @@ pub fn history_page_op(request: &Value) -> Result<Value, OpError> {
 fn history_page_reply(request: PageRequest) -> Result<home::HistoryPage, OpError> {
     let identity = request.identity.as_ref();
     Ok(home::HistoryPage {
-        messages: request.page.messages.iter().map(|m| message(m, identity)).collect(),
-        threads: request.page.threads.iter().map(|t| thread(t, identity)).collect(),
+        messages: request
+            .page
+            .messages
+            .into_iter()
+            .map(|m| core_owned::message_owned(m, identity))
+            .collect(),
+        threads: request
+            .page
+            .threads
+            .into_iter()
+            .map(|t| core_owned::thread_owned(t, identity))
+            .collect(),
     })
 }
 
-/// The ops above from request bytes to reply bytes, with no `Value` tree either way: the ops
-/// the app calls per listed conversation (`summary`) or per page of messages. `None`: not one of
-/// them, or a request the typed read refused (the `Value` path then answers, its error included).
+/// Runs `mapping.NAME` core ops directly from request bytes to reply bytes without `Value` trees.
 pub fn call_bytes(name: &str, bytes: &[u8]) -> Option<Result<Vec<u8>, OpError>> {
     match name {
-        "summary" => ops::typed_bytes(bytes, summary_reply),
-        "threadPage" => ops::typed_bytes(bytes, thread_page_reply),
-        "conversationPage" => ops::typed_bytes(bytes, conversation_page_reply),
-        "historyPage" => ops::typed_bytes(bytes, history_page_reply),
+        "date" => ops::typed_bytes_ok(bytes, |r: DateRequest| DateReply {
+            date: r.text.as_deref().and_then(parse_date),
+        }),
+        "participant" => ops::typed_bytes_ok(bytes, |r: ParticipantRequest| {
+            let chief = chief_name(&r.chief_name);
+            ParticipantReply { participant: core_owned::participant_owned(r.participant, chief) }
+        }),
+        "part" => ops::typed_bytes_ok(bytes, |r: PartRequest| {
+            let (part, question) = core_owned::part_owned(r.part);
+            PartReply { part, question }
+        }),
+        "message" => ops::typed_bytes_ok_sized(
+            bytes,
+            bytes.len().clamp(256, 1 << 20),
+            |r: MessageRequest| MessageReply {
+                message: core_owned::message_owned(r.message, r.identity.as_ref()),
+            },
+        ),
+        "summary" => ops::typed_bytes_sized(bytes, bytes.len().clamp(256, 1 << 20), summary_reply),
+        "thread" => ops::typed_bytes_ok(bytes, |r: ThreadRequest| ThreadReply {
+            thread: core_owned::thread_owned(r.summary, r.identity.as_ref()),
+        }),
+        "threadPage" => {
+            ops::typed_bytes_sized(bytes, bytes.len().clamp(256, 1 << 20), thread_page_reply)
+        }
+        "conversationPage" => {
+            ops::typed_bytes_sized(bytes, bytes.len().clamp(512, 4 << 20), conversation_page_reply)
+        }
+        "historyPage" => {
+            ops::typed_bytes_sized(bytes, bytes.len().clamp(512, 4 << 20), history_page_reply)
+        }
+        "parts" => {
+            ops::typed_bytes_ok_sized(bytes, bytes.len().clamp(256, 1 << 20), |r: PartsRequest| {
+                PartsReply { parts: wire_parts(&r.parts, &r.plain_texts) }
+            })
+        }
+        "op" => ops::typed_bytes_ok(bytes, |r: OpRequest| {
+            let (conversation, op) = match op(&r.op, &r.key) {
+                Some((conversation, op)) => (Some(conversation), Some(op)),
+                None => (None, None),
+            };
+            OpReply { conversation, op }
+        }),
+        "refStoredAs" => ops::typed_bytes_ok(bytes, |r: RefStoredAsRequest| RefReply {
+            attachment: ref_stored_as(&r.attachment, &r.stored),
+        }),
         _ => None,
     }
 }

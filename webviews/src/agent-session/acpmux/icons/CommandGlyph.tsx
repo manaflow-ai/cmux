@@ -9,9 +9,17 @@ import {
 import { Icon } from "./Icon";
 
 // Use the native catalog for gallery fallbacks and the same overrides as the palette.
-const overrides = new Map(
-  catalog.icons.flatMap((entry) => (entry.overrides ?? []).map((symbol) => [symbol, entry.name] as const)),
-);
+function buildOverrides(): ReadonlyMap<string, string> {
+  const map = new Map<string, string>();
+  for (let i = 0; i < catalog.icons.length; i += 1) {
+    const entry = catalog.icons[i]!;
+    const list = entry.overrides;
+    if (!list) continue;
+    for (let j = 0; j < list.length; j += 1) map.set(list[j]!, entry.name);
+  }
+  return map;
+}
+const overrides = buildOverrides();
 function buildAliases(): ReadonlyMap<string, string> {
   const map = new Map<string, string>();
   for (const entry of catalog.icons) {

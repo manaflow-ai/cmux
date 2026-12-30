@@ -94,8 +94,11 @@ export const TranscriptRowView = memo(function TranscriptRowView({
         </div>
       );
     case "typing": {
-      const names = row.participants.map((id) => people.get(id)?.name ?? id);
-      const label = names.length === 1 ? strings.format("typing.one", names[0]!) : t("typing.many");
+      const firstId = row.participants[0];
+      const label =
+        row.participants.length === 1 && firstId !== undefined
+          ? strings.format("typing.one", people.get(firstId)?.name ?? firstId)
+          : t("typing.many");
       return (
         <output className="mt-typing-row" style={style} aria-label={label}>
           <span className="mt-bubble in tail mt-typing" aria-hidden>
@@ -125,7 +128,15 @@ function BubbleRow({
   const { t } = strings;
   const { message, outgoing, delivery } = row;
   const media = row.parts[0]?.type === "attachment";
-  const text = media ? "" : row.parts.map(partText).join("\n");
+  let text = "";
+  if (!media) {
+    if (row.parts.length === 1) text = partText(row.parts[0]!);
+    else if (row.parts.length > 1) {
+      for (let i = 0; i < row.parts.length; i += 1) {
+        text = i === 0 ? partText(row.parts[i]!) : `${text}\n${partText(row.parts[i]!)}`;
+      }
+    }
+  }
   const pendingKey = message.id.startsWith(PENDING) ? message.id.slice(PENDING.length) : undefined;
   const failed = delivery?.state === "failed";
   const committed = !pendingKey && !row.streaming;
@@ -151,27 +162,47 @@ function BubbleRow({
       separatorBefore: items.length > 0,
       onSelect: () => actions.onCopy?.(text),
     });
-  if (committed && actions.onReact)
-    TAPBACKS.forEach((entry, index) => {
-      const mine = row.reactions.some((reaction) => reaction.author === me && reaction.tapback === entry.tapback);
+  let myTapbacks: Set<string> | null = null;
+  let uniqueReactions: Map<string, boolean> | null = null;
+  if (row.reactions.length > 0) {
+    uniqueReactions = new Map<string, boolean>();
+    for (let i = 0; i < row.reactions.length; i += 1) {
+      const reaction = row.reactions[i]!;
+      const isMine = reaction.author === me;
+      if (isMine && reaction.tapback) {
+        if (myTapbacks === null) myTapbacks = new Set<string>();
+        myTapbacks.add(reaction.tapback);
+      }
+      const prev = uniqueReactions.get(reaction.value);
+      if (prev === undefined || (isMine && !prev)) uniqueReactions.set(reaction.value, isMine);
+    }
+  }
+  if (committed && actions.onReact) {
+    for (let index = 0; index < TAPBACKS.length; index += 1) {
+      const entry = TAPBACKS[index]!;
       items.push({
         id: `tapback.${entry.tapback}`,
         label: `${entry.value}  ${t(`tapback.${entry.tapback}`)}`,
-        checked: mine,
+        checked: myTapbacks !== null && myTapbacks.has(entry.tapback),
         separatorBefore: index === 0 && items.length > 0,
         onSelect: () => actions.onReact?.(message, row.partIndex, entry.value, entry.tapback),
       });
-    });
-  const reactions = row.reactions.length > 0 && (
-    <span className={`mt-tapbacks ${outgoing ? "out" : "in"}`} aria-label={t("menu.tapback")}>
-      {[...new Set(row.reactions.map((reaction) => reaction.value))].map((value) => (
-        <span
-          key={value}
-          className={`mt-tapback${row.reactions.some((r) => r.value === value && r.author === me) ? " mine" : ""}`}
-        >
+    }
+  }
+  let reactionNodes: ReactNode[] | null = null;
+  if (uniqueReactions !== null) {
+    reactionNodes = [];
+    for (const [value, isMine] of uniqueReactions) {
+      reactionNodes.push(
+        <span key={value} className={`mt-tapback${isMine ? " mine" : ""}`}>
           {value}
-        </span>
-      ))}
+        </span>,
+      );
+    }
+  }
+  const reactions = reactionNodes !== null && (
+    <span className={`mt-tapbacks ${outgoing ? "out" : "in"}`} aria-label={t("menu.tapback")}>
+      {reactionNodes}
     </span>
   );
   const body: ReactNode = media ? (
@@ -187,20 +218,9 @@ function BubbleRow({
   ) : (
     <span className="mt-text">{text}</span>
   );
+  const bubbleClass = `${media ? "mt-media" : "mt-bubble"} ${outgoing ? "out" : "in"}${row.tail && !media ? " tail" : ""}${delivery?.state === "sending" ? " sending" : ""}${failed ? " failed" : ""}${row.markdown ? " md" : ""}`;
   const bubble = (
-    <div
-      className={[
-        media ? "mt-media" : "mt-bubble",
-        outgoing ? "out" : "in",
-        row.tail && !media ? "tail" : "",
-        delivery?.state === "sending" ? "sending" : "",
-        failed ? "failed" : "",
-        row.markdown ? "md" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      data-message={message.id}
-    >
+    <div className={bubbleClass} data-message={message.id}>
       {reactions}
       {body}
     </div>

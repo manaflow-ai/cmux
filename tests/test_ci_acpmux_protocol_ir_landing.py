@@ -32,7 +32,7 @@ CULPRIT_77179 = [
     "cmux-tui/crates/acpmux/src/sender_program.rs",
     "cmux-tui/crates/acpmux/src/server/requests/session_new.rs",
     "cmux-tui/crates/acpmux/src/server/trigger_chat.rs",
-    "cmux-tui/crates/acpmux/src/store/session_meta.rs",
+    "cmux-tui/crates/acpmux-store/src/store/created_by.rs",
 ]
 LAND_AFFECTED = ("cheap", pr_router.head_tier.LAND_AFFECTED_REASON + ": the full tier runs once an hour")
 
@@ -76,7 +76,7 @@ class GateBuildsOnlyForSchemaInputsTest(unittest.TestCase):
 
     def test_the_culprits_schema_file_is_an_ir_input(self) -> None:
         hits = self.gate.ir_inputs(CULPRIT_77179, read_tree, lambda p: "")
-        self.assertEqual(hits, ["cmux-tui/crates/acpmux/src/store/session_meta.rs"])
+        self.assertEqual(hits, ["cmux-tui/crates/acpmux-store/src/store/created_by.rs"])
 
     def test_a_schema_free_acpmux_change_builds_nothing(self) -> None:
         paths = ["cmux-tui/crates/acpmux/src/hub/created_by.rs", "cmux-tui/crates/acpmux/src/hub/pool/mod.rs"]

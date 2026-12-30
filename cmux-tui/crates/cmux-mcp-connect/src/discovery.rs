@@ -57,15 +57,18 @@ pub fn challenge_scopes(www_authenticate: &str) -> Vec<String> {
 fn param_str<'a>(header: &'a str, name: &str) -> Option<&'a str> {
     let needle = name.as_bytes();
     let bytes = header.as_bytes();
-    let mut from = 0;
-    while let Some(rel) = bytes.get(from..)?.windows(needle.len() + 1).position(|w| {
+    let window = needle.len().checked_add(1)?;
+    let mut from = 0usize;
+    while let Some(rel) = bytes.get(from..)?.windows(window).position(|w| {
         w.last() == Some(&b'=')
             && w.get(..needle.len()).is_some_and(|head| head.eq_ignore_ascii_case(needle))
     }) {
-        let start = from + rel;
-        let before_ident = start > 0
-            && bytes.get(start - 1).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
-        from = start + needle.len() + 1;
+        let start = from.saturating_add(rel);
+        let before_ident = start
+            .checked_sub(1)
+            .and_then(|prev| bytes.get(prev))
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+        from = start.saturating_add(window);
         if before_ident {
             continue;
         }
@@ -93,8 +96,9 @@ pub fn auth_server_url(issuer: &str) -> Result<String, Refusal> {
 fn well_known(base: &str, which: &str) -> Result<String, Refusal> {
     let mut url = Url::parse(base).map_err(|e| Refusal::new(e.to_string()))?;
     let trimmed_path = url.path().trim_end_matches('/');
-    let mut new_path =
-        String::with_capacity("/.well-known/".len() + which.len() + trimmed_path.len());
+    let mut new_path = String::with_capacity(
+        "/.well-known/".len().saturating_add(which.len()).saturating_add(trimmed_path.len()),
+    );
     new_path.push_str("/.well-known/");
     new_path.push_str(which);
     new_path.push_str(trimmed_path);

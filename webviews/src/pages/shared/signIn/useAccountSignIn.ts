@@ -6,8 +6,9 @@
 // the card, an approve-in-page or device code finishes by itself, an expired code says so, and a
 // finished sign-in shows "Signed in as" for a moment. The code lives in this hook's state only:
 // never a store, a log or a data attribute.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { copyTextResult } from "../../../agent-session/acpmux/conversation/clipboard";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import {
   ACCOUNT_ACTIONS,
   failedView,
@@ -70,7 +71,9 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
   const [busy, setBusy] = useState<string | null>(null);
   // The latest transport, so the gestures stay the same functions across renders.
   const via = useRef(transport);
-  via.current = transport;
+  useLayoutEffect(() => {
+    via.current = transport;
+  });
   // The login the card belongs to: an answer for an older one (cancelled, retried) is dropped.
   const current = useRef<string | null>(null);
   // Each start's number: a start cancelled, superseded or unmounted before its host answered is no
@@ -80,9 +83,12 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
   // What is starting or waiting, for a second click on the same row.
   const target = useRef<Target | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const signedInCleanup = useRef<(() => void) | null>(null);
   const clearTimer = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
+    signedInCleanup.current?.();
+    signedInCleanup.current = null;
   };
   // Leaving the page mid sign-in ends the daemon's login too (as the pane's CloudSignIn does).
   useEffect(
@@ -114,19 +120,22 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
     async (run: Running, code?: string) => {
       if (!run.loginId) return;
       const loginId = run.loginId;
-      const reply = await via.current.run({ action: ACCOUNT_ACTIONS.finish, loginId, ...(code ? { code } : {}) });
+      const finishParams: AccountRunParams = { action: ACCOUNT_ACTIONS.finish, loginId };
+      if (code) finishParams.code = code;
+      const reply = await via.current.run(finishParams);
       if (current.current !== loginId) return;
       clearTimer();
       current.current = null;
       target.current = null;
       const finished = reply.ok ? parseSignInFinish(reply.value.finished) : undefined;
       if (!reply.ok || !finished || !finished.signedIn || reply.value.reason) {
-        failed(run.family, run.account, reply, {
+        const kept: Pick<Running, "requestedAccount" | "name" | "fallback" | "flow"> = {
           requestedAccount: run.requestedAccount,
-          ...(run.name ? { name: run.name } : {}),
-          ...(run.fallback ? { fallback: run.fallback } : {}),
-          ...(run.flow ? { flow: run.flow } : {}),
-        });
+        };
+        if (run.name) kept.name = run.name;
+        if (run.fallback) kept.fallback = run.fallback;
+        if (run.flow) kept.flow = run.flow;
+        failed(run.family, run.account, reply, kept);
         return;
       }
       setRunning({
@@ -135,10 +144,52 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
         started: null,
         view: { state: "signedIn", account: finished.account || null },
       });
-      timer.current = setTimeout(
-        () => setRunning((now) => (now?.view.state === "signedIn" ? null : now)),
-        SIGNED_IN_SHOWN_MS,
-      );
+      const start = Date.now();
+      const dueAt = start + SIGNED_IN_SHOWN_MS;
+      let dismissTimer: ReturnType<typeof setTimeout> | undefined;
+      let done = false;
+      let unsubscribe = () => {};
+      const clearDismiss = () => {
+        if (dismissTimer !== undefined) {
+          clearTimeout(dismissTimer);
+          dismissTimer = undefined;
+        }
+      };
+      const finishDismiss = () => {
+        if (done) return;
+        done = true;
+        clearDismiss();
+        unsubscribe();
+        if (signedInCleanup.current === cleanup) signedInCleanup.current = null;
+        setRunning((now) => (now?.view.state === "signedIn" ? null : now));
+      };
+      const arm = (now: number) => {
+        if (done || dismissTimer !== undefined) return;
+        const left = dueAt - now;
+        if (left <= 0) {
+          finishDismiss();
+          return;
+        }
+        // timeout: auto-dismiss "Signed in as" confirmation banner; hibernates while hidden.
+        dismissTimer = setTimeout(() => {
+          dismissTimer = undefined;
+          finishDismiss();
+        }, left);
+      };
+      const cleanup = () => {
+        done = true;
+        clearDismiss();
+        unsubscribe();
+      };
+      signedInCleanup.current = cleanup;
+      if (!isPageHidden()) arm(start);
+      if (!done) {
+        unsubscribe = onPageVisibilityChange((hidden) => {
+          if (done) return;
+          if (hidden) clearDismiss();
+          else arm(Date.now());
+        });
+      }
     },
     [failed],
   );
@@ -154,21 +205,22 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
       const mine = ++generation.current;
       target.current = { family, account };
       const named = !account && name?.trim() ? name.trim() : undefined;
-      const kept = {
+      const kept: Pick<Running, "requestedAccount" | "name" | "fallback" | "flow"> = {
         requestedAccount: account,
-        ...(named ? { name: named } : {}),
-        ...(fallback ? { fallback } : {}),
-        ...(flow ? { flow } : {}),
       };
+      if (named) kept.name = named;
+      if (fallback) kept.fallback = fallback;
+      if (flow) kept.flow = flow;
       setRunning({ family, account, loginId: null, started: null, view: { state: "starting" }, ...kept });
-      const reply = await via.current.run({
+      const startParams: AccountRunParams = {
         action: ACCOUNT_ACTIONS.start,
         provider: family,
         family,
-        ...(account ? { account } : {}),
-        ...(named ? { name: named } : {}),
-        ...(flow ? { flow } : {}),
-      });
+      };
+      if (account) startParams.account = account;
+      if (named) startParams.name = named;
+      if (flow) startParams.flow = flow;
+      const reply = await via.current.run(startParams);
       const started = reply.ok && !reply.value.reason ? parseSignInStart(reply.value.signIn) : undefined;
       if (generation.current !== mine) {
         // Cancelled, superseded or left before the host answered: end what it started, draw nothing.

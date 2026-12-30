@@ -138,7 +138,7 @@ def fetch(work: Path) -> tuple[Path, dict]:
         app = (work / "cmux NIGHTLY.app").resolve()
         run(["ditto", str(apps[0]), str(app)], timeout=300)
     finally:
-        subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True, timeout=30)
+        launch.detach_mount(mount)
     (work / "nightly.dmg").unlink()
     with (app / "Contents/Info.plist").open("rb") as handle:
         meta = plistlib.load(handle)

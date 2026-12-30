@@ -6,17 +6,30 @@ import { useSyncExternalStore } from "react";
 /// phones (no account signed in, no iPhone host in the build): then the row is not drawn.
 export type RemoteControl = { on: boolean };
 
+const ON_STATE: RemoteControl = { on: true };
+const OFF_STATE: RemoteControl = { on: false };
+
 let current: RemoteControl | null = null;
 /// The App's last pushed value, and the newest click: a refused write puts back the App's value
 /// only while no later click or push replaced it.
 let confirmed: RemoteControl | null = null;
 let clicks = 0;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 function publish(next: RemoteControl | null): void {
   if (next?.on === current?.on && (next === null) === (current === null)) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 export function setRemoteControl(value: unknown): void {
@@ -27,7 +40,7 @@ export function setRemoteControl(value: unknown): void {
 export function readRemoteControl(value: unknown): RemoteControl | null {
   if (!value || typeof value !== "object") return null;
   const on = (value as Record<string, unknown>).on;
-  return typeof on === "boolean" ? { on } : null;
+  return typeof on === "boolean" ? (on ? ON_STATE : OFF_STATE) : null;
 }
 
 export function remoteControl(): RemoteControl | null {
@@ -36,7 +49,11 @@ export function remoteControl(): RemoteControl | null {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 }
 
 export function useRemoteControl(): RemoteControl | null {
@@ -52,7 +69,7 @@ export async function toggleRemoteControl(
 ): Promise<void> {
   if (!current) return;
   const click = ++clicks;
-  publish({ on });
+  publish(on ? ON_STATE : OFF_STATE);
   try {
     await call("pane.setRemoteControl", { on });
   } catch {

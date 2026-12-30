@@ -52,7 +52,12 @@ export function heightLeftAbove(
 /// last rows are neither among the other's. O(1) when an end is the same row, else O(rows).
 export function rowsReplaced(before: readonly AcpmuxRow[], rows: readonly AcpmuxRow[]): boolean {
   if (before.length === 0 || rows.length === 0) return false;
-  if (before[0]!.id === rows[0]!.id || before.at(-1)!.id === rows.at(-1)!.id) return false;
-  const ids = new Set(rows.map((row) => row.id));
-  return !ids.has(before[0]!.id) && !ids.has(before.at(-1)!.id);
+  const firstId = before[0]!.id;
+  const lastId = before[before.length - 1]!.id;
+  if (firstId === rows[0]!.id || lastId === rows[rows.length - 1]!.id) return false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const id = rows[i]!.id;
+    if (id === firstId || id === lastId) return false;
+  }
+  return true;
 }

@@ -49,6 +49,20 @@ function normalizeHeight(value: number): number {
   return Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
+function upperBoundInLeaf(tops: Float64Array, target: number): number {
+  const len = tops.length;
+  if (len === 0 || tops[len - 1]! <= target) return -1;
+  let lo = 0;
+  let hi = len;
+  // ends: each pass halves hi - lo
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (tops[mid]! > target) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo < len ? lo : -1;
+}
+
 type Summary = {
   readonly rows: number;
   /// Where the segment's rows end, from its start, with the gaps between its own drawn rows.
@@ -82,7 +96,7 @@ function join(a: Summary, b: Summary, between: GapBetween | undefined): Summary 
   return {
     rows: a.rows + b.rows,
     sum: a.sum + gap + b.sum,
-    drawn: Math.min(2, a.drawn + b.drawn),
+    drawn: a.drawn + b.drawn < 2 ? a.drawn + b.drawn : 2,
     firstMark: a.drawn > 0 ? a.firstMark : b.firstMark,
     firstGap: a.drawn > 0 ? a.firstGap : b.firstGap,
     lastMark: b.drawn > 0 ? b.lastMark : a.lastMark,
@@ -114,35 +128,78 @@ function summarize(
   gaps: Float64Array | undefined,
   between: GapBetween | undefined,
 ): Summary {
+  const len = heights.length;
+  if (!marks && !gaps && !between) {
+    let sum = 0;
+    let drawn = 0;
+    for (let offset = 0; offset < len; offset += 1) {
+      const height = heights[offset]!;
+      if (height > 0) {
+        if (drawn < 2) drawn += 1;
+        sum += height;
+      }
+    }
+    return {
+      rows: len,
+      sum,
+      drawn,
+      firstMark: 0,
+      firstGap: 0,
+      lastMark: 0,
+      beforeLastMark: 0,
+      lastHeight: len > 0 ? heights[len - 1]! : 0,
+    };
+  }
   let sum = 0;
   let drawn = 0;
   let firstMark = 0;
   let firstGap = 0;
   let lastMark = 0;
   let beforeLastMark = 0;
-  for (let offset = 0; offset < heights.length; offset += 1) {
-    const height = heights[offset]!;
-    const mark = marks?.[offset] ?? 0;
-    if (gapped(height, mark)) {
-      if (drawn === 0) {
-        firstMark = mark;
-        firstGap = gaps?.[offset] ?? 0;
-      } else sum += between ? between(lastMark, mark) : (gaps?.[offset] ?? 0);
-      beforeLastMark = drawn > 0 ? lastMark : 0;
-      lastMark = mark;
-      drawn = Math.min(2, drawn + 1);
+  if (between && marks) {
+    for (let offset = 0; offset < len; offset += 1) {
+      const height = heights[offset]!;
+      const mark = marks[offset]!;
+      if (height > 0 && mark !== PASS_MARK) {
+        if (drawn === 0) {
+          firstMark = mark;
+          if (gaps) firstGap = gaps[offset]!;
+        } else {
+          sum += between(lastMark, mark);
+          beforeLastMark = lastMark;
+        }
+        lastMark = mark;
+        if (drawn < 2) drawn += 1;
+      }
+      sum += height;
     }
-    sum += height;
+  } else {
+    for (let offset = 0; offset < len; offset += 1) {
+      const height = heights[offset]!;
+      const mark = marks ? marks[offset]! : 0;
+      if (gapped(height, mark)) {
+        if (drawn === 0) {
+          firstMark = mark;
+          firstGap = gaps ? gaps[offset]! : 0;
+        } else {
+          sum += between ? between(lastMark, mark) : gaps ? gaps[offset]! : 0;
+          beforeLastMark = lastMark;
+        }
+        lastMark = mark;
+        if (drawn < 2) drawn += 1;
+      }
+      sum += height;
+    }
   }
   return {
-    rows: heights.length,
+    rows: len,
     sum,
     drawn,
     firstMark,
     firstGap,
     lastMark,
     beforeLastMark,
-    lastHeight: heights.length > 0 ? heights[heights.length - 1]! : 0,
+    lastHeight: len > 0 ? heights[len - 1]! : 0,
   };
 }
 
@@ -193,7 +250,7 @@ function prefixBeforeLeaf(
         const gap = drawn > 0 && left.drawn > 0 ? (between ? between(lastMark, left.firstMark) : left.firstGap) : 0;
         sum = sum + gap + left.sum;
         if (left.drawn > 0) lastMark = left.lastMark;
-        drawn = Math.min(2, drawn + left.drawn);
+        drawn = drawn + left.drawn < 2 ? drawn + left.drawn : 2;
       }
       node = node.right;
       low = middle;
@@ -279,34 +336,15 @@ export class PlacedHeightIndex {
     return this.leafAt(index)?.marks?.[index % BLOCK_SIZE] ?? 0;
   }
 
-  private gapOf(cursor: Cursor, leaf: Leaf, offset: number): number {
-    if (!cursor.drawn) return 0;
-    const between = this.rules.between;
-    return between ? between(cursor.lastMark, leaf.marks?.[offset] ?? 0) : (leaf.gaps?.[offset] ?? 0);
-  }
-
-  /// Steps `cursor` over row `offset` of `leaf`, returning that row's top.
-  private step(cursor: Cursor, leaf: Leaf, offset: number): number {
-    const height = leaf.heights[offset]!;
-    if (gapped(height, leaf.marks?.[offset] ?? 0)) {
-      cursor.top += this.gapOf(cursor, leaf, offset);
-      cursor.drawn = true;
-      cursor.lastMark = leaf.marks?.[offset] ?? 0;
-    }
-    const top = cursor.top;
-    cursor.top += height;
-    return top;
-  }
-
   /// Where a walk over leaf `leafIndex` starts. The tree never changes, so each leaf's prefix is walked once for the
   /// snapshot (the rows in view ask for their tops and gaps one by one), and every caller steps its own copy.
-  private cursorAtLeaf(leafIndex: number): Cursor {
+  private cursorAtLeaf(leafIndex: number): Readonly<Cursor> {
     let known = this.leafCursors.get(leafIndex);
     if (!known) {
       known = prefixBeforeLeaf(this.root, this.capacity, leafIndex, this.rules.between);
       this.leafCursors.set(leafIndex, known);
     }
-    return { top: known.top, drawn: known.drawn, lastMark: known.lastMark };
+    return known;
   }
 
   /// Every row of leaf `leafIndex` placed once: its tops and the gaps over its rows, stepped from the leaf's cursor as a
@@ -318,13 +356,59 @@ export class PlacedHeightIndex {
     if (known) return known;
     const leaf = readLeaf(this.root, 0, this.capacity, leafIndex);
     if (!leaf) return undefined;
-    const cursor = this.cursorAtLeaf(leafIndex);
-    const rows = leaf.heights.length;
-    const places = { tops: new Float64Array(rows), gaps: new Float64Array(rows) };
-    for (let at = 0; at < rows; at += 1) {
-      if (gapped(leaf.heights[at]!, leaf.marks?.[at] ?? 0)) places.gaps[at] = this.gapOf(cursor, leaf, at);
-      places.tops[at] = this.step(cursor, leaf, at);
+    const prefix = this.cursorAtLeaf(leafIndex);
+    let top = prefix.top;
+    let drawn = prefix.drawn;
+    let lastMark = prefix.lastMark;
+    const heights = leaf.heights;
+    const marks = leaf.marks;
+    const leafGaps = leaf.gaps;
+    const between = this.rules.between;
+    const rows = heights.length;
+    const tops = new Float64Array(rows);
+    const gaps = new Float64Array(rows);
+    /// Steps `cursor` over row `offset` of `leaf`, returning that row's top.
+    if (!between && !leafGaps) {
+      for (let at = 0; at < rows; at += 1) {
+        tops[at] = top;
+        top += heights[at]!;
+      }
+    } else if (between && marks) {
+      for (let at = 0; at < rows; at += 1) {
+        const height = heights[at]!;
+        const mark = marks[at]!;
+        if (height > 0 && mark !== PASS_MARK) {
+          if (drawn) {
+            const gap = between(lastMark, mark);
+            gaps[at] = gap;
+            top += gap;
+          } else {
+            drawn = true;
+          }
+          lastMark = mark;
+        }
+        tops[at] = top;
+        top += height;
+      }
+    } else {
+      for (let at = 0; at < rows; at += 1) {
+        const height = heights[at]!;
+        const mark = marks ? marks[at]! : 0;
+        if (gapped(height, mark)) {
+          if (drawn) {
+            const gap = between ? between(lastMark, mark) : leafGaps ? leafGaps[at]! : 0;
+            gaps[at] = gap;
+            top += gap;
+          } else {
+            drawn = true;
+          }
+          lastMark = mark;
+        }
+        tops[at] = top;
+        top += height;
+      }
     }
+    const places: LeafPlaces = { tops, gaps };
     this.leafPlaces.set(leafIndex, places);
     return places;
   }
@@ -352,21 +436,89 @@ export class PlacedHeightIndex {
   scan(from: number, to: number, visit: (index: number, top: number, height: number) => boolean | void): void {
     const start = Math.max(0, Math.floor(from));
     const end = Math.min(this.count, Math.ceil(to));
-    if (start >= end) return;
-    let leafIndex = Math.floor(start / BLOCK_SIZE);
-    const cursor = this.cursorAtLeaf(leafIndex);
-    let index = leafIndex * BLOCK_SIZE;
+    if (start >= end || !this.root) return;
+    const startLeaf = Math.floor(start / BLOCK_SIZE);
+    const endLeaf = Math.floor((end - 1) / BLOCK_SIZE);
+    const prefix = this.cursorAtLeaf(startLeaf);
+    let top = prefix.top;
+    let drawn = prefix.drawn;
+    let lastMark = prefix.lastMark;
+    const between = this.rules.between;
+    let stopped = false;
     // ends: each pass reads the next leaf, which holds at least one row, so `index` rises; no leaf, or an empty one,
     // returns
-    while (index < end) {
-      const leaf = readLeaf(this.root, 0, this.capacity, leafIndex);
-      if (!leaf || leaf.heights.length === 0) return;
-      for (let offset = 0; offset < leaf.heights.length && index < end; offset += 1, index += 1) {
-        const top = this.step(cursor, leaf, offset);
-        if (index >= start && visit(index, top, leaf.heights[offset]!) === false) return;
+    const walk = (node: Node | undefined, low: number, high: number): void => {
+      if (stopped || !node || high <= startLeaf || low > endLeaf) return;
+      if (high - low === 1) {
+        const leaf = node.leaf;
+        if (!leaf || leaf.heights.length === 0) {
+          stopped = true;
+          return;
+        }
+        const heights = leaf.heights;
+        const marks = leaf.marks;
+        const leafGaps = leaf.gaps;
+        const base = low * BLOCK_SIZE;
+        const limit = Math.min(heights.length, end - base);
+        let t = top;
+        let d = drawn;
+        let lm = lastMark;
+        if (!between && !leafGaps) {
+          for (let offset = 0; offset < limit; offset += 1) {
+            const height = heights[offset]!;
+            const rowTop = t;
+            t += height;
+            const index = base + offset;
+            if (index >= start && visit(index, rowTop, height) === false) {
+              stopped = true;
+              break;
+            }
+          }
+        } else if (between && marks) {
+          for (let offset = 0; offset < limit; offset += 1) {
+            const height = heights[offset]!;
+            const mark = marks[offset]!;
+            if (height > 0 && mark !== PASS_MARK) {
+              if (d) t += between(lm, mark);
+              else d = true;
+              lm = mark;
+            }
+            const rowTop = t;
+            t += height;
+            const index = base + offset;
+            if (index >= start && visit(index, rowTop, height) === false) {
+              stopped = true;
+              break;
+            }
+          }
+        } else {
+          for (let offset = 0; offset < limit; offset += 1) {
+            const height = heights[offset]!;
+            const mark = marks ? marks[offset]! : 0;
+            if (gapped(height, mark)) {
+              if (d) t += between ? between(lm, mark) : leafGaps ? leafGaps[offset]! : 0;
+              else d = true;
+              lm = mark;
+            }
+            const rowTop = t;
+            t += height;
+            const index = base + offset;
+            if (index >= start && visit(index, rowTop, height) === false) {
+              stopped = true;
+              break;
+            }
+          }
+        }
+        top = t;
+        drawn = d;
+        lastMark = lm;
+        return;
       }
-      leafIndex += 1;
-    }
+      const middle = low + ((high - low) >>> 1);
+      walk(node.left, low, middle);
+      if (!stopped) walk(node.right, middle, high);
+    };
+    walk(this.root, 0, this.capacity);
   }
 
   /** Returns a new index with one row's height (and mark or own gap, when given) replaced. */
@@ -452,16 +604,39 @@ export class PlacedHeightIndex {
         const leafHeights = new Float64Array(length);
         const leafMarks = withMarks ? new Uint8Array(length) : undefined;
         const leafGaps = gaps || old?.gaps ? new Float64Array(length) : undefined;
-        for (let offset = 0; offset < length; offset += 1) {
-          const row = first + offset;
-          if (row < start) {
-            leafHeights[offset] = old?.heights[offset] ?? 0;
-            if (leafMarks) leafMarks[offset] = old?.marks?.[offset] ?? 0;
-            if (leafGaps) leafGaps[offset] = old?.gaps?.[offset] ?? 0;
+        const keep = first < start ? Math.min(length, start - first) : 0;
+        if (keep > 0 && old) {
+          const oldLen = old.heights.length;
+          const copyLen = keep < oldLen ? keep : oldLen;
+          if (copyLen > 0) {
+            leafHeights.set(old.heights.subarray(0, copyLen));
+            if (leafMarks && old.marks) leafMarks.set(old.marks.subarray(0, copyLen));
+            if (leafGaps && old.gaps) leafGaps.set(old.gaps.subarray(0, copyLen));
+          }
+        }
+        const srcBase = first - start;
+        if (!leafMarks && !leafGaps) {
+          for (let offset = keep; offset < length; offset += 1) {
+            leafHeights[offset] = normalizeHeight(heights[srcBase + offset] ?? 0);
+          }
+        } else if (leafMarks && !leafGaps) {
+          if (marks) {
+            for (let offset = keep; offset < length; offset += 1) {
+              const src = srcBase + offset;
+              leafHeights[offset] = normalizeHeight(heights[src] ?? 0);
+              leafMarks[offset] = marks[src] ?? 0;
+            }
           } else {
-            leafHeights[offset] = normalizeHeight(heights[row - start] ?? 0);
-            if (leafMarks) leafMarks[offset] = marks?.[row - start] ?? 0;
-            if (leafGaps) leafGaps[offset] = gaps?.[row - start] ?? 0;
+            for (let offset = keep; offset < length; offset += 1) {
+              leafHeights[offset] = normalizeHeight(heights[srcBase + offset] ?? 0);
+            }
+          }
+        } else {
+          for (let offset = keep; offset < length; offset += 1) {
+            const src = srcBase + offset;
+            leafHeights[offset] = normalizeHeight(heights[src] ?? 0);
+            if (leafMarks) leafMarks[offset] = marks?.[src] ?? 0;
+            if (leafGaps) leafGaps[offset] = gaps?.[src] ?? 0;
           }
         }
         const leaf: Leaf = {
@@ -493,6 +668,7 @@ export class PlacedHeightIndex {
 
   /** Finds the first row whose top is greater than `target` (upper-bound semantics). */
   upperBoundTop(target: number): number {
+    if (this.count === 0) return 0;
     const between = this.rules.between;
     // The prefix joined so far, in scalars (`prefixBeforeLeaf`).
     let sum = 0;
@@ -519,7 +695,7 @@ export class PlacedHeightIndex {
         if (left.rows > 0) {
           sum = through;
           if (left.drawn > 0) lastMark = left.lastMark;
-          drawn = Math.min(2, drawn + left.drawn);
+          drawn = drawn + left.drawn < 2 ? drawn + left.drawn : 2;
         }
         node = node.right;
         low = middle;
@@ -527,12 +703,24 @@ export class PlacedHeightIndex {
     }
     let leafIndex = Math.max(0, low - 1);
     // Scan from the leaf before the descent's, in case rounding put the answer there.
+    if (low > 0 && low * BLOCK_SIZE < this.count) {
+      const descentPlaces = this.placesOf(low);
+      if (descentPlaces && descentPlaces.tops.length > 0) {
+        const firstTop = descentPlaces.tops[0]!;
+        const tol = 1e-9 * Math.max(1, Math.abs(firstTop));
+        if (firstTop + tol <= target) {
+          const hit = upperBoundInLeaf(descentPlaces.tops, target);
+          if (hit >= 0) return low * BLOCK_SIZE + hit;
+          leafIndex = low + 1;
+        }
+      }
+    }
     // ends: `leafIndex` rises by one each pass, past the last row's leaf at most
     while (leafIndex * BLOCK_SIZE < this.count) {
       const places = this.placesOf(leafIndex);
       if (!places) break;
-      for (let offset = 0; offset < places.tops.length; offset += 1)
-        if (places.tops[offset]! > target) return leafIndex * BLOCK_SIZE + offset;
+      const hit = upperBoundInLeaf(places.tops, target);
+      if (hit >= 0) return leafIndex * BLOCK_SIZE + hit;
       leafIndex += 1;
     }
     return this.count;
@@ -541,18 +729,83 @@ export class PlacedHeightIndex {
   /** Explicitly materializes a compatibility array for consumers that need one. */
   materializeHeights(): Float64Array {
     const values = new Float64Array(this.count);
-    this.scan(0, this.count, (index, _top, height) => {
-      values[index] = height;
-    });
+    if (this.count === 0 || !this.root) return values;
+    const copy = (node: Node | undefined, low: number, high: number): void => {
+      if (!node) return;
+      if (high - low === 1) {
+        const leaf = node.leaf;
+        if (leaf) values.set(leaf.heights, low * BLOCK_SIZE);
+        return;
+      }
+      const middle = low + ((high - low) >>> 1);
+      copy(node.left, low, middle);
+      copy(node.right, middle, high);
+    };
+    copy(this.root, 0, this.capacity);
     return values;
   }
 
   /** Explicitly materializes row tops for legacy consumers. */
   materializeTops(): Float64Array {
     const values = new Float64Array(this.count);
-    this.scan(0, this.count, (index, top) => {
-      values[index] = top;
-    });
+    if (this.count === 0 || !this.root) return values;
+    const between = this.rules.between;
+    let top = 0;
+    let drawn = false;
+    let lastMark = 0;
+    const walk = (node: Node | undefined, low: number, high: number): void => {
+      if (!node) return;
+      if (high - low === 1) {
+        const leaf = node.leaf;
+        if (!leaf) return;
+        const heights = leaf.heights;
+        const marks = leaf.marks;
+        const leafGaps = leaf.gaps;
+        const base = low * BLOCK_SIZE;
+        const len = heights.length;
+        let t = top;
+        let d = drawn;
+        let lm = lastMark;
+        if (!between && !leafGaps) {
+          for (let at = 0; at < len; at += 1) {
+            values[base + at] = t;
+            t += heights[at]!;
+          }
+        } else if (between && marks) {
+          for (let at = 0; at < len; at += 1) {
+            const height = heights[at]!;
+            const mark = marks[at]!;
+            if (height > 0 && mark !== PASS_MARK) {
+              if (d) t += between(lm, mark);
+              else d = true;
+              lm = mark;
+            }
+            values[base + at] = t;
+            t += height;
+          }
+        } else {
+          for (let at = 0; at < len; at += 1) {
+            const height = heights[at]!;
+            const mark = marks ? marks[at]! : 0;
+            if (gapped(height, mark)) {
+              if (d) t += between ? between(lm, mark) : leafGaps ? leafGaps[at]! : 0;
+              else d = true;
+              lm = mark;
+            }
+            values[base + at] = t;
+            t += height;
+          }
+        }
+        top = t;
+        drawn = d;
+        lastMark = lm;
+        return;
+      }
+      const middle = low + ((high - low) >>> 1);
+      walk(node.left, low, middle);
+      walk(node.right, middle, high);
+    };
+    walk(this.root, 0, this.capacity);
     return values;
   }
 }

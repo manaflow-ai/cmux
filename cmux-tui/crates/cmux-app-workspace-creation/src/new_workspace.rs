@@ -96,10 +96,7 @@ pub fn picks_target(shows: bool, has_open_window: bool) -> bool {
 /// `newTab`'s decisions for `spawn` (from the invocation) and `facts`.
 pub fn decide(spawn: &Spawn, facts: &NewWorkspaceFacts) -> NewWorkspaceDecision {
     let by_person = facts.run_origin.as_deref().or(facts.origin.as_deref()) == Some(USER_ORIGIN);
-    let mut spawn = spawn.clone();
-    if !by_person || facts.terminal_first {
-        spawn.opens_new_tab_page = false;
-    }
+    let opens_new_tab_page = by_person && !facts.terminal_first && spawn.opens_new_tab_page;
     let focus = NewWorkspaceFocus::new(facts.focus, facts.activate);
     let show = focus.shows;
     let inherits_cwd =
@@ -110,25 +107,24 @@ pub fn decide(spawn: &Spawn, facts: &NewWorkspaceFacts) -> NewWorkspaceDecision 
     let refusal = refused.then(|| MACHINE_NOT_CONNECTED.to_owned());
     // As Swift compares optionals: no target and no source window are the same window.
     let in_source = target == facts.source_window.as_deref();
+    let chat = spawn.has_first_chat || spawn.first_session.is_some();
     let opens_page = !refused
         && show
         && facts.has_open_window
-        && spawn.opens_new_tab_page
+        && opens_new_tab_page
         && spawn.command.is_none()
-        && !spawn.has_first_chat
-        && spawn.first_session.is_none()
+        && !chat
         && facts.tabs.opens_first_page(false);
     let holds_page_keys = opens_page && in_source;
-    let holds_terminal_keys = !refused
-        && by_person
-        && show
-        && facts.has_open_window
-        && in_source
-        && !spawn.opens_page(&facts.tabs);
+    let spawn_opens_page = (opens_new_tab_page || chat)
+        && spawn.command.is_none()
+        && facts.tabs.opens_first_page(chat);
+    let holds_terminal_keys =
+        !refused && by_person && show && facts.has_open_window && in_source && !spawn_opens_page;
     let quiet = !refused && !by_person && show && facts.has_open_window;
     NewWorkspaceDecision {
         by_person,
-        opens_new_tab_page: spawn.opens_new_tab_page,
+        opens_new_tab_page,
         focus,
         inherits_cwd,
         picks_target: picks,

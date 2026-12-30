@@ -8,22 +8,31 @@ import { useSyncExternalStore } from "react";
 /// message whole under its own back control. The native host sends no value, so the default holds.
 export type InboxThreadLook = "inline" | "drill";
 
-const LOOKS: readonly InboxThreadLook[] = ["inline", "drill"];
-
 let current: InboxThreadLook = "inline";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The theme carried a look: the transcript follows at once. Anything else keeps the default.
 export function configureInboxThreadLook(value: unknown): void {
-  const next = LOOKS.find((look) => look === value) ?? "inline";
+  const next: InboxThreadLook = value === "drill" ? "drill" : "inline";
   if (next === current) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 

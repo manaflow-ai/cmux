@@ -8,6 +8,11 @@ const teamTag = (value: unknown): ActiveTeamTag | undefined => {
   return name ? { name, personal: team.personal === true } : undefined;
 };
 
+function idOf(row: unknown): string | undefined {
+  const id = (row as { id?: unknown } | null | undefined)?.id;
+  return typeof id === "string" && id ? id : undefined;
+}
+
 /** The `team` field of an app reply; undefined unless it names a team. With the reply's `teams`
  * (the account's team list as the team menu has it), only a team on that list: a team the account
  * was removed from, still named as the saved selection, falls back to the person's own team on the
@@ -16,15 +21,17 @@ export function activeTeamFromReply(value: unknown, teams?: unknown): ActiveTeam
   const team = teamTag(value);
   if (!team || !Array.isArray(teams)) return team;
   // By id where the app names one (two teams may share a name), else by name.
-  const idOf = (row: unknown) => {
-    const id = (row as { id?: unknown } | null | undefined)?.id;
-    return typeof id === "string" && id ? id : undefined;
-  };
   const id = idOf(value);
-  const rows = teams.filter((row) => teamTag(row) !== undefined);
-  const same = (row: unknown) => (id && idOf(row) ? idOf(row) === id : teamTag(row)!.name === team.name);
-  if (rows.some(same)) return team;
-  return rows.map(teamTag).find((row) => row?.personal);
+  let personalFallback: ActiveTeamTag | undefined;
+  for (let i = 0; i < teams.length; i += 1) {
+    const row = teams[i];
+    const parsed = teamTag(row);
+    if (!parsed) continue;
+    const rowId = id ? idOf(row) : undefined;
+    if (rowId ? rowId === id : parsed.name === team.name) return team;
+    if (!personalFallback && parsed.personal) personalFallback = parsed;
+  }
+  return personalFallback;
 }
 
 /** The icon a team row draws: `account` (a person) for the person's own team, `team` (people) otherwise. */

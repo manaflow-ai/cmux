@@ -89,7 +89,7 @@ fn time(ns: i64) -> nfstime3 {
 }
 
 fn time_ns(time: nfstime3) -> i64 {
-    i64::from(time.seconds) * 1_000_000_000 + i64::from(time.nseconds)
+    i64::from(time.seconds).saturating_mul(1_000_000_000).saturating_add(i64::from(time.nseconds))
 }
 
 /// The NFS attributes of `attr`.
@@ -177,7 +177,7 @@ pub fn page<T>(
         entries
             .iter()
             .position(|(ino, _, _)| *ino == start_after)
-            .map(|at| at + 1)
+            .map(|at| at.saturating_add(1))
             .ok_or(nfsstat3::NFS3ERR_BAD_COOKIE)?
     };
     let to = from.saturating_add(max).min(entries.len());

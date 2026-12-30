@@ -6,6 +6,7 @@
 // every open page (as modelChipIcon.ts is); a double-click on the edge goes back to the default
 // (Lucas 2026-11-10). Narrower than a name, the name wraps (Lawrence 2026-11-05: "cant see full model
 // name").
+import { isPageHidden } from "../../ui/visibleInterval";
 import { useSyncExternalStore } from "react";
 import { sizeStore } from "../../ui/popupResizeDrag";
 
@@ -120,6 +121,7 @@ export function roomAround(name: HTMLElement, listWidth: number): number {
 /// The font a models column draws its names in ("" before it has a row): part of the default width's
 /// key, so a density, Text Size or Interface Font change measures again.
 export function menuNameFont(list: HTMLElement | null): string {
+  if (!list || isPageHidden(list.ownerDocument)) return "";
   const name = measuredName(list);
   const style = name && name.ownerDocument.defaultView?.getComputedStyle(name);
   return style ? fontOfStyle(style) : "";
@@ -166,6 +168,7 @@ export function fitEffortWidth(parts: {
 /// read from `tune`, a rendered effort column with a level row in it, and its Reasoning heading.
 /// Undefined with nothing to measure with.
 export function effortColumnWidth(labels: readonly EffortLabel[], tune: HTMLElement | null | undefined) {
+  if (!tune || labels.length === 0 || isPageHidden(tune.ownerDocument)) return undefined;
   // A level row, never the None note, which is drawn smaller.
   const row = tune?.querySelector<HTMLElement>(".acpmux-cols-row:not(.acpmux-cols-note)");
   const name = row?.querySelector<HTMLElement>(".acpmux-cols-name");
@@ -244,7 +247,8 @@ export function fitMenuHeight(shape: TuneShape, metrics: TuneMetrics): number {
 /// the shown model does not draw (a provider caption, the Fast footer) is reckoned from the parts it
 /// does draw. Undefined with nothing to measure with.
 export function tuneMetrics(tune: HTMLElement | null | undefined): TuneMetrics | undefined {
-  const view = tune?.ownerDocument.defaultView;
+  if (!tune || isPageHidden(tune.ownerDocument)) return undefined;
+  const view = tune.ownerDocument.defaultView;
   const scroll = tune?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune-scroll");
   const heading = tune?.parentElement?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune-head");
   const body = tune?.parentElement;
@@ -283,6 +287,7 @@ export function naturalMenuWidth(
   list: HTMLElement | null,
   settings?: number,
 ): number | undefined {
+  if (!list || isPageHidden(list.ownerDocument)) return undefined;
   const name = measuredName(list);
   // The rail and models sit in one grid (.acpmux-cols-lists), beside the effort column in the body's.
   const lists = list?.parentElement;

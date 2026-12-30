@@ -110,8 +110,34 @@ export function DotSwitch<Option extends string>({
   useSlidingIndicator(mark, { selected: current, travel });
 
   useLayoutEffect(() => {
-    const option = shown && group.current?.querySelector<HTMLElement>(`[data-style="${shown}"]`);
-    if (option && label.current) label.current.style.left = `${option.offsetLeft + option.offsetWidth / 2}px`;
+    const root = group.current;
+    if (!shown || !root) return;
+    const doc = root.ownerDocument;
+    const place = () => {
+      if (isPageHidden(doc)) return;
+      const option = group.current?.querySelector<HTMLElement>(`[data-style="${shown}"]`);
+      if (option && label.current) label.current.style.left = `${option.offsetLeft + option.offsetWidth / 2}px`;
+    };
+    if (!isPageHidden(doc)) {
+      place();
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      place();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [shown]);
 
   return (

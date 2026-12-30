@@ -40,3 +40,27 @@ fn what_starts_a_turn() {
         assert!(!starts_turn(l.as_bytes()), "{l}");
     }
 }
+
+#[test]
+fn starts_turn_matches_asked_on_present_null_fields() {
+    let cases = [
+        r#"{"type":"user","toolUseResult":null,"message":{"role":"user","content":"x"}}"#,
+        r#"{"type":"user","kind":null,"message":{"role":"user","content":"x"}}"#,
+        r#"{"type":"user","message":{"role":"user","content":[{"type":null}]}}"#,
+        r#"{"type":"user","message":{"role":"user","content":[{"text":"only"}]}}"#,
+        r#"{"type":"user","isMeta":null,"message":{"role":"user","content":"hello"}}"#,
+    ];
+    for line in cases {
+        let v: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            starts_turn(line.as_bytes()),
+            asked(&v).is_some(),
+            "starts_turn diverged from asked on {line}"
+        );
+    }
+    assert!(!starts_turn(cases[0].as_bytes()));
+    assert!(!starts_turn(cases[1].as_bytes()));
+    assert!(starts_turn(cases[2].as_bytes()));
+    assert!(!starts_turn(cases[3].as_bytes()));
+    assert!(starts_turn(cases[4].as_bytes()));
+}

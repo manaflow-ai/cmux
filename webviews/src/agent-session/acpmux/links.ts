@@ -1,3 +1,4 @@
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { userScrollIntent } from "./conversation/userScroll";
 import { holdMomentum } from "./threadMinimap/momentumHold";
 
@@ -140,18 +141,45 @@ export function notifyRevealRowsChanged(): void {
   retryReveal?.();
 }
 
-function observeRows(root: ParentNode, changed: () => void): MutationObserver {
+const ROW_OBSERVER_INIT: MutationObserverInit = {
+  childList: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ["data-row-id", "data-turn-id"],
+};
+
+function observeRows(root: ParentNode, changed: () => void): () => void {
   const node = root as Node;
-  const document = node.ownerDocument ?? (node as Document);
-  const Observer = document.defaultView?.MutationObserver ?? MutationObserver;
+  const doc = node.ownerDocument ?? (node as Document);
+  const visibilityDoc = doc && typeof doc.addEventListener === "function" ? doc : undefined;
+  const Observer = doc?.defaultView?.MutationObserver ?? MutationObserver;
   const observer = new Observer(changed);
-  observer.observe(node, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["data-row-id", "data-turn-id"],
-  });
-  return observer;
+  let active = true;
+  let observing = false;
+  const startObserve = () => {
+    if (!active || observing || isPageHidden(visibilityDoc)) return;
+    observer.observe(node, ROW_OBSERVER_INIT);
+    observing = true;
+  };
+  const stopObserve = () => {
+    if (!observing) return;
+    observer.disconnect();
+    observing = false;
+  };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (!active) return;
+    if (hidden) stopObserve();
+    else {
+      startObserve();
+      changed();
+    }
+  }, visibilityDoc);
+  startObserve();
+  return () => {
+    active = false;
+    stopObserve();
+    stopVisibility();
+  };
 }
 
 /// VirtualTranscript places the row from layout.tops before paint. Mounting only adds its highlight;
@@ -161,11 +189,12 @@ function markWhenDrawn(
   root: ParentNode,
   { waitMs = REVEAL_WAIT_MS, stale }: { waitMs?: number; stale?: () => boolean } = {},
 ): () => void {
-  let observer: MutationObserver | undefined;
+  let stopRows: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let unsubscribe: (() => void) | undefined;
   const stop = () => {
-    observer?.disconnect();
+    stopRows?.();
+    stopRows = undefined;
     clearTimeout(timer);
     unsubscribe?.();
   };
@@ -178,7 +207,7 @@ function markWhenDrawn(
     stop();
     markRow(row);
   };
-  observer = observeRows(root, attempt);
+  stopRows = observeRows(root, attempt);
   timer = setTimeout(stop, waitMs);
   unsubscribe = revealIntent(root)?.subscribe(stop);
   attempt();
@@ -199,11 +228,12 @@ function revealWhenShown(
   pendingMark?.();
   pendingMark = undefined;
   return new Promise((resolve) => {
-    let observer: MutationObserver | undefined;
+    let stopRows: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unsubscribe: (() => void) | undefined;
     const finish = (revealed: boolean) => {
-      observer?.disconnect();
+      stopRows?.();
+      stopRows = undefined;
       clearTimeout(timer);
       unsubscribe?.();
       if (retryReveal === check) retryReveal = undefined;
@@ -212,12 +242,12 @@ function revealWhenShown(
     };
     const cancel = () => finish(false);
     const check = () => {
-      unsubscribe ??= revealIntent(root)?.subscribe(cancel);
+      if (unsubscribe === undefined) unsubscribe = revealIntent(root)?.subscribe(cancel);
       if (attempt()) finish(true);
     };
     pendingReveal = cancel;
     retryReveal = check;
-    observer = observeRows(root, check);
+    stopRows = observeRows(root, check);
     timer = setTimeout(cancel, waitMs);
     check();
   });

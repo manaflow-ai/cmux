@@ -27,6 +27,7 @@ public final class AppWidgetAreaView: NSView {
     private var galleryOpened = false
     /// The window whose occlusion the area follows (through the app's one sight observer).
     private weak var sightWindow: NSWindow?
+    private(set) var cachedGridLayout: (sizes: [AppWidgetSize], width: CGFloat, frames: [CGRect], height: CGFloat)?
 
     public init(area: AppWidgetArea) {
         self.area = area
@@ -85,11 +86,21 @@ public final class AppWidgetAreaView: NSView {
     /// The tiles in the order shown (the drag's while one is lifted).
     var shownTiles: [AppWidgetTile] { drag?.order ?? area.tiles }
 
+    private func resolvedGridLayout(for tiles: [AppWidgetTile], width: CGFloat) -> (frames: [CGRect], height: CGFloat) {
+        let sizes = tiles.map(\.size)
+        if let cached = cachedGridLayout, cached.width == width, cached.sizes == sizes {
+            return (cached.frames, cached.height)
+        }
+        let computed = grid.layout(sizes, width: width)
+        cachedGridLayout = (sizes, width, computed.frames, computed.height)
+        return computed
+    }
+
     /// Tile `instance`'s frame in the current layout.
     func frame(of instance: String) -> CGRect? {
         let tiles = shownTiles
         guard let index = tiles.firstIndex(where: { $0.instance == instance }) else { return nil }
-        let frames = grid.layout(tiles.map(\.size), width: bounds.width).frames
+        let frames = resolvedGridLayout(for: tiles, width: bounds.width).frames
         return frames.indices.contains(index) ? frames[index] : nil
     }
 
@@ -97,7 +108,7 @@ public final class AppWidgetAreaView: NSView {
     private var editBarHeight: CGFloat { area.isEditing ? ceil(addButton.fittingSize.height) + Metrics.space2 : 0 }
 
     public func preferredHeight(width: CGFloat) -> CGFloat {
-        let tiles = grid.layout(area.tiles.map(\.size), width: width).height
+        let tiles = resolvedGridLayout(for: area.tiles, width: width).height
         let bar = editBarHeight
         guard tiles > 0 || bar > 0 else { return 0 }
         return tiles + bar + Metrics.space2
@@ -110,10 +121,10 @@ public final class AppWidgetAreaView: NSView {
 
     func layoutTiles(animated: Bool) {
         let tiles = shownTiles
-        let layout = grid.layout(tiles.map(\.size), width: bounds.width)
+        let layout = resolvedGridLayout(for: tiles, width: bounds.width)
         let place = {
             for (tile, frame) in zip(tiles, layout.frames) {
-                guard let view = self.tileViews[tile.instance], tile.instance != self.drag?.instance else { continue }
+                guard let view = self.tileViews[tile.instance], tile.instance != self.drag?.instance, view.frame != frame else { continue }
                 if animated { view.animator().frame = frame } else { view.frame = frame }
             }
         }
@@ -122,9 +133,12 @@ public final class AppWidgetAreaView: NSView {
         } else {
             place()
         }
-        let barTop = layout.height + (layout.height > 0 ? Metrics.space2 : 0)
-        editBar.frame = CGRect(x: grid.inset, y: barTop, width: max(0, bounds.width - 2 * grid.inset),
-                               height: ceil(addButton.fittingSize.height))
+        if !editBar.isHidden {
+            let barTop = layout.height + (layout.height > 0 ? Metrics.space2 : 0)
+            let barFrame = CGRect(x: grid.inset, y: barTop, width: max(0, bounds.width - 2 * grid.inset),
+                                  height: ceil(addButton.fittingSize.height))
+            if editBar.frame != barFrame { editBar.frame = barFrame }
+        }
     }
 
     /// A new tile fades in (Reduce Motion: a crossfade; motion off: at once).

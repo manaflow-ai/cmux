@@ -134,6 +134,25 @@ public enum DeviceHubPush: Sendable, Equatable {
 
     /// Decodes one text frame; nil when it is not a JSON message with a type.
     public init?(text: String) {
+        switch Self.fastParseFlatPush(text) {
+        case let .parsed(push):
+            self = push
+            return
+        case .invalid:
+            return nil
+        case .sessionRequest:
+            guard let data = text.data(using: .utf8),
+                  let request = try? JSONCoders.decode(RequestMessage.self, from: data) else { return nil }
+            self = .sessionRequest(request.session)
+            return
+        case .sessionTicket:
+            guard let data = text.data(using: .utf8),
+                  let ticket = try? JSONCoders.decode(SessionTicket.self, from: data) else { return nil }
+            self = .sessionTicket(ticket)
+            return
+        case .fallback:
+            break
+        }
         guard let data = text.data(using: .utf8), let envelope = try? JSONCoders.decode(Envelope.self, from: data) else { return nil }
         switch envelope.type {
         case "devices.changed": self = .devicesChanged
@@ -159,6 +178,161 @@ public enum DeviceHubPush: Sendable, Equatable {
             self = .sessionEnded(sessionID: id, reason: envelope.reason, movedTo: envelope.movedTo)
         case "pong": self = .pong
         default: self = .unknown(envelope.type)
+        }
+    }
+
+    private enum FastPushResult {
+        case parsed(DeviceHubPush)
+        case invalid
+        case sessionRequest
+        case sessionTicket
+        case fallback
+    }
+
+    /// Direct UTF-8 flat JSON object scanner for push frames without backslash escapes.
+    /// Avoids `Data` + `JSONDecoder` on flat control frames and skips the duplicate `Envelope` decode on nested tickets/requests.
+    private static func fastParseFlatPush(_ text: String) -> FastPushResult {
+        var copy = text
+        return copy.withUTF8 { buf in
+            let n = buf.count
+            var i = 0
+            @inline(__always) func skipWS() {
+                while i < n {
+                    let c = buf[i]
+                    if c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D { i += 1 } else { break }
+                }
+            }
+            func scanUnescapedString() -> Range<Int>? {
+                guard i < n && buf[i] == 0x22 else { return nil }
+                i += 1
+                let start = i
+                while i < n {
+                    let c = buf[i]
+                    if c == 0x22 { let end = i; i += 1; return start..<end }
+                    if c == 0x5C || c < 0x20 { return nil } // escape or unescaped control -> fallback
+                    i += 1
+                }
+                return nil
+            }
+            func skipSimpleValue() -> Bool {
+                guard i < n else { return false }
+                let c = buf[i]
+                if c == 0x22 { return scanUnescapedString() != nil }
+                if c == 0x74 { // true
+                    guard i + 4 <= n, buf[i + 1] == 0x72, buf[i + 2] == 0x75, buf[i + 3] == 0x65 else { return false }
+                    i += 4; return true
+                }
+                if c == 0x66 { // false
+                    guard i + 5 <= n, buf[i + 1] == 0x61, buf[i + 2] == 0x6C, buf[i + 3] == 0x73, buf[i + 4] == 0x65 else { return false }
+                    i += 5; return true
+                }
+                if c == 0x6E { // null
+                    guard i + 4 <= n, buf[i + 1] == 0x75, buf[i + 2] == 0x6C, buf[i + 3] == 0x6C else { return false }
+                    i += 4; return true
+                }
+                if c == 0x2D || (c >= 0x30 && c <= 0x39) {
+                    if c == 0x2D {
+                        i += 1
+                        guard i < n && buf[i] >= 0x30 && buf[i] <= 0x39 else { return false }
+                    }
+                    if buf[i] == 0x30 {
+                        i += 1
+                    } else {
+                        while i < n && buf[i] >= 0x30 && buf[i] <= 0x39 { i += 1 }
+                    }
+                    if i < n && buf[i] == 0x2E {
+                        i += 1
+                        guard i < n && buf[i] >= 0x30 && buf[i] <= 0x39 else { return false }
+                        while i < n && buf[i] >= 0x30 && buf[i] <= 0x39 { i += 1 }
+                    }
+                    if i < n && (buf[i] == 0x65 || buf[i] == 0x45) {
+                        i += 1
+                        if i < n && (buf[i] == 0x2B || buf[i] == 0x2D) { i += 1 }
+                        guard i < n && buf[i] >= 0x30 && buf[i] <= 0x39 else { return false }
+                        while i < n && buf[i] >= 0x30 && buf[i] <= 0x39 { i += 1 }
+                    }
+                    return true
+                }
+                return false
+            }
+            func matches(_ range: Range<Int>, _ lit: StaticString) -> Bool {
+                lit.withUTF8Buffer { lbuf in
+                    guard range.count == lbuf.count else { return false }
+                    for k in 0..<lbuf.count where buf[range.lowerBound + k] != lbuf[k] { return false }
+                    return true
+                }
+            }
+            skipWS()
+            guard i < n && buf[i] == 0x7B else { return .fallback }
+            i += 1
+            skipWS()
+            if i < n && buf[i] == 0x7D { return .invalid } // empty object has no "type"
+
+            var typeRange: Range<Int>?
+            var hostId: Range<Int>?
+            var sessionId: Range<Int>?
+            var reason: Range<Int>?
+            var movedTo: Range<Int>?
+            var step: Range<Int>?
+
+            while i < n {
+                guard let keyRange = scanUnescapedString() else { return .fallback }
+                skipWS()
+                guard i < n && buf[i] == 0x3A else { return .fallback }
+                i += 1
+                skipWS()
+                guard i < n else { return .fallback }
+                let isNull = buf[i] == 0x6E && i + 4 <= n && buf[i + 1] == 0x75 && buf[i + 2] == 0x6C && buf[i + 3] == 0x6C
+                if matches(keyRange, "type") {
+                    guard let val = scanUnescapedString() else { return .fallback }
+                    if matches(val, "session.request") { return .sessionRequest }
+                    if matches(val, "session.ticket") { return .sessionTicket }
+                    typeRange = val
+                } else if matches(keyRange, "hostId") {
+                    if isNull { hostId = nil; i += 4 } else if let val = scanUnescapedString() { hostId = val } else { return .fallback }
+                } else if matches(keyRange, "sessionId") {
+                    if isNull { sessionId = nil; i += 4 } else if let val = scanUnescapedString() { sessionId = val } else { return .fallback }
+                } else if matches(keyRange, "reason") {
+                    if isNull { reason = nil; i += 4 } else if let val = scanUnescapedString() { reason = val } else { return .fallback }
+                } else if matches(keyRange, "movedTo") {
+                    if isNull { movedTo = nil; i += 4 } else if let val = scanUnescapedString() { movedTo = val } else { return .fallback }
+                } else if matches(keyRange, "step") {
+                    if isNull { step = nil; i += 4 } else if let val = scanUnescapedString() { step = val } else { return .fallback }
+                } else {
+                    guard skipSimpleValue() else { return .fallback }
+                }
+                skipWS()
+                guard i < n else { return .fallback }
+                if buf[i] == 0x2C { i += 1; skipWS(); continue }
+                if buf[i] == 0x7D { i += 1; break }
+                return .fallback
+            }
+            skipWS()
+            guard i == n else { return .fallback }
+            guard let typeRange else { return .invalid }
+            func str(_ range: Range<Int>?) -> String? {
+                range.map { String(decoding: buf[$0], as: UTF8.self) }
+            }
+            if matches(typeRange, "pong") { return .parsed(.pong) }
+            if matches(typeRange, "devices.changed") { return .parsed(.devicesChanged) }
+            if matches(typeRange, "relays.changed") { return .parsed(.relaysChanged) }
+            if matches(typeRange, "settings.changed") { return .parsed(.settingsChanged) }
+            if matches(typeRange, "permissions.changed") { return .parsed(.permissionsChanged(hostID: str(hostId))) }
+            if matches(typeRange, "session.denied") {
+                guard let id = str(sessionId) else { return .invalid }
+                return .parsed(.sessionDenied(sessionID: id))
+            }
+            if matches(typeRange, "session.revoked") {
+                guard let id = str(sessionId) else { return .invalid }
+                let reasonStr = str(reason)
+                let finalReason = str(step).flatMap { s in reasonStr.map { "\($0):\(s)" } } ?? reasonStr
+                return .parsed(.sessionRevoked(sessionID: id, reason: finalReason))
+            }
+            if matches(typeRange, "session.ended") {
+                guard let id = str(sessionId) else { return .invalid }
+                return .parsed(.sessionEnded(sessionID: id, reason: str(reason), movedTo: str(movedTo)))
+            }
+            return .parsed(.unknown(String(decoding: buf[typeRange], as: UTF8.self)))
         }
     }
 

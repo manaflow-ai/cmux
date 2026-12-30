@@ -36,9 +36,16 @@ export const SETTING_OFF_ARMS: Readonly<Record<string, SettingArmEntry>> = {
   composerHatGroups: { experiment: "subagent-tray-fold-head", arm: "tally" },
 };
 
-function armsFor(entry: SettingArmEntry): readonly SettingArm[] {
+function applyEntry(arms: Record<string, string>, entry: SettingArmEntry): void {
   // Array.isArray does not narrow a readonly array; "experiment" in entry does.
-  return "experiment" in entry ? [entry] : entry;
+  if ("experiment" in entry) {
+    arms[entry.experiment] = entry.arm;
+    return;
+  }
+  for (let i = 0; i < entry.length; i += 1) {
+    const item = entry[i]!;
+    arms[item.experiment] = item.arm;
+  }
 }
 
 /** The page event the theme bootstrap dispatches when the switches change. */
@@ -72,23 +79,36 @@ export function settingArms(
 
 function buildSettingArms(on: (name: string) => boolean, off: (name: string) => boolean): Record<string, string> {
   const arms: Record<string, string> = {};
-  for (const [name, entry] of Object.entries(SETTING_ARMS)) {
-    if (!on(name)) continue;
-    for (const arm of armsFor(entry)) arms[arm.experiment] = arm.arm;
+  for (const name in SETTING_ARMS) {
+    if (!Object.hasOwn(SETTING_ARMS, name) || !on(name)) continue;
+    applyEntry(arms, SETTING_ARMS[name]!);
   }
-  for (const [name, entry] of Object.entries(SETTING_OFF_ARMS)) {
-    if (!off(name)) continue;
-    for (const arm of armsFor(entry)) arms[arm.experiment] = arm.arm;
+  for (const name in SETTING_OFF_ARMS) {
+    if (!Object.hasOwn(SETTING_OFF_ARMS, name) || !off(name)) continue;
+    applyEntry(arms, SETTING_OFF_ARMS[name]!);
   }
   return arms;
 }
 
 /** The switch that picks an arm of `experimentId`, if any. */
-const ALL_SETTING_ARMS: Readonly<Record<string, SettingArmEntry>> = { ...SETTING_ARMS, ...SETTING_OFF_ARMS };
+const SWITCH_BY_EXPERIMENT = new Map<string, string>();
+for (const table of [SETTING_ARMS, SETTING_OFF_ARMS] as const) {
+  for (const name in table) {
+    if (!Object.hasOwn(table, name)) continue;
+    const entry = table[name]!;
+    if ("experiment" in entry) {
+      if (!SWITCH_BY_EXPERIMENT.has(entry.experiment)) SWITCH_BY_EXPERIMENT.set(entry.experiment, name);
+    } else {
+      for (let i = 0; i < entry.length; i += 1) {
+        const exp = entry[i]!.experiment;
+        if (!SWITCH_BY_EXPERIMENT.has(exp)) SWITCH_BY_EXPERIMENT.set(exp, name);
+      }
+    }
+  }
+}
 
 export function switchFor(experimentId: string): string | undefined {
-  const all = ALL_SETTING_ARMS;
-  return Object.keys(all).find((name) => armsFor(all[name]!).some((arm) => arm.experiment === experimentId));
+  return SWITCH_BY_EXPERIMENT.get(experimentId);
 }
 
 // The theme route: what the bootstrap set before this module ran, then each change. A page with no

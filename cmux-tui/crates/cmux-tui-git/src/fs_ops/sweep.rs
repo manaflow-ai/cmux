@@ -50,7 +50,7 @@ pub fn remove_stale_temporaries(roots: &Roots, now: SystemTime) -> usize {
             if folders >= MAX_SWEEP_FOLDERS {
                 return removed;
             }
-            folders += 1;
+            folders = folders.saturating_add(1);
             let Some(dir) = open_below(&root_fd, &components) else { continue };
             let Ok(names) = sys::read_dir_names(dir.as_fd()) else { continue };
             for raw in names {
@@ -61,7 +61,7 @@ pub fn remove_stale_temporaries(roots: &Roots, now: SystemTime) -> usize {
                     EntryKind::Dir
                         if components.len() < MAX_SWEEP_DEPTH
                             && stat.st_dev == device
-                            && folders + queue.len() < MAX_SWEEP_FOLDERS =>
+                            && folders.saturating_add(queue.len()) < MAX_SWEEP_FOLDERS =>
                     {
                         let mut child = components.clone();
                         child.push(name);
@@ -72,7 +72,7 @@ pub fn remove_stale_temporaries(roots: &Roots, now: SystemTime) -> usize {
                             && meta.mtime.is_some_and(|mtime| u128::from(mtime) < cutoff_ms)
                             && sys::unlink_at(dir.as_fd(), &name, false).is_ok() =>
                     {
-                        removed += 1;
+                        removed = removed.saturating_add(1);
                     }
                     _ => {}
                 }

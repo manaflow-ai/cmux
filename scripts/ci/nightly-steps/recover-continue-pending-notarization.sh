@@ -42,7 +42,11 @@ while IFS=$'\t' read -r run_id artifact; do
   # manifest, lineage and feed checks above; a recorded visual failure never
   # rejects an otherwise valid notarization continuation.
   mkdir -p "$dir/cmux-nightly-notarization-recovery-app"
-  tar -C "$dir/cmux-nightly-notarization-recovery-app" -xzf "$dir/cmux-nightly-notarization-recovery-app.tar.gz"
+  if command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$dir/cmux-nightly-notarization-recovery-app.tar.gz" | tar -C "$dir/cmux-nightly-notarization-recovery-app" -xf -
+  else
+    tar -C "$dir/cmux-nightly-notarization-recovery-app" -xzf "$dir/cmux-nightly-notarization-recovery-app.tar.gz"
+  fi
   pending="$dir/github-output"
   : > "$pending"
   if ! CMUX_CHANNEL="$SIGN_CHANNEL" CMUX_NOTARY_CONTINUE_STATE="$dir/$STATE_NAME" GITHUB_OUTPUT="$pending" \

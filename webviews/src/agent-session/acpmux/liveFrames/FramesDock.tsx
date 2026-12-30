@@ -85,12 +85,13 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     const element = layer.current;
     if (!element) return;
     const doc = element.ownerDocument;
+    const visibilityDoc = doc && typeof doc.addEventListener === "function" ? doc : undefined;
     let active = true;
-    let pending = false;
     let lastW = 0;
     let lastH = 0;
-    if (isPageHidden(doc)) {
-      pending = true;
+    let pendingFit = false;
+    if (isPageHidden(visibilityDoc)) {
+      pendingFit = true;
     } else {
       const initial = element.getBoundingClientRect();
       if (initial.width > 0 && initial.height > 0) {
@@ -100,11 +101,11 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     }
     let observing = false;
     const stopResize = observeElementResize(element, () => {
-      if (isPageHidden(doc)) {
-        pending = true;
+      if (isPageHidden(visibilityDoc)) {
+        pendingFit = true;
         return;
       }
-      pending = false;
+      pendingFit = false;
       const box = element.getBoundingClientRect();
       if (box.width <= 0 || box.height <= 0) return;
       if (loaded.current && box.width === lastW && box.height === lastH) return;
@@ -119,8 +120,8 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     });
     observing = true;
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden || !pending || !active) return;
-      pending = false;
+      if (hidden || !pendingFit || !active) return;
+      pendingFit = false;
       const box = element.getBoundingClientRect();
       if (box.width <= 0 || box.height <= 0) return;
       if (loaded.current && box.width === lastW && box.height === lastH) return;
@@ -129,11 +130,11 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
       loaded.current = true;
       const next = { width: box.width, height: box.height };
       flushSync(() => dispatch({ type: "fit", pane: next }));
-    }, doc);
+    }, visibilityDoc);
     return () => {
       active = false;
-      stopResize();
       stopVisibility();
+      stopResize();
     };
   }, [hasFrame]);
 

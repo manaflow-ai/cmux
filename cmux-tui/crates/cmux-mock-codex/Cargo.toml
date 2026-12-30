@@ -32,7 +32,3 @@ tungstenite.workspace = true
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
-
-[[test]]
-name = "it_bridge"
-path = "tests/it_bridge/main.rs"

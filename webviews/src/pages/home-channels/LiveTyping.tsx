@@ -30,7 +30,8 @@ export interface LiveTypingProps {
 /** The newest live run of the conversation whose run the page knows to be running. */
 function streaming(lives: readonly LiveRun[], runs: RunBook, conversation: string) {
   const running = runs.running(conversation);
-  for (const live of [...lives].reverse()) {
+  for (let i = lives.length - 1; i >= 0; i -= 1) {
+    const live = lives[i]!;
     const run = running.find((candidate) => candidate.id === live.run && candidate.author === live.author);
     if (run) return { live, run };
   }

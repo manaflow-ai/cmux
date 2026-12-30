@@ -724,6 +724,30 @@ def preserve_failure_artifacts(side, name, root, report_path):
     print(f"workspace-open failure artifacts: {destination}", flush=True)
 
 
+def detach_mount(mount: Path, attempts: int = 5, base_delay: float = 0.5, runner=subprocess.run, sleeper=time.sleep) -> bool:
+    """Detach a mounted DMG with backoff and a final -force fallback.
+
+    macOS Spotlight/MDS or fseventsd can transiently hold a freshly mounted DMG
+    busy right after ``ditto`` finishes, causing ``hdiutil detach`` to exit 16
+    (Resource busy) even though our process has already closed every handle.
+    """
+    last_rc = 0
+    for idx in range(attempts):
+        cmd = ["hdiutil", "detach", str(mount)]
+        if idx == attempts - 1:
+            cmd = ["hdiutil", "detach", "-force", str(mount)]
+        try:
+            proc = runner(cmd, capture_output=True, timeout=30)
+            last_rc = proc.returncode
+        except (OSError, subprocess.TimeoutExpired):
+            last_rc = 1
+        if last_rc == 0:
+            return True
+        if idx + 1 < attempts:
+            sleeper(base_delay * (2 ** idx))
+    return False
+
+
 def measure_copy(args):
     side = NEXT_SCRIPTS / "side-instance.sh"
     name = "wsopen-" + uuid.uuid4().hex[:8]
@@ -745,7 +769,8 @@ def measure_copy(args):
                     raise RuntimeError(f"requested Nightly {args.build}, downloaded {version}")
                 subprocess.run([side, "make", name, "--from", source, "--neutral-shell"], env=env, check=True)
             finally:
-                subprocess.run(["hdiutil", "detach", mount], check=True)
+                if not detach_mount(mount):
+                    raise RuntimeError(f"hdiutil detach failed for {mount}")
         else:
             archive = args.app_zip
             if args.artifact:

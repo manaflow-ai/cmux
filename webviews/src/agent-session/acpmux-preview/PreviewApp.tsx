@@ -171,7 +171,9 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
           if (sampleCount < FPS_WINDOW) sampleCount += 1;
         }
       }
-      if (frame++ % 30 === 0 && sampleCount > 0) {
+      const frameStep = frame;
+      frame += 1;
+      if (frameStep % 30 === 0 && sampleCount > 0) {
         let sum = 0;
         for (let i = 0; i < sampleCount; i += 1) sum += samples[i]!;
         const average = sum / sampleCount;

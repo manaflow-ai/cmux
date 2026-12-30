@@ -214,7 +214,7 @@ async fn a_move_under_way_is_in_use() {
     let (hub, session) = chat().await;
     *session.moving.lock().unwrap() = Some("t-1".into());
     assert_eq!(hub.in_use().await, Some("a move under way"));
-    session.meta.lock().unwrap().moved_to = Some(json!({}));
+    session.meta.lock().unwrap().moved_to = Some(json!({}).into());
     assert_ne!(hub.in_use().await, Some("a move under way"), "a committed move");
 }
 
@@ -227,7 +227,7 @@ async fn a_move_under_way_is_at_work() {
     let detail = hub.sessions_at_work_detail();
     assert_eq!(detail.len(), 1, "a move under way");
     assert!(!detail[0].turn && !detail[0].person && detail[0].processes == 0);
-    session.meta.lock().unwrap().moved_to = Some(json!({}));
+    session.meta.lock().unwrap().moved_to = Some(json!({}).into());
     assert!(hub.sessions_at_work_detail().is_empty(), "a committed move");
     hub.shutdown_all().await;
 }
@@ -429,7 +429,7 @@ async fn an_unstored_chat_claude_stored_after_all_may_sleep() {
 async fn a_prompt_to_a_moved_chat_answers_moved_at_once_even_while_it_is_busy() {
     let (hub, session) = chat().await;
     session.meta.lock().unwrap().moved_to =
-        Some(json!({"host": "peer-a", "sessionId": session.id.clone()}));
+        Some(json!({"host": "peer-a", "sessionId": session.id.clone()}).into());
     let _busy = session.turn_lock.try_lock().expect("the turn lock is free");
     let blocks = vec![json!({"type": "text", "text": "DONE test"})];
     let answer = tokio::time::timeout(

@@ -53,12 +53,21 @@ export function AgentIdentityChip({
 }) {
   const t = useT();
   const former = newestFormerName(name, formerNames);
-  const all = formerNames
-    ?.map((value) => value.trim())
-    .filter((value) => value && value !== name)
-    .reverse();
-  const formerly = all?.length ? t("identity.formerly", { names: [...new Set(all)].join(", ") }) : undefined;
-  const tooltip = [title, formerly].filter(Boolean).join("\n") || undefined;
+  let formerlyNames = "";
+  if (formerNames && formerNames.length > 0) {
+    const seen = formerNames.length > 1 ? new Set<string>() : undefined;
+    for (let i = formerNames.length - 1; i >= 0; i -= 1) {
+      const trimmed = formerNames[i]!.trim();
+      if (!trimmed || trimmed === name) continue;
+      if (seen) {
+        if (seen.has(trimmed)) continue;
+        seen.add(trimmed);
+      }
+      formerlyNames = formerlyNames ? `${formerlyNames}, ${trimmed}` : trimmed;
+    }
+  }
+  const formerly = formerlyNames ? t("identity.formerly", { names: formerlyNames }) : undefined;
+  const tooltip = title && formerly ? `${title}\n${formerly}` : title || formerly || undefined;
   return (
     <span
       className={`acpmux-identity${className ? ` ${className}` : ""}`}

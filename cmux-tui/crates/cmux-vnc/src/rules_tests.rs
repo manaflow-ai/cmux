@@ -121,3 +121,23 @@ fn versions() {
     assert_eq!(client_minor(7), 7);
     assert_eq!(client_minor(5), 3);
 }
+
+#[test]
+fn hid_table_is_sorted_and_binary_search_finds_every_entry() {
+    for pair in HID_TABLE.windows(2) {
+        assert!(pair[0].0 < pair[1].0, "HID_TABLE must stay sorted for binary_search");
+    }
+    for &(id, sym) in &HID_TABLE {
+        assert_eq!(hid_keysym(id), Some(sym), "bare id {id:#x}");
+        assert_eq!(hid_keysym(0x07_0000 | id), Some(sym), "page 7 id {id:#x}");
+    }
+}
+
+#[test]
+fn server_minor_handles_short_and_non_utf8_tails_without_alloc() {
+    assert_eq!(server_minor(b"RFB 003.8"), Some(8));
+    assert_eq!(server_minor(b"RFB 003.008\xff"), Some(8));
+    assert_eq!(server_minor(b"RFB 003."), None);
+    assert_eq!(server_minor(b"RFB 003.8\xff"), None);
+    assert_eq!(server_minor(b"RFB 003.abc"), None);
+}

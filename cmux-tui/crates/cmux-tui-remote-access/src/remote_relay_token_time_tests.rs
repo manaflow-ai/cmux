@@ -80,3 +80,31 @@ fn accepted_tokens_cannot_undo_final_revocation_or_replace_a_newer_direct_check(
     assert!(!state.record_good_check_at("inst_1", WALL));
     assert_eq!(state.policy("inst_1"), StreamPolicy::Close);
 }
+
+#[test]
+fn repeat_good_check_and_revocation_update_in_place_and_participant_matches() {
+    assert_eq!(remote_participant("abc-123"), "remote_abc-123");
+
+    let mut rev = Revocation::default();
+    let base = Instant::now();
+    set_time(&mut rev, base, Some(WALL));
+
+    assert!(!rev.record_good_check_at("inst-1", 0));
+    assert!(rev.record_good_check_at("inst-1", WALL - 1_000));
+    let first_at = rev.good_check_time("inst-1").unwrap();
+
+    set_time(&mut rev, base + Duration::from_secs(5), Some(WALL + 5_000));
+    assert!(rev.record_good_check_at("inst-1", WALL + 4_000));
+    let second_at = rev.good_check_time("inst-1").unwrap();
+    assert!(second_at > first_at);
+
+    set_time(&mut rev, base + Duration::from_secs(10), Some(WALL + 10_000));
+    rev.record_good_check("inst-1");
+    assert!(rev.good_check_time("inst-1").unwrap() > second_at);
+    assert_eq!(rev.policy("inst-1"), StreamPolicy::Serve);
+
+    rev.record_revoked("inst-1");
+    rev.record_good_check("inst-1");
+    assert!(!rev.record_good_check_at("inst-1", WALL + 9_500));
+    assert_eq!(rev.policy("inst-1"), StreamPolicy::Close);
+}

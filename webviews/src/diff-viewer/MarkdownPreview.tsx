@@ -2,11 +2,23 @@
 // never sets HTML: raw HTML in the file shows as its text, a link is styled text (the sheet does
 // not navigate the page), and an image shows its alt text (a preview fetches nothing).
 import { lexer, type Token, type Tokens } from "marked";
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, type CSSProperties, type ReactNode } from "react";
 import { TaskCheckMark } from "../ui/TaskCheckbox";
 
+const GFM_LEXER_OPTS = { gfm: true } as const;
+const ALIGN_STYLES: Record<"left" | "center" | "right", CSSProperties> = {
+  left: { textAlign: "left" },
+  center: { textAlign: "center" },
+  right: { textAlign: "right" },
+};
+
+function alignStyle(align: "left" | "center" | "right" | null | undefined): CSSProperties | undefined {
+  return align ? ALIGN_STYLES[align] : undefined;
+}
+
 function inline(tokens: readonly Token[] | undefined): ReactNode {
-  return (tokens ?? []).map((token, index) => <Fragment key={index}>{inlineToken(token)}</Fragment>);
+  if (!tokens || tokens.length === 0) return null;
+  return tokens.map((token, index) => <Fragment key={index}>{inlineToken(token)}</Fragment>);
 }
 
 function inlineToken(token: Token): ReactNode {
@@ -41,6 +53,7 @@ function inlineToken(token: Token): ReactNode {
 function block(token: Token, index: number): ReactNode {
   switch (token.type) {
     case "space":
+    case "checkbox":
       return null;
     case "heading": {
       const heading = token as Tokens.Heading;
@@ -68,7 +81,7 @@ function block(token: Token, index: number): ReactNode {
       const items = list.items.map((item, at) => (
         <li key={at} data-task={item.task ? (item.checked ? "done" : "open") : undefined}>
           {item.task ? <TaskCheckMark checked={Boolean(item.checked)} className="md-task" /> : null}
-          {blocks(item.tokens.filter((child) => child.type !== "checkbox"))}
+          {blocks(item.tokens)}
         </li>
       ));
       return list.ordered ? (
@@ -81,13 +94,12 @@ function block(token: Token, index: number): ReactNode {
     }
     case "table": {
       const table = token as Tokens.Table;
-      const align = (at: number) => table.align[at] ?? undefined;
       return (
         <table key={index}>
           <thead>
             <tr>
               {table.header.map((cell, at) => (
-                <th key={at} style={{ textAlign: align(at) }}>
+                <th key={at} style={alignStyle(table.align[at])}>
                   {inline(cell.tokens)}
                 </th>
               ))}
@@ -97,7 +109,7 @@ function block(token: Token, index: number): ReactNode {
             {table.rows.map((row, rowAt) => (
               <tr key={rowAt}>
                 {row.map((cell, at) => (
-                  <td key={at} style={{ textAlign: align(at) }}>
+                  <td key={at} style={alignStyle(table.align[at])}>
                     {inline(cell.tokens)}
                   </td>
                 ))}
@@ -124,6 +136,6 @@ function blocks(tokens: readonly Token[]): ReactNode {
 
 /** Markdown `source`, rendered (GitHub flavored: tables, task lists, strikethrough). */
 export function MarkdownPreview({ source }: { source: string }) {
-  const tokens = useMemo(() => lexer(source, { gfm: true }), [source]);
+  const tokens = useMemo(() => lexer(source, GFM_LEXER_OPTS), [source]);
   return <div className="rich-preview-markdown">{blocks(tokens)}</div>;
 }

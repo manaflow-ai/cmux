@@ -8,6 +8,34 @@ public import AppKit
 /// surface is. (Before 2026-10-20: the composer's 13% text fill and 18% edge.)
 @MainActor
 public final class CardSurfaceView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedLayerKey: Equatable {
+        let opaque: Bool
+        let isDark: Bool
+        let takesThemeTint: Bool
+        let cornerRadius: CGFloat
+        let scale: CGFloat
+        let borderWidth: CGFloat
+        let edgeBorderWidth: CGFloat
+        let background: ColorKey
+        let border: ColorKey?
+        let edgeBorder: ColorKey?
+    }
+
     /// The shared glass style the card draws.
     public static let style = SurfaceRole.card.neutralStyle ?? FloatingGlassStyle.card
 
@@ -17,6 +45,8 @@ public final class CardSurfaceView: NSView {
     /// The light-mode hairline (``lightEdgeShare``), above the rim: the rim's white top stroke
     /// covers a layer border drawn under it. Nil in dark mode and under Reduce Transparency.
     public private(set) var edgeView: NSView?
+    private var appliedLayerKey: AppliedLayerKey?
+    var onApplyLayer: (@MainActor () -> Void)?
 
     /// The veil takes the theme's cast: the theme's glass tint (``Palette/glassTint``, the theme
     /// background the popovers and menus tint their glass with) at the card's veil opacity, instead
@@ -43,8 +73,9 @@ public final class CardSurfaceView: NSView {
     public var cornerRadius: CGFloat {
         get { layer?.cornerRadius ?? 0 }
         set {
+            guard newValue != cornerRadius else { return }
             layer?.cornerRadius = newValue
-            edgeView?.layer?.cornerRadius = newValue
+            if edgeView?.layer?.cornerRadius != newValue { edgeView?.layer?.cornerRadius = newValue }
         }
     }
 
@@ -64,14 +95,48 @@ public final class CardSurfaceView: NSView {
         let opaque = reduceTransparency.isEnabled
         let isDark = themeTokens.isDark
         let look = Self.style.look(isDark: isDark)
-        updateRim(opaque ? nil : look)
-        let edge = updateEdge(shown: !opaque && !isDark)
+        let showEdge = !opaque && !isDark
+        let radius = cornerRadius
+        let scale = window?.backingScaleFactor ?? 2
+        let borderWidth = opaque ? Metrics.lineWidth(1) : 0
+        let edgeBorderWidth = showEdge ? Metrics.lineWidth(Self.hairline(scale: window?.backingScaleFactor)) : 0
         performWithTheme {
-            layer?.backgroundColor = (opaque ? Palette.elevatedBackground : veil(look)).cgColor
-            layer?.borderColor = opaque ? Palette.separator.cgColor : nil
-            layer?.borderWidth = opaque ? Metrics.lineWidth(1) : 0
-            edge?.borderColor = Palette.textPrimary.withAlphaComponent(Self.lightEdgeShare).cgColor
-            edge?.borderWidth = Metrics.lineWidth(Self.hairline(scale: window?.backingScaleFactor))
+            let backgroundColor = opaque ? Palette.elevatedBackground : veil(look)
+            let borderColor: NSColor? = opaque ? Palette.separator : nil
+            let edgeColor: NSColor? = showEdge ? Palette.textPrimary.withAlphaComponent(Self.lightEdgeShare) : nil
+            let borderKey = borderColor.flatMap(ColorKey.init)
+            let edgeKey = edgeColor.flatMap(ColorKey.init)
+            let key: AppliedLayerKey?
+            if let backgroundKey = ColorKey(backgroundColor),
+               borderColor == nil || borderKey != nil,
+               edgeColor == nil || edgeKey != nil {
+                key = AppliedLayerKey(
+                    opaque: opaque,
+                    isDark: isDark,
+                    takesThemeTint: takesThemeTint,
+                    cornerRadius: radius,
+                    scale: scale,
+                    borderWidth: borderWidth,
+                    edgeBorderWidth: edgeBorderWidth,
+                    background: backgroundKey,
+                    border: borderKey,
+                    edgeBorder: edgeKey
+                )
+            } else {
+                key = nil
+            }
+            let rimReady = opaque ? (rimView == nil) : (rimView != nil && rimView?.look == look && rimView?.cornerRadius == radius)
+            let edgeReady = showEdge ? (edgeView != nil && subviews.last === edgeView && edgeView?.layer?.cornerRadius == radius) : (edgeView == nil)
+            if let key, appliedLayerKey == key, rimReady, edgeReady { return }
+            updateRim(opaque ? nil : look)
+            let edge = updateEdge(shown: showEdge)
+            layer?.backgroundColor = backgroundColor.cgColor
+            layer?.borderColor = borderColor?.cgColor
+            layer?.borderWidth = borderWidth
+            edge?.borderColor = edgeColor?.cgColor
+            edge?.borderWidth = edgeBorderWidth
+            appliedLayerKey = key
+            onApplyLayer?()
         }
     }
 
@@ -102,7 +167,7 @@ public final class CardSurfaceView: NSView {
             edge.setAccessibilityElement(false)
             edgeView = edge
         }
-        edge.layer?.cornerRadius = cornerRadius
+        if edge.layer?.cornerRadius != cornerRadius { edge.layer?.cornerRadius = cornerRadius }
         if subviews.last !== edge { addSubview(edge, positioned: .above, relativeTo: nil) }
         return edge.layer
     }

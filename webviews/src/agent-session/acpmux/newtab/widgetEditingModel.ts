@@ -3,6 +3,7 @@
 // earlier edit mode (4f3b29a4073c^ widgetEditingModel.ts and WidgetEditing.tsx's movedCell and
 // droppedCell); the layout itself is the daemon's (`apps.widgets.layout.edit`), never the page's.
 import { useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// `order` with `id` moved `by` places (-1 earlier, 1 later), clamped to the grid.
 export function movedCell(order: readonly string[], id: string, by: number): string[] {
@@ -21,6 +22,14 @@ export function droppedCell(order: readonly string[], id: string, target: string
   return next;
 }
 
+function sameOrder(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /// The daemon's `move {instance, before?}` that turns `order` into `next` for the tile that moved:
 /// it goes before the tile after it in `next` (the end when it is last). Undefined when nothing moved.
 export function moveEdit(
@@ -28,12 +37,13 @@ export function moveEdit(
   next: readonly string[],
   id: string,
 ): { op: "move"; instance: string; before?: string } | undefined {
-  if (order.join("\n") === next.join("\n")) return undefined;
+  if (sameOrder(order, next)) return undefined;
   const before = next[next.indexOf(id) + 1];
   return before ? { op: "move", instance: id, before } : { op: "move", instance: id };
 }
 
 /// Whether the grid is in edit mode; Escape ends it unless a menu, list or sheet takes it first.
+/// Hibernates the document keydown listener while hidden.
 export function useWidgetEditing(initial = false) {
   const [editing, setEditing] = useState(initial);
   useEffect(() => {
@@ -46,9 +56,27 @@ export function useWidgetEditing(initial = false) {
       event.preventDefault();
       setEditing(false);
     };
-    // ui-allow: Escape ends the edit mode wherever focus is on the page, as Done does.
-    document.addEventListener("keydown", listener);
-    return () => document.removeEventListener("keydown", listener);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      // ui-allow: Escape ends the edit mode wherever focus is on the page, as Done does.
+      document.addEventListener("keydown", listener);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      document.removeEventListener("keydown", listener);
+    };
+    if (!isPageHidden()) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    });
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, [editing]);
   return { editing, setEditing };
 }

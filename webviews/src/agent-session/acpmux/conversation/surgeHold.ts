@@ -44,7 +44,10 @@ export function surgeOfEvent(kind: string, msg: unknown, seq: number, at?: numbe
   const record = (msg ?? {}) as Record<string, unknown>;
   if (kind === "inbox" && record.surgeHeld !== true) return undefined;
   const counts = surgeCounts(record.surge);
-  return counts && { ...counts, seq, ...(at !== undefined && { at }) };
+  if (!counts) return undefined;
+  const hold: SurgeHold = { held: counts.held, needYou: counts.needYou, seq };
+  if (at !== undefined) hold.at = at;
+  return hold;
 }
 
 /// The newer of two snapshots: by seq, a tie to the later one heard.
@@ -87,7 +90,11 @@ const senderOf = (value: unknown): SenderRef | undefined => {
   const record = value as Record<string, unknown>;
   const session = text(record.session);
   const label = text(record.label);
-  return session || label ? { ...(session && { session }), ...(label && { label }) } : undefined;
+  if (!session && !label) return undefined;
+  const ref: SenderRef = {};
+  if (session) ref.session = session;
+  if (label) ref.label = label;
+  return ref;
 };
 
 /// The listing's reply as the threads the panel lists: a listing that marks held threads
@@ -170,12 +177,10 @@ export function heldThreads(reply: unknown): HeldThread[] {
       }
     }
     const sender = senderOf(row.sender);
-    threads.push({
+    const heldThread: HeldThread = {
       threadId,
       label: text(row.label),
       from,
-      ...(sender && { sender }),
-      ...(sender?.session && { fromSession: sender.session }),
       count: count(row.count) || 1,
       preview: text(row.newestPreview),
       // The bar's "need you" count and its filter are one rule, the daemon's; an older daemon
@@ -183,7 +188,12 @@ export function heldThreads(reply: unknown): HeldThread[] {
       blocker: typeof row.needYou === "boolean" ? row.needYou : row.class === "blocker",
       promptIds: [],
       newestAt: count(row.newestAt) ?? 0,
-    });
+    };
+    if (sender) {
+      heldThread.sender = sender;
+      if (sender.session) heldThread.fromSession = sender.session;
+    }
+    threads.push(heldThread);
   }
   return threads.sort((a, b) => Number(b.blocker) - Number(a.blocker) || b.newestAt - a.newestAt);
 }

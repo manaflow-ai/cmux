@@ -56,39 +56,31 @@ export type HarnessChoice = {
 /// The harness the picker's face draws when the chat names none: its first installed, pickable
 /// harness (a bundled catalog harness acpmux does not have is not one), as `current` below picks it.
 /// The composer's other chips and the footer's harness item draw the same one (ComposerPickers).
+const CLAUDE_VENDOR_PREFIX_RE = /^Claude\s+(?=\S)/;
+
 export function pickerFaceHarness(catalog: ModelPickerProps["catalog"]): string | undefined {
-  return uniqueHarnesses(catalog).find((entry) => !entry.notInstalled)?.id;
+  let firstProfileId: string | undefined;
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i]!;
+    if (entry.folder) {
+      firstProfileId ??= entry.id;
+      continue;
+    }
+    if (!entry.notInstalled && entry.pickable !== false) return entry.id;
+  }
+  return firstProfileId;
 }
 
 // Catalog models can be backed by a lazy native catalog getter. The closed chip needs only
 // harness metadata; materialize a group's models when a menu actually asks for them.
 export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessChoice[] {
-  const profiles: HarnessChoice[] = catalog
-    .filter((entry) => entry.folder)
-    .map((entry) => ({
-      id: entry.id,
-      ids: [entry.id],
-      name: entry.name,
-      ...(entry.family ? { family: entry.family } : {}),
-      get models() {
-        return entry.models;
-      },
-      unavailable: entry.unavailable,
-      acpmuxHarness: entry.id,
-      login: entry.auth?.login,
-      ...(entry.kind ? { kind: entry.kind } : {}),
-      pickable: entry.pickable !== false,
-      folder: entry.folder,
-      mark: knownMark(entry.icon, entry.family, entry.id),
-    }));
+  const profiles: HarnessChoice[] = [];
   // Terminal and unknown harnesses are routing entries, not installed choices. Every harness the
   // catalog names lists, installed or not, the ones this machine has first (Leo 2026-10-26: "show
   // all harnesses, all models (pi, opencode, prime intellect, etc…)").
   const result: HarnessChoice[] = [];
   const byName = new Map<string, { choice: HarnessChoice; sources: ModelPickerProps["catalog"] }>();
-  const ordered = [...catalog.filter((entry) => !entry.notInstalled), ...catalog.filter((entry) => entry.notInstalled)];
-  for (const entry of ordered) {
-    if (entry.folder || (entry.pickable === false && !entry.notInstalled)) continue;
+  const addEntry = (entry: ModelPickerProps["catalog"][number]) => {
     const name = agentName(entry.id, entry.name);
     // Distinct agent families that share a display name (e.g. legacy `gemini` and `antigravity`,
     // both named "Antigravity") must stay separate routes for `familyTabs` / `leadRoute`, never
@@ -98,7 +90,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
     const key = entry.endpoint ? `endpoint:${entry.id}` : `name:${name}\u0000${family}`;
     const existing = byName.get(key);
     // An installed harness of the same name already stands for it.
-    if (existing && entry.notInstalled) continue;
+    if (existing && entry.notInstalled) return;
     if (!existing) {
       const sources = [entry];
       let models: HarnessChoice["models"] | undefined;
@@ -110,20 +102,25 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         get models() {
           if (!models) {
             models = [...sources[0]!.models];
-            for (const source of sources.slice(1)) {
-              const byId = new Map(models.map((model, index) => [model.id, index] as const));
-              for (const model of source.models) {
-                const index = byId.get(model.id);
-                if (index === undefined) {
-                  byId.set(model.id, models.length);
-                  models.push(model);
-                } else if (!models[index]!.efforts?.length && model.efforts?.length) {
-                  models[index] = {
-                    ...models[index]!,
-                    efforts: model.efforts,
-                    ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
-                    ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
-                  };
+            if (sources.length > 1) {
+              const byId = new Map<string, number>();
+              for (let i = 0; i < models.length; i += 1) byId.set(models[i]!.id, i);
+              for (let s = 1; s < sources.length; s += 1) {
+                const sourceModels = sources[s]!.models;
+                for (let m = 0; m < sourceModels.length; m += 1) {
+                  const model = sourceModels[m]!;
+                  const index = byId.get(model.id);
+                  if (index === undefined) {
+                    byId.set(model.id, models.length);
+                    models.push(model);
+                  } else if (!models[index]!.efforts?.length && model.efforts?.length) {
+                    models[index] = {
+                      ...models[index]!,
+                      efforts: model.efforts,
+                      ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
+                      ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
+                    };
+                  }
                 }
               }
             }
@@ -144,7 +141,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
       };
       result.push(next);
       byName.set(key, { choice: next, sources });
-      continue;
+      return;
     }
     existing.sources.push(entry);
     existing.choice.ids.push(entry.id);
@@ -155,8 +152,44 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
       delete existing.choice.signInRefusal;
     }
     existing.choice.top ??= entry.top;
+  };
+  let hasNotInstalled = false;
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i]!;
+    if (entry.folder) {
+      profiles.push({
+        id: entry.id,
+        ids: [entry.id],
+        name: entry.name,
+        ...(entry.family ? { family: entry.family } : {}),
+        get models() {
+          return entry.models;
+        },
+        unavailable: entry.unavailable,
+        acpmuxHarness: entry.id,
+        login: entry.auth?.login,
+        ...(entry.kind ? { kind: entry.kind } : {}),
+        pickable: entry.pickable !== false,
+        folder: entry.folder,
+        mark: knownMark(entry.icon, entry.family, entry.id),
+      });
+      continue;
+    }
+    if (entry.notInstalled) {
+      hasNotInstalled = true;
+      continue;
+    }
+    if (entry.pickable === false) continue;
+    addEntry(entry);
   }
-  return [...result, ...profiles];
+  if (hasNotInstalled) {
+    for (let i = 0; i < catalog.length; i += 1) {
+      const entry = catalog[i]!;
+      if (!entry.folder && entry.notInstalled) addEntry(entry);
+    }
+  }
+  for (let i = 0; i < profiles.length; i += 1) result.push(profiles[i]!);
+  return result;
 }
 
 /** A model name as the chip shows it, without the vendor its mark already draws ("Claude Opus 5.5"
@@ -166,5 +199,5 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
  * full name. */
 export function withoutVendor(name: string, mark?: string): string {
   if (!mark?.toLowerCase().startsWith("claude")) return name;
-  return name.replace(/^Claude\s+(?=\S)/, "");
+  return name.replace(CLAUDE_VENDOR_PREFIX_RE, "");
 }

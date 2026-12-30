@@ -35,8 +35,20 @@ package final class NotificationsPanelList: NSView {
     /// Measures rows that have no view; never in a window.
     private var sizer: NotificationRowView?
     private var now = Date()
+    private struct RealizedKey: Equatable {
+        let first: Int
+        let end: Int
+        let width: CGFloat
+        let selectedID: String?
+        let revision: UInt64
+    }
+
     private(set) var selectedID: String?
     private(set) var hoveredID: String?
+    private var dataRevision: UInt64 = 0
+    private var appliedRealized: RealizedKey?
+    private var lastVisibleOriginY: CGFloat?
+    var onRealizePass: (@MainActor () -> Void)?
     /// The rows this list configured, laid out and walked (the visible-rows contract).
     package let listWork = ListWorkMeter()
     /// Views parked for reuse past this many are dropped: a scroll step parks one or two.
@@ -54,8 +66,10 @@ package final class NotificationsPanelList: NSView {
     /// Shows `rows`, newest first, `width` wide. Only a row not measured as it is now is
     /// measured; a new width measures them all again.
     package func show(_ rows: [NotificationsPanelRow], width: CGFloat, now: Date) {
+        let dataChanged = self.rows != rows || measuredWidth != width || self.now != now
         self.rows = rows
         self.now = now
+        if dataChanged { dataRevision &+= 1 }
         if width != measuredWidth { heights = [:]; measuredWidth = width }
         var offsets = [CGFloat](), index = [String: Int](minimumCapacity: rows.count)
         var kept = [String: (row: NotificationsPanelRow, height: CGFloat)](minimumCapacity: rows.count)
@@ -86,7 +100,8 @@ package final class NotificationsPanelList: NSView {
             self.hoveredID = nil
             hover(nil)
         }
-        setFrameSize(NSSize(width: width, height: y))
+        let targetSize = NSSize(width: width, height: y)
+        if frame.size != targetSize { setFrameSize(targetSize) }
         realize()
     }
 
@@ -114,12 +129,27 @@ package final class NotificationsPanelList: NSView {
         let first = firstRow(below: rect.minY)
         var end = first
         while end < rows.count, offsets[end] < rect.maxY { end += 1 }
+        let key = RealizedKey(first: first, end: end, width: bounds.width, selectedID: selectedID, revision: dataRevision)
+        let visibleOriginY = enclosingScrollView?.documentVisibleRect.origin.y
+        let mountedAligned = mounted.count == end - first
+            && (first == end || (mounted[rows[first].id]?.superview === self && mounted[rows[end - 1].id]?.superview === self))
+        if appliedRealized == key, mountedAligned {
+            if visibleOriginY != lastVisibleOriginY {
+                lastVisibleOriginY = visibleOriginY
+                if let window { PointerHover.refresh(in: window) }
+            }
+            return
+        }
+        appliedRealized = key
+        lastVisibleOriginY = visibleOriginY
+        onRealizePass?()
         var keep = [String: NotificationRowView](minimumCapacity: end - first)
         for i in first..<end {
             let row = rows[i]
             let view: NotificationRowView
             if let existing = mounted.removeValue(forKey: row.id) {
                 view = existing
+                if view.superview !== self { addSubview(view) }
                 if view.configure(row, now: now) { listWork.configured() }
             } else {
                 view = pool.popLast() ?? makeView(row)

@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// One engine process that ended unexpectedly. Holds no page content: no

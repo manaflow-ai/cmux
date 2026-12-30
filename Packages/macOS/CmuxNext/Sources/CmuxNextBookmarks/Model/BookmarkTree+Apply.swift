@@ -1,5 +1,6 @@
+import CmuxNextCompat
+import CmuxNextWakeups
 public import Foundation
-import CmuxNextWindowRules
 
 /// What an applied operation changed: nothing, or something.
 public nonisolated struct BookmarkChange: Sendable, Equatable {
@@ -40,7 +41,9 @@ extension BookmarkTree {
                             now: Date) throws -> (BookmarkTree, [Result<BookmarkChange, BookmarkError>]) {
         let request = BookmarkApplyRequest(tree: tree, ops: operations.map(BookmarkOpWire.init), nowMs: BookmarkTime.ms(now),
                                            seed: UInt64.random(in: 0..<(1 << 53)))
-        guard let reply = WindowRules().call("bookmarks_apply", request, as: BookmarkApplyReply.self),
+        guard let requestData = try? JSONCoders.encode(request),
+              let replyData = BrowserLinkRulesFFI.callData("bookmarks_apply", requestData),
+              let reply = try? JSONCoders.decode(BookmarkApplyReply.self, from: replyData),
               reply.results.count == operations.count else { throw BookmarkError.unavailable }
         let results = reply.results.map { result -> Result<BookmarkChange, BookmarkError> in
             if let reason = result.reason { return .failure(BookmarkError(reason: reason, message: result.message ?? "")) }

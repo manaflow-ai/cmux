@@ -19,6 +19,10 @@
 #   tag=NAME            the bench app's build tag (default uide); a run refuses a tag whose agent home exists
 # Prints UIE <side> <round> {...} per run; each run's result.json is in the report.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 
 main() {
   cd "$(dirname "$0")/../.." || exit 3
@@ -116,6 +120,7 @@ build_app() {
   measure_quiet "UIE FFI build $side" "$out/build-$side.log" env CMUX_APP_FFI_OUT="$out/ffi-$side" ./scripts/cmux-next/build-app-ffi.sh \
     || { echo "UIE FFI build $side failed" >&2; return 3; }
   measure_quiet "UIE acpmux build $side" "$out/build-$side.log" env CMUX_FLEET_BUILD_TAG="$tag" ./scripts/cmux-next/build-acpmux.sh || { echo "UIE acpmux build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
+  if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches update-idle-e2e; fi
   measure_quiet "UIE app build $side" "$out/build-$side.log" env CMUX_DERIVED_DATA="$(measure_arm_derived_data "$side")" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --no-global-cli-links --config bench \
     || { echo "UIE app build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/build-$side.log" | tail -n 1)"

@@ -110,9 +110,9 @@ fn api(events: &Value, scopes: &Value, signals: &Value, runtime: &str) -> Result
     writeln!(out, "/// Every event stream an extension can subscribe to.").map_err(w)?;
     writeln!(out, "pub const EVENTS: &[Event] = &[").map_err(w)?;
     // serde_json's map is sorted, so the table is in name order like the TypeScript one.
-    for (name, event) in
-        events.get("events").and_then(Value::as_object).ok_or("events.json: no events")?
-    {
+    let events_obj =
+        events.get("events").and_then(Value::as_object).ok_or("events.json: no events")?;
+    for (name, event) in events_obj {
         let reads = str_at(event, "reads", name)?;
         let scope = ops.get(reads).map(|op| str_at(op, "scope", reads)).transpose()?;
         let scope = scope
@@ -127,11 +127,13 @@ fn api(events: &Value, scopes: &Value, signals: &Value, runtime: &str) -> Result
         .map_err(w)?;
     }
     writeln!(out, "];").map_err(w)?;
+    let event_names: Vec<&str> = events_obj.keys().map(String::as_str).collect();
+    write_lookup_fn(&mut out, "find_event", "EVENTS", "Event", &event_names)?;
     writeln!(out, "/// Every live source `cmux.watch` reads.").map_err(w)?;
     writeln!(out, "pub const SIGNALS: &[Signal] = &[").map_err(w)?;
-    for (name, signal) in
-        signals.get("signals").and_then(Value::as_object).ok_or("signals.json: no signals")?
-    {
+    let signals_obj =
+        signals.get("signals").and_then(Value::as_object).ok_or("signals.json: no signals")?;
+    for (name, signal) in signals_obj {
         let docs = str_at(signal, "docs", name)?;
         let scopes = list_at(signal, "scopes", name)?;
         let push = list_at(signal, "push", name)?;
@@ -142,5 +144,101 @@ fn api(events: &Value, scopes: &Value, signals: &Value, runtime: &str) -> Result
         .map_err(w)?;
     }
     writeln!(out, "];").map_err(w)?;
+    let signal_names: Vec<&str> = signals_obj.keys().map(String::as_str).collect();
+    write_lookup_fn(&mut out, "find_signal", "SIGNALS", "Signal", &signal_names)?;
     Ok(out)
+}
+
+fn write_lookup_fn(
+    out: &mut String,
+    fn_name: &str,
+    table_name: &str,
+    ret_ty: &str,
+    names: &[&str],
+) -> Result<()> {
+    let w = |e: std::fmt::Error| e.to_string();
+    // Pick smallest power-of-two table >= 2 * names.len() with a collision-free hash
+    // over (len, first_byte, mid_byte, last_byte) using pure usize arithmetic (zero casts).
+    let cap = (names.len().saturating_mul(2)).max(16).next_power_of_two();
+    let mask = cap - 1;
+    let mut found: Option<(usize, usize, usize, u32, Vec<u8>)> = None;
+    'search: for m1 in [1usize, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53] {
+        for m2 in [1usize, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53] {
+            for m3 in [0usize, 1, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31] {
+                for shift in 0u32..8 {
+                    let mut slots = vec![u8::MAX; cap];
+                    let mut ok = true;
+                    for (idx, &name) in names.iter().enumerate() {
+                        let b = name.as_bytes();
+                        if b.is_empty() || idx >= usize::from(u8::MAX) {
+                            ok = false;
+                            break;
+                        }
+                        let h = b
+                            .len()
+                            .wrapping_mul(m1)
+                            .wrapping_add(usize::from(b[0]).wrapping_mul(m2))
+                            .wrapping_add(usize::from(b[b.len() >> 1]).wrapping_mul(m3))
+                            .wrapping_add(usize::from(b[b.len() - 1]));
+                        let slot = (h >> shift) & mask;
+                        if slots[slot] != u8::MAX {
+                            ok = false;
+                            break;
+                        }
+                        slots[slot] = idx as u8;
+                    }
+                    if ok {
+                        found = Some((m1, m2, m3, shift, slots));
+                        break 'search;
+                    }
+                }
+            }
+        }
+    }
+    let (m1, m2, m3, shift, slots) =
+        found.ok_or_else(|| format!("no perfect hash found for {table_name}"))?;
+    let lut_name = format!("{table_name}_PHF");
+    write!(out, "const {lut_name}: [u8; {cap}] = [").map_err(w)?;
+    for (i, s) in slots.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        write!(out, "{s}").map_err(w)?;
+    }
+    writeln!(out, "];").map_err(w)?;
+    writeln!(out, "#[inline]").map_err(w)?;
+    writeln!(out, "pub(crate) fn {fn_name}(name: &str) -> Option<&'static {ret_ty}> {{")
+        .map_err(w)?;
+    writeln!(out, "    let b = name.as_bytes();").map_err(w)?;
+    writeln!(out, "    let first = *b.first()?;").map_err(w)?;
+    writeln!(out, "    let last = *b.last()?;").map_err(w)?;
+    if m3 != 0 {
+        writeln!(out, "    let mid = *b.get(b.len() >> 1)?;").map_err(w)?;
+    }
+    let len_term =
+        if m1 == 1 { "b.len()".to_owned() } else { format!("b.len().wrapping_mul({m1}usize)") };
+    let first_term = if m2 == 1 {
+        "usize::from(first)".to_owned()
+    } else {
+        format!("usize::from(first).wrapping_mul({m2}usize)")
+    };
+    writeln!(out, "    let h = {len_term}").map_err(w)?;
+    writeln!(out, "        .wrapping_add({first_term})").map_err(w)?;
+    if m3 == 1 {
+        writeln!(out, "        .wrapping_add(usize::from(mid))").map_err(w)?;
+    } else if m3 != 0 {
+        writeln!(out, "        .wrapping_add(usize::from(mid).wrapping_mul({m3}usize))")
+            .map_err(w)?;
+    }
+    writeln!(out, "        .wrapping_add(usize::from(last));").map_err(w)?;
+    if shift == 0 {
+        writeln!(out, "    let slot = h & {mask}usize;").map_err(w)?;
+    } else {
+        writeln!(out, "    let slot = (h >> {shift}u32) & {mask}usize;").map_err(w)?;
+    }
+    writeln!(out, "    let idx = usize::from(*{lut_name}.get(slot)?);").map_err(w)?;
+    writeln!(out, "    let entry = {table_name}.get(idx)?;").map_err(w)?;
+    writeln!(out, "    (entry.name == name).then_some(entry)").map_err(w)?;
+    writeln!(out, "}}").map_err(w)?;
+    Ok(())
 }

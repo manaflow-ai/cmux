@@ -45,11 +45,12 @@ type Answer = { status?: unknown; reason?: unknown; cwd?: unknown };
 
 function read(reply: unknown, cwd: string): { status: string; reason?: string; cwd: string } {
   const answer = (reply ?? {}) as Answer;
-  return {
+  const parsed: { status: string; reason?: string; cwd: string } = {
     status: typeof answer.status === "string" ? answer.status : "ok",
-    ...(typeof answer.reason === "string" ? { reason: answer.reason } : {}),
     cwd: typeof answer.cwd === "string" && answer.cwd ? answer.cwd : cwd,
   };
+  if (typeof answer.reason === "string") parsed.reason = answer.reason;
+  return parsed;
 }
 
 /// The user picked `cwd` for a chat. A folder the host takes is passed to `use` (as the host
@@ -86,11 +87,12 @@ export async function pickFolder(
     return undefined;
   }
   const isHome = answer.status === "confirm" && answer.reason === "home";
-  return {
+  const ask: FolderAsk = {
     cwd: answer.cwd,
     reason: isHome ? "home" : "root",
-    ...(answer.status === "confirm" && !isHome ? { confirmable: true } : {}),
   };
+  if (answer.status === "confirm" && !isHome) ask.confirmable = true;
+  return ask;
 }
 
 /// New Worktree (cx-lyqio.2, Codex/Conductor style): the host makes a worktree of the new chat's
@@ -131,12 +133,11 @@ export async function newWorktree(
     use(folder);
   });
   const branch = reply?.value?.branch;
-  return {
-    root,
-    ...(typeof branch === "string" ? { branch } : {}),
-    ...(ask ? { ask } : {}),
-    ...(setup ? { setup } : {}),
-  };
+  const result: { root: string; branch?: string; ask?: FolderAsk; setup?: WorktreeSetupStart } = { root };
+  if (typeof branch === "string") result.branch = branch;
+  if (ask) result.ask = ask;
+  if (setup) result.setup = setup;
+  return result;
 }
 
 /// Clone a credential-free HTTPS remote via the local page host.

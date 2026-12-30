@@ -271,44 +271,52 @@ fn is_reserved_page_host(rest: &str) -> bool {
     if let Some((name, _)) = host.split_once(':') {
         host = name;
     }
-    let name = host.to_lowercase();
-    let name = name.trim_end_matches('.');
+    let name = host.trim_end_matches('.');
     // A third-party app id always has a dot; a single label ("shell") is a shared first-party host.
-    name.is_empty() || name == "cmux" || name.starts_with("cmux.") || !name.contains('.')
+    name.is_empty()
+        || name.eq_ignore_ascii_case("cmux")
+        || name.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("cmux."))
+        || !name.contains('.')
 }
 
 /// More nested `blob:`/`filesystem:` wrappers than this are refused (fail
 /// closed), as in the Swift and C++ copies (schemas/agent-url-policy/vectors.json).
 const MAX_WRAPPER_DEPTH: usize = 2;
 
-fn is_browser_page_within(text: &str, wrappers: usize) -> bool {
+pub(crate) fn is_browser_page_within(text: &str, wrappers: usize) -> bool {
     if wrappers > MAX_WRAPPER_DEPTH {
         return true;
     }
-    let cleaned: String = text.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+    let cleaned: std::borrow::Cow<'_, str> =
+        if text.as_bytes().iter().any(|&b| matches!(b, b'\t' | b'\n' | b'\r')) {
+            std::borrow::Cow::Owned(
+                text.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect(),
+            )
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
     let trimmed = cleaned.trim_start_matches(|c: char| (c as u32) <= 0x20);
     let Some((scheme, rest)) = trimmed.split_once(':') else {
         return false;
     };
-    let scheme = scheme.to_lowercase();
     let mut chars = scheme.chars();
     if !chars.next().is_some_and(char::is_alphabetic)
-        || !chars.all(|c| c.is_alphanumeric() || "+-.".contains(c))
+        || !chars.all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '.'))
     {
         return false;
     }
-    if BROWSER_PAGE_SCHEMES.contains(&scheme.as_str()) {
+    if BROWSER_PAGE_SCHEMES.iter().any(|s| scheme.eq_ignore_ascii_case(s)) {
         return true;
     }
-    if scheme == "cmux-page" {
+    if scheme.eq_ignore_ascii_case("cmux-page") {
         return is_reserved_page_host(rest);
     }
-    if matches!(scheme.as_str(), "blob" | "filesystem") {
+    if scheme.eq_ignore_ascii_case("blob") || scheme.eq_ignore_ascii_case("filesystem") {
         return is_browser_page_within(rest, wrappers + 1);
     }
-    if scheme == "about" {
-        let page = rest.split(['?', '#']).next().unwrap_or("").to_lowercase();
-        return !matches!(page.as_str(), "blank" | "srcdoc");
+    if scheme.eq_ignore_ascii_case("about") {
+        let page = rest.split(['?', '#']).next().unwrap_or("");
+        return !(page.eq_ignore_ascii_case("blank") || page.eq_ignore_ascii_case("srcdoc"));
     }
     false
 }

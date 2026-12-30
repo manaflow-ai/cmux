@@ -40,6 +40,7 @@ public final class RemoteViewUnavailableView: NSView {
     private let button: CmuxDialogButtonView?
     private let surface = Glass.makeOverlayPanel(cornerRadius: 16)
     private var colors: RemotePaneColors?
+    var onRefreshColors: (@MainActor () -> Void)?
 
     /// The card's width when the pane has room; a narrower pane narrows it and the text wraps.
     static let cardWidth: CGFloat = 420
@@ -176,6 +177,7 @@ public final class RemoteViewUnavailableView: NSView {
         title.textColor = next.textPrimary
         detail?.textColor = next.textSecondary
         status?.apply(next)
+        onRefreshColors?()
     }
 
     struct Text: Equatable {
@@ -225,9 +227,32 @@ public final class RemoteViewUnavailableView: NSView {
 /// A machine's status as a chip: a dot (the success color while live, else tertiary) and the
 /// status text on the theme's badge fill.
 final class RemoteStatusChip: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let badgeFill: ColorKey
+        let dotFill: ColorKey
+        let labelColor: ColorKey
+    }
+
     private let dot = NSView()
     private let label: ChromeLabel
     private let live: Bool
+    private var appliedColorKey: AppliedColorKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     init(text: String, live: Bool) {
         self.live = live
@@ -263,8 +288,17 @@ final class RemoteStatusChip: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func apply(_ colors: RemotePaneColors) {
+        let dotColor = live ? colors.success : colors.textTertiary
+        let key = AppliedColorKey(
+            badgeFill: ColorKey(colors.badgeFill),
+            dotFill: ColorKey(dotColor),
+            labelColor: ColorKey(colors.textSecondary)
+        )
+        guard appliedColorKey != key else { return }
+        appliedColorKey = key
         layer?.backgroundColor = colors.badgeFill.cgColor
-        dot.layer?.backgroundColor = (live ? colors.success : colors.textTertiary).cgColor
+        dot.layer?.backgroundColor = dotColor.cgColor
         label.textColor = colors.textSecondary
+        onApplyColors?()
     }
 }

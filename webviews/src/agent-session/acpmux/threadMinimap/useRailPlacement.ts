@@ -7,6 +7,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useChatDisplay, useChatMinimap } from "../chatDisplay";
 import { MINIMAP_EDGE, minimapReserve, minimapWidth } from "../chatMinimap/paint";
 import { CHAT_LAYOUT_EVENT, chatColumnOf, useChatSizing } from "../chatWidth";
@@ -32,6 +33,17 @@ export function railEdgeReserve(side: RailSide, chatMinimap: boolean, textInset:
 /// gave these fallbacks; it also restyled whatever was dirty first, at a chat page's start every element
 /// of its drawn copy (chatSnapshot/paint.ts) too.
 const RAIL_SPACE = { 1: 4, 2: 8, 3: 12, 4: 16 } as const;
+const RAIL_SPACE_TIGHT = {
+  min: RAIL_SPACE[1],
+  max: RAIL_SPACE[4],
+  compact: RAIL_SPACE[3],
+  narrowest: RAIL_SPACE[3],
+} as const;
+const RAIL_SPACE_DEFAULT = {
+  min: RAIL_SPACE[2],
+  max: RAIL_SPACE[4],
+  compact: RAIL_SPACE[3],
+} as const;
 
 /// The pane edge owns x; the actual remaining text gutter only controls compression and occlusion.
 /// Reuses VirtualTranscript's resize measurements and Session Info's layout event. No observer or
@@ -95,12 +107,7 @@ function measureRailPlacement<G extends string, R extends string>({
       ...railPlacement(
         paneWidth,
         inset - reserve,
-        {
-          min: gutterArm === "tight" ? RAIL_SPACE[1] : RAIL_SPACE[2],
-          max: RAIL_SPACE[4],
-          compact: RAIL_SPACE[3],
-          ...(gutterArm === "tight" ? { narrowest: RAIL_SPACE[3] } : {}),
-        },
+        gutterArm === "tight" ? RAIL_SPACE_TIGHT : RAIL_SPACE_DEFAULT,
         restTickArm === "inset-first",
       ),
       reserve,
@@ -148,12 +155,7 @@ export function useRailPlacement(
       ...railPlacement(
         paneWidth,
         inset - reserve,
-        {
-          min: gutterArm === "tight" ? RAIL_SPACE[1] : RAIL_SPACE[2],
-          max: RAIL_SPACE[4],
-          compact: RAIL_SPACE[3],
-          ...(gutterArm === "tight" ? { narrowest: RAIL_SPACE[3] } : {}),
-        },
+        gutterArm === "tight" ? RAIL_SPACE_TIGHT : RAIL_SPACE_DEFAULT,
         restTickArm === "inset-first",
       ),
       reserve,
@@ -190,8 +192,31 @@ export function useRailPlacement(
     const placed = measure();
     if (!placed?.shell) return;
     const { shell, update } = placed;
-    shell.addEventListener(CHAT_LAYOUT_EVENT, update);
-    return () => shell.removeEventListener(CHAT_LAYOUT_EVENT, update);
+    const doc = shell.ownerDocument;
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      shell.addEventListener(CHAT_LAYOUT_EVENT, update);
+      attached = true;
+    };
+    const detach = () => {
+      if (!attached) return;
+      shell.removeEventListener(CHAT_LAYOUT_EVENT, update);
+      attached = false;
+    };
+    if (!isPageHidden(doc)) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        detach();
+      } else {
+        attach();
+        update();
+      }
+    }, doc);
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, [measure]);
   return placement;
 }

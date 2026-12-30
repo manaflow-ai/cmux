@@ -76,12 +76,15 @@ export function changesSection(
   const expanded = input.expanded === true;
   const ordered = changesOrder(pullRequests, statuses);
   const folds = ordered.length > CHANGES_SHOWN;
-  const shown = folds && !expanded ? ordered.slice(0, CHANGES_SHOWN) : ordered;
-  const rows = shown.map((pr): NativeInfoRow => {
+  const shownCount = folds && !expanded ? CHANGES_SHOWN : ordered.length;
+  const rows: NativeInfoRow[] = [];
+  for (let i = 0; i < shownCount; i += 1) {
+    const pr = ordered[i]!;
     const live = statuses[pr.url] ?? {};
     const state = glyphState(pr, live);
     const ended = state === "merged" || state === "closed";
-    const repoName = pr.repo.split("/").pop() ?? pr.repo;
+    const slash = pr.repo.lastIndexOf("/");
+    const repoName = slash >= 0 ? pr.repo.slice(slash + 1) : pr.repo;
     const checks = ended ? undefined : live.checks;
     const failing = ended ? 0 : (live.failing ?? (checks === "failing" ? -1 : 0));
     const onBase = Math.min(Math.max(0, live.failingOnBase ?? 0), Math.max(0, failing));
@@ -97,77 +100,77 @@ export function changesSection(
     } else if (checks && CHECK_LABELS[checks]) trailing = t(CHECK_LABELS[checks]!);
     const reference = `${pr.repo}#${pr.number}`;
     const diffUrl = pullRequestDiffUrl(pr.url);
-    const menu = [
-      ...(diffUrl
-        ? [
-            {
-              label: t("sessionInfo.changes.viewDiff"),
-              action: actions.add(`changes.viewDiff:${pr.url}`, () => openPullRequestDiff(diffUrl)),
-            },
-          ]
-        : []),
-      ...(safeExternalUrl(pr.url)
-        ? [
-            {
-              label: t("sessionInfo.changes.openBeside"),
-              action: actions.add(`changes.openMenu:${pr.url}`, () => openUrl(pr.url)),
-            },
-          ]
-        : []),
-      ...(input.onCopyText
-        ? [
-            {
-              label: t("sessionInfo.changes.copyLink"),
-              action: actions.add(`changes.copyLink:${pr.url}`, () => input.onCopyText!(pr.url)),
-            },
-            {
-              label: t("sessionInfo.changes.copyReference"),
-              action: actions.add(`changes.copyReference:${pr.url}`, () => input.onCopyText!(reference)),
-            },
-          ]
-        : []),
-      ...(input.onDismiss
-        ? [
-            {
-              label: t("prDock.dismiss", { number: pr.number }),
-              action: actions.add(`changes.dismiss:${pr.url}`, () => input.onDismiss!(pr.url)),
-            },
-          ]
-        : []),
-    ];
+    const canOpen = Boolean(safeExternalUrl(pr.url));
+    const menu: NonNullable<NativeInfoRow["menu"]>[number][] = [];
+    if (diffUrl) {
+      menu.push({
+        label: t("sessionInfo.changes.viewDiff"),
+        action: actions.add(`changes.viewDiff:${pr.url}`, () => openPullRequestDiff(diffUrl)),
+      });
+    }
+    if (canOpen) {
+      menu.push({
+        label: t("sessionInfo.changes.openBeside"),
+        action: actions.add(`changes.openMenu:${pr.url}`, () => openUrl(pr.url)),
+      });
+    }
+    if (input.onCopyText) {
+      const copyText = input.onCopyText;
+      menu.push(
+        {
+          label: t("sessionInfo.changes.copyLink"),
+          action: actions.add(`changes.copyLink:${pr.url}`, () => copyText(pr.url)),
+        },
+        {
+          label: t("sessionInfo.changes.copyReference"),
+          action: actions.add(`changes.copyReference:${pr.url}`, () => copyText(reference)),
+        },
+      );
+    }
+    if (input.onDismiss) {
+      const dismiss = input.onDismiss;
+      menu.push({
+        label: t("prDock.dismiss", { number: pr.number }),
+        action: actions.add(`changes.dismiss:${pr.url}`, () => dismiss(pr.url)),
+      });
+    }
     const breakdown = live.breakdown;
-    const hoverDetail = breakdown
-      ? KINDS.filter((kind) => breakdown[kind])
-          .map((kind) => {
-            const totals = breakdown[kind]!;
-            return `${t(`sessionInfo.changes.${kind}` as StringKey)} +${totals.additions} -${totals.deletions}`;
-          })
-          .join(" · ")
-      : undefined;
-    return {
+    let hoverDetail: string | undefined;
+    if (breakdown) {
+      const parts: string[] = [];
+      for (let k = 0; k < KINDS.length; k += 1) {
+        const kind = KINDS[k]!;
+        const totals = breakdown[kind];
+        if (totals) {
+          parts.push(`${t(`sessionInfo.changes.${kind}` as StringKey)} +${totals.additions} -${totals.deletions}`);
+        }
+      }
+      if (parts.length > 0) hoverDetail = parts.join(" · ");
+    }
+    const rowTitle = (live.title ?? pr.title) || `#${pr.number}`;
+    const hover: { title: string; detail?: string } = { title: rowTitle };
+    if (hoverDetail) hover.detail = hoverDetail;
+    const row: NativeInfoRow = {
       id: pr.url,
       // The pack's glyph, as the page's row draws it (PullRequestGlyph), not an SF Symbol.
       symbol: `${NATIVE_PACK_ICON}${PULL_REQUEST_ICONS[state]}`,
-      title: (live.title ?? pr.title) || `#${pr.number}`,
-      ...(live.owner ? { detail: live.owner } : {}),
+      title: rowTitle,
       subtitle: line.join("  "),
-      ...(trailing ? { trailing } : {}),
       tone: failing !== 0 ? "failed" : TONES[state],
       symbolColor: SYMBOL_COLORS[state],
       help: `${t(STATE_LABELS[state])} · ${pr.url}`,
-      hover: {
-        title: (live.title ?? pr.title) || `#${pr.number}`,
-        ...(hoverDetail ? { detail: hoverDetail } : {}),
-      },
-      ...(safeExternalUrl(pr.url)
-        ? {
-            action: actions.add(`changes.open:${pr.url}`, () => openUrl(pr.url)),
-          }
-        : {}),
-      ...(menu.length ? { menu, menuLabel: t("sessionInfo.changes.more", { reference }) } : {}),
+      hover,
     };
-  });
-  return {
+    if (live.owner) row.detail = live.owner;
+    if (trailing) row.trailing = trailing;
+    if (canOpen) row.action = actions.add(`changes.open:${pr.url}`, () => openUrl(pr.url));
+    if (menu.length > 0) {
+      row.menu = menu;
+      row.menuLabel = t("sessionInfo.changes.more", { reference });
+    }
+    rows.push(row);
+  }
+  const section: NativeInfoSection = {
     id: "changes",
     group: "made",
     title: t("header.changes"),
@@ -176,13 +179,12 @@ export function changesSection(
     foldable: true,
     reorderable: true,
     rows,
-    ...(folds && onExpandedChange
-      ? {
-          more: {
-            label: t(expanded ? "sessionInfo.changes.showLess" : "sessionInfo.changes.showMore"),
-            action: actions.add("changes.more", () => onExpandedChange(!expanded)),
-          },
-        }
-      : {}),
   };
+  if (folds && onExpandedChange) {
+    section.more = {
+      label: t(expanded ? "sessionInfo.changes.showLess" : "sessionInfo.changes.showMore"),
+      action: actions.add("changes.more", () => onExpandedChange(!expanded)),
+    };
+  }
+  return section;
 }

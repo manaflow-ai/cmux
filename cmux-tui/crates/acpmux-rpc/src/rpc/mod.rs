@@ -156,9 +156,7 @@ impl std::error::Error for RpcError {}
 
 impl Message {
     pub fn parse(line: &str) -> Result<Self, RpcError> {
-        let value: Value = serde_json::from_str(line)
-            .map_err(|e| RpcError::new(-32700, format!("Parse error: {e}")))?;
-        Self::from_value(value)
+        parse::parse_line(line)
     }
 
     /// Moves the fields out of `value`: no part of it is copied (perf100: the copy of
@@ -181,10 +179,7 @@ impl Message {
             }
             (None, Some(id)) => {
                 let error = match obj.remove("error") {
-                    Some(e) if !e.is_null() => Some(
-                        serde_json::from_value::<RpcError>(e.clone())
-                            .unwrap_or_else(|_| RpcError::internal(e.to_string())),
-                    ),
+                    Some(e) if !e.is_null() => Some(parse::rpc_error_from_value(e)),
                     _ => None,
                 };
                 Ok(Message::Response { id, result: obj.remove("result"), error })
@@ -319,8 +314,17 @@ impl Message {
     }
 
     pub fn to_line(&self) -> String {
-        let mut s =
-            serde_json::to_string(&self.line()).unwrap_or_else(|_| self.to_value().to_string());
+        let initial_cap = self
+            .min_line_bytes_within(usize::MAX)
+            .map_or(128, |min_len| min_len.saturating_add((min_len >> 4).min(4096)));
+        let mut buf = Vec::with_capacity(initial_cap);
+        if serde_json::to_writer(&mut buf, &self.line()).is_ok() {
+            buf.push(b'\n');
+            if let Ok(s) = String::from_utf8(buf) {
+                return s;
+            }
+        }
+        let mut s = self.to_value().to_string();
         s.push('\n');
         s
     }
@@ -473,6 +477,7 @@ impl Message {
 pub const LIST_COUNTS: &str = "listCounts";
 
 pub mod method;
+mod parse;
 
 /// `_meta.acpmux` key: this call waits for the reply and gives it to its caller, so a lane's
 /// report of the turn does not reach the same session again.

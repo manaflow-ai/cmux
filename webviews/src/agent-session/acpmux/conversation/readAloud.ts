@@ -12,12 +12,18 @@ import { postNative } from "../native";
 let speaking: string | undefined;
 /// Whether the app speaks for this page: set by its first `readAloud` event.
 let hosted = false;
+const EMPTY_PARAMS: Record<string, unknown> = {};
+const serverReadingAloud = (): boolean => false;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 const set = (id: string | undefined) => {
   if (speaking === id) return;
   speaking = id;
   followEscape(id !== undefined);
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 };
 
 /// The app's request, through the page's direct actions when it has them (as App's callNative).
@@ -49,9 +55,14 @@ export function readAloud(id: string, text: string, paneLanguage?: string): void
   if (hosted) {
     // Drawn at once; the app's next `readAloud` event is the truth (a refusal clears it).
     set(again ? undefined : id);
-    const request = again
-      ? callApp("readAloud.stop", {})
-      : callApp("readAloud.speak", { id, text: spoken, ...(lang && { lang }) });
+    let request: Promise<unknown>;
+    if (again) {
+      request = callApp("readAloud.stop", EMPTY_PARAMS);
+    } else {
+      const params: Record<string, unknown> = { id, text: spoken };
+      if (lang) params.lang = lang;
+      request = callApp("readAloud.speak", params);
+    }
     void Promise.resolve(request).catch(() => {
       if (!again && speaking === id) set(undefined);
     });
@@ -77,22 +88,21 @@ export function readAloud(id: string, text: string, paneLanguage?: string): void
 export function stopReadingAloud(): void {
   if (speaking === undefined) return;
   set(undefined);
-  if (hosted) void Promise.resolve(callApp("readAloud.stop", {})).catch(() => undefined);
+  if (hosted) void Promise.resolve(callApp("readAloud.stop", EMPTY_PARAMS)).catch(() => undefined);
   else if ("speechSynthesis" in window) window.speechSynthesis.cancel();
 }
 
 /// Whether message `id` is being read now.
 export function useReadingAloud(id: string): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => speaking === id,
-    () => false,
-  );
+  return useSyncExternalStore(subscribe, () => speaking === id, serverReadingAloud);
 }
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /// Escape stops the reading: listened to only while something reads, first in the capture phase, so

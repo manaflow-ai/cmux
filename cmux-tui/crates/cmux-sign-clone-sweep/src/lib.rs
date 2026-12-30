@@ -247,13 +247,20 @@ pub fn family_roots(x: &Path) -> Vec<(String, PathBuf)> {
     let Ok(entries) = std::fs::read_dir(x) else {
         return Vec::new();
     };
+    family_roots_from(x, entries)
+}
+
+fn family_roots_from(x: &Path, entries: std::fs::ReadDir) -> Vec<(String, PathBuf)> {
     let mut roots: Vec<(String, PathBuf)> = entries
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name();
             let id = name.to_str()?.strip_suffix(ROOT_SUFFIX)?;
+            if !in_family(id) {
+                return None;
+            }
             let real_dir = entry.file_type().ok()?.is_dir();
-            (real_dir && in_family(id)).then(|| (id.to_owned(), x.join(&name)))
+            real_dir.then(|| (id.to_owned(), x.join(&name)))
         })
         .collect();
     roots.sort();
@@ -263,24 +270,24 @@ pub fn family_roots(x: &Path) -> Vec<(String, PathBuf)> {
 /// The clone's one bundle (`*.app.bundle`, a real folder) and its `Info.plist`
 /// bytes; `None` when there is not exactly one or its plist cannot be read.
 fn clone_bundle(clone: &Path) -> Option<(PathBuf, Vec<u8>)> {
-    let bundles: Vec<PathBuf> = std::fs::read_dir(clone)
-        .ok()?
-        .flatten()
-        .filter(|entry| {
-            entry.file_type().is_ok_and(|t| t.is_dir())
-                && entry.file_name().to_str().is_some_and(|name| name.ends_with(".app.bundle"))
-        })
-        .map(|entry| entry.path())
-        .collect();
-    let [bundle] = bundles.as_slice() else {
-        return None;
-    };
+    let mut bundle: Option<PathBuf> = None;
+    for entry in std::fs::read_dir(clone).ok()?.flatten() {
+        if entry.file_name().to_str().is_some_and(|name| name.ends_with(".app.bundle"))
+            && entry.file_type().is_ok_and(|t| t.is_dir())
+        {
+            if bundle.is_some() {
+                return None;
+            }
+            bundle = Some(entry.path());
+        }
+    }
+    let bundle = bundle?;
     let plist = bundle.join("Contents/Info.plist");
     let meta = std::fs::symlink_metadata(&plist).ok()?;
     if !meta.is_file() || meta.len() > MAX_INFO_PLIST {
         return None;
     }
-    Some((bundle.clone(), std::fs::read(&plist).ok()?))
+    Some((bundle, std::fs::read(&plist).ok()?))
 }
 
 /// What a clone's walk found: the bytes its folders and single-name files hold,
@@ -383,10 +390,14 @@ pub fn pass(
             reclaimable_bytes: 0,
         });
     };
-    if std::fs::read_dir(x).is_err() {
-        unreadable(x, FAMILY, &mut report);
-    }
-    for (id, root) in family_roots(x) {
+    let roots = match std::fs::read_dir(x) {
+        Ok(entries) => family_roots_from(x, entries),
+        Err(_) => {
+            unreadable(x, FAMILY, &mut report);
+            Vec::new()
+        }
+    };
+    for (id, root) in roots {
         let Ok(entries) = std::fs::read_dir(&root) else {
             unreadable(&root, &id, &mut report);
             continue;

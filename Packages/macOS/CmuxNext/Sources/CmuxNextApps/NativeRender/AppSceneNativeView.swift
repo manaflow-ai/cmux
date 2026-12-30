@@ -14,6 +14,23 @@ import CmuxNextDesign
 /// (``AppFailureNSView``): what happened in plain words, with the raw reason under Details. Every node type of the kit has an AppKit view here, so no scene falls back to
 /// SwiftUI. A kept view whose app's last save did not load draws ``AppSceneReloadMarkerView`` under it.
 final class AppSceneNativeView: NSView {
+    private struct HeightKey: Equatable {
+        let revision: Int
+        let status: AppSceneModel.Status
+        let reloadFailure: String?
+        let width: CGFloat
+        let rootID: ObjectIdentifier?
+    }
+
+    private struct LayoutKey: Equatable {
+        let revision: Int
+        let status: AppSceneModel.Status
+        let reloadFailure: String?
+        let fillsBounds: Bool
+        let boundsSize: NSSize
+        let rootID: ObjectIdentifier?
+    }
+
     let model: AppSceneModel
     /// The app bundle's folder: `Image` nodes read their `src` from it.
     let bundleDirectory: URL?
@@ -21,7 +38,12 @@ final class AppSceneNativeView: NSView {
     var onContentSizeChange: (() -> Void)?
     /// The root takes the view's whole bounds (a widget tile), not its own height.
     var fillsBounds = false {
-        didSet { if fillsBounds != oldValue { needsLayout = true } }
+        didSet {
+            if fillsBounds != oldValue {
+                appliedLayoutKey = nil
+                needsLayout = true
+            }
+        }
     }
     private var views: [String: AppSceneNodeNSView] = [:]
     private var rootView: AppSceneNodeNSView?
@@ -37,6 +59,10 @@ final class AppSceneNativeView: NSView {
     /// Whether this scene has drawn its first frame: a node the first scene draws does not play its
     /// `transition` in (ABI.md Props, as the web renderer); one a later render adds does.
     private var drewScene = false
+    private var cachedHeight: (key: HeightKey, height: CGFloat)?
+    private var appliedLayoutKey: LayoutKey?
+    var preferredHeightComputeCount = 0
+    var layoutApplyCount = 0
 
     /// - Parameter copyText: What the failure row's Copy Error does with the raw reason (the general
     ///   pasteboard); tests pass a recorder.
@@ -49,6 +75,8 @@ final class AppSceneNativeView: NSView {
         wantsLayer = true
         failure.isHidden = true
         failure.onSizeChange = { [weak self] in
+            self?.cachedHeight = nil
+            self?.appliedLayoutKey = nil
             self?.needsLayout = true
             self?.invalidateIntrinsicContentSize()
             self?.onContentSizeChange?()
@@ -99,6 +127,8 @@ final class AppSceneNativeView: NSView {
         drawnRevision = model.revision
         drawnStatus = model.status
         drawnReloadFailure = model.reloadFailure
+        cachedHeight = nil
+        appliedLayoutKey = nil
         let before = rootView.map { $0.height(width: bounds.width) }
         // A host sized to the scene's width (a titlebar status item) hears a width change too.
         let widthBefore = rootView?.naturalWidth
@@ -119,17 +149,18 @@ final class AppSceneNativeView: NSView {
             reloadMarker.isHidden = true
             return showFailure { $0.show(disconnected: reason) }
         case .loading, .ready:
-            failure.isHidden = true
+            if !failure.isHidden { failure.isHidden = true }
         }
         if let reason = model.reloadFailure, model.status == .ready {
             reloadMarker.show(reason)
-            reloadMarker.isHidden = false
+            if reloadMarker.isHidden { reloadMarker.isHidden = false }
         } else {
-            reloadMarker.isHidden = true
+            if !reloadMarker.isHidden { reloadMarker.isHidden = true }
         }
         var live = Set<String>()
+        live.reserveCapacity(views.count)
         let next = model.scene.root.flatMap { view(for: $0, live: &live) }
-        views = views.filter { live.contains($0.key) }
+        if live.count != views.count { views = views.filter { live.contains($0.key) } }
         if next !== rootView {
             rootView?.removeFromSuperview()
             if let next { addSubview(next) }
@@ -212,9 +243,24 @@ final class AppSceneNativeView: NSView {
     /// The scene's height laid out `width` points wide.
     func preferredHeight(width: CGFloat) -> CGFloat {
         redrawIfNeeded()
-        if !failure.isHidden { return ceil(failure.height(width: width)) }
-        let marker = reloadMarker.isHidden ? 0 : reloadMarker.height
-        return ceil(rootView?.height(width: width) ?? 0) + marker
+        let key = HeightKey(
+            revision: model.revision,
+            status: model.status,
+            reloadFailure: model.reloadFailure,
+            width: width,
+            rootID: rootView.map(ObjectIdentifier.init)
+        )
+        if let cached = cachedHeight, cached.key == key { return cached.height }
+        preferredHeightComputeCount += 1
+        let height: CGFloat
+        if !failure.isHidden {
+            height = ceil(failure.height(width: width))
+        } else {
+            let marker = reloadMarker.isHidden ? 0 : reloadMarker.height
+            height = ceil(rootView?.height(width: width) ?? 0) + marker
+        }
+        cachedHeight = (key, height)
+        return height
     }
 
     /// The scene's natural width (a status item's row), nil before a scene draws, while it shows a
@@ -229,21 +275,35 @@ final class AppSceneNativeView: NSView {
         NSSize(width: NSView.noIntrinsicMetric, height: preferredHeight(width: bounds.width))
     }
 
+    private func place(_ view: NSView, _ rect: CGRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         redrawIfNeeded()
         super.layout()
+        let key = LayoutKey(
+            revision: model.revision,
+            status: model.status,
+            reloadFailure: model.reloadFailure,
+            fillsBounds: fillsBounds,
+            boundsSize: bounds.size,
+            rootID: rootView.map(ObjectIdentifier.init)
+        )
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
         if !failure.isHidden {
-            failure.frame = CGRect(x: 0, y: 0, width: bounds.width, height: ceil(failure.height(width: bounds.width)))
+            place(failure, CGRect(x: 0, y: 0, width: bounds.width, height: ceil(failure.height(width: bounds.width))))
         }
         guard let rootView else { return }
         if fillsBounds {
-            rootView.frame = bounds
+            place(rootView, bounds)
         } else {
             let width = min(rootView.naturalWidth ?? bounds.width, bounds.width)
-            rootView.frame = CGRect(x: 0, y: 0, width: width, height: rootView.height(width: width))
+            place(rootView, CGRect(x: 0, y: 0, width: width, height: rootView.height(width: width)))
         }
         if !reloadMarker.isHidden {
-            reloadMarker.frame = CGRect(x: 0, y: rootView.frame.maxY, width: bounds.width, height: reloadMarker.height)
+            place(reloadMarker, CGRect(x: 0, y: rootView.frame.maxY, width: bounds.width, height: reloadMarker.height))
         }
     }
 

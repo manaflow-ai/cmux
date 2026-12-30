@@ -24,19 +24,19 @@ extension ProfileBarView {
         } ?? Self.dotAlpha(profile, active: active, hovered: hovered)
         let color = profileColor(profile, active: active).withAlphaComponent(alpha)
         if compact {
-            // Too many spaces for full marks: a small dot in the space's color.
-            color.setFill()
-            let diameter = min(Metrics.roomDotDiameter - 2, rect.width - 2)
-            NSBezierPath(ovalIn: NSRect(x: rect.midX - diameter / 2, y: rect.midY - diameter / 2,
-                                        width: diameter, height: diameter)).fill()
+            let d = min(Metrics.roomDotDiameter - 2, rect.width - 2)
+            guard d > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+            ctx.setFillColor(color.cgColor)
+            ctx.fillEllipse(in: CGRect(x: rect.midX - d / 2, y: rect.midY - d / 2, width: d, height: d))
             return
         }
         if let image = profile.image {
-            // A stored image or SVG keeps its own colors, at the symbol's size and the mark's opacity.
             let side = min(Metrics.smallIconSize + Metrics.space1, rect.height - Metrics.space2)
-            NSImage(cgImage: image.image, size: NSSize(width: side, height: side))
-                .draw(in: NSRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side),
-                      from: .zero, operation: .sourceOver, fraction: color.alphaComponent)
+            guard side > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+            let dest = CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
+            ctx.saveGState(); ctx.setAlpha(color.alphaComponent); ctx.interpolationQuality = .high
+            ctx.translateBy(x: 0, y: dest.maxY + dest.minY); ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(image.image, in: dest); ctx.restoreGState()
             return
         }
         if let icon = profile.icon, profile.iconIsEmoji {
@@ -61,12 +61,10 @@ extension ProfileBarView {
                         fraction: color.alphaComponent)
             return
         }
-        // A named space without an explicit icon stays a colored dot; its name
-        // remains available from the tooltip and context menu.
-        color.setFill()
-        let diameter = Metrics.roomDotDiameter
-        NSBezierPath(ovalIn: NSRect(x: rect.midX - diameter / 2, y: rect.midY - diameter / 2,
-                                    width: diameter, height: diameter)).fill()
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let d = Metrics.roomDotDiameter
+        ctx.setFillColor(color.cgColor)
+        ctx.fillEllipse(in: CGRect(x: rect.midX - d / 2, y: rect.midY - d / 2, width: d, height: d))
     }
 
     /// The space's color as the Color menu's swatch draws it (Leo 2026-11-11: "this colour selection for spaces is wack"):

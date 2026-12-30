@@ -145,3 +145,48 @@ fn decrypt_server(
     output.truncate(size);
     output
 }
+
+#[test]
+fn state_as_str_matches_debug_lowercase_and_reuses_decrypt_buffer() {
+    for state in [
+        ClientState::New,
+        ClientState::AwaitingServerHandshake,
+        ClientState::AwaitingWelcome,
+        ClientState::Established,
+        ClientState::Closed,
+    ] {
+        assert_eq!(state.as_str(), format!("{state:?}").to_lowercase());
+    }
+
+    let mut client = client();
+    let mut server = establish(&mut client);
+    client.open_acpmux().expect("open acpmux");
+    let _ = take(&mut client);
+
+    // Send and receive varied payload sizes (empty, small, large, small again) to verify buffer reuse.
+    for (idx, len) in [0usize, 17, 4096, 3].into_iter().enumerate() {
+        let payload = vec![(idx as u8).wrapping_add(1); len];
+        client.send_acpmux(&payload).expect("send acpmux");
+        let wire = take(&mut client);
+        let plain = decrypt_server(&mut server, (idx as u64) + 1, &wire);
+        let decoded = WireFrame::decode(&plain).expect("decode client frame");
+        assert_eq!(decoded.payload, payload);
+
+        let reply = WireFrame {
+            session: SessionId([3; 16]),
+            generation: 0,
+            lane: Lane::Interactive,
+            flags: FrameFlags::RELIABLE,
+            sequence: idx as u64,
+            acknowledgement: (idx as u64) + 2,
+            stream: 1,
+            payload: payload.clone(),
+        }
+        .encode()
+        .expect("encode server frame");
+        client
+            .receive(&server_encrypt(&mut server, (idx as u64) + 1, &reply))
+            .expect("client receives reply");
+        assert_eq!(client.next_event(), Some(payload));
+    }
+}

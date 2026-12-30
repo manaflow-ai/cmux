@@ -126,7 +126,7 @@ pub(super) fn apply_write(
                 }
             }
         };
-        next.revision = state.revision + 1;
+        next.revision = state.revision.saturating_add(1);
         // Every applied write bumps the revision once, even when no value changed.
         let keys = diff::changed_keys(&state.effective, &next.effective);
         let change = Change { revision: next.revision, keys: keys.clone(), origin: meta.origin };

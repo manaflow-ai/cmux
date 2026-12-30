@@ -75,13 +75,18 @@ export function sideQuestionPrompt(item: NeedsYouItem, question: string): string
   const lines = [
     "I am about to answer an open ask from this chat and want to understand it first.",
     `The ask (${item.kind}): ${item.ask || "waiting for my answer"}`,
-    ...(item.detail ? [`Details: ${item.detail}`] : []),
-    ...(item.question?.items[0]?.options.length
-      ? [`Choices: ${item.question.items[0].options.map((option) => option.label).join(" / ")}`]
-      : []),
+  ];
+  if (item.detail) lines.push(`Details: ${item.detail}`);
+  const opts = item.question?.items[0]?.options;
+  if (opts && opts.length > 0) {
+    const labels: string[] = [];
+    for (let i = 0; i < opts.length; i += 1) labels.push(opts[i]!.label);
+    lines.push(`Choices: ${labels.join(" / ")}`);
+  }
+  lines.push(
     `My question: ${question}`,
     "Answer briefly from what this chat has done: what the agent is doing, why it asks, and what each answer would lead to.",
-  ];
+  );
   return lines.join("\n");
 }
 

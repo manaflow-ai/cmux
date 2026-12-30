@@ -142,12 +142,53 @@ pub fn touch_input(
     }
 }
 
+fn push_quoted(out: &mut String, text: &str) {
+    out.push('\'');
+    if !text.contains('\'') {
+        out.push_str(text);
+    } else {
+        let mut rest = text;
+        while let Some((before, after)) = rest.split_once('\'') {
+            out.push_str(before);
+            out.push_str("'\\''");
+            rest = after;
+        }
+        out.push_str(rest);
+    }
+    out.push('\'');
+}
+
+pub(crate) fn shell_line_refs<S: AsRef<str>>(argv: &[S]) -> String {
+    if argv.is_empty() {
+        return String::new();
+    }
+    let cap: usize = argv.iter().map(|w| w.as_ref().len() + 3).sum();
+    let mut out = String::with_capacity(cap);
+    for (idx, word) in argv.iter().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        push_quoted(&mut out, word.as_ref());
+    }
+    out
+}
+
 /// The shell line that streams a log, for a terminal tab: every word single-quoted.
 pub fn shell_line(argv: &[String]) -> String {
-    argv.iter().map(|word| crate::android::quoted(word)).collect::<Vec<_>>().join(" ")
+    shell_line_refs(argv)
 }
 
 /// The still frame a phone tab shows: one file per device, rewritten.
 pub fn frame_file(id: &str) -> String {
-    format!("frame-{}.png", id.replace(':', "-"))
+    let mut out = String::with_capacity(id.len() + 10);
+    out.push_str("frame-");
+    let mut rest = id;
+    while let Some((before, after)) = rest.split_once(':') {
+        out.push_str(before);
+        out.push('-');
+        rest = after;
+    }
+    out.push_str(rest);
+    out.push_str(".png");
+    out
 }

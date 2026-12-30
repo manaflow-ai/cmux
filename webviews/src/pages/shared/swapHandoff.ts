@@ -40,9 +40,14 @@ const POLL_MS = 16;
  * (cmux#66912). Its fields are not put back after a swap, as a password's is not.
  */
 export const SWAP_SENSITIVE_ATTRIBUTE = "data-cmux-sensitive";
-const sensitive = (element: Element) => element.closest(`[${SWAP_SENSITIVE_ATTRIBUTE}]`) !== null;
+const SENSITIVE_SELECTOR = `[${SWAP_SENSITIVE_ATTRIBUTE}]`;
+const sensitive = (element: Element) => element.closest(SENSITIVE_SELECTOR) !== null;
 /** Attributes whose elements' boxes a swap keeps: the composer, the focus owners. */
 const LANDMARKS = "[data-cmux-swap-kept], [data-cmux-swap-focus]";
+const FOCUS_OPTS = { preventScroll: true } as const;
+const MUTATION_OPTS: MutationObserverInit = { childList: true, subtree: true, attributes: true, characterData: true };
+const INTERRUPT_ADD_OPTS: AddEventListenerOptions = { capture: true, once: true };
+const INTERRUPT_REMOVE_OPTS: EventListenerOptions = { capture: true };
 
 interface Spot {
   path: string;
@@ -130,15 +135,40 @@ export function afterSwapRestored(report: () => void, doc: Document = document):
   void restored.then(report, report);
 }
 
+function isTextInputType(type: string): boolean {
+  return (
+    type === "" ||
+    type === "text" ||
+    type === "search" ||
+    type === "url" ||
+    type === "tel" ||
+    type === "email" ||
+    type === "password" ||
+    type === "number"
+  );
+}
+
+function hasSelectionInputType(type: string): boolean {
+  return type === "" || type === "text" || type === "search" || type === "url" || type === "tel" || type === "password";
+}
+
 const isTextField = (element: Element | null): element is HTMLInputElement | HTMLTextAreaElement =>
   !!element &&
   (element.localName === "textarea" ||
-    (element.localName === "input" &&
-      /^(text|search|url|tel|email|password|number|)$/.test((element as HTMLInputElement).type ?? "")));
+    (element.localName === "input" && isTextInputType((element as HTMLInputElement).type ?? "")));
 
 /** Input types whose selection the DOM exposes (email and number throw on setSelectionRange). */
 const hasSelection = (element: HTMLInputElement | HTMLTextAreaElement): boolean =>
-  element.localName === "textarea" || /^(text|search|url|tel|password|)$/.test(element.type ?? "");
+  element.localName === "textarea" || hasSelectionInputType(element.type ?? "");
+
+function firstPathSegment(pathname: string): string | undefined {
+  let i = 0;
+  const len = pathname.length;
+  while (i < len && pathname.charCodeAt(i) === 47) i += 1;
+  if (i >= len) return undefined;
+  const end = pathname.indexOf("/", i);
+  return end === -1 ? pathname.slice(i) : pathname.slice(i, end);
+}
 
 function editableRoot(element: Element | null): HTMLElement | null {
   let node = element as HTMLElement | null;
@@ -353,23 +383,22 @@ function putBack(doc: Document, handoff: SwapHandoff): void {
     if (isTextField(field) && field.value === field.defaultValue && field.value !== saved.value)
       putValue(field, saved.value);
   }
-  for (const [key, value] of Object.entries(handoff.extras)) {
+  for (const key in handoff.extras) {
+    if (!Object.hasOwn(handoff.extras, key)) continue;
     try {
-      keepers.get(key)?.restore(value);
+      keepers.get(key)?.restore(handoff.extras[key]);
     } catch {
       // What a component could not restore it restores the way it would after any reload.
     }
   }
   const focus = handoff.focus ? find(doc, handoff.focus) : null;
-  if (focus && doc.activeElement !== focus)
-    focusRoute(focus, "system", "a web swap gives the keys back", { preventScroll: true });
+  if (focus && doc.activeElement !== focus) focusRoute(focus, "system", "a web swap gives the keys back", FOCUS_OPTS);
   const caret = handoff.caret;
   if (!caret || caretBack(doc, caret)) return;
   const element = find(doc, caret.path);
   if (!element) return;
   if (isTextField(element)) {
-    if (doc.activeElement !== element)
-      focusRoute(element, "system", "a web swap gives the caret back", { preventScroll: true });
+    if (doc.activeElement !== element) focusRoute(element, "system", "a web swap gives the caret back", FOCUS_OPTS);
     if (!hasSelection(element)) return;
     try {
       element.setSelectionRange(caret.start, caret.end, caret.backward ? "backward" : "forward");
@@ -379,7 +408,7 @@ function putBack(doc: Document, handoff: SwapHandoff): void {
     return;
   }
   if (doc.activeElement !== element && !element.contains(doc.activeElement))
-    focusRoute(element, "system", "a web swap gives the caret back", { preventScroll: true });
+    focusRoute(element, "system", "a web swap gives the caret back", FOCUS_OPTS);
   const selection = doc.getSelection();
   if (!selection) return;
   const [startNode, startOffset] = textPoint(element, caret.start);
@@ -397,24 +426,42 @@ function probeOf(doc: Document, handoff: SwapHandoff, capped: boolean, held: str
   const keptFocus = handoff.focus
     ? !!active && (elementPath(active) === handoff.focus || !!find(doc, handoff.focus)?.contains(active))
     : true;
-  const keptScroll = handoff.scroll.every((spot) => {
+  let keptScroll = true;
+  for (let i = 0; i < handoff.scroll.length; i += 1) {
+    const spot = handoff.scroll[i]!;
     const element = find(doc, spot.path);
-    return !!element && near(element.scrollTop, spot.top) && near(element.scrollLeft, spot.left);
-  });
-  const keptFields = handoff.fields.every((saved) => {
+    if (!element || !near(element.scrollTop, spot.top) || !near(element.scrollLeft, spot.left)) {
+      keptScroll = false;
+      break;
+    }
+  }
+  let keptFields = true;
+  for (let i = 0; i < handoff.fields.length; i += 1) {
+    const saved = handoff.fields[i]!;
     const field = find(doc, saved.path);
-    return isTextField(field) && field.value === saved.value;
-  });
-  const keptBoxes = handoff.boxes.every((saved) => {
+    if (!isTextField(field) || field.value !== saved.value) {
+      keptFields = false;
+      break;
+    }
+  }
+  let keptBoxes = true;
+  for (let i = 0; i < handoff.boxes.length; i += 1) {
+    const saved = handoff.boxes[i]!;
     const element = find(doc, saved.path);
-    if (!element) return false;
+    if (!element) {
+      keptBoxes = false;
+      break;
+    }
     const now = box(element);
-    return near(now.x, saved.x) && near(now.y, saved.y) && near(now.w, saved.w) && near(now.h, saved.h);
-  });
+    if (!near(now.x, saved.x) || !near(now.y, saved.y) || !near(now.w, saved.w) || !near(now.h, saved.h)) {
+      keptBoxes = false;
+      break;
+    }
+  }
   const view = doc.defaultView!;
   return {
     kind: "swap",
-    page: view.location.pathname.split("/").filter(Boolean)[0] ?? view.location.host,
+    page: firstPathSegment(view.location.pathname) ?? view.location.host,
     at: Date.now(),
     restored_ms: Date.now() - handoff.at,
     capped,
@@ -473,20 +520,20 @@ export function startSwapRestore(doc: Document = document): void {
     const started = Date.now();
     let changed = Date.now();
     const mutations = new view.MutationObserver(() => (changed = Date.now()));
-    mutations.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+    mutations.observe(root, MUTATION_OPTS);
     // A person who types or clicks during the restore gets the page as it is, at once.
     let interrupted = false;
     const interrupt = () => (interrupted = true);
-    view.addEventListener("keydown", interrupt, { capture: true, once: true });
-    view.addEventListener("pointerdown", interrupt, { capture: true, once: true });
+    view.addEventListener("keydown", interrupt, INTERRUPT_ADD_OPTS);
+    view.addEventListener("pointerdown", interrupt, INTERRUPT_ADD_OPTS);
     const look = () => {
       const held = notBack(doc, handoff);
       const quiet = Date.now() - changed >= QUIET_MS;
       const capped = Date.now() - started >= REVEAL_CAP_MS;
       if (!interrupted && !capped && (held || !quiet)) return void view.setTimeout(look, POLL_MS);
       mutations.disconnect();
-      view.removeEventListener("keydown", interrupt, { capture: true });
-      view.removeEventListener("pointerdown", interrupt, { capture: true });
+      view.removeEventListener("keydown", interrupt, INTERRUPT_REMOVE_OPTS);
+      view.removeEventListener("pointerdown", interrupt, INTERRUPT_REMOVE_OPTS);
       if (!interrupted) putBack(doc, handoff);
       root.removeAttribute(SWAP_RESTORING_ATTRIBUTE);
       const shifts = layoutShiftAfter(view, 500);

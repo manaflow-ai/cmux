@@ -38,8 +38,10 @@ let carved: Carved | undefined;
 /// is no longer the copy's and only what is around the editor is compared again.
 const shownIn = new WeakSet<HTMLElement>();
 
+const WS_RUN_RE = /\s+/g;
+
 function words(element: Element): string {
-  return (element.textContent ?? "").replace(/\s+/g, " ").trim();
+  return (element.textContent ?? "").replace(WS_RUN_RE, " ").trim();
 }
 
 /// The box's words outside its editor: the chips and buttons, which the person does not type.
@@ -47,10 +49,13 @@ function around(box: Element): string {
   let text = "";
   const walk = (node: Node) => {
     if (node.nodeType === 3) text += node.nodeValue ?? "";
-    else if (node.nodeType === 1 && !(node as Element).matches(EDITOR)) node.childNodes.forEach(walk);
+    else if (node.nodeType === 1 && !(node as Element).matches(EDITOR)) {
+      const children = node.childNodes;
+      for (let i = 0; i < children.length; i += 1) walk(children[i]!);
+    }
   };
   walk(box);
-  return text.replace(/\s+/g, " ").trim();
+  return text.replace(WS_RUN_RE, " ").trim();
 }
 
 /// Whether the live box still draws what the copy drew around the editor, where the copy drew it.
@@ -191,30 +196,53 @@ export function watchLiveComposer(doc: Document = document): () => void {
   };
   // A change that makes the live box other than the copy's closes the hole here, before the frame
   // that would have shown it; the fit itself waits for the frame (it reads layout).
-  const observer = new view.MutationObserver(() => {
-    if (carved && around(carved.box) !== around(carved.copy)) undoLiveComposer();
-    ask();
-  });
-  observer.observe(root, { subtree: true, childList: true, characterData: true });
-  view.addEventListener("resize", ask, { passive: true });
-  const stopVisibility = onPageVisibilityChange((hidden) => {
-    if (hidden) {
-      if (frame !== undefined) {
-        view.cancelAnimationFrame(frame);
-        frame = undefined;
-      }
-    } else {
-      ask();
+  let observer: MutationObserver | undefined;
+  let resizeListening = false;
+  const attachWatchers = () => {
+    if (stopped || isPageHidden(doc)) return;
+    if (!observer) {
+      observer = new view.MutationObserver(() => {
+        if (carved && around(carved.box) !== around(carved.copy)) undoLiveComposer();
+        ask();
+      });
+      observer.observe(root, { subtree: true, childList: true, characterData: true });
     }
-  }, doc);
+    if (!resizeListening) {
+      resizeListening = true;
+      view.addEventListener("resize", ask, { passive: true });
+    }
+  };
+  const detachWatchers = () => {
+    observer?.disconnect();
+    observer = undefined;
+    if (resizeListening) {
+      resizeListening = false;
+      view.removeEventListener("resize", ask);
+    }
+  };
+  attachWatchers();
+  const stopVisibility =
+    typeof doc.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            detachWatchers();
+            if (frame !== undefined) {
+              view.cancelAnimationFrame(frame);
+              frame = undefined;
+            }
+          } else {
+            attachWatchers();
+            ask();
+          }
+        }, doc)
+      : undefined;
   // If React already mounted the composer on render 1, carve the live hole immediately without waiting a frame.
-  if (!fitLiveComposer(doc)) ask();
+  if (!isPageHidden(doc) && !fitLiveComposer(doc)) ask();
   return () => {
     if (stopped) return;
     stopped = true;
-    stopVisibility();
-    observer.disconnect();
-    view.removeEventListener("resize", ask);
+    stopVisibility?.();
+    detachWatchers();
     if (frame !== undefined) view.cancelAnimationFrame(frame);
     undoLiveComposer();
   };

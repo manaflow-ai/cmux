@@ -5,6 +5,40 @@ import type { AnchorResult, CommentAnnotationMetadata, CommentDraft, DiffComment
 
 export type CommentAnnotation = DiffLineAnnotation<CommentAnnotationMetadata>;
 
+const EMPTY_ANNOTATIONS: CommentAnnotation[] = [];
+
+function annotationsForItemWithBucket(
+  item: DiffItem,
+  bucket: readonly DiffCommentRecord[] | undefined,
+  draft: CommentDraft | null,
+): CommentAnnotation[] {
+  const hasDraft = draft != null && draft.itemId === item.id;
+  if ((!bucket || bucket.length === 0) && !hasDraft) {
+    return EMPTY_ANNOTATIONS;
+  }
+  const annotations: CommentAnnotation[] = [];
+  if (bucket && item.fileDiff != null) {
+    for (let i = 0; i < bucket.length; i += 1) {
+      const comment = bucket[i]!;
+      const anchor = anchorComment(item.fileDiff, comment);
+      if (anchor.state === "outdated") continue;
+      annotations.push({
+        side: comment.side,
+        lineNumber: anchor.line,
+        metadata: { kind: "comment", comment, anchor },
+      });
+    }
+  }
+  if (hasDraft) {
+    annotations.push({
+      side: draft.side,
+      lineNumber: draft.endLine,
+      metadata: { kind: "draft" },
+    });
+  }
+  return annotations.length === 0 ? EMPTY_ANNOTATIONS : annotations;
+}
+
 /**
  * Derives the inline annotations for one diff item from the saved comments
  * and the in-progress draft. Comments anchor against the item's fileDiff;
@@ -15,17 +49,18 @@ export function annotationsForItem(
   comments: readonly DiffCommentRecord[],
   draft: CommentDraft | null,
 ): CommentAnnotation[] {
+  const hasDraft = draft != null && draft.itemId === item.id;
+  if (comments.length === 0 && !hasDraft) {
+    return EMPTY_ANNOTATIONS;
+  }
   const annotations: CommentAnnotation[] = [];
   const path = item.fileDiff != null ? fileName(item.fileDiff, "") : "";
   if (path !== "") {
-    for (const comment of comments) {
-      if (comment.filePath !== path) {
-        continue;
-      }
+    for (let i = 0; i < comments.length; i += 1) {
+      const comment = comments[i]!;
+      if (comment.filePath !== path) continue;
       const anchor = anchorComment(item.fileDiff, comment);
-      if (anchor.state === "outdated") {
-        continue;
-      }
+      if (anchor.state === "outdated") continue;
       annotations.push({
         side: comment.side,
         lineNumber: anchor.line,
@@ -33,14 +68,14 @@ export function annotationsForItem(
       });
     }
   }
-  if (draft != null && draft.itemId === item.id) {
+  if (hasDraft) {
     annotations.push({
       side: draft.side,
       lineNumber: draft.endLine,
       metadata: { kind: "draft" },
     });
   }
-  return annotations;
+  return annotations.length === 0 ? EMPTY_ANNOTATIONS : annotations;
 }
 
 function sameAnchor(previous: AnchorResult, next: AnchorResult): boolean {
@@ -107,18 +142,39 @@ export function applyCommentAnnotations(
   comments: readonly DiffCommentRecord[],
   draft: CommentDraft | null,
 ): DiffItem[] {
-  let changed = false;
-  const next = items.map((item) => {
-    const annotations = annotationsForItem(item, comments, draft);
+  let commentsByPath: Map<string, DiffCommentRecord[]> | null = null;
+  if (comments.length > 0 && items.length > 1) {
+    commentsByPath = new Map();
+    for (let i = 0; i < comments.length; i += 1) {
+      const comment = comments[i]!;
+      let list = commentsByPath.get(comment.filePath);
+      if (!list) {
+        list = [];
+        commentsByPath.set(comment.filePath, list);
+      }
+      list.push(comment);
+    }
+  }
+  let next: DiffItem[] | null = null;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    let annotations: CommentAnnotation[];
+    if (commentsByPath) {
+      const path = item.fileDiff != null ? fileName(item.fileDiff, "") : "";
+      annotations = annotationsForItemWithBucket(item, path !== "" ? commentsByPath.get(path) : undefined, draft);
+    } else {
+      annotations = annotationsForItem(item, comments, draft);
+    }
     // Diff viewer items are always type "diff", so their annotations are
     // DiffLineAnnotation values even though CodeViewItem unions in file items.
     if (sameCommentAnnotations(item.annotations as CommentAnnotation[] | undefined, annotations)) {
-      return item;
+      if (next) next.push(item);
+      continue;
     }
-    changed = true;
-    return { ...item, annotations, version: (item.version ?? 0) + 1 };
-  });
-  return changed ? next : (items as DiffItem[]);
+    if (!next) next = items.slice(0, i);
+    next.push({ ...item, annotations, version: (item.version ?? 0) + 1 });
+  }
+  return next ?? (items as DiffItem[]);
 }
 
 export type SidebarCommentEntry = {
@@ -141,23 +197,44 @@ export function sidebarCommentEntries(
   comments: readonly DiffCommentRecord[],
   streamComplete = true,
 ): SidebarCommentEntry[] {
-  return comments.map((comment) => {
-    let fallback: { itemId: string; anchor: AnchorResult } | null = null;
-    for (const item of items) {
-      if (item.fileDiff == null || fileName(item.fileDiff, "") !== comment.filePath) {
-        continue;
-      }
-      const anchor = anchorComment(item.fileDiff, comment);
-      if (anchor.state !== "outdated") {
-        return { comment, itemId: item.id, anchor, pending: false };
-      }
-      fallback ??= { itemId: item.id, anchor };
+  if (comments.length === 0) return [];
+  const itemsByPath = new Map<string, DiffItem[]>();
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.fileDiff == null) continue;
+    const path = fileName(item.fileDiff, "");
+    let bucket = itemsByPath.get(path);
+    if (!bucket) {
+      bucket = [];
+      itemsByPath.set(path, bucket);
     }
-    return {
-      comment,
-      itemId: fallback?.itemId ?? null,
-      anchor: fallback?.anchor ?? { state: "outdated" },
-      pending: fallback == null && !streamComplete,
-    };
-  });
+    bucket.push(item);
+  }
+  const out: SidebarCommentEntry[] = [];
+  for (let i = 0; i < comments.length; i += 1) {
+    const comment = comments[i]!;
+    const candidates = itemsByPath.get(comment.filePath);
+    let fallback: { itemId: string; anchor: AnchorResult } | null = null;
+    let matched: SidebarCommentEntry | null = null;
+    if (candidates) {
+      for (let j = 0; j < candidates.length; j += 1) {
+        const item = candidates[j]!;
+        const anchor = anchorComment(item.fileDiff, comment);
+        if (anchor.state !== "outdated") {
+          matched = { comment, itemId: item.id, anchor, pending: false };
+          break;
+        }
+        if (fallback === null) fallback = { itemId: item.id, anchor };
+      }
+    }
+    out.push(
+      matched ?? {
+        comment,
+        itemId: fallback?.itemId ?? null,
+        anchor: fallback?.anchor ?? { state: "outdated" },
+        pending: fallback == null && !streamComplete,
+      },
+    );
+  }
+  return out;
 }

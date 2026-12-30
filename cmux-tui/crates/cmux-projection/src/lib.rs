@@ -142,7 +142,8 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
 pub(crate) fn hex_32_buf(bytes: &[u8; 32]) -> [u8; 64] {
     let mut out = [b'0'; 64];
     for (idx, &byte) in bytes.iter().enumerate() {
-        if let Some(dst) = out.get_mut(idx * 2..idx * 2 + 2)
+        let off = idx.saturating_mul(2);
+        if let Some(dst) = out.get_mut(off..off.saturating_add(2))
             && let (Some(&hi), Some(&lo)) =
                 (HEX_LOWER.get(usize::from(byte >> 4)), HEX_LOWER.get(usize::from(byte & 0x0f)))
         {
@@ -155,11 +156,18 @@ pub(crate) fn hex_32_buf(bytes: &[u8; 32]) -> [u8; 64] {
 #[inline]
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
+        b'0'..=b'9' => Some(byte.saturating_sub(b'0')),
+        b'a'..=b'f' => Some(byte.saturating_sub(b'a').saturating_add(10)),
+        b'A'..=b'F' => Some(byte.saturating_sub(b'A').saturating_add(10)),
         _ => None,
     }
+}
+
+/// Returns the low 32 bits of `v` without a truncating `as` cast (for 32-bit git index fields).
+#[inline]
+pub(crate) fn low32_u64(v: u64) -> u32 {
+    let [b0, b1, b2, b3, ..] = v.to_le_bytes();
+    u32::from_le_bytes([b0, b1, b2, b3])
 }
 
 /// Decodes a 64-byte ASCII hex digest into `[u8; 32]`.

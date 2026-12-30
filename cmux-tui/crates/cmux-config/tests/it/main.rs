@@ -27,6 +27,8 @@ mod migrate_once;
 mod new_tab_app;
 #[path = "../particles_document.rs"]
 mod particles_document;
+#[path = "../perf_parity.rs"]
+mod perf_parity;
 #[path = "../quiet_customize_notices.rs"]
 mod quiet_customize_notices;
 #[path = "../replaced_keys.rs"]

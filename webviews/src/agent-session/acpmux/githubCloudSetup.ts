@@ -69,12 +69,13 @@ export function githubCloudSetupStateFromStatus(
   status: Pick<GitHubStatus, "state" | "ownLogin" | "githubAuthMode" | "useMyGitHubLogin" | "localAccount"> | undefined,
 ): GitHubCloudSetupState {
   const appConnected = status?.state === "ready" && status.ownLogin !== true;
-  return {
-    ...(status?.githubAuthMode ? { githubAuthMode: status.githubAuthMode } : {}),
+  const out: GitHubCloudSetupState = {
     useMyGitHubLogin: status?.useMyGitHubLogin === true,
     appConnected,
-    ...(status?.localAccount ? { localAccount: status.localAccount } : {}),
   };
+  if (status?.githubAuthMode) out.githubAuthMode = status.githubAuthMode;
+  if (status?.localAccount) out.localAccount = status.localAccount;
+  return out;
 }
 
 export function gitHubCloudSetupPatch(choice: GitHubCloudSetupChoice): GitHubCloudSetupPatch {
@@ -93,11 +94,9 @@ export function applyGitHubCloudSetupChoice(
   choice: GitHubCloudSetupChoice,
 ): GitHubCloudSetupState {
   const patch = gitHubCloudSetupPatch(choice);
-  return {
-    ...state,
-    githubAuthMode: patch.githubAuthMode,
-    ...(patch.useMyGitHubLogin !== undefined ? { useMyGitHubLogin: patch.useMyGitHubLogin } : {}),
-  };
+  const next: GitHubCloudSetupState = { ...state, githubAuthMode: patch.githubAuthMode };
+  if (patch.useMyGitHubLogin !== undefined) next.useMyGitHubLogin = patch.useMyGitHubLogin;
+  return next;
 }
 
 function isUnsupportedHostError(error: unknown): boolean {
@@ -123,10 +122,9 @@ type HostCall = (method: string, params: Record<string, unknown>) => Promise<unk
 export async function persistGitHubCloudSetupChoice(call: HostCall, choice: GitHubCloudSetupChoice): Promise<void> {
   const patch = gitHubCloudSetupPatch(choice);
   try {
-    await call(GITHUB_SET_AUTH_MODE_METHOD, {
-      mode: patch.githubAuthMode,
-      ...(patch.useMyGitHubLogin !== undefined ? { use_my_github_login: patch.useMyGitHubLogin } : {}),
-    });
+    const params: Record<string, unknown> = { mode: patch.githubAuthMode };
+    if (patch.useMyGitHubLogin !== undefined) params.use_my_github_login = patch.useMyGitHubLogin;
+    await call(GITHUB_SET_AUTH_MODE_METHOD, params);
   } catch (error: unknown) {
     if (!isUnsupportedHostError(error)) throw error;
   }

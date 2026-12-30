@@ -71,3 +71,75 @@ fn kinds_say_what_they_are() {
     let login = Login { user: "u".into(), secret: "hunter2".into() };
     assert!(!format!("{login:?}").contains("hunter2"));
 }
+
+#[test]
+fn port_and_on_443_match_std_parse_across_edge_cases() {
+    let cases = [
+        ("host:443", Some(443), true),
+        ("host:0443", Some(443), true),
+        ("host:000443", Some(443), true),
+        ("host:+443", Some(443), true),
+        ("[::1]:443", Some(443), true),
+        ("host:8443", Some(8443), false),
+        ("host:0", Some(0), false),
+        ("host:65535", Some(65535), false),
+        ("host:65536", None, false),
+        ("host:", None, false),
+        ("host443", None, false),
+        ("host:abc", None, false),
+        ("host:-443", None, false),
+    ];
+    for (addr, expected_port, expected_443) in cases {
+        let ep = at(CarrierKind::TurnTls, addr);
+        assert_eq!(ep.port(), expected_port, "port for {addr:?}");
+        assert_eq!(ep.on_443(), expected_443, "on_443 for {addr:?}");
+    }
+}
+
+#[test]
+fn ladder_preserves_stable_tie_order_and_handles_over_inline_cap() {
+    let mut candidates = Vec::new();
+    for i in 0..40 {
+        let (kind, port) = match i % 6 {
+            0 => (CarrierKind::WssRelay, 443),
+            1 => (CarrierKind::TurnTcp, 80),
+            2 => (CarrierKind::TurnTls, 5349),
+            3 => (CarrierKind::TurnTls, 443),
+            4 => (CarrierKind::TurnUdp, 3478),
+            _ => (CarrierKind::Udp, 50000 + i),
+        };
+        candidates.push(at(kind, &format!("s{i:02}.example:{port}")));
+    }
+    let stagger = Duration::from_millis(250);
+    let steps = ladder(&candidates, NetFacts::default(), stagger);
+    assert_eq!(steps.len(), candidates.len());
+
+    // Compare against reference sort_by_key ladder
+    let mut expected: Vec<&Endpoint> = candidates.iter().collect();
+    expected.sort_by_key(|e| rank(e));
+    for (got, exp) in steps.iter().zip(expected.iter()) {
+        assert_eq!(&got.endpoint, *exp);
+    }
+    // Check tie order within each rung: earlier index stays earlier
+    let tls443_addrs: Vec<&str> = steps
+        .iter()
+        .filter(|s| s.endpoint.kind == CarrierKind::TurnTls && s.endpoint.on_443())
+        .map(|s| s.endpoint.address.as_str())
+        .collect();
+    assert_eq!(
+        tls443_addrs,
+        [
+            "s03.example:443",
+            "s09.example:443",
+            "s15.example:443",
+            "s21.example:443",
+            "s27.example:443",
+            "s33.example:443",
+            "s39.example:443"
+        ]
+    );
+
+    // Saturating stagger overflow does not panic
+    let max_steps = ladder(&candidates[..6], NetFacts::default(), Duration::MAX);
+    assert_eq!(max_steps.last().map(|s| s.start_after), Some(Duration::MAX));
+}

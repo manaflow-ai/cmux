@@ -21,6 +21,7 @@ import {
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { useOverlayPosition, usePopupHost, usePortalContainer } from "./UiProvider";
 import { useClosesWhenSurfaceHidden } from "./surfaceHidden";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { useEscapingPopup, type AnchorBox } from "./popupHost";
 import { useNativePopup, type NativePopupDescription, type NativePopupEvent } from "./nativePopup";
 import { popupAction } from "./popupDescriptors";
@@ -523,6 +524,7 @@ export function MenuPopup({
     [edges],
   );
   const scrollLoop = useRef<number | null>(null);
+  const scrollStopVis = useRef<(() => void) | null>(null);
   const growState = useRef<{
     mode: "none" | "grow-down" | "grow-up";
     initialHeight: number;
@@ -586,16 +588,25 @@ export function MenuPopup({
       cancelAnimationFrame(scrollLoop.current);
       scrollLoop.current = null;
     }
+    scrollStopVis.current?.();
+    scrollStopVis.current = null;
   }, []);
   const startAutoScroll = useCallback(
     (direction: -1 | 1) => {
       stopAutoScroll();
+      const doc = scrollerRef.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+      if (isPageHidden(doc)) return;
+      if (doc && typeof doc.addEventListener === "function") {
+        scrollStopVis.current = onPageVisibilityChange((hidden) => {
+          if (hidden) stopAutoScroll();
+        }, doc);
+      }
       let last: number | null = null;
       let carry = 0;
       const step = (now: number) => {
         const box = scrollerRef.current;
-        if (!box || !box.isConnected) {
-          scrollLoop.current = null;
+        if (!box || !box.isConnected || isPageHidden(box.ownerDocument)) {
+          stopAutoScroll();
           return;
         }
         const dt = last === null ? 16 : Math.min(48, Math.max(0, now - last));
@@ -608,7 +619,7 @@ export function MenuPopup({
           box.scrollTop = before + px;
           const grew = handleItemAlignedScroll(box);
           if (!grew && box.scrollTop === before) {
-            scrollLoop.current = null;
+            stopAutoScroll();
             return;
           }
         }

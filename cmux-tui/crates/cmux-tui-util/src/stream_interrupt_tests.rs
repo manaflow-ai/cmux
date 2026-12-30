@@ -18,9 +18,14 @@ fn a_fired_source_wakes_a_blocked_receiver() {
 fn registering_after_the_close_fires_at_once() {
     let source = InterruptSet::default();
     source.fire();
+    source.fire();
     let interrupt = StreamInterrupt::new();
     source.register(&interrupt);
     assert!(interrupt.is_fired());
+    let ran = Arc::new(AtomicBool::new(false));
+    let ran_clone = ran.clone();
+    interrupt.on_fire(move || ran_clone.store(true, Ordering::Release));
+    assert!(ran.load(Ordering::Acquire));
 }
 
 #[test]

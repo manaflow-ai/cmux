@@ -16,13 +16,14 @@ function readAnswer(value: unknown): RouteAnswer | undefined {
   if (!widget || typeof widget !== "object") return undefined;
   if (typeof widget.app !== "string" || !widget.app || typeof widget.title !== "string") return undefined;
   if (!widget.context || typeof widget.context !== "object") return undefined;
-  return {
+  const parsed: RouteAnswer = {
     app: widget.app,
     interface: String(widget.interface ?? ""),
     title: widget.title,
-    ...(typeof widget.symbol === "string" && { symbol: widget.symbol }),
     context: widget.context,
   };
+  if (typeof widget.symbol === "string") parsed.symbol = widget.symbol;
+  return parsed;
 }
 
 /**
@@ -34,6 +35,7 @@ function readAnswer(value: unknown): RouteAnswer | undefined {
 export class ChatWidgetMount {
   private snapshot: MountedPanel | undefined;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private active = false;
   /** Bumped by every start and stop, so a run that a stop and a new start overtook while it awaited
    * gives up instead of mounting next to the new run. */
@@ -53,10 +55,21 @@ export class ChatWidgetMount {
   getSnapshot = (): MountedPanel | undefined => this.snapshot;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     return () => {
       this.listeners.delete(listener);
+      this.listenersSnapshot = null;
     };
   };
+
+  private notifyListeners(): void {
+    if (this.listeners.size === 0) return;
+    if (this.listenersSnapshot === null) {
+      this.listenersSnapshot = Array.from(this.listeners);
+    }
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+  }
 
   start(): void {
     if (this.active || !this.client) return;
@@ -76,7 +89,7 @@ export class ChatWidgetMount {
     }
     if (this.snapshot) {
       this.snapshot = undefined;
-      for (const listener of this.listeners) listener();
+      this.notifyListeners();
     }
   }
 
@@ -123,20 +136,20 @@ export class ChatWidgetMount {
         app: answer.app,
         section: answer.interface,
         title: answer.title,
-        ...(answer.symbol && { symbol: answer.symbol }),
       };
+      if (answer.symbol) panel.symbol = answer.symbol;
       this.snapshot = {
         panel,
         store: this.store,
         dispatch: (node, event, payload) => {
           if (!this.active || !this.mountId) return;
           void client
-            .call("cmux.apps.panels.dispatch", {
-              mount_id: this.mountId,
-              node,
-              event,
-              ...(payload !== undefined && { payload }),
-            })
+            .call(
+              "cmux.apps.panels.dispatch",
+              payload !== undefined
+                ? { mount_id: this.mountId, node, event, payload }
+                : { mount_id: this.mountId, node, event },
+            )
             .catch(() => undefined);
         },
         reload: () => {
@@ -151,7 +164,7 @@ export class ChatWidgetMount {
         },
         resolveAsset: (path) => (this.assetBase ? bundleAssetURL(this.assetBase, path) : undefined),
       };
-      for (const listener of this.listeners) listener();
+      this.notifyListeners();
       this.sendLayout();
     } catch {
       // A refused mount (the extension went away between route and mount) shows nothing.

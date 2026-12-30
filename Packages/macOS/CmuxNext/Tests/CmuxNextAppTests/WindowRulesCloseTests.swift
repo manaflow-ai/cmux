@@ -1,5 +1,6 @@
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextWindowRules
 import Testing
 

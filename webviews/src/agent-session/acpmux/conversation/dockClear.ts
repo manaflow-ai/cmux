@@ -11,7 +11,11 @@ export type ClearSpan = { top: number; bottom: number };
 /// The clear rows in `dock` against the view's bottom edge `viewBottom` (client px). A row's hole
 /// runs down to the top of the part under it (its card), so the gap between them shows the
 /// transcript too.
+import { isPageHidden } from "../../../ui/visibleInterval";
+
 export function dockClearSpans(dock: ParentNode, viewBottom: number): ClearSpan[] {
+  const doc = "nodeType" in dock && dock.nodeType === 9 ? (dock as Document) : (dock as Node).ownerDocument;
+  if (isPageHidden(doc)) return [];
   const spans: ClearSpan[] = [];
   for (const row of dock.querySelectorAll<HTMLElement>("[data-dock-clear]")) {
     const box = row.getBoundingClientRect();

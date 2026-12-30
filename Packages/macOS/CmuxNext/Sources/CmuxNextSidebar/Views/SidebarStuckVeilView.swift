@@ -9,6 +9,18 @@ import QuartzCore
 /// top to the fade's end, and takes no clicks: the header over it does. Hidden while no header is stuck, so a header
 /// at rest draws exactly as before.
 final class SidebarStuckVeilView: NSView {
+    private struct LayoutKey: Equatable {
+        let size: CGSize
+        let headerHeight: CGFloat
+        let topDown: Bool
+    }
+
+    private struct LayerKey: Equatable {
+        let opaque: Bool
+        let shown: ThemeRGB
+        let scale: CGFloat
+    }
+
     /// The fade under the header into the rows (the gallery's `--pcd-fade`).
     static let fadeHeight: CGFloat = 12
     /// The share of the sidebar's tone the veil keeps (the gallery's `--pcd-veil`: the tone at 90%).
@@ -20,6 +32,10 @@ final class SidebarStuckVeilView: NSView {
     /// The tone fading to clear below the header.
     let fade = CAGradientLayer()
     private var headerHeight: CGFloat = 0
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedLayerKey: LayerKey?
+    var onLayoutPass: (@MainActor () -> Void)?
+    var onUpdateLayer: (@MainActor () -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -37,7 +53,7 @@ final class SidebarStuckVeilView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     nonisolated override var isFlipped: Bool { true }
     nonisolated override var wantsUpdateLayer: Bool { true }
@@ -49,6 +65,10 @@ final class SidebarStuckVeilView: NSView {
     }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
         needsDisplay = true
     }
 
@@ -64,30 +84,43 @@ final class SidebarStuckVeilView: NSView {
 
     override func layout() {
         super.layout()
+        let topDown = ScrollEdgeFadeView.rendersTopDown(fade)
+        let key = LayoutKey(size: bounds.size, headerHeight: headerHeight, topDown: topDown)
+        if appliedLayoutKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let band = NSRect(x: 0, y: 0, width: bounds.width, height: headerHeight)
-        blur.frame = band
-        tone.frame = band
-        fade.frame = NSRect(x: 0, y: headerHeight, width: bounds.width, height: max(0, bounds.height - headerHeight))
+        if blur.frame != band { blur.frame = band }
+        if tone.frame != band { tone.frame = band }
+        let fadeFrame = NSRect(x: 0, y: headerHeight, width: bounds.width, height: max(0, bounds.height - headerHeight))
+        if fade.frame != fadeFrame { fade.frame = fadeFrame }
         // Location 0 is the fade's top on screen, under the header.
-        let top: CGFloat = ScrollEdgeFadeView.rendersTopDown(fade) ? 0 : 1
-        fade.startPoint = CGPoint(x: 0.5, y: top)
-        fade.endPoint = CGPoint(x: 0.5, y: 1 - top)
+        let top: CGFloat = topDown ? 0 : 1
+        let start = CGPoint(x: 0.5, y: top)
+        let end = CGPoint(x: 0.5, y: 1 - top)
+        if fade.startPoint != start { fade.startPoint = start }
+        if fade.endPoint != end { fade.endPoint = end }
         CATransaction.commit()
+        appliedLayoutKey = key
+        onLayoutPass?()
     }
 
     override func updateLayer() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
             let opaque = ReduceTransparency.shared.isEnabled
             let ground = themeTokens.sidebarBackground
             let shown = opaque ? ground.withAlpha(1) : ground.withAlpha(ground.alpha * Self.toneShare)
+            let key = LayerKey(opaque: opaque, shown: shown, scale: scale)
+            if appliedLayerKey == key { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             blur.isHidden = opaque
             tone.backgroundColor = shown.cgColor
             fade.colors = [shown.cgColor, shown.withAlpha(0).cgColor]
             CATransaction.commit()
+            appliedLayerKey = key
+            onUpdateLayer?()
         }
     }
 }

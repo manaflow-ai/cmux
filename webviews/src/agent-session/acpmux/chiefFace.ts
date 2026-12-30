@@ -19,6 +19,7 @@ export const MAX_CHIEF_FACES = 128;
 const faces = new Map<string, ChiefFace>();
 const pending = new Map<string, Promise<ChiefFace | undefined>>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 /// How many mounted components currently draw each Chief: protects displayed Chiefs from LRU eviction.
 const drawn = new Map<string, number>();
 
@@ -52,22 +53,46 @@ export function drawChiefFace(chief: string): () => void {
   };
 }
 
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
   };
 }
 
 function face(reply: unknown): ChiefFace {
-  const value = (reply ?? {}) as Record<string, unknown>;
-  const text = (key: string) => (typeof value[key] === "string" && (value[key] as string).trim()) || undefined;
-  const src = text("src");
-  return {
-    ...(text("name") && { name: text("name") }),
-    ...(src?.startsWith("data:image/") && { src }),
-    ...(text("text") && { text: text("text") }),
-  };
+  if (!reply || typeof reply !== "object") return {};
+  const value = reply as Record<string, unknown>;
+  const rawName = value.name;
+  const name = typeof rawName === "string" ? rawName.trim() : "";
+  const rawSrc = value.src;
+  const src = typeof rawSrc === "string" ? rawSrc.trim() : "";
+  const rawText = value.text;
+  const text = typeof rawText === "string" ? rawText.trim() : "";
+  const out: ChiefFace = {};
+  if (name) out.name = name;
+  if (src && src.startsWith("data:image/")) out.src = src;
+  if (text) out.text = text;
+  return out;
 }
 
 /// Asks the host for Chief `chief`'s face once at a time (exported for tests).
@@ -81,11 +106,11 @@ export function loadChiefFace(chief: string): Promise<ChiefFace | undefined> {
         const value = face(reply);
         // An empty answer (Home not read yet, a Chief this Mac does not know) is not kept: the next
         // line that draws the Chief asks again.
-        if (Object.keys(value).length === 0) return undefined;
+        if (!value.name && !value.src && !value.text) return undefined;
         faces.delete(chief);
         faces.set(chief, value);
         trimFaces(chief);
-        for (const listener of listeners) listener();
+        notifyListeners();
         return value;
       },
       () => undefined,

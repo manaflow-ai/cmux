@@ -54,7 +54,7 @@ impl PullRef {
     /// Whether a remote's URL is this repository on github.com: HTTPS, SSH
     /// or scp form, with or without `.git`, case aside.
     pub fn is_remote(&self, remote: &str) -> bool {
-        let remote = remote.trim().to_ascii_lowercase();
+        let remote = remote.trim();
         let path = [
             "https://github.com/",
             "http://github.com/",
@@ -62,11 +62,22 @@ impl PullRef {
             "git@github.com:",
         ]
         .iter()
-        .find_map(|prefix| remote.strip_prefix(prefix));
+        .find_map(|prefix| {
+            remote
+                .get(..prefix.len())
+                .filter(|head| head.eq_ignore_ascii_case(prefix))
+                .and_then(|_| remote.get(prefix.len()..))
+        });
         let Some(path) = path else { return false };
         let path = path.trim_end_matches('/');
-        let path = path.strip_suffix(".git").unwrap_or(path);
-        path == self.repository().to_ascii_lowercase()
+        let path = path
+            .len()
+            .checked_sub(4)
+            .filter(|&start| path.get(start..).is_some_and(|s| s.eq_ignore_ascii_case(".git")))
+            .and_then(|start| path.get(..start))
+            .unwrap_or(path);
+        let Some((owner, repo)) = path.split_once('/') else { return false };
+        owner.eq_ignore_ascii_case(&self.owner) && repo.eq_ignore_ascii_case(&self.repo)
     }
 }
 
@@ -121,7 +132,9 @@ impl Hunks {
     pub fn covers(&self, side: Side, start: u32, end: u32) -> bool {
         start >= 1
             && start <= end
-            && self.ranges(side).any(|(first, count)| start >= first && end < first + count)
+            && self
+                .ranges(side)
+                .any(|(first, count)| start >= first && end < first.saturating_add(count))
     }
 
     /// The line ranges `side` shows, as `10-24, 80-95`; empty when none.
@@ -130,7 +143,7 @@ impl Hunks {
             .ranges(side)
             .map(|(first, count)| match count {
                 1 => first.to_string(),
-                _ => format!("{first}-{}", first + count - 1),
+                _ => format!("{first}-{}", first.saturating_add(count).saturating_sub(1)),
             })
             .collect();
         ranges.join(", ")
@@ -199,10 +212,12 @@ fn unquote(quoted: &str) -> Option<String> {
             b'f' => 12,
             b'v' => 11,
             digit @ b'0'..=b'7' => {
-                let mut value = u32::from(digit - b'0');
+                let mut value = u32::from(digit.saturating_sub(b'0'));
                 for _ in 0..2 {
                     let digit = rest.next().filter(u8::is_ascii_digit)?;
-                    value = value * 8 + u32::from(digit - b'0');
+                    value = value
+                        .saturating_mul(8)
+                        .saturating_add(u32::from(digit.saturating_sub(b'0')));
                 }
                 u8::try_from(value).ok()?
             }
@@ -242,9 +257,12 @@ pub struct Review {
 /// The hidden line a posted review's body carries for its post's key, so a
 /// retry finds the review it may already have posted.
 pub fn marker(key: &str) -> String {
-    let digest = Sha256::digest(key.as_bytes());
-    let id: String = digest.iter().take(12).map(|byte| format!("{byte:02x}")).collect();
-    format!("<!-- cmux-review:{id} -->")
+    let digest: [u8; 32] = Sha256::digest(key.as_bytes()).into();
+    let mut out = String::with_capacity("<!-- cmux-review: -->".len().saturating_add(24));
+    out.push_str("<!-- cmux-review:");
+    crate::push_hex_lower(&mut out, digest.get(..12).unwrap_or_default());
+    out.push_str(" -->");
+    out
 }
 
 pub fn review(

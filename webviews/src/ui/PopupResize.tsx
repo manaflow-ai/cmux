@@ -56,7 +56,10 @@ export function popupSize(id: string): { width?: number; height?: number } {
   const sizes = popupSizeStores(id);
   const width = sizes.width.get();
   const height = sizes.height.get();
-  return { ...(width !== undefined ? { width } : {}), ...(height !== undefined ? { height } : {}) };
+  const out: { width?: number; height?: number } = {};
+  if (width !== undefined) out.width = width;
+  if (height !== undefined) out.height = height;
+  return out;
 }
 
 /** Keeps a size for the popups under `id`; an undefined dimension goes back to its default. */

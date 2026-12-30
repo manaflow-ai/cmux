@@ -192,7 +192,7 @@ fn entry(
                     // the index deleted it, or the work tree did. git says
                     // so too when a folder above the path is now a link.
                     let deleted = tree == b"000000" || field(1).get(1) == Some(&b'D');
-                    digest.put(&work_tree.token(path, tree == b"160000", deleted)?);
+                    work_tree.put_token(digest, path, tree == b"160000", deleted)?;
                 }
             }
         }
@@ -203,7 +203,7 @@ fn entry(
             digest.put(record);
             if scope.reads_work_tree() {
                 let path = record.splitn(11, |byte| *byte == b' ').last().unwrap_or_default();
-                digest.put(&work_tree.token(path, false, false)?);
+                work_tree.put_token(digest, path, false, false)?;
             }
         }
         // `? <path>`: an untracked file. The listing run of the staged scope
@@ -212,7 +212,7 @@ fn entry(
             if let Some(path) = record.strip_prefix(b"? ") {
                 digest.put(b"untracked");
                 digest.put(path);
-                digest.put(&work_tree.token(path, false, false)?);
+                work_tree.put_token(digest, path, false, false)?;
             }
         }
         _ => {
@@ -234,27 +234,36 @@ struct WorkTree<'a> {
 impl WorkTree<'_> {
     /// What stands for the content at `path`, a path of the listing. An
     /// error is a read that gave no answer: the caller asks again.
-    fn token(
+    fn put_token(
         &mut self,
+        digest: &mut Digest,
         path: &[u8],
         submodule: bool,
         deleted: bool,
-    ) -> Result<Vec<u8>, GitOpError> {
+    ) -> Result<(), GitOpError> {
         if deleted {
-            return Ok(b"none".to_vec());
+            digest.put("none".as_bytes());
+            return Ok(());
         }
         let relative = path_from_bytes(path);
         // A path with a link, a file or nothing in a folder's place is not
         // in the work tree.
-        let Ok(entry) = self.tree.entry(relative.as_ref()) else { return Ok(b"none".to_vec()) };
+        let Ok(entry) = self.tree.entry(relative.as_ref()) else {
+            digest.put("none".as_bytes());
+            return Ok(());
+        };
         let path = self.repository.root.join(relative.as_ref());
         if !submodule {
-            return Ok(self.files.token(&path, &entry));
+            self.files.write_token(&path, &entry, |bytes| digest.put(bytes));
+            return Ok(());
         }
         if entry.kind() != Some(Kind::Folder) {
-            return Ok(b"submodule none".to_vec());
+            digest.put("submodule none".as_bytes());
+            return Ok(());
         }
-        self.submodule_head(&path)
+        let token = self.submodule_head(&path)?;
+        digest.put(&token);
+        Ok(())
     }
 
     /// The commit a checked-out submodule is on: the listing says only that

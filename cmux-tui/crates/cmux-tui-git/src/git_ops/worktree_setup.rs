@@ -484,7 +484,7 @@ fn end_group(child: &mut Child) {
     signal_group(pid, Signal::Terminate);
     // The leader stays unreaped until the last signal: its pid, and so its
     // group's, can be no other process's until then.
-    let deadline = Instant::now() + STOP_GRACE;
+    let deadline = Instant::now().checked_add(STOP_GRACE).unwrap_or_else(Instant::now);
     while !exited(pid) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -659,7 +659,7 @@ fn tail_of(file: &File, since: u64, limit: u64) -> (String, u64, u64) {
     let end = file.metadata().map_or(0, |metadata| metadata.len());
     let start = since.min(end).max(end.saturating_sub(limit));
     let bytes = bytes_between(file, start, end);
-    (String::from_utf8_lossy(&bytes).into_owned(), start, start + bytes.len() as u64)
+    (String::from_utf8_lossy(&bytes).into_owned(), start, start.saturating_add(bytes.len() as u64))
 }
 
 /// The bytes of the open file `file` from `start` to `end`, or to where a
@@ -715,7 +715,7 @@ fn stop(place: &Place) {
             drop(place.own.make_new(CANCEL_FILE, Access::Write));
         }
         if unfinished(read_status(&place.own)) {
-            let deadline = Instant::now() + STOP_WAIT;
+            let deadline = Instant::now().checked_add(STOP_WAIT).unwrap_or_else(Instant::now);
             while unfinished(read_status(&place.own)) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -824,7 +824,7 @@ fn signal_group(pid: u32, signal: Signal) {
         // SAFETY: `kill` takes plain integers; the group is the one the
         // script leads (setsid above).
         unsafe {
-            libc::kill(-group, signal);
+            libc::kill(group.saturating_neg(), signal);
         }
     }
 }
@@ -864,7 +864,9 @@ fn write_status(folder: &OwnFolder, status: &Status) -> std::io::Result<()> {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The ports each worktree keeps, in `cmux-worktree-ports.json` in the

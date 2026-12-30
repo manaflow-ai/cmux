@@ -38,9 +38,12 @@ final class WorkspaceTabHoverCardRow: NSView {
             guard isHovered != oldValue else { return }
             paint()
             updateCloseButton()
+            onHoverChange?(isHovered)
         }
     }
-    var isKeyboardSelected = false { didSet { paint() } }
+    /// Pointer hover state flipped on this row (used to prewarm the tab before click).
+    var onHoverChange: ((Bool) -> Void)?
+    var isKeyboardSelected = false { didSet { if isKeyboardSelected != oldValue { paint() } } }
     /// Focuses this row's tab: run on the press (u2819), as a pane tab and a sidebar row do, and by VoiceOver's press.
     var onActivate: (() -> Void)?
     /// The ✕ was pressed: close this row's tab (the card stays open).
@@ -49,8 +52,18 @@ final class WorkspaceTabHoverCardRow: NSView {
     private(set) var reportedLine = ""
     private var currentTabID: TabID?
     private var state: StatusIndicatorState = .idle
+    private struct NonFaviconIconKey: Equatable {
+        let pageIcon: IconName?
+        let hasHost: Bool
+        let brand: String?
+        let kind: SidebarTabKind
+        let side: CGFloat
+        let terminalMarks: Bool
+    }
     /// The shown tab's line; the detail label shows it fitted to the row (`layout`).
     private var line: WorkspaceTabHoverCardLine?
+    private var cachedNonFaviconIconKey: NonFaviconIconKey?
+    private var cachedFittedDetail: (room: CGFloat, font: NSFont, text: String)?
     private var cachedDetailTextWidth: (text: String, font: NSFont, width: CGFloat)?
     var measureDetailTextWidth: @MainActor (String, NSFont) -> CGFloat = { text, font in
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
@@ -97,34 +110,48 @@ final class WorkspaceTabHoverCardRow: NSView {
         }
         // The card's text at the sidebar's density and text size, taken again on every configure (the rows are reused).
         let card = WorkspaceHoverCardView.tokens
-        title.font = Typography.system(.default, size: card.titleSize, weight: .regular)
-        detail.font = Typography.system(.default, size: card.captionSize, weight: .regular)
-        trailingLabel.font = Typography.system(.monospacedDigit, size: card.captionSize, weight: .regular)
+        let nextTitleFont = Typography.system(.default, size: card.titleSize, weight: .regular)
+        let nextDetailFont = Typography.system(.default, size: card.captionSize, weight: .regular)
+        let nextTrailingFont = Typography.system(.monospacedDigit, size: card.captionSize, weight: .regular)
+        if title.font != nextTitleFont { title.font = nextTitleFont }
+        if detail.font != nextDetailFont { detail.font = nextDetailFont }
+        if trailingLabel.font != nextTrailingFont { trailingLabel.font = nextTrailingFont }
         let side = WorkspaceHoverCardView.iconSize
         favicon = tab.favicon
-        icon.image = tab.favicon.map(faviconImage)
-            // A cmux page's own icon (a Cloud desktop's cloud), as its workspace row draws it (`WorkspaceIcon.page`).
-            ?? tab.pageIcon.map { NSImage.icon($0, size: side) }
-            // A site with no favicon (yet): the workspace rows' placeholder globe (`WorkspaceIcon.pagePlaceholder`).
-            ?? (tab.host != nil ? NSImage.icon(symbol: WorkspaceIcon.pagePlaceholderSymbol, size: side) : nil)
-            // A terminal's agent on its rounded square, a chat's bare (`TabIcon.terminalAgentMark`).
-            ?? tab.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: side, terminal: tab.kind.isTerminal && DesignSettings.shared.terminalAgentMarks) }
-            ?? NSImage.icon(tab.kind.icon, size: side)
+        if let tabFavicon = tab.favicon {
+            cachedNonFaviconIconKey = nil
+            icon.image = faviconImage(tabFavicon)
+        } else {
+            let terminalMarks = tab.kind.isTerminal && DesignSettings.shared.terminalAgentMarks
+            let iconKey = NonFaviconIconKey(pageIcon: tab.pageIcon, hasHost: tab.host != nil, brand: tab.brand,
+                                            kind: tab.kind, side: side, terminalMarks: terminalMarks)
+            if cachedNonFaviconIconKey != iconKey || icon.image == nil {
+                cachedNonFaviconIconKey = iconKey
+                icon.image = tab.pageIcon.map { NSImage.icon($0, size: side) }
+                    ?? (tab.host != nil ? NSImage.icon(symbol: WorkspaceIcon.pagePlaceholderSymbol, size: side) : nil)
+                    ?? tab.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: side, terminal: terminalMarks) }
+                    ?? NSImage.icon(tab.kind.icon, size: side)
+            }
+        }
         let line = WorkspaceTabHoverCardLine(tab, style: style, now: now, machine: machine)
+        if self.line != line { cachedFittedDetail = nil }
         self.line = line
         let shownTitle = WorkspaceTabHoverCardLine.title(tab)
-        title.stringValue = shownTitle
-        detail.stringValue = line.detail
+        if title.stringValue != shownTitle { title.stringValue = shownTitle }
+        if detail.stringValue != line.detail { detail.stringValue = line.detail }
         // A tab with no fact worth a line shows its title alone, centered (no "Tab" under "New Tab").
-        detail.isHidden = line.detail.isEmpty
-        trailingLabel.stringValue = line.trailing ?? ""
-        trailingLabel.isHidden = line.trailing == nil
+        let hideDetail = line.detail.isEmpty
+        if detail.isHidden != hideDetail { detail.isHidden = hideDetail }
+        let nextTrailing = line.trailing ?? "", hideTrailing = line.trailing == nil
+        if trailingLabel.stringValue != nextTrailing { trailingLabel.stringValue = nextTrailing }
+        if trailingLabel.isHidden != hideTrailing { trailingLabel.isHidden = hideTrailing }
         state = tab.state
         // The shared arc spinner for active work; a user's pulsing-dot preference must not turn this
         // status into a dot. Working-look preferences may restyle `.working` into a breathing dot, so
         // its progress shows as loading and this surface always shows an arc.
         activity.configure(tab.state.isWorking ? .busy(progress: tab.state.progress) : tab.state, style: .arc)
-        unreadDot.isHidden = !tab.isUnread || tab.state.isVisible
+        let hideUnread = !tab.isUnread || tab.state.isVisible
+        if unreadDot.isHidden != hideUnread { unreadDot.isHidden = hideUnread }
         let words = [shownTitle, line.detail.isEmpty ? nil : line.detail, line.trailing, tab.isUnread ? Strings.unreadDot : nil]
         setAccessibilityLabel(words.compactMap { $0 }.joined(separator: ", "))
         reportedLine = [shownTitle, line.detail, line.trailing].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -168,14 +195,15 @@ final class WorkspaceTabHoverCardRow: NSView {
         if changed { needsLayout = true }
     }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
         // The sidebar workspace row's corners (Lawrence 2026-11-09: "roundness needs to match roundness of the
         // workspace row itself"), read here so a density change follows.
-        layer?.cornerRadius = SidebarDensityTokens.rowCornerRadius
-        let outset = Self.fillOutset
-        let side = WorkspaceHoverCardView.iconSize
-        let mark = Metrics.smallIconSize
+        let rowRadius = SidebarDensityTokens.rowCornerRadius
+        if layer?.cornerRadius != rowRadius { layer?.cornerRadius = rowRadius }
+        let outset = Self.fillOutset, side = WorkspaceHoverCardView.iconSize, mark = Metrics.smallIconSize
         let textX = outset + WorkspaceHoverCardView.textInset
         // Frame sizes (`naturalSize`): a label's intrinsic size leaves out its 2 pt side padding.
         let titleSize = title.naturalSize
@@ -189,45 +217,51 @@ final class WorkspaceTabHoverCardRow: NSView {
         let markX = bounds.width - outset - mark
         var textEnd = markX - Metrics.space2
         if !trailingLabel.isHidden {
-            let size = trailingLabel.naturalSize
-            let pad = trailingLabel.alignmentRectInsets.left
+            let size = trailingLabel.naturalSize, pad = trailingLabel.alignmentRectInsets.left
             let x = textEnd - size.width + pad
             let top = (capMiddle - trailingLabel.firstBaselineOffsetFromTop + (trailingLabel.font?.capHeight ?? 0) / 2).rounded()
-            trailingLabel.frame = CGRect(x: x, y: top, width: size.width, height: size.height)
+            place(trailingLabel, CGRect(x: x, y: top, width: size.width, height: size.height))
             textEnd = x + pad - Metrics.space3
         }
-        icon.frame = CGRect(x: outset, y: (capMiddle - side / 2).rounded(), width: side, height: side)
-        closeButton.frame = CGRect(x: markX, y: (capMiddle - mark / 2).rounded(), width: mark, height: mark)
+        place(icon, CGRect(x: outset, y: (capMiddle - side / 2).rounded(), width: side, height: side))
+        place(closeButton, CGRect(x: markX, y: (capMiddle - mark / 2).rounded(), width: mark, height: mark))
         let dot = Metrics.space3
-        unreadDot.frame = CGRect(x: markX + (mark - dot) / 2, y: (capMiddle - dot / 2).rounded(), width: dot, height: dot)
-        unreadDot.layer?.cornerRadius = dot / 2
+        place(unreadDot, CGRect(x: markX + (mark - dot) / 2, y: (capMiddle - dot / 2).rounded(), width: dot, height: dot))
+        if unreadDot.layer?.cornerRadius != dot / 2 { unreadDot.layer?.cornerRadius = dot / 2 }
         let textWidth = max(0, textEnd - textX)
         // The status mark sits right after the title, centred on its capitals; the title gives it room.
         let showsMark = activity.showsGlyph
         let markRoom = showsMark ? Metrics.space2 + mark : 0
         if let line, let font = detail.font {
             let room = style.twoLines ? textWidth : max(0, textWidth - min(titleSize.width, textWidth * 2 / 3) - Metrics.space3)
-            detail.stringValue = line.detail(fitting: room, font: font)
+            let fitted: String
+            if let cached = cachedFittedDetail, cached.room == room, cached.font == font {
+                fitted = cached.text
+            } else {
+                fitted = line.detail(fitting: room, font: font)
+                cachedFittedDetail = (room, font, fitted)
+            }
+            if detail.stringValue != fitted { detail.stringValue = fitted }
         }
         let detailSize = detail.naturalSize
         if style.twoLines {
-            title.frame = CGRect(x: textX - titlePad, y: titleTop, width: min(titleSize.width, max(0, textWidth - markRoom) + 2 * titlePad),
-                                 height: titleSize.height)
-            detail.frame = CGRect(x: textX - detailPad, y: titleTop + titleSize.height,
-                                  width: min(detailSize.width, textWidth + 2 * detailPad), height: detailSize.height)
+            place(title, CGRect(x: textX - titlePad, y: titleTop, width: min(titleSize.width, max(0, textWidth - markRoom) + 2 * titlePad),
+                                height: titleSize.height))
+            place(detail, CGRect(x: textX - detailPad, y: titleTop + titleSize.height,
+                                 width: min(detailSize.width, textWidth + 2 * detailPad), height: detailSize.height))
         } else {
             // One line: the title, then its detail on the title's baseline; the title keeps at least two
             // thirds of the line when both do not fit.
             let gap = Metrics.space3
             let wantedTitle = titleSize.width - 2 * titlePad, wantedDetail = detailSize.width - 2 * detailPad
             let titleWidth = max(0, min(wantedTitle, max(textWidth * 2 / 3, textWidth - wantedDetail - gap) - markRoom))
-            title.frame = CGRect(x: textX - titlePad, y: titleTop, width: titleWidth + 2 * titlePad, height: titleSize.height)
+            place(title, CGRect(x: textX - titlePad, y: titleTop, width: titleWidth + 2 * titlePad, height: titleSize.height))
             let detailX = textX + titleWidth + markRoom + gap
             let baseline = titleTop + title.firstBaselineOffsetFromTop
-            detail.frame = CGRect(x: detailX - detailPad, y: (baseline - detail.firstBaselineOffsetFromTop).rounded(),
-                                  width: max(0, min(detailSize.width, textEnd - detailX + 2 * detailPad)), height: detailSize.height)
+            place(detail, CGRect(x: detailX - detailPad, y: (baseline - detail.firstBaselineOffsetFromTop).rounded(),
+                                 width: max(0, min(detailSize.width, textEnd - detailX + 2 * detailPad)), height: detailSize.height))
         }
-        activity.frame = CGRect(x: title.frame.maxX - titlePad + Metrics.space2, y: (capMiddle - mark / 2).rounded(), width: mark, height: mark)
+        place(activity, CGRect(x: title.frame.maxX - titlePad + Metrics.space2, y: (capMiddle - mark / 2).rounded(), width: mark, height: mark))
     }
 
     func applyColors() {
@@ -272,10 +306,20 @@ final class WorkspaceTabHoverCardRow: NSView {
 
     /// The ✕ shows on the hovered row in the trailing slot, over the unread dot.
     private func updateCloseButton() {
-        closeButton.isHidden = !isHovered || onClose == nil
-        unreadDot.alphaValue = closeButton.isHidden ? 1 : 0
+        let hideClose = !isHovered || onClose == nil
+        if closeButton.isHidden != hideClose { closeButton.isHidden = hideClose }
+        let dotAlpha: CGFloat = hideClose ? 1 : 0
+        if unreadDot.alphaValue != dotAlpha { unreadDot.alphaValue = dotAlpha }
     }
     override func mouseExited(with event: NSEvent) { isHovered = false }
+    override func viewDidHide() {
+        super.viewDidHide()
+        isHovered = false
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { isHovered = false }
+    }
     /// The press focuses the tab at once (Lawrence u2819: "why is mouse-down tab focus unimplemented?");
     /// the pressed fill stays until the release, which acts on nothing.
     override func mouseDown(with event: NSEvent) {

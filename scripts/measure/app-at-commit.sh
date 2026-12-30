@@ -28,6 +28,10 @@ exec 9>&1
 
 # measure_remove_scratch lives in remove-scratch.sh, which scripts that build no app at a commit source alone.
 . "$(dirname "${BASH_SOURCE[0]}")/remove-scratch.sh"
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 
 # measure_sparse_excludes_only FILE: FILE's sparse patterns check out everything but some folders.
 measure_sparse_excludes_only() {
@@ -107,12 +111,8 @@ measure_app_at_commit() {
   # (2026-11-29) builds universal in any step that is not class exclusive. A light step's launch-tti at 59044978 then
   # built x86_64 too and failed at the link, since the app FFI xcframework is arm64 only ("symbol(s) not found for
   # architecture x86_64", step b25248e9, 2.9 h in). A bench only runs this Mac's slice; a caller's own value wins.
-  # Every arm shares the kept DerivedData, so its explicit precompiled modules go stale when the next arm's commit
-  # changes a C header a module map names (drag step 306c44bc, cmux22, 2026-11-30: the head arm failed on
-  # "cmux_layout_reducer_ffi.h has been modified since the module file"; glass-parity.sh cleared them for its own
-  # step only). They rebuild in seconds; the compiled Swift stays.
-  rm -rf "$root/.build/DerivedData/cmux-measure-at/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules"
-  (cd "$tree" && CMUX_DEV_BACKEND_MODE=local CMUX_STRINGS_BEST_EFFORT=1 CMUX_RELOAD_NATIVE_ARCH="${CMUX_RELOAD_NATIVE_ARCH:-1}" \
+  (cd "$tree" && { ! declare -F measure_configure_build_caches >/dev/null 2>&1 || measure_configure_build_caches app-at-commit; } \
+    && CMUX_DEV_BACKEND_MODE=local CMUX_STRINGS_BEST_EFFORT=1 CMUX_RELOAD_NATIVE_ARCH="${CMUX_RELOAD_NATIVE_ARCH:-1}" \
     ./scripts/reload.sh --tag "$tag" \
     --derived-data "$root/.build/DerivedData/cmux-measure-at" "$@") 2>&1 | tee "$tree.reload.log" >&2 \
     && status="${PIPESTATUS[0]}" || status="${PIPESTATUS[0]}" # reload.sh's status, not tee's (no pipefail here)
@@ -129,7 +129,8 @@ measure_app_at_commit() {
       [[ -n "$alt" && -d "$alt/Contents/Developer" ]] || continue
       [[ "$(cd "$alt" && pwd -P)" == "$current" ]] && continue
       echo "app-at-commit: the build at ${full:0:12} failed under ${current:-the selected Xcode}; retrying under $alt" >&2
-      (cd "$tree" && DEVELOPER_DIR="$alt/Contents/Developer" CMUX_DEV_BACKEND_MODE=local CMUX_STRINGS_BEST_EFFORT=1 \
+      (cd "$tree" && { ! declare -F measure_configure_build_caches >/dev/null 2>&1 || measure_configure_build_caches app-at-commit; } \
+        && DEVELOPER_DIR="$alt/Contents/Developer" CMUX_DEV_BACKEND_MODE=local CMUX_STRINGS_BEST_EFFORT=1 \
         CMUX_RELOAD_NATIVE_ARCH="${CMUX_RELOAD_NATIVE_ARCH:-1}" ./scripts/reload.sh --tag "$tag" \
         --derived-data "$root/.build/DerivedData/cmux-measure-at-$(basename "$alt" .app)" "$@") 2>&1 \
         | tee "$tree.reload.log" >&2 && status="${PIPESTATUS[0]}" || status="${PIPESTATUS[0]}"

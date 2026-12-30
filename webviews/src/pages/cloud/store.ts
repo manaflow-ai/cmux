@@ -5,6 +5,7 @@
 import { isPageError, type PageClient, pageError } from "../shared/pageClient";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { userMessage } from "../shared/userMessage";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { AccountReader } from "./account";
 import { SPEND_LIMIT_SET, spendLimitRefusal } from "./pool";
 import { connectionFailure } from "./connectionFailure";
@@ -1637,19 +1638,39 @@ function capMarksChanged(machines: readonly CloudMachine[], next: CloudMachine):
  * Runs `run` once, at the next animation frame or after 50 ms, whichever is first: a hidden page
  * gets no frames (WebKit) yet its events must settle. Returns its cancel.
  */
-function nextFrameOrSoon(run: () => void): () => void {
+export function nextFrameOrSoon(run: () => void): () => void {
   let done = false;
-  const frame = globalThis.requestAnimationFrame?.(() => fire());
-  const timer = setTimeout(() => fire(), 50);
+  let frame: number | undefined;
+  let stopVisibility: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const doc = typeof document === "undefined" ? undefined : document;
+  const hidden = isPageHidden(doc);
   const cancel = () => {
     done = true;
-    if (frame !== undefined) globalThis.cancelAnimationFrame?.(frame);
-    clearTimeout(timer);
+    if (frame !== undefined) {
+      globalThis.cancelAnimationFrame?.(frame);
+      frame = undefined;
+    }
+    stopVisibility?.();
+    stopVisibility = undefined;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
   };
   function fire(): void {
     if (done) return;
     cancel();
     run();
   }
+  if (!hidden && typeof globalThis.requestAnimationFrame === "function") {
+    frame = globalThis.requestAnimationFrame(() => fire());
+    if (doc && typeof doc.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((isHidden) => {
+        if (isHidden) fire();
+      }, doc);
+    }
+  }
+  timer = setTimeout(() => fire(), hidden || frame === undefined ? 0 : 50);
   return cancel;
 }

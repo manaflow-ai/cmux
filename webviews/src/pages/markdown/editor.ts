@@ -24,6 +24,7 @@ import "../../markdown-task-checkbox.css";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TaskCheckbox } from "../../ui/TaskCheckbox";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   autolinkPlugin,
   brokenLinkPlugin,
@@ -535,22 +536,56 @@ export class MarkdownEditor {
 
   private outlineDoc: ProseNode | null = null;
   private outlineFrame = 0;
+  private stopOutlineVisibility: (() => void) | null = null;
   private outline: readonly HeadingTarget[] = [];
   private outlineReady = false;
   private outlineVersion = -1;
 
-  /** On a changed document, sends headings to `onOutline` next frame only if visible headings differ. */
-  private outlineChanged(doc: ProseNode, previous: ProseNode | null): void {
-    if (!this.options.onOutline && !this.options.onOutlinePositions) return;
-    // Keep the heading BlockIndex stepped incrementally even when brokenLinkPlugin is not installed.
-    if (previous && !this.options.host.links) stepHeadings(previous, doc);
-    // While a long file loads in slices, keep the first screen's outline steady and publish the
-    // complete outline once slicing finishes instead of churning OutlineRail DOM + layout per slice.
-    if (this.slicing) return;
-    this.outlineDoc = doc;
+  private outlineOwnerDoc(): Document | undefined {
+    return (
+      this.view?.dom.ownerDocument ??
+      this.options.root.ownerDocument ??
+      (typeof document === "undefined" ? undefined : document)
+    );
+  }
+
+  private deferOutlineUntilVisible(ownerDoc: Document | undefined): void {
+    if (this.stopOutlineVisibility || !ownerDoc) return;
+    this.stopOutlineVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      const stop = this.stopOutlineVisibility;
+      this.stopOutlineVisibility = null;
+      stop?.();
+      if (!this.outlineDoc || !this.view) return;
+      this.scheduleOutlineFlush();
+    }, ownerDoc);
+  }
+
+  private clearOutlineVisibility(): void {
+    if (!this.stopOutlineVisibility) return;
+    this.stopOutlineVisibility();
+    this.stopOutlineVisibility = null;
+  }
+
+  private scheduleOutlineFlush(): void {
+    const ownerDoc = this.outlineOwnerDoc();
+    if (isPageHidden(ownerDoc)) {
+      if (this.outlineFrame) {
+        cancelAnimationFrame(this.outlineFrame);
+        this.outlineFrame = 0;
+      }
+      this.deferOutlineUntilVisible(ownerDoc);
+      return;
+    }
+    this.clearOutlineVisibility();
     if (this.outlineFrame) return;
     this.outlineFrame = requestAnimationFrame(() => {
       this.outlineFrame = 0;
+      const liveDoc = this.outlineOwnerDoc();
+      if (isPageHidden(liveDoc)) {
+        this.deferOutlineUntilVisible(liveDoc);
+        return;
+      }
       const doc = this.outlineDoc;
       if (!doc) return;
       const version = headingStructureVersion(doc);
@@ -569,6 +604,18 @@ export class MarkdownEditor {
         this.options.onOutlinePositions?.();
       }
     });
+  }
+
+  /** On a changed document, sends headings to `onOutline` next frame only if visible headings differ. */
+  private outlineChanged(doc: ProseNode, previous: ProseNode | null): void {
+    if (!this.options.onOutline && !this.options.onOutlinePositions) return;
+    // Keep the heading BlockIndex stepped incrementally even when brokenLinkPlugin is not installed.
+    if (previous && !this.options.host.links) stepHeadings(previous, doc);
+    // While a long file loads in slices, keep the first screen's outline steady and publish the
+    // complete outline once slicing finishes instead of churning OutlineRail DOM + layout per slice.
+    if (this.slicing) return;
+    this.outlineDoc = doc;
+    this.scheduleOutlineFlush();
   }
 
   /** The element a heading draws as (`onOutline`'s `pos`). */
@@ -1129,6 +1176,7 @@ export class MarkdownEditor {
 
   async destroy(): Promise<void> {
     this.cancelSlices();
+    this.clearOutlineVisibility();
     if (this.outlineFrame) cancelAnimationFrame(this.outlineFrame);
     this.outlineFrame = 0;
     this.outlineDoc = null;

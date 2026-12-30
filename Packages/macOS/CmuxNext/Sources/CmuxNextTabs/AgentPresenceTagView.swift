@@ -12,6 +12,12 @@ public final class AgentPresenceTagView: NSView {
     /// What the agent drives, before the text; hidden for quieter activity.
     private let glyph = CALayer()
     private static let glyphSide: CGFloat = 11
+    struct LabelSizeKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+    private(set) var cachedLabelSize: (key: LabelSizeKey, size: NSSize)?
     public private(set) var presence: TabPresence?
 
     override public init(frame: NSRect) {
@@ -66,16 +72,25 @@ public final class AgentPresenceTagView: NSView {
     /// the cell cut 3-4 characters at that width. The cell needs its
     /// `cellSize` plus about a point (measured on macOS 26).
     private var labelSize: NSSize {
+        let key = LabelSizeKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedLabelSize, cached.key == key { return cached.size }
         let cell = label.naturalSize
-        return NSSize(width: ceil(cell.width) + 1, height: ceil(label.intrinsicContentSize.height))
+        let size = NSSize(width: ceil(cell.width) + 1, height: ceil(label.intrinsicContentSize.height))
+        cachedLabelSize = (key, size)
+        return size
     }
 
     /// The glyph and its gap, 0 without a drive.
     private var glyphWidth: CGFloat { presence?.drive == nil ? 0 : Self.glyphSide + Metrics.space1 }
 
+    override public func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override public func layout() {
         super.layout()
-        let h = ceil(label.intrinsicContentSize.height), g = Self.glyphSide
+        let h = labelSize.height, g = Self.glyphSide
         glyph.frame = presence?.drive == nil ? .zero : CGRect(x: Metrics.space2, y: (bounds.height - g) / 2, width: g, height: g)
         let x = Metrics.space2 + glyphWidth
         label.frame = NSRect(x: x, y: (bounds.height - h) / 2, width: max(0, bounds.width - x - Metrics.space2), height: h)

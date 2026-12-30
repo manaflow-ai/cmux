@@ -6,7 +6,7 @@
 // signed in) from the shared controller (shared/signIn/useAccountSignIn.ts) that Settings runs too,
 // here over `cmux.onboarding.accounts.run`. A host without `signInReadiness` gets nothing, and the
 // list is as it was.
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { Strings } from "../shared/i18n";
 import type { AccountFamily, AccountRunParams, SignInFamily, SignInView } from "../shared/signIn/accountSignIn";
 import type { ActiveSignIn } from "../shared/signIn/AccountSwitcher";
@@ -88,9 +88,11 @@ export function useOnboardingReadiness(
 ): ProviderReadinessProps | undefined {
   const strings = useSignInStrings();
   const latestState = useRef(state);
-  latestState.current = state;
   const onInlineChange = useRef(onInlineSignInChange);
-  onInlineChange.current = onInlineSignInChange;
+  useLayoutEffect(() => {
+    latestState.current = state;
+    onInlineChange.current = onInlineSignInChange;
+  });
   const transport = useMemo<AccountSignInTransport>(
     () => ({
       run: (params: AccountRunParams) => store.runAccountSignIn(params),

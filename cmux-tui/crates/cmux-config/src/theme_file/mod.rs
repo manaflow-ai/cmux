@@ -32,12 +32,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::domains::Domains;
+use crate::keypath::overlaps_dotted;
 use crate::keypath::{dotted, key_path};
 use crate::migrations::Notice;
 use crate::refusal::Refusal;
 use crate::render::compact;
 use crate::schema::{Accepted, DomainKind, Row, Schema, Validation, accepts};
-use crate::value::with_value;
+use crate::value::set_value_in_place;
 
 /// The folder beside cmux-next.json that holds the theme files.
 pub const FOLDER_NAME: &str = "themes";
@@ -186,11 +187,11 @@ pub fn look_rows(schema: &Schema) -> impl Iterator<Item = &Row> {
 /// (the setting holds the bare name).
 fn has_json_extension(name: &str) -> bool {
     let ext_len = FILE_EXTENSION.len();
-    name.len().checked_sub(ext_len + 1).is_some_and(|dot| {
+    name.len().checked_sub(ext_len.saturating_add(1)).is_some_and(|dot| {
         name.as_bytes().get(dot) == Some(&b'.')
             && name
                 .as_bytes()
-                .get(dot + 1..)
+                .get(dot.saturating_add(1)..)
                 .is_some_and(|ext| ext.eq_ignore_ascii_case(FILE_EXTENSION.as_bytes()))
     })
 }
@@ -455,15 +456,15 @@ impl ThemeFile {
 
     /// `root` with every value set, except keys a managed layer sets (dotted).
     pub fn applied(&self, root: &Value, managed: &BTreeSet<String>) -> Value {
-        self.values.iter().fold(root.clone(), |root, (path, value)| {
+        let mut out = root.clone();
+        for (path, value) in &self.values {
             let id = dotted(path);
-            let is_managed = managed.iter().any(|key| {
-                *key == id
-                    || id.starts_with(&format!("{key}."))
-                    || key.starts_with(&format!("{id}."))
-            });
-            if is_managed { root } else { with_value(&root, value.clone(), path) }
-        })
+            let is_managed = managed.iter().any(|key| overlaps_dotted(key, &id));
+            if !is_managed {
+                set_value_in_place(&mut out, value.clone(), path);
+            }
+        }
+        out
     }
 
     /// The dotted keys the file sets.
@@ -725,7 +726,7 @@ fn standardized(path: &str) -> String {
 
 /// The 1-based line of byte `offset`.
 fn line_at(text: &str, offset: usize) -> usize {
-    text.bytes().take(offset).filter(|&b| b == b'\n').count() + 1
+    text.bytes().take(offset).filter(|&b| b == b'\n').count().saturating_add(1)
 }
 
 /// The line where `dotted` (or its last component, for a nested key) is
@@ -742,7 +743,8 @@ fn line_of_key(text: &str, dotted: &str) -> Option<usize> {
     candidates.iter().find_map(|key| {
         let needle = format!("\"{key}\"");
         text.match_indices(&needle).find_map(|(at, matched)| {
-            let after = text.get(at + matched.len()..).unwrap_or_default().trim_start();
+            let after =
+                text.get(at.saturating_add(matched.len())..).unwrap_or_default().trim_start();
             after.starts_with(':').then(|| line_at(text, at))
         })
     })

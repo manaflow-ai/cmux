@@ -23,6 +23,7 @@ import { HOVER_INTENT, HoverGroup, HoverIntent, tooltipGroup, type HoverClock } 
 import { PointerMotion } from "./pointerMotion";
 import { UI_TOOLTIP_GAP, UI_TOOLTIP_EDGE, UI_TOOLTIP_MAX_WIDTH, tooltipScale } from "./tooltipTokens";
 import { fitTooltipWidth } from "./tooltipFit";
+import { isPageHidden } from "./visibleInterval";
 import { keyHintElement } from "./keyHintModel";
 import { onPopupInsetChange, popupInsetOf } from "./popupInset";
 import { onHoverSurfaceOpen, otherHoverSurfaceOpen } from "./hoverSurface";
@@ -272,6 +273,10 @@ export function installTooltips(
   };
   /** Shows `target`'s tooltip: fading in and rising, or at once when `instant` (a warm group's). */
   const show = (instant = true) => {
+    if (isPageHidden(doc)) {
+      hideTip(true);
+      return;
+    }
     if (!target?.isConnected) return;
     // One line: a text's second line never shows (TooltipContentView.firstLine, native).
     const text = firstLine(textOf(target));
@@ -342,7 +347,7 @@ export function installTooltips(
   const hideTip = (immediately = false) => {
     if (frame !== undefined) win.cancelAnimationFrame(frame);
     frame = undefined;
-    if (immediately) {
+    if (immediately || isPageHidden(doc)) {
       finishFade();
       return;
     }
@@ -374,6 +379,18 @@ export function installTooltips(
     if (hideFrame !== undefined) win.cancelAnimationFrame(hideFrame);
     hideFrame = undefined;
   };
+  const scheduleShow = (instant: boolean) => {
+    if (isPageHidden(doc)) {
+      hideTip(true);
+      return;
+    }
+    cancelHide();
+    if (frame !== undefined) win.cancelAnimationFrame(frame);
+    frame = win.requestAnimationFrame(() => {
+      frame = undefined;
+      show(instant);
+    });
+  };
   // The hover delay and the warm group (ui/hoverIntent.ts) decide when `target` shows.
   const intent = new HoverIntent<Element>({
     // A test's clock gets its own group; pages share the one tooltip group.
@@ -382,12 +399,7 @@ export function installTooltips(
     delay: options.delay,
     show: (element, instant) => {
       if (element !== target) return;
-      cancelHide();
-      if (frame !== undefined) win.cancelAnimationFrame(frame);
-      frame = win.requestAnimationFrame(() => {
-        frame = undefined;
-        show(instant);
-      });
+      scheduleShow(instant);
     },
     hide: requestHide,
   });
@@ -429,11 +441,7 @@ export function installTooltips(
     target = element;
     if (element.hasAttribute("data-tooltip-instant")) {
       // No hover delay: it shows on the next frame. The intent's own timer, if any, finds another target and ends.
-      cancelHide();
-      frame = win.requestAnimationFrame(() => {
-        frame = undefined;
-        show(true);
-      });
+      scheduleShow(true);
       return;
     }
     intent.hover(element);

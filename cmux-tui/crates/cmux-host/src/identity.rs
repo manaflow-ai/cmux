@@ -46,7 +46,16 @@ impl HostIdentity {
         Self {
             machine: machine.to_owned(),
             instance_id: instance_id.to_owned(),
-            guest_key: format!("sha256:{:x}", Sha256::digest(key.public_spki())),
+            guest_key: {
+                let digest: [u8; 32] = Sha256::digest(key.public_spki()).into();
+                let hex = crate::hex_lower_32(&digest);
+                let mut out = String::with_capacity(7 + 64);
+                out.push_str("sha256:");
+                if let Ok(text) = std::str::from_utf8(&hex) {
+                    out.push_str(text);
+                }
+                out
+            },
         }
     }
 }

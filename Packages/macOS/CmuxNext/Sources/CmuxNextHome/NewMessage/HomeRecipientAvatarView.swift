@@ -34,10 +34,17 @@ final class HomeRecipientAvatarView: NSView {
     private var text = ""
     private var picture: NSImage?
     private var loading: URL?
+    private var hasShown = false
+    private var appliedAvatar: HomeChiefAvatar?
+    private var appliedName = ""
+    private var cachedOvalPath: (rect: CGRect, path: NSBezierPath)?
     private var cachedTextSize: (text: String, font: NSFont, size: NSSize)?
     var measureTextSize: @MainActor (String, NSFont) -> NSSize = { text, font in
         text.size(withAttributes: [.font: font])
     }
+    var onShowWrite: (@MainActor () -> Void)?
+    var onBuildOvalPath: (@MainActor () -> Void)?
+    var onLoadFinished: (@MainActor (Bool) -> Void)?
     /// Pictures already read, by file: the list rebuilds its rows on every keystroke.
     /// Each New Message list starts empty (``forgetPictures()``), so a changed picture shows.
     private static var pictures: [URL: NSImage] = [:]
@@ -51,6 +58,16 @@ final class HomeRecipientAvatarView: NSView {
 
     /// Shows `avatar`, else the initials of `name`.
     func show(_ avatar: HomeChiefAvatar?, name: String) {
+        let pictureReady: Bool
+        if case .picture(let url) = avatar {
+            pictureReady = (picture != nil && Self.pictures[url] === picture) || loading == url
+        } else {
+            pictureReady = true
+        }
+        if hasShown, appliedAvatar == avatar, appliedName == name, pictureReady { return }
+        hasShown = true
+        appliedAvatar = avatar
+        appliedName = name
         picture = nil
         loading = nil
         switch avatar {
@@ -62,6 +79,7 @@ final class HomeRecipientAvatarView: NSView {
         case nil:
             text = Self.initials(name)
         }
+        onShowWrite?()
         needsDisplay = true
     }
 
@@ -78,28 +96,45 @@ final class HomeRecipientAvatarView: NSView {
             let decoded = await Task.detached(priority: .userInitiated) { () -> CGImage? in
                 Self.decodeAvatar(at: url)
             }.value
-            guard let decoded else { return }
+            guard let decoded else {
+                if let self, loading == url {
+                    loading = nil
+                    onLoadFinished?(false)
+                }
+                return
+            }
             let image = NSImage(cgImage: decoded, size: .zero)
             if Self.pictures.count >= Self.maxCachedPictures { Self.pictures.removeAll(keepingCapacity: true) }
             Self.pictures[url] = image
             guard let self, loading == url else { return }
+            loading = nil
             picture = image
             needsDisplay = true
+            onLoadFinished?(true)
         }
+    }
+
+    private func ovalPath(in rect: CGRect) -> NSBezierPath {
+        if let cached = cachedOvalPath, cached.rect == rect { return cached.path }
+        let path = NSBezierPath(ovalIn: rect)
+        cachedOvalPath = (rect, path)
+        onBuildOvalPath?()
+        return path
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let circle = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let oval = ovalPath(in: circle)
         if let picture {
             NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(ovalIn: circle).addClip()
+            oval.addClip()
             picture.draw(in: circle, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             NSGraphicsContext.restoreGraphicsState()
             return
         }
         performWithTheme {
             Palette.hoverFill.setFill()
-            NSBezierPath(ovalIn: circle).fill()
+            oval.fill()
             let monogram = text.allSatisfy { $0.isLetter || $0.isNumber }
             let scale: CGFloat = monogram ? (text.count > 1 ? 0.4 : 0.5) : 0.55
             let font = Typography.system(size: circle.height * scale, weight: .semibold)

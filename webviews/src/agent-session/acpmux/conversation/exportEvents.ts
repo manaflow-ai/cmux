@@ -53,5 +53,12 @@ export async function recordedConversationEvents(
     if (!page.events.length) throw new Error("conversation_export_incomplete_history");
     beforeSeq = page.events[0].seq;
   }
-  return pages.reverse().flat();
+  if (pages.length === 0) return [];
+  if (pages.length === 1) return pages[0]!;
+  const out: EventRecord[] = [];
+  for (let i = pages.length - 1; i >= 0; i -= 1) {
+    const events = pages[i]!;
+    for (let j = 0; j < events.length; j += 1) out.push(events[j]!);
+  }
+  return out;
 }

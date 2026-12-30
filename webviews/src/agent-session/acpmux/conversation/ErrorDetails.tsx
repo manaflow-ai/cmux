@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { ChevronRight } from "./icons";
 import { ChipDisclosureChevron } from "../chips/ChipDisclosureChevron";
 import { copyTextResult } from "./clipboard";
@@ -30,23 +31,26 @@ export function ErrorDetails({
   const mounted = useRef(true);
   const request = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
+  const clearCopiedWatch = () => {
+    if (timer.current !== undefined) {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    }
+    stopVisibility.current?.();
+    stopVisibility.current = undefined;
+  };
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       request.current += 1;
-      if (timer.current !== undefined) {
-        clearTimeout(timer.current);
-        timer.current = undefined;
-      }
+      clearCopiedWatch();
     };
   }, []);
   useEffect(() => {
     request.current += 1;
-    if (timer.current !== undefined) {
-      clearTimeout(timer.current);
-      timer.current = undefined;
-    }
+    clearCopiedWatch();
     setCopiedFor((current) => (current === text ? current : undefined));
   }, [text]);
   return (
@@ -72,10 +76,7 @@ export function ErrorDetails({
           onClick={() => {
             const target = text;
             const id = ++request.current;
-            if (timer.current !== undefined) {
-              clearTimeout(timer.current);
-              timer.current = undefined;
-            }
+            clearCopiedWatch();
             setCopiedFor(undefined);
             let reply: Promise<boolean>;
             try {
@@ -91,10 +92,44 @@ export function ErrorDetails({
                   return;
                 }
                 setCopiedFor(target);
-                timer.current = setTimeout(() => {
-                  timer.current = undefined;
-                  if (mounted.current && request.current === id) setCopiedFor(undefined);
-                }, COPIED_MS);
+                const startNow = Date.now();
+                const deadline = startNow + COPIED_MS;
+                const arm = (now = Date.now()) => {
+                  if (!mounted.current || request.current !== id) {
+                    clearCopiedWatch();
+                    return;
+                  }
+                  if (isPageHidden()) {
+                    if (timer.current !== undefined) {
+                      clearTimeout(timer.current);
+                      timer.current = undefined;
+                    }
+                    return;
+                  }
+                  const remaining = deadline - now;
+                  if (remaining <= 0) {
+                    clearCopiedWatch();
+                    setCopiedFor(undefined);
+                    return;
+                  }
+                  if (timer.current !== undefined) clearTimeout(timer.current);
+                  timer.current = setTimeout(() => {
+                    clearCopiedWatch();
+                    if (mounted.current && request.current === id) setCopiedFor(undefined);
+                  }, remaining);
+                };
+                stopVisibility.current?.();
+                stopVisibility.current = onPageVisibilityChange((hidden) => {
+                  if (hidden) {
+                    if (timer.current !== undefined) {
+                      clearTimeout(timer.current);
+                      timer.current = undefined;
+                    }
+                  } else {
+                    arm();
+                  }
+                });
+                arm(startNow);
               },
               () => {
                 if (mounted.current && request.current === id) setCopiedFor(undefined);

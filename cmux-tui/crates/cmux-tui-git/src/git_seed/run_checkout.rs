@@ -250,7 +250,7 @@ impl Seed {
     /// [`Self::git`] for a step that takes the index lock, retried while another git holds
     /// it, for at most [`INDEX_LOCK_WAIT`].
     fn git_index(&self, args: &[&str]) -> Result<Vec<u8>, Failure> {
-        let deadline = Instant::now() + INDEX_LOCK_WAIT;
+        let deadline = Instant::now().checked_add(INDEX_LOCK_WAIT).unwrap_or_else(Instant::now);
         loop {
             match self.git(args) {
                 Err(failure)

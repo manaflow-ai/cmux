@@ -1,4 +1,4 @@
-import CmuxNextSettings
+public import CmuxNextSettings
 
 /// `debug.hangs` (stalls, each naming the scheduled task its sample caught, and the tasks that ran
 /// past their class budget) and `debug.queue`: answered off the main actor (they read
@@ -71,11 +71,11 @@ extension ControlRouter {
 /// (``AppHealth/setInjector(_:_:)``). Debug methods: a release build registers neither.
 extension ControlRouter {
     /// Serves `health` on the socket. The App attaches it at launch.
-    public func attach(health: AppHealth) {
+    public func attach(health: any AppHealthControlling) {
         register(Self.healthMethods(health))
     }
 
-    static func healthMethods(_ health: AppHealth) -> [ControlMethod] {
+    static func healthMethods(_ health: any AppHealthControlling) -> [ControlMethod] {
         [
             .snapshot("debug.health") { _ in
                 var report = health.snapshot.objectValue ?? [:]

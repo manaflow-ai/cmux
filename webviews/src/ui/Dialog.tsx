@@ -12,6 +12,9 @@ import { useExperimentArm } from "../experiments/useExperimentArm";
 import { dialogCorner } from "./dialogCorner.experiment";
 import { usePortalContainer } from "./UiProvider";
 import { cx } from "./cx";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
+
+const UI_GLASS_RE = /(?:^|\s)ui-glass(?:\s|$)/;
 
 export interface DialogProps {
   open: boolean;
@@ -54,20 +57,39 @@ export function Dialog({
   const corner = useExperimentArm(dialogCorner);
   useEffect(() => {
     if (!open) return;
+    const doc = container?.ownerDocument ?? document;
     const guardChordEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !(event.metaKey || event.ctrlKey || event.altKey)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
-    document.addEventListener("keydown", guardChordEscape, true);
-    return () => document.removeEventListener("keydown", guardChordEscape, true);
-  }, [open]);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      doc.addEventListener("keydown", guardChordEscape, true);
+      attached = true;
+    };
+    const detach = () => {
+      if (!attached) return;
+      doc.removeEventListener("keydown", guardChordEscape, true);
+      attached = false;
+    };
+    if (!isPageHidden(doc)) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, doc);
+    return () => {
+      stopVisibility();
+      detach();
+    };
+  }, [container, open]);
   const Root = alert ? BaseAlertDialog.Root : BaseDialog.Root;
   const dismissal = alert ? {} : { disablePointerDismissal };
   // A dialog drawn as the shared glass (`.ui-dialog.ui-glass`, popupSurface.css THE SHEET ROLE) is the App's
   // sheet glass under the page in a see-through Chromium page (ui/glass/hostGlass.ts), as a native dialog
   // card is; the page under it blurs in place. One without `.ui-glass` draws no glass to hand over.
-  const glass = /(?:^|\s)ui-glass(?:\s|$)/.test(className ?? "");
+  const glass = UI_GLASS_RE.test(className ?? "");
   return (
     <Root
       open={open}

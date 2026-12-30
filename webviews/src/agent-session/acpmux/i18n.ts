@@ -38,7 +38,10 @@ declare global {
   var __cmuxPaneStrings: Record<string, Table> | undefined;
 }
 
-const tables = (): Record<string, Table> => globalThis.__cmuxPaneStrings ?? {};
+const EMPTY_TABLES: Record<string, Table> = {};
+const EMPTY_VALUES: StringValues = {};
+const PLACEHOLDER_RE = /\{(\w+)\}/g;
+const tables = (): Record<string, Table> => globalThis.__cmuxPaneStrings ?? EMPTY_TABLES;
 
 /** An Apple localization code the pane has strings for (`en`, `ja`, `pt-BR`, `zh-Hant`, ...). */
 export type PaneLanguage = string;
@@ -57,6 +60,25 @@ const headLanguage = globalThis.document?.documentElement?.lang ?? "";
 let active: PaneLanguage = paneLanguage();
 setDocumentLanguage(active);
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 
 // The window whose `languagechange` the store follows. It is attached on first use (a read, a
 // subscribe or a switch), not when the module loads: bun shares one module cache across test
@@ -86,14 +108,17 @@ export function setPaneLanguage(next: PaneLanguage): void {
   setDocumentLanguage(next);
   if (next === active) return;
   active = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /** Calls `listener` after each language change; returns the unsubscribe function. */
 export function subscribeLanguage(listener: () => void): () => void {
   followWindow();
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /** Tables arrived after this module loaded: the language is resolved again and every translator is
@@ -103,7 +128,7 @@ function stringsArrived(): void {
   const next = paneLanguage();
   setDocumentLanguage(next);
   active = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /**
@@ -142,8 +167,13 @@ export function resetPluralRulesCacheForTest(): void {
 }
 
 /** `key`, or for a plural string the form `lang`'s plural rules pick for `values.n`. */
-function formKey(key: string, values: StringValues, lang: PaneLanguage): string {
-  if (!(`${key}#other` in (tables().en ?? {}))) return key;
+function formKey(
+  key: string,
+  values: StringValues,
+  lang: PaneLanguage,
+  english: Record<string, string> | undefined,
+): string {
+  if (!english || !Object.hasOwn(english, `${key}#other`)) return key;
   let rules = pluralRules.get(lang);
   if (rules) {
     pluralRules.delete(lang);
@@ -162,14 +192,25 @@ function formKey(key: string, values: StringValues, lang: PaneLanguage): string 
 /** A catalog string in `lang` (English when it has none), with `{name}` placeholders filled. A
  *  plural string takes the form `lang`'s plural rules pick for `{n}`. */
 export function translateKey(key: CatalogKey, values: StringValues, lang: PaneLanguage): string {
-  const table = tables()[lang] as Record<string, string> | undefined;
-  const english = tables().en as Record<string, string> | undefined;
-  const text = table?.[formKey(key, values, lang)] ?? english?.[formKey(key, values, "en")] ?? key;
-  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
+  const all = tables();
+  const english = all.en as Record<string, string> | undefined;
+  const table = lang === "en" ? english : (all[lang] as Record<string, string> | undefined);
+  const text =
+    (table ? table[formKey(key, values, lang, english)] : undefined) ??
+    (english ? english[formKey(key, values, "en", english)] : undefined) ??
+    key;
+  if (text.indexOf("{") < 0) return text;
+  return text.replace(PLACEHOLDER_RE, (whole, name: string) =>
+    Object.hasOwn(values, name) ? String(values[name]) : whole,
+  );
 }
 
 /** A pane string, with `{name}` placeholders filled. Outside render only; components use `useT()`. */
-export function translate(key: StringKey, values: StringValues = {}, lang: PaneLanguage = currentLanguage()): string {
+export function translate(
+  key: StringKey,
+  values: StringValues = EMPTY_VALUES,
+  lang: PaneLanguage = currentLanguage(),
+): string {
   return translateKey(key, values, lang);
 }
 

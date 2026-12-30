@@ -234,6 +234,9 @@ function usePageVisible(): boolean {
 
 export type StackLayout = "list" | "stacked";
 
+const TOP_ANCHORS = ANCHORS.filter((anchor) => anchorRow(anchor) === "top");
+const BOTTOM_ANCHORS = ANCHORS.filter((anchor) => anchorRow(anchor) === "bottom");
+
 export function NoticeStack({
   queue,
   dismissLabel,
@@ -454,7 +457,7 @@ export function NoticeStack({
       : null;
   const topDecks = (
     <div ref={top} className="ui-notice-stack-top" data-layout="stacked">
-      {ANCHORS.filter((anchor) => anchorRow(anchor) === "top").map(deckAt)}
+      {TOP_ANCHORS.map(deckAt)}
     </div>
   );
 
@@ -476,7 +479,7 @@ export function NoticeStack({
     >
       {layout === "stacked" ? (
         <>
-          {ANCHORS.filter((anchor) => anchorRow(anchor) === "bottom").map(deckAt)}
+          {BOTTOM_ANCHORS.map(deckAt)}
           {topHost ? createPortal(topDecks, topHost) : topDecks}
           {ghosts}
         </>

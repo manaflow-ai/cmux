@@ -147,7 +147,7 @@ fn double(number: f64) -> String {
 
 /// A whole number as text (Swift `Int(x)`).
 fn whole(number: f64) -> String {
-    format!("{}", number as i64)
+    format!("{}", crate::value::f64_to_i64_saturating(number))
 }
 
 fn quoted(choices: impl IntoIterator<Item = impl AsRef<str>>) -> String {
@@ -430,7 +430,7 @@ fn closed_history(read: &mut Read) {
                 x.fract() == 0.0 && x.abs() < 1e15 && (range.min..=range.max).contains(x)
             });
             match whole_number {
-                Some(number) => value = json!(number as i64),
+                Some(number) => value = json!(crate::value::f64_to_i64_saturating(number)),
                 None => read.refuse(key, expected),
             }
         }

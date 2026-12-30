@@ -9,7 +9,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Switch } from "../../ui/Switch";
 import { focusRoute } from "../../ui/focusRoute";
-import { startVisibleInterval } from "../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange, startVisibleInterval } from "../../ui/visibleInterval";
 import type { PageClient } from "../shared/pageClient";
 import { AddDeviceOps, type AddDevicePlatformId, type AddDeviceSnapshot, type PairInvitePhase } from "./types";
 
@@ -124,9 +124,12 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
   // Report tight rendered height to AddDeviceSheetPanel synchronously before paint and on layout changes.
   const lastReportedHeightRef = useRef<{ client: PageClient; height: number } | null>(null);
   useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el || !client) return;
+    const doc = el.ownerDocument;
+    let active = true;
+    let pending = false;
     const readHeight = (): number | undefined => {
-      const el = rootRef.current;
-      if (!el || !client) return undefined;
       const height = Math.ceil(el.getBoundingClientRect().height);
       if (height <= 0) return undefined;
       if (lastReportedHeightRef.current?.client === client && lastReportedHeightRef.current.height === height) {
@@ -135,7 +138,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       return height;
     };
     const sendHeight = (height: number | undefined) => {
-      if (height === undefined || !client) return;
+      if (!active || height === undefined) return;
       if (lastReportedHeightRef.current?.client === client && lastReportedHeightRef.current.height === height) {
         return;
       }
@@ -145,16 +148,30 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         if (lastReportedHeightRef.current === report) lastReportedHeightRef.current = null;
       });
     };
-    sendHeight(readHeight());
-    const stopResize = rootRef.current
-      ? observeElementResize(rootRef.current, () => {
-          const height = readHeight();
-          if (height === undefined) return;
-          return () => sendHeight(height);
-        })
-      : undefined;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      sendHeight(readHeight());
+    }
+    const stopResize = observeElementResize(el, () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const height = readHeight();
+      if (height === undefined) return;
+      return () => sendHeight(height);
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      sendHeight(readHeight());
+    }, doc);
     return () => {
-      stopResize?.();
+      active = false;
+      stopVisibility();
+      stopResize();
     };
   }, [client, snapshot?.screen, snapshot?.invite?.kind, showQr, installMode]);
 

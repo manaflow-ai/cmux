@@ -115,7 +115,7 @@ fn as_int(v: Option<&Value>) -> Option<i64> {
         return Some(i);
     }
     let f = v.as_f64()?;
-    (f.fract() == 0.0 && f.abs() < 9.0e18).then_some(f as i64)
+    (f.fract() == 0.0 && f.abs() < 9.0e18).then(|| crate::ops::f64_to_i64_saturating(f))
 }
 
 /// `ChiefSettleNotice.text(json:)`.

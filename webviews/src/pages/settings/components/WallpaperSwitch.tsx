@@ -341,12 +341,13 @@ function ScheduleRow({
 
 /** The day as a strip: each scheduled picture's thumbnail from where it starts (timeline design). */
 function DayStrip({ schedule }: { schedule: Record<string, string> }) {
-  const marks = Object.entries(schedule)
-    .flatMap(([key, picture]) => {
-      const when = parseWhen(key);
-      return when ? [{ key, picture, at: typicalMinutes(when), title: whenTitle(when) }] : [];
-    })
-    .sort((a, b) => a.at - b.at);
+  const marks: { key: string; picture: string; at: number; title: string }[] = [];
+  for (const key in schedule) {
+    if (!Object.hasOwn(schedule, key)) continue;
+    const when = parseWhen(key);
+    if (when) marks.push({ key, picture: schedule[key]!, at: typicalMinutes(when), title: whenTitle(when) });
+  }
+  marks.sort((a, b) => a.at - b.at);
   if (marks.length === 0) return null;
   return (
     <div className="wallpaper-strip" aria-hidden="true">
@@ -375,13 +376,18 @@ function summary(mode: WallpaperMode, values: WallpaperValues, choices: readonly
   switch (mode) {
     case "appearance":
       return `${t("settingsWindow.wallpaperSwitch.light")}: ${pictureTitle(values.light, choices)} · ${t("settingsWindow.wallpaperSwitch.dark")}: ${pictureTitle(values.dark, choices)}`;
-    case "schedule":
-      return Object.entries(values.schedule ?? {})
-        .map(([key, picture]) => {
-          const when = parseWhen(key);
-          return `${when ? whenTitle(when) : key}: ${pictureTitle(picture, choices)}`;
-        })
-        .join(" · ");
+    case "schedule": {
+      const sched = values.schedule;
+      if (!sched) return "";
+      let out = "";
+      for (const key in sched) {
+        if (!Object.hasOwn(sched, key)) continue;
+        const when = parseWhen(key);
+        const piece = `${when ? whenTitle(when) : key}: ${pictureTitle(sched[key]!, choices)}`;
+        out = out ? `${out} · ${piece}` : piece;
+      }
+      return out;
+    }
     case "sun":
       return pictureTitle(values.background, choices);
     default:
@@ -468,7 +474,13 @@ export function WallpaperSwitch({
     );
   } else if (mode === "schedule") {
     const entries = Object.entries(schedule);
-    const usesSun = entries.some(([key]) => parseWhen(key)?.kind === "sun");
+    let usesSun = false;
+    for (let i = 0; i < entries.length; i += 1) {
+      if (parseWhen(entries[i]![0])?.kind === "sun") {
+        usesSun = true;
+        break;
+      }
+    }
     editor = (
       <>
         {design === "timeline" && <DayStrip schedule={schedule} />}
@@ -490,7 +502,16 @@ export function WallpaperSwitch({
               }}
               onToggle={() => toggle(key)}
               onRemove={
-                entries.length > 1 ? () => setSchedule(Object.fromEntries(entries.filter(([k]) => k !== key))) : null
+                entries.length > 1
+                  ? () => {
+                      const next: Record<string, string> = {};
+                      for (let i = 0; i < entries.length; i += 1) {
+                        const [k, v] = entries[i]!;
+                        if (k !== key) next[k] = v;
+                      }
+                      setSchedule(next);
+                    }
+                  : null
               }
             />
           ))}

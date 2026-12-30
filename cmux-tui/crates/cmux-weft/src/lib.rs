@@ -39,6 +39,75 @@ pub mod signing;
 pub mod ticket;
 pub mod types;
 
+/// Zero-copy string wrapper for serde deserialization: borrows unescaped
+/// JSON strings directly from the input slice and falls back to owned when
+/// escapes or non-borrowing deserializers require it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct BorrowedStr<'a>(pub(crate) std::borrow::Cow<'a, str>);
+
+impl BorrowedStr<'_> {
+    #[inline]
+    pub(crate) fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+
+    #[cfg(feature = "crypto")]
+    #[inline]
+    pub(crate) fn into_owned(self) -> String {
+        self.0.into_owned()
+    }
+}
+
+impl<'de: 'a, 'a> serde::Deserialize<'de> for BorrowedStr<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct BorrowedStrVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for BorrowedStrVisitor {
+            type Value = BorrowedStr<'de>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a string")
+            }
+
+            fn visit_borrowed_str<E: serde::de::Error>(
+                self,
+                value: &'de str,
+            ) -> Result<Self::Value, E> {
+                Ok(BorrowedStr(std::borrow::Cow::Borrowed(value)))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(BorrowedStr(std::borrow::Cow::Owned(value.to_owned())))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Self::Value, E> {
+                Ok(BorrowedStr(std::borrow::Cow::Owned(value)))
+            }
+        }
+
+        deserializer.deserialize_str(BorrowedStrVisitor)
+    }
+}
+
+/// Branchless lowercase ASCII hex digit for a 4-bit nibble.
+#[cfg(feature = "crypto")]
+#[inline]
+pub(crate) const fn hex_nibble(nibble: u8) -> u8 {
+    let n = nibble & 0x0f;
+    if n < 10 { b'0'.wrapping_add(n) } else { b'a'.wrapping_add(n.wrapping_sub(10)) }
+}
+
+/// Encode `bytes` as lowercase ASCII hex directly into `out`.
+#[cfg(feature = "crypto")]
+#[inline]
+pub(crate) fn push_hex_lower(bytes: &[u8], out: &mut Vec<u8>) {
+    out.reserve(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        out.push(hex_nibble(byte >> 4));
+        out.push(hex_nibble(byte));
+    }
+}
+
 /// Milliseconds since the Unix epoch.
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -50,11 +119,21 @@ pub fn now_ms() -> u64 {
 /// `count` bytes of operating-system randomness, hex encoded.
 #[cfg(feature = "crypto")]
 pub fn random_hex(count: usize) -> String {
-    let mut bytes = vec![0u8; count];
-    // getrandom fails only when the OS has no entropy source at all; a zero
-    // id would then collide and be refused by the UNIQUE constraints.
-    let _ = getrandom::fill(&mut bytes);
-    hex::encode(bytes)
+    let mut out = Vec::with_capacity(count.saturating_mul(2));
+    if count <= 64 {
+        let mut stack = [0u8; 64];
+        if let Some(slice) = stack.get_mut(..count) {
+            // getrandom fails only when the OS has no entropy source at all; a zero
+            // id would then collide and be refused by the UNIQUE constraints.
+            let _ = getrandom::fill(slice);
+            push_hex_lower(slice, &mut out);
+        }
+    } else {
+        let mut bytes = vec![0u8; count];
+        let _ = getrandom::fill(&mut bytes);
+        push_hex_lower(&bytes, &mut out);
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 #[cfg(test)]

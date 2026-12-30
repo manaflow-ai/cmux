@@ -107,25 +107,30 @@ export function contentKey(path: string, patch: string): string {
 
 /** The hunks of one diff item, in order; none for an item without a parsed diff. */
 export function hunkRefs(itemId: string, fileDiff: SummaryFileDiff | null | undefined): HunkRef[] {
-  if (!fileDiff?.hunks) return [];
-  const path = fileDiff.name || fileDiff.prevName || itemId;
-  return fileDiff.hunks.map((hunk, index) => {
-    const patch = hunkPatch(fileDiff, hunk);
+  const hunks = fileDiff?.hunks;
+  if (!hunks || hunks.length === 0) return [];
+  const path = fileDiff!.name || fileDiff!.prevName || itemId;
+  const out: HunkRef[] = [];
+  for (let index = 0; index < hunks.length; index += 1) {
+    const hunk = hunks[index]!;
+    const patch = hunkPatch(fileDiff!, hunk);
     let additions = 0;
     let deletions = 0;
     let preview = "";
-    for (const part of hunk.hunkContent) {
+    const parts = hunk.hunkContent;
+    for (let j = 0; j < parts.length; j += 1) {
+      const part = parts[j]!;
       if (part.type !== "change") continue;
       additions += part.additions;
       deletions += part.deletions;
       if (preview === "") {
         preview =
           part.additions > 0
-            ? stripEol(fileDiff.additionLines[part.additionLineIndex])
-            : stripEol(fileDiff.deletionLines[part.deletionLineIndex]);
+            ? stripEol(fileDiff!.additionLines[part.additionLineIndex])
+            : stripEol(fileDiff!.deletionLines[part.deletionLineIndex]);
       }
     }
-    return {
+    out.push({
       id: `${itemId}#${index}`,
       itemId,
       index,
@@ -135,8 +140,9 @@ export function hunkRefs(itemId: string, fileDiff: SummaryFileDiff | null | unde
       preview: preview.trim(),
       additions,
       deletions,
-    };
-  });
+    });
+  }
+  return out;
 }
 
 export type SummaryState = { kind: "loading" } | { kind: "ready"; text: string } | { kind: "failed" };
@@ -185,7 +191,12 @@ export class SummaryStore {
 
   /** The hunks in or near the window now, in reading order: the queue becomes these. */
   want(refs: readonly HunkRef[]): void {
-    this.wanted = refs.filter((ref) => !this.states.has(ref.key));
+    const next: HunkRef[] = [];
+    for (let i = 0; i < refs.length; i += 1) {
+      const ref = refs[i]!;
+      if (!this.states.has(ref.key)) next.push(ref);
+    }
+    this.wanted = next;
     this.pump();
   }
 
@@ -203,7 +214,14 @@ export class SummaryStore {
 
   private pump(): void {
     while (!this.closed && this.running.size < this.maxInFlight) {
-      const next = this.wanted.find((ref) => !this.running.has(ref.key) && !this.states.has(ref.key));
+      let next: HunkRef | undefined;
+      for (let i = 0; i < this.wanted.length; i += 1) {
+        const ref = this.wanted[i]!;
+        if (!this.running.has(ref.key) && !this.states.has(ref.key)) {
+          next = ref;
+          break;
+        }
+      }
       if (!next) return;
       this.run(next);
     }
@@ -215,7 +233,12 @@ export class SummaryStore {
       this.running.delete(ref.key);
       if (this.closed) return;
       this.set(ref.key, state);
-      this.wanted = this.wanted.filter((wanted) => wanted.key !== ref.key);
+      const remaining: HunkRef[] = [];
+      for (let i = 0; i < this.wanted.length; i += 1) {
+        const wanted = this.wanted[i]!;
+        if (wanted.key !== ref.key) remaining.push(wanted);
+      }
+      this.wanted = remaining;
       this.pump();
     };
     const tooBig = utf8ExceedsBytes(ref.patch, MAX_PATCH_BYTES);
@@ -237,7 +260,8 @@ export class SummaryStore {
       const oldest = this.states.keys().next().value as string;
       this.states.delete(oldest);
     }
-    for (const listener of this.listeners.get(key) ?? []) listener();
+    const listeners = this.listeners.get(key);
+    if (listeners) for (const listener of listeners) listener();
   }
 }
 

@@ -25,6 +25,7 @@ public final class PaneContentAreaView: NSView {
     private var chromeClipCard: CGRect?
     private var chromeClipRadius: CGFloat = 0
     private var chromeClipSquareTopLeading = false
+    private static let opaqueMaskColor = CGColor(gray: 0, alpha: 1) // colour-allow: alpha-only clip coverage; this colour is never displayed
 
     /// Clips content below the tab row to its island card (or window card), so its own fills cannot paint past rounded corners.
     public func setChromeClip(card: CGRect?, radius: CGFloat, squareTopLeading: Bool = false, in root: NSView) {
@@ -37,14 +38,14 @@ public final class PaneContentAreaView: NSView {
 
     private func updateChromeClip() {
         guard let layer, chromeClipCard != nil || layer.mask?.name == CALayer.cmuxCardClipName else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
         let rect = chromeClipCard.flatMap { card in chromeClipRoot.map { convert(card, from: $0) } }
         // A chat sharing the row extends above the card; its tools must stay visible there.
         guard let rect, rect.maxY >= bounds.maxY - 0.5 else {
             if layer.mask?.name == CALayer.cmuxCardClipName {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
                 layer.mask = nil
+                CATransaction.commit()
                 chromeClipReaders.notifyGeometryChange()
             }
             return
@@ -53,15 +54,24 @@ public final class PaneContentAreaView: NSView {
         let allCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         let topLeading: CACornerMask = isFlipped ? .layerMinXMinYCorner : .layerMinXMaxYCorner
         let corners = chromeClipSquareTopLeading ? allCorners.subtracting(topLeading) : allCorners
+        if let existing = layer.mask, existing.name == CALayer.cmuxCardClipName,
+           existing.frame == rect, existing.cornerRadius == radius, existing.maskedCorners == corners {
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         let mask = layer.mask ?? CALayer()
-        guard layer.mask == nil || mask.frame != rect || mask.cornerRadius != radius || mask.maskedCorners != corners else { return }
-        mask.name = CALayer.cmuxCardClipName
-        mask.frame = rect
-        mask.cornerRadius = radius
-        mask.cornerCurve = .circular
-        mask.maskedCorners = corners
-        mask.backgroundColor = CGColor(gray: 0, alpha: 1) // colour-allow: alpha-only clip coverage; this colour is never displayed
-        layer.mask = mask
+        let isNew = layer.mask == nil
+        if mask.name != CALayer.cmuxCardClipName { mask.name = CALayer.cmuxCardClipName }
+        if mask.frame != rect { mask.frame = rect }
+        if mask.cornerRadius != radius { mask.cornerRadius = radius }
+        if mask.cornerCurve != .circular { mask.cornerCurve = .circular }
+        if mask.maskedCorners != corners { mask.maskedCorners = corners }
+        if isNew {
+            mask.backgroundColor = Self.opaqueMaskColor
+            layer.mask = mask
+        }
+        CATransaction.commit()
         chromeClipReaders.notifyGeometryChange()
     }
 

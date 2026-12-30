@@ -4,6 +4,7 @@ use super::*;
 
 #[tokio::test]
 async fn a_text_interrupt_compares_the_hosts_latest_entry_even_when_the_reader_is_behind() {
+    let _env = crate::env_guard::read().await;
     let scratch = daemon_env::Scratch::new("yi");
     let dir = scratch.path().to_path_buf();
     let record = link::spawn(&launcher(), &spec(&dir, "s-interrupt")).await.expect("spawn host");
@@ -66,6 +67,7 @@ async fn a_text_interrupt_compares_the_hosts_latest_entry_even_when_the_reader_i
 
 #[tokio::test]
 async fn a_text_interrupt_cannot_wait_behind_unwritten_input_without_a_fence() {
+    let _env = crate::env_guard::read().await;
     let scratch = daemon_env::Scratch::new("yi");
     let dir = scratch.path().to_path_buf();
     let record = link::spawn(&launcher(), &never_reader(&dir, "s-paused")).await.unwrap();
@@ -90,6 +92,7 @@ async fn a_text_interrupt_cannot_wait_behind_unwritten_input_without_a_fence() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_text_interrupt_does_not_queue_on_an_already_full_pipe() {
+    let _env = crate::env_guard::read().await;
     let scratch = daemon_env::Scratch::new("yi");
     let dir = scratch.path().to_path_buf();
     let mut launch = never_reader(&dir, "s-full");
@@ -172,14 +175,17 @@ for msg in sys.stdin:
 }
 #[tokio::test]
 async fn a_text_interrupt_refuses_a_tool_held_behind_the_unacknowledged_text() {
+    let _env = crate::env_guard::read().await;
     interrupt_with_unread_output(false, false).await;
 }
 #[tokio::test]
 async fn a_text_interrupt_refuses_the_tool_as_the_text_is_acknowledged() {
+    let _env = crate::env_guard::read().await;
     interrupt_with_unread_output(true, false).await;
 }
 #[tokio::test]
 async fn a_text_interrupt_refuses_even_a_partial_line_after_acknowledgement() {
+    let _env = crate::env_guard::read().await;
     interrupt_with_unread_output(true, true).await;
 }
 
@@ -295,31 +301,37 @@ for s in sys.stdin:
 
 #[tokio::test]
 async fn oversized_tool_output_blocks_an_interrupt() {
+    let _env = crate::env_guard::read().await;
     dropped_tool_blocks_interrupt("oversized").await;
 }
 
 #[tokio::test]
 async fn a_text_interrupt_refuses_an_unreadable_tool() {
+    let _env = crate::env_guard::read().await;
     dropped_tool_blocks_interrupt("unreadable").await;
 }
 
 #[tokio::test]
 async fn a_text_interrupt_after_a_steer_still_protects_a_dropped_tool() {
+    let _env = crate::env_guard::read().await;
     dropped_tool_blocks_interrupt("steered").await;
 }
 
 #[tokio::test]
 async fn a_text_interrupt_after_host_replacement_protects_the_inherited_turn() {
+    let _env = crate::env_guard::read().await;
     dropped_tool_blocks_interrupt("replacement").await;
 }
 
 #[tokio::test]
 async fn a_text_interrupt_after_a_carry_protects_a_dropped_tool() {
+    let _env = crate::env_guard::read().await;
     dropped_tool_blocks_interrupt("carried").await;
 }
 
 #[tokio::test]
 async fn a_text_interrupt_refuses_an_untrackable_tool_start() {
+    let _env = crate::env_guard::read().await;
     dropped_tool_blocks_interrupt("invalid-id").await;
 }
 
@@ -392,19 +404,23 @@ for line in sys.stdin:
 
 #[tokio::test]
 async fn a_text_interrupt_cannot_outlive_its_waiter() {
+    let _env = crate::env_guard::read().await;
     silent_harness_at_delivery(true, false).await;
 }
 #[tokio::test]
 async fn a_text_interrupt_protects_live_bash_wrappers() {
+    let _env = crate::env_guard::read().await;
     silent_harness_at_delivery(false, true).await;
 }
 #[tokio::test]
 async fn a_text_interrupt_cannot_arrive_after_a_silent_command_starts() {
+    let _env = crate::env_guard::read().await;
     silent_harness_at_delivery(true, true).await;
 }
 
 #[test]
 fn a_text_interrupt_cannot_be_read_as_an_unchecked_legacy_query() {
+    let _env = crate::env_guard::read_blocking();
     let check = agent_host::TextInterrupt {
         session_id: "s".into(),
         turn_id: "t".into(),
@@ -427,6 +443,7 @@ fn a_text_interrupt_cannot_be_read_as_an_unchecked_legacy_query() {
 
 #[tokio::test]
 async fn a_text_interrupt_waits_for_approval_delivery_at_the_host() {
+    let _env = crate::env_guard::read().await;
     let scratch = daemon_env::Scratch::new("yi");
     let dir = scratch.path().to_path_buf();
     let mut launch = spec(&dir, "s-ask");
@@ -538,12 +555,14 @@ time.sleep(120)
 
 #[tokio::test]
 async fn a_text_interrupt_checks_active_mcp_work_without_hibernation() {
+    let _env = crate::env_guard::read().await;
     server_at_yield(false, true).await;
     server_at_yield(false, false).await;
 }
 
 #[tokio::test]
 async fn a_text_interrupt_checks_active_mcp_work_with_hibernation() {
+    let _env = crate::env_guard::read().await;
     server_at_yield(true, true).await;
     server_at_yield(true, false).await;
 }
@@ -554,36 +573,42 @@ async fn a_text_interrupt_checks_active_mcp_work_with_hibernation() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_text_interrupt_watch_never_claims_a_detached_server_for_cleanup() {
+    let _env = crate::env_guard::read().await;
     detached_after("normal").await;
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_sweep_never_claims_a_detached_server_for_cleanup() {
+    let _env = crate::env_guard::read().await;
     detached_after("sweep").await;
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_wedged_host_never_claims_a_detached_server_for_cleanup() {
+    let _env = crate::env_guard::read().await;
     detached_after("wedged").await;
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn an_unreadable_wedged_host_never_claims_a_detached_server_for_cleanup() {
+    let _env = crate::env_guard::read().await;
     detached_after("unreadable").await;
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_sweep_without_the_leader_field_never_claims_a_detached_server() {
+    let _env = crate::env_guard::read().await;
     detached_after("missing-leader").await;
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_wedged_host_without_its_record_never_claims_a_detached_server() {
+    let _env = crate::env_guard::read().await;
     detached_after("no-record").await;
 }
 

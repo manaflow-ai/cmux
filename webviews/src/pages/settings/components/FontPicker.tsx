@@ -9,6 +9,7 @@ import { Button } from "../../../ui/Button";
 import { Combobox } from "../../../ui/Combobox";
 import { Popover } from "../../../ui/Popover";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Icon } from "../icons";
 import { t } from "../strings";
 import { DEFAULT_FONT_ROW, fontFace, fontRows } from "../fontPickerModel";
@@ -51,10 +52,12 @@ export function FontPicker({
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const showing = useRef<string | null>(null);
   const owner = useRef<object | null>(null);
-  const dwell = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dwellCleanup = useRef<(() => void) | null>(null);
   const cancelDwell = () => {
-    if (dwell.current !== null) clearTimeout(dwell.current);
-    dwell.current = null;
+    if (dwellCleanup.current !== null) {
+      dwellCleanup.current();
+      dwellCleanup.current = null;
+    }
   };
   const preview = (name: string | null) => {
     cancelDwell();
@@ -84,7 +87,57 @@ export function FontPicker({
     if (by === "keyboard") return preview(target);
     cancelDwell();
     if (target === showing.current) return;
-    dwell.current = setTimeout(() => preview(target), DWELL_MS);
+    const doc = anchor?.ownerDocument;
+    const start = Date.now();
+    const dueAt = start + DWELL_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const cleanup = () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      if (dwellCleanup.current === cleanup) dwellCleanup.current = null;
+      preview(target);
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      // timeout: font picker hover preview dwell; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done) return;
+        const nowAt = Date.now();
+        if (dueAt - nowAt > 0) {
+          arm(nowAt);
+          return;
+        }
+        finish();
+      }, left);
+    };
+    dwellCleanup.current = cleanup;
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) clear();
+      else arm(Date.now());
+    }, doc);
+    if (!isPageHidden(doc)) arm(start);
   };
   const dismiss = () => {
     setOpen(false);

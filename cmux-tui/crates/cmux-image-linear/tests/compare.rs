@@ -1,7 +1,7 @@
 //! Before and after, one harness: the old acpmux model-copy downscale (area average of
 //! 8-bit sRGB codes) against `cmux_image_linear`, on black and white detail and a real
 //! screenshot, written as PNGs, and both timed on a 6K screenshot-sized image.
-//! Run: `GAMMA_OUT=DIR cargo test --release -p cmux-image-linear --test compare -- --ignored --nocapture`.
+//! Run: `GAMMA_OUT=DIR cargo test --release -p cmux-image-linear --test it compare:: -- --ignored --nocapture`.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
