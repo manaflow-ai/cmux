@@ -1984,18 +1984,63 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--unknown", action="store_true", help="also list inputs that could not be resolved")
     args = parser.parse_args(argv)
-    gaps, unknown, checked = find_gaps(Path(args.root))
+    root = Path(args.root)
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    prism_cache = None
+    try:
+        import workflow_paths_cover_inputs_prism_cache as prism_cache  # noqa: PLC0415
+
+        prism_sock = prism_cache.resolve_prism_socket()
+        if prism_sock:
+            script_paths = [
+                Path(__file__).resolve(),
+                Path(gh_expressions.__file__).resolve(),
+            ]
+            prism_digest, prism_meta = prism_cache.compute_ac_key(
+                root=root,
+                json_mode=args.json,
+                unknown_mode=args.unknown,
+                script_paths=script_paths,
+            )
+            if prism_digest and prism_meta is not None:
+                cached = prism_cache.ac_get_verdict(prism_sock, prism_digest, prism_meta)
+                if cached is not None:
+                    sys.stdout.write(cached["stdout"])
+                    return 0
+    except Exception:
+        prism_sock = ""
+        prism_digest = None
+        prism_meta = None
+
+    gaps, unknown, checked = find_gaps(root)
+    out_lines: list[str] = []
     if args.json:
-        print(json.dumps({"gaps": [f.__dict__ for f in gaps], "unknown": unknown,
-                          "checked": checked}, indent=1, default=list))
+        out_lines.append(
+            json.dumps(
+                {"gaps": [f.__dict__ for f in gaps], "unknown": unknown, "checked": checked},
+                indent=1,
+                default=list,
+            )
+        )
     else:
         for finding in gaps:
-            print(f"{finding.workflow} ({finding.event}): {finding.input} is read by "
-                  f"{' -> '.join(finding.chain)} but does not start the workflow")
+            out_lines.append(
+                f"{finding.workflow} ({finding.event}): {finding.input} is read by "
+                f"{' -> '.join(finding.chain)} but does not start the workflow"
+            )
         if args.unknown:
             for where, what in unknown.items():
-                print(f"unknown in {where}: {', '.join(what)}")
-        print(f"{len(gaps)} gap(s) in {len(checked)} path-filtered workflow(s)")
+                out_lines.append(f"unknown in {where}: {', '.join(what)}")
+        out_lines.append(f"{len(gaps)} gap(s) in {len(checked)} path-filtered workflow(s)")
+    out_text = "\n".join(out_lines) + "\n"
+    sys.stdout.write(out_text)
+    if not gaps and prism_cache is not None and prism_sock and prism_digest and prism_meta is not None:
+        try:
+            prism_cache.ac_put_verdict(prism_sock, prism_digest, prism_meta, out_text)
+        except Exception:
+            pass
     return 1 if gaps else 0
 
 
