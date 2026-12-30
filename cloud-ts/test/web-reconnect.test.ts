@@ -366,6 +366,51 @@ test("offline queue membership and removal survive compaction without repeating 
   expect(p.view().items.at(-1)).toMatchObject({ id: "p2", text: "remove this" });
 });
 
+for (const mode of ["live", "cached", "legacy"]) {
+  test(`Stop closes the running turn's cards across a queued message (${mode})`, () => {
+    const p = page();
+    const turn = mode === "legacy" ? {} : { id: "p1" };
+    p.snapshot([
+      user, record(2, { t: "turn_start", ...turn }),
+      record(3, { t: "tool", id: "tool", title: "Build", status: "running" }),
+      record(4, { t: "question", id: "q", message: "Which port?", fields: [] }),
+      record(5, { t: "permission", id: "r", title: "Run?", options: [] }),
+      record(6, { t: "user", id: "p2", text: "later" }),
+      record(7, { t: "queue", items: [{ id: "p2", text: "later" }] }),
+    ], 7, "working");
+    if (mode === "cached") p.store.close(thread.id);
+    const a = mode === "cached" ? page(p.cache) : p;
+    expect(a.view().queue).toEqual([{ id: "p2", text: "later" }]);
+    const tail = [record(8, { t: "queue", items: [] }), record(9, { t: "turn_end", ...turn, stop: "cancelled" }), record(10, { t: "status", status: "idle" })];
+    if (mode === "live") {
+      a.receive({ op: "thread", thread });
+      tail.forEach(a.event);
+    } else {
+      if (mode === "legacy") a.reconnect();
+      expect(a.wire.at(-1)).toEqual({ op: "sub", threadId: thread.id, since: 7 });
+      a.snapshot(tail);
+    }
+    expect(a.view()).toMatchObject({ busy: false, queue: [], items: [
+      { id: "p1" }, { id: "tool", status: "failed" }, { id: "q", stale: true }, { id: "r", stale: true }, { k: "stop", stop: "cancelled" },
+    ] });
+    expect(page(a.cache).view().items).toEqual(a.view().items);
+    expect(a.wire.every((m) => m.op === "sub")).toBe(true);
+  });
+}
+
+test("a steer does not end an open question, and only the owning turn can close it", () => {
+  const p = page();
+  p.snapshot([user, record(2, { t: "turn_start", id: "p1" }),
+    record(3, { t: "question", id: "q", message: "Which port?", fields: [] }),
+    record(4, { t: "user", id: "s", text: "adjust", steer: true }),
+  ], 4, "working");
+  p.reconnect();
+  p.snapshot([record(5, { t: "turn_end", id: "other", stop: "cancelled" })], 5, "working");
+  expect(p.view().items[1]).toMatchObject({ id: "q", stale: false });
+  p.snapshot([record(6, { t: "turn_end", id: "p1", stop: "end_turn" })]);
+  expect(p.view().items).toMatchObject([{ id: "p1" }, { id: "q", stale: true }, { id: "s" }]);
+});
+
 test("a steer on a cached working turn is part of that turn after reload", () => {
   const p = page();
   p.snapshot([user, record(2, { t: "turn_start", id: "p1" })], 2, "working");
