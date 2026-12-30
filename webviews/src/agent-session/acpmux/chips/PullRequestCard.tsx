@@ -425,12 +425,21 @@ function Checks({ read, t, conflicts }: { read: LinkedPullRequest | undefined; t
     );
   }
   const rows = read?.checkList ?? [];
-  const failedRows = rows.filter((check) => check.state === "failed");
-  const runningRows = rows.filter((check) => check.state === "pending");
+  const failedRows: (typeof rows)[number][] = [];
+  const runningRows: (typeof rows)[number][] = [];
+  let marked = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    const check = rows[i]!;
+    if (check.state === "failed") {
+      failedRows.push(check);
+      if (check.onBase === true) marked += 1;
+    } else if (check.state === "pending") {
+      runningRows.push(check);
+    }
+  }
   const failed = failedRows.length || 0;
   const failing = failed > 0 || checks.state === "failing" ? failed || checks.total - checks.passed : 0;
   const pending = Math.max(0, checks.total - checks.passed - failing);
-  const marked = failedRows.filter((check) => check.onBase === true).length;
   const onBase = Math.min(checks.failingOnBase ?? marked, failing);
   const allOnBase = onBase > 0 && onBase >= failing;
   const counts = { passed: checks.passed, total: checks.total, failed: failing };
@@ -627,8 +636,18 @@ function Changes({ read, t }: { read: LinkedPullRequest | undefined; t: Translat
   const num = intl.NumberFormat();
   const totals = kindTotals(files);
   const partial = files.length > 0 && files.length < changed;
-  const kinds = FILE_KINDS.flatMap((kind) => totals.filter((total) => total.kind === kind));
-  const lines = kinds.reduce((sum, total) => sum + total.additions + total.deletions, 0);
+  const kinds: (typeof totals)[number][] = [];
+  let lines = 0;
+  for (let k = 0; k < FILE_KINDS.length; k += 1) {
+    const kind = FILE_KINDS[k]!;
+    for (let i = 0; i < totals.length; i += 1) {
+      const total = totals[i]!;
+      if (total.kind === kind) {
+        kinds.push(total);
+        lines += total.additions + total.deletions;
+      }
+    }
+  }
   return (
     <div className="acpmux-pr-card__changes">
       <div className="acpmux-pr-card__counts">
