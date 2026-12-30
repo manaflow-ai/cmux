@@ -1,4 +1,4 @@
-use crate::error::{DecodeError, Reader};
+use crate::error::DecodeError;
 
 /// Protocol version carried in the high nibble of the first header byte.
 pub const VERSION: u8 = 1;
@@ -8,6 +8,7 @@ pub const HEADER_LEN: usize = 16;
 
 /// Most shards (data plus parity) of a frame that carries parity: one FEC block.
 pub const MAX_FEC_BLOCK: u32 = 255;
+const MAX_FEC_BLOCK_USIZE: usize = 255;
 
 /// Most data shards of a frame without parity (about 4.6 MB at 1136-byte shards).
 pub const MAX_FRAME_SHARDS: u32 = 4096;
@@ -19,22 +20,30 @@ pub const MAX_FRAME_SHARDS: u32 = 4096;
 /// The blocks interleave: data shard `i` and parity shard `count + p` belong to block
 /// `i % blocks` and `p % blocks`, so a burst of consecutive losses spreads over blocks.
 /// Both ends derive the layout from the header alone; no field carries it.
+#[inline]
 pub fn fec_blocks(count: u16, fec_count: u16) -> usize {
     let (k, m) = (usize::from(count).max(1), usize::from(fec_count));
-    let max = MAX_FEC_BLOCK as usize;
-    if m == 0 || k + m <= max {
+    let total = k.saturating_add(m);
+    if m == 0 || total <= MAX_FEC_BLOCK_USIZE {
         return 1;
     }
     // Lower bound: k/b + m/b <= ceil(k/b) + ceil(m/b) <= max => b >= ceil((k + m) / max).
-    let start = (k + m).div_ceil(max).max(1);
-    (start..=k).find(|&b| k.div_ceil(b) + m.div_ceil(b) <= max).unwrap_or(k)
+    let start = total.div_ceil(MAX_FEC_BLOCK_USIZE).max(1);
+    if k.div_ceil(start).saturating_add(m.div_ceil(start)) <= MAX_FEC_BLOCK_USIZE {
+        return start;
+    }
+    (start.saturating_add(1)..=k)
+        .find(|&b| k.div_ceil(b).saturating_add(m.div_ceil(b)) <= MAX_FEC_BLOCK_USIZE)
+        .unwrap_or(k)
 }
 
 /// The FEC block of shard `index` (data `0..count`, parity after) in [`fec_blocks`]' layout.
+#[inline]
 pub fn fec_block_of(index: u16, count: u16, blocks: usize) -> usize {
     let blocks = blocks.max(1);
     let (i, k) = (usize::from(index), usize::from(count));
-    if i < k { i % blocks } else { (i - k) % blocks }
+    let pos = if i < k { i } else { i.saturating_sub(k) };
+    pos.checked_rem(blocks).unwrap_or(0)
 }
 
 /// Header flag bits (low nibble of the first byte).
@@ -89,6 +98,7 @@ pub enum DatagramKind {
 
 impl DatagramKind {
     /// Parses a kind byte.
+    #[inline]
     pub fn from_u8(value: u8) -> Result<Self, DecodeError> {
         Ok(match value {
             1 => Self::Video,
@@ -148,13 +158,45 @@ pub struct DatagramDeparture {
     pub wire_bytes: usize,
 }
 
+#[cold]
+fn decode_short_header(datagram: &[u8]) -> DecodeError {
+    let Some(&first) = datagram.first() else {
+        return DecodeError::Truncated { need: 1, have: 0 };
+    };
+    let version = first >> 4;
+    if version != VERSION {
+        return DecodeError::Version(version);
+    }
+    if (first & 0x0f) & !flags::ALL != 0 {
+        return DecodeError::Invalid("flags");
+    }
+    let Some(&kind_byte) = datagram.get(1) else {
+        return DecodeError::Truncated { need: 2, have: datagram.len() };
+    };
+    if let Err(err) = DatagramKind::from_u8(kind_byte) {
+        return err;
+    }
+    let have = datagram.len();
+    let need = match have {
+        0..=3 => 4,
+        4..=7 => 8,
+        8..=9 => 10,
+        10..=11 => 12,
+        12..=13 => 14,
+        _ => HEADER_LEN,
+    };
+    DecodeError::Truncated { need, have }
+}
+
 impl DatagramHeader {
     /// Appends the header to `out`.
+    #[inline]
     pub fn encode_into(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.encode());
     }
 
     /// Returns the header as a 16-byte array.
+    #[inline]
     pub fn encode(&self) -> [u8; HEADER_LEN] {
         let [st0, st1] = self.stream.to_le_bytes();
         let [f0, f1, f2, f3] = self.frame.to_le_bytes();
@@ -183,9 +225,15 @@ impl DatagramHeader {
     }
 
     /// Splits a datagram into its header and payload.
+    #[inline]
     pub fn decode(datagram: &[u8]) -> Result<(Self, &[u8]), DecodeError> {
-        let mut r = Reader::new(datagram);
-        let first = r.u8()?;
+        let Some((
+            &[first, kind_byte, st0, st1, f0, f1, f2, f3, i0, i1, c0, c1, fc0, fc1, ts0, ts1],
+            rest,
+        )) = datagram.split_first_chunk::<HEADER_LEN>()
+        else {
+            return Err(decode_short_header(datagram));
+        };
         let version = first >> 4;
         if version != VERSION {
             return Err(DecodeError::Version(version));
@@ -194,28 +242,29 @@ impl DatagramHeader {
         if header_flags & !flags::ALL != 0 {
             return Err(DecodeError::Invalid("flags"));
         }
-        let kind = DatagramKind::from_u8(r.u8()?)?;
+        let kind = DatagramKind::from_u8(kind_byte)?;
         let header = Self {
             flags: header_flags,
             kind,
-            stream: r.u16()?,
-            frame: r.u32()?,
-            index: r.u16()?,
-            count: r.u16()?,
-            fec_count: r.u16()?,
-            transport_seq: r.u16()?,
+            stream: u16::from_le_bytes([st0, st1]),
+            frame: u32::from_le_bytes([f0, f1, f2, f3]),
+            index: u16::from_le_bytes([i0, i1]),
+            count: u16::from_le_bytes([c0, c1]),
+            fec_count: u16::from_le_bytes([fc0, fc1]),
+            transport_seq: u16::from_le_bytes([ts0, ts1]),
         };
         if matches!(kind, DatagramKind::Video | DatagramKind::Fec | DatagramKind::UpMedia) {
-            let total = u32::from(header.count) + u32::from(header.fec_count);
+            let total = u32::from(header.count).saturating_add(u32::from(header.fec_count));
             // A frame may span up to MAX_FRAME_SHARDS data shards. With parity it is one
             // FEC block (at most 255 shards) or, past that, several interleaved blocks
             // (`fec_blocks`) of at most 255 shards each, at most one parity per data shard.
             let fits = header.fec_count == 0 || total <= MAX_FEC_BLOCK || {
                 let blocks = fec_blocks(header.count, header.fec_count);
                 header.fec_count <= header.count
-                    && usize::from(header.count).div_ceil(blocks)
-                        + usize::from(header.fec_count).div_ceil(blocks)
-                        <= MAX_FEC_BLOCK as usize
+                    && usize::from(header.count)
+                        .div_ceil(blocks)
+                        .saturating_add(usize::from(header.fec_count).div_ceil(blocks))
+                        <= MAX_FEC_BLOCK_USIZE
             };
             if header.count == 0
                 || u32::from(header.index) >= total
@@ -230,6 +279,6 @@ impl DatagramHeader {
                 return Err(DecodeError::Invalid("shard kind"));
             }
         }
-        Ok((header, r.rest()))
+        Ok((header, rest))
     }
 }

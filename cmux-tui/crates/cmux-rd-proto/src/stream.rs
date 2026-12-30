@@ -18,6 +18,7 @@ pub const MAX_STREAM_FRAME: usize = 1 << 20;
 /// The stream carrier (one reliable byte stream through the overlay) carries
 /// control messages and datagrams in these frames until the overlay datagram
 /// service is available on a path.
+#[inline]
 pub fn encode_stream_frame(kind: u8, payload: &[u8], out: &mut Vec<u8>) -> Result<(), DecodeError> {
     if !matches!(kind, STREAM_CONTROL | STREAM_DATAGRAM | STREAM_BULK) {
         return Err(DecodeError::Invalid("stream frame type"));
@@ -25,9 +26,11 @@ pub fn encode_stream_frame(kind: u8, payload: &[u8], out: &mut Vec<u8>) -> Resul
     if payload.len() > MAX_STREAM_FRAME {
         return Err(DecodeError::Invalid("stream frame length"));
     }
-    out.reserve(STREAM_PREFIX_LEN + payload.len());
-    out.push(kind);
-    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    let len =
+        u32::try_from(payload.len()).map_err(|_| DecodeError::Invalid("stream frame length"))?;
+    let [l0, l1, l2, l3] = len.to_le_bytes();
+    out.reserve(STREAM_PREFIX_LEN.saturating_add(payload.len()));
+    out.extend_from_slice(&[kind, l0, l1, l2, l3]);
     out.extend_from_slice(payload);
     Ok(())
 }
@@ -46,12 +49,19 @@ pub struct StreamDeframer {
 
 impl StreamDeframer {
     /// Adds received bytes.
+    #[inline]
     pub fn extend(&mut self, bytes: &[u8]) {
         if self.failed {
             return;
         }
         if self.read > 0 {
-            self.buf.drain(..self.read);
+            let rem = self.buf.len().saturating_sub(self.read);
+            if rem == 0 {
+                self.buf.clear();
+            } else {
+                self.buf.copy_within(self.read.., 0);
+                self.buf.truncate(rem);
+            }
             self.read = 0;
         }
         self.buf.extend_from_slice(bytes);
@@ -61,6 +71,7 @@ impl StreamDeframer {
     /// bytes are needed, or an error for an unknown type or an oversized
     /// length. After an error the stream is unusable and every later call
     /// returns the error again.
+    #[inline]
     pub fn next_frame(&mut self) -> Result<Option<(u8, Vec<u8>)>, DecodeError> {
         if self.failed {
             return Err(DecodeError::Invalid("stream"));
@@ -93,7 +104,8 @@ impl StreamDeframer {
     }
 
     /// Bytes held for a partial frame.
+    #[inline]
     pub fn buffered(&self) -> usize {
-        self.buf.len() - self.read
+        self.buf.len().saturating_sub(self.read)
     }
 }

@@ -1,4 +1,4 @@
-use crate::error::{DecodeError, Reader};
+use crate::error::DecodeError;
 
 /// Size of the prefix in front of the access unit in a [`FrameBody`].
 pub const FRAME_PREFIX_LEN: usize = 16;
@@ -33,9 +33,10 @@ pub struct FrameBody {
 
 impl FrameBody {
     /// The length of [`Self::encode`]'s output, without serializing.
+    #[inline]
     pub fn encoded_len(&self) -> usize {
         let prefix = if self.ltr_token.is_some() { FRAME_LTR_PREFIX_LEN } else { FRAME_PREFIX_LEN };
-        prefix + self.access_unit.len()
+        prefix.saturating_add(self.access_unit.len())
     }
 
     /// Serializes the body.
@@ -45,11 +46,19 @@ impl FrameBody {
         if self.ltr_token.is_some() {
             len |= TOKEN_FLAG;
         }
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&self.t_capture_us.to_le_bytes());
-        out.extend_from_slice(&self.ref_frame.to_le_bytes());
+        let [l0, l1, l2, l3] = len.to_le_bytes();
+        let [c0, c1, c2, c3, c4, c5, c6, c7] = self.t_capture_us.to_le_bytes();
+        let [r0, r1, r2, r3] = self.ref_frame.to_le_bytes();
         if let Some(token) = self.ltr_token {
-            out.extend_from_slice(&token.to_le_bytes());
+            let [t0, t1, t2, t3, t4, t5, t6, t7] = token.to_le_bytes();
+            out.extend_from_slice(&[
+                l0, l1, l2, l3, c0, c1, c2, c3, c4, c5, c6, c7, r0, r1, r2, r3, t0, t1, t2, t3, t4,
+                t5, t6, t7,
+            ]);
+        } else {
+            out.extend_from_slice(&[
+                l0, l1, l2, l3, c0, c1, c2, c3, c4, c5, c6, c7, r0, r1, r2, r3,
+            ]);
         }
         out.extend_from_slice(&self.access_unit);
         out
@@ -57,13 +66,26 @@ impl FrameBody {
 
     /// Parses a body; trailing zero padding after the access unit is ignored.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let mut r = Reader::new(bytes);
-        let raw_len = r.u32()?;
-        let len = (raw_len & !TOKEN_FLAG) as usize;
-        let t_capture_us = r.u64()?;
-        let ref_frame = r.u32()?;
-        let ltr_token = if raw_len & TOKEN_FLAG != 0 { Some(r.u64()?) } else { None };
-        let rest = r.rest();
+        let Some((&[l0, l1, l2, l3, c0, c1, c2, c3, c4, c5, c6, c7, r0, r1, r2, r3], after_base)) =
+            bytes.split_first_chunk::<FRAME_PREFIX_LEN>()
+        else {
+            return Err(DecodeError::Truncated { need: FRAME_PREFIX_LEN, have: bytes.len() });
+        };
+        let raw_len = u32::from_le_bytes([l0, l1, l2, l3]);
+        let len = usize::try_from(raw_len & !TOKEN_FLAG).unwrap_or(usize::MAX);
+        let t_capture_us = u64::from_le_bytes([c0, c1, c2, c3, c4, c5, c6, c7]);
+        let ref_frame = u32::from_le_bytes([r0, r1, r2, r3]);
+        let (ltr_token, rest) = if raw_len & TOKEN_FLAG != 0 {
+            let Some((tok, rest)) = after_base.split_first_chunk::<8>() else {
+                return Err(DecodeError::Truncated {
+                    need: FRAME_LTR_PREFIX_LEN,
+                    have: bytes.len(),
+                });
+            };
+            (Some(u64::from_le_bytes(*tok)), rest)
+        } else {
+            (None, after_base)
+        };
         let access_unit =
             rest.get(..len).ok_or(DecodeError::Truncated { need: len, have: rest.len() })?.to_vec();
         Ok(Self { t_capture_us, ref_frame, ltr_token, access_unit })
