@@ -159,6 +159,9 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         needsDisplay = true
     }
 
+    /// Re-reads the bar's ink (a look change: glass, transparency; `AddressBarView.repaintInk`).
+    func repaintInk() { applyTint(); needsDisplay = true }
+
     private func applyTint() {
         performWithTheme {
             // The pick's blue, the same rgb(10, 132, 255) as Annotate Page's outlines and pen.

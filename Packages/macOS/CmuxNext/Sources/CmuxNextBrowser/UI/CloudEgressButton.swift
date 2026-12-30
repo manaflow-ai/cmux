@@ -238,6 +238,9 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
         needsDisplay = true
     }
 
+    /// Re-reads the bar's ink (a look change: glass, transparency; `AddressBarView.repaintInk`).
+    func repaintInk() { applyTint(); needsDisplay = true }
+
     private func applyTint() {
         performWithTheme {
             let ink = OmnibarStyle.inBarIconInk(for: self)

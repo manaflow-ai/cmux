@@ -93,6 +93,9 @@ final class MachineBadgeView: NSView {
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
+    /// Re-reads the bar's ink (a look change: glass, transparency; `AddressBarView.repaintInk`).
+    func repaintInk() { applyTextColor(); needsDisplay = true }
+
     private func applyTextColor() {
         performWithTheme {
             let background = Palette.hoverFill

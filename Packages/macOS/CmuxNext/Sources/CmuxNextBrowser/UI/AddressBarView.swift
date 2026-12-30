@@ -682,6 +682,7 @@ public final class AddressBarView: NSView {
     /// flat, its tint or coverage), which brings no appearance change and no theme repaint.
     func repaintInk() {
         field.repaintInk(); chip.repaintInk(); zoomButton.repaintInk()
-        for view in [starButton, annotateButton, egressButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
+        annotateButton.repaintInk(); egressButton.repaintInk(); machineBadgeView.repaintInk()
+        starButton.needsDisplay = true
     }
 }
