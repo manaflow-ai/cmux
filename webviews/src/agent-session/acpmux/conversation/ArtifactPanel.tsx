@@ -8,8 +8,9 @@
 // Run. Markdown draws as the transcript draws it. The gallery, which has no native frame, draws
 // passive markup in srcdoc with the nonce'd frame script that refuses link clicks, and a frame that
 // leaves its document anyway shows the source. Other dev pages show their source only.
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SplitEdge, useSplitOpenResize } from "../../../ui/SplitEdge";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import {
   artifactFileName,
@@ -248,15 +249,35 @@ export function ArtifactPanel({
   // reach it rather than a hidden control. Focus on what stays in view (the Background tasks panel over
   // it, the image viewer) stays put; beside a wide chat the chat keeps focus.
   const covers = useArtifactCoversPane();
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!covers) return;
     const element = panel.current;
-    const active = document.activeElement;
-    if (!covers || !element || element.contains(active)) return;
-    const lost =
-      !(active instanceof HTMLElement) ||
-      active === document.body ||
-      (typeof active.checkVisibility === "function" && !active.checkVisibility({ visibilityProperty: true }));
-    if (lost) element.focus({ preventScroll: true });
+    if (!element) return;
+    const doc = element.ownerDocument;
+    const focusIfLost = () => {
+      if (isPageHidden(doc)) return false;
+      const active = doc.activeElement;
+      if (element.contains(active)) return true;
+      const lost =
+        !(active instanceof HTMLElement) ||
+        active === doc.body ||
+        (typeof active.checkVisibility === "function" && !active.checkVisibility({ visibilityProperty: true }));
+      if (lost) element.focus({ preventScroll: true });
+      return true;
+    };
+    if (focusIfLost()) return;
+    let live = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!live || hidden) return;
+      stop();
+      stop = () => {};
+      focusIfLost();
+    }, doc);
+    return () => {
+      live = false;
+      stop();
+    };
   }, [covers]);
   // The document's own name (its heading or <title>), else its file's, else what it is: a table, or
   // its language.

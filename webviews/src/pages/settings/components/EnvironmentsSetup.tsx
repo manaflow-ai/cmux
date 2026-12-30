@@ -9,7 +9,18 @@
 // draft and creates the environment transparently on the first save gesture.
 //
 // Signed out, it draws only the sign-in prompt and asks for nothing.
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import {
   nestedEnvDirectoriesFromFiles,
   normalizeDirectory,
@@ -561,16 +572,33 @@ function Environments({ title, focus }: { title: string; focus: string | null })
 
   // Scroll to a targeted section (e.g. Cloud options > Environment variables / Setup script / Network secrets) once loaded.
   const sectionRootRef = useRef<HTMLElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!subpageOpen || !targetSection || !draft || !original) return;
     const node = sectionRootRef.current?.querySelector<HTMLElement>(`[data-project-setup-part="${targetSection}"]`);
-    if (node) {
+    if (!node) return;
+    const doc = node.ownerDocument;
+    const scrollTarget = () => {
+      if (isPageHidden(doc)) return false;
       node.scrollIntoView?.({
-        behavior: motionMode(node.ownerDocument, node) === "full" ? "smooth" : "auto",
+        behavior: motionMode(doc, node) === "full" ? "smooth" : "auto",
         block: "start",
       });
       setTargetSection(null);
-    }
+      return true;
+    };
+    if (scrollTarget()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      scrollTarget();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [draft, original, subpageOpen, targetSection]);
 
   // Save directly inside the user's gesture (blur, Enter, paste, button click, toggle).
