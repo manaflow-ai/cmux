@@ -23,8 +23,9 @@
 //! symlinks, oversized manifests, or unreadable paths yield `None` / unblocked so placement falls
 //! back to the daemon's default budget rules.
 
+use cmux_host_budget::place::{Headroom, Placement, Room};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read as _;
@@ -402,6 +403,299 @@ fn host_capabilities_paths(
         .into_iter()
         .map(|dir| home.join(".config").join(dir).join(HOST_CAPABILITIES_FILE_NAME))
         .collect()
+}
+
+/// Result of selecting a remote target for `_acpmux/place_chat`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePick<'a> {
+    pub place: &'a str,
+    /// Configured `defaultMachine` (repo or daemon) that was unavailable, causing failover.
+    pub failed_default: Option<&'a str>,
+    /// Whether `place` was chosen from `.cmux/setup.json` `fallbackMachines`.
+    pub from_fallback_list: bool,
+    /// Whether `local_build_guard` (rather than the repo manifest) forced remote placement.
+    pub forced_by_build_guard: bool,
+}
+
+fn is_cloud_place(place: &str) -> bool {
+    place.eq_ignore_ascii_case("cloud")
+}
+
+/// Pick the preferred remote target from candidate `rooms`, honoring:
+/// `defaultMachine` (repo manifest > daemon default) -> `fallbackMachines` in declared order ->
+/// daemon `defaultMachine` (if distinct) -> remaining healthy devbox peers -> Cloud (when allowed).
+pub fn select_remote_target<'a>(
+    hint: Option<&'a RepoPlacementHint>,
+    hub_default: Option<&'a str>,
+    local_build_guard: &LocalBuildGuard,
+    rooms: &'a [Room],
+) -> Option<RemotePick<'a>> {
+    let find_room = |target: &str| {
+        let target_canon = crate::placement::canonical(target);
+        rooms
+            .iter()
+            .find(|r| {
+                r.headroom == Headroom::Room
+                    && crate::placement::canonical(&r.place) == target_canon
+            })
+            .map(|r| r.place.as_str())
+    };
+    let first_devbox = || {
+        rooms
+            .iter()
+            .find(|r| r.headroom == Headroom::Room && !is_cloud_place(&r.place))
+            .map(|r| r.place.as_str())
+    };
+    let first_cloud = || {
+        rooms
+            .iter()
+            .find(|r| r.headroom == Headroom::Room && is_cloud_place(&r.place))
+            .map(|r| r.place.as_str())
+    };
+
+    let repo_default = hint.and_then(|h| h.default_machine.as_deref());
+    let fallback_machines = hint.map(|h| h.fallback_machines.as_slice()).unwrap_or(&[]);
+    let primary_default = repo_default.or(hub_default);
+
+    let pick_devbox = || -> Option<(&'a str, Option<&'a str>, bool)> {
+        if let Some(primary) = primary_default {
+            if let Some(place) = find_room(primary) {
+                return Some((place, None, false));
+            }
+            for fb in fallback_machines {
+                if let Some(place) = find_room(fb) {
+                    return Some((place, Some(primary), true));
+                }
+            }
+            if repo_default.is_some()
+                && let Some(hd) = hub_default
+                && let Some(place) = find_room(hd)
+            {
+                return Some((place, Some(primary), false));
+            }
+            return first_devbox().map(|place| (place, Some(primary), false));
+        }
+        for fb in fallback_machines {
+            if let Some(place) = find_room(fb) {
+                return Some((place, None, true));
+            }
+        }
+        first_devbox().map(|place| (place, None, false))
+    };
+
+    let prefer = hint.and_then(|h| h.prefer);
+    let restricted = hint.is_some_and(|h| h.local_git_fetch_restricted);
+    let repo_wants_remote = hint.is_some_and(RepoPlacementHint::prefers_remote);
+    let has_machine_hints = repo_default.is_some() || !fallback_machines.is_empty();
+
+    match prefer {
+        Some(PlacementPreference::Cloud) => {
+            if let Some(place) = first_cloud() {
+                return Some(RemotePick {
+                    place,
+                    failed_default: None,
+                    from_fallback_list: false,
+                    forced_by_build_guard: false,
+                });
+            }
+            if (restricted || has_machine_hints || local_build_guard.blocked)
+                && let Some((place, failed_default, from_fallback_list)) = pick_devbox()
+            {
+                return Some(RemotePick {
+                    place,
+                    failed_default,
+                    from_fallback_list,
+                    forced_by_build_guard: !restricted
+                        && !has_machine_hints
+                        && local_build_guard.blocked,
+                });
+            }
+            None
+        }
+        Some(PlacementPreference::Devbox) => {
+            if let Some((place, failed_default, from_fallback_list)) = pick_devbox() {
+                return Some(RemotePick {
+                    place,
+                    failed_default,
+                    from_fallback_list,
+                    forced_by_build_guard: false,
+                });
+            }
+            if (restricted || local_build_guard.blocked)
+                && let Some(place) = first_cloud()
+            {
+                return Some(RemotePick {
+                    place,
+                    failed_default: primary_default,
+                    from_fallback_list: false,
+                    forced_by_build_guard: !restricted && local_build_guard.blocked,
+                });
+            }
+            None
+        }
+        Some(PlacementPreference::Remote) | None
+            if repo_wants_remote || local_build_guard.blocked =>
+        {
+            let forced = !repo_wants_remote && local_build_guard.blocked;
+            if let Some((place, failed_default, from_fallback_list)) = pick_devbox() {
+                return Some(RemotePick {
+                    place,
+                    failed_default,
+                    from_fallback_list,
+                    forced_by_build_guard: forced,
+                });
+            }
+            first_cloud().map(|place| RemotePick {
+                place,
+                failed_default: primary_default,
+                from_fallback_list: false,
+                forced_by_build_guard: forced,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Build the structured `_acpmux/place_chat` response for an explicit `prefer: "local"` manifest.
+pub fn repo_manifest_local_decision(hint: &RepoPlacementHint, targets: usize) -> Value {
+    let mut reason = serde_json::Map::new();
+    reason.insert("code".into(), json!("repo_manifest"));
+    if let Some(prefer) = hint.prefer {
+        reason.insert("prefer".into(), json!(prefer.as_str()));
+    }
+    if hint.local_git_fetch_restricted {
+        reason.insert("localGitFetchRestricted".into(), json!(true));
+    }
+    json!({
+        "placement": Placement::Here,
+        "reason": Value::Object(reason),
+        "why": "repo .cmux/setup.json prefers local",
+        "targets": targets,
+    })
+}
+
+/// Build the structured `_acpmux/place_chat` response for a remote pick.
+pub fn remote_placement_decision(
+    pick: &RemotePick<'_>,
+    hint: Option<&RepoPlacementHint>,
+    local_build_guard: &LocalBuildGuard,
+    targets: usize,
+) -> Value {
+    let mut reason = serde_json::Map::new();
+    if let Some(failed_default) = pick.failed_default {
+        reason.insert("code".into(), json!("default_machine_offline_failover"));
+        reason.insert("defaultMachine".into(), json!(failed_default));
+        if pick.from_fallback_list {
+            reason.insert("fromFallbackMachines".into(), json!(true));
+        }
+        if let Some(prefer) = hint.and_then(|h| h.prefer) {
+            reason.insert("prefer".into(), json!(prefer.as_str()));
+        }
+        if hint.is_some_and(|h| h.local_git_fetch_restricted) {
+            reason.insert("localGitFetchRestricted".into(), json!(true));
+        }
+        if local_build_guard.blocked {
+            reason.insert("localBuildsBlocked".into(), json!(true));
+            if let Some(source) = local_build_guard.source {
+                reason.insert("source".into(), json!(source));
+            }
+            if let Some(detail) = local_build_guard.reason.as_deref() {
+                reason.insert("detail".into(), json!(detail));
+            }
+        }
+    } else if pick.forced_by_build_guard {
+        reason.insert("code".into(), json!("local_builds_blocked"));
+        if let Some(source) = local_build_guard.source {
+            reason.insert("source".into(), json!(source));
+        }
+        if let Some(detail) = local_build_guard.reason.as_deref() {
+            reason.insert("detail".into(), json!(detail));
+        }
+        if let Some(prefer) = hint.and_then(|h| h.prefer) {
+            reason.insert("prefer".into(), json!(prefer.as_str()));
+        }
+    } else {
+        reason.insert("code".into(), json!("repo_manifest"));
+        if let Some(hint) = hint {
+            if let Some(prefer) = hint.prefer {
+                reason.insert("prefer".into(), json!(prefer.as_str()));
+            }
+            if hint.local_git_fetch_restricted {
+                reason.insert("localGitFetchRestricted".into(), json!(true));
+            }
+            if let Some(dm) = hint.default_machine.as_deref() {
+                reason.insert("defaultMachine".into(), json!(dm));
+            }
+        }
+        if pick.from_fallback_list {
+            reason.insert("fromFallbackMachines".into(), json!(true));
+        }
+        if local_build_guard.blocked {
+            reason.insert("localBuildsBlocked".into(), json!(true));
+        }
+    }
+    json!({
+        "placement": Placement::There(pick.place.to_owned()),
+        "reason": Value::Object(reason),
+        "why": remote_placement_why(pick, hint, local_build_guard),
+        "targets": targets,
+    })
+}
+
+fn remote_placement_why(
+    pick: &RemotePick<'_>,
+    hint: Option<&RepoPlacementHint>,
+    local_build_guard: &LocalBuildGuard,
+) -> String {
+    let place = pick.place;
+    if let Some(failed) = pick.failed_default {
+        if pick.from_fallback_list {
+            return format!(
+                "defaultMachine {failed} unavailable; failed over via .cmux/setup.json fallbackMachines to {place}"
+            );
+        }
+        if local_build_guard.blocked {
+            return format!(
+                "defaultMachine {failed} unavailable and local builds are blocked; failed over to {place}"
+            );
+        }
+        return format!("defaultMachine {failed} unavailable; failed over to {place}");
+    }
+    if pick.forced_by_build_guard {
+        if let Some(detail) = local_build_guard.reason.as_deref() {
+            return format!("local builds are blocked on this host ({detail}); steered to {place}");
+        }
+        return format!("local builds are blocked on this host; steered to {place}");
+    }
+    let Some(hint) = hint else {
+        return format!("steered placement to {place}");
+    };
+    match hint.prefer {
+        Some(PlacementPreference::Local) => "repo .cmux/setup.json prefers local".into(),
+        Some(PlacementPreference::Devbox) if is_cloud_place(place) => format!(
+            "repo .cmux/setup.json restricts local git fetch (prefers devbox; picked {place})"
+        ),
+        Some(PlacementPreference::Cloud) if !is_cloud_place(place) => format!(
+            "repo .cmux/setup.json restricts local git fetch (prefers cloud; picked {place})"
+        ),
+        Some(prefer) if hint.local_git_fetch_restricted => format!(
+            "repo .cmux/setup.json prefers {} and restricts local git fetch (picked {place})",
+            prefer.as_str()
+        ),
+        Some(prefer) => {
+            format!("repo .cmux/setup.json prefers {} (picked {place})", prefer.as_str())
+        }
+        None if hint.local_git_fetch_restricted => {
+            format!("repo .cmux/setup.json restricts local git fetch (picked {place})")
+        }
+        None if hint.default_machine.is_some() => {
+            format!("repo .cmux/setup.json prefers defaultMachine (picked {place})")
+        }
+        None if pick.from_fallback_list => {
+            format!("repo .cmux/setup.json fallbackMachines picked {place}")
+        }
+        None => format!("repo .cmux/setup.json steered placement (picked {place})"),
+    }
 }
 
 #[cfg(test)]
