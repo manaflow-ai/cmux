@@ -88,7 +88,10 @@ export function useEmojiCompletion({
       }
     };
   }, []);
-  const [active, setActive] = useState<string | undefined>();
+  const [activeSelection, setActiveSelection] = useState<{ key: string | undefined; item: string | undefined }>({
+    key: undefined,
+    item: undefined,
+  });
   const [recents, setRecents] = useState(loadRecentEmoji);
   const toneNow = useRef(recents.tone);
   // The token the field reads at its caret, on whichever line it is (MarkdownField `onEmoji`).
@@ -109,9 +112,9 @@ export function useEmojiCompletion({
   const key = typed ? `${typed.start}:${typed.token}` : undefined;
   const rows = useMemo(() => (typed && data ? emojiMatches(data, typed, recents) : []), [typed, data, recents]);
   const at = rows.length > 0 ? typed : undefined;
+  const active = activeSelection.key === key ? activeSelection.item : undefined;
   const chosen = active === undefined ? -1 : rows.findIndex((row) => row.key === active);
   const selected = rows.length === 0 ? -1 : Math.max(0, chosen);
-  useEffect(() => setActive(undefined), [key]);
   // Focus in and out of the field. Another pane's web view taking the keyboard blurs this window,
   // never the prompt (WebKit keeps the element focused), so the window's blur counts as leaving
   // too. Back in the field with the caret on the token, the list shows again.
@@ -238,7 +241,7 @@ export function useEmojiCompletion({
             : 0;
       if (step) {
         event.preventDefault();
-        setActive(rows[(selected + step + rows.length) % rows.length]!.key);
+        setActiveSelection({ key, item: rows[(selected + step + rows.length) % rows.length]!.key });
         return true;
       }
       const row = rows[selected];
@@ -272,7 +275,7 @@ export function useEmojiCompletion({
         matches={rows}
         active={selected}
         back={at.token.length}
-        onHover={(index) => setActive(rows[index]?.key)}
+        onHover={(index) => setActiveSelection({ key, item: rows[index]?.key })}
         onPick={pick}
       />
     ) : undefined,

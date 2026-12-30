@@ -500,11 +500,12 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const setUpAgent = useAgentSetup(harnesses);
   const [agentFailed, setAgentFailed] = useState(false);
   const [addingStack, setAddingStack] = useState<{ id: string; method?: StackLoginMethodId } | null>(null);
-  const addingStackId = addingStack?.id ?? null;
   const hasAddingStack = addingStack ? stacks.some((stack) => stack.id === addingStack.id) : false;
-  useEffect(() => {
-    if (addingStack && !hasAddingStack) setAddingStack(null);
-  }, [addingStack, hasAddingStack]);
+  if (addingStack && !hasAddingStack) {
+    setAddingStack(null);
+  }
+  const activeAddingStack = hasAddingStack ? addingStack : null;
+  const addingStackId = activeAddingStack?.id ?? null;
 
   const unsupported =
     cloud &&
@@ -562,7 +563,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 key={stack.id}
                 stack={stack}
                 adding={addingStackId === stack.id}
-                initialMethod={addingStackId === stack.id ? addingStack?.method : undefined}
+                initialMethod={addingStackId === stack.id ? activeAddingStack?.method : undefined}
                 models={models}
                 ids={ids}
                 tools={models.connectionTools === true}

@@ -87,6 +87,7 @@ import { belowCheckout, folderRepo, isMainCheckout, worktreeName, type ProjectRe
 import { isAgentHome, projectLabel, SessionsBy, startedByPerson } from "./sessionList";
 import { translate as t, useT } from "./i18n";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { CloudOptionsMenu } from "./lazyScreens";
 import type { RunModeRows } from "./sandboxRun";
@@ -1819,11 +1820,11 @@ function LocationPicker({
   const trigger = useRef<HTMLButtonElement>(null);
   useLocationOpener(disabled ? undefined : menu, () => setOpen(true));
   const shortcut = useLocationShortcut(disabled ? undefined : menu);
-  useEffect(() => {
-    if (!closeOnTrustAsk || !open) return;
+  if (closeOnTrustAsk && open) {
     setPopoverOpen(false);
-    setQuery("");
-  }, [closeOnTrustAsk, open, setPopoverOpen]);
+    if (query !== "") setQuery("");
+    if (addingExtra) setAddingExtra(false);
+  }
   useMachineRefresh(open && !disabled, onOpen);
   // Duplicate folder names get a short suffix, the path only on hover (projectSuffix.ts).
   const suffixes = useMemo(
@@ -1843,11 +1844,28 @@ function LocationPicker({
     );
   }, [options, query, suffixes, addingExtra, selected, extraFolders]);
   // Add another folder… gives the menu a fresh field (Combobox key); keep the keyboard in it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!addingExtra) return;
-    control.current?.ownerDocument
-      .querySelector<HTMLInputElement>(".acpmux-location-menu .acpmux-location-search")
-      ?.focus();
+    const doc = control.current?.ownerDocument ?? document;
+    const focusSearch = () => {
+      if (isPageHidden(doc)) return false;
+      doc.querySelector<HTMLInputElement>(".acpmux-location-menu .acpmux-location-search")?.focus();
+      return true;
+    };
+    if (focusSearch()) return;
+    let alive = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!alive || hidden) return;
+      if (focusSearch()) {
+        stop();
+        stop = () => {};
+      }
+    }, doc);
+    return () => {
+      alive = false;
+      stop();
+    };
   }, [addingExtra, control]);
   const [comboboxMod, setComboboxMod] = useState(loadedLocationPickerCombobox);
   const preloadCombobox = useCallback(() => {
