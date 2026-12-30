@@ -85,7 +85,7 @@ export class Store {
   private threadListeners = new Map<string, Set<() => void>>();
   private held = new Map<string, (QueuedPrompt & { content?: PromptPart[] })[]>(); // typed before the thread could take a prompt
   private heldN = 0;
-  private awaiting = new Set<string>(); // a prompt was sent and its turn has not begun
+  private awaiting = new Map<string, string>(); // thread -> optimistic row key until the turn begins
   private extListeners = new Map<string, Set<(m: Ext) => void>>();
   private dirty = new Set<string>();
   private scheduled = false;
@@ -205,7 +205,17 @@ export class Store {
       case "snapshot": {
         const t = this.transcript(m.threadId);
         const meta = this.metaOf(m.threadId);
+        const before = t.lastSeq;
+        if (meta.loaded && m.thread.lastSeq < before && (m.events.at(-1)?.seq ?? 0) <= before) return;
         applyAll(t, m.events);
+        // The entire turn can have run while offline. The server's user event keeps
+        // the optimistic row key whether it arrived before disconnect or in this batch.
+        const key = this.awaiting.get(m.threadId);
+        if (key && t.lastSeq > before) {
+          const row = t.items.find((item) => item.key === key);
+          if (row?.k === "user" && row.id && m.events.some(({ seq, ev }) => seq > before && ev.t === "turn_end" && ev.id === row.id))
+            this.awaiting.delete(m.threadId);
+        }
         if (!meta.loaded && meta.subAt !== undefined) meta.loadMs = Math.round((now() - meta.subAt) * 10) / 10;
         meta.loaded = true;
         this.touch(m.threadId);
@@ -329,6 +339,7 @@ export class Store {
   /** The server's list has no such thread for this account: drop this browser's copy of it, shown or saved. */
   forget(id: string) {
     this.transcripts.delete(id);
+    this.awaiting.delete(id);
     this.metaOf(id).fromCache = false;
     try {
       this.kv?.removeItem(T_KEY(id));
@@ -384,8 +395,7 @@ export class Store {
   }
 
   private sendPrompt(id: string, text: string, steer = false, content?: PromptPart[]) {
-    addPending(this.transcript(id), text, content);
-    this.awaiting.add(id);
+    this.awaiting.set(id, addPending(this.transcript(id), text, content));
     this.touch(id);
     this.transport.send({ op: "prompt", threadId: id, text, ...(content ? { content } : {}), ...(steer ? { steer: true } : {}) });
   }

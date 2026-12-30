@@ -326,7 +326,10 @@ export function applyAll(t: Transcript, events: StoredEvent[]): boolean {
 export function addPending(t: Transcript, raw: string, content?: PromptPart[]) {
   const { text, attachments } = splitAttachments(raw);
   attachments.push(...partsOf(content));
-  t.items.push({ k: "user", key: `p${++t.pendingN}:${raw}`, ts: Date.now(), text, attachments, pending: true });
+  // A reload resets pendingN but keeps the keys of confirmed sends.
+  const key = `p${t.lastSeq}.${++t.pendingN}:${raw}`;
+  t.items.push({ k: "user", key, ts: Date.now(), text, attachments, pending: true });
+  return key;
 }
 
 export function markAnswered(t: Transcript, id: string, optionId: string) {

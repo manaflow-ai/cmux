@@ -251,13 +251,16 @@ export class LiveSocket {
     };
     ws.onopen = opened;
     ws.onmessage = (e) => {
+      if (ws !== this.ws || this.closed) return;
       this.heard(ws);
       const m = JSON.parse(String(e.data)) as FromControl;
       // Only advance seq for threads we are still subscribed to: an in-flight frame arriving after
       // `unsub` must not re-subscribe this thread on the next reconnect.
-      if (m.op === "event" && this.subs.has(m.threadId)) this.subs.set(m.threadId, m.e.seq);
-      if (m.op === "snapshot" && this.subs.has(m.threadId)) {
-        this.subs.set(m.threadId, m.events.at(-1)?.seq ?? m.thread.lastSeq ?? this.subs.get(m.threadId) ?? 0);
+      // A rewind can repeat text: a snapshot compacts adjacent deltas under their final seq.
+      if (m.op === "event" || m.op === "snapshot") {
+        const since = this.subs.get(m.threadId);
+        const seq = m.op === "event" ? m.e.seq : m.events.at(-1)?.seq;
+        if (since !== undefined && seq !== undefined && seq > since) this.subs.set(m.threadId, seq);
       }
       if (m.op === "ext" && m.id && this.extWaiters.has(m.id)) {
         this.extWaiters.get(m.id)!(m);
@@ -267,11 +270,14 @@ export class LiveSocket {
       this.onMessage(m);
     };
     ws.onclose = () => {
-      if (this.closed) return;
+      if (ws !== this.ws || this.closed) return;
+      this.ws = null;
       this.settle();
       this.stopIdle?.();
       this.onState?.("closed");
-      this.after(300, () => this.open());
+      this.after(300, () => {
+        if (!this.closed) this.open();
+      });
     };
     // The second socket of a silent one is open already.
     if (ws.readyState === WebSocket.OPEN) opened();
