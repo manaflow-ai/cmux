@@ -36,7 +36,18 @@ pub(crate) fn zone_json(name: &str, at_ms: f64) -> String {
     let Ok(tz) = name.parse::<chrono_tz::Tz>() else {
         return json!({ "error": format!("{name} is not an IANA time zone") }).to_string();
     };
-    let ms = if at_ms.is_finite() { at_ms as i64 } else { 0 };
+    let ms = if !at_ms.is_finite() {
+        0
+    } else if at_ms < 0.0 {
+        let mag = crate::particles::f64_to_u64_sat(-at_ms);
+        if mag >= i64::MIN.unsigned_abs() {
+            i64::MIN
+        } else {
+            i64::try_from(mag).ok().and_then(i64::checked_neg).unwrap_or(0)
+        }
+    } else {
+        i64::try_from(crate::particles::f64_to_u64_sat(at_ms)).unwrap_or(i64::MAX)
+    };
     let Some(instant) = chrono::DateTime::from_timestamp_millis(ms) else {
         return json!({ "error": format!("{at_ms} is not a time") }).to_string();
     };
