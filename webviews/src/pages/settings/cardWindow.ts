@@ -30,6 +30,9 @@ import {
 } from "react";
 
 const NO_KEYS: ReadonlySet<string> = new Set();
+const EMPTY_KIND = () => "";
+const EMPTY_ITEMS: CardWindowItem[] = [];
+const CHILD_SUBTREE_OPTIONS: MutationObserverInit = { childList: true, subtree: true };
 
 /** About one viewport of rows each side (a row is 60 to 90 px; the page is 600 to 1,000 tall). */
 const OVERSCAN = 12;
@@ -84,7 +87,7 @@ export interface CardWindow {
 export function useCardWindow(
   keys: readonly string[],
   estimate: number,
-  kindOf: (index: number) => string = () => "",
+  kindOf: (index: number) => string = EMPTY_KIND,
   /** Rows that stay mounted wherever the page scrolls (a row with a confirmation open). */
   keep: ReadonlySet<string> = NO_KEYS,
 ): CardWindow {
@@ -159,7 +162,7 @@ export function useCardWindow(
     focusedIndex >= 0 ? [focusedIndex, focusedIndex - 1, focusedIndex + 1, 0, keys.length - 1] : [0, keys.length - 1];
   for (const key of keep) kept.push(place.get(key) ?? -1);
   const getItemKey = useCallback((index: number) => keys[index]!, [keys]);
-  const learned = useRef(new Map<string, number>());
+  const learned = useRef<Map<string, number> | null>(null);
   // `measure` (each row's ref, one function for the list's life) reads the kinds of the last commit,
   // written before React attaches the rows' refs; the measurements read this render's (TanStack reads
   // `estimateSize` only when the keys or the margin change, so a new function each render costs no pass).
@@ -167,7 +170,7 @@ export function useCardWindow(
   useInsertionEffect(() => {
     kinds.current = kindOf;
   });
-  const estimateSize = (index: number) => learned.current.get(kindOf(index)) ?? estimate;
+  const estimateSize = (index: number) => learned.current?.get(kindOf(index)) ?? estimate;
   // react-doctor-disable-next-line react-hooks-js/incompatible-library -- TanStack Virtual returns functions the React Compiler cannot memoize safely, so useCardWindow stays uncompiled on purpose; a card's rows stay the `.rows` element's own children in the page's shared scroller (placed by scrollMargin, with spacers, per-kind learned estimates and the focused and confirming rows kept), so ui/VirtualList does not fit.
   const virtualizer = useVirtualizer({
     count: keys.length,
@@ -185,8 +188,17 @@ export function useCardWindow(
   });
   const measure = useCallback(
     (row: HTMLElement | null) => {
-      const kind = row ? kinds.current(Number(row.dataset.index)) : "";
-      if (row && !learned.current.has(kind) && row.offsetHeight > 0) learned.current.set(kind, row.offsetHeight);
+      if (row) {
+        const kind = kinds.current(Number(row.dataset.index));
+        let map = learned.current;
+        if ((!map || !map.has(kind)) && row.offsetHeight > 0) {
+          if (!map) {
+            map = new Map();
+            learned.current = map;
+          }
+          map.set(kind, row.offsetHeight);
+        }
+      }
       virtualizer.measureElement(row);
     },
     [virtualizer],
@@ -203,11 +215,15 @@ export function useCardWindow(
 
   // No scroller (a gallery that draws the card alone): every row, as before.
   if (scroller === null) {
+    const allItems: CardWindowItem[] = [];
+    for (let index = 0; index < keys.length; index += 1) {
+      allItems.push({ index, key: keys[index]!, gap: 0 });
+    }
     return {
       list,
       ready: true,
       padBottom: 0,
-      items: keys.map((key, index) => ({ index, key, gap: 0 })),
+      items: allItems,
       measure,
       onFocus,
       onBlur,
@@ -217,17 +233,19 @@ export function useCardWindow(
   // window's first pass draws it, so the page has its height when the reveal and the page's tail room
   // (useCurrentCard) read it.
   if (scroller === undefined) {
-    return { list, ready: false, padBottom: keys.length * estimate, items: [], measure, onFocus, onBlur };
+    return { list, ready: false, padBottom: keys.length * estimate, items: EMPTY_ITEMS, measure, onFocus, onBlur };
   }
   const virtual = virtualizer.getVirtualItems();
-  const last = virtual.at(-1);
+  const last = virtual.length > 0 ? virtual[virtual.length - 1] : undefined;
   const total = virtualizer.getTotalSize();
   let end = scrollMargin;
-  const items = virtual.map((item) => {
+  const items: CardWindowItem[] = [];
+  for (let i = 0; i < virtual.length; i += 1) {
+    const item = virtual[i]!;
     const gap = Math.max(0, item.start - end);
     end = item.end;
-    return { index: item.index, key: String(item.key), gap };
-  });
+    items.push({ index: item.index, key: String(item.key), gap });
+  }
   return {
     list,
     // TanStack reads the scroller's size when it takes it over, so the commit that finds the
@@ -290,8 +308,11 @@ export function useWaitingControls(
   const marked = useRef<HTMLElement[]>([]);
   useLayoutEffect(() => {
     if (!busy) {
-      for (const control of marked.current) control.removeAttribute("aria-disabled");
-      marked.current = [];
+      const prev = marked.current;
+      if (prev.length > 0) {
+        for (let i = 0; i < prev.length; i += 1) prev[i]!.removeAttribute("aria-disabled");
+        prev.length = 0;
+      }
       return;
     }
     const mark = (control: HTMLElement) => {
@@ -302,23 +323,28 @@ export function useWaitingControls(
     const node = root !== null && "current" in root ? root.current : root;
     if (!node) return;
     const scan = () => {
-      for (const control of node.querySelectorAll<HTMLElement>(selector)) mark(control);
+      const controls = node.querySelectorAll<HTMLElement>(selector);
+      for (let i = 0; i < controls.length; i += 1) mark(controls[i]!);
     };
     scan();
     if (typeof MutationObserver === "undefined") return;
     const observer = new MutationObserver((records) => {
-      for (const record of records) {
-        for (const added of record.addedNodes) {
+      for (let i = 0; i < records.length; i += 1) {
+        const addedNodes = records[i]!.addedNodes;
+        if (addedNodes.length === 0) continue;
+        for (let j = 0; j < addedNodes.length; j += 1) {
+          const added = addedNodes[j]!;
           if (!(added instanceof HTMLElement)) continue;
           if (added.matches(selector)) mark(added);
-          for (const control of added.querySelectorAll<HTMLElement>(selector)) mark(control);
+          const nested = added.querySelectorAll<HTMLElement>(selector);
+          for (let k = 0; k < nested.length; k += 1) mark(nested[k]!);
         }
       }
     });
     const doc = node.ownerDocument;
     let observing = false;
     if (!isPageHidden(doc)) {
-      observer.observe(node, { childList: true, subtree: true });
+      observer.observe(node, CHILD_SUBTREE_OPTIONS);
       observing = true;
     }
     const stopVisibility = onPageVisibilityChange((hidden) => {
@@ -329,7 +355,7 @@ export function useWaitingControls(
         }
       } else if (!observing) {
         scan();
-        observer.observe(node, { childList: true, subtree: true });
+        observer.observe(node, CHILD_SUBTREE_OPTIONS);
         observing = true;
       }
     }, doc);

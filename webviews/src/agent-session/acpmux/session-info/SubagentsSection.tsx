@@ -41,6 +41,13 @@ import { WindowedRows } from "./WindowedRows";
 
 /// The section head's counts on the clock the lines read, so an idle one leaves "running" in both
 /// at once; only this span re-renders on the tick.
+function hasRunningAgent(agents: readonly Subagent[]): boolean {
+  for (let i = 0; i < agents.length; i += 1) {
+    if (running(agents[i]!)) return true;
+  }
+  return false;
+}
+
 export function SubagentCountsMeta({
   agents,
   waiting,
@@ -51,7 +58,7 @@ export function SubagentCountsMeta({
   sessions: readonly StartedSession[];
 }) {
   const t = useT();
-  const now = useNow(agents.some(running));
+  const now = useNow(hasRunningAgent(agents));
   const parts = subagentCountParts(t, agents, waiting, sessions, now);
   return parts.length > 0 ? (
     <span className="acpmux-session-info-section__value">
@@ -64,16 +71,7 @@ export function SubagentCountsMeta({
 /// list below leads with the failed ones).
 const NO_USAGE_OPTS = { usage: false } as const;
 
-function endedCounts(t: Translate, lines: readonly Line[]): string {
-  let done = 0;
-  let failed = 0;
-  let stopped = 0;
-  for (let i = 0; i < lines.length; i += 1) {
-    const status = lines[i]!.status;
-    if (status === "done") done += 1;
-    else if (status === "failed") failed += 1;
-    else if (status === "stopped") stopped += 1;
-  }
+function formatEndedCounts(t: Translate, done: number, failed: number, stopped: number): string {
   let out = "";
   if (done > 0) out = t("summary.subagents.done", { n: done });
   if (failed > 0) {
@@ -121,6 +119,17 @@ const working = (status: SubagentStatus) => status === "running" || status === "
 /// The ended list's order: a failed one first, then a stopped one, then the done ones.
 const ENDED_RANK: Record<SubagentStatus, number> = { failed: 0, stopped: 1, done: 2, running: 3, waiting: 3, idle: 3 };
 
+function compareEndedLines(a: Line, b: Line): number {
+  return ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at;
+}
+
+function isEndedSorted(lines: readonly Line[]): boolean {
+  for (let i = 1; i < lines.length; i += 1) {
+    if (compareEndedLines(lines[i - 1]!, lines[i]!) > 0) return false;
+  }
+  return true;
+}
+
 export function SubagentsSection({
   agents,
   waiting,
@@ -147,7 +156,7 @@ export function SubagentsSection({
   // A retry waits out the shared bound before its line says so (retryState.ts ``retryWords``).
   const connectionQuiet = useConnectionQuietKeys();
   const language = usePaneLanguage();
-  const now = useNow(agents.some(running));
+  const now = useNow(hasRunningAgent(agents));
   const [more, setMore] = useState(false);
   const [endedOpen, setEndedOpen] = useState(false);
   const endedEdges = useScrollEdges();
@@ -202,9 +211,14 @@ export function SubagentsSection({
   // The chats waiting on the person lead, then the running subagents in the tray's order (oldest
   // first, a nested one under its parent; among siblings a waiting one first, so it never leaves its
   // parent), then the running chats.
+  const needEndedLines = endedFold.drawn;
   const liveAgents: Subagent[] = [];
   let liveStatuses: Map<Subagent, SubagentStatus> | undefined;
   const endedLines: Line[] = [];
+  let endedTotal = 0;
+  let endedDone = 0;
+  let endedFailed = 0;
+  let endedStopped = 0;
   for (let i = 0; i < agents.length; i += 1) {
     const agent = agents[i]!;
     const status = subagentStatus(agent, waiting, now);
@@ -213,15 +227,32 @@ export function SubagentsSection({
       if (!liveStatuses) liveStatuses = new Map();
       liveStatuses.set(agent, status);
     } else {
-      endedLines.push(agentLine(agent, 0, status));
+      endedTotal += 1;
+      if (status === "done") endedDone += 1;
+      else if (status === "failed") endedFailed += 1;
+      else if (status === "stopped") endedStopped += 1;
+      if (needEndedLines) endedLines.push(agentLine(agent, 0, status));
     }
   }
   if (liveAgents.length > 1 && liveStatuses) {
     const statuses = liveStatuses;
-    liveAgents.sort(
-      (a, b) =>
-        Number(statuses.get(b) === "waiting") - Number(statuses.get(a) === "waiting") || a.startedAt - b.startedAt,
-    );
+    let liveSorted = true;
+    for (let i = 1; i < liveAgents.length; i += 1) {
+      const a = liveAgents[i - 1]!;
+      const b = liveAgents[i]!;
+      const cmp =
+        Number(statuses.get(b) === "waiting") - Number(statuses.get(a) === "waiting") || a.startedAt - b.startedAt;
+      if (cmp > 0) {
+        liveSorted = false;
+        break;
+      }
+    }
+    if (!liveSorted) {
+      liveAgents.sort(
+        (a, b) =>
+          Number(statuses.get(b) === "waiting") - Number(statuses.get(a) === "waiting") || a.startedAt - b.startedAt,
+      );
+    }
   }
   const nestedRunning = nestAgents(liveAgents);
   const children = orderedSessions(sessions);
@@ -232,14 +263,20 @@ export function SubagentsSection({
     const status = sessionStatus(child);
     if (status === "waiting") runningLines.push(sessionLine(child, status));
     else if (status === "running") runningSessionLines.push(sessionLine(child, status));
-    else if (!live(status)) endedLines.push(sessionLine(child, status));
+    else if (!live(status)) {
+      endedTotal += 1;
+      if (status === "done") endedDone += 1;
+      else if (status === "failed") endedFailed += 1;
+      else if (status === "stopped") endedStopped += 1;
+      if (needEndedLines) endedLines.push(sessionLine(child, status));
+    }
   }
   for (let i = 0; i < nestedRunning.length; i += 1) {
     const entry = nestedRunning[i]!;
     runningLines.push(agentLine(entry.agent, entry.depth, liveStatuses?.get(entry.agent)));
   }
   for (let i = 0; i < runningSessionLines.length; i += 1) runningLines.push(runningSessionLines[i]!);
-  if (endedLines.length > 1) endedLines.sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
+  if (endedLines.length > 1 && !isEndedSorted(endedLines)) endedLines.sort(compareEndedLines);
   const shown =
     moreFold.drawn || runningLines.length <= SUBAGENTS_SHOWN ? runningLines : runningLines.slice(0, SUBAGENTS_SHOWN);
   const line = (item: Line) => lineOf(item, item.agent ?? item.resumeRow);
@@ -280,7 +317,7 @@ export function SubagentsSection({
             : t("sessionInfo.subagents.more", { n: runningLines.length - SUBAGENTS_SHOWN })}
         </SessionInfoFold>
       )}
-      {endedLines.length > 0 && (
+      {endedTotal > 0 && (
         <>
           <SessionInfoFold
             className="acpmux-session-info-subagents__ended"
@@ -288,7 +325,7 @@ export function SubagentsSection({
             onToggle={() => endedFold.toggle(!endedOpen, setEndedOpen)}
           >
             <Icon name="disclosure.collapsed" size={12} />
-            {endedCounts(t, endedLines)}
+            {formatEndedCounts(t, endedDone, endedFailed, endedStopped)}
           </SessionInfoFold>
           {endedFold.drawn && (
             <div ref={endedFoldRef} className="acpmux-session-info-fold-box">

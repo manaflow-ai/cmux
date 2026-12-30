@@ -14,6 +14,8 @@ const DRAG_START = 4;
 /// How near the rail's visible edge the pointer scrolls it, in px, and how fast at the edge (px per frame).
 const EDGE = 28;
 const EDGE_SPEED = 10;
+const NOOP = () => {};
+const CLICK_GUARD_OPTIONS: AddEventListenerOptions = { capture: true, once: true };
 
 /** Starts a possible drag of the movable tab the pointer pressed. `axis` is the rail's direction. */
 export function startRailDrag(
@@ -46,15 +48,22 @@ export function startRailDrag(
   const box = rail.getBoundingClientRect();
   const scrollAt = () => (y ? rail.scrollTop : rail.scrollLeft);
   const startScroll = scrollAt();
-  const spans = tabs.map((element) => {
-    const rect = element.getBoundingClientRect();
+  const centers: number[] = [];
+  let firstEnd = 0;
+  let secondStart = 0;
+  let fromSize = 0;
+  for (let i = 0; i < tabs.length; i += 1) {
+    const rect = tabs[i]!.getBoundingClientRect();
     const start = (y ? rect.top - box.top : rect.left - box.left) + startScroll;
-    return { start, size: y ? rect.height : rect.width };
-  });
-  const centers = spans.map((span) => span.start + span.size / 2);
+    const size = y ? rect.height : rect.width;
+    if (i === 0) firstEnd = start + size;
+    else if (i === 1) secondStart = start;
+    if (i === from) fromSize = size;
+    centers.push(start + size / 2);
+  }
   // The step a passed tab slides: the lifted tab's size and the gap after it.
-  const gap = spans.length > 1 ? Math.max(0, spans[1]!.start - (spans[0]!.start + spans[0]!.size)) : 0;
-  const step = spans[from]!.size + gap;
+  const gap = tabs.length > 1 ? Math.max(0, secondStart - firstEnd) : 0;
+  const step = fromSize + gap;
   const origin = y ? event.clientY : event.clientX;
   let pointerAt = origin;
   let lifted = false;
@@ -69,22 +78,39 @@ export function startRailDrag(
   const place = () => {
     const moved = pointerAt - origin + (scrollAt() - startScroll);
     // The lifted tab's center stays between the first and the last movable tab's.
-    const center = Math.min(centers.at(-1)!, Math.max(centers[0]!, centers[from]! + moved));
+    const center = Math.min(centers[centers.length - 1]!, Math.max(centers[0]!, centers[from]! + moved));
     const offset = center - centers[from]!;
     let nearest = 0;
-    for (let index = 1; index < centers.length; index++)
-      if (Math.abs(centers[index]! - center) < Math.abs(centers[nearest]! - center)) nearest = index;
+    let bestDist = Math.abs(centers[0]! - center);
+    for (let index = 1; index < centers.length; index += 1) {
+      const dist = Math.abs(centers[index]! - center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearest = index;
+      }
+    }
     to = nearest;
     tab.style.transform = shift(offset);
     if (to !== lastTo) {
       lastTo = to;
-      tabs.forEach((element, index) => {
-        if (index === from) return;
+      for (let index = 0; index < tabs.length; index += 1) {
+        if (index === from) continue;
         const by =
           from < to && index > from && index <= to ? -step : to < from && index >= to && index < from ? step : 0;
-        element.style.transform = by ? shift(by) : "";
-      });
+        tabs[index]!.style.transform = by ? shift(by) : "";
+      }
     }
+  };
+
+  const runMove = () => {
+    moveFrame = 0;
+    if (!lifted) return;
+    if (isPageHidden(doc)) {
+      pendingMove = true;
+      return;
+    }
+    pendingMove = false;
+    place();
   };
 
   const scheduleMove = () => {
@@ -92,18 +118,7 @@ export function startRailDrag(
       pendingMove = true;
       return;
     }
-    if (!moveFrame) {
-      moveFrame = win.requestAnimationFrame(() => {
-        moveFrame = 0;
-        if (!lifted) return;
-        if (isPageHidden(doc)) {
-          pendingMove = true;
-          return;
-        }
-        pendingMove = false;
-        place();
-      });
-    }
+    if (!moveFrame) moveFrame = win.requestAnimationFrame(runMove);
   };
 
   const scheduleEdge = () => {
@@ -171,7 +186,7 @@ export function startRailDrag(
             }
           }
         }, doc)
-      : () => {};
+      : NOOP;
 
   /// `drop`: the release places the tab. `guard`: a click is still to come from this press (a release,
   /// or Escape with the button still down), which must not pick the tab.
@@ -206,11 +221,11 @@ export function startRailDrag(
             click.stopPropagation();
           }
         },
-        { capture: true, once: true },
+        CLICK_GUARD_OPTIONS,
       );
     rail.removeAttribute("data-reordering");
     tab.removeAttribute("data-lifted");
-    for (const element of tabs) element.style.transform = "";
+    for (let i = 0; i < tabs.length; i += 1) tabs[i]!.style.transform = "";
     if (drop && to !== from) onDrop(key, to);
   };
   const move = (next: PointerEvent) => {

@@ -65,6 +65,19 @@ const DAY_OVERSCAN = 2;
 
 const NO_DAYS: readonly number[] = [];
 
+function insertSortedUniqueIndex(list: number[], value: number): void {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const cur = list[mid]!;
+    if (cur === value) return;
+    if (cur < value) low = mid + 1;
+    else high = mid;
+  }
+  list.splice(low, 0, value);
+}
+
 /** What a day list draws: `days`, the indexes of the days in or near the viewport in order (every
     day, under WINDOW_DAYS), each with the room the days not drawn above it take (`gap`); `after`,
     the room under the last; `measure`, each drawn day's ref (with `data-index`), which sizes it;
@@ -145,7 +158,17 @@ export function useDayWindow(
     setFocused(Number.isInteger(index) ? index : undefined);
   };
   // Each day's key, read once per list: TanStack asks for every day's key after a day changes size.
-  const keys = useMemo(() => days.map(dayKey), [days]);
+  const keys = useMemo(() => {
+    const out: string[] = [];
+    for (let i = 0; i < days.length; i += 1) out.push(dayKey(days[i]!));
+    return out;
+  }, [days]);
+  const unwindowedDays = useMemo(() => {
+    if (windowed) return null;
+    const out: { index: number; gap: number }[] = [];
+    for (let index = 0; index < days.length; index += 1) out.push({ index, gap: 0 });
+    return out;
+  }, [windowed, days.length]);
   // A day not drawn yet is guessed as tall as the first day measured, so drawing one as the page
   // scrolls does not move every day under it (TanStack places each again when a size differs from
   // its guess); `height` guesses until then.
@@ -174,22 +197,19 @@ export function useDayWindow(
       const nearEnd = near.length > 0 ? near[near.length - 1]! : -1;
       const contiguous = near.length > 0 && nearEnd - nearStart + 1 === near.length;
       const inNear = (index: number) => (contiguous ? index >= nearStart && index <= nearEnd : near.includes(index));
-      let extra: Set<number> | undefined;
+      let merged: number[] | undefined;
       for (let i = 0; i < pinned.length; i += 1) {
         const index = pinned[i]!;
         if (index >= 0 && index < range.count && !inNear(index)) {
-          if (!extra) extra = new Set();
-          extra.add(index);
+          if (!merged) merged = near.slice();
+          insertSortedUniqueIndex(merged, index);
         }
       }
       if (focused !== undefined && focused >= 0 && focused < range.count && !inNear(focused)) {
-        if (!extra) extra = new Set();
-        extra.add(focused);
+        if (!merged) merged = near.slice();
+        insertSortedUniqueIndex(merged, focused);
       }
-      if (!extra) return near;
-      const merged = [...near, ...extra];
-      merged.sort((a, b) => a - b);
-      return merged;
+      return merged ?? near;
     },
     [pinned, focused],
   );
@@ -201,13 +221,16 @@ export function useDayWindow(
     rangeExtractor,
     ...sizes,
   });
-  if (!windowed) return { days: days.map((_, index) => ({ index, gap: 0 })), after: 0, measure: noMeasure, onFocus };
+  if (!windowed) return { days: unwindowedDays!, after: 0, measure: noMeasure, onFocus };
   let end = top;
-  const shown = virtualizer.getVirtualItems().map((item) => {
+  const virtualItems = virtualizer.getVirtualItems();
+  const shown: { index: number; gap: number }[] = [];
+  for (let i = 0; i < virtualItems.length; i += 1) {
+    const item = virtualItems[i]!;
     const gap = item.start - end;
     end = item.end;
-    return { index: item.index, gap };
-  });
+    shown.push({ index: item.index, gap });
+  }
   const after = Math.max(0, virtualizer.getTotalSize() + top - end);
   return { days: shown, after, measure: virtualizer.measureElement, onFocus };
 }
@@ -240,13 +263,14 @@ export function loadNear(builds: IndexEntry[], store: ChangelogStore, pending: b
         stop();
         load();
       },
-      { rootMargin: `${NEAR_MARGIN}px 0px` },
+      NEAR_OBSERVER_OPTIONS,
     );
   };
 }
 
 /** How far outside the viewport a day starts loading its notes. */
 const NEAR_MARGIN = 800;
+const NEAR_OBSERVER_OPTIONS: IntersectionObserverInit = { rootMargin: `${NEAR_MARGIN}px 0px` };
 
 function nearViewport(el: HTMLElement): boolean {
   const height = el.ownerDocument.defaultView?.innerHeight ?? 0;
@@ -268,12 +292,11 @@ export function journalKeys(event: KeyboardEvent<HTMLDivElement>) {
   const sections = event.currentTarget.querySelectorAll<HTMLElement>(".clj-section");
   // A section scrolled into view rests at the scroll padding, not at 0.
   const padding = Number.parseFloat(doc.defaultView?.getComputedStyle(doc.documentElement).scrollPaddingTop ?? "") || 0;
-  const top = (r: HTMLElement) => r.getBoundingClientRect().top - padding;
   let target: HTMLElement | undefined;
   if (key === "j") {
     for (let i = 0; i < sections.length; i += 1) {
       const section = sections[i]!;
-      if (top(section) > 8) {
+      if (section.getBoundingClientRect().top - padding > 8) {
         target = section;
         break;
       }
@@ -281,7 +304,7 @@ export function journalKeys(event: KeyboardEvent<HTMLDivElement>) {
   } else {
     for (let i = sections.length - 1; i >= 0; i -= 1) {
       const section = sections[i]!;
-      if (top(section) < -8) {
+      if (section.getBoundingClientRect().top - padding < -8) {
         target = section;
         break;
       }

@@ -26,6 +26,10 @@ export const MORE_RIGHT = MORE_RIGHT_ATTRIBUTE;
 /// On a sideways scroller while content lies past its left edge (it was scrolled).
 export const MORE_LEFT = MORE_LEFT_ATTRIBUTE;
 
+const NOOP = () => {};
+const PASSIVE_SCROLL_OPTIONS: AddEventListenerOptions = { passive: true };
+const MUTATION_OPTIONS: MutationObserverInit = { childList: true, subtree: true, characterData: true };
+
 type BoxSnapshot = {
   box: Element;
   left: boolean;
@@ -68,10 +72,14 @@ function writeBox(snap: BoxSnapshot): void {
 /// mutating any attribute so neither intra-box checks (`MORE_LEFT`/`MORE_RIGHT` -> `SIDEWAYS` ->
 /// `MORE_BELOW`) nor multi-box batches (mount, `ResizeObserver`, rAF `flush`) force interleaved
 /// style recalculations and layouts.
+function flushBox(box: Element): void {
+  writeBox(readBox(box));
+}
+
 function flushBoxes(boxes: Iterable<Element>): void {
   const snapshots: BoxSnapshot[] = [];
   for (const box of boxes) snapshots.push(readBox(box));
-  for (const snap of snapshots) writeBox(snap);
+  for (let i = 0; i < snapshots.length; i += 1) writeBox(snapshots[i]!);
 }
 
 /// Keeps `MORE_LEFT`, `MORE_RIGHT` and `SIDEWAYS_ATTRIBUTE` current on `container` and on every Pierre code
@@ -108,15 +116,35 @@ export function watchSideways(container: HTMLElement): () => void {
     }
   };
   const resize = createSharedResizeBatchObserver((entries) => {
-    const batch = new Set<Element>();
-    for (const { target } of entries) {
-      const owner = targetToBox.get(target);
-      if (owner && watched.has(owner)) batch.add(owner);
-      if (hosts.has(target)) adopt(target, batch);
+    if (entries.length === 1) {
+      const target = entries[0]!.target;
+      if (!hosts.has(target)) {
+        const owner = targetToBox.get(target);
+        if (owner && watched.has(owner)) {
+          if (isPageHidden(doc)) dirty.add(owner);
+          else flushBox(owner);
+        }
+        return;
+      }
     }
-    if (batch.size > 0) {
+    let batch: Set<Element> | undefined;
+    for (let i = 0; i < entries.length; i += 1) {
+      const target = entries[i]!.target;
+      const owner = targetToBox.get(target);
+      if (owner && watched.has(owner)) {
+        if (!batch) batch = new Set();
+        batch.add(owner);
+      }
+      if (hosts.has(target)) {
+        if (!batch) batch = new Set();
+        adopt(target, batch);
+      }
+    }
+    if (batch && batch.size > 0) {
       if (isPageHidden(doc)) {
         for (const box of batch) dirty.add(box);
+      } else if (batch.size === 1) {
+        flushBox(batch.values().next().value!);
       } else {
         flushBoxes(batch);
       }
@@ -124,8 +152,8 @@ export function watchSideways(container: HTMLElement): () => void {
   });
   const observe = (root: Node) => {
     if (!view?.MutationObserver || observers.has(root)) return;
-    const observer = new view.MutationObserver((records) => changed(records));
-    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    const observer = new view.MutationObserver(changed);
+    observer.observe(root, MUTATION_OPTIONS);
     observers.set(root, observer);
   };
   const watch = (box: Element, pending?: Set<Element>) => {
@@ -134,20 +162,23 @@ export function watchSideways(container: HTMLElement): () => void {
       dirty.add(box);
       scheduleFlush();
     };
-    const sized = [box, ...box.children];
+    const boxChildren = box.children;
+    const sized: Element[] = [box];
+    for (let i = 0; i < boxChildren.length; i += 1) sized.push(boxChildren[i]!);
     // A page-side sideways box (a table, a Shell body) fades its thumb in and out by script: WebKit
     // never steps a CSS transition on a scrollbar part. Pierre's shadow-root boxes keep their own.
     const unfade = box.hasAttribute(SIDEWAYS_SCROLLER_ATTRIBUTE)
       ? followShownScrollerFade(box as HTMLElement, SIDEWAYS_INK)
-      : () => {};
+      : NOOP;
     watched.set(box, { onScroll, sized, unfade });
-    box.addEventListener("scroll", onScroll, { passive: true });
-    for (const element of sized) {
+    box.addEventListener("scroll", onScroll, PASSIVE_SCROLL_OPTIONS);
+    for (let i = 0; i < sized.length; i += 1) {
+      const element = sized[i]!;
       targetToBox.set(element, box);
       resize?.observe(element);
     }
     if (pending) pending.add(box);
-    else writeBox(readBox(box));
+    else flushBox(box);
   };
   /// Stops watching `element`, and everything in its shadow root if it hosts one.
   function forget(element: Element) {
@@ -155,7 +186,9 @@ export function watchSideways(container: HTMLElement): () => void {
     if (box) {
       element.removeEventListener("scroll", box.onScroll);
       box.unfade();
-      for (const sized of box.sized) {
+      const sizedList = box.sized;
+      for (let i = 0; i < sizedList.length; i += 1) {
+        const sized = sizedList[i]!;
         if (targetToBox.get(sized) === element) targetToBox.delete(sized);
         resize?.unobserve(sized);
       }
@@ -168,7 +201,7 @@ export function watchSideways(container: HTMLElement): () => void {
     if (!observer) return;
     observer.disconnect();
     observers.delete(shadow);
-    for (const inner of shadow.querySelectorAll("*")) forget(inner);
+    walkElements(shadow, forget);
   }
   /// A shadow host: its root's code boxes, and the root's own changes. One without a root yet
   /// waits in `hosts` until it resizes or the next frame.
@@ -197,17 +230,23 @@ export function watchSideways(container: HTMLElement): () => void {
       if (child.firstElementChild) walkElements(child, fn);
     }
   }
+  function walkVisit(parent: ParentNode, pending?: Set<Element>) {
+    for (let child = parent.firstElementChild; child; child = child.nextElementSibling) {
+      visit(child, pending);
+      if (child.firstElementChild) walkVisit(child, pending);
+    }
+  }
   /// `node` and what lies under it: an added node, a shadow root, or the block at mount.
   function take(node: Node, pending?: Set<Element>) {
     if (node.nodeType === 1) {
       const element = node as Element;
       visit(element, pending);
       if (!element.firstElementChild) return;
-      walkElements(element, (desc) => visit(desc, pending));
+      walkVisit(element, pending);
       return;
     }
     if (node.nodeType !== 11) return;
-    walkElements(node as ParentNode, (desc) => visit(desc, pending));
+    walkVisit(node as ParentNode, pending);
   }
   /// A removed node and what lies under it, shadow roots too.
   function drop(node: Node) {
@@ -218,7 +257,8 @@ export function watchSideways(container: HTMLElement): () => void {
     walkElements(element, forget);
   }
   function changed(records: MutationRecord[]) {
-    for (const record of records) {
+    for (let i = 0; i < records.length; i += 1) {
+      const record = records[i]!;
       if (watched.size > 1) {
         const at = record.target.nodeType === 1 ? (record.target as Element) : record.target.parentElement;
         const box = at?.closest("[data-code]");
@@ -226,21 +266,32 @@ export function watchSideways(container: HTMLElement): () => void {
       } else {
         dirty.add(container);
       }
-      for (const node of record.addedNodes) take(node, dirty);
-      if (record.removedNodes.length > 0 && (watched.size > 1 || hosts.size > 0 || observers.size > 1)) {
-        for (const node of record.removedNodes) drop(node);
+      const added = record.addedNodes;
+      if (added.length > 0) {
+        for (let j = 0; j < added.length; j += 1) take(added[j]!, dirty);
+      }
+      const removed = record.removedNodes;
+      if (removed.length > 0 && (watched.size > 1 || hosts.size > 0 || observers.size > 1)) {
+        for (let j = 0; j < removed.length; j += 1) drop(removed[j]!);
       }
     }
     scheduleFlush();
   }
   function flush() {
     frame = undefined;
-    for (const host of hosts) adopt(host, dirty);
-    if (dirty.size > 0) {
+    if (hosts.size > 0) {
+      for (const host of hosts) adopt(host, dirty);
+    }
+    if (dirty.size === 1) {
+      const only = dirty.values().next().value!;
+      dirty.clear();
+      if (watched.has(only)) flushBox(only);
+    } else if (dirty.size > 1) {
       const batch: Element[] = [];
       for (const box of dirty) if (watched.has(box)) batch.push(box);
       dirty.clear();
-      if (batch.length > 0) flushBoxes(batch);
+      if (batch.length === 1) flushBox(batch[0]!);
+      else if (batch.length > 1) flushBoxes(batch);
     }
   }
   const initial = new Set<Element>();

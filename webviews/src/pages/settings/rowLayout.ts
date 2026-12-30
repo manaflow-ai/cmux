@@ -131,55 +131,103 @@ export function writeLayout(layout: Layout): Token[][] {
   return out;
 }
 
+function hasToken(layout: Layout, target: TextToken): boolean {
+  const lines = layout.lines;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    for (let j = 0; j < line.length; j += 1) {
+      if (line[j] === target) return true;
+    }
+  }
+  return false;
+}
+
 export function usedTokens(layout: Layout): Set<TextToken> {
   const used = new Set<TextToken>();
-  for (const line of layout.lines) for (const token of line) used.add(token);
+  const lines = layout.lines;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    for (let j = 0; j < line.length; j += 1) used.add(line[j]!);
+  }
   return used;
 }
 
 /** The text tokens a line can still take, in menu order. */
 export function addable(layout: Layout): TextToken[] {
-  const used = usedTokens(layout);
-  return TEXT_TOKENS.filter((token) => !used.has(token));
+  const out: TextToken[] = [];
+  for (let i = 0; i < TEXT_TOKENS.length; i += 1) {
+    const token = TEXT_TOKENS[i]!;
+    if (!hasToken(layout, token)) out.push(token);
+  }
+  return out;
 }
 
 export function lineFull(layout: Layout, line: number): boolean {
   return (layout.lines[line]?.length ?? 0) >= MAX_TOKENS;
 }
 
-function withLines(layout: Layout, lines: TextToken[][]): Layout {
-  // A line other than line one that an edit emptied is gone.
-  return { slots: layout.slots, lines: lines.filter((line, index) => index === 0 || line.length > 0) };
+function compactLines(lines: TextToken[][]): TextToken[][] {
+  const out: TextToken[][] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (i === 0 || line.length > 0) out.push(line);
+  }
+  return out;
 }
 
 /** `token` at the end of `line`; `line` one past the last starts a new line (up to MAX_LINES). */
 export function addToken(layout: Layout, line: number, token: TextToken): Layout {
-  if (usedTokens(layout).has(token)) return layout;
-  if (line > layout.lines.length || line >= MAX_LINES || lineFull(layout, line)) return layout;
-  const lines = layout.lines.map((items) => [...items]);
-  if (line === lines.length) lines.push([]);
-  lines[line]!.push(token);
-  return withLines(layout, lines);
+  if (hasToken(layout, token)) return layout;
+  const prev = layout.lines;
+  if (line > prev.length || line >= MAX_LINES || lineFull(layout, line)) return layout;
+  const next: TextToken[][] = [];
+  for (let i = 0; i < prev.length; i += 1) {
+    const items = prev[i]!;
+    if (i === line) {
+      const updated = items.slice();
+      updated.push(token);
+      next.push(updated);
+    } else if (i === 0 || items.length > 0) {
+      next.push(items);
+    }
+  }
+  if (line === prev.length) next.push([token]);
+  return { slots: layout.slots, lines: next };
 }
 
 export function removeToken(layout: Layout, at: Place): Layout {
-  const lines = layout.lines.map((items, index) =>
-    index === at.line ? items.filter((_, i) => i !== at.index) : items,
-  );
-  return withLines(layout, lines);
+  const prev = layout.lines;
+  const next: TextToken[][] = [];
+  for (let i = 0; i < prev.length; i += 1) {
+    const items = prev[i]!;
+    if (i === at.line) {
+      const updated: TextToken[] = [];
+      for (let j = 0; j < items.length; j += 1) {
+        if (j !== at.index) updated.push(items[j]!);
+      }
+      if (i === 0 || updated.length > 0) next.push(updated);
+    } else if (i === 0 || items.length > 0) {
+      next.push(items);
+    }
+  }
+  return { slots: layout.slots, lines: next };
 }
 
 /** Line `line` and its tokens removed; line one stays (it holds the name), so it only empties. */
 export function removeLine(layout: Layout, line: number): Layout {
+  const prev = layout.lines;
   if (line === 0) {
     const next: TextToken[][] = [[]];
-    for (let i = 1; i < layout.lines.length; i += 1) next.push(layout.lines[i]!);
+    for (let i = 1; i < prev.length; i += 1) next.push(prev[i]!);
     return { slots: layout.slots, lines: next };
   }
-  return withLines(
-    layout,
-    layout.lines.filter((_, index) => index !== line),
-  );
+  const next: TextToken[][] = [];
+  for (let i = 0; i < prev.length; i += 1) {
+    if (i === line) continue;
+    const items = prev[i]!;
+    if (i === 0 || items.length > 0) next.push(items);
+  }
+  return { slots: layout.slots, lines: next };
 }
 
 /**
@@ -188,17 +236,28 @@ export function removeLine(layout: Layout, line: number): Layout {
  * line limit, changes nothing.
  */
 export function moveToken(layout: Layout, from: Place, to: Place): Layout {
-  const token = layout.lines[from.line]?.[from.index];
+  const prev = layout.lines;
+  const token = prev[from.line]?.[from.index];
   if (token === undefined) return layout;
-  if (to.line > layout.lines.length || to.line >= MAX_LINES) return layout;
-  if (to.line !== from.line && to.line < layout.lines.length && lineFull(layout, to.line)) return layout;
-  const lines = layout.lines.map((items) => [...items]);
-  lines[from.line]!.splice(from.index, 1);
-  if (to.line === lines.length) lines.push([]);
-  const target = lines[to.line]!;
+  if (to.line > prev.length || to.line >= MAX_LINES) return layout;
+  if (to.line !== from.line && to.line < prev.length && lineFull(layout, to.line)) return layout;
+  const lines = prev.slice();
+  const source = prev[from.line]!.slice();
+  source.splice(from.index, 1);
+  lines[from.line] = source;
+  let target: TextToken[];
+  if (to.line === from.line) {
+    target = source;
+  } else if (to.line === lines.length) {
+    target = [];
+    lines.push(target);
+  } else {
+    target = prev[to.line]!.slice();
+    lines[to.line] = target;
+  }
   target.splice(Math.max(0, Math.min(to.index, target.length)), 0, token);
-  // Emptying a line before the target shifts it up; withLines drops the empty line either way.
-  return withLines(layout, lines);
+  // Emptying a line before the target shifts it up; compactLines drops the empty line either way.
+  return { slots: layout.slots, lines: compactLines(lines) };
 }
 
 /**
@@ -295,10 +354,12 @@ export function readMap(value: unknown): Array<[string, Layout]> {
  * stored, so editing one kind or agent never rewrites another's layout. Keys are set as own
  * properties, so an agent id such as `__proto__` stays an entry.
  */
+function defineOwnEntry(out: Record<string, unknown>, key: string, entry: unknown): void {
+  Object.defineProperty(out, key, { value: entry, enumerable: true, writable: true, configurable: true });
+}
+
 export function writeMap(stored: unknown, id: string, layout: Layout | null): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  const put = (key: string, entry: unknown) =>
-    Object.defineProperty(out, key, { value: entry, enumerable: true, writable: true, configurable: true });
   let placed = false;
   if (typeof stored === "object" && stored !== null && !Array.isArray(stored)) {
     const record = stored as Record<string, unknown>;
@@ -306,11 +367,11 @@ export function writeMap(stored: unknown, id: string, layout: Layout | null): Re
       if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
       if (key === id) {
         placed = true;
-        if (layout) put(key, writeLayout(layout));
-      } else put(key, record[key]);
+        if (layout) defineOwnEntry(out, key, writeLayout(layout));
+      } else defineOwnEntry(out, key, record[key]);
     }
   }
-  if (!placed && layout) put(id, writeLayout(layout));
+  if (!placed && layout) defineOwnEntry(out, id, writeLayout(layout));
   return out;
 }
 

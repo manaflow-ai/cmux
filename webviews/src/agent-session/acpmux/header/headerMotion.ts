@@ -31,8 +31,16 @@ export type HeaderMotionStyle = (typeof HEADER_MOTION_STYLES)[number];
 
 /** The App's value, or `still` for anything else (an older App sends none). */
 export function headerMotionOf(value: unknown): HeaderMotionStyle {
-  return HEADER_MOTION_STYLES.includes(value as HeaderMotionStyle) ? (value as HeaderMotionStyle) : "still";
+  return value === "still" || value === "animated-cue" || value === "animated-spring" || value === "animated-morph"
+    ? value
+    : "still";
 }
+
+const FULL_ARRIVAL_KEYFRAMES: Keyframe[] = [
+  { transform: "scale(0.4)", opacity: 0 },
+  { transform: "scale(1)", opacity: 1 },
+];
+const REDUCED_ARRIVAL_KEYFRAMES: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
 
 export const motionCues = (style: HeaderMotionStyle) => style !== "still";
 export const motionSprings = (style: HeaderMotionStyle) => style === "animated-spring" || style === "animated-morph";
@@ -68,10 +76,10 @@ function translateXOf(element: HTMLElement): number {
  * render, reads only the buttons' boxes, and starts nothing when nothing moved.
  */
 export function useIconArrivals(host: RefObject<HTMLElement | null>, style: HeaderMotionStyle, ids: readonly string[]) {
-  // Where each icon was laid out at the last render, relative to the host.
-  const lefts = useRef(new Map<string, number>());
+  // Where each icon was laid out at the last render, relative to the host (allocated lazily).
+  const lefts = useRef<Map<string, number> | null>(null);
   const mounted = useRef(false);
-  const activeAnimations = useRef<Set<Animation>>(new Set());
+  const activeAnimations = useRef<Set<Animation> | null>(null);
   const stopVisibility = useRef<(() => void) | undefined>(undefined);
   const clearVisibility = () => {
     stopVisibility.current?.();
@@ -79,25 +87,33 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
   };
   const cancelAllActive = () => {
     clearVisibility();
-    const active = Array.from(activeAnimations.current);
-    activeAnimations.current.clear();
-    for (const running of active) running.cancel();
+    const activeSet = activeAnimations.current;
+    if (!activeSet || activeSet.size === 0) return;
+    const active = Array.from(activeSet);
+    activeSet.clear();
+    for (let i = 0; i < active.length; i += 1) active[i]!.cancel();
   };
   const ensureVisibilityWatch = (doc: Document | undefined) => {
-    if (stopVisibility.current || activeAnimations.current.size === 0 || typeof doc?.addEventListener !== "function")
+    const activeSet = activeAnimations.current;
+    if (stopVisibility.current || !activeSet || activeSet.size === 0 || typeof doc?.addEventListener !== "function")
       return;
     stopVisibility.current = onPageVisibilityChange((hidden) => {
       if (!hidden) return;
       cancelAllActive();
-      lefts.current = new Map();
+      lefts.current?.clear();
       mounted.current = false;
     }, doc);
   };
   const trackAnimation = (animation: Animation, doc: Document | undefined) => {
-    activeAnimations.current.add(animation);
+    let activeSet = activeAnimations.current;
+    if (!activeSet) {
+      activeSet = new Set();
+      activeAnimations.current = activeSet;
+    }
+    activeSet.add(animation);
     const done = () => {
-      activeAnimations.current.delete(animation);
-      if (activeAnimations.current.size === 0) clearVisibility();
+      activeSet.delete(animation);
+      if (activeSet.size === 0) clearVisibility();
     };
     animation.onfinish = done;
     animation.oncancel = done;
@@ -106,67 +122,73 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
     }
     ensureVisibilityWatch(doc);
   };
-  const key = ids.join(" ");
+  const springs = motionSprings(style);
+  const key = springs ? ids.join(" ") : "";
   useLayoutEffect(() => {
     const root = host.current;
     const doc = root?.ownerDocument;
     // `still`, `animated-cue`, and hidden tabs read no boxes at all: the shipped header pays nothing.
-    if (!root || !motionSprings(style) || isPageHidden(doc)) {
+    if (!root || !springs || isPageHidden(doc)) {
       cancelAllActive();
-      lefts.current = new Map();
+      lefts.current?.clear();
       mounted.current = false;
       return;
     }
     const origin = root.getBoundingClientRect().left;
-    const buttons = [...root.querySelectorAll<HTMLElement>("[data-quick-action]")];
+    const buttons = root.querySelectorAll<HTMLElement>("[data-quick-action]");
     const before = lefts.current;
     const after = new Map<string, number>();
     const mode = mounted.current ? motionMode(doc) : "none";
-    for (const button of buttons) {
+    // Phase 1: read every button's computed transform and rect before mutating any animations.
+    let pending: Array<{ button: HTMLElement; from?: number }> | undefined;
+    for (let i = 0; i < buttons.length; i += 1) {
+      const button = buttons[i]!;
       const id = button.dataset.quickAction!;
       // The box includes a running glide's offset; the layout position is without it.
       const offset = translateXOf(button);
       const laidOut = button.getBoundingClientRect().left - origin - offset;
       after.set(id, laidOut);
       if (mode === "none") continue;
-      const was = before.get(id);
+      const was = before?.get(id);
       if (was === undefined) {
-        for (const running of button.getAnimations()) running.cancel();
-        trackAnimation(
-          button.animate(
-            mode === "full"
-              ? [
-                  { transform: "scale(0.4)", opacity: 0 },
-                  { transform: "scale(1)", opacity: 1 },
-                ]
-              : [{ opacity: 0 }, { opacity: 1 }],
-            {
-              duration: mode === "full" ? MOTION_MS.large : MOTION_MS.micro,
-              easing: mode === "full" ? springEasing(MOTION_SPRING, MOTION_EASE_OUT, doc) : MOTION_EASE_OUT,
-            },
-          ),
-          doc,
-        );
+        if (!pending) pending = [];
+        pending.push({ button });
         continue;
       }
       // Drawn at `was + offset` a moment ago; glide from there to the new place. Reduce Motion: no travel.
       const from = was + offset - laidOut;
       if (mode !== "full" || Math.abs(from) < 0.5) continue;
-      for (const running of button.getAnimations()) running.cancel();
-      trackAnimation(
-        button.animate([{ transform: `translateX(${from}px)` }, { transform: "translateX(0)" }], {
-          duration: MOTION_MS.standard,
-          easing: springEasing(MOTION_SPRING, MOTION_EASE_OUT, doc),
-        }),
-        doc,
-      );
+      if (!pending) pending = [];
+      pending.push({ button, from });
+    }
+    // Phase 2: cancel prior animations and launch new ones with shared easing and keyframes.
+    if (pending) {
+      const easing = mode === "full" ? springEasing(MOTION_SPRING, MOTION_EASE_OUT, doc) : MOTION_EASE_OUT;
+      const arrivalDuration = mode === "full" ? MOTION_MS.large : MOTION_MS.micro;
+      const arrivalKeyframes = mode === "full" ? FULL_ARRIVAL_KEYFRAMES : REDUCED_ARRIVAL_KEYFRAMES;
+      for (let i = 0; i < pending.length; i += 1) {
+        const { button, from } = pending[i]!;
+        const runningList = button.getAnimations();
+        for (let j = 0; j < runningList.length; j += 1) runningList[j]!.cancel();
+        if (from === undefined) {
+          trackAnimation(button.animate(arrivalKeyframes, { duration: arrivalDuration, easing }), doc);
+        } else {
+          trackAnimation(
+            button.animate([{ transform: `translateX(${from}px)` }, { transform: "translateX(0)" }], {
+              duration: MOTION_MS.standard,
+              easing,
+            }),
+            doc,
+          );
+        }
+      }
     }
     lefts.current = after;
     mounted.current = true;
     ensureVisibilityWatch(doc);
     // `key` stands for `ids`: rerun only when the icons change.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, style, host]);
+  }, [key, springs, host]);
 
   useEffect(
     () => () => {

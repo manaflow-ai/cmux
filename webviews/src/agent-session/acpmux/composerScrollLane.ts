@@ -16,6 +16,13 @@ import { growthPending } from "./composer/fieldGrowthEvent";
 
 const ACTIONS = ":scope > .acpmux-chrome-area .acpmux-composer-actions";
 const PROPERTY = "--acpmux-actions-width";
+const BOX_MUTATION_OPTIONS: MutationObserverInit = {
+  childList: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ["style"],
+};
+const CHILD_LIST_OPTIONS: MutationObserverInit = { childList: true };
 
 /** Keeps `--acpmux-actions-width` on the box around `field` in step with its actions; returns the cleanup. */
 export function followActionsWidth(field: HTMLElement): (() => void) | undefined {
@@ -88,10 +95,16 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
     typeof MutationObserver === "function"
       ? new MutationObserver((records) => {
           // The prompt's own edits (every keystroke) are not the actions'.
-          if (records.some((record) => record.target === box || !field.contains(record.target))) scheduleFollow();
+          for (let i = 0; i < records.length; i += 1) {
+            const target = records[i]!.target;
+            if (target === box || !field.contains(target)) {
+              scheduleFollow();
+              return;
+            }
+          }
         })
       : undefined;
-  mutations?.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
+  mutations?.observe(box, BOX_MUTATION_OPTIONS);
   const stopVisibility = onPageVisibilityChange((hidden) => {
     if (hidden) {
       if (mutationFrame) {
@@ -165,8 +178,6 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
     // frame while it is still pending, a few frames at most.
     // Marked, its thumb faded in under the growth and lingered after it landed (Leo, 2026-12-08: "the
     // scroll thumb flickers intermittently").
-    const pastCap = () =>
-      field.scrollHeight > field.clientHeight + 1 && !field.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE);
     if (!growthPending(field)) {
       const shouldMark = now > clientHeight + 1 && !field.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE);
       if (!shouldMark) return;
@@ -186,7 +197,9 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
           waiting = requestAnimationFrame(decide);
           return;
         }
-        if (pastCap()) markScrolling(field);
+        if (field.scrollHeight > field.clientHeight + 1 && !field.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)) {
+          markScrolling(field);
+        }
       };
       waiting = requestAnimationFrame(decide);
     };
@@ -204,8 +217,20 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
   }, doc);
   const watchedChildren = new Set<HTMLElement>();
   const watchText = () => {
+    const fieldChildren = field.children;
+    if (watchedChildren.size === 0) {
+      for (let i = 0; i < fieldChildren.length; i += 1) {
+        const child = fieldChildren[i]!;
+        if (child instanceof HTMLElement) {
+          watchedChildren.add(child);
+          observer.observe(child);
+        }
+      }
+      return;
+    }
     const live = new Set<HTMLElement>();
-    for (const child of field.children) {
+    for (let i = 0; i < fieldChildren.length; i += 1) {
+      const child = fieldChildren[i]!;
       if (child instanceof HTMLElement) live.add(child);
     }
     for (const prev of watchedChildren) {
@@ -223,7 +248,7 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
   watchText();
   // The editor mounts after the field (MarkdownField.tsx): its element is observed once it is there.
   const children = typeof MutationObserver === "function" ? new MutationObserver(watchText) : undefined;
-  children?.observe(field, { childList: true });
+  children?.observe(field, CHILD_LIST_OPTIONS);
   return () => {
     stopVisibility();
     cancelWaiting();

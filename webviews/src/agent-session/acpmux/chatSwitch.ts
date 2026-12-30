@@ -27,6 +27,18 @@ const STAGGER_MS = 16;
 const RISE_PX = 6;
 const SIDE_PX = 8;
 
+const FADE_FROM: Keyframe = { opacity: 0 };
+const FADE_TO: Keyframe = { opacity: 1 };
+const DEPTH_FROM: Keyframe = { opacity: 0, transform: "scale(0.985)" };
+const TRANSFORM_TO: Keyframe = { opacity: 1, transform: "none" };
+const RISE_FROM: Keyframe = { opacity: 0, transform: `translateY(${RISE_PX}px)` };
+const TITLE_RISE_FROM: Keyframe = { opacity: 0, transform: `translateY(${-RISE_PX / 2}px)` };
+const SIDE_FROM: Keyframe = { opacity: 0, transform: `translateX(${SIDE_PX}px)` };
+
+function compareMeasuredDesc(a: { top: number }, b: { top: number }): number {
+  return b.top - a.top;
+}
+
 export type ChatSwitchPlay = { stop(): void; readonly animations: readonly Animation[] };
 
 type Part = { element: Element; delay: number; duration: number; from: Keyframe; to: Keyframe };
@@ -44,7 +56,7 @@ function motionMode(doc: Document): "full" | "reduced" | "none" {
 }
 
 /** The rows on screen in the scroller, bottom first (the reading position settles first). */
-function visibleRows(scroller: HTMLElement): HTMLElement[] {
+function visibleRows(scroller: HTMLElement): { row: HTMLElement; top: number }[] {
   const view = scroller.getBoundingClientRect();
   const measured: { row: HTMLElement; top: number }[] = [];
   const nodes = scroller.querySelectorAll<HTMLElement>(".acpmux-row");
@@ -55,10 +67,8 @@ function visibleRows(scroller: HTMLElement): HTMLElement[] {
       measured.push({ row, top: box.top });
     }
   }
-  if (measured.length > 1) measured.sort((a, b) => b.top - a.top);
-  const rows: HTMLElement[] = [];
-  for (let i = 0; i < measured.length; i += 1) rows.push(measured[i]!.row);
-  return rows;
+  if (measured.length > 1) measured.sort(compareMeasuredDesc);
+  return measured;
 }
 
 /** The parts each arm moves, read in one pass (no layout writes until every rect is read). */
@@ -67,33 +77,17 @@ export function chatSwitchParts(scroller: HTMLElement, arm: Exclude<ChatSwitchAr
   const title = doc.querySelector(".acpmux-thread-title");
   const info = doc.querySelector("aside.acpmux-session-info .acpmux-session-info__body");
   const parts: Part[] = [];
-  const fade = (element: Element | null, delay = 0, duration: number = MOTION_MS.micro) => {
-    if (element) parts.push({ element, delay, duration, from: { opacity: 0 }, to: { opacity: 1 } });
-  };
   if (arm === "fade" || reduced) {
-    fade(scroller);
-    fade(title);
-    fade(info);
+    parts.push({ element: scroller, delay: 0, duration: MOTION_MS.micro, from: FADE_FROM, to: FADE_TO });
+    if (title) parts.push({ element: title, delay: 0, duration: MOTION_MS.micro, from: FADE_FROM, to: FADE_TO });
+    if (info) parts.push({ element: info, delay: 0, duration: MOTION_MS.micro, from: FADE_FROM, to: FADE_TO });
     return parts;
   }
   if (arm === "depth") {
     const duration = MOTION_MS.standard;
-    parts.push({
-      element: scroller,
-      delay: 0,
-      duration,
-      from: { opacity: 0, transform: "scale(0.985)" },
-      to: { opacity: 1, transform: "none" },
-    });
-    if (title) parts.push({ element: title, delay: 0, duration, from: { opacity: 0 }, to: { opacity: 1 } });
-    if (info)
-      parts.push({
-        element: info,
-        delay: 0,
-        duration,
-        from: { opacity: 0, transform: `translateX(${SIDE_PX}px)` },
-        to: { opacity: 1, transform: "none" },
-      });
+    parts.push({ element: scroller, delay: 0, duration, from: DEPTH_FROM, to: TRANSFORM_TO });
+    if (title) parts.push({ element: title, delay: 0, duration, from: FADE_FROM, to: FADE_TO });
+    if (info) parts.push({ element: info, delay: 0, duration, from: SIDE_FROM, to: TRANSFORM_TO });
     return parts;
   }
   // Stagger: the title at once, the rows from the bottom up, Session Info after the first rows.
@@ -103,29 +97,30 @@ export function chatSwitchParts(scroller: HTMLElement, arm: Exclude<ChatSwitchAr
       element: title,
       delay: 0,
       duration: MOTION_MS.micro,
-      from: { opacity: 0, transform: `translateY(${-RISE_PX / 2}px)` },
-      to: { opacity: 1, transform: "none" },
+      from: TITLE_RISE_FROM,
+      to: TRANSFORM_TO,
     });
-  visibleRows(scroller).forEach((row, index) => {
+  const rows = visibleRows(scroller);
+  for (let index = 0; index < rows.length; index += 1) {
     const delay = Math.min(index, MAX_STAGGERED_ROWS - 1) * STAGGER_MS;
     parts.push({
-      element: row,
+      element: rows[index]!.row,
       delay,
       // Every row lands on the move step's last frame, however late it started: the eighth row's
       // 112 ms start and 124 ms run ended at 236 ms, 56 ms after the first (Leo 2026-11-10: "the slow
       // animations"; 2026-11-05: "everything moves as one").
       duration: duration - delay,
-      from: { opacity: 0, transform: `translateY(${RISE_PX}px)` },
-      to: { opacity: 1, transform: "none" },
+      from: RISE_FROM,
+      to: TRANSFORM_TO,
     });
-  });
+  }
   if (info)
     parts.push({
       element: info,
       delay: STAGGER_MS * 2,
       duration: duration - STAGGER_MS,
-      from: { opacity: 0, transform: `translateX(${SIDE_PX}px)` },
-      to: { opacity: 1, transform: "none" },
+      from: SIDE_FROM,
+      to: TRANSFORM_TO,
     });
   return parts;
 }
@@ -202,16 +197,24 @@ export function playChatSwitch(
     if (stopped) return;
     stopped = true;
     clearVisibility();
-    for (const animation of animations) animation.cancel();
+    for (let i = 0; i < animations.length; i += 1) animations[i]!.cancel();
   };
   const doc = scroller.ownerDocument;
   if (animations.length > 0 && typeof doc?.addEventListener === "function") {
     stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden) stop();
     }, doc);
-    if (animations.every((animation) => animation.finished && typeof animation.finished.then === "function")) {
-      void Promise.allSettled(animations.map((animation) => animation.finished)).then(clearVisibility);
+    let allFinished = true;
+    const finishedPromises: Promise<Animation>[] = [];
+    for (let i = 0; i < animations.length; i += 1) {
+      const finished = animations[i]!.finished;
+      if (!finished || typeof finished.then !== "function") {
+        allFinished = false;
+        break;
+      }
+      finishedPromises.push(finished);
     }
+    if (allFinished) void Promise.allSettled(finishedPromises).then(clearVisibility);
   }
   return {
     animations,

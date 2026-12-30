@@ -26,8 +26,35 @@ export interface ChiefWorkPanelProps {
 const agentRank = { waiting: 0, working: 1, failed: 2, idle: 3 };
 const taskRank = { running: 0, unknown: 1, failed: 2, cancelled: 2, done: 2 };
 
+type chiefAgentRow = HomeChiefWork["agents"][number];
+type chiefTaskRow = HomeChiefWork["tasks"][number];
+
+const emptyAgents: readonly chiefAgentRow[] = [];
+const emptyTasks: readonly chiefTaskRow[] = [];
+
+function compareAgents(a: chiefAgentRow, b: chiefAgentRow): number {
+  return agentRank[a.state] - agentRank[b.state] || (a.startedAt ?? 0) - (b.startedAt ?? 0);
+}
+
+function compareActiveTasks(a: chiefTaskRow, b: chiefTaskRow): number {
+  return (
+    taskRank[a.status] - taskRank[b.status] ||
+    (a.status === "running" ? (a.startedAt ?? 0) - (b.startedAt ?? 0) : (b.endedAt ?? 0) - (a.endedAt ?? 0))
+  );
+}
+
+function compareFinishedTasks(a: chiefTaskRow, b: chiefTaskRow): number {
+  return (b.endedAt ?? 0) - (a.endedAt ?? 0);
+}
+
+function isSortedBy<T>(list: readonly T[], cmp: (a: T, b: T) => number): boolean {
+  for (let i = 1; i < list.length; i += 1) {
+    if (cmp(list[i - 1]!, list[i]!) > 0) return false;
+  }
+  return true;
+}
+
 /** A snapshot view: no timers, subscriptions or parallel copy of the Chief's work state. */
-const EMPTY_AGENTS: readonly HomeChiefWork["agents"][number][] = [];
 
 export function ChiefWorkPanel({
   snapshot,
@@ -42,47 +69,27 @@ export function ChiefWorkPanel({
   const experimentPlans = useExperimentArm(chiefPlans);
   const arm = plans ?? experimentPlans;
   const rawAgents = snapshot?.agents;
-  let agents: readonly HomeChiefWork["agents"][number][];
-  if (!rawAgents || rawAgents.length === 0) {
-    agents = EMPTY_AGENTS;
-  } else if (rawAgents.length === 1) {
-    agents = rawAgents;
-  } else {
-    let sorted = true;
-    for (let i = 1; i < rawAgents.length; i += 1) {
-      const prev = rawAgents[i - 1]!;
-      const cur = rawAgents[i]!;
-      const cmp = agentRank[prev.state] - agentRank[cur.state] || (prev.startedAt ?? 0) - (cur.startedAt ?? 0);
-      if (cmp > 0) {
-        sorted = false;
-        break;
-      }
-    }
-    agents = sorted
-      ? rawAgents
-      : rawAgents
-          .slice()
-          .sort((a, b) => agentRank[a.state] - agentRank[b.state] || (a.startedAt ?? 0) - (b.startedAt ?? 0));
-  }
+  const agents: readonly chiefAgentRow[] =
+    !rawAgents || rawAgents.length === 0
+      ? emptyAgents
+      : rawAgents.length === 1 || isSortedBy(rawAgents, compareAgents)
+        ? rawAgents
+        : rawAgents.slice().sort(compareAgents);
   const rawTasks = snapshot?.tasks;
-  const activeTasks: HomeChiefWork["tasks"][number][] = [];
-  const finishedTasks: HomeChiefWork["tasks"][number][] = [];
-  if (rawTasks) {
+  let activeTasks: readonly chiefTaskRow[] = emptyTasks;
+  let finishedTasks: readonly chiefTaskRow[] = emptyTasks;
+  if (rawTasks && rawTasks.length > 0) {
+    const active: chiefTaskRow[] = [];
+    const finished: chiefTaskRow[] = [];
     for (let i = 0; i < rawTasks.length; i += 1) {
       const task = rawTasks[i]!;
-      if (task.status === "running" || task.status === "unknown") activeTasks.push(task);
-      else finishedTasks.push(task);
+      if (task.status === "running" || task.status === "unknown") active.push(task);
+      else finished.push(task);
     }
-    if (activeTasks.length > 1) {
-      activeTasks.sort(
-        (a, b) =>
-          taskRank[a.status] - taskRank[b.status] ||
-          (a.status === "running" ? (a.startedAt ?? 0) - (b.startedAt ?? 0) : (b.endedAt ?? 0) - (a.endedAt ?? 0)),
-      );
-    }
-    if (finishedTasks.length > 1) {
-      finishedTasks.sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
-    }
+    if (active.length > 1 && !isSortedBy(active, compareActiveTasks)) active.sort(compareActiveTasks);
+    if (finished.length > 1 && !isSortedBy(finished, compareFinishedTasks)) finished.sort(compareFinishedTasks);
+    if (active.length > 0) activeTasks = active;
+    if (finished.length > 0) finishedTasks = finished;
   }
   const hasTasks = activeTasks.length > 0 || finishedTasks.length > 0;
   const commands = snapshot?.taskSources?.length === 1 && snapshot.taskSources[0] === "harness";
@@ -212,6 +219,7 @@ function PlansSection({
     if (row.plan && row.plan.total > 0) rows.push(row as HomeChiefAgent & { plan: HomeChiefPlan });
   }
   if (rows.length === 0) return null;
+  const numberFormat = intl.NumberFormat(strings.language);
   return (
     <section aria-label={t("work.plans")} className="hc-chief-work__plans">
       <h3>{t("work.plans")}</h3>
@@ -221,9 +229,9 @@ function PlansSection({
             <Mark state={row.plan.done >= row.plan.total ? "done" : row.state} />
             <div className="hc-chief-work__text">
               <span className="hc-chief-work__name">{row.name}</span>
-              <PlanLine plan={row.plan} strings={strings} look="steps" />
+              <PlanLine plan={row.plan} strings={strings} look="steps" numberFormat={numberFormat} />
             </div>
-            <span className="hc-chief-work__state">{progress(row.plan, strings)}</span>
+            <span className="hc-chief-work__state">{formatProgress(row.plan, numberFormat)}</span>
           </li>
         ))}
       </ul>
@@ -231,26 +239,36 @@ function PlansSection({
   );
 }
 
-function progress(plan: HomeChiefPlan, strings: Strings): string {
-  const fmt = intl.NumberFormat(strings.language);
+function formatProgress(plan: HomeChiefPlan, fmt: Intl.NumberFormat): string {
   return `${fmt.format(Math.min(plan.done, plan.total))}/${fmt.format(plan.total)}`;
 }
 
 /** One chat's plan: `inline` is the count and the step in progress on one line; `steps` adds a
  *  progress bar and the next step. */
-function PlanLine({ plan, strings, look }: { plan: HomeChiefPlan; strings: Strings; look: "inline" | "steps" }) {
+function PlanLine({
+  plan,
+  strings,
+  look,
+  numberFormat,
+}: {
+  plan: HomeChiefPlan;
+  strings: Strings;
+  look: "inline" | "steps";
+  numberFormat?: Intl.NumberFormat;
+}) {
   const { t } = strings;
+  const fmt = numberFormat ?? intl.NumberFormat(strings.language);
   const done = Math.min(plan.done, plan.total);
   if (look === "inline")
     return (
       <p className="hc-chief-work__plan" data-look="inline">
-        <span className="hc-chief-work__plan-count">{progress(plan, strings)}</span>
+        <span className="hc-chief-work__plan-count">{formatProgress(plan, fmt)}</span>
         {plan.current && <span className="hc-chief-work__plan-step">{plan.current}</span>}
       </p>
     );
   return (
     <div className="hc-chief-work__plan" data-look="steps">
-      <progress max={plan.total} value={done} aria-label={progress(plan, strings)} />
+      <progress max={plan.total} value={done} aria-label={formatProgress(plan, fmt)} />
       {plan.current && (
         <p>
           <span className="hc-chief-work__plan-label">{t("work.planNow")}</span> {plan.current}
