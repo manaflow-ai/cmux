@@ -41,7 +41,11 @@ pub(super) fn mint_open_token(
     op: &str,
     idempotency_key: Option<String>,
     now: Instant,
-) -> String {
+) -> Result<String, super::ApiError> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| {
+        super::ApiError::new("operation.failed", "operating system randomness unavailable")
+    })?;
     inner.open_tokens.retain(|_, t| t.expires > now);
     if inner.open_tokens.len() >= MAX_OPEN_TOKENS
         && let Some(oldest) =
@@ -49,8 +53,6 @@ pub(super) fn mint_open_token(
     {
         inner.open_tokens.remove(&oldest);
     }
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).expect("the OS random source");
     let token = super::hex_lower(&bytes);
     inner.open_tokens.insert(
         token.clone(),
@@ -61,7 +63,7 @@ pub(super) fn mint_open_token(
             expires: now + OPEN_TOKEN_TTL,
         },
     );
-    token
+    Ok(token)
 }
 
 impl Supervisor {
@@ -82,7 +84,7 @@ impl Supervisor {
         app: &str,
         now: Instant,
     ) -> Option<OpenTokenUse> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let minted = inner.open_tokens.remove(token)?;
         inner.open_tokens.retain(|_, t| t.expires > now);
         // The op must still be one of the app's openOps (the manifest may have

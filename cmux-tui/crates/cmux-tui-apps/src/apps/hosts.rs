@@ -63,7 +63,7 @@ impl Supervisor {
         }
         let preview = context.get("preview").and_then(Value::as_bool) == Some(true);
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let package = inner
                 .catalog
                 .packages
@@ -182,7 +182,7 @@ impl Supervisor {
             inner.hosts.insert(key.clone(), new_host());
             return self.spawn_locked(inner, key);
         }
-        let host = inner.hosts.get_mut(key).expect("host");
+        let Some(host) = inner.hosts.get_mut(key) else { return vec![] };
         if let Some(timer) = host.idle.take() {
             self.timers.cancel(timer);
         }
@@ -198,7 +198,7 @@ impl Supervisor {
 
     pub fn unmount(&self, client: u64, mount_id: &str) -> Result<Value, ApiError> {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let key = MountKey { client, mount_id: mount_id.to_string() };
             if !inner.mounts.contains_key(&key) {
                 return Err(ApiError::new("apps.mount.unknown", "no such mount"));
@@ -231,7 +231,7 @@ impl Supervisor {
         mut payload: Value,
         user: bool,
     ) -> Result<Value, ApiError> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = MountKey { client, mount_id: mount_id.to_string() };
         let mount = inner
             .mounts
@@ -245,7 +245,9 @@ impl Supervisor {
         if !payload.is_object() {
             payload = json!({});
         }
-        payload.as_object_mut().expect("object").remove("gesture");
+        if let Some(obj) = payload.as_object_mut() {
+            obj.remove("gesture");
+        }
         if user && !host_key.preview {
             let token = inner.gestures.mint(&host_key.app, Instant::now());
             payload.set("gesture", Value::String(token));
@@ -363,7 +365,7 @@ impl Supervisor {
                 ctx: record.context.clone(),
             });
         }
-        let host = inner.hosts.get_mut(key).expect("host record");
+        let Some(host) = inner.hosts.get_mut(key) else { return vec![] };
         for run in std::mem::take(&mut host.queued_runs) {
             run.dispatch(host, &process);
         }
@@ -471,7 +473,7 @@ impl Supervisor {
     }
 
     fn idle_fired(&self, key: &HostKey, generation: u64) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A host that became resident after its timer was armed (an
         // `onEvent` app that subscribed) is kept: the timer only ends.
         let busy =
@@ -573,7 +575,7 @@ impl Supervisor {
 
     pub(super) fn on_host_message(&self, key: &HostKey, generation: u64, message: FromHost) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if inner.hosts.get(key).is_none_or(|h| h.generation != generation) {
                 return;
             }
@@ -587,7 +589,7 @@ impl Supervisor {
     fn host_message_locked(&self, inner: &mut Inner, key: &HostKey, message: FromHost) -> Vec<Out> {
         match message {
             FromHost::Ready { .. } => {
-                let host = inner.hosts.get_mut(key).expect("host");
+                let Some(host) = inner.hosts.get_mut(key) else { return vec![] };
                 if host.state == HostState::Starting {
                     host.state = HostState::Running;
                 }
@@ -641,7 +643,7 @@ impl Supervisor {
                 vec![]
             }
             FromHost::Unsubscribe { sub } => {
-                let host = inner.hosts.get_mut(key).expect("host");
+                let Some(host) = inner.hosts.get_mut(key) else { return vec![] };
                 host.subs.remove(&sub);
                 host.streams.remove(&sub);
                 // An `onEvent` host with no subscription left may idle out.
@@ -654,7 +656,7 @@ impl Supervisor {
             FromHost::Log { level, message } => self.log_locked(inner, &key.app, &level, message),
             FromHost::State { values } => {
                 // The host caps it; checked again because the VM is untrusted.
-                let bytes = values.to_string().len();
+                let bytes = crate::json_bytes::json_bytes(&values);
                 if let Some(why) = cmux_app_host::protocol::kept_state_refusal(&values, bytes) {
                     return self.log_locked(inner, &key.app, "warn", why);
                 }
@@ -664,7 +666,7 @@ impl Supervisor {
                 vec![]
             }
             FromHost::Done { cb, ok, body } => {
-                let host = inner.hosts.get_mut(key).expect("host");
+                let Some(host) = inner.hosts.get_mut(key) else { return vec![] };
                 let Some(respond) = host.runs.remove(&cb) else { return vec![] };
                 if let Some(token) = host.run_gestures.remove(&cb) {
                     inner.gestures.revoke(&token);
@@ -673,8 +675,8 @@ impl Supervisor {
                     Ok(json!({ "value": body.get("value").cloned().unwrap_or(Value::Null) }))
                 } else {
                     Err(ApiError::new(
-                        body["code"].as_str().unwrap_or("command.failed"),
-                        body["message"].as_str().unwrap_or("command failed"),
+                        body.get("code").and_then(Value::as_str).unwrap_or("command.failed"),
+                        body.get("message").and_then(Value::as_str).unwrap_or("command failed"),
                     ))
                 };
                 let mut outs = vec![Out::Respond(respond, result)];
@@ -704,7 +706,7 @@ impl Supervisor {
         sub: u64,
         stream: String,
     ) -> Vec<Out> {
-        let host = &inner.hosts[key];
+        let Some(host) = inner.hosts.get(key) else { return vec![] };
         // An app with settings of its own hears `settings.changed` for them without
         // `settings:read`; cmux's settings still reach it only with that scope (publish checks it).
         let own_settings = stream == super::app_settings::STREAM
@@ -714,7 +716,7 @@ impl Supervisor {
         {
             return vec![];
         }
-        let host = inner.hosts.get_mut(key).expect("host");
+        let Some(host) = inner.hosts.get_mut(key) else { return vec![] };
         let inventory = stream == super::subscriptions::INVENTORY_STREAM;
         let typing = stream == super::subscriptions::TERMINAL_INPUT_STREAM;
         let liveness = Out::StreamLiveness { key: key.clone(), sub, stream: stream.clone() };
@@ -759,7 +761,7 @@ impl Supervisor {
 
     pub(super) fn on_host_exit(&self, key: &HostKey, generation: u64, exit: Exit) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(host) = inner.hosts.get_mut(key).filter(|h| h.generation == generation) else {
                 return;
             };
@@ -816,7 +818,7 @@ impl Supervisor {
         if healthy && let Some(ladder) = inner.ladders.get_mut(&key.app) {
             ladder.healthy();
         }
-        let host = inner.hosts.get_mut(key).expect("host");
+        let Some(host) = inner.hosts.get_mut(key) else { return vec![] };
         // State that may have broken the script is not handed to the next host.
         host.kept_state = None;
         if healthy {
@@ -843,7 +845,7 @@ impl Supervisor {
 
     fn restart_fired(&self, key: &HostKey, generation: u64) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(host) = inner.hosts.get(key) else { return };
             if host.generation != generation || host.state != HostState::Waiting {
                 return;
@@ -900,7 +902,7 @@ impl Supervisor {
         if stream == super::subscriptions::INVENTORY_STREAM {
             return;
         }
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.signals_pushed_locked(&inner, stream);
         Self::publish_stream_locked(&inner, stream, body);
     }

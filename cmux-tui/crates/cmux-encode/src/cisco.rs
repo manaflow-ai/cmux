@@ -126,7 +126,7 @@ pub fn install_with(
     }
     let mut library = Vec::new();
     bzip2::read::BzDecoder::new(compressed.as_slice())
-        .take(MAX_LIBRARY_BYTES as u64 + 1)
+        .take((MAX_LIBRARY_BYTES as u64).saturating_add(1))
         .read_to_end(&mut library)
         .map_err(InstallError::Decompress)?;
     if library.len() > MAX_LIBRARY_BYTES {
@@ -207,7 +207,7 @@ fn download(url: &str) -> Result<Vec<u8>, InstallError> {
     tls.write_all(request.as_bytes()).map_err(|e| fail("request", &e))?;
     let mut raw = Vec::new();
     let limit = (MAX_COMPRESSED_BYTES + MAX_HEADER_BYTES + 4) as u64;
-    match (&mut tls).take(limit + 1).read_to_end(&mut raw) {
+    match (&mut tls).take(limit.saturating_add(1)).read_to_end(&mut raw) {
         Ok(_) => {}
         // A server that closes without close_notify: the Content-Length
         // check in parse_response decides whether the body is complete.
@@ -236,13 +236,14 @@ fn split_url(url: &str) -> Option<(&str, &str)> {
 /// `Transfer-Encoding`, and exactly `Content-Length` bytes when given.
 fn parse_response(raw: &[u8]) -> Result<Vec<u8>, InstallError> {
     let bad = |why: &str| InstallError::Download(why.to_owned());
-    let window = &raw[..raw.len().min(MAX_HEADER_BYTES + 4)];
+    let window = raw.get(..raw.len().min(MAX_HEADER_BYTES + 4)).unwrap_or(raw);
     let end = window
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .ok_or_else(|| bad("no HTTP header within the size limit"))?;
-    let head = std::str::from_utf8(&raw[..end]).map_err(|_| bad("header is not text"))?;
-    let body = &raw[end + 4..];
+    let head = std::str::from_utf8(raw.get(..end).unwrap_or_default())
+        .map_err(|_| bad("header is not text"))?;
+    let body = raw.get(end.saturating_add(4)..).unwrap_or_default();
     if body.len() > MAX_COMPRESSED_BYTES {
         return Err(InstallError::TooLarge);
     }
