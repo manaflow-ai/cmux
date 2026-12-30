@@ -71,7 +71,6 @@ pub fn require_unix_peer_uid(
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn peer_uid_of(fd: std::os::fd::RawFd) -> io::Result<u32> {
     use std::mem::{size_of, zeroed};
-
     // SAFETY: ucred is plain data and all-zero is a valid value.
     let mut credentials = unsafe { zeroed::<libc::ucred>() };
     let mut length =
