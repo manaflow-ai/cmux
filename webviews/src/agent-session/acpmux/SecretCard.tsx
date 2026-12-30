@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { useT } from "./i18n";
 import type { AcpmuxSecretAsk } from "./model";
 import { useSessionScopedState } from "./useSessionScopedState";
@@ -33,7 +33,7 @@ export function SecretCard({
       mounted.current = false;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     request.current += 1;
     inFlight.current = false;
   }, [ask.secretId]);

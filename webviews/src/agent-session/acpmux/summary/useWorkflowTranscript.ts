@@ -28,11 +28,11 @@ export function useWorkflowTranscript(
   }, [read]);
   const request = useMemo(() => workflowPaneRequest(id), [id]);
   const [active, setActive] = useState<WorkflowTranscript>();
+  if ((!enabled || !request || request.sessionId !== sessionId) && active !== undefined) {
+    setActive(undefined);
+  }
   useEffect(() => {
-    if (!enabled || !request || request.sessionId !== sessionId) {
-      setActive(undefined);
-      return;
-    }
+    if (!enabled || !request || request.sessionId !== sessionId) return;
     const next = new WorkflowTranscript(request, (params) => readRef.current(params), redraw);
     setActive(next);
     return () => next.dispose();
@@ -121,11 +121,11 @@ export function useSubagentTranscript(
     [paneId, sessionId, agentId, read],
   );
   const [active, setActive] = useState<WorkflowTranscript>();
+  if ((!request || !paneId || !read) && active !== undefined) {
+    setActive(undefined);
+  }
   useEffect(() => {
-    if (!request || !paneId || !read) {
-      setActive(undefined);
-      return;
-    }
+    if (!request || !paneId || !read) return;
     const next = new WorkflowTranscript(request, (params) => read(params), redraw, paneId);
     setActive(next);
     return () => next.dispose();

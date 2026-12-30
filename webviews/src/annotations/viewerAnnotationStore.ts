@@ -2,7 +2,7 @@
 // diff). The chat holds the annotations: its list comes from the host. A change made here shows at
 // once and stays pending until the chat's echo agrees, so a stale echo never undoes it. One store per
 // page, made with the page's own check of an annotation (`accept`).
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import type { AnnotationOverlayStore, OverlayCandidate, OverlayEditing } from "./AnnotationOverlay";
 
 /** A viewer annotation as the chat's draft keeps it (acpmux annotationModel `ResponseAnnotation`). */
@@ -254,14 +254,17 @@ export function useViewerOverlayStore<
   const annotations = useSyncExternalStore(store.subscribe, store.now, store.now);
   const [editing, setEditing] = useState<OverlayEditing>();
   const [focusTick, setFocusTick] = useState(0);
-  // An annotation that left (sent or removed in the chat) closes its editor.
-  useEffect(() => {
-    if (!editing) return;
+  // An annotation that left (sent or removed in the chat) closes its editor synchronously on frame 0.
+  if (editing) {
+    let stillPresent = false;
     for (let i = 0; i < annotations.length; i += 1) {
-      if (annotations[i]!.id === editing.id) return;
+      if (annotations[i]!.id === editing.id) {
+        stillPresent = true;
+        break;
+      }
     }
-    setEditing(undefined);
-  }, [annotations, editing]);
+    if (!stillPresent) setEditing(undefined);
+  }
 
   const put = (annotation: A) => {
     store.change(annotation.id, annotation);
