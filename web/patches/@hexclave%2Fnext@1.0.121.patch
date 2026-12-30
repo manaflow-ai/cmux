@@ -1,3 +1,29 @@
+diff --git a/dist/components-page/account-settings.js b/dist/components-page/account-settings.js
+index 585cbbacb3af55f7e9a6dcdb2c11a28a08d1f0b8..7b63868bc8b3a7481c412518d738c951bc8a5081 100644
+--- a/dist/components-page/account-settings.js
++++ b/dist/components-page/account-settings.js
+@@ -46,6 +46,7 @@ function AccountSettings(props) {
+ 	} : userFromHook;
+ 	const project = props.mockProject || projectFromHook;
+ 	const teams = user?.useTeams() || [];
++	const listedTeams = teams.filter((team) => team.clientReadOnlyMetadata?.cmuxVmPersonalTenant !== true);
+ 	user?.useBilling();
+ 	const teamsById = (0, react.useMemo)(() => teams, [(0, react.useMemo)(() => teams.map((team) => team.id).join("|"), [teams])]);
+ 	const userRef = (0, react.useRef)(userFromHook ?? null);
+@@ -178,11 +179,11 @@ function AccountSettings(props) {
+ 						})(),
+ 						content: item.content
+ 					})) || [],
+-					...teams.length > 0 || project.config.clientTeamCreationEnabled ? [{
++					...listedTeams.length > 0 || project.config.clientTeamCreationEnabled ? [{
+ 						title: t("Teams"),
+ 						type: "divider"
+ 					}] : [],
+-					...teams.map((team) => ({
++					...listedTeams.map((team) => ({
+ 						title: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+ 							className: "flex gap-2 items-center w-full",
+ 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(___components_team_icon_js.TeamIcon, { team }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_hexclave_ui.Typography, {
 diff --git a/dist/components/credential-sign-up.js b/dist/components/credential-sign-up.js
 index 56a74bf9419e1c0cdc5324918d351f937e82eb9f..bbecb001f029102c646fdbc58e18b2550f9a7a07 100644
 --- a/dist/components/credential-sign-up.js
@@ -92,6 +118,32 @@ index 537734d109b622f8fa4981b29fc5f43ad106f180..5a0cdaebc7f15f721182a3b7161df798
  }
  //#endregion
  exports.SsrScript = SsrScript;
+diff --git a/dist/esm/components-page/account-settings.js b/dist/esm/components-page/account-settings.js
+index 77293477f86658fc2fcf84b68cde5999e4409b87..2f71cb79d93eeb1c4600fa8e1b96755b9ae2db93 100644
+--- a/dist/esm/components-page/account-settings.js
++++ b/dist/esm/components-page/account-settings.js
+@@ -43,6 +43,7 @@ function AccountSettings(props) {
+ 	} : userFromHook;
+ 	const project = props.mockProject || projectFromHook;
+ 	const teams = user?.useTeams() || [];
++	const listedTeams = teams.filter((team) => team.clientReadOnlyMetadata?.cmuxVmPersonalTenant !== true);
+ 	user?.useBilling();
+ 	const teamsById = useMemo(() => teams, [useMemo(() => teams.map((team) => team.id).join("|"), [teams])]);
+ 	const userRef = useRef(userFromHook ?? null);
+@@ -175,11 +176,11 @@ function AccountSettings(props) {
+ 						})(),
+ 						content: item.content
+ 					})) || [],
+-					...teams.length > 0 || project.config.clientTeamCreationEnabled ? [{
++					...listedTeams.length > 0 || project.config.clientTeamCreationEnabled ? [{
+ 						title: t("Teams"),
+ 						type: "divider"
+ 					}] : [],
+-					...teams.map((team) => ({
++					...listedTeams.map((team) => ({
+ 						title: /* @__PURE__ */ jsxs("div", {
+ 							className: "flex gap-2 items-center w-full",
+ 							children: [/* @__PURE__ */ jsx(TeamIcon, { team }), /* @__PURE__ */ jsx(Typography, {
 diff --git a/dist/esm/components/credential-sign-up.js b/dist/esm/components/credential-sign-up.js
 index 5d725553ccf9851cc7809ef2809f1860df677b5d..070b11390666a50d05eb1f88a4c651c9092f9a49 100644
 --- a/dist/esm/components/credential-sign-up.js
