@@ -6173,7 +6173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         commandPaletteWindowStore.markOpenRequested(windowId, now: ProcessInfo.processInfo.systemUptime)
     }
 
-    private func postCommandPaletteRequest(
+    func postCommandPaletteRequest(
         kind: CommandPaletteRequestKind,
         preferredWindow: NSWindow?,
         source: String,
@@ -15512,6 +15512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 return false
             }
         }
+        if routeFindTmuxWindowShortcut(event: event, targetWindow: commandPaletteTargetWindow ?? event.window ?? shortcutRoutingActiveWindow) { return true }
 
         let globalSearchShortcut = globalSearchShortcutForRouting()
         let matchesGlobalSearchShortcut = matchGlobalSearchShortcut(
@@ -17038,7 +17039,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         )
         return accepted ? .acceptedMutation : .rejected
     }
-
 
     func shouldSuppressSplitShortcutForTransientTerminalFocusState(
         direction: SplitDirection? = nil,
