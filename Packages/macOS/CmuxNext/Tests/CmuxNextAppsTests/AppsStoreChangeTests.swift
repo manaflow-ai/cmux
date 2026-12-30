@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextPages
 import CmuxNextSettings
 import Testing
+import CmuxNextApps
 
 /// `cmux apps install|remove` (AppsStoreChange) through the App Store's confirming provider: the
 /// consent card names the app and the deploy target, a decline changes nothing, and only an

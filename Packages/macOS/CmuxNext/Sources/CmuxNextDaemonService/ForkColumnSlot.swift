@@ -1,10 +1,12 @@
+public import CmuxNextDaemon
+
 /// Where a new strip column for a fork of a chat opens, beside the chat's column `own`.
 ///
 /// The daemon inserts a new column after a named column (`move-tab-to-column`'s
 /// `afterColumn`). Right of the chat is after its own column. Left of the chat is after the
 /// column before it; with none (the chat's column is first) or a docked one before it, the new
 /// column goes after the chat's and the chat's column then moves right past it (`move-column`).
-public enum ForkColumnSlot: Equatable, Sendable {
+public nonisolated enum ForkColumnSlot: Equatable, Sendable {
     /// Insert after this column; nil lets the daemon place it (after the last column).
     case after(ColumnID?)
     /// Insert after `own`, then move `own`'s column one place right.
