@@ -1,7 +1,8 @@
 public import Foundation
+public import CmuxNextSignposts
 
 /// A ``ScrollFrameTiming`` that records nothing: the default of a dispatch context a test or a tool makes.
-public struct NoScrollFrameTiming: ScrollFrameTiming {
+public nonisolated struct NoScrollFrameTiming: ScrollFrameTiming {
     /// A timing that records nothing.
     public init() {}
 

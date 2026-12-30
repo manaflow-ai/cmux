@@ -1,4 +1,5 @@
 public import Foundation
+public import CmuxNextBrowserCore
 
 /// Reads new messages from Mail.app over Apple Events, through `osascript` (JXA)
 /// (plans/cmux-next/email-verification-autofill/DESIGN.md "Email sources"). The first read
