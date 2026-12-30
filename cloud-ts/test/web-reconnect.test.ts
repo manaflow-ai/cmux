@@ -398,6 +398,60 @@ for (const mode of ["live", "cached", "legacy"]) {
   });
 }
 
+for (const cached of [false, true]) {
+  test(`Stop crosses a queued prompt and another tab's steer on an unnamed turn (cached: ${cached})`, () => {
+    const p = page();
+    p.snapshot([]);
+    // An unrelated unconfirmed send is visible here but omitted from the cache.
+    p.store.prompt(thread.id, "unconfirmed");
+    p.snapshot([
+      user, record(2, { t: "turn_start" }),
+      record(3, { t: "tool", id: "tool", title: "Build", status: "pending" }),
+      record(4, { t: "question", id: "q", message: "Which port?", fields: [] }),
+      record(5, { t: "permission", id: "r", title: "Run?", options: [] }),
+      record(6, { t: "user", id: "p2", text: "later" }),
+      record(7, { t: "queue", items: [{ id: "p2", text: "later" }] }),
+      record(8, { t: "user", id: "s", text: "adjust", steer: true }),
+    ], 8, "working");
+    if (cached) p.store.close(thread.id);
+    else p.reconnect();
+    const a = cached ? page(p.cache) : p;
+    expect(a.wire.at(-1)).toEqual({ op: "sub", threadId: thread.id, since: 8 });
+    expect(a.view().queue).toEqual([{ id: "p2", text: "later" }]);
+    expect(a.view().items.slice(-4)).toMatchObject([{ status: "pending" }, { stale: false }, { stale: false }, { id: "s" }]);
+    a.snapshot([
+      record(9, { t: "queue", items: [] }), record(10, { t: "turn_end", stop: "cancelled" }),
+      record(11, { t: "status", status: "idle" }),
+    ]);
+    const saved = page(a.cache);
+    expect(saved.view()).toMatchObject({ busy: false, queue: [], items: [
+      { id: "p1" }, { id: "tool", status: "failed" }, { id: "q", stale: true }, { id: "r", stale: true },
+      { id: "s" }, { k: "stop", stop: "cancelled" },
+    ] });
+    expect(a.view().items.slice(cached ? 0 : 1)).toEqual(saved.view().items);
+    expect(a.view().busy).toBe(!cached);
+    if (!cached) expect(a.view().items[0]).toMatchObject({ text: "unconfirmed", pending: true, unconfirmed: true });
+    expect(a.wire.filter((m) => m.op === "prompt")).toHaveLength(cached ? 0 : 1);
+  });
+}
+
+test("a late named end cannot finish a newer unnamed turn or carry its cards across starts", () => {
+  const p = page();
+  p.snapshot([
+    user, record(2, { t: "turn_start", id: "p1" }),
+    record(3, { t: "question", id: "old", message: "Earlier?", fields: [] }),
+    record(4, { t: "turn_start" }),
+    record(5, { t: "tool", id: "new", title: "Build", status: "running" }),
+    record(6, { t: "permission", id: "r", title: "Run?", options: [] }),
+  ], 6, "working");
+  p.event(record(7, { t: "turn_end", id: "p1", stop: "cancelled" }));
+  expect(p.view().items).toMatchObject([{ id: "p1" }, { id: "old", stale: false }, { id: "new", status: "running" }, { id: "r", stale: false }]);
+  p.snapshot([record(8, { t: "turn_end", stop: "end_turn" })]);
+  expect(p.view()).toMatchObject({ busy: false, items: [
+    { id: "p1" }, { id: "old", stale: false }, { id: "new", status: "done" }, { id: "r", stale: true },
+  ] });
+});
+
 test("a steer does not end an open question, and only the owning turn can close it", () => {
   const p = page();
   p.snapshot([user, record(2, { t: "turn_start", id: "p1" }),
