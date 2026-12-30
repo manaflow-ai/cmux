@@ -36,6 +36,7 @@ says that the broker refused the read, with the broker's words: it is not a free
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import re
 import subprocess
@@ -295,21 +296,31 @@ def open_freezes(repo: str, issues_file: str | None = None, graphql_first: bool 
                 if refusal is None:
                     raise
                 raise BrokerRefused(refusal) from None
-    freezes = []
-    for issue in issues:
-        if "pull_request" in issue:
-            continue
+    live_issues = [issue for issue in issues if "pull_request" not in issue]
+
+    def _hydrate(issue: dict) -> Freeze:
         freeze = parse_issue(issue)
         if issues_file is not None:
             labeler, role = issue.get("labeled_by"), issue.get("labeler_role")
             labeled_at, edited_at = issue.get("labeled_at"), issue.get("last_edited_at")
         else:
-            labeler, labeled_at = last_labeler(
-                gh_items(f"repos/{repo}/issues/{freeze.number}/events"), LABEL)
-            role = repo_role(repo, labeler) if labeler else None
-            edited_at = last_edited(repo, freeze.number)
+            def _events_and_role() -> tuple[str | None, str | None, str | None]:
+                who, when = last_labeler(gh_items(f"repos/{repo}/issues/{freeze.number}/events"), LABEL)
+                return who, when, (repo_role(repo, who) if who else None)
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as subpool:
+                ev_fut = subpool.submit(_events_and_role)
+                ed_fut = subpool.submit(last_edited, repo, freeze.number)
+                labeler, labeled_at, role = ev_fut.result()
+                edited_at = ed_fut.result()
         check_authority(freeze, labeler, role, labeled_at, edited_at)
-        freezes.append(freeze)
+        return freeze
+
+    if issues_file is None and len(live_issues) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(live_issues))) as pool:
+            freezes = [fut.result() for fut in [pool.submit(_hydrate, issue) for issue in live_issues]]
+    else:
+        freezes = [_hydrate(issue) for issue in live_issues]
     return freezes
 
 
@@ -379,37 +390,57 @@ def main(argv: list[str] | None = None) -> int:
                 print(describe(freeze, now))
             return 0
         if args.mode == "expire":
+            to_close: list[tuple[Freeze, str, datetime]] = []
             for freeze in freezes:
                 lapsed = lapsed_at(freeze, now)
                 if lapsed is None:
                     continue
                 state = "lapsed" if not freeze.problems else "isn't active (" + "; ".join(freeze.problems) + ") and is past"
                 print(f"closing #{freeze.number}: {state} {lapsed:%Y-%m-%d %H:%MZ}")
-                if not args.dry_run:
+                to_close.append((freeze, state, lapsed))
+            if not args.dry_run and to_close:
+                def _close_one(item: tuple[Freeze, str, datetime]) -> None:
+                    freeze, state, lapsed = item
                     gh("issue", "close", str(freeze.number), "--repo", args.repo, "--comment",
                        f"This freeze {state} {lapsed:%Y-%m-%d %H:%MZ} and no longer blocks merges. "
                        f"Open a new `{LABEL}` issue to freeze again (docs/ci/merge-freeze.md).")
+
+                if len(to_close) > 1:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(to_close))) as pool:
+                        for fut in [pool.submit(_close_one, item) for item in to_close]:
+                            fut.result()
+                else:
+                    _close_one(to_close[0])
             return 0
         if not freezes:
             # No freeze is open, so nothing can block: one read for the common case.
             return 0
+        need_events = any(f.active(now) for f in freezes)
         if args.files:
             with open(args.files) as handle:
                 files = [line.strip() for line in handle if line.strip()]
+            events = (read_json_list(args.events_file) if args.events_file is not None
+                      else gh_items(f"repos/{args.repo}/issues/{args.pr}/events")) if need_events else None
         else:
             # Both ends of a rename: moving a file out of a frozen directory touches it too.
+            # Keep files pagination first so an over-cap list (> MAX_PAGES) fails before any extra API calls.
             entries = gh_items(f"repos/{args.repo}/pulls/{args.pr}/files")
             files = [e["filename"] for e in entries] + [e["previous_filename"] for e in entries
                                                         if e.get("previous_filename")]
+            # Overlap the changed_files count check with live PR events lookup when both are needed.
+            if need_events and args.events_file is None:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    pr_fut = pool.submit(gh, "api", f"repos/{args.repo}/pulls/{args.pr}")
+                    events_fut = pool.submit(gh_items, f"repos/{args.repo}/issues/{args.pr}/events")
+                    expected = json.loads(pr_fut.result()).get("changed_files")
+                    events = events_fut.result()
+            else:
+                expected = json.loads(gh("api", f"repos/{args.repo}/pulls/{args.pr}")).get("changed_files")
+                events = read_json_list(args.events_file) if need_events else None
             # The files API stops at 3000 files; an incomplete list can't clear a freeze.
-            expected = json.loads(gh("api", f"repos/{args.repo}/pulls/{args.pr}")).get("changed_files")
             if expected is not None and len(entries) < expected:
                 raise ValueError(f"GitHub listed {len(entries)} of {expected} changed files")
-        labeler = None
-        if any(f.active(now) for f in freezes):
-            events = (read_json_list(args.events_file) if args.events_file is not None
-                      else gh_items(f"repos/{args.repo}/issues/{args.pr}/events"))
-            labeler = ok_labeler(events)
+        labeler = ok_labeler(events) if events is not None else None
     except BrokerRefused as refusal:
         # Fail closed, as any unread freeze list does, but name the cause: nothing here says a freeze exists.
         target = f"{args.repo}#{args.pr}" if args.mode == "check" else args.repo

@@ -10,6 +10,7 @@ Two checks, both pure over fetched JSON:
 """
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import re
@@ -146,12 +147,24 @@ def main(argv: list[str]) -> int:
     bad = static_findings() if mode == "static" else []
     if mode == "live":
         repo = os.environ.get("REPO", "manaflow-ai/cmux")
-        bad += required_findings({b: _gh(f"repos/{repo}/rules/branches/{b}") for b in ("main", "feat-cmux-next")})
+        branches = ("main", "feat-cmux-next")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(branches) + 1) as pool:
+            rule_futs = {b: pool.submit(_gh, f"repos/{repo}/rules/branches/{b}") for b in branches}
+            pulls_fut = pool.submit(_gh, f"repos/{repo}/pulls?state=open&per_page=100")
+            rules_by_branch = {b: rule_futs[b].result() for b in branches}
+            pulls = pulls_fut.result()
+        bad += required_findings(rules_by_branch)
         n = int(os.environ.get("HUMAN_PR_SAMPLE", "15"))
-        prs = [p for p in _gh(f"repos/{repo}/pulls?state=open&per_page=100")
+        prs = [p for p in pulls
                if not pr_author.is_agent(p["user"]["login"], p["user"]["type"], p["head"]["ref"])][:n]
-        for p in prs:
-            bad += head_findings(p, _gh(f"repos/{repo}/commits/{p['head']['sha']}/status").get("statuses") or [])
+        if len(prs) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(prs))) as pool:
+                status_futs = [pool.submit(_gh, f"repos/{repo}/commits/{p['head']['sha']}/status") for p in prs]
+                statuses_list = [fut.result() for fut in status_futs]
+        else:
+            statuses_list = [_gh(f"repos/{repo}/commits/{p['head']['sha']}/status") for p in prs]
+        for p, combined in zip(prs, statuses_list):
+            bad += head_findings(p, combined.get("statuses") or [])
     for line in bad:
         print(line)
     print(f"human gate detector ({mode}): {len(bad)} finding(s)")

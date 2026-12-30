@@ -41,6 +41,7 @@ Needs gh with GH_TOKEN (actions: write). Exit 0 once the arguments read: its fin
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import importlib.util
 import json
@@ -275,10 +276,19 @@ class Api:
 
     def runs(self) -> list[dict[str, Any]]:
         """nightly.yml's unfinished runs on nightly-next: holders and the runs pending on their groups."""
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(STATUSES)) as pool:
+            futs = [
+                pool.submit(
+                    self.listing,
+                    f"actions/workflows/{WORKFLOW}/runs?branch={BRANCH}&status={status}",
+                    "workflow_runs",
+                )
+                for status in STATUSES
+            ]
+            batches = [fut.result() for fut in futs]
         found: dict[Any, dict[str, Any]] = {}
-        for status in STATUSES:
-            for run in self.listing(f"actions/workflows/{WORKFLOW}/runs?branch={BRANCH}&status={status}",
-                                    "workflow_runs"):
+        for batch in batches:
+            for run in batch:
                 found[run.get("id")] = run
         return list(found.values())
 
@@ -340,7 +350,10 @@ def sweep(rules: ModuleType, api: Api, *, dry_run: bool, log: Callable[[str], No
         log(f"::warning title=nightly-next supersede::{message}")
 
     try:
-        tip, runs = api.tip(), api.runs()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            tip_fut = pool.submit(api.tip)
+            runs_fut = pool.submit(api.runs)
+            tip, runs = tip_fut.result(), runs_fut.result()
     except Unreadable as why:
         warn(f"the nightly-next runs could not be read ({why}); nothing cancelled")
         return None
@@ -370,9 +383,15 @@ def sweep(rules: ModuleType, api: Api, *, dry_run: bool, log: Callable[[str], No
         # Everything once more, the run's own jobs last, right before the cancel: a build that started, a tip
         # that moved, a waiter that went, or a pull request opened at its head keeps the run.
         try:
-            prs = api.open_prs_at(str(listed.get("head_sha") or ""))
-            fresh_tip, fresh_runs = api.tip(), api.runs()
-            current = api.run(run_id)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                prs_fut = pool.submit(api.open_prs_at, str(listed.get("head_sha") or ""))
+                tip_fut = pool.submit(api.tip)
+                runs_fut = pool.submit(api.runs)
+                cur_fut = pool.submit(api.run, run_id)
+                prs = prs_fut.result()
+                fresh_tip = tip_fut.result()
+                fresh_runs = runs_fut.result()
+                current = cur_fut.result()
             ok, why, _ = judge(rules, api, current, fresh_runs, fresh_tip, clock())
             last = api.jobs(run_id) if ok else None
         except Unreadable as error:

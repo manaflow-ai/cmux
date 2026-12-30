@@ -18,6 +18,7 @@ Only PRs from this repository's own branches: the build is signed with the team'
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import dataclasses
 import datetime as dt
 import json
@@ -180,16 +181,22 @@ def read_prs(numbers: list[int] | None) -> list[PullRequest]:
                              "-f", f"q=repo:{REPO} is:pr is:open label:{LABEL} base:{BASE}"))
         nodes = data["data"]["search"]["nodes"]
     else:
-        nodes = []
-        for n in numbers:
-            query = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){%s}}}"
-                     % PR_FIELDS)
+        query = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){%s}}}"
+                 % PR_FIELDS)
+
+        def _fetch_pr(n: int) -> dict:
             data = json.loads(gh("api", "graphql", "-f", f"query={query}", "-f", f"o={owner}", "-f", f"r={name}",
                                  "-F", f"n={n}"))
             node = data["data"]["repository"]["pullRequest"]
             if node is None:
                 raise SystemExit(f"yolo: #{n} is not a pull request in {REPO}")
-            nodes.append(node)
+            return node
+
+        if len(numbers) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(numbers))) as pool:
+                nodes = [fut.result() for fut in [pool.submit(_fetch_pr, n) for n in numbers]]
+        else:
+            nodes = [_fetch_pr(n) for n in numbers]
     return [PullRequest(number=n["number"], title=n["title"], sha=n["headRefOid"],
                         cross_repo=bool(n["isCrossRepository"]), state=n["state"]) for n in nodes if n]
 
@@ -214,26 +221,40 @@ def prune(now: dt.datetime) -> list[str]:
         refs = json.loads(gh("api", f"repos/{REPO}/git/matching-refs/heads/{PREFIX}"))
     except (subprocess.CalledProcessError, json.JSONDecodeError):
         return []
-    gone = []
-    for r in refs:
-        ref = r.get("ref", "")
-        if expired(ref, now):
-            try:
-                gh("api", "-X", "DELETE", f"repos/{REPO}/git/{ref}")
-                gone.append(ref)
-            except subprocess.CalledProcessError:
-                pass
-    return gone
+    expired_refs = [r.get("ref", "") for r in refs if expired(r.get("ref", ""), now)]
+
+    def _delete_ref(ref: str) -> str | None:
+        try:
+            gh("api", "-X", "DELETE", f"repos/{REPO}/git/{ref}")
+            return ref
+        except subprocess.CalledProcessError:
+            return None
+
+    if len(expired_refs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(expired_refs))) as pool:
+            deleted = [fut.result() for fut in [pool.submit(_delete_ref, ref) for ref in expired_refs]]
+    else:
+        deleted = [_delete_ref(ref) for ref in expired_refs]
+    return [ref for ref in deleted if ref is not None]
 
 
 def tell_dropped(dropped: list[tuple[PullRequest, str]], run_url: str) -> None:
-    for pr, why in dropped:
+    def _comment(item: tuple[PullRequest, str]) -> None:
+        pr, why = item
         try:
             gh("pr", "comment", str(pr.number), "-R", REPO,
                "--body", f"iPhone YOLO build left this PR out: it {why}. Merge {BASE} into it and relabel "
                          f"`{LABEL}` (or dispatch the build again) to put it in. Run: {run_url}")
         except subprocess.CalledProcessError as error:
             print(f"yolo: could not comment on #{pr.number}: {error.stderr.strip()[-200:]}", file=sys.stderr)
+
+    if len(dropped) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(dropped))) as pool:
+            for fut in [pool.submit(_comment, item) for item in dropped]:
+                fut.result()
+    else:
+        for item in dropped:
+            _comment(item)
 
 
 def cmd_run(prs_text: str, dry_run: bool) -> int:
@@ -249,15 +270,22 @@ def cmd_run(prs_text: str, dry_run: bool) -> int:
     stack = build_stack(base, take)
     now = dt.datetime.now(dt.timezone.utc)
     branch = branch_name(now)
+    run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{REPO}/actions/runs/" \
+              f"{os.environ.get('GITHUB_RUN_ID', '0')}"
     dispatched = False
     if stack.included and not dry_run:
         push_branch(branch, base, stack.head)
         dispatch_builder(stack.head, base)
         dispatched = True
-        prune(now)
-    run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{REPO}/actions/runs/" \
-              f"{os.environ.get('GITHUB_RUN_ID', '0')}"
-    if not dry_run:
+        if stack.dropped:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                prune_fut = pool.submit(prune, now)
+                tell_fut = pool.submit(tell_dropped, stack.dropped, run_url)
+                prune_fut.result()
+                tell_fut.result()
+        else:
+            prune(now)
+    elif not dry_run and stack.dropped:
         tell_dropped(stack.dropped, run_url)
     text = summary(stack, branch, dispatched, refused)
     print(text)

@@ -13,6 +13,7 @@ xcode-pins.txt names for its own macOS major (`sw_vers -productVersion`, or --ma
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -73,28 +74,51 @@ def macos_major() -> str:
     return result.stdout.strip().split(".")[0]
 
 
-def off_pin(pins: set[str], applications_dir: Path) -> list[str]:
+def _installed_versions(applications_dir: Path) -> dict[Path, str | None]:
+    """Probe each distinct installed Xcode*.app once, concurrently, reusing resolved targets across symlinks."""
+    apps = sorted(applications_dir.glob("Xcode*.app"))
+    if not apps:
+        return {}
+    by_real: dict[Path, list[Path]] = {}
+    for app in apps:
+        by_real.setdefault(app.resolve(), []).append(app)
+    unique_apps = [group[0] for group in by_real.values()]
+    if len(unique_apps) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(unique_apps))) as pool:
+            versions = [fut.result() for fut in [pool.submit(version, app) for app in unique_apps]]
+    else:
+        versions = [version(unique_apps[0])]
+    installed: dict[Path, str | None] = {}
+    for group, found in zip(by_real.values(), versions):
+        for app in group:
+            installed[app] = found
+    return installed
+
+
+def off_pin(pins: set[str], applications_dir: Path, *, installed: dict[Path, str | None] | None = None) -> list[str]:
     """Every installed Xcode whose version is not a pool pin (a symlink to a pinned app is the same app)."""
     errors: list[str] = []
     pin_text = ", ".join(sorted(pins))
+    versions = installed if installed is not None else _installed_versions(applications_dir)
     seen: set[Path] = set()
     for app in sorted(applications_dir.glob("Xcode*.app")):
         real = app.resolve()
         if real in seen:
             continue
         seen.add(real)
-        found = version(app)
+        found = versions[app] if app in versions else version(app)
         if found not in pins:
             errors.append(f"{app} is Xcode {found or 'unknown'}, off the fleet pin {pin_text}; "
                           "remove it after this host's first green job on the pin")
     return errors
 
 
-def audit(pins: set[str], apps: dict[str, str], applications_dir: Path) -> list[str]:
+def audit(pins: set[str], apps: dict[str, str], applications_dir: Path, *,
+          installed: dict[Path, str | None] | None = None) -> list[str]:
     errors: list[str] = []
-    installed = {app: version(app) for app in sorted(applications_dir.glob("Xcode*.app"))}
+    versions = installed if installed is not None else _installed_versions(applications_dir)
     for pin in sorted(pins):
-        if pin not in installed.values():
+        if pin not in versions.values():
             errors.append(f"pool pin Xcode {pin} is missing")
     for name, path in sorted(apps.items()):
         app = Path(path)
@@ -102,7 +126,7 @@ def audit(pins: set[str], apps: dict[str, str], applications_dir: Path) -> list[
         if not expected:
             errors.append(f"{name}={path} must name Xcode_<version>.app")
             continue
-        found = installed.get(app)
+        found = versions.get(app)
         if found is None:
             found = version(app)
         if found != expected.group(1):
@@ -138,9 +162,10 @@ def main(argv: list[str] | None = None) -> int:
             apps[name] = path
         if not pins:
             parser.error("no Xcode pool pins supplied")
-        errors = audit(pins, apps, args.applications_dir)
+        installed = _installed_versions(args.applications_dir)
+        errors = audit(pins, apps, args.applications_dir, installed=installed)
         if args.exact:
-            errors += off_pin(pins, args.applications_dir)
+            errors += off_pin(pins, args.applications_dir, installed=installed)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"xcode pin audit: {error}", file=sys.stderr)
         return 2
