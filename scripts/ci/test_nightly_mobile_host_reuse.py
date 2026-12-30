@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -137,6 +138,56 @@ class MobileReuseTests(unittest.TestCase):
         binary.rename(other)
         binary.symlink_to(other)
         self.assertFalse(reuse.reusable(cache, key))
+
+    def test_source_key_uses_single_git_ls_tree_spawn(self):
+        real_run = reuse.run
+        calls = []
+
+        def spy(*args, cwd=None):
+            calls.append(args)
+            return real_run(*args, cwd=cwd)
+
+        with patch.object(reuse, "run", side_effect=spy):
+            key = reuse.source_key("HEAD", "arm64")
+        self.assertEqual(len(key), 64)
+        self.assertEqual(len(calls), 1, calls)
+
+    def test_identity_probes_toolchain_concurrently_and_streams_digests(self):
+        source = reuse.source_key("HEAD", "arm64")
+        real_run = reuse.run
+        git_barrier = threading.Barrier(2, timeout=5)
+        tool_barrier = threading.Barrier(8, timeout=5)
+
+        def fake_run(*args, cwd=None):
+            if args[0] == "git":
+                git_barrier.wait()
+                return real_run(*args, cwd=cwd)
+            tool_barrier.wait()
+            return f"mock:{' '.join(args)}"
+
+        with patch.object(reuse, "run", side_effect=fake_run), \
+                patch.object(Path, "read_bytes", side_effect=AssertionError("must stream, not read_bytes")):
+            data = reuse.identity(source, "arm64")
+        self.assertEqual(data["rustc"], "mock:rustc -Vv")
+        self.assertEqual(data["clang"], "mock:xcrun clang --version")
+
+        cache = Path(self.temp.name) / "stream-cache"
+        cache.mkdir()
+        (cache / reuse.BINARY).write_bytes(b"streamed binary")
+        (cache / f"{reuse.BINARY}.ref").write_text("streamed ref")
+        (cache / "manifest.json").write_text(json.dumps({
+            "key": source,
+            "sha256": reuse.digest(b"streamed binary"),
+            "ref_sha256": reuse.digest(b"streamed ref"),
+        }))
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("must stream, not read_bytes")):
+            self.assertTrue(reuse.reusable(cache, source))
+
+
+def setUpModule():
+    patcher = patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 if __name__ == "__main__":

@@ -26,7 +26,9 @@ A record that matches several files keeps all of them alive: the audit errs towa
 from __future__ import annotations
 
 import argparse
+import atexit
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import gzip
 import hashlib
@@ -43,7 +45,11 @@ from typing import Iterable
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deadline_http  # noqa: E402
 import fleet_config  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+atexit.register(_HTTP_POOL.close)
 CONTROLLER = (os.environ.get("PAID_HOSTS_CONTROLLER") or fleet_config.controller()).rstrip("/")  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 REPO = "manaflow-ai/cmux"
 WORKFLOW_DIR = ".github/workflows"
@@ -89,7 +95,7 @@ class Workflow:
 def parse(path: str, ref: str, branch: str, text: str) -> Workflow:
     wf = Workflow(path=path, ref=ref, branch=branch, text=text)
     try:
-        doc = yaml.safe_load(text) or {}
+        doc = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     except yaml.YAMLError as exc:
         wf.error = f"yaml: {str(exc).splitlines()[0]}"
         return wf
@@ -197,14 +203,42 @@ def title_patterns(wf: Workflow) -> list[re.Pattern]:
 
 
 def git_workflows(ref: str) -> list[tuple[str, str]]:
-    names = subprocess.run(["git", "ls-tree", "--name-only", f"{ref}:{WORKFLOW_DIR}"], check=True,
-                           capture_output=True, text=True).stdout.split()
-    out = []
-    for name in names:
+    raw_tree = subprocess.run(
+        ["git", "ls-tree", "-z", f"{ref}:{WORKFLOW_DIR}"],
+        check=True, capture_output=True,
+    ).stdout
+    entries: list[tuple[str, str]] = []
+    for record in raw_tree.split(b"\0"):
+        if not record:
+            continue
+        meta, _, name_b = record.partition(b"\t")
+        name = name_b.decode("utf-8", errors="surrogateescape")
         if name.endswith((".yml", ".yaml")):
-            text = subprocess.run(["git", "show", f"{ref}:{WORKFLOW_DIR}/{name}"], check=True,
-                                  capture_output=True, text=True).stdout
-            out.append((f"{WORKFLOW_DIR}/{name}", text))
+            parts = meta.decode("ascii").split()
+            if len(parts) >= 3 and parts[1] == "blob":
+                entries.append((parts[2], name))
+    if not entries:
+        return []
+    specs = "".join(f"{oid}\n" for oid, _ in entries).encode("ascii")
+    blob_data = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        input=specs, check=True, capture_output=True,
+    ).stdout
+    out: list[tuple[str, str]] = []
+    pos = 0
+    for oid, name in entries:
+        nl = blob_data.index(b"\n", pos)
+        header = blob_data[pos:nl].decode("ascii")
+        if header.endswith(" missing"):
+            raise subprocess.CalledProcessError(1, ["git", "cat-file", "--batch"], stderr=header.encode("ascii"))
+        size = int(header.rsplit(" ", 1)[1])
+        start = nl + 1
+        end = start + size
+        text = blob_data[start:end].decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        pos = end + 1
+        out.append((f"{WORKFLOW_DIR}/{name}", text))
     return out
 
 
@@ -219,10 +253,9 @@ def fetch_titles(since: int, until: int) -> collections.Counter:
     while True:
         url = f"{CONTROLLER}/v1/github/timing/records?repo={REPO}&limit={PAGE}&since={cursor}"
         req = urllib.request.Request(url, headers={"Accept-Encoding": "gzip"})
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            raw = resp.read()
-            if resp.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
+        _, raw, headers = _HTTP_POOL.request(req, 180.0, follow_redirects=True, raise_errors=True)
+        if headers.get("Content-Encoding") == "gzip":
+            raw = gzip.decompress(raw)
         page = json.loads(raw)
         last = None
         for rec in page["records"]:
@@ -260,13 +293,18 @@ def runs_by_file(workflows: list[Workflow], titles: collections.Counter) -> dict
     """Jobs in the window per file name (a file on two refs shares its count: the feed has no ref for old rows)."""
     exact: dict[str, set[str]] = collections.defaultdict(set)
     pats: dict[str, list[re.Pattern]] = collections.defaultdict(list)
+    seen_pats: dict[str, set[str]] = collections.defaultdict(set)
     for wf in workflows:
         for template in (wf.name, wf.run_name):
             template = " ".join(template.split())
             if template and not EXPR.search(template):
                 exact[template].add(wf.file)
             elif template:
-                pats[wf.file].extend(literal_patterns(template))
+                seen = seen_pats[wf.file]
+                for rx in literal_patterns(template):
+                    if rx.pattern not in seen:
+                        seen.add(rx.pattern)
+                        pats[wf.file].append(rx)
         if not wf.name:
             exact[wf.path].add(wf.file)
     out = {wf.file: 0 for wf in workflows}
@@ -387,8 +425,18 @@ def main(argv: list[str] | None = None) -> int:
     refs = args.ref or ["origin/feat-cmux-next", "origin/main"]
     until = args.until or int(time.time())
     since = args.since or int(until - args.days * 86400)
-    workflows = [parse(path, ref, branch_of(ref), text) for ref in refs for path, text in git_workflows(ref)]
-    titles = read_titles(args.records, since, until) if args.records else fetch_titles(since, until)
+    def _load_ref(ref: str) -> list[Workflow]:
+        branch = branch_of(ref)
+        return [parse(path, ref, branch, text) for path, text in git_workflows(ref)]
+
+    with ThreadPoolExecutor(max_workers=len(refs) + 1) as pool:
+        titles_fut = pool.submit(
+            read_titles if args.records else fetch_titles,
+            *((args.records, since, until) if args.records else (since, until)),
+        )
+        ref_futs = [pool.submit(_load_ref, ref) for ref in refs]
+        workflows = [wf for fut in ref_futs for wf in fut.result()]
+        titles = titles_fut.result()
     runs = runs_by_file(workflows, titles)
     found = audit(workflows, runs, args.default_branch)
     counts = collections.Counter(wf.ref for wf in workflows)

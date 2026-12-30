@@ -284,13 +284,19 @@ export function projectRows<T extends { cwd: string; label: string; repo?: Proje
   projects: readonly T[],
   current?: string,
 ): T[] {
-  const folders = projects.map((project) => ({
-    id: project.cwd,
-    label: project.label,
-    ...(project.repo ? { repo: project.repo } : {}),
-    project,
-  }));
-  return groupByRepo(folders, current).map((group) => group.lead.project);
+  const folders: { id: string; label: string; repo?: ProjectRepo; project: T }[] = [];
+  for (let i = 0; i < projects.length; i += 1) {
+    const project = projects[i]!;
+    folders.push(
+      project.repo
+        ? { id: project.cwd, label: project.label, repo: project.repo, project }
+        : { id: project.cwd, label: project.label, project },
+    );
+  }
+  const groups = groupByRepo(folders, current);
+  const out: T[] = [];
+  for (let i = 0; i < groups.length; i += 1) out.push(groups[i]!.lead.project);
+  return out;
 }
 
 /// The rows of a project menu that lists no worktrees (ProjectChooser: the new chat's hero, the New
@@ -456,14 +462,20 @@ export function inPlaces<T extends { cwd: string }>(rows: readonly T[], places: 
 /// The projects in the order they were last used: those a chat used, newest chat first, then the
 /// rest in the order given.
 export function byRecentUse<T extends { cwd: string }>(projects: readonly T[], recent: readonly string[]): T[] {
+  if (projects.length <= 1 || recent.length === 0) return projects.slice();
   const rank = new Map<string, number>();
-  recent.forEach((cwd, index) => rank.set(trim(cwd), index));
+  for (let i = 0; i < recent.length; i += 1) rank.set(trim(recent[i]!), i);
   // Each project's rank read once, not in every comparison: thousands of folders at Leo's scale,
   // sorted again whenever another folder's chat becomes the newest (bench/session-scale-typing.bench.ts).
-  return projects
-    .map((project, index) => ({ project, index, order: rank.get(trim(project.cwd)) ?? recent.length }))
-    .sort((a, b) => a.order - b.order || a.index - b.index)
-    .map((ranked) => ranked.project);
+  const decorated: { project: T; index: number; order: number }[] = [];
+  for (let i = 0; i < projects.length; i += 1) {
+    const project = projects[i]!;
+    decorated.push({ project, index: i, order: rank.get(trim(project.cwd)) ?? recent.length });
+  }
+  decorated.sort((a, b) => a.order - b.order || a.index - b.index);
+  const out: T[] = [];
+  for (let i = 0; i < decorated.length; i += 1) out.push(decorated[i]!.project);
+  return out;
 }
 
 /// What a worktree row is called: its branch, else its folder's name. A folder inside a checkout

@@ -257,12 +257,29 @@ function attachQueueSource(row: AcpmuxRow, children: readonly AcpmuxRow[]): read
 
 const projectedBatches = new WeakMap<AcpmuxRow, { children: readonly AcpmuxRow[]; row: AcpmuxRow }>();
 
+function sameRowRefs(a: readonly AcpmuxRow[], b: readonly AcpmuxRow[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 function projectedBatch(row: AcpmuxRow, children: readonly AcpmuxRow[]): AcpmuxRow {
   const held = projectedBatches.get(row);
-  if (held && held.children.length === children.length && held.children.every((child, i) => child === children[i]))
-    return held.row;
+  if (held && sameRowRefs(held.children, children)) return held.row;
   const threads = new Map<string, { id: string; sender: string }>();
-  for (const child of children) {
+  const joined: string[] = [];
+  let text = "";
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (i > 0) text += "\n";
+    if (child.text) text += child.text;
+    joined.push(child.id);
+    if (child.joined) {
+      for (let j = 0; j < child.joined.length; j += 1) joined.push(child.joined[j]!);
+    }
     const message = child.incoming?.kind === "message" ? child.incoming.message : undefined;
     if (!message) continue;
     const id = message.threadId ?? child.id;
@@ -273,8 +290,8 @@ function projectedBatch(row: AcpmuxRow, children: readonly AcpmuxRow[]): AcpmuxR
     kind: LANE_NOTICE_BATCH,
     incoming: undefined,
     version: ++version,
-    text: children.map((child) => child.text ?? "").join("\n"),
-    joined: children.flatMap((child) => [child.id, ...(child.joined ?? [])]),
+    text,
+    joined,
     inboxDeliveryBatch: true,
     laneNoticeBatch: { kind: "inbox", verdicts: {}, rows: children, threads: [...threads.values()] },
   };
@@ -319,18 +336,38 @@ const receivedRuns = new WeakMap<AcpmuxRow, { parts: readonly AcpmuxRow[]; row: 
 function receivedRun(parts: readonly AcpmuxRow[]): AcpmuxRow {
   const first = parts[0]!;
   const held = receivedRuns.get(first);
-  if (held && held.parts.length === parts.length && held.parts.every((part, i) => part === parts[i])) return held.row;
-  const rows = parts.flatMap((part) => receivedMessages(part) ?? []);
+  if (held && sameRowRefs(held.parts, parts)) return held.row;
   const id = first.kind === LANE_NOTICE_BATCH ? first.id : `received:${first.id}`;
-  const threads = new Map<string, { id: string; sender: string }>();
-  for (const member of rows) {
-    const message = member.incoming?.kind === "message" ? member.incoming.message : undefined;
-    const thread = message?.threadId ?? member.id;
-    if (message) threads.set(thread, { id: thread, sender: message.name });
-  }
+  const rows: AcpmuxRow[] = [];
   // Find reaches every part and message through it (chatFind.ts).
   const joined = new Set<string>();
-  for (const part of [...parts, ...rows]) for (const key of [part.id, ...(part.joined ?? [])]) joined.add(key);
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    joined.add(part.id);
+    if (part.joined) {
+      for (let j = 0; j < part.joined.length; j += 1) joined.add(part.joined[j]!);
+    }
+    const msgs = receivedMessages(part);
+    if (msgs) {
+      for (let m = 0; m < msgs.length; m += 1) rows.push(msgs[m]!);
+    }
+  }
+  const threads = new Map<string, { id: string; sender: string }>();
+  let text = "";
+  for (let i = 0; i < rows.length; i += 1) {
+    const member = rows[i]!;
+    if (i > 0) text += "\n";
+    if (member.text) text += member.text;
+    joined.add(member.id);
+    if (member.joined) {
+      for (let j = 0; j < member.joined.length; j += 1) joined.add(member.joined[j]!);
+    }
+    const message = member.incoming?.kind === "message" ? member.incoming.message : undefined;
+    if (message) {
+      const thread = message.threadId ?? member.id;
+      threads.set(thread, { id: thread, sender: message.name });
+    }
+  }
   joined.delete(id);
   const row: AcpmuxRow = {
     ...first,
@@ -341,7 +378,7 @@ function receivedRun(parts: readonly AcpmuxRow[]): AcpmuxRow {
     inboxThread: undefined,
     inboxQueue: undefined,
     version: ++version,
-    text: rows.map((member) => member.text ?? "").join("\n"),
+    text,
     joined: [...joined],
     inboxDeliveryBatch: true,
     laneNoticeBatch: { kind: "inbox", verdicts: {}, rows, threads: [...threads.values()] },

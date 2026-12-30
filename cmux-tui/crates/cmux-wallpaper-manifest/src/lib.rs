@@ -164,7 +164,7 @@ pub fn escape(key: &str) -> String {
     if !key.as_bytes().iter().any(|&b| b == b'~' || b == b'/') {
         return key.to_owned();
     }
-    let mut out = String::with_capacity(key.len() + 4);
+    let mut out = String::with_capacity(key.len().saturating_add(4));
     let mut chunk_start = 0;
     for (i, &b) in key.as_bytes().iter().enumerate() {
         let replacement = match b {
@@ -176,7 +176,7 @@ pub fn escape(key: &str) -> String {
             out.push_str(chunk);
         }
         out.push_str(replacement);
-        chunk_start = i + 1;
+        chunk_start = i.saturating_add(1);
     }
     if let Some(tail) = key.get(chunk_start..) {
         out.push_str(tail);
@@ -243,7 +243,7 @@ pub(crate) fn validate_string_text(s: &str, max_chars: usize) -> bool {
             if c.is_control() {
                 return false;
             }
-            count += 1;
+            count = count.saturating_add(1);
             if count > max_chars {
                 return false;
             }
@@ -277,7 +277,10 @@ fn string_lazy(v: &Value, at: impl FnOnce() -> String, max_chars: usize) -> Resu
     let mut n = 0usize;
     let mut has_control = false;
     for c in s.chars() {
-        n += 1;
+        n = n.saturating_add(1);
+        if n > max_chars {
+            break;
+        }
         has_control |= c.is_control();
     }
     if n == 0 || n > max_chars {
@@ -375,7 +378,7 @@ pub fn is_relative_path(s: &str) -> bool {
             if seg.is_empty() || seg == b"." || seg == b".." {
                 return false;
             }
-            seg_start = i + 1;
+            seg_start = i.saturating_add(1);
         } else if !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@')) {
             return false;
         }
@@ -482,8 +485,8 @@ impl Manifest {
         let scene = source_path("scene", "/scene", ".json")?;
         let lottie = source_path("lottie", "/lottie", ".json")?;
         match usize::from(shader.is_some())
-            + usize::from(scene.is_some())
-            + usize::from(lottie.is_some())
+            .saturating_add(usize::from(scene.is_some()))
+            .saturating_add(usize::from(lottie.is_some()))
         {
             0 => {
                 return Err(err(

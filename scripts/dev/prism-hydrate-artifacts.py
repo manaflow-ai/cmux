@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
+import concurrent.futures
 import hashlib
 import http.client
 import json
@@ -76,6 +77,16 @@ ARTIFACT_SPECS: dict[str, dict[str, str]] = {
         "scope": "ci-cmux-tui-bin",
         "schema": "cmux-cmux-tui-bin-cas/v1",
         "key_prefix": "cmux-tui-bin-",
+    },
+    "screen-sharing-helper": {
+        "scope": "ci-screen-sharing-helper",
+        "schema": "cmux-screen-sharing-helper-cas/v1",
+        "key_prefix": "screen-helper-",
+    },
+    "optchat-chief": {
+        "scope": "ci-optchat-chief",
+        "schema": "cmux-optchat-chief-cas/v1",
+        "key_prefix": "optchat-chief-",
     },
 }
 
@@ -468,7 +479,51 @@ def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None 
                 if len(cols) >= 2 and cols[0] == ghostty_sha:
                     pinned = cols[1]
                     break
-        key = f"{ghostty_sha}-{flavor}" + (f"-{pinned[:16]}" if pinned else "")
+        dirty_suffix = ""
+        if ghostty_dir.is_dir():
+            try:
+                gst = subprocess.run(
+                    ["git", "-C", str(ghostty_dir), "status", "--porcelain", "-z"],
+                    capture_output=True,
+                    timeout=15,
+                    check=False,
+                )
+                if gst.returncode == 0 and gst.stdout:
+                    dh = hashlib.sha256()
+                    dh.update(f"head:{ghostty_sha}\0".encode("utf-8"))
+                    dirty_count = 0
+                    tokens = gst.stdout.split(b"\0")
+                    idx = 0
+                    while idx < len(tokens):
+                        rec = tokens[idx]
+                        idx += 1
+                        if not rec or len(rec) < 4:
+                            continue
+                        code = rec[:2].decode("utf-8", errors="replace")
+                        rel = rec[3:].decode("utf-8", errors="replace")
+                        if code[0] in ("R", "C") and idx < len(tokens):
+                            idx += 1
+                        rel_norm = rel.rstrip("/")
+                        if (
+                            rel_norm == "macos"
+                            or rel_norm == "macos/GhosttyKit.xcframework"
+                            or rel_norm.startswith("macos/GhosttyKit.xcframework/")
+                            or rel_norm.startswith("macos/.cmux-hydrate-")
+                        ):
+                            continue
+                        dirty_count += 1
+                        fp = ghostty_dir / rel
+                        if fp.is_symlink():
+                            dh.update(f"D\0{code}\0{rel}\0L:{os.readlink(fp)}\0".encode("utf-8"))
+                        elif fp.is_file():
+                            dh.update(f"D\0{code}\0{rel}\0F:{_sha256_file(fp)}\0".encode("utf-8"))
+                        else:
+                            dh.update(f"D\0{code}\0{rel}\0ABSENT\0".encode("utf-8"))
+                    if dirty_count > 0:
+                        dirty_suffix = f"-dirty-{dh.hexdigest()[:24]}"
+            except (OSError, subprocess.SubprocessError):
+                pass
+        key = f"{ghostty_sha}-{flavor}" + (f"-{pinned[:16]}" if pinned else "") + dirty_suffix
         return key, ""
 
     if artifact == "acpmux":
@@ -479,8 +534,22 @@ def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None 
             if fp.is_file():
                 h.update(f"{rel}\0{_sha256_file(fp)}\0".encode("utf-8"))
                 found_any = True
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="cmux-tui",
+            status_paths=("cmux-tui", "scripts/cmux-tui-client-pin.txt"),
+        )
+        if tree_dig:
+            h.update(f"tree:{tree_dig}\0".encode("utf-8"))
+            found_any = True
         if not found_any:
             return None, "missing_acpmux_pin_or_lockfile"
+        archs_opt = (e.get("CMUX_NEXT_ACPMUX_ARCHS") or "").strip()
+        profile_opt = (e.get("CMUX_NEXT_ACPMUX_PROFILE") or "").strip()
+        if archs_opt:
+            h.update(f"archs:{archs_opt}\0".encode("utf-8"))
+        if profile_opt:
+            h.update(f"profile:{profile_opt}\0".encode("utf-8"))
         h.update(f"{platform.system()}\0{platform.machine()}".encode("utf-8"))
         return h.hexdigest(), ""
 
@@ -555,6 +624,59 @@ def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None 
         if not found_any:
             return None, "missing_cmux_tui_inputs"
         h.update(f"{platform.system()}\0{platform.machine()}".encode("utf-8"))
+        return h.hexdigest(), ""
+
+    if artifact == "screen-sharing-helper":
+        helper_sh = repo / "scripts" / "cmux-next" / "build-screen-sharing-helper.sh"
+        archs_opt = (e.get("CMUX_NEXT_SCREEN_HELPER_ARCHS") or platform.machine()).replace(",", " ").split()
+        arch_key = "-".join("arm64" if a in ("arm64", "aarch64") else a for a in archs_opt)
+        if helper_sh.is_file():
+            try:
+                p = subprocess.run(
+                    ["bash", str(helper_sh), "--print-key"],
+                    cwd=str(repo),
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                if p.returncode == 0 and p.stdout.strip():
+                    return f"{p.stdout.strip()}-{arch_key}", ""
+            except (OSError, subprocess.SubprocessError):
+                pass
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="cmux-tui/crates/cmux-rd-host",
+            status_paths=("cmux-tui/crates/cmux-rd-host", "scripts/cmux-next/build-screen-sharing-helper.sh"),
+        )
+        if tree_dig:
+            return f"{tree_dig}-{arch_key}", ""
+        return None, "missing_screen_sharing_helper_inputs"
+
+    if artifact == "optchat-chief":
+        h = hashlib.sha256()
+        found_any = False
+        for rel in (
+            "Native/OptChat/optchat-chief/Cargo.lock",
+            "Native/OptChat/optchat-chief/Cargo.toml",
+            "scripts/cmux-next/build-optchat-chief.sh",
+        ):
+            fp = repo / rel
+            if fp.is_file():
+                h.update(f"file:{rel}\0{_sha256_file(fp)}\0".encode("utf-8"))
+                found_any = True
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="Native/OptChat/optchat-chief",
+            status_paths=("Native/OptChat/optchat-chief", "scripts/cmux-next/build-optchat-chief.sh"),
+        )
+        if tree_dig:
+            h.update(f"tree:{tree_dig}\0".encode("utf-8"))
+            found_any = True
+        if not found_any:
+            return None, "missing_optchat_chief_inputs"
+        archs_opt = (e.get("CMUX_NEXT_OPTCHAT_CHIEF_ARCHS") or platform.machine()).strip()
+        h.update(f"{platform.system()}\0{archs_opt}".encode("utf-8"))
         return h.hexdigest(), ""
 
     return None, f"unknown_artifact:{artifact}"
@@ -745,6 +867,10 @@ def publish_artifact(
                 target_dir = Path(out_env) if out_env else (repo / "cmux-tui" / "target" / "cmux-app-ffi")
             elif artifact == "cmux-tui":
                 target_dir = repo / ".build" / "hydrated" / "cmux-tui"
+            elif artifact == "screen-sharing-helper":
+                target_dir = repo / ".build" / "hydrated" / "screen-sharing-helper"
+            elif artifact == "optchat-chief":
+                target_dir = repo / ".build" / "hydrated" / "optchat-chief"
         if artifact == "app-ffi" and target_dir is not None:
             stage_parent = str(target_dir.parent) if target_dir.parent.is_dir() and os.access(target_dir.parent, os.W_OK) else None
             tmp_stage = Path(tempfile.mkdtemp(prefix=".cmux-prism-stage-app-ffi-", dir=stage_parent))
@@ -968,6 +1094,10 @@ def hydrate_artifact(
             target_dest = Path(out_env) if out_env else (repo / "cmux-tui" / "target" / "cmux-app-ffi")
         elif artifact == "cmux-tui":
             target_dest = repo / ".build" / "hydrated" / "cmux-tui"
+        elif artifact == "screen-sharing-helper":
+            target_dest = repo / ".build" / "hydrated" / "screen-sharing-helper"
+        elif artifact == "optchat-chief":
+            target_dest = repo / ".build" / "hydrated" / "optchat-chief"
 
     # Buck2 zero-copy output-digest early cutoff: if target_dest already matches
     # the verified AC receipt's tree_sha256, preserve every inode & mtime!
@@ -1015,6 +1145,20 @@ def hydrate_artifact(
         if expected_tree_sha and _tree_sha256(tmp_dir) != expected_tree_sha:
             res["reason"] = "tree_sha256_mismatch"
             return res
+        for art_name, bin_name in (
+            ("acpmux", "acpmux"),
+            ("screen-sharing-helper", "cmux-screen-sharing"),
+            ("optchat-chief", "optchat-chief"),
+        ):
+            if artifact == art_name:
+                bin_fp = tmp_dir / bin_name
+                if bin_fp.is_file() and not bin_fp.is_symlink():
+                    try:
+                        st_mode = bin_fp.stat().st_mode
+                        if not (st_mode & stat.S_IXUSR):
+                            os.chmod(bin_fp, st_mode | 0o755)
+                    except OSError:
+                        pass
 
         if install_via_build_from:
             builder = repo / "scripts" / "cmux-next" / "build-web-bundles.sh"
@@ -1118,9 +1262,72 @@ def run_ac_run_fail_open(argv: list[str], env: Mapping[str, str] | None = None) 
 
 
 def _resolve_artifact_list(name: str) -> list[str]:
-    if name == "all":
+    raw = (name or "all").strip()
+    if raw == "all":
         return list(ARTIFACT_SPECS.keys())
-    return [name]
+    items: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if tok == "all":
+            return list(ARTIFACT_SPECS.keys())
+        if tok not in ARTIFACT_SPECS:
+            raise ValueError(f"unknown artifact: {tok} (valid: {', '.join(ARTIFACT_SPECS.keys())}, all)")
+        if tok not in seen:
+            seen.add(tok)
+            items.append(tok)
+    if not items:
+        raise ValueError("empty --artifact list")
+    return items
+
+
+def _run_parallel_ordered(items: list[str], fn, *, jobs: int) -> list[dict]:
+    if len(items) <= 1 or jobs <= 1:
+        return [fn(item) for item in items]
+    max_workers = max(1, min(jobs, len(items)))
+    results: list[dict | None] = [None] * len(items)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        future_map = {pool.submit(fn, item): idx for idx, item in enumerate(items)}
+        for fut in concurrent.futures.as_completed(future_map):
+            results[future_map[fut]] = fut.result()
+    return [r for r in results if r is not None]
+
+
+def _format_bytes(n: int) -> str:
+    if n >= 1024 * 1024:
+        return f"{n / (1024 * 1024):.1f} MiB"
+    if n >= 1024:
+        return f"{n / 1024:.1f} KiB"
+    return f"{n} B"
+
+
+def _summarize_results(results: list[dict], *, mode: str, wall_ms: float) -> dict:
+    total = len(results)
+    if mode == "status":
+        hits = sum(1 for r in results if r.get("cas_hit"))
+        ac_hits = sum(1 for r in results if r.get("ac_hit"))
+        return {
+            "mode": "status",
+            "total": total,
+            "cas_hits": hits,
+            "ac_hits": ac_hits,
+            "hit_rate_pct": round((hits / total) * 100.0, 1) if total else 0.0,
+            "wall_ms": round(wall_ms, 2),
+        }
+    hydrated = sum(1 for r in results if r.get("hydrated"))
+    early_cutoff = sum(1 for r in results if r.get("early_cutoff"))
+    bytes_restored = sum(int(r.get("bytes_restored") or 0) for r in results)
+    return {
+        "mode": "hydrate",
+        "total": total,
+        "hydrated": hydrated,
+        "early_cutoff": early_cutoff,
+        "hit_rate_pct": round((hydrated / total) * 100.0, 1) if total else 0.0,
+        "bytes_restored": bytes_restored,
+        "wall_ms": round(wall_ms, 2),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1135,17 +1342,19 @@ def main(argv: list[str] | None = None) -> int:
 
     p_status = sub.add_parser("status", help="inspect keys and Prism CAS/AC availability")
     p_status.add_argument("--repo", type=Path, default=Path.cwd())
-    p_status.add_argument("--artifact", choices=("all", *ARTIFACT_SPECS.keys()), default="all")
+    p_status.add_argument("--artifact", default="all", help="artifact name, comma-separated list, or 'all'")
     p_status.add_argument("--key", default=None, help="explicit source key (single artifact only)")
     p_status.add_argument("--store", default=None, help="explicit Prism artifact CAS store dir")
+    p_status.add_argument("--jobs", type=int, default=len(ARTIFACT_SPECS), help="parallel worker count for multi-artifact probes")
     p_status.add_argument("--json", action="store_true")
 
     p_hydrate = sub.add_parser("hydrate", help="hydrate warm artifacts from Prism CAS / prismd L1 AC")
     p_hydrate.add_argument("--repo", type=Path, default=Path.cwd())
-    p_hydrate.add_argument("--artifact", choices=("all", *ARTIFACT_SPECS.keys()), default="all")
+    p_hydrate.add_argument("--artifact", default="all", help="artifact name, comma-separated list, or 'all'")
     p_hydrate.add_argument("--key", default=None, help="explicit source key (single artifact only)")
     p_hydrate.add_argument("--dest", type=Path, default=None, help="explicit destination directory (single artifact only)")
     p_hydrate.add_argument("--store", default=None, help="explicit Prism artifact CAS store dir")
+    p_hydrate.add_argument("--jobs", type=int, default=len(ARTIFACT_SPECS), help="parallel worker count for multi-artifact hydration")
     p_hydrate.add_argument("--dry-run", action="store_true")
     p_hydrate.add_argument("--strict", action="store_true", help="exit 1 if any requested artifact missed")
     p_hydrate.add_argument("--json", action="store_true")
@@ -1162,13 +1371,25 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(raw_argv)
     if args.cmd == "status":
-        items = _resolve_artifact_list(args.artifact)
+        try:
+            items = _resolve_artifact_list(args.artifact)
+        except ValueError as exc:
+            parser.error(str(exc))
         if args.key and len(items) > 1:
             parser.error("--key requires a single --artifact")
-        results = [
-            {k: v for k, v in _probe_artifact(artifact=a, repo=args.repo, explicit_key=args.key, store_dir=args.store).items() if k != "selector"}
-            for a in items
-        ]
+        t_wall = time.monotonic()
+        results = _run_parallel_ordered(
+            items,
+            lambda a: {
+                k: v
+                for k, v in _probe_artifact(
+                    artifact=a, repo=args.repo, explicit_key=args.key, store_dir=args.store
+                ).items()
+                if k != "selector"
+            },
+            jobs=args.jobs,
+        )
+        wall_ms = (time.monotonic() - t_wall) * 1000.0
         if args.json:
             print(json.dumps(results if len(results) > 1 else results[0], sort_keys=True))
         else:
@@ -1179,30 +1400,43 @@ def main(argv: list[str] | None = None) -> int:
                     f"ac={int(bool(r['ac_hit']))} key={r['source_key'][:16] or '-'}"
                     + (f" ({r['reason']})" if r.get("reason") else "")
                 )
+            if len(results) > 1:
+                s = _summarize_results(results, mode="status", wall_ms=wall_ms)
+                print(
+                    f"Summary: {s['cas_hits']}/{s['total']} warm in Prism CAS ({s['hit_rate_pct']:.0f}%), "
+                    f"ac={s['ac_hits']}/{s['total']}, {s['wall_ms']:.1f}ms wall"
+                )
         return 0
 
     if args.cmd == "hydrate":
-        items = _resolve_artifact_list(args.artifact)
+        try:
+            items = _resolve_artifact_list(args.artifact)
+        except ValueError as exc:
+            parser.error(str(exc))
         if (args.key or args.dest) and len(items) > 1:
             parser.error("--key and --dest require a single --artifact")
-        results = [
-            hydrate_artifact(
+        t_wall = time.monotonic()
+        results = _run_parallel_ordered(
+            items,
+            lambda a: hydrate_artifact(
                 artifact=a,
                 repo=args.repo,
                 dest_dir=args.dest,
                 explicit_key=args.key,
                 store_dir=args.store,
                 dry_run=args.dry_run,
-            )
-            for a in items
-        ]
+            ),
+            jobs=args.jobs,
+        )
+        wall_ms = (time.monotonic() - t_wall) * 1000.0
         if args.json:
             print(json.dumps(results if len(results) > 1 else results[0], sort_keys=True))
         else:
             for r in results:
                 if r.get("hydrated"):
+                    ec_tag = ", early_cutoff=true" if r.get("early_cutoff") else ""
                     print(
-                        f"hydrated {r['artifact']} from Prism CAS ({r['source']}, "
+                        f"hydrated {r['artifact']} from Prism CAS ({r['source']}{ec_tag}, "
                         f"files={r.get('files', 0)}, cloned={r.get('cloned_files', 0)}, "
                         f"{r.get('elapsed_ms', 0.0):.1f}ms)"
                     )
@@ -1210,6 +1444,13 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"[dry-run] would hydrate {r['artifact']} ({r['source']}, key={r['source_key'][:16]})")
                 else:
                     print(f"miss {r['artifact']}: {r.get('reason') or 'not cached'} (fail-open)")
+            if len(results) > 1 and not args.dry_run:
+                s = _summarize_results(results, mode="hydrate", wall_ms=wall_ms)
+                print(
+                    f"Summary: {s['hydrated']}/{s['total']} hydrated ({s['hit_rate_pct']:.0f}%), "
+                    f"early_cutoff={s['early_cutoff']}, restored={_format_bytes(s['bytes_restored'])}, "
+                    f"{s['wall_ms']:.1f}ms wall"
+                )
         if args.strict:
             ok = all(r.get("hydrated") or (args.dry_run and r.get("cas_hit")) for r in results)
             return 0 if ok else 1

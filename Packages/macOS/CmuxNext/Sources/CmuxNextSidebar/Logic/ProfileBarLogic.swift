@@ -154,16 +154,35 @@ public nonisolated struct ProfileSwipeTracker: Sendable {
     /// much up or down as sideways (`Swipe::DECIDE`). Once it has moved that far, one of this and `isHorizontal` holds.
     public private(set) var isVertical = false
 
+    private static let decideTravel = 6.0
+
     /// Feeds one scroll event. Returns -1 (previous) or +1 (next) once per
     /// gesture when it qualifies. Positive `deltaX` is a swipe to the right
-    /// (content moves right), which goes to the previous profile. The rule runs in Rust
-    /// (`sidebar_row_content::profile_bar::Swipe`).
+    /// (content moves right), which goes to the previous profile. Mirrors
+    /// `sidebar_row_content::profile_bar::Swipe` inline to avoid JSON/FFI per 120Hz wheel event.
     public mutating func feed(deltaX: Double, deltaY: Double, phase: Phase) -> Int? {
-        struct Request: Encodable { let op = "swipe"; var swipe: SwipeWire, dx, dy: Double, phase: String, threshold: Double }
-        struct Reply: Decodable { var swipe: SwipeWire, step: Int?, horizontal, vertical: Bool }
-        let request = Request(swipe: swipe, dx: deltaX, dy: deltaY, phase: phase.rawValue, threshold: threshold)
-        guard let reply = RowContentFFI.call(request, as: Reply.self) else { return nil }
-        (swipe, isHorizontal, isVertical) = (reply.swipe, reply.horizontal, reply.vertical)
-        return reply.step
+        switch phase {
+        case .began:
+            swipe = SwipeWire(dx: deltaX, dy: deltaY, fired: false, active: true)
+        case .changed:
+            guard swipe.active else {
+                isHorizontal = false
+                isVertical = false
+                return nil
+            }
+            swipe.dx += deltaX
+            swipe.dy += deltaY
+        case .ended, .momentum:
+            swipe.active = false
+            isHorizontal = false
+            isVertical = false
+            return nil
+        }
+        let absX = abs(swipe.dx), absY = abs(swipe.dy)
+        isHorizontal = swipe.active && absX > absY && absX > Self.decideTravel
+        isVertical = swipe.active && absY >= absX && absY > Self.decideTravel
+        guard !swipe.fired, absX >= threshold, absX > absY * 2.0 else { return nil }
+        swipe.fired = true
+        return swipe.dx > 0 ? -1 : 1
     }
 }

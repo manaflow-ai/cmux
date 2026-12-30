@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -300,15 +301,29 @@ def validate(repo: str, number: int, github: GitHub) -> str:
     checks = {name: found[0] for name, found in at_head.items()}
     jobs = {}
     audit = [f"--main-fix evidence for head `{head}`, base `{base}`:"]
-    for name, build in BUILDS.items():
+    needed_builds: list[str] = []
+    for name in BUILDS:
         if name not in checks:
             raise Refused(f"{name}: has not run on exact head {head}")
+        if name == DEBUG and checks[name].get("status") == "completed" and checks[name].get("conclusion") == "skipped":
+            continue
+        needed_builds.append(name)
+    fetched_jobs: dict[str, dict] = {}
+    if len(needed_builds) > 1:
+        with ThreadPoolExecutor(max_workers=len(needed_builds)) as pool:
+            futures = {name: pool.submit(job_for, repo, checks[name], head, github) for name in needed_builds}
+            for name in needed_builds:
+                fetched_jobs[name] = futures[name].result()
+    elif needed_builds:
+        name = needed_builds[0]
+        fetched_jobs[name] = job_for(repo, checks[name], head, github)
+    for name, build in BUILDS.items():
         # Tier routing skips the app scheme compile for a change that stays in
         # the CmuxNext package; the Release compile still builds all of it.
-        if name == DEBUG and checks[name].get("status") == "completed" and checks[name].get("conclusion") == "skipped":
+        if name not in fetched_jobs:
             audit.append(f"- {build}: skipped by tier routing (docs/ci/cmux-next-tiers.md).")
             continue
-        job = jobs[name] = job_for(repo, checks[name], head, github)
+        job = jobs[name] = fetched_jobs[name]
         require_build(job, build)
         if name != SWIFT and not completed_success(job):
             raise Refused(f"{name}: compile job must succeed on the PR's own head")
@@ -349,8 +364,11 @@ def validate(repo: str, number: int, github: GitHub) -> str:
             )
         base_job = job_for(repo, base_checks[SWIFT], base_check_sha, github)
         require_build(base_job, BUILDS[SWIFT])
-        head_log = github.log(repo, swift)
-        base_log = github.log(repo, base_job)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            head_log_fut = pool.submit(github.log, repo, swift)
+            base_log_fut = pool.submit(github.log, repo, base_job)
+            head_log = head_log_fut.result()
+            base_log = base_log_fut.result()
         for step in failed_steps:
             name = step["name"]
             base_step = next((step for step in base_job["steps"] if step["name"] == name), {})

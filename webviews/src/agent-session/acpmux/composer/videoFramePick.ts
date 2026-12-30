@@ -90,7 +90,12 @@ export function pickFrameTimes(
     }
   }
   if (!alreadySorted) sorted.sort((a, b) => a.atMs - b.atMs);
-  if (sorted.length < 2) return evenTimes(durationMs, want).map((atMs) => ({ atMs, scene: false }));
+  if (sorted.length < 2) {
+    const even = evenTimes(durationMs, want);
+    const out: FramePick[] = [];
+    for (let i = 0; i < even.length; i += 1) out.push({ atMs: even[i]!, scene: false });
+    return out;
+  }
   const minGap = durationMs / (want * 2);
   // The opening frame, whatever the first probe's time.
   const picks: FramePick[] = [{ atMs: 0, scene: false }];
@@ -130,10 +135,16 @@ export function pickFrameTimes(
   // The largest gaps left (the video's ends included) get a frame at their middles.
   if (picks.length < want) {
     const pickTimes: number[] = [];
-    for (let i = 0; i < picks.length; i += 1) pickTimes.push(picks[i]!.atMs);
-    pickTimes.sort((a, b) => a - b);
-    const times: number[] = [0, ...pickTimes, durationMs];
-    const pickedSet = new Set<number>(pickTimes);
+    const pickedSet = new Set<number>();
+    for (let i = 0; i < picks.length; i += 1) {
+      const t = picks[i]!.atMs;
+      pickTimes.push(t);
+      pickedSet.add(t);
+    }
+    if (pickTimes.length > 1) pickTimes.sort((a, b) => a - b);
+    const times: number[] = [0];
+    for (let i = 0; i < pickTimes.length; i += 1) times.push(pickTimes[i]!);
+    times.push(durationMs);
     while (picks.length < want) {
       let widest = 0;
       let widestSpan = times[1]! - times[0]!;
@@ -171,9 +182,19 @@ export function fitFrames<Frame extends { atMs: number; data: string }>(
   frames: readonly Frame[],
   budget = FRAME_BYTES,
 ): Frame[] {
-  const kept = [...frames].sort((a, b) => a.atMs - b.atMs);
-  let total = 0;
-  for (let i = 0; i < kept.length; i += 1) total += kept[i]!.data.length;
+  const len = frames.length;
+  if (len === 0) return [];
+  if (len === 1) return frames[0]!.data.length <= budget ? [frames[0]!] : [];
+  let alreadySorted = true;
+  let total = frames[0]!.data.length;
+  const kept: Frame[] = [frames[0]!];
+  for (let i = 1; i < len; i += 1) {
+    const frame = frames[i]!;
+    if (frame.atMs < frames[i - 1]!.atMs) alreadySorted = false;
+    total += frame.data.length;
+    kept.push(frame);
+  }
+  if (!alreadySorted) kept.sort((a, b) => a.atMs - b.atMs);
   while (total > budget && kept.length > 1) {
     let drop = 1;
     let tightest = Infinity;

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 
@@ -61,6 +62,53 @@ class Layout(unittest.TestCase):
                              app / "Contents/MacOS/cmux DEV.debug.dylib")
             fw = Path(work) / "X.framework/Versions/A/X"
             self.assertEqual(relocate.signing_target(fw), fw.parent)
+
+    def test_main_parallelizes_install_name_tool_and_codesign_by_depth(self):
+        with tempfile.TemporaryDirectory() as work:
+            products = Path(work) / "Build/Products/Debug"
+            app = products / "Demo.app"
+            (app / "Contents/MacOS").mkdir(parents=True)
+            (app / "Contents/Info.plist").write_bytes(
+                b'<?xml version="1.0"?><plist version="1.0"><dict>'
+                b"<key>CFBundleExecutable</key><string>OtherMain</string></dict></plist>")
+            b1 = app / "Contents/MacOS/helper1"
+            b2 = app / "Contents/MacOS/helper2"
+            b1.write_bytes(b"fake1")
+            b2.write_bytes(b"fake2")
+
+            install_barrier = threading.Barrier(2, timeout=5.0)
+            inner_sign_barrier = threading.Barrier(2, timeout=5.0)
+            events: list[tuple[str, str]] = []
+            lock = threading.Lock()
+
+            def fake_run(cmd):
+                if cmd[0] == "install_name_tool":
+                    install_barrier.wait()
+                    with lock:
+                        events.append(("install", Path(cmd[-1]).name))
+                elif cmd[0] == "codesign":
+                    target = Path(cmd[-1])
+                    if target.name in ("helper1", "helper2"):
+                        inner_sign_barrier.wait()
+                    with lock:
+                        events.append(("codesign", target.name))
+                else:
+                    raise AssertionError(cmd)
+
+            with unittest.mock.patch.object(
+                    relocate,
+                    "rpaths",
+                    side_effect=lambda p: [PRODUCER] if p.name in ("helper1", "helper2") else [],
+            ), \
+                    unittest.mock.patch.object(relocate, "run", side_effect=fake_run), \
+                    unittest.mock.patch("builtins.print"):
+                rc = relocate.main(["relocate_package_framework_rpaths.py", str(products)])
+
+            self.assertEqual(rc, 0)
+            signed_order = [name for kind, name in events if kind == "codesign"]
+            self.assertEqual(len(signed_order), 3)
+            self.assertEqual(set(signed_order[:2]), {"helper1", "helper2"})
+            self.assertEqual(signed_order[2], "Demo.app")
 
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("clang") and shutil.which("codesign"),
@@ -121,5 +169,77 @@ class RoundTrip(unittest.TestCase):
             self.assertIn("nothing to rewrite", second.stdout)
 
 
+
+def _run_pool_case(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _maybe_run_parallel():
+    import multiprocessing as mp  # noqa: PLC0415
+    import os as _os  # noqa: PLC0415
+    import sys as _sys  # noqa: PLC0415
+    import time as _time  # noqa: PLC0415
+    if (
+        len(_sys.argv) > 1
+        or _os.environ.get("TEST_RELOCATE_PACKAGE_FRAMEWORK_RPATHS_SERIAL") == "1"
+        or _sys.platform == "win32"
+    ):
+        return
+    loader = unittest.defaultTestLoader
+    items = []
+    for name, obj in sorted(globals().items()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            if (
+                obj.setUpClass.__func__ is not unittest.TestCase.setUpClass.__func__
+                or obj.tearDownClass.__func__ is not unittest.TestCase.tearDownClass.__func__
+            ):
+                return
+            for m in loader.getTestCaseNames(obj):
+                items.append((name, m))
+    workers = min(8, _os.cpu_count() or 1, len(items))
+    if workers <= 1:
+        return
+    t0 = _time.monotonic()
+    ctx = mp.get_context("fork")
+    with ctx.Pool(processes=workers) as pool:
+        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    dt = _time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in errs:
+        _sys.stderr.write("=" * 70 + f"\nERROR: {label}\n" + "-" * 70 + f"\n{tb}")
+    for label, tb in fails:
+        _sys.stderr.write("=" * 70 + f"\nFAIL: {label}\n" + "-" * 70 + f"\n{tb}")
+    _sys.stderr.write("-" * 70 + f"\nRan {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        parts = []
+        if fails:
+            parts.append(f"failures={len(fails)}")
+        if errs:
+            parts.append(f"errors={len(errs)}")
+        if skips:
+            parts.append(f"skipped={len(skips)}")
+        joined = ", ".join(parts)
+        _sys.stderr.write(f"FAILED ({joined})\n")
+        _sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    _sys.stderr.write(f"OK{suffix}\n")
+    _sys.exit(0)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main()

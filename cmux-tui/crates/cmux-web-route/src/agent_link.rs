@@ -29,16 +29,17 @@ impl AgentLink {
         let name = self.name.as_deref().filter(|v| is_id(v, 64, ""));
         let message = self.message.as_deref().filter(|v| is_id(v, 200, ""));
         let machine = self.machine.as_deref().filter(|v| is_machine(v));
-        let cap = "https://cmux.com".len()
-            + WEB_PATH.len()
-            + "?harness=".len()
-            + self.harness.len()
-            + "&session=".len()
-            + self.session.len()
-            + host.map_or(0, |v| "&host=".len() + v.len())
-            + name.map_or(0, |v| "&name=".len() + v.len())
-            + message.map_or(0, |v| "&message=".len() + v.len())
-            + machine.map_or(0, |v| "&machine=".len() + v.len());
+        let cap = "https://cmux.com"
+            .len()
+            .saturating_add(WEB_PATH.len())
+            .saturating_add("?harness=".len())
+            .saturating_add(self.harness.len())
+            .saturating_add("&session=".len())
+            .saturating_add(self.session.len())
+            .saturating_add(host.map_or(0, |v| "&host=".len().saturating_add(v.len())))
+            .saturating_add(name.map_or(0, |v| "&name=".len().saturating_add(v.len())))
+            .saturating_add(message.map_or(0, |v| "&message=".len().saturating_add(v.len())))
+            .saturating_add(machine.map_or(0, |v| "&machine=".len().saturating_add(v.len())));
         let mut url = String::with_capacity(cap);
         url.push_str("https://cmux.com");
         url.push_str(WEB_PATH);
@@ -82,40 +83,38 @@ static NATIVE: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::
 });
 
 #[derive(Default)]
-enum Slot<T> {
+enum Slot<'a> {
     #[default]
     Missing,
-    One(T),
+    One(Option<Cow<'a, str>>),
     Duplicate,
 }
 
-impl<T> Slot<T> {
-    fn push(&mut self, value: T) {
+impl<'a> Slot<'a> {
+    /// Decodes lazily on the first occurrence only; duplicate keys never allocate or decode.
+    fn push_raw(&mut self, raw: &'a str) {
         match self {
-            Slot::Missing => *self = Slot::One(value),
+            Slot::Missing => *self = Slot::One(decode_cow(raw)),
             Slot::One(_) | Slot::Duplicate => *self = Slot::Duplicate,
         }
     }
 
-    fn into_hint(self, ok: impl Fn(&str) -> bool) -> Option<String>
-    where
-        T: Into<Option<String>>,
-    {
+    fn into_hint(self, ok: impl Fn(&str) -> bool) -> Option<String> {
         match self {
-            Slot::One(v) => v.into().filter(|s| ok(s)),
-            Slot::Missing | Slot::Duplicate => None,
+            Slot::One(Some(v)) if ok(&v) => Some(v.into_owned()),
+            Slot::Missing | Slot::One(_) | Slot::Duplicate => None,
         }
     }
 }
 
 #[derive(Default)]
-struct QueryFields {
-    harness: Slot<Option<String>>,
-    session: Slot<Option<String>>,
-    host: Slot<Option<String>>,
-    name: Slot<Option<String>>,
-    message: Slot<Option<String>>,
-    machine: Slot<Option<String>>,
+struct QueryFields<'a> {
+    harness: Slot<'a>,
+    session: Slot<'a>,
+    host: Slot<'a>,
+    name: Slot<'a>,
+    message: Slot<'a>,
+    machine: Slot<'a>,
 }
 
 pub(crate) fn normalize_query(query: &str) -> Cow<'_, str> {
@@ -126,12 +125,11 @@ pub(crate) fn normalize_query(query: &str) -> Cow<'_, str> {
     }
 }
 
-fn parse_query_fields(query: &str) -> QueryFields {
+fn parse_query_fields(normalized: &str) -> QueryFields<'_> {
     let mut fields = QueryFields::default();
-    if query.is_empty() {
+    if normalized.is_empty() {
         return fields;
     }
-    let normalized = normalize_query(query);
     for pair in normalized.split('&') {
         if pair.is_empty() {
             continue;
@@ -139,12 +137,12 @@ fn parse_query_fields(query: &str) -> QueryFields {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         let Some(key) = decode_cow(k) else { continue };
         match key.as_ref() {
-            "harness" => fields.harness.push(decode(v)),
-            "session" => fields.session.push(decode(v)),
-            "host" => fields.host.push(decode(v)),
-            "name" => fields.name.push(decode(v)),
-            "message" => fields.message.push(decode(v)),
-            "machine" => fields.machine.push(decode(v)),
+            "harness" => fields.harness.push_raw(v),
+            "session" => fields.session.push_raw(v),
+            "host" => fields.host.push_raw(v),
+            "name" => fields.name.push_raw(v),
+            "message" => fields.message.push_raw(v),
+            "machine" => fields.machine.push_raw(v),
             _ => {}
         }
     }
@@ -177,13 +175,15 @@ pub(crate) fn parse_native_rest(rest: &str) -> Result<AgentLink, String> {
     if segments.next().is_some() {
         return Err(format!("cmux://agent/{path} has more than <harness>/<session>"));
     }
-    let fields = parse_query_fields(query);
-    build_from_parts(Some(decode(harness)), session.map(decode), fields)
+    let normalized = normalize_query(query);
+    let fields = parse_query_fields(&normalized);
+    build_from_parts(Some(decode_cow(harness)), session.map(decode_cow), fields)
 }
 
 /// Parses the query string of a `https://cmux.com/deeplink/agent?...` link.
 pub(crate) fn parse_web_query(query: &str) -> Result<AgentLink, String> {
-    let fields = parse_query_fields(query);
+    let normalized = normalize_query(query);
+    let fields = parse_query_fields(&normalized);
     let harness = match fields.harness {
         Slot::Missing => None,
         Slot::One(v) => Some(v),
@@ -211,9 +211,9 @@ pub fn web_query(text: &str) -> Option<&str> {
 }
 
 fn build_from_parts(
-    harness: Option<Option<String>>,
-    session: Option<Option<String>>,
-    hints: QueryFields,
+    harness: Option<Option<Cow<'_, str>>>,
+    session: Option<Option<Cow<'_, str>>>,
+    hints: QueryFields<'_>,
 ) -> Result<AgentLink, String> {
     let mut link = AgentLink::default();
     for (key, value) in [("harness", harness), ("session", session)] {
@@ -227,9 +227,9 @@ fn build_from_parts(
             return Err(format!("the link's {key} {value:?} is not a {key} id"));
         }
         if key == "harness" {
-            link.harness = value;
+            link.harness = value.into_owned();
         } else {
-            link.session = value;
+            link.session = value.into_owned();
         }
     }
     // Optional hints: a repeated, empty or unusable one names nothing (the schema's rule).
@@ -238,6 +238,16 @@ fn build_from_parts(
     link.message = hints.message.into_hint(|v| is_id(v, 200, ""));
     link.machine = hints.machine.into_hint(is_machine);
     Ok(link)
+}
+
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b.saturating_sub(b'0')),
+        b'a'..=b'f' => Some(b.saturating_sub(b'a').saturating_add(10)),
+        b'A'..=b'F' => Some(b.saturating_sub(b'A').saturating_add(10)),
+        _ => None,
+    }
 }
 
 /// Percent-decoding without allocating when there are no `%` escapes.
@@ -253,12 +263,13 @@ pub(crate) fn decode_cow(s: &str) -> Option<Cow<'_, str>> {
     let mut i = first_pct;
     while let Some(&byte) = bytes.get(i) {
         if byte == b'%' {
-            let hex = s.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
+            let hi = hex_nibble(*bytes.get(i.saturating_add(1))?)?;
+            let lo = hex_nibble(*bytes.get(i.saturating_add(2))?)?;
+            out.push((hi << 4) | lo);
+            i = i.saturating_add(3);
         } else {
             out.push(byte);
-            i += 1;
+            i = i.saturating_add(1);
         }
     }
     String::from_utf8(out).ok().map(Cow::Owned)

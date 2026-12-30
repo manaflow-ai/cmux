@@ -187,7 +187,12 @@ function useFocusDay(
     void (async () => {
       for (let start = 0; start < order.length; start += FOCUS_SEARCH_BATCH) {
         const batch = order.slice(start, start + FOCUS_SEARCH_BATCH);
-        await Promise.all(batch.flatMap((index) => days[index]!.builds.map((b) => store.ensure(b.build))));
+        const loads: Promise<unknown>[] = [];
+        for (let bi = 0; bi < batch.length; bi += 1) {
+          const builds = days[batch[bi]!]!.builds;
+          for (let j = 0; j < builds.length; j += 1) loads.push(store.ensure(builds[j]!.build));
+        }
+        await Promise.all(loads);
         if (!live) return;
         const index = batch.find(lists);
         if (index !== undefined) return setFound({ key, index });
@@ -522,12 +527,20 @@ export interface SheetRow {
     each with its description. Each knows its app area and, when it has a public one, its pull
     request: a curated change's own, else the day's change with the same title. */
 export function sheetRows(view: ReleaseView, _strings?: Strings): SheetRow[] {
-  const curated = [...(view.hero ? [view.hero] : []), ...view.groups.flatMap((g) => g.items)];
+  const curated: NonNullable<typeof view.hero>[] = [];
+  if (view.hero) curated.push(view.hero);
+  for (let g = 0; g < view.groups.length; g += 1) {
+    const items = view.groups[g]!.items;
+    for (let i = 0; i < items.length; i += 1) curated.push(items[i]!);
+  }
   if (curated.length > 0) {
     const pulls = new Map<string, number>();
     for (const change of view.changes) {
       const pr = publicPullNumber(change.pr);
-      if (pr !== undefined && !pulls.has(words(change.title))) pulls.set(words(change.title), pr);
+      if (pr !== undefined) {
+        const key = words(change.title);
+        if (!pulls.has(key)) pulls.set(key, pr);
+      }
     }
     return curated.map((item) => {
       const line = addedLine(item.title, firstParagraph(item.summary));

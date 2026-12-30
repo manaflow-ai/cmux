@@ -233,7 +233,8 @@ fn setting(row: &Row, tree: &Value) -> Setting {
         .try_fold(tree, |node, (depth, part)| {
             let node = node.get("properties")?.get(part)?;
             // A leaf is the row's own; an object on the way is a parent.
-            (depth + 1 < row.path.len() || node.get("x-cmux-key").is_some()).then_some(node)
+            (depth.saturating_add(1) < row.path.len() || node.get("x-cmux-key").is_some())
+                .then_some(node)
         })
         .cloned()
         .unwrap_or(Value::Null);

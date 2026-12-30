@@ -1797,11 +1797,7 @@ fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<
 }
 
 /// `words` as single-quoted shell words.
-pub(crate) fn quoted(words: &[String]) -> String {
-    let quoted: Vec<String> =
-        words.iter().map(|w| format!("'{}'", w.replace('\'', "'\\''"))).collect();
-    quoted.join(" ")
-}
+pub(crate) use acpmux_placement::shell_words::quoted;
 
 fn home_env() -> String {
     crate::config::home().to_string_lossy().into_owned()

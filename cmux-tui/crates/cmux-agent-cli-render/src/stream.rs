@@ -17,7 +17,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crate::Grid;
-use crate::hybrid::{Delta, Overlay, grid_row_hashes};
+use crate::hybrid::{Delta, Overlay, blank_row_hash, grid_row_hashes};
 
 /// How many sent frames a stream keeps for a resume.
 pub const RESUME_FRAMES: usize = 512;
@@ -59,8 +59,7 @@ pub struct HybridStream {
 impl HybridStream {
     pub fn new(cols: u16, rows: u16) -> HybridStream {
         let shown = Overlay::new(cols, rows);
-        let mut shown_hashes = Vec::new();
-        shown.row_hashes_over_blank(&mut shown_hashes);
+        let shown_hashes = vec![blank_row_hash(cols); usize::from(rows)];
         HybridStream {
             cols,
             rows,
@@ -110,16 +109,16 @@ impl HybridStream {
         // The shown screen now looks like `real`, row for row.
         std::mem::swap(&mut self.shown_hashes, &mut self.real_hashes);
         let base = self.frame;
-        self.frame += 1;
-        self.sent_bytes += data.len();
+        self.frame = self.frame.saturating_add(1);
+        self.sent_bytes = self.sent_bytes.saturating_add(data.len());
         self.sent.push_back(data.clone());
         while self.sent.len() > RESUME_FRAMES || self.sent_bytes > RESUME_BYTES {
             let Some(oldest) = self.sent.pop_front() else { break };
-            self.sent_bytes -= oldest.len();
+            self.sent_bytes = self.sent_bytes.saturating_sub(oldest.len());
             if let Some(delta) = Delta::decode(&oldest) {
                 self.base.apply_delta_over_blank(&delta);
             }
-            self.base_frame += 1;
+            self.base_frame = self.base_frame.saturating_add(1);
         }
         Some(Frame { frame: self.frame, base: Some(base), data })
     }
@@ -137,7 +136,7 @@ impl HybridStream {
             return None;
         }
         let mut then = self.base.clone();
-        let steps = usize::try_from(from - self.base_frame).ok()?;
+        let steps = usize::try_from(from.saturating_sub(self.base_frame)).ok()?;
         for data in self.sent.iter().take(steps) {
             then.apply_delta(&Delta::decode(data)?, &self.blank);
         }
@@ -151,7 +150,7 @@ impl HybridStream {
     /// The terminal changed size: the viewer starts over from a keyframe at the new size, and
     /// no frame before this one can be resumed from.
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        let frame = self.frame + 1;
+        let frame = self.frame.saturating_add(1);
         *self = HybridStream::new(cols, rows);
         self.frame = frame;
         self.base_frame = frame;
@@ -193,8 +192,10 @@ impl FramePacer {
     /// When the held writes are due; `None` when nothing is held.
     pub fn due(&self) -> Option<Instant> {
         let first = self.first_write?;
-        let settled = first + self.settle;
-        Some(self.last_frame.map_or(settled, |last| settled.max(last + self.interval)))
+        let settled = first.checked_add(self.settle)?;
+        Some(self.last_frame.map_or(settled, |last| {
+            last.checked_add(self.interval).map_or(settled, |next| settled.max(next))
+        }))
     }
 
     /// A frame went out at `now`.
