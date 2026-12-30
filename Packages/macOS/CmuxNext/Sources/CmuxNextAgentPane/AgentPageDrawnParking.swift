@@ -260,14 +260,10 @@ extension AgentPaneView: DrawnParkable {
         pageContent.frame = heldPageFrame(of: topBar.pageFrame(in: bounds)); page?.chromiumWindowMoved()
     }
     public func drawnPictureWent() {
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        pictureBelowWent()
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }; pictureBelowWent()
         if pageContent.alphaValue == 0, loadingView.superview == nil { pageContent.alphaValue = 1; PageWebView.syncChromiumVisibility(in: pageContent) }
-        if holdsPageAway, !drawsUnseenForHold, !documentCover.heldPageAway, chromiumMoveWait == nil,
-           model.hasPainted || (model.newTab != nil && model.hasBootPainted) {
-            pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; chromiumMove = nil; applyNativeRects(); page?.chromiumWindowMoved(); movedPageShown()
-        }
-        CATransaction.commit()
+        guard holdsPageAway, !drawsUnseenForHold, !documentCover.heldPageAway, chromiumMoveWait == nil, model.hasPainted || (model.newTab != nil && model.hasBootPainted) else { return }
+        pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; chromiumMove = nil; applyNativeRects(); page?.chromiumWindowMoved(); movedPageShown()
     }
     public func afterDrawnFrame(_ run: @escaping @MainActor () -> Void) { if !whenMovedPageShows(run) { redraw.afterNextFrame(run) } }
     func wentAwayDrawn() {

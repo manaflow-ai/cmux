@@ -21,6 +21,12 @@ import { COMPOSER_READY_EVENT } from "../composerFocus";
 import { dropSkeleton, followLivePrompt, skeletonField } from "./skeleton";
 import { focusRoute } from "../../../ui/focusRoute";
 import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import {
+  completeHideSnapshot,
+  invalidateHideSnapshot,
+  markDocumentVisibleForSnapshots,
+  registerHideSnapshotOwner,
+} from "../transcript/hiddenReleasePolicy";
 import { isPageHidden } from "../../../ui/visibleInterval";
 import { LIVE_THINKING } from "../conversation/turns";
 
@@ -972,6 +978,7 @@ export function watchChatSnapshot(
   const changed = () => {
     changes += 1;
     keptFrom = undefined;
+    invalidateHideSnapshot(doc);
     changedAt = performance.now();
     if (idleWrite) return;
     slackTimers.cancel(timer);
@@ -1015,7 +1022,18 @@ export function watchChatSnapshot(
     now(cause);
   };
   const asked = () => nowUnlessKept("asked");
-  const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(doc) && nowUnlessKept("hidden"), doc);
+  const stopHideSnapshotOwner = registerHideSnapshotOwner(doc);
+  const stopVisibility = subscribePageVisibilityWake(() => {
+    if (!isPageHidden(doc)) {
+      markDocumentVisibleForSnapshots(doc);
+      return;
+    }
+    try {
+      nowUnlessKept("hidden");
+    } finally {
+      completeHideSnapshot(doc);
+    }
+  }, doc);
   view.addEventListener(SNAPSHOT_WRITE_EVENT, asked);
   // A web swap reloads the page next (pages/shared/swapHandoff.ts): the copy the reload paints first is this one.
   const swapping = () => now("swap");
@@ -1030,6 +1048,7 @@ export function watchChatSnapshot(
     view.clearTimeout(resizeTimer);
     slackTimers.cancel(timer);
     stopVisibility();
+    stopHideSnapshotOwner();
     view.removeEventListener(SNAPSHOT_WRITE_EVENT, asked);
     view.removeEventListener(SWAP_PREPARE_EVENT, swapping);
   };

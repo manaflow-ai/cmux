@@ -67,18 +67,8 @@ extension AgentPaneView {
         PageImageBackground.covers(image, pageIsOpaque: pageIsOpaque(newTab ? .newTabPage : .agentPane, in: scope))
     }
 
-    /// Whether this pane's page background is transparent (wallpaper or glass): a saved picture
-    /// and the live page must never be on screen together, or both text layers composite at once.
-    public var isPageSeeThrough: Bool { !Self.pageIsOpaque(surfaceKind, in: self) }
-
-    /// Same check evaluated in `scope` (e.g. `PaneContentView` before a newly built `AgentPaneView` joins its hierarchy).
-    public static func isPageSeeThrough(newTab: Bool, in scope: NSView) -> Bool {
-        !pageIsOpaque(newTab ? .newTabPage : .agentPane, in: scope)
-    }
-
-    /// Whether the page of `surface` paints an opaque background of its own in `scope`'s theme
-    /// scope (`performWithTheme`).
-    private static func pageIsOpaque(_ surface: SurfaceKind, in scope: NSView) -> Bool {
+    /// Whether the page of `surface` paints an opaque background of its own in `scope`'s theme scope (`performWithTheme`).
+    static func pageIsOpaque(_ surface: SurfaceKind, in scope: NSView) -> Bool {
         scope.performWithTheme { PageImageBackground.isOpaque(AgentPaneTheme.pageBackground(scope.themeTokens, surface: surface, backgrounds: scope.themeScope.surfaceBackgrounds)) }
     }
 }

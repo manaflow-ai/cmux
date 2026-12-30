@@ -117,17 +117,9 @@ extension AgentPaneView {
         moved?()
         (bootReveals ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self, holdsPageAway else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let before = ground.beforeHeldPageReveal
-            ground.beforeHeldPageReveal = nil
-            before?()
-            pageContent.frame = topBar.pageFrame(in: bounds) // back on-screen BEFORE clearing holdsPageAway so didSet syncs Chromium visible
-            holdsPageAway = false
-            applyNativeRects() // the tab row's holes, taken while it was away, follow it back
-            needsLayout = true
-            moved?()
-            CATransaction.commit()
+            CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+            let before = ground.beforeHeldPageReveal; ground.beforeHeldPageReveal = nil; before?()
+            pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; applyNativeRects(); needsLayout = true; moved?()
         }
     }
 }

@@ -99,6 +99,29 @@ public final class PageDrawnSize {
     var routeWait: (@MainActor (@escaping @MainActor () -> Void) -> Void)?
     /// Asks the page (webviews/src/pages/shared/routeDrawn.ts); a page with no router to ask answers at once.
     static let routeDrawnScript = "const drawn = globalThis.__cmuxRouteDrawn; if (typeof drawn === \"function\") await drawn();"
+    /// Waits for hidden-released transcript rows (`[data-rows-released]`) to restore via `MutationObserver`
+    /// and the `cmux-transcript-rows-restored` event, keeping the deadline only as a bounded fallback.
+    static let rowsRestoredScript = """
+    if (document.querySelector("[data-rows-released]")) {
+      await new Promise((done) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          observer?.disconnect();
+          removeEventListener("cmux-transcript-rows-restored", check);
+          clearTimeout(deadline);
+          done();
+        };
+        const check = () => { if (!document.querySelector("[data-rows-released]")) finish(); };
+        const observer = document.documentElement ? new MutationObserver(check) : null;
+        observer?.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-rows-released"] });
+        addEventListener("cmux-transcript-rows-restored", check);
+        if (!document.querySelector("[data-rows-released]")) return finish();
+        const deadline = setTimeout(finish, 400);
+      });
+    }
+    """
     /// What the page runs before a frame wait (``PageWebView/afterFrame(at:_:)``): while a rerouted page's paint is
     /// owed, the question whether the route is drawn, so no frame of the route it showed before counts.
     var framePrelude: String { asksRoute ? Self.routeDrawnScript : "" }

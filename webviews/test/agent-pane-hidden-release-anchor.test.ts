@@ -78,8 +78,28 @@ await requireBrowserLane("agent-pane-hidden-release-anchor.test.ts", async () =>
   /// and frame callbacks wait for the page to show. Installed before the page's scripts.
   const installHide = (page: Page) =>
     page.addInitScript(() => {
-      (window as unknown as { __cmuxHiddenReleaseDelayMs?: number }).__cmuxHiddenReleaseDelayMs = 0;
       let hidden = false;
+      const realSetTimeout = window.setTimeout.bind(window);
+      const realClearTimeout = window.clearTimeout.bind(window);
+      const warmRetentionTimers = new Map<number, () => void>();
+      let warmTimerId = 1 << 28;
+      window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+        if (hidden && typeof handler === "function" && typeof timeout === "number" && timeout >= 15_000) {
+          const id = ++warmTimerId;
+          warmRetentionTimers.set(id, () => handler(...args));
+          return id;
+        }
+        return realSetTimeout(handler, timeout, ...args);
+      }) as typeof window.setTimeout;
+      window.clearTimeout = ((id?: number) => {
+        if (typeof id === "number" && warmRetentionTimers.delete(id)) return;
+        realClearTimeout(id);
+      }) as typeof window.clearTimeout;
+      (window as unknown as { chatnftFlushWarmTimers: () => void }).chatnftFlushWarmTimers = () => {
+        const due = [...warmRetentionTimers.values()];
+        warmRetentionTimers.clear();
+        for (const run of due) run();
+      };
       const raf = window.requestAnimationFrame.bind(window);
       const caf = window.cancelAnimationFrame.bind(window);
       const waiting = new Map<number, FrameRequestCallback>();
@@ -212,6 +232,9 @@ await requireBrowserLane("agent-pane-hidden-release-anchor.test.ts", async () =>
         expect(before.top).not.toBe("");
 
         await setHidden(page, true);
+        await page.evaluate(() =>
+          (window as unknown as { chatnftFlushWarmTimers: () => void }).chatnftFlushWarmTimers(),
+        );
         await nextTask(page);
         const hidden = await read(page);
         expect({ count: hidden.count, released: hidden.released }).toEqual({ count: 0, released: true });

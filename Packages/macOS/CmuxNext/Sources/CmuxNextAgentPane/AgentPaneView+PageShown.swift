@@ -8,22 +8,6 @@ import CmuxNextWakeups
 /// report left frames of an empty pane before the chat (Leo, paraphrased: the loading after restarting is really bad;
 /// 2026-11-30, frames 31 to 38 of a relaunch blank).
 extension AgentPaneView {
-    /// Wires a launch picture standing under this pane: holds Chromium off-screen until painted, raises opaque
-    /// pictures on WebKit reveal (or clears see-through pictures atomically before live transparent content appears),
-    /// and clears once the page shows. Returns the post-paint clear guard for the pane's launch-image deadline.
-    public func attachLaunchPicture(
-        in scope: NSView, newTab: Bool, rebuilt: Bool, limit: Duration,
-        raise: @escaping @MainActor () -> Void, clear: @escaping @MainActor () -> Void
-    ) -> () -> Bool {
-        let seeThrough = Self.isPageSeeThrough(newTab: newTab, in: scope)
-        standOverPicture()
-        holdChromiumPageUntilPainted(rebuilt: rebuilt, beforeReveal: seeThrough ? clear : nil)
-        whenPageShowsOverPicture { [weak self] in
-            if seeThrough { if self?.holdsPageAway != true { clear() } } else { raise() }
-        }
-        return clearPictureWhenShown(limit: limit, clear)
-    }
-
     /// Wires the clearing of a picture of this chat that stands in under its pane (a relaunch's last frame): `clear`
     /// runs once the page painted and shows in place (``whenPageShown(limit:_:)``), or once its loading state left
     /// (``AgentPaneLoadingView/whenRevealed(_:)``, a page that never reported) and its frames show in place. Answers
@@ -45,8 +29,7 @@ extension AgentPaneView {
     package func whenPageShown(limit: Duration = .seconds(3), _ body: @escaping @MainActor () -> Void) {
         (model.newTab != nil ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self else { return body() }
-            if isPageSeeThrough, !holdsPageAway { return body() }
-            whenPageDrawsInPlace(limit: limit, body)
+            if AgentPaneLaunchImagePolicy.isSeeThrough(self), !holdsPageAway { return body() }; whenPageDrawsInPlace(limit: limit, body)
         }
     }
 
@@ -126,7 +109,7 @@ private final class PictureShown {
         guard let view else { return clear() }
         let painted = view.model.hasPainted || (view.model.newTab != nil && view.model.hasBootPainted)
         guard painted || view.loadingView.leftFading != nil else { return }
-        if view.isPageSeeThrough, !view.holdsPageAway { return clear() }
+        if AgentPaneLaunchImagePolicy.isSeeThrough(view), !view.holdsPageAway { return clear() }
         view.whenPageDrawsInPlace(limit: limit, clear)
     }
 }
@@ -146,5 +129,26 @@ public struct AgentPaneLaunchImagePolicy {
         var sizes = [host, image]
         if let pane, pane != .zero { sizes.append(pane) }
         return sizes
+    }
+
+    /// Whether `view` (or `scope` before `view` mounts) has a transparent wallpaper/glass page background.
+    @MainActor public static func isSeeThrough(_ view: AgentPaneView) -> Bool {
+        !AgentPaneView.pageIsOpaque(view.surfaceKind, in: view)
+    }
+
+    /// Wires a launch picture standing under `view`: holds Chromium off-screen until painted, raises opaque
+    /// pictures on WebKit reveal (or clears see-through pictures atomically before live transparent content appears),
+    /// and clears once the page shows. Returns the post-paint clear guard for the pane's launch-image deadline.
+    @MainActor public static func attachLaunchPicture(
+        to view: AgentPaneView, in scope: NSView, newTab: Bool, rebuilt: Bool, limit: Duration,
+        raise: @escaping @MainActor () -> Void, clear: @escaping @MainActor () -> Void
+    ) -> () -> Bool {
+        let seeThrough = !AgentPaneView.pageIsOpaque(newTab ? .newTabPage : .agentPane, in: scope)
+        view.standOverPicture()
+        view.holdChromiumPageUntilPainted(rebuilt: rebuilt, beforeReveal: seeThrough ? clear : nil)
+        view.whenPageShowsOverPicture { [weak view] in
+            if seeThrough { if view?.holdsPageAway != true { clear() } } else { raise() }
+        }
+        return view.clearPictureWhenShown(limit: limit, clear)
     }
 }

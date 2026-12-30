@@ -140,7 +140,7 @@ struct ChromiumCoverOverlapTests {
         let scope = ThemeScope(level: .workspace)
         scope.root(host)
         scope.setSurfaceBackgrounds(SurfaceBackgrounds(overrides: [.agentPane: SurfaceBackground(opacity: 0.5)]))
-        try #require(view.isPageSeeThrough, "setup: pane should be see-through with 0.5 opacity surface background")
+        try #require(AgentPaneLaunchImagePolicy.isSeeThrough(view), "setup: pane should be see-through with 0.5 opacity surface background")
 
         var events: [String] = []
         var sawPageAwayWhenCleared = false
@@ -170,7 +170,7 @@ struct ChromiumCoverOverlapTests {
         let scope = ThemeScope(level: .workspace)
         scope.root(host)
         scope.setSurfaceBackgrounds(SurfaceBackgrounds(overrides: [.agentPane: SurfaceBackground(opacity: 0.5)]))
-        try #require(view.isPageSeeThrough)
+        try #require(AgentPaneLaunchImagePolicy.isSeeThrough(view))
 
         view.holdPageAway(moved: { [weak view] in view?.page?.chromiumWindowMoved() })
         #expect(view.holdsPageAway)
@@ -193,7 +193,7 @@ struct ChromiumCoverOverlapTests {
         let scope = ThemeScope(level: .workspace)
         scope.root(host)
         scope.setSurfaceBackgrounds(SurfaceBackgrounds(overrides: [.agentPane: SurfaceBackground(opacity: 0.5)]))
-        try #require(view.isPageSeeThrough)
+        try #require(AgentPaneLaunchImagePolicy.isSeeThrough(view))
         chromium.drawsInWindow = false
 
         var cleared = false

@@ -333,15 +333,11 @@ extension AgentPaneView {
         // render (rAF, then a task), so its frame is in by that turn. Keep the ordinary fade for
         // the watchdog, which has no drawn-frame report.
         let replacesSavedFrame = loadingView.isHidden && model.pageReportedPaint
-        let fades = !replacesSavedFrame && !(ground.standsOverPicture && isPageSeeThrough)
-            && Self.pageFades(hasNewTab: model.newTab != nil, isVisible: isOpaqueUpToItsWindow,
-                              fromKeptTail: model.paintedFromKeptTail, settled: model.paintedSettled)
-        if !fades { CATransaction.begin(); CATransaction.setDisableActions(true) }
-        // Over a picture of the chat, the picture comes up over the page first (``whenPageShowsOverPicture(_:)``),
-        // or clears atomically for a see-through page so old and live transparent text never composite together.
+        let fades = !replacesSavedFrame && !(ground.standsOverPicture && AgentPaneLaunchImagePolicy.isSeeThrough(self))
+            && Self.pageFades(hasNewTab: model.newTab != nil, isVisible: isOpaqueUpToItsWindow, fromKeptTail: model.paintedFromKeptTail, settled: model.paintedSettled)
+        if !fades { CATransaction.begin(); CATransaction.setDisableActions(true) }; defer { if !fades { CATransaction.commit() } }
         if ground.standsOverPicture { ground.pageShowsNow() }
         loadingView.leave(over: pageContent, fades: fades)
-        if !fades { CATransaction.commit() }
     }
 
     /// Whether the page fades in over the loading state or simply shows.

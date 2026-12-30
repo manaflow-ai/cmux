@@ -504,4 +504,13 @@ import Testing
         #expect(shown.page.drawn.size == nil)
         #expect(!shown.page.drawn.tracks)
     }
+
+    /// Waiting for released transcript rows uses MutationObserver and the transcript-restored event, never polling.
+    @Test func rowsRestoredScriptIsEventDrivenWithoutPolling() {
+        let script = PageDrawnSize.rowsRestoredScript
+        #expect(script.contains("[data-rows-released]"))
+        #expect(script.contains("MutationObserver"))
+        #expect(script.contains("cmux-transcript-rows-restored"))
+        #expect(!script.contains("setInterval"))
+    }
 }

@@ -114,6 +114,8 @@ dom.window.HTMLElement.prototype.getClientRects = function () {
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { createWarmTabRetentionTimer, setHiddenReleasePolicy } =
+  await import("../src/agent-session/acpmux/transcript/hiddenReleasePolicy");
 
 afterAll(async () => {
   dom.window.HTMLElement.prototype.getBoundingClientRect = origRect;
@@ -259,15 +261,18 @@ test("unparking a released tab after a row grew from 32px to 950px never overlap
     await flushFrames();
     assertNoRowOverlap(stage, rowHeights);
 
-    // Hide the tab so useHiddenRelease releases its rows (with test delay override = 0).
-    (dom.window as unknown as { __cmuxHiddenReleaseDelayMs?: number }).__cmuxHiddenReleaseDelayMs = 0;
+    // Hide the tab with zero warm-tab retention so useHiddenRelease releases its rows immediately.
+    const restorePolicy = setHiddenReleasePolicy(dom.window.document, {
+      retentionMs: 0,
+      timer: createWarmTabRetentionTimer(dom.window as unknown as Window),
+    });
     try {
       await act(async () => {
         setVisibility("hidden");
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
     } finally {
-      delete (dom.window as unknown as { __cmuxHiddenReleaseDelayMs?: number }).__cmuxHiddenReleaseDelayMs;
+      restorePolicy();
     }
     await flushFrames();
     expect(stage.querySelector("[data-rows-released]")).not.toBeNull();
