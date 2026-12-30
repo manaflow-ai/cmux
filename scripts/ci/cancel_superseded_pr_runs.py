@@ -41,9 +41,11 @@ env:   GH_TOKEN GH_REPO PR_HEAD_REF PR_HEAD_SHA [GH_TOKENS] [POOL_FLOOR] [GITHUB
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -127,28 +129,35 @@ class Tokens:
         self.tokens = tokens  # (label, token, floor)
         self.held: dict[str, str] = {}
         self.calls: dict[str, int] = {}
+        self._lock = threading.Lock()
+        self._refused_methods: set[tuple[str, str]] = set()
 
     def call(self, method: str, url: str) -> tuple[int, Any]:
         """One answer from the first token that gives one; (0, None) when every token is held."""
         for label, token, floor in self.tokens:
-            if label in self.held:
-                continue
+            with self._lock:
+                if label in self.held or (label, method) in self._refused_methods:
+                    continue
             code, body, headers = call(method, url, token)
-            self.calls[label] = self.calls.get(label, 0) + 1
             left = (headers.get("x-ratelimit-remaining") if headers is not None else None) or ""
             text = json.dumps(body).lower() if body is not None else ""
-            if code in (403, 429) and (left == "0" or "rate limit" in text):
-                self.held[label] = f"spent ({code})"
-                continue
-            if code == 403:
-                continue  # this token may not do it (a pool App without actions: write): the next one may
-            if left.isdigit() and int(left) <= floor:
-                self.held[label] = f"at its floor ({left} left <= {floor})"
+            with self._lock:
+                self.calls[label] = self.calls.get(label, 0) + 1
+                if code in (403, 429) and (left == "0" or "rate limit" in text):
+                    self.held[label] = f"spent ({code})"
+                    continue
+                if code == 403:
+                    if method != "GET":
+                        self._refused_methods.add((label, method))
+                    continue  # this token may not do it (a pool App without actions: write): the next one may
+                if left.isdigit() and int(left) <= floor:
+                    self.held[label] = f"at its floor ({left} left <= {floor})"
             return code, body
         return 0, None
 
     def all_held(self) -> bool:
-        return len(self.held) == len(self.tokens)
+        with self._lock:
+            return len(self.held) == len(self.tokens)
 
 
 def tokens_from_env() -> list[tuple[str, str, int]]:
@@ -190,11 +199,28 @@ def main(argv: list[str] | None = None) -> int:
         print("::notice::missing GH_TOKEN, GH_REPO, PR_HEAD_REF or PR_HEAD_SHA; nothing cancelled")
         return 0
     runs: dict[int, dict[str, Any]] = {}
-    for status in LISTED:
+
+    def _list_status(status: str) -> tuple[str, int, Any, Exception | None]:
         query = urllib.parse.urlencode({"branch": branch, "status": status, "per_page": 100})
         try:
             code, body = tokens.call("GET", f"{API}/repos/{repo}/actions/runs?{query}")
+            return status, code, body, None
         except Exception as error:  # noqa: BLE001 - a failed list cancels nothing; the push's own runs still run
+            return status, 0, None, error
+
+    listed_results: list[tuple[str, int, Any, Exception | None]] = []
+    if LISTED:
+        # Probe the first status before fanning out so a spent/floored token stops before issuing parallel calls.
+        listed_results.append(_list_status(LISTED[0]))
+        rest_statuses = LISTED[1:]
+        if rest_statuses:
+            if tokens.all_held():
+                listed_results.extend((status, 0, None, None) for status in rest_statuses)
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=len(rest_statuses)) as pool:
+                    listed_results.extend(pool.map(_list_status, rest_statuses))
+    for status, code, body, error in listed_results:
+        if error is not None:
             print(f"::warning::listing {status} runs failed: {error}")
             continue
         if code != 200 or not isinstance(body, dict):
@@ -218,18 +244,39 @@ def main(argv: list[str] | None = None) -> int:
                 and live["commit"].get("sha") == head):
             print("::notice::branch moved, protected or unreadable; skipping superseded cancellation")
             candidates = []
-    for run in candidates:
-        code = 0
-        if not dry:
+
+    def _cancel_one(run: dict[str, Any]) -> tuple[dict[str, Any], str, int | None, Exception | None]:
+        if dry:
+            return run, "dry", 0, None
+        if tokens.all_held():
+            return run, "held", None, None
+        try:
+            code, _ = tokens.call("POST", f"{API}/repos/{repo}/actions/runs/{run['id']}/cancel")
+            return run, "sent", code, None
+        except Exception as error:  # noqa: BLE001 - one failed cancel never stops the others
+            return run, "error", None, error
+
+    cancel_results: list[tuple[dict[str, Any], str, int | None, Exception | None]] = []
+    if candidates:
+        if dry or len(candidates) == 1:
+            cancel_results = [_cancel_one(run) for run in candidates]
+        else:
+            # First candidate checks write permission and token floor before fanning out concurrent cancels.
+            cancel_results.append(_cancel_one(candidates[0]))
+            rest_candidates = candidates[1:]
             if tokens.all_held():
-                lines.append(f"| {run['id']} | {run.get('name')} | {(run.get('head_sha') or '')[:10]}"
-                             f" | {run.get('status')} | not sent: every token held |")
-                continue
-            try:
-                code, _ = tokens.call("POST", f"{API}/repos/{repo}/actions/runs/{run['id']}/cancel")
-            except Exception as error:  # noqa: BLE001 - one failed cancel never stops the others
-                print(f"::warning::cancel {run['id']} failed: {error}")
-                continue
+                cancel_results.extend((run, "held", None, None) for run in rest_candidates)
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(rest_candidates))) as pool:
+                    cancel_results.extend(pool.map(_cancel_one, rest_candidates))
+    for run, outcome, code, error in cancel_results:
+        if outcome == "held":
+            lines.append(f"| {run['id']} | {run.get('name')} | {(run.get('head_sha') or '')[:10]}"
+                         f" | {run.get('status')} | not sent: every token held |")
+            continue
+        if outcome == "error":
+            print(f"::warning::cancel {run['id']} failed: {error}")
+            continue
         cancelled += code == 202
         lines.append(f"| {run['id']} | {run.get('name')} | {(run.get('head_sha') or '')[:10]} | {run.get('status')}"
                      f" | {'dry run' if dry else code} |")
