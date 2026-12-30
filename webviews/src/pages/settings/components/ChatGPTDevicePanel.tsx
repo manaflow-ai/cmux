@@ -95,9 +95,13 @@ export function ChatGPTBrowserForm({
     (connection) => connection.kind === "chatgpt-plan" && connection.id === target,
   );
   const [started, setStarted] = useState(!!attempt);
-  const [existing] = useState(
-    () => new Set(models.personal.connections.filter(({ kind }) => kind === "chatgpt-plan").map(({ id }) => id)),
-  );
+  const [existing] = useState(() => {
+    const ids = new Set<string>();
+    for (const connection of models.personal.connections) {
+      if (connection.kind === "chatgpt-plan") ids.add(connection.id);
+    }
+    return ids;
+  });
   const connected =
     started &&
     !attempt &&

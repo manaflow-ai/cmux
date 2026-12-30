@@ -16,6 +16,12 @@ export function lookDescriptionsOf(state: SettingsState): LookDescriptions {
 
 /** A look's tag line: its traits joined by a middle dot, or null when it has none. */
 export function traitLine(traits: readonly string[] | undefined): string | null {
-  const words = (traits ?? []).map((trait) => trait.trim()).filter(Boolean);
-  return words.length > 0 ? words.join(" · ") : null;
+  if (!traits || traits.length === 0) return null;
+  let line = "";
+  for (let i = 0; i < traits.length; i += 1) {
+    const word = traits[i]!.trim();
+    if (!word) continue;
+    line = line ? `${line} · ${word}` : word;
+  }
+  return line || null;
 }

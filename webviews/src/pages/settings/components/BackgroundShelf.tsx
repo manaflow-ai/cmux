@@ -356,14 +356,25 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
       special: "daily",
     };
 
-    return [noneTile, desktopTile, ...shelfIds.map(choiceFor).filter((item) => item !== null), dailyTile];
+    const tiles: BackdropChoice[] = [noneTile, desktopTile];
+    for (let i = 0; i < shelfIds.length; i += 1) {
+      const item = choiceFor(shelfIds[i]!);
+      if (item !== null) tiles.push(item);
+    }
+    tiles.push(dailyTile);
+    return tiles;
   }, [byId, choiceFor, shelfIds]);
 
-  const galleryPool = useMemo(
-    () => catalog.filter((item) => item.id !== DESKTOP_ID && !isLiveBackdrop(item)),
-    [catalog],
-  );
-  const livePool = useMemo(() => catalog.filter((item) => isLiveBackdrop(item)), [catalog]);
+  const { galleryPool, livePool } = useMemo(() => {
+    const gallery: BackdropChoice[] = [];
+    const live: BackdropChoice[] = [];
+    for (let i = 0; i < catalog.length; i += 1) {
+      const item = catalog[i]!;
+      if (isLiveBackdrop(item)) live.push(item);
+      else if (item.id !== DESKTOP_ID) gallery.push(item);
+    }
+    return { galleryPool: gallery, livePool: live };
+  }, [catalog]);
   const browseTotal = galleryPool.length + livePool.length;
 
   const collections = useMemo(() => {

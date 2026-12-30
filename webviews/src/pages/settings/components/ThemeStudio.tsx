@@ -292,8 +292,14 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
     return write({ kind: "pair", light: side === "light" ? chosen : keep, dark: side === "dark" ? chosen : keep });
   };
   const report = app ? contrastReport(app) : [];
-  const lowest = (token: string) =>
-    Math.min(...report.filter((pair) => pair.token === token).map((pair) => pair.ratio)).toFixed(1);
+  const lowest = (token: string) => {
+    let min = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < report.length; i += 1) {
+      const pair = report[i]!;
+      if (pair.token === token && pair.ratio < min) min = pair.ratio;
+    }
+    return min.toFixed(1);
+  };
 
   return (
     <div className="theme-studio" ref={load} data-card="theme">
