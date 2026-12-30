@@ -163,7 +163,16 @@ class PathIndex:
         if not isinstance(path, str) or not _PATH_TOKEN_RE.fullmatch(path):
             return path in self.text  # type: ignore[operator]
         if self._tokens is None:
-            self._tokens = sorted({match.group(1) for match in _PATH_TOKEN_STARTS_RE.finditer(self.text)})
+            tokens: set[str] = set()
+            text = self.text
+            match_token = _PATH_TOKEN_RE.match
+            pos = text.find("tests/")
+            while pos != -1:
+                m = match_token(text, pos)
+                if m is not None:
+                    tokens.add(m.group(0))
+                pos = text.find("tests/", pos + 1)
+            self._tokens = sorted(tokens)
         at = bisect.bisect_left(self._tokens, path)
         return at < len(self._tokens) and self._tokens[at].startswith(path)
 
@@ -187,8 +196,21 @@ class WorkflowTexts:
             self.steps.extend(f.read_text(encoding="utf-8") for f in sorted(entries.glob("*.toml")))
         self._file_indexes = [(name, PathIndex(text)) for name, text in self.files]
         self._step_indexes = [PathIndex(text) for text in self.steps]
+        self._test_file_indexes = [
+            (name, idx) for (name, text), (_, idx) in zip(self.files, self._file_indexes) if "tests/" in text
+        ]
+        self._all_files_index = PathIndex("\n".join(text for _, text in self.files if "tests/" in text))
+        self._all_steps_index = PathIndex("\n".join(text for text in self.steps if "tests/" in text))
 
     def running(self, path: str) -> str | None:
+        if isinstance(path, str) and _PATH_TOKEN_RE.fullmatch(path):
+            if path in self._all_files_index:
+                for name, index in self._test_file_indexes:
+                    if path in index:
+                        return name
+            if path in self._all_steps_index:
+                return "pr-pipeline.yml"
+            return None
         for name, index in self._file_indexes:
             if path in index:
                 return name
@@ -515,6 +537,8 @@ def validate(
     base_sha: str = "",
     added: set[str] | None = None,
     base_duplicates: set[str] | None = None,
+    *,
+    _skip_warnings: bool = False,
 ) -> tuple[list[str], list[str], Counter[str]]:
     """Return (hard errors, warnings, lane counts) for the registry under `root`."""
     workflows = root / ".github" / "workflows"
@@ -603,29 +627,31 @@ def validate(
         errors.append(f"{path}: registry entry points to a missing test")
 
     texts = WorkflowTexts(workflows)
-    live_runner_lanes = runner_lanes(workflows, texts)
 
-    if added is None and base_sha:
-        try:
-            added = newly_added_tests(base_sha, root)
-        except (OSError, subprocess.CalledProcessError) as error:
-            warnings.append(f"could not compare new tests against {base_sha}: {error}")
+    if not _skip_warnings:
+        live_runner_lanes = runner_lanes(workflows, texts)
 
-    # A test that does not run warns whoever added it: a missing entry or a
-    # dead lane leaves one test unrun, which is not worth a red build.
-    for path in sorted(discovered - set(paths)):
-        hint = registration_hint(path, workflows, live_runner_lanes, texts)
-        if added is not None and path in added:
-            warnings.append(
-                f"{path}: added by this pull request with no execution registry entry. "
-                f"This is a warning and does not fail the build.{hint}"
-            )
-        else:
-            warnings.append(
-                f"{path}: test exists but has no execution registry entry. "
-                "It was not added by this pull request, so this is a warning "
-                f"and does not fail the build.{hint}"
-            )
+        if added is None and base_sha:
+            try:
+                added = newly_added_tests(base_sha, root)
+            except (OSError, subprocess.CalledProcessError) as error:
+                warnings.append(f"could not compare new tests against {base_sha}: {error}")
+
+        # A test that does not run warns whoever added it: a missing entry or a
+        # dead lane leaves one test unrun, which is not worth a red build.
+        for path in sorted(discovered - set(paths)):
+            hint = registration_hint(path, workflows, live_runner_lanes, texts)
+            if added is not None and path in added:
+                warnings.append(
+                    f"{path}: added by this pull request with no execution registry entry. "
+                    f"This is a warning and does not fail the build.{hint}"
+                )
+            else:
+                warnings.append(
+                    f"{path}: test exists but has no execution registry entry. "
+                    "It was not added by this pull request, so this is a warning "
+                    f"and does not fail the build.{hint}"
+                )
 
     # A linux-guard lane, or a manual one --write derived, that disagrees with the workflows is drift
     # between two copies of one fact, so it fails (judged against the base: only the change that
@@ -634,12 +660,13 @@ def validate(
     guard_text = all_workflow_text(workflows, texts)
     for path, lane in sorted(derived_lanes(list(by_path.values()), guard_text).items()):
         errors.append(unrun_linux_guard(path) if lane == "manual" else stale_derived_manual(path))
-    for path, entry in sorted(by_path.items()):
-        lane = entry.get("lane")
-        if lane in INVENTORY_LANES or lane == DIRECT_RUN_LANE:
-            continue
-        if lane not in live_runner_lanes:
-            warnings.append(f"{path}: lane {lane!r} has no workflow invocation")
+    if not _skip_warnings:
+        for path, entry in sorted(by_path.items()):
+            lane = entry.get("lane")
+            if lane in INVENTORY_LANES or lane == DIRECT_RUN_LANE:
+                continue
+            if lane not in live_runner_lanes:
+                warnings.append(f"{path}: lane {lane!r} has no workflow invocation")
 
     if added is not None:
         for path in sorted(added):
@@ -720,9 +747,10 @@ def validate_pr_lanes(root: Path, branch: str) -> list[str]:
     )
     for path in sorted(set(exempt) - set(discovered)):
         errors.append(f"{PR_LANE_EXEMPTIONS}: {path} does not exist; remove it from the list")
+    live = PathIndex(text)
     for path in discovered:
         lane = lane_of.get(path)
-        runs = path in text or (isinstance(lane, str) and lane in lanes)
+        runs = path in live or (isinstance(lane, str) and lane in lanes)
         if runs and path in exempt:
             errors.append(
                 f"{path}: a pull request into {branch} runs it now; remove it from {PR_LANE_EXEMPTIONS}"
@@ -737,25 +765,103 @@ def validate_pr_lanes(root: Path, branch: str) -> list[str]:
     return errors
 
 
+_SLIM_BASE_PATHS = (
+    ".github/workflows",
+    ".github/actions",
+    "tests/test-execution.d",
+    "tests/test-execution.toml",
+    "tests/pr-lane-exemptions.json",
+    "scripts/verify-local.py",
+    "scripts/ci/cmux-workload-profiles.json",
+    "scripts/ci/workloads",
+)
+# When main() runs both registry_findings and pr_lane_findings against the same base commit,
+# reuse one extracted base tree instead of extracting and deleting thousands of files twice.
+_SHARED_BASE_TREES: dict[tuple[str, str], Path | None] | None = None
+_SHARED_BASE_DIRS: list[tempfile.TemporaryDirectory] | None = None
+
+
+def _populate_slim_base_tree(root: Path, point: str, base: Path) -> bool:
+    """Extract only the files validate() and validate_pr_lanes() actually read from `point` into `base`.
+
+    Preserves extract_tree_at() (single prefetch + batch cat-file for blobless clones) while creating
+    empty placeholders for tests/test_*.py instead of fetching and writing megabytes of test sources.
+    """
+    listed = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--format=%(objectmode) %(path)", point, "--", *PR_LANE_BASE_PATHS],
+        cwd=root,
+        capture_output=True,
+    )
+    if listed.returncode != 0 or not listed.stdout:
+        return False
+    has_tests = False
+    present_slim: set[str] = set()
+    test_regular_files: list[str] = []
+    all_regular: set[str] = set()
+    for record in listed.stdout.split(b"\0"):
+        if not record:
+            continue
+        mode_bytes, sep, path_bytes = record.partition(b" ")
+        if not sep:
+            continue
+        rel = path_bytes.decode("utf-8", "surrogateescape")
+        if rel == "tests" or rel.startswith("tests/"):
+            has_tests = True
+        if mode_bytes not in (b"100644", b"100755"):
+            continue
+        all_regular.add(rel)
+        if rel.startswith("tests/test_") and rel.endswith(".py") and "/" not in rel[6:]:
+            test_regular_files.append(rel)
+        for prefix in _SLIM_BASE_PATHS:
+            if rel == prefix or rel.startswith(prefix + "/"):
+                present_slim.add(prefix)
+                break
+    if not has_tests:
+        return False
+    extract_paths = [path for path in _SLIM_BASE_PATHS if path in present_slim]
+    if extract_paths:
+        extract_tree_at(root, point, extract_paths, base)
+    if test_regular_files:
+        (base / "tests").mkdir(parents=True, exist_ok=True)
+        for rel in test_regular_files:
+            with open(base / rel, "wb"):
+                pass
+    # If workload profiles reference entrypoints outside scripts/ci/workloads/, extract them too.
+    profiles_file = base / workload_entrypoints.PROFILES
+    if profiles_file.is_file():
+        try:
+            profiles_data = json.loads(profiles_file.read_text(encoding="utf-8"))
+            extra_eps: list[str] = []
+            for profile in profiles_data.get("profiles", []):
+                ep = profile.get("entrypoint") if isinstance(profile, dict) else None
+                if isinstance(ep, str) and ep in all_regular and not (base / ep).exists():
+                    extra_eps.append(ep)
+            if extra_eps:
+                extract_tree_at(root, point, extra_eps, base)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    try:
+        registry_sources(base)
+    except OSError:
+        return False
+    return True
+
+
 def base_tree_findings(root: Path, base_sha: str, judge) -> set[str]:
     """`judge(tree)` on the base's tree (this checkout's code, the base's workflows and tests)."""
     point = comparison_point(base_sha, root)
-    # One listing of the base's top entries says which paths it has (one `git cat-file -e` each before).
-    listed = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", point, "--", *PR_LANE_BASE_PATHS],
-                            cwd=root, capture_output=True)
-    names = listed.stdout.decode("utf-8", "surrogateescape").split("\0") if listed.returncode == 0 else []
-    present = [
-        path for path in PR_LANE_BASE_PATHS
-        if any(name == path or name.startswith(path + "/") for name in names)
-    ]
-    if "tests" not in present:
-        return set()
+    if _SHARED_BASE_TREES is not None and _SHARED_BASE_DIRS is not None:
+        cache_key = (str(root), point)
+        if cache_key not in _SHARED_BASE_TREES:
+            tmpdir = tempfile.TemporaryDirectory(prefix="registry-base-")
+            _SHARED_BASE_DIRS.append(tmpdir)
+            base = Path(tmpdir.name)
+            _SHARED_BASE_TREES[cache_key] = base if _populate_slim_base_tree(root, point, base) else None
+        cached_base = _SHARED_BASE_TREES[cache_key]
+        return set(judge(cached_base)) if cached_base is not None else set()
     with tempfile.TemporaryDirectory(prefix="registry-base-") as directory:
         base = Path(directory)
-        extract_tree_at(root, point, present, base)
-        try:
-            registry_sources(base)
-        except OSError:
+        if not _populate_slim_base_tree(root, point, base):
             return set()
         return set(judge(base))
 
@@ -777,7 +883,7 @@ def registry_findings(root: Path, base_sha: str = "") -> tuple[list[str], list[s
         return errors, warnings, lane_counts
     try:
         on_base = base_tree_findings(
-            root, base_sha, lambda base: validate(base, added=set(), base_duplicates=set())[0])
+            root, base_sha, lambda base: validate(base, added=set(), base_duplicates=set(), _skip_warnings=True)[0])
     except BASE_UNREADABLE as error:
         note = (f"could not judge the registry at the base {base_sha}: {error}; "
                 "every finding below is a warning")
@@ -1003,19 +1109,33 @@ def main(argv: list[str]) -> int:
             print(error, file=sys.stderr)
             return 1
 
+    global _SHARED_BASE_TREES, _SHARED_BASE_DIRS
+    share_base = bool(args.base_sha and args.pr_lanes)
+    prev_trees, prev_dirs = _SHARED_BASE_TREES, _SHARED_BASE_DIRS
+    shared_dirs: list[tempfile.TemporaryDirectory] = []
+    if share_base:
+        _SHARED_BASE_TREES = {}
+        _SHARED_BASE_DIRS = shared_dirs
     try:
-        errors, warnings, lane_counts = registry_findings(root, args.base_sha)
-    except (OSError, ValueError) as error:
-        print(error, file=sys.stderr)
-        return 1
-
-    if args.pr_lanes:
         try:
-            lane_errors, lane_warnings = pr_lane_findings(root, args.pr_lanes, args.base_sha)
-            errors += lane_errors
-            warnings += lane_warnings
-        except (OSError, ValueError, ImportError) as error:
-            errors.append(f"could not read the pull request lanes into {args.pr_lanes}: {error}")
+            errors, warnings, lane_counts = registry_findings(root, args.base_sha)
+        except (OSError, ValueError) as error:
+            print(error, file=sys.stderr)
+            return 1
+
+        if args.pr_lanes:
+            try:
+                lane_errors, lane_warnings = pr_lane_findings(root, args.pr_lanes, args.base_sha)
+                errors += lane_errors
+                warnings += lane_warnings
+            except (OSError, ValueError, ImportError) as error:
+                errors.append(f"could not read the pull request lanes into {args.pr_lanes}: {error}")
+    finally:
+        if share_base:
+            _SHARED_BASE_TREES = prev_trees
+            _SHARED_BASE_DIRS = prev_dirs
+            for tmpdir in shared_dirs:
+                tmpdir.cleanup()
 
     if args.warn_only:
         warnings, errors = [*warnings, *errors], []

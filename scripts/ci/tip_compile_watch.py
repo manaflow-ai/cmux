@@ -26,6 +26,7 @@ It reports and holds nothing: no status is posted on any pull request and no mer
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -33,6 +34,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 # The paths whose change can break the cmux-tui workspace's compile. A merge that touches none is never a suspect.
 RUST_INPUTS = ("cmux-tui", "Native", "ghostty-next", ":(glob)**/*.rs", ":(glob)**/Cargo.toml", ":(glob)**/Cargo.lock")
@@ -120,15 +123,20 @@ def compile_here(repo: Path, log: Path) -> tuple[int, str]:
     """Run $TIP_COMPILE_COMMAND in REPO, its output to the job log and to LOG."""
     command = os.environ.get("TIP_COMPILE_COMMAND") or \
         "cd cmux-tui && cargo check --locked --keep-going --workspace --all-targets"
+    chunks: list[str] = []
     with log.open("w", encoding="utf-8", errors="replace") as sink:
         child = subprocess.Popen(["bash", "-c", command], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 text=True, errors="replace")
+                                 text=True, errors="replace", start_new_session=True)
         assert child.stdout is not None
-        for line in child.stdout:
-            sink.write(line)
-            sys.stdout.write(line)
+        try:
+            for line in child.stdout:
+                sink.write(line)
+                sys.stdout.write(line)
+                chunks.append(line)
+        finally:
+            child.stdout.close()
         rc = child.wait()
-    return rc, log.read_text(encoding="utf-8", errors="replace")
+    return rc, "".join(chunks)
 
 
 def watch(args: argparse.Namespace) -> int:
@@ -165,11 +173,28 @@ def watch(args: argparse.Namespace) -> int:
     result["errors"] = first_errors(text)
 
     good, known = args.good.strip(), args.known_culprit.strip()
-    if not re.fullmatch(r"[0-9a-f]{40}", good) or not is_ancestor(repo, good, tip):
+    good_valid = bool(re.fullmatch(r"[0-9a-f]{40}", good))
+    known_valid = bool(re.fullmatch(r"[0-9a-f]{40}", known))
+    if not good_valid:
+        result["reason"] = "no green tip is recorded on this branch yet, so there is no range to bisect"
+        return finish()
+    if known_valid:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_good_tip = pool.submit(is_ancestor, repo, good, tip)
+            f_known_tip = pool.submit(is_ancestor, repo, known, tip)
+            f_known_good = pool.submit(is_ancestor, repo, known, good)
+            good_is_anc = f_good_tip.result()
+            known_in_tip = f_known_tip.result()
+            known_in_good = f_known_good.result()
+    else:
+        good_is_anc = is_ancestor(repo, good, tip)
+        known_in_tip = False
+        known_in_good = False
+    if not good_is_anc:
         result["reason"] = "no green tip is recorded on this branch yet, so there is no range to bisect"
         return finish()
     result["good"] = good
-    if re.fullmatch(r"[0-9a-f]{40}", known) and is_ancestor(repo, known, tip) and not is_ancestor(repo, known, good):
+    if known_valid and known_in_tip and not known_in_good:
         result["culprit"] = known
         result["reason"] = "still red on the culprit an earlier run named; not bisected again"
     else:
@@ -246,7 +271,7 @@ def comment_body(result: dict, run_url: str) -> str:
 
 
 def gh(*args: str, stdin: Optional[str] = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
+    return run_bounded(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
 
 
 def gh_json(url: str) -> Any:

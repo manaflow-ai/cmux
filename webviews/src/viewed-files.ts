@@ -368,7 +368,9 @@ export function sourcePillTooltip({
   template: string;
 }): string | null {
   if (progress == null || progress.total === 0) return null;
-  const counts = [stats?.added, stats?.deleted].filter(Boolean).join(" ");
+  const added = stats?.added;
+  const deleted = stats?.deleted;
+  const counts = added ? (deleted ? `${added} ${deleted}` : added) : (deleted ?? "");
   const progressText = formatViewedProgress(template, progress);
   return counts ? `${source}: ${counts} · ${progressText}` : `${source} · ${progressText}`;
 }
@@ -383,7 +385,13 @@ export function toggleViewedItem<T extends ToggleableItem>(
   viewedByPath: ViewedByPath,
   itemId: string,
 ): { items: T[]; viewedByPath: Map<string, ViewedFileEntry>; change: ViewedChange | null } {
-  const index = items.findIndex((item) => item.id === itemId);
+  let index = -1;
+  for (let i = 0; i < items.length; i += 1) {
+    if (items[i]!.id === itemId) {
+      index = i;
+      break;
+    }
+  }
   const nextViewed = new Map(viewedByPath);
   if (index < 0) {
     return { items: [...items], viewedByPath: nextViewed, change: null };
@@ -406,17 +414,27 @@ export function toggleViewedItem<T extends ToggleableItem>(
   return { items: nextItems, viewedByPath: nextViewed, change };
 }
 
+function filterViewedEntries(files: unknown): ViewedFileEntry[] {
+  if (!Array.isArray(files) || files.length === 0) return [];
+  const out: ViewedFileEntry[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const entry = files[i];
+    if (isViewedFileEntry(entry)) out.push(entry);
+  }
+  return out;
+}
+
 export async function loadViewedFiles(scope: ViewedScope): Promise<ViewedFileEntry[]> {
   const page = pageDiffViewedClient();
   if (page) {
     const value = await page.call<{ files?: unknown }>(DIFF_VIEWED_LIST_OP, { scope });
-    return Array.isArray(value?.files) ? value.files.filter(isViewedFileEntry) : [];
+    return filterViewedEntries(value?.files);
   }
   if (!diffCommentsBridgeAvailable()) {
     return [];
   }
   const value = await callDiffComments<{ files?: unknown }>("viewedFiles.list", { scope });
-  return Array.isArray(value?.files) ? value.files.filter(isViewedFileEntry) : [];
+  return filterViewedEntries(value?.files);
 }
 
 export function persistViewedChange(scope: ViewedScope | null, change: ViewedChange | null, writes: DiffWrites): void {

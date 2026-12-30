@@ -23,6 +23,9 @@ node = [
     "dep:rustls",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["blocking"], optional = true }
 serde.workspace = true

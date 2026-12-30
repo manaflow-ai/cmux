@@ -11,6 +11,9 @@ description = "Unix socket path rules for cmux: the sun_path length check with a
 # `short_test_dir`, for dev-dependencies only.
 test-support = ["dep:tempfile"]
 
+[lib]
+doctest = false
+
 [dependencies]
 tempfile = { version = "3", optional = true }
 

@@ -1,7 +1,7 @@
 // The browser's sign-in (Leo, 2026-11-30: "prevent the problem from being fixed at the root"): an `/app/`
 // tab with no device signs in with the person's email code, then enrolls (browserDevice.ts). Until it
 // has, a chat the hub lists opens here, never a "device required" dead end.
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
 import {
@@ -136,6 +136,16 @@ export function BrowserSignInGate() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [prevReason, setPrevReason] = useState(reason);
+  if (prevReason !== reason) {
+    setPrevReason(reason);
+    if (reason === undefined) {
+      setBusy(false);
+      setStep("email");
+      setCode("");
+      setError(undefined);
+    }
+  }
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -146,17 +156,13 @@ export function BrowserSignInGate() {
       flow.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (reason !== undefined) return;
     // Signed in: abort any in-flight attempt so the next sign-in (after a sign-out or revocation) starts over cleanly.
     attempt.current += 1;
     submitting.current = false;
     flow.current?.close();
     flow.current = undefined;
-    setBusy(false);
-    setStep("email");
-    setCode("");
-    setError(undefined);
   }, [reason]);
   if (reason === undefined) return null;
   const resetAttempt = () => {

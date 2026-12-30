@@ -32,6 +32,7 @@ Assumptions (the input map is INPUTS below, one regex list per check; an unknown
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import subprocess
@@ -83,6 +84,15 @@ INPUTS: list[tuple[str, tuple[str, ...] | None]] = [
 ]
 
 
+_COMPILED_CI_PLUMBING = tuple(re.compile(p) for p in CI_PLUMBING)
+_COMPILED_EVERYTHING = tuple(re.compile(p) for p in EVERYTHING) + _COMPILED_CI_PLUMBING
+_COMPILED_INPUTS = [
+    (re.compile(pattern, re.I), None if found is None else tuple(re.compile(p) for p in found) + _COMPILED_CI_PLUMBING)
+    for pattern, found in INPUTS
+]
+_ADVISORY_RE = re.compile(r"advisory|report only", re.I)
+
+
 def git(*args: str) -> str:
     return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True, text=True).stdout
 
@@ -118,7 +128,11 @@ def fetch(base: str, limit: int, cache: Path) -> None:
                            "number,author,headRefOid,mergedAt,baseRefName,statusCheckRollup"))
         if pr["author"].get("is_bot") or pr["author"]["login"].endswith("[bot]") or pr["baseRefName"] != "feat-cmux-next":
             continue
-        runs = json.loads(gh("api", f"repos/{REPO}/actions/runs?head_sha={pr['headRefOid']}&per_page=100"))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            runs_fut = pool.submit(gh, "api", f"repos/{REPO}/actions/runs?head_sha={pr['headRefOid']}&per_page=100")
+            files_fut = pool.submit(git, "diff", "--name-only", f"{sha}^", sha)
+            runs = json.loads(runs_fut.result())
+            files = files_fut.result().splitlines()
         paths = {str(r["id"]): r["path"].rsplit("/", 1)[-1] for r in runs["workflow_runs"]}
         checks = []
         for c in pr["statusCheckRollup"]:
@@ -127,7 +141,6 @@ def fetch(base: str, limit: int, cache: Path) -> None:
             m2 = re.search(r"/runs/(\d+)", c.get("detailsUrl") or "")
             checks.append({"name": c["name"], "conclusion": c["conclusion"], "start": c["startedAt"],
                            "end": c["completedAt"], "workflow": paths.get(m2.group(1), "?") if m2 else "?"})
-        files = git("diff", "--name-only", f"{sha}^", sha).splitlines()
         out.append({"number": number, "merge": sha, "merged_at": pr["mergedAt"], "files": files, "checks": checks})
         cache.write_text(json.dumps(out, indent=1))
         if len(out) == limit:
@@ -138,19 +151,18 @@ def fetch(base: str, limit: int, cache: Path) -> None:
 
 def could_fail(name: str, files: list[str]) -> bool:
     """True when the diff touches an input of the check, or the check depends on the PR and not its files."""
-    ins: tuple[str, ...] | None = EVERYTHING
-    for pattern, found in INPUTS:
-        if re.search(pattern, name, re.I):
-            ins = found
+    pats: tuple[re.Pattern[str], ...] | None = _COMPILED_EVERYTHING
+    for pattern, found in _COMPILED_INPUTS:
+        if pattern.search(name):
+            pats = found
             break
-    if ins is None:
+    if pats is None:
         return True
-    pats = tuple(ins) + CI_PLUMBING
-    return any(re.search(p, f) for f in files for p in pats)
+    return any(p.search(f) for f in files for p in pats)
 
 
 def counted(c: dict, merged_at: str) -> bool:
-    if re.search(r"advisory|report only", c["name"], re.I):  # they gate nothing
+    if _ADVISORY_RE.search(c["name"]):  # they gate nothing
         return False
     return c["conclusion"] in ("SUCCESS", "FAILURE", "TIMED_OUT") and bool(c["end"]) and c["start"] < merged_at
 

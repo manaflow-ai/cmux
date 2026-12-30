@@ -832,3 +832,38 @@ mod perf_parity {
         );
     }
 }
+
+#[test]
+fn fast_parse_handles_utf8_surrogate_escapes_empty_and_int_boundaries() {
+    // Surrogate pair (\uD83D\uDE80 = 🚀), multi-byte UTF-8, and negative/integer float boundaries.
+    let raw = r#"{
+        "id": "demo-pack",
+        "name": "Caf\u00e9 \uD83D\uDE80",
+        "description": "日本語 description",
+        "shader": "main.wgsl",
+        "fps": 60,
+        "scale": 1,
+        "interactive": true,
+        "idle_after": 10,
+        "still": { "time": 14.0, "pointer": [0.5, 0.5] },
+        "params": [
+            { "name": "offset", "default": -1000, "min": -2000, "max": 2000 }
+        ]
+    }"#;
+    let m = Manifest::parse(raw.as_bytes()).unwrap();
+    assert_eq!(m.name, "Café 🚀");
+    assert_eq!(m.description, "日本語 description");
+    assert_eq!(m.idle_after, 10.0);
+    assert_eq!(m.params.len(), 1);
+    assert_eq!(m.params[0].default, -1000.0);
+    assert!(Manifest::parse(b"").is_err());
+    // Overlong UTF-8 name triggers OutOfRange cleanly even with early-exit char count.
+    let overlong = format!(
+        r#"{{"id":"ok","name":"{}","description":"d","shader":"main.wgsl","fps":30,"scale":1,"interactive":true,"still":{{"time":0,"pointer":[0.5,0.5]}}}}"#,
+        "あ".repeat(100)
+    );
+    assert_eq!(
+        Manifest::parse(overlong.as_bytes()).unwrap_err().kind,
+        ManifestErrorKind::OutOfRange
+    );
+}

@@ -11,7 +11,7 @@ labels, and whether the job is one the signer transitively `needs` (from --workf
 Then one row per run: push -> signer start, signer queue, signer run, push -> signer end, and whether the
 signer left the slot (it finished with no Build/Sign/Notarize/Upload step that succeeded).
 """
-import argparse, json, os, shlex, subprocess, sys
+import argparse, concurrent.futures, json, os, shlex, subprocess, sys
 from datetime import datetime
 
 def gh(args):
@@ -65,15 +65,36 @@ def main():
     p.add_argument("--json", action="store_true")
     a = p.parse_args()
     if a.run:
-        runs = [gh(["api", f"repos/{a.repo}/actions/runs/{r}"]) for r in a.run]
+        if len(a.run) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(a.run))) as pool:
+                runs = [fut.result() for fut in [pool.submit(gh, ["api", f"repos/{a.repo}/actions/runs/{r}"]) for r in a.run]]
+        else:
+            runs = [gh(["api", f"repos/{a.repo}/actions/runs/{a.run[0]}"])]
     else:
         runs = gh(["api", f"repos/{a.repo}/actions/workflows/{a.workflow}/runs?branch={a.branch}&per_page={a.runs}"])["workflow_runs"][: a.runs]
     on_path = needs_closure(a.workflow_file, a.signer) if a.workflow_file else set()
+    attempt_tasks = [
+        (r["id"], att)
+        for r in runs
+        for att in range(1, (r.get("run_attempt") or 1) + 1)
+    ]
+    attempt_jobs: dict[tuple[object, int], list] = {}
+    if len(attempt_tasks) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(attempt_tasks))) as pool:
+            futs = {
+                task: pool.submit(gh, ["api", f"repos/{a.repo}/actions/runs/{task[0]}/attempts/{task[1]}/jobs?per_page=100"])
+                for task in attempt_tasks
+            }
+            for task in attempt_tasks:
+                attempt_jobs[task] = futs[task].result()["jobs"]
+    else:
+        for task in attempt_tasks:
+            attempt_jobs[task] = gh(["api", f"repos/{a.repo}/actions/runs/{task[0]}/attempts/{task[1]}/jobs?per_page=100"])["jobs"]
     out = []
     for r in runs:
         jobs, seen_ids = [], set()
         for att in range(1, (r.get("run_attempt") or 1) + 1):
-            for j in gh(["api", f"repos/{a.repo}/actions/runs/{r['id']}/attempts/{att}/jobs?per_page=100"])["jobs"]:
+            for j in attempt_jobs[(r["id"], att)]:
                 if j["id"] in seen_ids:  # a rerun's attempt lists the jobs it carried over from the last one
                     continue
                 seen_ids.add(j["id"])

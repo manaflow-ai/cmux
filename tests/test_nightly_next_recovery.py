@@ -19,6 +19,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import multiprocessing
+import threading
+import time
 
 import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/ helpers beside this file (python3 -I adds no script dir)
@@ -1011,9 +1014,17 @@ def run_gate(variables: dict, *, token: str = "app-token", track: str = "nightly
             (work / "vars" / (name if value is not None else f"{name}.error")).write_text(value or "")
         output = work / "output"
         output.touch()
+        # The signed app carries the Computer Use helper (publish-require-computer-use-helper.sh refuses one that
+        # does not, or one it cannot read).
+        app = work / "signed/cmux NIGHTLY.app"
+        helper = app / "Contents/Library/cmux NIGHTLY Helper.app/Contents/MacOS/cmux-screen-sharing"
+        helper.parent.mkdir(parents=True)
+        helper.write_bytes(b"\0")
+        helper.chmod(0o755)
         env = dict(
             os.environ,
             PATH=f"{work / 'bin'}:{os.environ['PATH']}",
+            CHANNEL_APP_PATH=str(app),
             FAKE_VARS=str(work / "vars"),
             TRACK=track,
             SOURCE=source,
@@ -1316,6 +1327,73 @@ class RepublishSourceTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.republish.check_bytes(Path(tmp), "12301", prefix)
 
+    def test_plan_and_restore_run_metadata_compares_and_downloads_concurrently(self):
+        import hashlib
+        import threading
+        import zipfile
+        from unittest import mock
+
+        meta_barrier = threading.Barrier(3, timeout=5.0)
+        cmp_barrier = threading.Barrier(4, timeout=5.0)
+        tip = "d" * 40
+
+        def concurrent_api(path, token):
+            if path.endswith("/attempts/1"):
+                meta_barrier.wait()
+                return self.run
+            if "/jobs?" in path:
+                meta_barrier.wait()
+                return {"total_count": len(self.jobs), "jobs": self.jobs}
+            if "/artifacts?" in path:
+                meta_barrier.wait()
+                return {"total_count": len(self.artifacts), "artifacts": self.artifacts}
+            if "/compare/" in path:
+                cmp_barrier.wait()
+                return {"status": "ahead", "ahead_by": 2,
+                        "base_commit": {"commit": {"committer": {"date": "2026-11-04T10:00:00Z"}}}}
+            if path.endswith(f"/commits/{tip}"):
+                cmp_barrier.wait()
+                return {"commit": {"committer": {"date": "2026-11-04T12:00:00Z"}}}
+            self.fail(f"unexpected API path: {path}")
+
+        env = {"GITHUB_REPOSITORY": REPO, "GH_TOKEN": "test", "GITHUB_REF": "refs/heads/nightly-next",
+               "GITHUB_SHA": tip, "GITHUB_EVENT_NAME": "workflow_dispatch"}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(self.republish.download, "api_json", side_effect=concurrent_api):
+            receipt = self.republish.plan("123", "1")
+        self.assertEqual(receipt["build"], "12301")
+        self.assertEqual((receipt["behind"], receipt["behind_hours"]), ("2", "2.0"))
+
+        prefix = "cmux-nightly-next-macos"
+        dmg_bytes = b"verified dmg payload"
+        dmg_digest = hashlib.sha256(dmg_bytes).hexdigest()
+        dl_barrier = threading.Barrier(4, timeout=5.0)
+
+        def concurrent_download(artifact, token, dest, connections):
+            dl_barrier.wait()
+            with zipfile.ZipFile(dest, "w") as archive:
+                name = artifact["name"]
+                if name == "cmux-nightly-variant-arm64":
+                    archive.writestr(f"{prefix}-arm64.dmg", dmg_bytes)
+                    archive.writestr(f"{prefix}-arm64-12301.dmg", dmg_bytes)
+                    archive.writestr("appcast-arm64.xml", "<rss/>")
+                elif name == "cmux-nightly-tested-arm64":
+                    archive.writestr("tested-arm64.sha256",
+                                     f"{dmg_digest}  {prefix}-arm64.dmg\n{dmg_digest}  {prefix}-arm64-12301.dmg\n")
+                elif name == "cmux-nightly-remote-daemon":
+                    archive.writestr("cmuxd-remote-manifest-12301.json",
+                                     json.dumps({"appVersion": "0.1.0-nightly.12301"}))
+                else:
+                    archive.writestr("cmux-next-source-12301.tar.gz", b"tar")
+            artifact["size_in_bytes"] = Path(dest).stat().st_size
+            artifact["digest"] = "sha256:" + hashlib.sha256(Path(dest).read_bytes()).hexdigest()
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"GH_TOKEN": "test"}), \
+                mock.patch.object(self.republish.download, "download", side_effect=concurrent_download):
+            count = self.republish.restore(receipt, Path(tmp), prefix)
+            self.assertEqual(count, 2)
+            self.assertTrue(self.republish.has_source_tarball(Path(tmp)))
+
 
 class RepublishDecideTests(unittest.TestCase):
     @classmethod
@@ -1454,5 +1532,140 @@ class RepublishWorkflowTests(unittest.TestCase):
                          "${{ steps.fetch.outputs.source_archive }}")
 
 
+def _available_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_parallel_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TestResult()
+    suite.run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main(priority_classes=()):
+    t0 = time.monotonic()
+    loader = unittest.defaultTestLoader
+    work = []
+    seen = set()
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+            and globals().get(obj.__name__) is obj
+            and obj not in seen
+        ):
+            seen.add(obj)
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    prio = set(priority_classes)
+    work.sort(key=lambda item: (0 if item[0] in prio else 1, item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+    if workers < 2:
+        unittest.main()
+        return 0
+
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_parallel_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: fork workers run finite test methods
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: fork workers run finite test methods
+
+    elapsed = time.monotonic() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        unittest.main is unittest.TestProgram
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and os.environ.get("TEST_NIGHTLY_NEXT_RECOVERY_SERIAL") != "1"
+        and _available_cpus() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and "fork" in multiprocessing.get_all_start_methods()
+    ):
+        sys.exit(_run_parallel_main(('RepublishSourceTests', 'ContinueStepTests', 'StageStepTests', 'ShellSnippetTests')))
     unittest.main()

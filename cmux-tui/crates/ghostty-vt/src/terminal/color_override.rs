@@ -181,7 +181,7 @@ impl ColorOverrideTracker {
             return false;
         }
         if matches!(byte, 0x80..=0xbf) {
-            self.utf8_remaining -= 1;
+            self.utf8_remaining = self.utf8_remaining.saturating_sub(1);
             true
         } else {
             self.utf8_remaining = 0;
@@ -232,7 +232,7 @@ impl ColorOverrideTracker {
             }
             10..=12 => {
                 for (offset, value) in parts.enumerate() {
-                    let code = command.saturating_add(offset as u16);
+                    let code = command.saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
                     if code > 12 {
                         break;
                     }
@@ -264,14 +264,18 @@ impl ColorOverrideTracker {
 
     pub(super) fn set_palette_authored(&mut self, index: usize, authored: bool) {
         let (word, bit) = (index / 64, index % 64);
-        if authored {
-            self.palette[word] |= 1u64 << bit;
-        } else {
-            self.palette[word] &= !(1u64 << bit);
+        let mask = 1u64.wrapping_shl(u32::try_from(bit).unwrap_or(0));
+        if let Some(slot) = self.palette.get_mut(word) {
+            if authored {
+                *slot |= mask;
+            } else {
+                *slot &= !mask;
+            }
         }
     }
 
     pub(super) fn palette_authored(&self, index: usize) -> bool {
-        self.palette[index / 64] & (1u64 << (index % 64)) != 0
+        let mask = 1u64.wrapping_shl(u32::try_from(index % 64).unwrap_or(0));
+        self.palette.get(index / 64).is_some_and(|word| word & mask != 0)
     }
 }

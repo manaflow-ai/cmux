@@ -14,16 +14,33 @@ public import AppKit
         let pointSize: CGFloat
     }
 
-    private static let maxEntries = 64
+    private static let defaultMaxEntries = 64
+    private let maxEntries: Int
     private var appIcons: [AppKey: NSImage] = [:]
+    private var appIconOrder: [AppKey] = []
     private var symbols: [SymbolKey: NSImage?] = [:]
+    private var symbolOrder: [SymbolKey] = []
     private let resolveAppURL: (String) -> URL?
     private let loadIcon: (String) -> NSImage
+    private(set) var symbolLookupCount = 0
+    var appIconCount: Int { appIcons.count }
+    var symbolCount: Int { symbols.count }
 
     public init(
         resolveAppURL: @escaping (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
         loadIcon: @escaping (String) -> NSImage = { NSWorkspace.shared.icon(forFile: $0) }
     ) {
+        self.maxEntries = Self.defaultMaxEntries
+        self.resolveAppURL = resolveAppURL
+        self.loadIcon = loadIcon
+    }
+
+    init(
+        maxEntries: Int,
+        resolveAppURL: @escaping (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
+        loadIcon: @escaping (String) -> NSImage = { NSWorkspace.shared.icon(forFile: $0) }
+    ) {
+        self.maxEntries = max(1, maxEntries)
         self.resolveAppURL = resolveAppURL
         self.loadIcon = loadIcon
     }
@@ -34,7 +51,11 @@ public import AppKit
         guard let url = resolveAppURL(bundleID) else { return nil }
         let icon = loadIcon(url.path)
         icon.size = NSSize(width: side, height: side)
-        if appIcons.count >= Self.maxEntries { appIcons.removeAll(keepingCapacity: true) }
+        if appIconOrder.count >= maxEntries {
+            let evicted = appIconOrder.removeFirst()
+            appIcons.removeValue(forKey: evicted)
+        }
+        appIconOrder.append(key)
         appIcons[key] = icon
         return icon
     }
@@ -42,10 +63,15 @@ public import AppKit
     public func symbol(name: String, label: String, pointSize: CGFloat) -> NSImage? {
         let key = SymbolKey(name: name, label: label, pointSize: pointSize)
         if let cached = symbols[key] { return cached }
+        symbolLookupCount += 1
         let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular, scale: .medium)
         let image = NSImage(systemSymbolName: name, accessibilityDescription: label)?.withSymbolConfiguration(configuration)
         image?.isTemplate = true
-        if symbols.count >= Self.maxEntries { symbols.removeAll(keepingCapacity: true) }
+        if symbolOrder.count >= maxEntries {
+            let evicted = symbolOrder.removeFirst()
+            symbols.removeValue(forKey: evicted)
+        }
+        symbolOrder.append(key)
         symbols[key] = image
         return image
     }

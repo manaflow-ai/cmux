@@ -24,6 +24,7 @@
 //! disk, not yet confirmed live) lists in its last known order, but none of
 //! its rows is put in Needs You: a cached "needs you" may be false.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
@@ -31,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use cmux_layout_reducer::sidebar_doc::mirror::Mirror;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::disk::{self, DiskWriter, Record};
 use crate::frames::{Frame, Frames, Indexed};
@@ -160,31 +161,56 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn value_key(mac: &str, workspace: &str) -> String {
-    format!("v{SEP}{mac}{SEP}{workspace}")
+    let mut out = String::with_capacity(1 + 2 * SEP.len_utf8() + mac.len() + workspace.len());
+    out.push('v');
+    out.push(SEP);
+    out.push_str(mac);
+    out.push(SEP);
+    out.push_str(workspace);
+    out
 }
 
 fn doc_key(mac: &str) -> String {
-    format!("doc{SEP}{mac}")
+    let mut out = String::with_capacity(3 + SEP.len_utf8() + mac.len());
+    out.push_str("doc");
+    out.push(SEP);
+    out.push_str(mac);
+    out
 }
 
 fn live_key(mac: &str) -> String {
-    format!("live{SEP}{mac}")
+    let mut out = String::with_capacity(4 + SEP.len_utf8() + mac.len());
+    out.push_str("live");
+    out.push(SEP);
+    out.push_str(mac);
+    out
 }
 
 fn fold_key(mac: &str, group: &str) -> String {
-    format!("fold{SEP}{mac}{SEP}{group}")
+    let mut out = String::with_capacity(4 + 2 * SEP.len_utf8() + mac.len() + group.len());
+    out.push_str("fold");
+    out.push(SEP);
+    out.push_str(mac);
+    out.push(SEP);
+    out.push_str(group);
+    out
 }
 
 const MACS_KEY: &str = "macs";
 
 /// A `sidebar.get` reply's document: `{"result": doc}` or the bare document.
-fn document_bytes(input: &[u8]) -> Result<Vec<u8>, String> {
+/// Zero-DOM borrowed slice fast path via `extract_document_slice`, falling back to `serde_json`
+/// for escaped top-level keys, deep nesting, or exact parse error reporting.
+fn document_bytes(input: &[u8]) -> Result<Cow<'_, [u8]>, String> {
+    if let Some(slice) = crate::json_scan::extract_document_slice(input) {
+        return Ok(Cow::Borrowed(slice));
+    }
     let value: Value = serde_json::from_slice(input).map_err(|e| e.to_string())?;
     let doc = match value.get("result") {
-        Some(result) if result.get("revision").is_some() => result.clone(),
-        _ => value,
+        Some(result) if result.get("revision").is_some() => result,
+        _ => &value,
     };
-    serde_json::to_vec(&doc).map_err(|e| e.to_string())
+    serde_json::to_vec(doc).map(Cow::Owned).map_err(|e| e.to_string())
 }
 
 fn revision_of(reply: &Value) -> Option<u64> {
@@ -499,7 +525,7 @@ impl WorkspacesList {
                 error: Some(error.to_owned()),
             };
         }
-        let refetch = reply.get("refetch") == Some(&json!(true));
+        let refetch = reply.get("refetch") == Some(&Value::Bool(true));
         let revision = data.mirror.shown().revision;
         let mut records = Vec::new();
         if revision != before {

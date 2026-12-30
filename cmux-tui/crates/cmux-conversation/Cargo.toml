@@ -11,6 +11,9 @@ autotests = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 # A message's Markdown as its preview words (home.rs `preview_of`), the same as the apps say.
 cmux-message-preview.workspace = true

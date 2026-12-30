@@ -12,6 +12,8 @@ final class MacScreenSharingBar: NSPanel {
         L.t("macScreen.indicator.stop", "Stop Sharing"), role: .destructive, compact: true,
         id: "macScreen.sharingBar.stop") { [weak self] in self?.onStop?() }
     private var onStop: (() -> Void)?
+    private var appliedTitle: String?
+    var onLayoutTitle: (@MainActor () -> Void)?
 
     init() {
         super.init(contentRect: .zero,
@@ -61,11 +63,14 @@ final class MacScreenSharingBar: NSPanel {
     override var canBecomeMain: Bool { false }
 
     func update(title: String, onStop: @escaping () -> Void) {
-        titleLabel.stringValue = title
-        titleLabel.setAccessibilityLabel(title)
         self.onStop = onStop
         root.resolveColors()
+        guard appliedTitle != title else { return }
+        appliedTitle = title
+        titleLabel.stringValue = title
+        titleLabel.setAccessibilityLabel(title)
         root.layoutSubtreeIfNeeded()
+        onLayoutTitle?()
     }
 
     func show() {
@@ -75,10 +80,10 @@ final class MacScreenSharingBar: NSPanel {
         let fitting = root.fittingSize
         let width = min(fitting.width, screen.visibleFrame.width - 2 * Metrics.space4)
         let height = max(fitting.height, Metrics.controlHeight + 2 * Metrics.space4)
-        let frame = NSRect(x: screen.visibleFrame.midX - width / 2,
-                           y: screen.visibleFrame.maxY - height - Metrics.space4,
-                           width: width, height: height)
-        setFrame(frame, display: true)
+        let nextFrame = NSRect(x: screen.visibleFrame.midX - width / 2,
+                               y: screen.visibleFrame.maxY - height - Metrics.space4,
+                               width: width, height: height)
+        if frame != nextFrame { setFrame(nextFrame, display: true) }
         orderFrontRegardless()
     }
 

@@ -52,3 +52,26 @@ fn the_newest_lines_within_the_limits_are_kept() {
     assert_eq!(body.chars().count(), MAX_CHARACTERS);
     assert!(body.ends_with("end"));
 }
+
+#[test]
+fn swar_replay_clean_and_osc_utf8_boundaries() {
+    // Clean printable ASCII takes the zero-copy Cow::Borrowed path.
+    let clean = "hello world 0123456789\nsecond line\n\n";
+    assert_eq!(
+        replay(clean).as_deref(),
+        Some("\u{1b}[0mhello world 0123456789\nsecond line\u{1b}[0m\n")
+    );
+
+    // Long OSC (> 8 bytes) terminated by BEL or ST, plus UTF-8 multi-byte chars and C1 controls.
+    let mixed = "\u{1b}]0;a-very-long-window-title-spanning-many-words\u{07}caf\u{00e9}\u{0085}\u{1b}[32mok\u{1b}[0m\u{1b}]52;c;YWJjZGVmZ2hpamtsbW5vcA==\u{1b}\\end\r\n";
+    assert_eq!(
+        replay(mixed).as_deref(),
+        Some("\u{1b}[0mcaf\u{00e9}\u{1b}[32mok\u{1b}[0mend\u{1b}[0m\n")
+    );
+
+    // Multi-byte UTF-8 truncation at MAX_CHARACTERS boundary stays valid UTF-8.
+    let wide = "é".repeat(MAX_CHARACTERS + 25);
+    let out = replay(&wide).expect("non-empty");
+    let inner = out.strip_prefix("\u{1b}[0m").unwrap().strip_suffix("\u{1b}[0m\n").unwrap();
+    assert_eq!(inner.chars().count(), MAX_CHARACTERS);
+}

@@ -22,6 +22,7 @@ Reads git only (blame), never GitHub; the workflow opens the pull request.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import re
 import subprocess
 import sys
@@ -42,6 +43,9 @@ def blame(repo: Path, sha: str, path: str, line: int) -> tuple[str, str] | None:
     first = out.split(None, 1)[0] if out.strip() else ""
     if not re.fullmatch(r"[0-9a-f]{40}", first):
         return None
+    for row in out.splitlines():
+        if row.startswith("summary "):
+            return first, row[len("summary "):].strip()
     return first, git(repo, "log", "-1", "--format=%s", first).strip()
 
 
@@ -80,13 +84,18 @@ def main(argv: list[str]) -> int:
         ident = IDENT.search(message)
         if ident and (other := other_line(args.repo_dir, args.sha, path, int(line), ident.group(1))):
             lines.append(other)
-        for number in lines:
-            who = blame(args.repo_dir, args.sha, path, number)
+        if len(lines) > 1:
+            with ThreadPoolExecutor(max_workers=len(lines)) as pool:
+                blamed = list(pool.map(lambda number: (number, blame(args.repo_dir, args.sha, path, number)), lines))
+        else:
+            blamed = [(number, blame(args.repo_dir, args.sha, path, number)) for number in lines]
+        for number, who in blamed:
             if who and (pr := pull(who[1])) is not None and all(pr != seen[0] for seen in found):
                 found.append((pr, who[0], number, who[1]))
     # The later landing is the one that made the merged tree red: the newest commit in the branch's history.
-    order = {c: n for n, c in enumerate(git(args.repo_dir, "rev-list", args.sha).split())}  # 0 is the newest
-    found.sort(key=lambda item: -order.get(item[1], len(order)))
+    if len(found) > 1:
+        order = {c: n for n, c in enumerate(git(args.repo_dir, "rev-list", args.sha).split())}  # 0 is the newest
+        found.sort(key=lambda item: -order.get(item[1], len(order)))
     culprit = found[-1] if found else None
     values = {
         "pr": str(culprit[0]) if culprit else "",

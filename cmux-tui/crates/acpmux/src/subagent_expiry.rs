@@ -202,6 +202,21 @@ impl SubagentTree {
         }
     }
 
+    /// Advances a running subagent's `last_event` timestamp to at least `at` without emitting a
+    /// progress record. Used when out-of-band transcript inspection confirms a child is still
+    /// active (e.g. timestamp-only transcript steps) so an aged-out sweep immediately afterward
+    /// does not expire it based on a stale log event.
+    pub fn refresh_expiry_activity(&mut self, id: &str, at: u64) {
+        if at == 0 || !self.running.iter().any(|(r, _)| r == id) {
+            return;
+        }
+        self.expiry
+            .last_event
+            .entry(id.to_owned())
+            .and_modify(|prev| *prev = (*prev).max(at))
+            .or_insert(at);
+    }
+
     /// The end `id` gets from a rule (`reason`): the status its notification gave, at that
     /// notification's time, else `disconnected` at its last event.
     fn expiry_end(&self, id: &str, reason: &'static str) -> Ended {

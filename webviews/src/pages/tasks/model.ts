@@ -243,7 +243,12 @@ export function applyEvent(mirror: Mirror, event: TaskEvent): Mirror {
   const change = event.change;
   if (change.type === "remove") {
     if (change.entity === "status") {
-      next.statuses = mirror.statuses.filter((status) => status.id !== change.id);
+      const filtered: Status[] = [];
+      for (let i = 0; i < mirror.statuses.length; i += 1) {
+        const status = mirror.statuses[i]!;
+        if (status.id !== change.id) filtered.push(status);
+      }
+      next.statuses = filtered;
     }
     return next;
   }
@@ -256,7 +261,14 @@ export function applyEvent(mirror: Mirror, event: TaskEvent): Mirror {
     }
     case "status": {
       const { entity: _entity, ...status } = value;
-      next.statuses = sortStatuses([...mirror.statuses.filter((s) => s.id !== status.id), status]);
+      const updatedStatuses: Status[] = [];
+      for (let i = 0; i < mirror.statuses.length; i += 1) {
+        const existing = mirror.statuses[i]!;
+        if (existing.id !== status.id) updatedStatuses.push(existing);
+      }
+      updatedStatuses.push(status);
+      updatedStatuses.sort((a, b) => categoryRank(a.category) - categoryRank(b.category) || a.position - b.position);
+      next.statuses = updatedStatuses;
       // A status's category change reaches the tasks in it.
       next.tasks = renormalize(mirror.tasks, next, false);
       break;
@@ -293,20 +305,17 @@ export function intentWire(kind: IntentKind): { verb: string; params: Record<str
   switch (kind.type) {
     case "setStatus":
       return { verb: "update", params: { task: kind.task, status: kind.status } };
-    case "move":
-      return {
-        verb: "move",
-        params: {
-          task: kind.task,
-          ...(kind.after ? { after: kind.after } : {}),
-          ...(kind.before ? { before: kind.before } : {}),
-        },
-      };
-    case "create":
-      return {
-        verb: "create",
-        params: { id: kind.id, title: kind.title, ...(kind.status ? { status: kind.status } : {}) },
-      };
+    case "move": {
+      const params: Record<string, unknown> = { task: kind.task };
+      if (kind.after) params.after = kind.after;
+      if (kind.before) params.before = kind.before;
+      return { verb: "move", params };
+    }
+    case "create": {
+      const params: Record<string, unknown> = { id: kind.id, title: kind.title };
+      if (kind.status) params.status = kind.status;
+      return { verb: "create", params };
+    }
     case "archive":
       return { verb: "archive", params: { task: kind.task } };
     case "assign":
@@ -465,15 +474,25 @@ function maxNumber(tasks: Map<string, Task>): number {
 }
 
 function firstStatus(mirror: Mirror): Status | undefined {
-  return mirror.statuses.find((status) => status.category === "backlog") ?? mirror.statuses[0];
+  const statuses = mirror.statuses;
+  for (let i = 0; i < statuses.length; i += 1) {
+    const status = statuses[i]!;
+    if (status.category === "backlog") return status;
+  }
+  return statuses[0];
 }
 
 /** `tasks` narrowed by the scope (My Tasks: the local person is accountable). */
 export function scoped(tasks: readonly Task[], scope: Scope, me: Principal | undefined): Task[] {
-  if (scope === "all") return [...tasks];
+  if (scope === "all") return tasks.slice();
   const id = stableId(me);
   if (!id) return [];
-  return tasks.filter((task) => stableId(task.assignee) === id);
+  const out: Task[] = [];
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i]!;
+    if (stableId(task.assignee) === id) out.push(task);
+  }
+  return out;
 }
 
 export interface StatusGroup {
@@ -593,27 +612,34 @@ export interface AssigneeChoices {
 export function assigneeChoices(mirror: Mirror, tasks: readonly Task[]): AssigneeChoices {
   const me = stableId(mirror.me);
   const others = new Set<string>();
-  const extraAgents = new Set<string>();
+  let extraAgents: Set<string> | undefined;
   for (let i = 0; i < tasks.length; i += 1) {
     const task = tasks[i]!;
     if (task.assignee?.kind === "user" && task.assignee.id) others.add(task.assignee.id);
     if (task.delegate) {
       others.add(task.delegate.on_behalf_of);
-      if (!DEFAULT_AGENT_SET.has(task.delegate.harness)) extraAgents.add(task.delegate.harness);
+      if (!DEFAULT_AGENT_SET.has(task.delegate.harness)) {
+        extraAgents ??= new Set<string>();
+        extraAgents.add(task.delegate.harness);
+      }
     }
   }
   for (const session of mirror.sessions.values()) {
     others.add(session.agent.on_behalf_of);
-    if (!DEFAULT_AGENT_SET.has(session.agent.harness)) extraAgents.add(session.agent.harness);
+    if (!DEFAULT_AGENT_SET.has(session.agent.harness)) {
+      extraAgents ??= new Set<string>();
+      extraAgents.add(session.agent.harness);
+    }
   }
   others.delete(me);
   others.delete("");
-  const agents = [...DEFAULT_AGENTS];
-  if (extraAgents.size > 0) {
-    const sorted = [...extraAgents].sort();
+  const agents = DEFAULT_AGENTS.slice();
+  if (extraAgents && extraAgents.size > 0) {
+    const sorted = Array.from(extraAgents).sort();
     for (let i = 0; i < sorted.length; i += 1) agents.push(sorted[i]!);
   }
-  const people = me ? [me, ...[...others].sort()] : [...others].sort();
+  const sortedOthers = Array.from(others).sort();
+  const people = me ? [me, ...sortedOthers] : sortedOthers;
   return { people, agents };
 }
 
@@ -673,7 +699,7 @@ const AGENT_NAMES: Readonly<Record<string, string>> = {
 
 /** Product names stay in English (as the agent marks do). */
 export function agentName(harness: string): string {
-  return AGENT_NAMES[harness] ?? harness;
+  return Object.hasOwn(AGENT_NAMES, harness) ? AGENT_NAMES[harness]! : harness;
 }
 
 /** The first task the inbox selects when nothing is selected. */

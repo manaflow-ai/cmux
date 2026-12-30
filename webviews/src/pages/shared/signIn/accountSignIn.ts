@@ -17,6 +17,7 @@ export type AccountFamily = "codex" | "claude" | "github";
  * Antigravity), which sign in their own store and list no account of cmux's. */
 export type SignInFamily = AccountFamily | "gemini" | "antigravity";
 export const ACCOUNT_FAMILIES: readonly AccountFamily[] = ["github", "codex", "claude"];
+const ACCOUNT_FAMILY_SET: ReadonlySet<string> = new Set(ACCOUNT_FAMILIES);
 
 /** The daemon's methods (the host relays them). */
 export const ACCOUNT_METHODS = {
@@ -177,17 +178,18 @@ export function parseAccountRow(raw: unknown): AccountRowWire | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const value = raw as Partial<Record<keyof AccountRowWire, unknown>>;
   if (typeof value.id !== "string" || typeof value.name !== "string") return undefined;
-  if (!ACCOUNT_FAMILIES.includes(value.family as AccountFamily)) return undefined;
-  return {
+  if (typeof value.family !== "string" || !ACCOUNT_FAMILY_SET.has(value.family)) return undefined;
+  const row: AccountRowWire = {
     id: value.id,
     family: value.family as AccountFamily,
     name: value.name,
-    ...(typeof value.email === "string" && value.email ? { email: value.email } : {}),
-    ...(typeof value.plan === "string" && value.plan ? { plan: value.plan } : {}),
     signedIn: value.signedIn === true,
     default: value.default === true,
     builtin: value.builtin === true,
   };
+  if (typeof value.email === "string" && value.email) row.email = value.email;
+  if (typeof value.plan === "string" && value.plan) row.plan = value.plan;
+  return row;
 }
 
 /** The refusal's `reason` (top level, or under `data` or `details`), as the card's failure. */

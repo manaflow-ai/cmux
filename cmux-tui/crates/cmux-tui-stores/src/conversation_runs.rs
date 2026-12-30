@@ -380,11 +380,12 @@ fn validate_step(step: &StepInput) -> anyhow::Result<()> {
             invalid(crate::json_bytes::json_bytes(input) <= MAX_TOOL_INPUT_BYTES)?;
         }
         invalid(tool.files.len() <= 64)?;
-        let mut file_bytes = 0;
+        let mut file_bytes = 0usize;
         for file in &tool.files {
             invalid(valid_line(&file.path, 4096) && !file.path.is_empty())?;
-            file_bytes += file.old_text.as_deref().map_or(0, str::len)
-                + file.new_text.as_deref().map_or(0, str::len);
+            file_bytes = file_bytes
+                .saturating_add(file.old_text.as_deref().map_or(0, str::len))
+                .saturating_add(file.new_text.as_deref().map_or(0, str::len));
         }
         invalid(file_bytes <= MAX_STEP_TEXT_BYTES)?;
     }
@@ -430,7 +431,7 @@ impl ConversationStore {
     ) -> anyhow::Result<Appended> {
         validate_run(input)?;
         invalid(steps.len() <= MAX_APPEND_STEPS)?;
-        let mut bytes = 0;
+        let mut bytes = 0usize;
         for (index, step) in steps.iter().enumerate() {
             validate_step(step)?;
             invalid(
@@ -438,7 +439,7 @@ impl ConversationStore {
                     .get(..index)
                     .is_some_and(|prev| prev.iter().any(|other| other.id == step.id)),
             )?;
-            bytes += crate::json_bytes::serialized_bytes(step)?;
+            bytes = bytes.saturating_add(crate::json_bytes::serialized_bytes(step)?);
         }
         invalid(bytes <= MAX_APPEND_BYTES)?;
         let now = crate::sqlite_open::unix_epoch_ms()?;
@@ -519,11 +520,11 @@ impl ConversationStore {
                 None => {
                     // Steps are not capped by count: each is one row under the step table's
                     // primary key, and readers page them by `rev` (`run_page`).
-                    run.step_count += 1;
+                    run.step_count = run.step_count.saturating_add(1);
                     (run.step_count, now)
                 }
             };
-            run.rev += 1;
+            run.rev = run.rev.saturating_add(1);
             let mut value = serde_json::to_value(step)?;
             value.set("seq", json!(seq));
             value.set("at", json!(at));
@@ -553,7 +554,7 @@ impl ConversationStore {
         // A summary change is a revision of its own; an append that changes
         // nothing still answers the run as it is.
         if summary_changed || (written.is_empty() && run.rev == 0) {
-            run.rev += 1;
+            run.rev = run.rev.saturating_add(1);
         }
         run.updated_at = now;
         transaction.execute(
@@ -690,7 +691,7 @@ impl ConversationStore {
         )?;
         let mut steps = statement
             .query_map(
-                params![conversation, run, to_i64(after_rev)?, i64::from(limit) + 1],
+                params![conversation, run, to_i64(after_rev)?, i64::from(limit).saturating_add(1)],
                 |row| row.get::<_, String>(0),
             )?
             .map(|json| Ok(serde_json::from_str(&json?)?))
@@ -834,7 +835,7 @@ fn prune_runs(connection: &Connection, conversation: &str) -> anyhow::Result<()>
             continue;
         }
         trim_run(connection, conversation, &id)?;
-        trimmed += 1;
+        trimmed = trimmed.saturating_add(1);
     }
     Ok(())
 }
@@ -848,10 +849,10 @@ fn trim_run(connection: &Connection, conversation: &str, run: &str) -> anyhow::R
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut kept = 0;
+    let mut kept = 0usize;
     for (step, json) in steps {
         if serde_json::from_str::<Value>(&json).is_ok_and(|value| is_agent_message(&value)) {
-            kept += 1;
+            kept = kept.saturating_add(1);
             continue;
         }
         connection.execute(
@@ -866,7 +867,7 @@ fn trim_run(connection: &Connection, conversation: &str, run: &str) -> anyhow::R
     if kept > 0 {
         if let Some(mut stored) = load_run(connection, conversation, run)? {
             stored.trimmed = true;
-            stored.rev += 1;
+            stored.rev = stored.rev.saturating_add(1);
             connection.execute(
                 "UPDATE conversation_run SET rev = ?3, run_json = ?4 WHERE conversation = ?1 AND run = ?2",
                 params![conversation, run, to_i64(stored.rev)?, serde_json::to_string(&stored)?],

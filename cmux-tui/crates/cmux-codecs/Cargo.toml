@@ -26,6 +26,9 @@ av1 = ["dep:rav1e", "dep:rav1d"]
 # would use, so the bench's timing rows are built with it.
 asm = ["rav1e?/asm", "rav1d?/asm"]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-encode = { path = "../cmux-encode", features = ["openh264-source"] }
 cmux-rd-core = { path = "../cmux-rd-core" }

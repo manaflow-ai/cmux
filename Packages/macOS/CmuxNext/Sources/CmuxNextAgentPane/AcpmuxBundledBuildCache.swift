@@ -19,7 +19,27 @@ nonisolated final class AcpmuxBundledBuildCache: Sendable {
 
     private struct State: Sendable {
         var cached: [FileKey: String] = [:]
+        var inbox: [FileKey] = []
+        var outbox: [FileKey] = []
         var inFlight: [FileKey: Task<String?, Never>] = [:]
+
+        mutating func store(_ build: String, for key: FileKey, maxEntries: Int) {
+            if cached[key] != nil {
+                cached[key] = build
+                return
+            }
+            while cached.count >= maxEntries {
+                if outbox.isEmpty {
+                    guard !inbox.isEmpty else { break }
+                    outbox = inbox.reversed()
+                    inbox.removeAll(keepingCapacity: true)
+                }
+                guard let evicted = outbox.popLast() else { break }
+                cached.removeValue(forKey: evicted)
+            }
+            cached[key] = build
+            inbox.append(key)
+        }
     }
 
     private enum Lookup {
@@ -28,8 +48,19 @@ nonisolated final class AcpmuxBundledBuildCache: Sendable {
     }
 
     private let state = Mutex(State())
+    private let maxEntries: Int
 
-    init() {}
+    init(maxEntries: Int = 64) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    var cachedCount: Int { state.withLock { $0.cached.count } }
+
+    func cachedValue(for key: FileKey) -> String? { state.withLock { $0.cached[key] } }
+
+    func store(_ build: String, for key: FileKey) {
+        state.withLock { $0.store(build, for: key, maxEntries: maxEntries) }
+    }
 
     static func fileKey(for executable: URL) -> FileKey? {
         var st = stat()
@@ -55,8 +86,7 @@ nonisolated final class AcpmuxBundledBuildCache: Sendable {
                 self.state.withLock { state in
                     state.inFlight.removeValue(forKey: key)
                     if let build {
-                        if state.cached.count >= 64 { state.cached.removeAll(keepingCapacity: true) }
-                        state.cached[key] = build
+                        state.store(build, for: key, maxEntries: self.maxEntries)
                     }
                 }
                 return build

@@ -51,7 +51,7 @@ pub struct SuspendNotice {
 
 impl SuspendNotice {
     pub fn encode(&self) -> Vec<u8> {
-        Out::default().u64(self.nonce).u8(self.reason as u8).u32(self.deadline_ms).0
+        Out::with_capacity(13).u64(self.nonce).u8(self.reason as u8).u32(self.deadline_ms).0
     }
 
     /// An unknown reason reads as [`SuspendReason::Idle`]: a newer daemon's
@@ -67,7 +67,7 @@ impl SuspendNotice {
 
 /// h->d [`Kind::SuspendNotice`]: the nonce of the notice the holder took.
 pub fn encode_quiesced(nonce: u64) -> Vec<u8> {
-    Out::default().u64(nonce).0
+    Out::with_capacity(8).u64(nonce).0
 }
 
 pub fn decode_quiesced(payload: &[u8]) -> io::Result<u64> {
@@ -88,7 +88,7 @@ pub struct Resumed {
 
 impl Resumed {
     pub fn encode(&self) -> Vec<u8> {
-        Out::default()
+        Out::with_capacity(20usize.saturating_add(self.state_digest.len()))
             .u64(self.paused_ms)
             .u64(self.wall_jump_ms as u64)
             .string(&self.state_digest)

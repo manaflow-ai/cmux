@@ -14,15 +14,21 @@
 
 measure_download_nightly_dmg() {
   local url="$1" dest="$2" user_agent="${3:-cmux-measure/1}" log_prefix="${4:-}"
-  local cache_root="${CI_SHARED_CACHE_DIR:-}"
-  if [[ -z "$cache_root" ]]; then
-    local fleet_cache="${CMUX_MEASURE_FLEET_CACHE_DIR:-/Users/Shared/cmux-build-fleet/cache}"
-    if [[ -d "$fleet_cache" && -w "$fleet_cache" ]]; then
-      cache_root="$fleet_cache"
+  local dmg_cache=""
+  if [[ -n "${CMUX_NIGHTLY_DMG_CACHE_DIR:-}" ]]; then
+    dmg_cache="$CMUX_NIGHTLY_DMG_CACHE_DIR"
+  else
+    local cache_root="${CI_SHARED_CACHE_DIR:-${CMUX_CI_CACHE_DIR:-}}"
+    if [[ -z "$cache_root" ]]; then
+      local fleet_cache="${CMUX_MEASURE_FLEET_CACHE_DIR:-/Users/Shared/cmux-build-fleet/cache}"
+      if [[ -d "$fleet_cache" && -w "$fleet_cache" ]]; then
+        cache_root="$fleet_cache"
+      fi
     fi
+    [[ -n "$cache_root" ]] && dmg_cache="${cache_root%/}/nightly-dmg-cache"
   fi
-  if [[ -n "$cache_root" && "$url" =~ ^https://.*/([A-Za-z0-9._-]+-macos-arm64-[0-9]+\.dmg)$ ]]; then
-    local dmg_cache="$cache_root/nightly-dmg-cache" dmg_name="${BASH_REMATCH[1]}"
+  if [[ -n "$dmg_cache" && "$url" =~ ^https://.*/([A-Za-z0-9._-]+-macos-arm64-[0-9]+\.dmg)$ ]]; then
+    local dmg_name="${BASH_REMATCH[1]}"
     if mkdir -p "$dmg_cache" 2>/dev/null && [[ -w "$dmg_cache" ]]; then
       local cached_dmg="$dmg_cache/$dmg_name"
       if [[ -s "$cached_dmg" ]]; then

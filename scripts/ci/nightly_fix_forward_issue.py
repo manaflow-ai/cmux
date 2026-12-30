@@ -20,6 +20,7 @@ ships whatever this script does (exit 0 always).
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import subprocess
@@ -28,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_pages  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 TITLE = "Nightly fix-forward: lint-class checks failing"
 LABEL = "nightly-fix-forward"
@@ -90,7 +92,7 @@ def body(report: dict, run_url: str, sha: str) -> str:
 
 def gh(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
+        return run_bounded(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:  # no gh on the runner, or a hung call: a warning, not a red
         return subprocess.CompletedProcess(["gh", *args], 1, "", str(exc))
 
@@ -116,17 +118,29 @@ def file(repo: str, report: dict, run_url: str, sha: str) -> int:
         number = open_issue(repo)
         if not report.get("failed"):
             if number:
-                gh("issue", "comment", number, "-R", repo, "--body", f"Lint-class checks pass at `{sha}` ({run_url}).")
-                closed = gh("issue", "close", number, "-R", repo)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    comment_fut = pool.submit(
+                        gh, "issue", "comment", number, "-R", repo, "--body",
+                        f"Lint-class checks pass at `{sha}` ({run_url}).",
+                    )
+                    close_fut = pool.submit(gh, "issue", "close", number, "-R", repo)
+                    comment_fut.result()
+                    closed = close_fut.result()
                 if closed.returncode:
                     raise RuntimeError(closed.stderr.strip()[:300])
                 print(f"nightly fix-forward: closed #{number}, the checks pass at {sha}")
             return 0
         text = body(report, run_url, sha)
         if number:
-            done = gh("issue", "edit", number, "-R", repo, "--body-file", "-", stdin=text)
-            gh("issue", "comment", number, "-R", repo, "--body",
-               f"Still failing at `{sha}` ({run_url}): " + ", ".join(f"`{i.get('check')}`" for i in report["failed"]))
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                edit_fut = pool.submit(gh, "issue", "edit", number, "-R", repo, "--body-file", "-", stdin=text)
+                comment_fut = pool.submit(
+                    gh, "issue", "comment", number, "-R", repo, "--body",
+                    f"Still failing at `{sha}` ({run_url}): "
+                    + ", ".join(f"`{i.get('check')}`" for i in report["failed"]),
+                )
+                done = edit_fut.result()
+                comment_fut.result()
         else:
             labels = gh("label", "list", "-R", repo, "--search", LABEL, "--json", "name")
             has_label = labels.returncode == 0 and any(l.get("name") == LABEL for l in json.loads(labels.stdout or "[]"))

@@ -147,7 +147,7 @@ impl Host {
                 if !hub || ticket.served_by_daemon {
                     return fx;
                 }
-                self.arrivals += 1;
+                self.arrivals = self.arrivals.saturating_add(1);
                 let arrival = self.arrivals;
                 // The person's own device serves at once; other tickets wait for consent.
                 if !consent_gate || ticket.own_account {

@@ -77,11 +77,11 @@ pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
 /// newline (the holder exited) is returned as it is; no answer in time is a
 /// `TimedOut` error.
 pub fn first_line_within(stdout: &mut ChildStdout, timeout: Duration) -> io::Result<String> {
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now().checked_add(timeout);
     let mut line = Vec::new();
     let mut buf = [0u8; 256];
     while !line.contains(&b'\n') && line.len() < 4096 {
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = deadline.map_or(timeout, |end| end.saturating_duration_since(Instant::now()));
         if left.is_zero() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -109,7 +109,8 @@ pub fn first_line_within(stdout: &mut ChildStdout, timeout: Duration) -> io::Res
             Err(error) => return Err(error),
         }
     }
-    let end = line.iter().position(|byte| *byte == b'\n').map_or(line.len(), |at| at + 1);
+    let end =
+        line.iter().position(|byte| *byte == b'\n').map_or(line.len(), |at| at.saturating_add(1));
     line.truncate(end);
     Ok(String::from_utf8_lossy(&line).into_owned())
 }
@@ -145,9 +146,16 @@ pub fn launch_with(
         .stderr(Stdio::inherit());
     configure(&mut command);
     let mut child = command.spawn()?;
-    let hex: String = token.iter().map(|byte| format!("{byte:02x}")).collect();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hex_line = [b'\n'; 65];
+    for (slot, &byte) in hex_line.chunks_exact_mut(2).zip(token.iter()) {
+        if let [hi, lo] = slot {
+            *hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            *lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+        }
+    }
     let mut stdin = child.stdin.take().ok_or_else(|| io::Error::other("no holder stdin"))?;
-    stdin.write_all(format!("{hex}\n").as_bytes())?;
+    stdin.write_all(&hex_line)?;
     drop(stdin);
     let mut stdout = child.stdout.take().ok_or_else(|| io::Error::other("no holder stdout"))?;
     let answer = first_line_within(&mut stdout, READY_TIMEOUT);
@@ -188,7 +196,7 @@ pub fn inherit_only_stdio(command: &mut Command) {
         // SAFETY: sysconf takes no pointers.
         unsafe { libc::sysconf(libc::_SC_OPEN_MAX) }.max(0) as libc::rlim_t
     };
-    let end = soft.min(1 << 20) as libc::c_int;
+    let end = libc::c_int::try_from(soft.min(1 << 20)).unwrap_or(1 << 20);
     // SAFETY: the step runs in the child between fork and exec, after Rust
     // put the child's stdio on 0-2, and makes only `fcntl` calls, which are
     // async-signal-safe.
@@ -225,8 +233,12 @@ impl HolderClient {
         version: u16,
     ) -> io::Result<(Self, Vec<Listed>)> {
         let mut pending = PendingClient::hello(socket, token, version)?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        pending.welcomed(&|| deadline.saturating_duration_since(Instant::now()))?;
+        let deadline = Instant::now().checked_add(Duration::from_secs(10));
+        pending.welcomed(&|| {
+            deadline.map_or(Duration::from_secs(10), |end| {
+                end.saturating_duration_since(Instant::now())
+            })
+        })?;
         Ok(pending.into_client())
     }
 
@@ -266,8 +278,12 @@ impl HolderClient {
     /// (wire version 4; `None` from an older holder).
     pub fn spawn_with_ring(&mut self, chan: u32, request: &SpawnRequest) -> io::Result<Spawned> {
         self.send(Kind::Spawn, chan, &request.encode(), None)?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let left = || deadline.saturating_duration_since(Instant::now());
+        let deadline = Instant::now().checked_add(Duration::from_secs(10));
+        let left = || {
+            deadline.map_or(Duration::from_secs(10), |end| {
+                end.saturating_duration_since(Instant::now())
+            })
+        };
         loop {
             if let Some(frame) = self.reader.next_frame_ref()? {
                 match Kind::from_u16(frame.kind) {
@@ -353,8 +369,12 @@ impl HolderClient {
     /// it writes the terminal's output to. Other events wait for
     /// [`Self::next_event`].
     pub fn adopted(&mut self, chan: u32) -> io::Result<Adopted> {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let left = || deadline.saturating_duration_since(Instant::now());
+        let deadline = Instant::now().checked_add(Duration::from_secs(10));
+        let left = || {
+            deadline.map_or(Duration::from_secs(10), |end| {
+                end.saturating_duration_since(Instant::now())
+            })
+        };
         loop {
             if let Some(frame) = self.reader.next_frame_ref()? {
                 match Kind::from_u16(frame.kind) {

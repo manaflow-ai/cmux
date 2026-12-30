@@ -115,4 +115,30 @@ impl Hub {
             .sweep_aged(crate::store::now_ms(), force);
         self.end_subagents(session, ended);
     }
+
+    /// Reconciles stale Antigravity transcripts and expires aged-out background subagents during
+    /// an idle reaper pass so a silent harness whose subagents died (e.g. after `usage.limit`)
+    /// does not stay awake indefinitely.
+    pub(super) async fn sweep_idle_subagents(&self, session: &Session) {
+        let has_bg =
+            session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running() > 0;
+        if !has_bg {
+            return;
+        }
+        if session.read_meta(super::stream::is_antigravity_meta) {
+            let _ = self.reconcile_antigravity_subagents(session).await;
+        }
+        self.finish_sweep_aged_subagents(session, false);
+    }
+
+    /// Whether a subagent-expiry record is pure cleanup that should not reset a session's idle clock.
+    pub(super) fn subagent_expiry_bookkeeping(dir: &str, kind: &str, msg: &Value) -> bool {
+        (dir == "in"
+            && kind == "subagent_state_update"
+            && msg.pointer("/params/update/recovered") == Some(&Value::Bool(true)))
+            || (dir == "mux"
+                && ((kind == "subagents_running" && msg.get("count") == Some(&json!(0)))
+                    || (kind == "subagents_working"
+                        && msg.get("since").is_some_and(Value::is_null))))
+    }
 }

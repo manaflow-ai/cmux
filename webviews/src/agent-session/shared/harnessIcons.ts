@@ -92,7 +92,8 @@ const CLOUD_BRIDGE = "cloud-v2";
 
 // Replaced, never mutated, on each change: the map is the useSyncExternalStore snapshot, so a
 // compiled (memoized) component that reads it re-renders when an icon changes.
-let icons: ReadonlyMap<string, HarnessIconSpec> = new Map();
+const EMPTY_ICONS: ReadonlyMap<string, HarnessIconSpec> = new Map();
+let icons: ReadonlyMap<string, HarnessIconSpec> = EMPTY_ICONS;
 const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
@@ -100,12 +101,14 @@ function notifyListeners(): void {
   const size = listeners.size;
   if (size === 0) return;
   if (size === 1) {
-    listeners.values().next().value!();
-    return;
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
   }
   let snapshot = listenersSnapshot;
   if (snapshot === null) {
-    snapshot = [...listeners];
+    snapshot = Array.from(listeners);
     listenersSnapshot = snapshot;
   }
   for (let i = 0; i < snapshot.length; i += 1) {
@@ -186,14 +189,15 @@ type SymbolHost = (name: string) => Promise<string | null>;
 let symbolHost: SymbolHost | undefined;
 // A request belongs to exactly one host generation; a retired host's response is ignored.
 let symbolHostRevision = 0;
-let symbols: ReadonlyMap<string, string | null> = new Map();
+const EMPTY_SYMBOLS: ReadonlyMap<string, string | null> = new Map();
+let symbols: ReadonlyMap<string, string | null> = EMPTY_SYMBOLS;
 const asked = new Set<string>();
 
 /** The page's host for symbol images. Returns a release for its own registration only. */
 export function setHarnessSymbolHost(host: SymbolHost | undefined): () => void {
   symbolHostRevision++;
   symbolHost = host;
-  symbols = new Map();
+  symbols = EMPTY_SYMBOLS;
   asked.clear();
   notifyListeners();
   return () => {
