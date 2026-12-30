@@ -24,6 +24,11 @@ export const EARLY_OPEN_GLOBAL = "__cmuxEarlyOpen";
 export const EARLY_OPEN_FRESH_MS = 10_000;
 /// Ids the boot's page-host calls use, far from the page client's own (it counts from 1).
 const EARLY_CALL_ID = 1_000_000_000;
+const SWALLOW = () => undefined;
+const EMPTY_PARAMS: Record<string, unknown> = {};
+const NOT_OK: EarlyReply = { ok: false };
+const RETURN_NOT_OK = (): EarlyReply => NOT_OK;
+const DEFAULT_NOW = () => performance.now();
 
 /// A host reply as the old `agentSession` handler gives it.
 export type EarlyReply = { ok: true; value: unknown } | { ok: false; error?: unknown };
@@ -70,13 +75,13 @@ function call(method: string, params: Record<string, unknown>, id: number): Prom
   if (agent)
     return agent
       .postMessage({ id: `early-${id}`, method, params })
-      .then((reply) => (reply as EarlyReply | null) ?? { ok: false as const });
-  return Promise.resolve({ ok: false as const });
+      .then((reply) => (reply as EarlyReply | null) ?? NOT_OK);
+  return Promise.resolve(NOT_OK);
 }
 
 /// Asks the handshake and the socket now, on a page the app hosts. Not on a parked spare (no routes
 /// yet; it holds every call until the claim, pageClient.ts) or a page that asked already.
-export function askEarlyOpen(now: () => number = () => performance.now()): void {
+export function askEarlyOpen(now: () => number = DEFAULT_NOW): void {
   const globals = self as unknown as Record<string, unknown>;
   if (globals[EARLY_OPEN_GLOBAL] || globals.__cmuxPageParked === true) return;
   const { page, agent } = handlers();
@@ -84,24 +89,21 @@ export function askEarlyOpen(now: () => number = () => performance.now()): void 
   const early: EarlyOpen = {
     now,
     at: now(),
-    ready: call("ready", {}, EARLY_CALL_ID).catch(() => ({ ok: false as const })),
+    ready: call("ready", EMPTY_PARAMS, EARLY_CALL_ID).catch(RETURN_NOT_OK),
   };
   globals[EARLY_OPEN_GLOBAL] = early;
   void early.ready.then((reply) => {
     const transport = reply.ok ? (reply.value as { transport?: unknown } | null)?.transport : undefined;
     if (transport !== "acpmux-bridge") return;
-    const open = call("transport.open", {}, EARLY_CALL_ID + 1).then(
-      (answer) => {
-        const connection = answer.ok ? (answer.value as { connection?: unknown } | null)?.connection : undefined;
-        return typeof connection === "number" ? connection : undefined;
-      },
-      () => undefined,
-    );
+    const open = call("transport.open", EMPTY_PARAMS, EARLY_CALL_ID + 1).then((answer) => {
+      const connection = answer.ok ? (answer.value as { connection?: unknown } | null)?.connection : undefined;
+      return typeof connection === "number" ? connection : undefined;
+    }, SWALLOW);
     early.open = open;
     early.openAt = now();
     const ready = reply.ok ? (reply.value as Record<string, unknown> | null) : null;
     void open.then((connection) => {
-      if (connection !== undefined && !early.openTaken) early.wire = startWire(connection, ready ?? {}, now);
+      if (connection !== undefined && !early.openTaken) early.wire = startWire(connection, ready ?? EMPTY_PARAMS, now);
     });
     // An open the bundle never took is closed once it can no longer take it: the host's connection
     // never runs on with no page to read it.
@@ -114,7 +116,7 @@ export function askEarlyOpen(now: () => number = () => performance.now()): void 
         early.openTaken = true;
         // No socket reads its pushes now: none is kept, and the ones kept go.
         if (early.wire) dropInbox(early.wire);
-        void call("transport.close", { connection }, EARLY_CALL_ID + 2).catch(() => undefined);
+        void call("transport.close", { connection }, EARLY_CALL_ID + 2).catch(SWALLOW);
       }, left);
     });
   });
@@ -186,13 +188,15 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
   let sends = 0;
   const send = (requests: { method: string; params: Record<string, unknown> }[]) => {
     if (wire.taken || !requests.length) return;
-    const frames = requests.map(({ method, params }) => {
+    const frames: string[] = [];
+    for (let i = 0; i < requests.length; i += 1) {
+      const { method, params } = requests[i]!;
       const id = EARLY_RPC_ID + wire.asks.length;
       wire.asks.push({ id, method, params: JSON.stringify(params), at: now() });
-      return JSON.stringify({ jsonrpc: "2.0", id, method, params });
-    });
+      frames.push(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    }
     sends += 1;
-    void call("transport.send", { connection, frames }, EARLY_CALL_ID + 2 + sends).catch(() => undefined);
+    void call("transport.send", { connection, frames }, EARLY_CALL_ID + 2 + sends).catch(SWALLOW);
   };
   const sessionId = typeof ready.sessionId === "string" && ready.sessionId ? ready.sessionId : undefined;
   // A new chat, an adopt and a chat named by no id open no chat on the handshake: only `initialize`.
@@ -204,7 +208,10 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
       if (!event || event.connection !== connection) return;
       wire.inbox.push(event);
       if (answered || wire.taken || !opensChat) return;
-      for (const frame of event.frames ?? []) {
+      const frames = event.frames;
+      if (!frames) return;
+      for (let f = 0; f < frames.length; f += 1) {
+        const frame = frames[f]!;
         let reply: { id?: unknown; result?: { _meta?: { acpmux?: { capabilities?: unknown; origin?: unknown } } } };
         try {
           reply = JSON.parse(frame);

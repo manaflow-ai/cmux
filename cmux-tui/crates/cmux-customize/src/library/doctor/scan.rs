@@ -232,14 +232,24 @@ pub(super) fn line_of_key(text: &str, dotted: &str) -> Option<u32> {
     let bytes = text.as_bytes();
     text.match_indices(name)
         .find(|&(at, _)| {
-            at > 0
-                && bytes.get(at - 1) == Some(&b'"')
-                && bytes.get(at + name.len()) == Some(&b'"')
-                && text
-                    .get(at + name.len() + 1..)
+            at.checked_sub(1).and_then(|i| bytes.get(i)) == Some(&b'"')
+                && at.checked_add(name.len()).and_then(|i| bytes.get(i)) == Some(&b'"')
+                && at
+                    .checked_add(name.len())
+                    .and_then(|i| i.checked_add(1))
+                    .and_then(|i| text.get(i..))
                     .is_some_and(|after| after.trim_start().starts_with(':'))
         })
-        .map(|(at, _)| text.get(..at - 1).unwrap_or_default().matches('\n').count() as u32 + 1)
+        .map(|(at, _)| {
+            let newlines = text
+                .get(..at.saturating_sub(1))
+                .unwrap_or_default()
+                .as_bytes()
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count();
+            u32::try_from(newlines).unwrap_or(u32::MAX).saturating_add(1)
+        })
 }
 
 pub(super) fn looks_like_theme(path: &Path) -> bool {
@@ -250,7 +260,7 @@ pub(super) fn looks_like_theme(path: &Path) -> bool {
     if !meta.is_file() || meta.len() > theme_file::MAXIMUM_BYTES as u64 {
         return false;
     }
-    let mut text = String::with_capacity(meta.len() as usize);
+    let mut text = String::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
     if file.read_to_string(&mut text).is_err() {
         return false;
     }
@@ -355,19 +365,21 @@ pub(super) fn dir_names(dir: &Path) -> Vec<String> {
 /// The bytes under `dir`, reading at most `limit` entries.
 pub(super) fn dir_bytes(dir: &Path, limit: usize) -> u64 {
     let mut total = 0;
-    let mut seen = 0;
+    let mut seen = 0usize;
     let mut pending = vec![dir.to_path_buf()];
     while let Some(folder) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&folder) else { continue };
         for entry in entries.flatten() {
-            seen += 1;
+            seen = seen.saturating_add(1);
             if seen > limit {
                 return total;
             }
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => pending.push(entry.path()),
                 Ok(kind) if kind.is_file() => {
-                    total += entry.metadata().map(|meta| meta.len()).unwrap_or_default();
+                    total = total.saturating_add(
+                        entry.metadata().map(|meta| meta.len()).unwrap_or_default(),
+                    );
                 }
                 _ => {}
             }

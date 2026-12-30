@@ -25,11 +25,14 @@ pub mod diff;
 pub mod disk;
 pub mod doc_follow;
 pub mod frames;
+mod json_scan;
 pub mod order;
 pub mod personal_follow;
 pub mod plan;
 pub mod store;
 mod store_plan;
 pub mod value;
+mod value_eq;
+mod value_eq_key;
 
 pub use store::WorkspacesList;

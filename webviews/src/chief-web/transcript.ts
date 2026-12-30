@@ -24,8 +24,7 @@ export class ChiefTranscript {
     this.listeners.add(listener);
     this.listenersSnapshot = null;
     return () => {
-      this.listeners.delete(listener);
-      this.listenersSnapshot = null;
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
     };
   };
   subscribeRow = (id: string, listener: () => void) => {
@@ -37,15 +36,22 @@ export class ChiefTranscript {
     group.set.add(listener);
     group.snapshot = null;
     return () => {
-      group.set.delete(listener);
-      group.snapshot = null;
+      if (group.set.delete(listener)) group.snapshot = null;
       if (group.set.size === 0) this.rowListeners.delete(id);
     };
   };
 
   private notifyRow(id: string): void {
     const group = this.rowListeners.get(id);
-    if (!group || group.set.size === 0) return;
+    if (!group) return;
+    const size = group.set.size;
+    if (size === 0) return;
+    if (size === 1) {
+      for (const listener of group.set) {
+        listener();
+        return;
+      }
+    }
     if (group.snapshot === null) {
       group.snapshot = Array.from(group.set);
     }
@@ -108,7 +114,13 @@ export class ChiefTranscript {
       }
       this.current = nextCurrent;
       this.value = { rows, working };
-      if (this.listeners.size > 0) {
+      const size = this.listeners.size;
+      if (size === 1) {
+        for (const listener of this.listeners) {
+          listener();
+          break;
+        }
+      } else if (size > 1) {
         if (this.listenersSnapshot === null) {
           this.listenersSnapshot = Array.from(this.listeners);
         }

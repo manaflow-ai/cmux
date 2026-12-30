@@ -238,10 +238,10 @@ impl HubReason {
         let mut out = String::from("failed: ");
         let mut units = out.len();
         for c in why.chars() {
-            if units + c.len_utf16() > HUB_REASON_LIMIT {
+            if units.saturating_add(c.len_utf16()) > HUB_REASON_LIMIT {
                 break;
             }
-            units += c.len_utf16();
+            units = units.saturating_add(c.len_utf16());
             out.push(c);
         }
         out.trim_matches(is_blank).to_owned()

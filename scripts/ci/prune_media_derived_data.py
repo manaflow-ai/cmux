@@ -49,6 +49,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 PREFIX = "cmux-"
 MEDIA_NAME = re.compile(r"^cmux-ci-media-[A-Za-z0-9._-]+$")
@@ -85,7 +87,7 @@ def last_used(path: Path) -> float:
 def open_paths() -> list[tuple[int, str]] | None:
     """(pid, path) for every file any visible process has open, or None if lsof failed."""
     try:
-        result = subprocess.run(
+        result = run_bounded(
             ["lsof", "-w", "-Fpn"],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -116,8 +118,12 @@ def inside(entry: str, path: Path) -> bool:
 
 
 def holders(path: Path, opened: list[tuple[int, str]]) -> set[int]:
-    """The processes with a file in path open."""
-    return {pid for pid, entry in opened if inside(entry, path)}
+    """The processes with a file in path open (hoists realpath out of the per-file scan)."""
+    raw = str(path)
+    real = os.path.realpath(path)
+    exact = (raw, real)
+    prefixes = (raw + os.sep, real + os.sep)
+    return {pid for pid, entry in opened if entry in exact or entry.startswith(prefixes)}
 
 
 def executable(pid: int) -> str | None:
@@ -127,16 +133,47 @@ def executable(pid: int) -> str | None:
     except OSError:
         pass
     try:
-        done = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, timeout=30)
+        done = run_bounded(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout.strip() or None
+
+
+_ORIG_EXECUTABLE = executable
+
+
+def _executables_batch(pids: list[int]) -> dict[int, str | None]:
+    """Resolve executable paths for many PIDs with `/proc` first and one batched `ps` fallback."""
+    out: dict[int, str | None] = {}
+    missing: list[int] = []
+    for pid in pids:
+        try:
+            out[pid] = os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            missing.append(pid)
+    if not missing:
+        return out
+    try:
+        done = run_bounded(
+            ["ps", "-o", "pid=,comm=", "-p", ",".join(str(p) for p in missing)],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return out
+    for line in done.stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].isdigit():
+            out[int(parts[0])] = parts[1].strip() or None
+    return out
 
 
 def own_leftovers(path: Path, pids: set[int]) -> bool:
     """True when every holder runs from inside path: a dead tour's app, chief host or daemon."""
     if not pids or os.getpid() in pids or os.getppid() in pids:
         return False
+    if executable is _ORIG_EXECUTABLE and len(pids) > 1:
+        resolved = _executables_batch(sorted(pids))
+        return all((running := resolved.get(pid)) and inside(running, path) for pid in pids)
     for pid in pids:
         running = executable(pid)
         if not running or not inside(running, path):
@@ -144,10 +181,27 @@ def own_leftovers(path: Path, pids: set[int]) -> bool:
     return True
 
 
+def _is_zombie_proc(pid: int) -> bool | None:
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            data = handle.read()
+        rparen = data.rfind(b")")
+        if rparen == -1:
+            return None
+        rest = data[rparen + 2:].lstrip()
+        return rest.startswith(b"Z")
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return None
+
+
 def end_processes(pids: set[int], grace: float = 10.0) -> bool:
     """SIGTERM, then SIGKILL after grace seconds; True once all of them are gone."""
+    has_proc = os.path.isdir("/proc")
+
     def alive() -> set[int]:
-        left = set()
+        candidates = []
         for pid in pids:
             try:
                 os.kill(pid, 0)
@@ -155,12 +209,26 @@ def end_processes(pids: set[int], grace: float = 10.0) -> bool:
                 continue
             except PermissionError:
                 pass
-            # An exited process its parent has not reaped yet holds no files.
-            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
-            if state.stdout.strip().startswith("Z"):
-                continue
-            left.add(pid)
-        return left
+            candidates.append(pid)
+        if not candidates:
+            return set()
+        if has_proc:
+            left = set()
+            for pid in candidates:
+                z = _is_zombie_proc(pid)
+                if z is True:
+                    continue
+                left.add(pid)
+            return left
+        # Batch a single ps call for all candidate PIDs instead of one fork per PID.
+        pid_arg = ",".join(str(p) for p in candidates)
+        out = subprocess.run(["ps", "-o", "pid=,stat=", "-p", pid_arg], capture_output=True, text=True).stdout
+        states: dict[int, str] = {}
+        for line in out.splitlines():
+            parts = line.split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                states[int(parts[0])] = parts[1].strip()
+        return {pid for pid in candidates if not states.get(pid, "").startswith("Z")}
 
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for pid in alive():
@@ -199,12 +267,21 @@ def claim_tag(path: Path, lock_dir: Path) -> int | None:
 
 def allocated_gib(path: Path) -> float:
     total = 0
-    for current, dirs, files in os.walk(path):
-        for name in dirs + files:
-            try:
-                total += os.lstat(os.path.join(current, name)).st_blocks * 512
-            except (OSError, AttributeError):
-                continue
+    stack = [os.fspath(path)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                        total += st.st_blocks * 512
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except (OSError, AttributeError):
+                        continue
+        except OSError:
+            continue
     return total / 2**30
 
 
@@ -262,10 +339,12 @@ def main() -> int:
     cutoff = time.time() - args.min_idle_minutes * 60
     remaining = len(candidates)
     freed = 0.0
-    for path in sorted(candidates, key=last_used):
+    used_times = [(last_used(p), p) for p in candidates]
+    used_times.sort(key=lambda item: item[0])
+    for used_at, path in used_times:
         if remaining <= args.keep_others:
             break
-        if last_used(path) > cutoff:
+        if used_at > cutoff:
             print(f"{path.name}: built within {args.min_idle_minutes} min; keeping it")
             continue
         held = holders(path, opened)

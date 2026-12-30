@@ -10,6 +10,9 @@ description = "cmux feed local owner: notice items, typed ops and the pure reduc
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 cmux-json.workspace = true

@@ -9,6 +9,23 @@ public import AppKit
 /// the odd pixel goes below and right, so the ink sits half a pixel up and left in every box alike. Clicks pass through
 /// to the view behind it (its button).
 public final class InkCenteredGlyphView: NSImageView {
+    private struct CenteredKey: Hashable {
+        let glyphID: ObjectIdentifier
+        let glyphWidthMilli: Int
+        let glyphHeightMilli: Int
+        let width: Int
+        let height: Int
+        let scaleMilli: Int
+    }
+
+    private struct CenteredEntry {
+        weak var source: NSImage?
+        let description: String?
+        let image: NSImage
+    }
+
+    private static let maxCenteredCacheEntries = 8
+
     /// The glyph to center (a template image); nil draws nothing.
     public var glyph: NSImage? {
         didSet {
@@ -20,6 +37,9 @@ public final class InkCenteredGlyphView: NSImageView {
 
     /// The size and scale the image was made for.
     private var rendered: (size: CGSize, scale: CGFloat)?
+    private var centeredCache: [CenteredKey: CenteredEntry] = [:]
+    internal private(set) var viewRenderCount = 0
+    internal private(set) var centeredRenderCount = 0
 
     override public init(frame: NSRect) {
         super.init(frame: frame)
@@ -48,7 +68,6 @@ public final class InkCenteredGlyphView: NSImageView {
 
     override public func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        rendered = nil
         render()
     }
 
@@ -61,7 +80,33 @@ public final class InkCenteredGlyphView: NSImageView {
         let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         if let rendered, rendered.size == bounds.size, rendered.scale == scale, image != nil { return }
         rendered = (bounds.size, scale)
-        image = Self.centered(glyph, in: bounds.size, scale: scale)
+        viewRenderCount += 1
+        let width = Int((bounds.size.width * scale).rounded())
+        let height = Int((bounds.size.height * scale).rounded())
+        let key = CenteredKey(
+            glyphID: ObjectIdentifier(glyph),
+            glyphWidthMilli: Int((glyph.size.width * 1000).rounded()),
+            glyphHeightMilli: Int((glyph.size.height * 1000).rounded()),
+            width: width,
+            height: height,
+            scaleMilli: Int((scale * 1000).rounded())
+        )
+        if let cached = centeredCache[key], cached.source === glyph, cached.description == glyph.accessibilityDescription {
+            image = cached.image
+            return
+        }
+        centeredRenderCount += 1
+        let centeredImage = Self.centered(glyph, in: bounds.size, scale: scale)
+        if let centeredImage {
+            if centeredCache.count >= Self.maxCenteredCacheEntries {
+                centeredCache = centeredCache.filter { $0.value.source != nil }
+                if centeredCache.count >= Self.maxCenteredCacheEntries {
+                    centeredCache.removeAll(keepingCapacity: true)
+                }
+            }
+            centeredCache[key] = CenteredEntry(source: glyph, description: glyph.accessibilityDescription, image: centeredImage)
+        }
+        image = centeredImage
     }
 
     /// The alpha a pixel needs to count as ink: 2%, a row the eye reads as lit.

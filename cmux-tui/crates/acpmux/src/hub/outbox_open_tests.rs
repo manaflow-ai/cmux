@@ -133,3 +133,79 @@ fn proofs_for_one_peer_clone_only_that_peers_open_deliveries() {
     assert_eq!(proofs.get("s").map(Vec::len), Some(1), "the peer's proof still goes back");
     assert_eq!(OPEN_CLONES.with(std::cell::Cell::get), 1, "only the peer's delivery is cloned");
 }
+
+/// `take_proof` captures any journal record naming the prompt id, including non-rerunnable `inbox`
+/// and `sender_claim` records. `step` rejects non-rerunnable proofs and routes them to
+/// `Step::Again`; `done_on_peer` must agree so a final duplicate answer closes them instead of
+/// leaving them unclosable until `OPEN_ON_PEER_FOR_MS`.
+#[test]
+fn an_open_delivery_with_non_rerunnable_inbox_proof_closes_on_final_duplicate() {
+    use super::open_delivery::{Again, Step, after_again, done_on_peer, step};
+    let inbox_final = json!({"stopReason": "end_turn", "_meta": {"acpmux": {
+        "duplicate": true, "inbox": true, "promptId": "p-inbox", "turnId": "t1"}}});
+    let steered_final = json!({"stopReason": "steered", "_meta": {"acpmux": {
+        "duplicate": true, "inbox": true, "promptId": "p-inbox", "steer": true, "turnId": "t1"}}});
+    let interrupted = json!({"stopReason": null, "_meta": {"acpmux": {
+        "duplicate": true, "inbox": true, "promptId": "p-inbox", "status": "interrupted"}}});
+
+    let mut d = delivery("inbox", 0, "delivered", true);
+    d.pin = Some(Pin { peer: "p".into(), session: "s".into(), generation: 7, link: (1, 0) });
+    d.proof = Some(Proof {
+        records: vec![
+            json!({"seq": 10, "kind": "inbox", "msg": {"promptId": "p-inbox"}}),
+            json!({"seq": 11, "kind": "sender_claim", "msg": {"promptId": "p-inbox"}}),
+        ]
+        .into(),
+        link: (1, 0),
+        incarnation: String::new(),
+        since: 0,
+    });
+    assert_eq!(step(&d, d.created_at, (1, 1), &Default::default()), Step::Again);
+
+    d.accepted = Some(interrupted);
+    assert!(!done_on_peer(&d), "interrupted is still not a final duplicate");
+
+    d.accepted = Some(steered_final);
+    assert!(done_on_peer(&d), "non-rerunnable inbox proof must not block done_on_peer");
+
+    d.accepted = None;
+    assert!(after_again(&mut d, Again::Taken(inbox_final)), "final duplicate settles it");
+    assert!(!d.open_on_peer, "closed");
+    assert!(d.proof.is_none(), "non-rerunnable proof cleared on release");
+    assert_eq!(d.state, State::Delivered);
+}
+
+/// A sweep closes open deliveries that already hold a final duplicate answer (for example, loaded
+/// from disk after a peer went away or after a non-rerunnable `inbox` proof previously prevented
+/// release) as delivered rather than failing them as `open_lapsed`.
+#[test]
+fn sweep_closes_already_final_duplicate_open_deliveries_instead_of_lapsing_them() {
+    let outbox = Outbox::default();
+    let mut done = delivery("done", OPEN_ON_PEER_FOR_MS + 1_000, "delivered", true);
+    done.proof = Some(Proof {
+        records: vec![json!({"seq": 5, "kind": "inbox", "msg": {"promptId": "p-done"}})].into(),
+        link: (1, 0),
+        incarnation: String::new(),
+        since: 0,
+    });
+    done.accepted = Some(json!({"stopReason": "end_turn", "_meta": {"acpmux": {
+        "duplicate": true, "inbox": true, "promptId": "p-done", "turnId": "t1"}}}));
+
+    let genuinely_lapsed = delivery("lapsed", OPEN_ON_PEER_FOR_MS + 1_000, "delivered", true);
+
+    outbox.add(done).unwrap();
+    outbox.add(genuinely_lapsed).unwrap();
+    outbox.add(delivery("trigger", 0, "queued", false)).unwrap();
+    outbox.update("trigger", |d| d.attempts += 1);
+
+    let closed = outbox.get("done").expect("released delivery stays for retention");
+    assert_eq!(closed.state, State::Delivered);
+    assert!(!closed.open_on_peer);
+    assert!(closed.proof.is_none());
+    assert!(closed.error.is_none());
+
+    let lapsed = outbox.get("lapsed").expect("genuinely lapsed delivery is retained as failed");
+    assert_eq!(lapsed.state, State::Failed);
+    assert!(!lapsed.open_on_peer);
+    assert_eq!(lapsed.status()["reason"], "open_lapsed");
+}

@@ -48,6 +48,7 @@ confirmed culprit, which a person merges.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -319,14 +320,23 @@ def suspects(commits: list[str], errors: list[CompileError],
     """
     paths = {e.path for e in errors}
     symbols = {m for e in errors for m in QUOTED.findall(e.message)}
-    scores: dict[str, int] = {}
-    for sha in commits:
-        files = set(files_of(sha))
-        score = 2 if files & paths else 0
-        if not score and symbols:
-            text = text_of(sha)
-            score = 1 if any(re.search(rf"\b{re.escape(s)}\b", text) for s in symbols) else 0
-        scores[sha] = score
+    if len(commits) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(commits))) as pool:
+            files_map = dict(zip(commits, pool.map(files_of, commits)))
+    else:
+        files_map = {sha: files_of(sha) for sha in commits}
+    scores: dict[str, int] = {sha: (2 if set(files_map[sha]) & paths else 0) for sha in commits}
+    if symbols:
+        need_text = [sha for sha in commits if not scores[sha]]
+        if len(need_text) > 1:
+            with ThreadPoolExecutor(max_workers=min(6, len(need_text))) as pool:
+                texts = dict(zip(need_text, pool.map(text_of, need_text)))
+        else:
+            texts = {sha: text_of(sha) for sha in need_text}
+        sym_patterns = [re.compile(rf"\b{re.escape(s)}\b") for s in symbols]
+        for sha in need_text:
+            text = texts[sha]
+            scores[sha] = 1 if any(pat.search(text) for pat in sym_patterns) else 0
     top = max(scores.values(), default=0)
     return ([sha for sha in commits if scores[sha] == top] if top else []), scores
 
@@ -411,8 +421,15 @@ def collect_states(source: Source, window: list[str], log_wait: float) -> tuple[
     # Commits that already have a probe (any outcome) or a seed still compiling: never probed (again), so
     # a probe that ends without a verdict cannot re-dispatch itself through its own completion.
     busy: set[str] = set()
-    for workflow_file in (SEED_WORKFLOW_FILE, PROBE_WORKFLOW_FILE):
-        for run in source.runs(workflow_file):
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        seed_fut = pool.submit(source.runs, SEED_WORKFLOW_FILE)
+        probe_fut = pool.submit(source.runs, PROBE_WORKFLOW_FILE)
+        workflow_runs = (
+            (SEED_WORKFLOW_FILE, seed_fut.result()),
+            (PROBE_WORKFLOW_FILE, probe_fut.result()),
+        )
+    for workflow_file, listed in workflow_runs:
+        for run in listed:
             if run.get("event") not in ("push", "workflow_dispatch"):
                 continue
             sha = str(run.get("head_sha"))
@@ -434,7 +451,13 @@ def collect_states(source: Source, window: list[str], log_wait: float) -> tuple[
     for sha in window:
         if sha not in runs:
             continue
-        state = merge(run_state(source, run, wf, log_wait) for wf, run in runs[sha])
+        sha_runs = runs[sha]
+        if len(sha_runs) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, len(sha_runs))) as pool:
+                sha_states = list(pool.map(lambda item: run_state(source, item[1], item[0], log_wait), sha_runs))
+        else:
+            sha_states = [run_state(source, run, wf, log_wait) for wf, run in sha_runs]
+        state = merge(sha_states)
         state.sha = sha
         states[sha] = state
         if state.state == "green":
@@ -460,7 +483,11 @@ def analyze(source: Source, gh: GitHub | None, head: str, log_wait: float = LOG_
     }
     budget = MAX_PROBES
     for brk in breaks:
-        culprits = [describe(gh, c["sha"]) for c in brk.culprits]
+        if len(brk.culprits) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, len(brk.culprits))) as pool:
+                culprits = list(pool.map(lambda c: describe(gh, c["sha"]), brk.culprits))
+        else:
+            culprits = [describe(gh, c["sha"]) for c in brk.culprits]
         wanted = [c for c in probe_order([c for c in brk.probes if c not in busy], MAX_PROBES)]
         chosen = wanted[:budget]
         budget -= len(chosen)
@@ -610,10 +637,15 @@ def command_analyze(args: argparse.Namespace) -> int:
               f"main. {str(error)[:200]}")
     target = fix_target(report) if report["state"] != "deferred" else None
     if target:
-        pull = gh.pull(int(target["culprit"]["pr"]))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pull_fut = pool.submit(gh.pull, int(target["culprit"]["pr"]))
+            recent_fut = pool.submit(
+                gh.get, f"repos/{gh.repo}/pulls?state=all&per_page=100&sort=created&direction=desc",
+            )
+            pull = pull_fut.result()
+            recent = list(recent_fut.result() or [])
         target["culprit"]["merged_at"] = pull.get("merged_at")
         target["culprit"]["merge_sha"] = pull.get("merge_commit_sha") or target["culprit"]["sha"]
-        recent = list(gh.get(f"repos/{gh.repo}/pulls?state=all&per_page=100&sort=created&direction=desc") or [])
         def pr_files(number: int) -> list[str]:
             try:
                 return [f["filename"] for f in gh.get(f"repos/{gh.repo}/pulls/{number}/files?per_page=100") or []]
@@ -655,13 +687,25 @@ def command_report(args: argparse.Namespace) -> int:
     skip = str((report.get("fix") or {}).get("skip") or "")
     links = {"fix": args.fix_pr or "", "revert": args.revert_pr or "",
              "existing": skip if skip.startswith("open pull request") else ""}
-    for brk in report.get("breaks") or []:
-        for culprit in brk.get("culprits") or []:
-            if not culprit.get("pr"):
-                continue
-            body = render_culprit_comment(report, brk, culprit, links)
-            existing = gh.comments(int(culprit["pr"])) if gh else []
-            upsert_comment(writer, repo, int(culprit["pr"]), body.splitlines()[0], body, existing)
+    items = [
+        (brk, culprit)
+        for brk in report.get("breaks") or []
+        for culprit in brk.get("culprits") or []
+        if culprit.get("pr")
+    ]
+    comments_by_pr: dict[int, list] = {}
+    if gh and items:
+        unique_prs = list(dict.fromkeys(int(culprit["pr"]) for _, culprit in items))
+        if len(unique_prs) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, len(unique_prs))) as pool:
+                comments_by_pr = dict(zip(unique_prs, pool.map(gh.comments, unique_prs)))
+        else:
+            comments_by_pr[unique_prs[0]] = gh.comments(unique_prs[0])
+    for brk, culprit in items:
+        body = render_culprit_comment(report, brk, culprit, links)
+        pr_num = int(culprit["pr"])
+        existing = comments_by_pr.get(pr_num, []) if gh else []
+        upsert_comment(writer, repo, pr_num, body.splitlines()[0], body, existing)
     if writer.log:
         print("\n\n".join(writer.log))
     return 0

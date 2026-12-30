@@ -277,8 +277,97 @@ pub fn keys(value: &Value) -> BTreeMap<String, Key> {
     out
 }
 
+struct JwtClaims {
+    iss: Option<String>,
+    sub: Option<String>,
+    inst: Option<String>,
+}
+
+/// Zero-DOM JWT payload visitor: validates that the payload is a JSON object, extracts only
+/// string `"iss"`, `"sub"`, and `"inst"` claims (matching `str_at`), and skips all other fields.
+fn parse_jwt_claims(bytes: &[u8]) -> Option<JwtClaims> {
+    use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
+    use std::borrow::Cow;
+    use std::fmt;
+
+    struct OptStrSeed;
+    impl<'de> DeserializeSeed<'de> for OptStrSeed {
+        type Value = Option<String>;
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+            d.deserialize_any(self)
+        }
+    }
+    impl<'de> Visitor<'de> for OptStrSeed {
+        type Value = Option<String>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("any JSON value")
+        }
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(v.to_owned()))
+        }
+        fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+
+    struct ClaimsVisitor;
+    impl<'de> Visitor<'de> for ClaimsVisitor {
+        type Value = JwtClaims;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a JSON object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut iss = None;
+            let mut sub = None;
+            let mut inst = None;
+            while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                match key.as_ref() {
+                    "iss" => iss = map.next_value_seed(OptStrSeed)?,
+                    "sub" => sub = map.next_value_seed(OptStrSeed)?,
+                    "inst" => inst = map.next_value_seed(OptStrSeed)?,
+                    _ => {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(JwtClaims { iss, sub, inst })
+        }
+    }
+
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let claims = de.deserialize_map(ClaimsVisitor).ok()?;
+    de.end().ok()?;
+    Some(claims)
+}
+
 /// A JWT's claims (the middle of three non-empty dot-separated parts), as `split(".")` reads it.
-fn claims(token: &str) -> Option<Value> {
+fn claims_parsed(token: &str) -> Option<JwtClaims> {
     let mut parts = token.split('.').filter(|part| !part.is_empty());
     let _header = parts.next()?;
     let payload = parts.next()?;
@@ -286,43 +375,42 @@ fn claims(token: &str) -> Option<Value> {
     if parts.next().is_some() {
         return None;
     }
+    let mut stack_buf = [0u8; 1024];
+    if let Some(len) = base64_url_into(payload, &mut stack_buf) {
+        return parse_jwt_claims(stack_buf.get(..len)?);
+    }
     let decoded = base64_url(payload)?;
-    let claims: Value = serde_json::from_slice(&decoded).ok()?;
-    claims.is_object().then_some(claims)
+    parse_jwt_claims(&decoded)
 }
 
 const ISSUER: &str = "https://cmux-api/";
 
-fn context_from_claims(claims: &Value) -> Option<Context> {
-    let environment = str_at(claims, "iss")?.strip_prefix(ISSUER)?;
-    let user = str_at(claims, "sub").filter(|user| !user.is_empty())?;
-    let install = str_at(claims, "inst").filter(|install| !install.is_empty())?;
+fn context_from_claims(claims: JwtClaims) -> Option<Context> {
+    let environment = claims.iss.as_deref()?.strip_prefix(ISSUER)?;
+    let user = claims.sub.filter(|user| !user.is_empty())?;
+    let install = claims.inst.filter(|install| !install.is_empty())?;
     if environment.is_empty() {
         return None;
     }
-    Some(Context {
-        environment: environment.to_owned(),
-        user: user.to_owned(),
-        mac_install: install.to_owned(),
-    })
+    Some(Context { environment: environment.to_owned(), user, mac_install: install })
 }
 
 /// Parses a JWT once for both `context_of_token` and `install_of_token` (used by `ops.rs`).
 pub(crate) fn context_and_install_of_token(token: &str) -> (Option<Context>, Option<String>) {
-    let Some(claims) = claims(token) else { return (None, None) };
-    let context = context_from_claims(&claims);
-    let install = str_at(&claims, "inst").filter(|install| !install.is_empty()).map(str::to_owned);
+    let Some(claims) = claims_parsed(token) else { return (None, None) };
+    let install = claims.inst.as_deref().filter(|install| !install.is_empty()).map(str::to_owned);
+    let context = context_from_claims(claims);
     (context, install)
 }
 
 /// This Mac's context from its install token: `iss` `https://cmux-api/<env>`, `sub`, `inst`.
 pub fn context_of_token(token: &str) -> Option<Context> {
-    context_from_claims(&claims(token)?)
+    context_from_claims(claims_parsed(token)?)
 }
 
 /// The install an install token names (`FeedInstallPrincipal.install(ofToken:)`).
 pub fn install_of_token(token: &str) -> Option<String> {
-    str_at(&claims(token)?, "inst").filter(|install| !install.is_empty()).map(str::to_owned)
+    claims_parsed(token)?.inst.filter(|install| !install.is_empty())
 }
 
 /// What the phone showed for an approve action, as the proof signs it.
@@ -510,6 +598,20 @@ const fn hex_nibble_val(b: u8) -> Option<u8> {
     }
 }
 
+fn hex_bytes_into(text: &str, out: &mut [u8]) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let (pairs, rem) = bytes.as_chunks::<2>();
+    if !rem.is_empty() || pairs.len() > out.len() {
+        return None;
+    }
+    for (dst, &[hi, lo]) in out.iter_mut().zip(pairs.iter()) {
+        let h = hex_nibble_val(hi)?;
+        let l = hex_nibble_val(lo)?;
+        *dst = (h << 4) | l;
+    }
+    Some(pairs.len())
+}
+
 fn hex_bytes(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
     let (pairs, rem) = bytes.as_chunks::<2>();
@@ -556,9 +658,17 @@ pub fn check(
     if key.usable_from.is_some_and(|from| from > now_ms) {
         return Err(Failure::CoolingDown);
     }
-    let public_key = hex_bytes(&key.public_key)
-        .and_then(|bytes| VerifyingKey::from_sec1_bytes(&bytes).ok())
-        .ok_or(Failure::BadKey)?;
+    let mut pk_buf = [0u8; 65];
+    let pk_len = hex_bytes_into(&key.public_key, &mut pk_buf);
+    let public_key = match pk_len {
+        Some(len) => pk_buf
+            .get(..len)
+            .and_then(|bytes| VerifyingKey::from_sec1_bytes(bytes).ok())
+            .ok_or(Failure::BadKey)?,
+        None => hex_bytes(&key.public_key)
+            .and_then(|bytes| VerifyingKey::from_sec1_bytes(&bytes).ok())
+            .ok_or(Failure::BadKey)?,
+    };
     let scope = decision.scope.map_or("once", Scope::as_str);
     let bytes = message(
         context,
@@ -569,9 +679,16 @@ pub fn check(
         scope,
         proof.timestamp_ms,
     );
-    let signature = base64_url(&proof.signature)
-        .and_then(|raw| Signature::from_slice(&raw).ok())
-        .ok_or(Failure::BadSignature)?;
+    let mut sig_buf = [0u8; 96];
+    let signature = match base64_url_into(&proof.signature, &mut sig_buf) {
+        Some(len) => sig_buf
+            .get(..len)
+            .and_then(|raw| Signature::from_slice(raw).ok())
+            .ok_or(Failure::BadSignature)?,
+        None => base64_url(&proof.signature)
+            .and_then(|raw| Signature::from_slice(&raw).ok())
+            .ok_or(Failure::BadSignature)?,
+    };
     public_key.verify(bytes.as_bytes(), &signature).map_err(|_| Failure::BadSignature)
 }
 

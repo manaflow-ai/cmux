@@ -1835,11 +1835,14 @@ export function playTurnEnd(
       joined.has(node) ? startSeen(from, height) : startsAndDrawnInView(node, from, height);
     // Rows excluded from motion are already at their final places. Moving rows must stay outside those
     // boxes, as ghosts do; captured positions no longer bound them.
-    const atRest = nodes.flatMap((node, index) => {
+    const atRest: { from: number; to: number; height: number; padTop: number; padBottom: number }[] = [];
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index]!;
       const before = was.get(node.dataset.rowId!);
-      if (!before || moving.has(node) || startsInView(node, startTop(node, before.top), heights[index]!)) return [];
-      return [{ from: tops[index]!, to: tops[index]!, height: heights[index]!, padTop: 0, padBottom: 0 }];
-    });
+      if (!before || moving.has(node) || startsInView(node, startTop(node, before.top), heights[index]!)) continue;
+      const top = tops[index]!;
+      atRest.push({ from: top, to: top, height: heights[index]!, padTop: 0, padBottom: 0 });
+    }
     // Record what each retained row really plays, each half of a swap included. Clearance runs after
     // motion selection; a new clip must not turn dip/swap into slide.
     const retainedGroups: RetainedFoldPath[][] = nodes.map((node, index) =>
@@ -2019,11 +2022,20 @@ export function playTurnEnd(
     // at 6000 rows this cost ~32 ms of the turn end's long task (composer-typing.bench busy-run;
     // Leo, c-1105ee4cc6: "especially the typing-related speed ones"). Steps scan from the
     // last, so the first overlap is the answer.
-    const crossers = progressAt ? nodes.flatMap((other, k) => (drift[k] === 0 || arrives(other, k) ? [] : [k])) : [];
-    const samples =
-      progressAt && crossers.length ? Array.from({ length: 201 }, (_, step) => 1 - progressAt(step / 200)) : [];
+    const crossers: number[] = [];
+    if (progressAt) {
+      for (let k = 0; k < nodes.length; k += 1) {
+        if (drift[k] !== 0 && !arrives(nodes[k]!, k)) crossers.push(k);
+      }
+    }
+    let samples: Float64Array | undefined;
+    if (progressAt && crossers.length > 0) {
+      samples = new Float64Array(201);
+      for (let step = 0; step < 201; step += 1) samples[step] = 1 - progressAt(step / 200);
+    }
     const clearFraction = (index: number) => {
       if (!progressAt) return 1;
+      if (!samples) return 0;
       const top = tops[index]!;
       const bottom = top + heights[index]!;
       for (let step = samples.length - 1; step >= 0; step--) {
@@ -2044,13 +2056,21 @@ export function playTurnEnd(
     const seam = line ?? tops[0] ?? 0;
     const viscousDelay = new Map<HTMLElement, number>();
     if (look === "viscous") {
-      const movers = nodes
-        .map((node, index) => ({ node, index }))
-        .filter(({ index }) => Math.abs(drift[index]!) >= 0.5)
-        .sort((a, b) => Math.abs(tops[a.index]! - seam) - Math.abs(tops[b.index]! - seam));
+      const movers: { node: HTMLElement; dist: number }[] = [];
+      for (let index = 0; index < nodes.length; index += 1) {
+        if (Math.abs(drift[index]!) >= 0.5) {
+          movers.push({ node: nodes[index]!, dist: Math.abs(tops[index]! - seam) });
+        }
+      }
+      movers.sort((a, b) => a.dist - b.dist);
       const step = Math.min(FRAME_MS, MOTION_MS.quick / Math.max(1, movers.length - 1));
-      movers.forEach(({ node }, rank) => viscousDelay.set(node, rank * step));
-      holds = Math.max(holds, ...viscousDelay.values());
+      for (let rank = 0; rank < movers.length; rank += 1) {
+        viscousDelay.set(movers[rank]!.node, rank * step);
+      }
+      if (movers.length > 0) {
+        const maxDelay = (movers.length - 1) * step;
+        if (maxDelay > holds) holds = maxDelay;
+      }
     }
     /// `swap`'s snapshot places, written once every row is read (one layout per pass).
     const snapshotPlaces: [HTMLElement, number][] = [];

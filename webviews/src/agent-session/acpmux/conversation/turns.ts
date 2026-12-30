@@ -581,9 +581,14 @@ const retainVisibleReplies = (
   if (!previous) return rows;
   if (rows.length >= previous.length && keptSuffix(previous, rows) === previous.length) return rows;
   const changedAt = Math.max(0, keptPrefix(previous, rows) - 1);
-  const changedRows = rows.slice(changedAt);
-  if (!changedRows.some((row) => row.kind === "activity")) return rows;
-  const currentIds = new Set(changedRows.map((row) => row.id));
+  let hasActivity = false;
+  for (let index = changedAt; index < rows.length; index += 1) {
+    if (rows[index]!.kind === "activity") {
+      hasActivity = true;
+      break;
+    }
+  }
+  if (!hasActivity) return rows;
   const missingReplyIds = new Set<string>();
   for (let index = changedAt; index < previous.length; index += 1) {
     const row = previous[index]!;
@@ -595,10 +600,14 @@ const retainVisibleReplies = (
     )
       missingReplyIds.add(row.id);
   }
-  for (const row of changedRows)
+  for (let index = changedAt; index < rows.length; index += 1) {
+    const row = rows[index]!;
     if (row.kind === "assistant" && !isVisiblyEmptyMessage(row)) missingReplyIds.delete(row.id);
+  }
   if (missingReplyIds.size === 0) return rows;
-  const firstAt = changedRows[0]?.at ?? Number.POSITIVE_INFINITY;
+  const currentIds = new Set<string>();
+  for (let index = changedAt; index < rows.length; index += 1) currentIds.add(rows[index]!.id);
+  const firstAt = rows[changedAt]?.at ?? Number.POSITIVE_INFINITY;
   let start = 0;
   let high = previous.length;
   // ends: binary search: each pass halves high - start
@@ -610,14 +619,22 @@ const retainVisibleReplies = (
   // ends: `start` falls by one each pass, to 0 at most
   while (start > 0 && previous[start - 1]!.kind !== "user") start -= 1;
   const relevant = previous.slice(start);
-  const previousById = new Map(relevant.map((row) => [row.id, row]));
-  const hasEmptyReplacement = changedRows.some(
-    (row) =>
-      row.kind === "assistant" &&
-      isVisiblyEmptyMessage(row) &&
-      previousById.get(row.id)?.kind === "assistant" &&
-      !isVisiblyEmptyMessage(previousById.get(row.id)!),
-  );
+  const previousById = new Map<string, AcpmuxRow>();
+  for (let index = 0; index < relevant.length; index += 1) {
+    const row = relevant[index]!;
+    previousById.set(row.id, row);
+  }
+  let hasEmptyReplacement = false;
+  for (let index = changedAt; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    if (row.kind === "assistant" && isVisiblyEmptyMessage(row)) {
+      const prior = previousById.get(row.id);
+      if (prior?.kind === "assistant" && !isVisiblyEmptyMessage(prior)) {
+        hasEmptyReplacement = true;
+        break;
+      }
+    }
+  }
   if (missingReplyIds.size === 0 && !hasEmptyReplacement) return rows;
   const retainIds = new Set<string>();
   const retainedOrder = new Map<string, number>();
@@ -1501,10 +1518,12 @@ type NextStepAt = {
 
 /// What makes two cards one decision: the decision id their answers carry (nextStepAsk.ts
 /// `decisionOf`), else the question itself, case and spacing aside. Undefined for a recap.
+const TURNS_WS_RE = /\s+/g;
+
 function decisionKey(ask: NextStepAsk): string | undefined {
   if (!ask.question) return undefined;
   const id = decisionOf(ask);
-  return id ? `id:${id}` : `q:${ask.question.toLowerCase().replace(/\s+/g, " ").trim()}`;
+  return id ? `id:${id}` : `q:${ask.question.toLowerCase().replace(TURNS_WS_RE, " ").trim()}`;
 }
 
 /// A card's version spans its shaped version and its settled state (none, answered, superseded,
@@ -2099,7 +2118,13 @@ function steadyRows(user: AcpmuxRow, shaped: AcpmuxRow[]): AcpmuxRow[] {
   // acpmuxMcpSends.ts, toolNames.ts ...) stayed alive: a 100k-record running turn held ~40 MB of renderer heap
   // no row used (chat-100k-flat running_x1). Once the map holds twice the rows drawn it is rebuilt from them:
   // O(1) amortized a record, bounded at twice the held rows.
-  if (byId.size > 2 * result.length + LIVE_ROWS_SLACK) byId = new Map(result.map((row) => [row.id, row]));
+  if (byId.size > 2 * result.length + LIVE_ROWS_SLACK) {
+    byId = new Map();
+    for (let i = 0; i < result.length; i += 1) {
+      const row = result[i]!;
+      byId.set(row.id, row);
+    }
+  }
   drawnTurnRows.set(user, { byId, drawn: result, offset: 0 });
   return result;
 }
@@ -3104,18 +3129,35 @@ function shapeTurn(
   // Worked for: `stacked` keeps steers under the prompt (`stackSteers`), `inline` folds them in place.
   const steerLayout = style.conclusion && allSteerDialogue.size ? experimentArm(turnFoldSteered) : undefined;
   const foldsSteerReplies = steerLayout === "stacked" || steerLayout === "inline";
-  const steerReplies = foldsSteerReplies
-    ? new Set(body.filter((row) => row.kind !== "user" && allSteerDialogue.has(row.id)).map((row) => row.id))
-    : undefined;
-  const keptOut: ReadonlySet<string> = steerReplies
-    ? new Set([...keptByArm].filter((id) => !steerReplies.has(id) || id === cutOff?.reply.id))
-    : keptByArm;
-  const steerDialogue: ReadonlySet<string> =
-    steerLayout === "inline"
-      ? new Set()
-      : steerReplies
-        ? new Set([...allSteerDialogue].filter((id) => !steerReplies.has(id)))
-        : allSteerDialogue;
+  let steerReplies: Set<string> | undefined;
+  if (foldsSteerReplies) {
+    steerReplies = new Set();
+    for (let i = 0; i < body.length; i += 1) {
+      const row = body[i]!;
+      if (row.kind !== "user" && allSteerDialogue.has(row.id)) steerReplies.add(row.id);
+    }
+  }
+  let keptOut: ReadonlySet<string> = keptByArm;
+  if (steerReplies) {
+    const filtered = new Set<string>();
+    const cutOffId = cutOff?.reply.id;
+    for (const id of keptByArm) {
+      if (!steerReplies.has(id) || id === cutOffId) filtered.add(id);
+    }
+    keptOut = filtered;
+  }
+  let steerDialogue: ReadonlySet<string>;
+  if (steerLayout === "inline") {
+    steerDialogue = EMPTY_STRING_SET;
+  } else if (steerReplies) {
+    const filtered = new Set<string>();
+    for (const id of allSteerDialogue) {
+      if (!steerReplies.has(id)) filtered.add(id);
+    }
+    steerDialogue = filtered;
+  } else {
+    steerDialogue = allSteerDialogue;
+  }
   // A steered turn still has one fold (Leo, 2026-11-07, on a closed "Worked for 5m 15s" with "Finished 2 background tasks and ran 8 commands" beside it: "this could have been, like, tucked inside the worked for"). The reply before the steer and the steer stay in sight (`steerDialogue`); the work around them stays under Worked for. Opened, run lines draw open, "as if you just expanded the whole worked for entirely" (turnFoldSteered.experiment.ts).
   const steeredArm = !inOrder && style.conclusion && allSteerDialogue.size ? experimentArm(turnFoldSteered) : undefined;
   const nested = steeredArm !== undefined && steeredArm !== "split";
@@ -4057,14 +4099,27 @@ function withRenderRows(rows: AcpmuxRow[]): AcpmuxRow[] {
 function editsCard(edits: AcpmuxRow[]): AcpmuxRow[] {
   if (edits.length === 0) return [];
   const [first] = edits as [AcpmuxRow, ...AcpmuxRow[]];
+  let versionSum = 0;
+  let toolCountSum = 0;
+  const items: NonNullable<AcpmuxRow["items"]> = [];
+  const merged: string[] = [];
+  for (let i = 0; i < edits.length; i += 1) {
+    const row = edits[i]!;
+    versionSum += row.version;
+    toolCountSum += row.toolCount ?? 0;
+    merged.push(row.id);
+    if (row.items) {
+      for (let j = 0; j < row.items.length; j += 1) items.push(row.items[j]!);
+    }
+  }
   return [
     {
       ...first,
-      version: edits.reduce((sum, row) => sum + row.version, 0) * 2 + 1,
-      items: edits.flatMap((row) => row.items ?? []),
-      toolCount: edits.reduce((sum, row) => sum + (row.toolCount ?? 0), 0),
+      version: versionSum * 2 + 1,
+      items,
+      toolCount: toolCountSum,
       ended: true,
-      merged: edits.map((row) => row.id),
+      merged,
     },
   ];
 }
@@ -5772,13 +5827,21 @@ function runningLabel(tool: Parameters<typeof toolLabel>[0], text: string): stri
   if (!path || tool.kind === "execute") return label;
   if (isEditTool(tool) && tool.status === "completed" && editedPaths(tool).length === 1)
     return translatorFor(currentLanguage())("tools.edited.file", {
-      file: path.split("/").pop() || path,
+      file: pathBaseName(path),
     });
   // A search names its pattern, not its folder (toolNames.ts).
   const canonical = canonicalCall(tool)?.tool;
   if (canonical === "search" || canonical === "glob" || canonical === "fetch" || canonical === "websearch")
     return label;
-  return `${label.split(/\s+/, 1)[0]} ${path.split("/").pop() || path}`;
+  let ws = -1;
+  for (let i = 0; i < label.length; i += 1) {
+    if (label.charCodeAt(i) <= 32) {
+      ws = i;
+      break;
+    }
+  }
+  const verb = ws >= 0 ? label.slice(0, ws) : label;
+  return `${verb} ${pathBaseName(path)}`;
 }
 
 /// Drawn states of one Codex-style run, each a version offset so a memoized row redraws on change
@@ -6089,33 +6152,42 @@ function answerProse(body: readonly AcpmuxRow[], answer: AcpmuxRow | undefined):
 /// Only recognizable short progress narration belongs to the work. Unknown prose can be a brief
 /// answer: a later tool and "I sent it" do not replace it (Leo, 2026-11-13). Check every sentence
 /// so "Let me check. The cache is stale." keeps its finding; structural takeaways win above.
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const ELLIPSIS_RE = /\.{3,}|…/g;
+const SENTENCE_BREAK_RE = /[.!?](?:\s+|$)/;
+const STILL_RUNNING_RE = /^(?:both|the|all) [^,;:|]+\b(?:still running|still pending|are running|are pending)$/i;
+const NARRATION_ACTION_RE =
+  /^(?:(?:let me|i['’]ll|i will) (?:check|read|look|inspect|search|run|test|review|verify|wait)|(?:i['’]m |i am )?(?:checking|reading|looking|inspecting|searching|running|testing|reviewing|verifying|waiting))\b/i;
+const NARRATION_CLAUSE_RE =
+  /[,;:|]|\b(?:am|is|are|was|were|has|have|had|can|could|should|would|will|because|but|however|therefore|means?|shows?|reveals?|than)\b/i;
+const NON_WORD_CHAR_RE = /[^\p{L}'’-]/gu;
+const PAST_TENSE_ED_RE = /^[\p{L}]{2,}ed$/u;
+const EED_OR_NEED_RE = /(?:eed|need)$/i;
+
+function pathBaseName(path: string): string {
+  const slash = path.lastIndexOf("/");
+  if (slash < 0) return path;
+  const tail = path.slice(slash + 1);
+  return tail || path;
+}
+
 function isWorkNarration(text: string): boolean {
-  const sentences = text
-    .replace(/\.{3,}|…/g, ".")
-    .split(/[.!?](?:\s+|$)/)
-    .filter((part) => part.trim());
-  return (
-    sentences.length > 0 &&
-    sentences.length <= 2 &&
-    sentences.every((part) => {
-      const note = part.trim();
-      if (/^(?:both|the|all) [^,;:|]+\b(?:still running|still pending|are running|are pending)$/i.test(note))
-        return true;
-      const action =
-        /^(?:(?:let me|i['’]ll|i will) (?:check|read|look|inspect|search|run|test|review|verify|wait)|(?:i['’]m |i am )?(?:checking|reading|looking|inspecting|searching|running|testing|reviewing|verifying|waiting))\b/i.exec(
-          note,
-        );
-      if (!action) return false;
-      // An action prefix alone is not a progress note: "Running two tasks is faster" and "Let me check;
-      // the cache is stale" contain answers. Ambiguous clauses stay visible.
-      const rest = note.slice(action[0].length);
-      return (
-        !/[,;:|]|\b(?:am|is|are|was|were|has|have|had|can|could|should|would|will|because|but|however|therefore|means?|shows?|reveals?|than)\b/i.test(
-          rest,
-        ) && !hasFiniteVerb(rest)
-      );
-    })
-  );
+  const rawParts = text.replace(ELLIPSIS_RE, ".").split(SENTENCE_BREAK_RE);
+  let count = 0;
+  for (let i = 0; i < rawParts.length; i += 1) {
+    const note = rawParts[i]!.trim();
+    if (!note) continue;
+    count += 1;
+    if (count > 2) return false;
+    if (STILL_RUNNING_RE.test(note)) continue;
+    const action = NARRATION_ACTION_RE.exec(note);
+    if (!action) return false;
+    // An action prefix alone is not a progress note: "Running two tasks is faster" and "Let me check;
+    // the cache is stale" contain answers. Ambiguous clauses stay visible.
+    const rest = note.slice(action[0].length);
+    if (NARRATION_CLAUSE_RE.test(rest) || hasFiniteVerb(rest)) return false;
+  }
+  return count > 0;
 }
 
 /// Words before which an "-ed" word is an adjective ("the failed jobs"), not a verb.
@@ -6128,18 +6200,21 @@ const FINDING_VERBS =
 /// Whether the words after a narration's action hold a finite verb: the action was a gerund
 /// subject and the sentence says what it found. The first word is the action's object, never a verb.
 function hasFiniteVerb(rest: string): boolean {
-  const words = rest
-    .trim()
-    .split(/\s+/)
-    .map((word) => word.replace(/[^\p{L}'’-]/gu, ""));
-  return words.some(
-    (word, at) =>
-      at > 0 &&
-      (FINDING_VERBS.test(word) ||
-        (/^[\p{L}]{2,}ed$/u.test(word) &&
-          !/(?:eed|need)$/i.test(word) &&
-          !ED_ADJECTIVE_AFTER.test(words[at - 1] ?? ""))),
-  );
+  const trimmed = rest.trim();
+  if (!trimmed) return false;
+  const tokens = trimmed.split(TURNS_WS_RE);
+  let prev = tokens[0]!.replace(NON_WORD_CHAR_RE, "");
+  for (let at = 1; at < tokens.length; at += 1) {
+    const word = tokens[at]!.replace(NON_WORD_CHAR_RE, "");
+    if (
+      FINDING_VERBS.test(word) ||
+      (PAST_TENSE_ED_RE.test(word) && !EED_OR_NEED_RE.test(word) && !ED_ADJECTIVE_AFTER.test(prev))
+    ) {
+      return true;
+    }
+    prev = word;
+  }
+  return false;
 }
 /// A personal steer closes the reply before it for the reader, though the harness continues the same
 /// turn (Leo, 2026-10-31: "the delineation is between end-of-turn-that-had-a-steer-between vs

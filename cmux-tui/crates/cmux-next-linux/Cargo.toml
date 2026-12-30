@@ -18,6 +18,9 @@ default = ["window"]
 # its tests run on a runner without GTK.
 window = ["dep:tao", "dep:wry"]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-process = { path = "../cmux-process" }
 getrandom = "0.3"

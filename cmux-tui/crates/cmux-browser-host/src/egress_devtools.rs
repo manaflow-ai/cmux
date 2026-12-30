@@ -107,7 +107,11 @@ fn probe(addr: SocketAddr) -> Option<bool> {
             // The server closed: the answer is whole.
             Ok(0) => return Some(answers_like_devtools(&answer)),
             Err(_) => break,
-            Ok(read) => answer.extend_from_slice(&chunk[..read]),
+            Ok(read) => {
+                if let Some(slice) = chunk.get(..read) {
+                    answer.extend_from_slice(slice);
+                }
+            }
         }
     }
     (!answer.is_empty()).then(|| answers_like_devtools(&answer))

@@ -28,6 +28,7 @@ use cmux_terminal_prediction::{
     PredictionConfiguration, Standing, Status, TerminalPredictionEngine,
 };
 use std::collections::BTreeMap;
+use std::process::ExitCode;
 use std::time::Duration;
 
 const FRAME_US: u64 = 16_667;
@@ -59,7 +60,8 @@ impl Random {
     }
 
     fn range(&mut self, low: u64, high: u64) -> u64 {
-        low + self.next() % (high - low + 1)
+        let span = high.saturating_sub(low).saturating_add(1).max(1);
+        low.saturating_add(self.next().checked_rem(span).unwrap_or(0))
     }
 }
 
@@ -69,14 +71,22 @@ struct Trace {
     keys: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
-fn unhex(text: &str) -> Vec<u8> {
-    (0..text.len() / 2)
-        .filter_map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok())
-        .collect()
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b.wrapping_sub(b'0')),
+        b'a'..=b'f' => Some(b.wrapping_sub(b'a').wrapping_add(10)),
+        b'A'..=b'F' => Some(b.wrapping_sub(b'A').wrapping_add(10)),
+        _ => None,
+    }
 }
 
-fn load(path: &str) -> Trace {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+fn unhex(text: &str) -> Vec<u8> {
+    let (pairs, _) = text.as_bytes().as_chunks::<2>();
+    pairs.iter().filter_map(|&[hi, lo]| Some((hex_nibble(hi)? << 4) | hex_nibble(lo)?)).collect()
+}
+
+fn load(path: &str) -> Result<Trace, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let mut lines = text.lines();
     let preamble = unhex(lines.next().unwrap_or_default().trim());
     let keys = lines
@@ -89,7 +99,7 @@ fn load(path: &str) -> Trace {
     let name = std::path::Path::new(path)
         .file_stem()
         .map_or_else(|| path.to_owned(), |s| s.to_string_lossy().into_owned());
-    Trace { name, preamble, keys }
+    Ok(Trace { name, preamble, keys })
 }
 
 #[derive(Clone, Copy)]
@@ -139,34 +149,35 @@ fn replay(trace: &Trace, profile: &Profile, full_screen: bool, seed: u64, row: &
     let mut typed_at = Vec::with_capacity(count);
     let mut echo_at = Vec::with_capacity(count);
     let mut clock: u64 = 2_000_000;
-    let mut last_echo = 0;
-    let retransmit = (profile.rtt_ms * 2_000).max(200_000);
+    let mut last_echo = 0u64;
+    let retransmit = profile.rtt_ms.saturating_mul(2_000).max(200_000);
     for _ in 0..count {
-        clock += random.range(80_000, 160_000);
-        let mut trip = profile.rtt_ms * 1_000;
+        clock = clock.saturating_add(random.range(80_000, 160_000));
+        let mut trip = profile.rtt_ms.saturating_mul(1_000);
         for _leg in 0..2 {
             if profile.jitter_ms > 0 {
-                trip += random.range(0, profile.jitter_ms * 1_000) / 2;
+                let jitter = random.range(0, profile.jitter_ms.saturating_mul(1_000)) >> 1;
+                trip = trip.saturating_add(jitter);
             }
-            while random.next() % 1000 < profile.loss_per_mille {
-                trip += retransmit;
+            while random.next().checked_rem(1000).unwrap_or(0) < profile.loss_per_mille {
+                trip = trip.saturating_add(retransmit);
             }
         }
-        let arrival = (clock + trip).max(last_echo + 1);
+        let arrival = clock.saturating_add(trip).max(last_echo.saturating_add(1));
         last_echo = arrival;
         typed_at.push(clock);
         echo_at.push(arrival);
     }
     let mut events: Vec<(u64, u8, Event)> = Vec::new();
-    for key in 0..count {
-        events.push((typed_at[key], 1, Event::Key(key)));
-        events.push((echo_at[key], 0, Event::Echo(key)));
+    for (key, (&t_in, &t_echo)) in typed_at.iter().zip(&echo_at).enumerate() {
+        events.push((t_in, 1, Event::Key(key)));
+        events.push((t_echo, 0, Event::Echo(key)));
     }
-    let end = last_echo + 2_000_000;
-    let mut frame = 1_000_000 + FRAME_US;
+    let end = last_echo.saturating_add(2_000_000);
+    let mut frame = 1_000_000u64.saturating_add(FRAME_US);
     while frame < end {
         events.push((frame, 2, Event::Frame));
-        frame += FRAME_US;
+        frame = frame.saturating_add(FRAME_US);
     }
     events.sort_by_key(|&(time, order, _)| (time, order));
 
@@ -182,7 +193,7 @@ fn replay(trace: &Trace, profile: &Profile, full_screen: bool, seed: u64, row: &
     let mut log: Vec<String> = Vec::new();
     for &(time, _, event) in &events {
         let before = speculative(&engine);
-        let mut confirmed = 0;
+        let mut confirmed = 0usize;
         match event {
             Event::Key(key) => {
                 let status = engine.status(us(time));
@@ -197,74 +208,97 @@ fn replay(trace: &Trace, profile: &Profile, full_screen: bool, seed: u64, row: &
                     );
                 }
                 log.push(format!("key {key} {:.0}", time as f64 / 1000.0));
-                *row.status.entry(status_name(status)).or_default() += 1;
-                let (bytes, _) = &trace.keys[key];
-                if engine.sent(bytes, us(time)) {
+                let entry = row.status.entry(status_name(status)).or_default();
+                *entry = entry.saturating_add(1);
+                if let Some((bytes, _)) = trace.keys.get(key)
+                    && engine.sent(bytes, us(time))
+                {
                     let newest = engine.glyphs().last().copied();
                     if newest.is_some_and(|g| {
                         g.standing == Standing::Speculative
                             && bytes.len() == 1
-                            && g.character == bytes[0]
-                    }) {
-                        shown_at[key] = Some(time);
+                            && bytes.first() == Some(&g.character)
+                    }) && let Some(slot) = shown_at.get_mut(key)
+                    {
+                        *slot = Some(time);
                     }
                 }
             }
             Event::Echo(key) => {
-                log.push(format!(
-                    "echo {key} {:.0} {:?}",
-                    time as f64 / 1000.0,
-                    String::from_utf8_lossy(&trace.keys[key].1)
-                ));
-                let after = {
-                    engine.observed_output(&trace.keys[key].1, us(time));
-                    speculative(&engine)
-                };
-                confirmed = before.saturating_sub(after).min(1);
-                let _ = after;
+                if let Some((_, echo_bytes)) = trace.keys.get(key) {
+                    log.push(format!(
+                        "echo {key} {:.0} {:?}",
+                        time as f64 / 1000.0,
+                        String::from_utf8_lossy(echo_bytes)
+                    ));
+                    engine.observed_output(echo_bytes, us(time));
+                    let after = speculative(&engine);
+                    confirmed = before.saturating_sub(after).min(1);
+                }
             }
             Event::Frame => {
                 engine.presented_frame(us(time));
             }
         }
-        if speculative(&engine) + confirmed < before {
-            row.withdrawals += 1;
+        if speculative(&engine).saturating_add(confirmed) < before {
+            row.withdrawals = row.withdrawals.saturating_add(1);
         }
     }
     engine.tick(us(end));
-    row.left_over += speculative(&engine);
+    row.left_over = row.left_over.saturating_add(speculative(&engine));
     let frame_ms = FRAME_US as f64 / 1000.0;
     // A program that coalesces keys (an agent TUI's render throttle) paints a
     // key with the next echo that carries anything.
     let mut painted_by = echo_at.clone();
     for key in (0..count).rev() {
-        if trace.keys[key].1.is_empty() && key + 1 < count {
-            painted_by[key] = painted_by[key + 1];
+        if trace.keys.get(key).is_some_and(|(_, e)| e.is_empty())
+            && let Some(&next_t) = painted_by.get(key.saturating_add(1))
+            && let Some(slot) = painted_by.get_mut(key)
+        {
+            *slot = next_t;
         }
     }
-    for key in 0..count {
-        let painted = shown_at[key].map_or(painted_by[key], |shown| shown.min(painted_by[key]));
-        let ms = (painted - typed_at[key]) as f64 / 1000.0 + frame_ms;
+    for ((&t_typed, &t_painted), &shown_opt) in typed_at.iter().zip(&painted_by).zip(&shown_at) {
+        let painted = shown_opt.map_or(t_painted, |shown| shown.min(t_painted));
+        let ms = painted.saturating_sub(t_typed) as f64 / 1000.0 + frame_ms;
         row.paint_ms.push(ms);
-        if let Some(shown) = shown_at[key].filter(|&shown| shown <= painted_by[key]) {
+        if let Some(shown) = shown_opt.filter(|&shown| shown <= t_painted) {
             row.predicted_ms.push(ms);
-            let vsync = 1_000_000 + (shown - 1_000_000).div_ceil(FRAME_US) * FRAME_US;
-            row.predicted_vsync_ms.push((vsync - typed_at[key]) as f64 / 1000.0);
+            let vsync = 1_000_000u64.saturating_add(
+                shown.saturating_sub(1_000_000).div_ceil(FRAME_US).saturating_mul(FRAME_US),
+            );
+            row.predicted_vsync_ms.push(vsync.saturating_sub(t_typed) as f64 / 1000.0);
         }
-        row.predicted += usize::from(shown_at[key].is_some());
+        row.predicted = row.predicted.saturating_add(usize::from(shown_opt.is_some()));
     }
 }
 
-fn percentile(sorted: &[f64], p: f64) -> f64 {
-    let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
-    sorted[rank.clamp(1, sorted.len()) - 1]
+fn percentile_index(len: usize, p_scaled: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let rank = len.saturating_mul(p_scaled).div_ceil(100);
+    rank.clamp(1, len).saturating_sub(1)
 }
 
-fn main() {
-    let traces: Vec<Trace> = std::env::args().skip(1).map(|path| load(&path)).collect();
+fn percentile(sorted: &[f64], p_scaled: usize) -> f64 {
+    sorted.get(percentile_index(sorted.len(), p_scaled)).copied().unwrap_or(0.0)
+}
+
+fn main() -> ExitCode {
+    let mut traces = Vec::new();
+    for path in std::env::args().skip(1) {
+        match load(&path) {
+            Ok(trace) => traces.push(trace),
+            Err(err) => {
+                eprintln!("{err}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     if traces.is_empty() {
         eprintln!("usage: echo_trace_sim TRACE...");
-        std::process::exit(2);
+        return ExitCode::from(2);
     }
     println!(
         "| program | link | full-screen apps | keys | paint p50 ms | p95 | max | keys >100 ms | predicted p95 | at next vsync | predicted | withdrawals | wrong left | status at key press |"
@@ -289,7 +323,7 @@ fn main() {
                     if sorted.is_empty() {
                         "-".to_owned()
                     } else {
-                        format!("{:.1}", percentile(&sorted, 95.0))
+                        format!("{:.1}", percentile(&sorted, 95))
                     }
                 };
                 let predicted_p95 = p95(&row.predicted_ms);
@@ -303,19 +337,20 @@ fn main() {
                     .map(|(name, n)| format!("{name} {n}"))
                     .collect::<Vec<_>>()
                     .join(", ");
+                let max_val = sorted.last().copied().unwrap_or(0.0);
                 println!(
                     "| {} | {} | {} | {} | {:.1} | {:.1} | {:.1} | {} | {} | {} | {:.0}% | {} | {} | {} |",
                     trace.name,
                     profile.name,
                     if full_screen { "on" } else { "off" },
                     sorted.len(),
-                    percentile(&sorted, 50.0),
-                    percentile(&sorted, 95.0),
-                    sorted[sorted.len() - 1],
+                    percentile(&sorted, 50),
+                    percentile(&sorted, 95),
+                    max_val,
                     over,
                     predicted_p95,
                     vsync_p95,
-                    row.predicted as f64 * 100.0 / sorted.len() as f64,
+                    row.predicted as f64 * 100.0 / sorted.len().max(1) as f64,
                     row.withdrawals,
                     row.left_over,
                     status
@@ -323,4 +358,5 @@ fn main() {
             }
         }
     }
+    ExitCode::SUCCESS
 }

@@ -67,7 +67,9 @@ pub fn entries<'a>(machines: &'a [Machine], kinds: &[Kind]) -> Vec<Entry<'a>> {
             }
         }
     }
-    all.sort_by_key(|entry| std::cmp::Reverse(entry.item.closed_at_ms));
+    all.sort_unstable_by_key(|entry| {
+        (std::cmp::Reverse(entry.item.closed_at_ms), entry.at.machine, entry.at.item)
+    });
     all
 }
 

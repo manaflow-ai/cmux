@@ -8,6 +8,9 @@ publish = false
 workspace = "../cmux-app-ffi"
 description = "Every window's last computed layout (frames, splits, tab strip, sidebar rows, scroll anchors, theme) kept across restarts, so the launch draws it already placed instead of recomputing and settling; the app only measures and draws"
 
+[lib]
+doctest = false
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 # float_roundtrip: a cached frame reads back as the very `f64` written, or "zero move" is a rounding away from true.

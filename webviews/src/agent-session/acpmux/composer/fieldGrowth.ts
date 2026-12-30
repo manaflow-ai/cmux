@@ -8,7 +8,9 @@ import {
 } from "../../../ui/sharedResizeObserver";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
-import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
+import type { Fragment, Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
+import { Plugin, PluginKey, type Transaction } from "@milkdown/kit/prose/state";
+import { ReplaceAroundStep, ReplaceStep } from "@milkdown/kit/prose/transform";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { FIELD_GROWTH_EVENT, TILE_SHAPE_EVENT, markGrowthPending, type FieldGrowthDetail } from "./fieldGrowthEvent";
 import {
@@ -193,15 +195,74 @@ function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?:
   };
 }
 
+type FieldGrowthState = {
+  readonly presence: InlineAttachmentPresence;
+  readonly lineBreak: boolean;
+};
+
+function fragmentHasLineBreak(content: Fragment): boolean {
+  let found = false;
+  content.descendants((node) => {
+    if (found) return false;
+    if (node.isText) {
+      if (node.text?.includes("\n")) found = true;
+      return false;
+    }
+    if (node.type.name === "hardbreak" || node.type.name === "hard_break" || node.isBlock) {
+      found = true;
+      return false;
+    }
+    return !node.isLeaf;
+  });
+  return found;
+}
+
+/** Whether `tr` structurally inserted or removed a line break (paragraph split/merge, list split,
+ *  hard break, or code-block newline). These edits are guaranteed to change line count, so running
+ *  the growth synchronously before layout avoids ResizeObserver post-layout lag and WebKit 1-frame
+ *  snap-back under the composer hat while ordinary single-line typing keeps zero layout reads. */
+function sliceHasLineBreak(slice: Slice): boolean {
+  if (slice.openStart !== slice.openEnd) return true;
+  let content = slice.content;
+  let depth = slice.openStart;
+  while (depth > 0 && content.childCount === 1) {
+    content = content.firstChild!.content;
+    depth -= 1;
+  }
+  return depth > 0 || fragmentHasLineBreak(content);
+}
+
+function transactionChangedLineBreak(tr: Transaction, oldDoc: ProseNode, nextDoc: ProseNode): boolean {
+  if (!tr.docChanged) return false;
+  if (nextDoc.childCount !== oldDoc.childCount) return true;
+  for (let i = 0; i < tr.steps.length; i += 1) {
+    const step = tr.steps[i]!;
+    if (step instanceof ReplaceStep || step instanceof ReplaceAroundStep) {
+      if (sliceHasLineBreak(step.slice)) return true;
+      const before = tr.docs[i];
+      if (step.from < step.to && before && sliceHasLineBreak(before.slice(step.from, step.to))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** The plugin. `external` is true while the field applies a value set from outside it. */
-const fieldGrowthKey = new PluginKey<InlineAttachmentPresence>("acpmux-field-growth");
+const fieldGrowthKey = new PluginKey<FieldGrowthState>("acpmux-field-growth");
 
 export function fieldGrowth(external: () => boolean): Plugin {
   return new Plugin({
     key: fieldGrowthKey,
     state: {
-      init: (_config, state) => initInlineAttachmentPresence(state.doc),
-      apply: (tr, prev, _old, next) => applyInlineAttachmentPresence(tr, prev, next),
+      init: (_config, state) => ({
+        presence: initInlineAttachmentPresence(state.doc),
+        lineBreak: false,
+      }),
+      apply: (tr, prev, oldState, nextState) => ({
+        presence: applyInlineAttachmentPresence(tr, prev.presence, nextState),
+        lineBreak: transactionChangedLineBreak(tr, oldState.doc, nextState.doc),
+      }),
     },
     view(view: EditorView) {
       // The arm is read once per editor.
@@ -211,9 +272,11 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // observer delivers in the frame after the edit (after that frame's rAF callbacks), so the wait
       // ends in the rAF of the frame after it: a later resize (a window rewrap) is not an edit's growth.
       let editWaitingForResize = false;
+      let editTimeline: number | undefined;
       let editWait = 0;
       const endEditWait = () => {
         editWaitingForResize = false;
+        editTimeline = undefined;
         if (scroller) markGrowthPending(scroller, false);
         if (editWait) cancelAnimationFrame(editWait);
         editWait = 0;
@@ -321,8 +384,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
           if (!fieldResized || moving.has(field)) return;
           const measured = field.getBoundingClientRect().height;
           if (editWaitingForResize) {
+            const startedAt = editTimeline;
             endEditWait();
-            follow(measured);
+            follow(measured, false, false, startedAt);
           } else {
             shown = measured;
           }
@@ -444,7 +508,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         field.style.height = `${height}px`;
         held = { field, height: field.style.height, frame: requestAnimationFrame(dropHold) };
       };
-      const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
+      const follow = (measuredTo?: number, tile = false, afterLayout = false, startOverride?: number) => {
         const field = scroller;
         if (!field) return;
         if (isPageHidden(field.ownerDocument)) {
@@ -518,7 +582,13 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // few frames, which the rows' move (VirtualTranscript) would run ahead of. A retarget moves
         // on in the next frame from where the field is drawn.
         const timeline = field.ownerDocument.timeline?.currentTime;
-        if (typeof timeline === "number") animation.startTime = timeline;
+        if (typeof timeline === "number") {
+          const start =
+            startOverride !== undefined && startOverride <= timeline && timeline - startOverride <= 20
+              ? startOverride
+              : timeline;
+          animation.startTime = start;
+        }
         if (running && reveal) field.scrollTop = scrolled;
         // The text rewrapped meanwhile (the actions beside it changed width): move to its height. Its
         // first call is the observation starting, with nothing changed.
@@ -570,6 +640,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         let claimed = !outside;
         if (outside) motion.ridden = true;
         const detail: FieldGrowthDetail = {
+          from,
           to,
           easing,
           duration,
@@ -592,7 +663,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
         update(next, previous) {
           if (!scroller) attach();
           if (next.state.doc.eq(previous.doc)) return;
-          const presence = fieldGrowthKey.getState(next.state);
+          const pluginState = fieldGrowthKey.getState(next.state);
+          const presence = pluginState?.presence;
+          const lineBreakEdit = pluginState?.lineBreak === true;
           let tileChanged = false;
           if (!presence?.active || presence.dirty || presence.hasInline || tileCount > 0) {
             const tiles = view.dom.querySelectorAll("[data-inline-attachment]");
@@ -601,10 +674,14 @@ export function fieldGrowth(external: () => boolean): Plugin {
             tileCount = tiles.length;
           }
           const newTile = attachObserver !== undefined && tileChanged;
-          // Keep the synchronous path for engines without ResizeObserver; the observer is the
-          // signal that makes the deferred path safe on supported engines.
+          // Structural newline edits (Shift+Enter, block/list split, hard break, Backspace merging
+          // lines) always change line count; start their motion synchronously before layout so WebKit
+          // never paints a post-layout snap-back or holds the composer hat behind the moved text.
+          // Keep the synchronous path for engines without ResizeObserver; ordinary single-line edits
+          // still defer to the observer so stable-height typing performs zero layout reads.
           const immediate =
             newTile ||
+            lineBreakEdit ||
             external() ||
             moving.has(scroller!) ||
             attachObserver === undefined ||
@@ -625,6 +702,8 @@ export function fieldGrowth(external: () => boolean): Plugin {
             deferVisibleSync(scroller!);
             return;
           }
+          const editNow = scroller!.ownerDocument.timeline?.currentTime;
+          editTimeline = typeof editNow === "number" ? editNow : undefined;
           editWaitingForResize = true;
           markGrowthPending(scroller!, true);
           editWait = requestAnimationFrame(() => {

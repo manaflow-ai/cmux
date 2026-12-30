@@ -39,9 +39,12 @@ Two halves, one file:
   drops `debug.*`), the shown page must also report a live event (`liveEvent`, as bench_relaunch_reconnect.py
   reads it). A `chat` round also records `page_painted_ms`: when the page's own app drew the chat
   (`agent_pane.page_painted`, ms since the process started), not its inert saved copy; not budgeted. `first-run` (the #36274 case) stays out of the default until cmux#36306 (its fix) lands. Each round prints
-  `L5-ROUND {json}` (quit_ms: quit asked to process gone; quit_to_usable_ms: quit asked to the end of the
+  `L5-ROUND {json}` (quit_ms: quit asked to process gone; quit_marks: the quit's own `quit.*` marks, ms after
+  quit.requested, when this check launched the quitting app; quit_to_usable_ms: quit asked to the end of the
   poll that found it usable, the budgeted number; ready_ms: to the start of that poll, a lower bound), and the
-  run prints `L5 {json}` with the verdict. Exit 0 only when every round restored everything within budget.
+  run prints `L5 {json}` with the verdict and observed bundle identity. `L5-ARTIFACT` names the installed
+  bundle before seeding; an abbreviated CMUXCommit stays a prefix, and unavailable metadata remains null.
+  Exit 0 only when every round restored everything within budget.
 
 A NIGHTLY is a Release build: only release control methods (snapshot.get, action.run, system.ping) and the
 bundled CLI are used, so the same check runs on a NIGHTLY DMG and a DEV app.
@@ -51,11 +54,16 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import plistlib
+import re
 import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
+from xml.parsers.expat import ExpatError
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cmux-next'))
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -125,7 +133,7 @@ class Instance:
         try:
             # --app-socket: app actions (chat new's tab) ignore CMUX_NEXT_SOCKET_PATH and look for the build's default
             # socket under HOME ("app.unreachable", nightly 4191131679101).
-            done = subprocess.run([self.cli, "--json", "--app-socket", self.sock, *argv], env=env, cwd=self.home or "/",
+            done = run_bounded([self.cli, "--json", "--app-socket", self.sock, *argv], env=env, cwd=self.home or "/",
                                   capture_output=True, text=True, timeout=timeout)
         except (OSError, subprocess.SubprocessError) as error:
             return {"error": str(error)}
@@ -144,10 +152,34 @@ class Instance:
         return topo if isinstance(topo, dict) else None
 
 
+_DEFAULT_RUN_BOUNDED = run_bounded
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _process_home_proc(pid: str) -> str | None:
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN
+            or not str(pid).isdigit()):
+        return None
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    for item in raw.split(b"\x00"):
+        if item.startswith(b"HOME=") and len(item) > 5:
+            return item[5:].decode("utf-8", errors="replace")
+    return ""
+
+
 def process_home(pid: str) -> str | None:
     """HOME from a running process's environment (`ps eww`, same user), None when it cannot be read."""
+    fast = _process_home_proc(pid)
+    if fast is not None:
+        return fast or None
     try:
-        line = subprocess.run(["ps", "eww", "-o", "command=", "-p", pid], capture_output=True, text=True, timeout=10).stdout
+        line = run_bounded(["ps", "eww", "-o", "command=", "-p", pid], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     for word in line.split():
@@ -363,14 +395,81 @@ DIAG_LOG_LINES = 40
 DIAG_APP_WORDS = ("daemon", "end sessions", "quit", "owner", "ensure", "terminal", "kept layout")
 
 
+def _app_processes_proc(app_str: str) -> list[str] | None:
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN):
+        return None
+    needle = app_str.encode("utf-8", errors="surrogateescape")
+    rows: list[str] = []
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    with open(f"{entry.path}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                if needle not in raw:
+                    continue
+                cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+                ppid = pgid = "?"
+                try:
+                    with open(f"{entry.path}/stat", "rb") as fh:
+                        stat_raw = fh.read()
+                    rparen = stat_raw.rfind(b")")
+                    if rparen >= 0:
+                        fields = stat_raw[rparen + 2:].split(None, 3)
+                        if len(fields) >= 3:
+                            ppid = fields[1].decode("ascii", errors="replace")
+                            pgid = fields[2].decode("ascii", errors="replace")
+                except OSError:
+                    pass
+                rows.append(f"{entry.name} {ppid} {pgid} - {cmd}"[:300])
+    except OSError:
+        return None
+    return rows
+
+
 def app_processes(app: Path) -> list[str]:
     """This run's own processes (their command line names the app bundle): pid, ppid, pgid, age and command."""
+    app_str = str(app)
+    fast = _app_processes_proc(app_str)
+    if fast is not None:
+        return fast
     try:
-        done = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,pgid=,etime=,command="], capture_output=True,
+        done = run_bounded(["ps", "-axww", "-o", "pid=,ppid=,pgid=,etime=,command="], capture_output=True,
                               text=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as error:
         return [f"ps: {error}"]
-    return [line.strip()[:300] for line in done.stdout.splitlines() if str(app) in line]
+    return [line.strip()[:300] for line in done.stdout.splitlines() if app_str in line]
+
+
+def _recent_logs(root: Path, limit: int = 8) -> list[Path]:
+    found: list[tuple[float, Path]] = []
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".log"):
+                            try:
+                                mtime = entry.stat().st_mtime
+                            except OSError:
+                                mtime = 0.0
+                            found.append((mtime, Path(entry.path)))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort(key=lambda item: item[0])
+    return [path for _, path in found[-limit:]]
 
 
 def tail(path: Path, lines: int, words: tuple[str, ...] = ()) -> list[str]:
@@ -390,7 +489,7 @@ def daemon_diagnosis(home: str, out: Path, ps_before: list[str], ps_after: list[
     bounded client log sits at its state root there). A failed CI job uploads no artifact, so this goes to stdout."""
     logs = {}
     library = Path(home) / "Library"
-    found = sorted(library.rglob("*.log"), key=lambda p: p.stat().st_mtime if p.exists() else 0)[-8:] if library.exists() else []
+    found = _recent_logs(library, 8) if library.exists() else []
     for path in found:
         logs[str(path.relative_to(home))] = tail(path, DIAG_LOG_LINES)
     for name in ("app.log", "app-relaunched.log"):
@@ -403,18 +502,56 @@ def daemon_diagnosis(home: str, out: Path, ps_before: list[str], ps_after: list[
 
 # ---- the check ------------------------------------------------------------------------------
 
+# The launch-marks pipe of each app this check started, by pid, kept open past its launch: the app streams its
+# quit's marks (`quit.requested` through `quit.replied`, QuitCoordinator) to the same pipe, read after it exits.
+MARKS_FDS: dict[int, int] = {}
+
+
+def quit_marks(text: str) -> dict[str, int]:
+    """The `quit.*` marks in a marks stream (`<name> <ms>` lines), in ms after `quit.requested`, in order;
+    empty without that mark."""
+    marks: dict[str, float] = {}
+    for line in text.splitlines():
+        name, _, ms = line.rpartition(" ")
+        if name.startswith("quit."):
+            try:
+                marks.setdefault(name, float(ms))
+            except ValueError:
+                pass
+    start = marks.get("quit.requested")
+    return {} if start is None else {k: round(v - start) for k, v in sorted(marks.items(), key=lambda kv: kv[1])}
+
+
+def read_ended(fd: int | None) -> str:
+    """What an ended app wrote to its marks pipe and nobody read yet; closes the pipe."""
+    if fd is None:
+        return ""
+    text = b""
+    try:
+        os.set_blocking(fd, True)  # the writer is gone: read to the end
+        while chunk := os.read(fd, 1 << 16):
+            text += chunk
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+    return text.decode(errors="replace")
+
+
 def launch(app: Path, env: dict, out_log: Path) -> tuple[subprocess.Popen, int, int]:
-    """The app with the run's environment and a fresh launch-marks pipe, as fresh_home_launch_smoke.run starts it."""
+    """The app with the run's environment and a fresh launch-marks pipe, as fresh_home_launch_smoke.run starts it: as its own
+    responsible process (smoke.self_responsible), never the CI launcher's, whose stale policy state stalls NSApplication init."""
     import fresh_home_launch_smoke as smoke
     marks_read, marks_write = os.pipe()
     env = {**env, "CMUX_NEXT_LAUNCH_MARKS_FD": str(marks_write)}
     _, executable = smoke.bundle_info(app)
     with open(out_log, "ab") as handle:
-        process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"],
+        process = subprocess.Popen(smoke.self_responsible([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"]),
                                    env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=handle,
                                    stderr=subprocess.STDOUT, pass_fds=(marks_write,), start_new_session=True)
     os.close(marks_write)
     os.set_blocking(marks_read, False)
+    MARKS_FDS[process.pid] = marks_read
     return process, marks_read, marks_write
 
 
@@ -653,7 +790,7 @@ def symbolize_frames(app: Path, frames: list[str]) -> list[str]:
     if not picked:
         return frames
     try:
-        done = subprocess.run(["xcrun", "atos", "-o", str(app / "Contents" / "MacOS" / executable), "-l", "0x100000000",
+        done = run_bounded(["xcrun", "atos", "-o", str(app / "Contents" / "MacOS" / executable), "-l", "0x100000000",
                                *[hex(0x100000000 + off) for _, off in picked]], capture_output=True, text=True, timeout=60)
     except Exception:
         return frames
@@ -702,6 +839,7 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         safe_print("L5-ROUND " + json.dumps(row, default=str), flush=True)
         return row, process
     ps_before = app_processes(app)
+    quitting_fd = MARKS_FDS.pop(process.pid, None)
     asked = time.monotonic()
     reply = call(inst.sock, "action.run", {"action": "quitKeepSessions"}, timeout=10)
     row["quit_reply"] = reply.get("error") or "ok"
@@ -715,6 +853,10 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
     gone = time.monotonic()
     row.setdefault("quit_ms", round((gone - asked) * 1000))
     ps_after = app_processes(app)
+    # Where the quit went, for an app this check started: each `quit.*` mark, ms after quit.requested.
+    # No `quit.engines_stopped` means the quit deadline ended the process inside CefShutdown.
+    if marks_of_quit := quit_marks(read_ended(quitting_fd)):
+        row["quit_marks"] = marks_of_quit
     # The daemon must have kept the terminal's process through the quit.
     try:
         os.kill(made["terminal_pid"], 0)
@@ -772,7 +914,7 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
             row["ready_ms"] = round((polled - asked) * 1000)
             break
         time.sleep(POLL_S)
-    drain()
+    drain()  # the pipe stays open (MARKS_FDS): the next round reads this process's quit marks from it
     # The chat drawn live: the page's own app painted it (`agent_pane.page_painted`), not the inert saved copy that
     # `agent_pane.painted` also counts (a usable round can come ~500 ms before it, bench fc27ac4f, 2026-11-23). Not
     # budgeted; a build without the mark reads None after PAGE_PAINT_WAIT_S.
@@ -781,7 +923,6 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         while PAGE_PAINTED_MARK not in marks and time.monotonic() < until and process.poll() is None:
             time.sleep(POLL_S)
             drain()
-    os.close(marks_read)
     row["marks"] = marks
     if process.poll() is None:
         row["stalls"] = launch_stalls(inst, spawned_ns, app=app, kept=SHORT_STALLS_KEPT if args.stall_ms else STALLS_KEPT)
@@ -841,12 +982,37 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
     return row, process
 
 
+def bundle_identity(app: Path) -> dict:
+    """Observed native bundle stamps, never the harness checkout or feed tip's identity."""
+    try:
+        with (app / "Contents" / "Info.plist").open("rb") as handle:
+            info = plistlib.load(handle)
+    except (OSError, ValueError, TypeError, OverflowError, ExpatError, plistlib.InvalidFileException):
+        info = {}
+    if not isinstance(info, dict):
+        info = {}
+
+    def field(key, pattern):
+        value = info.get(key)
+        return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
+
+    commit = field("CMUXCommit", r"[0-9a-f]{7,40}")
+    return {
+        "build": field("CFBundleVersion", r"[0-9]{1,64}(?:\.[0-9]{1,64}){0,2}"),
+        "bundle_id": field("CFBundleIdentifier", r"[A-Za-z0-9.-]{1,255}"),
+        "bundle_commit": commit,
+        "source_precision": "full" if commit and len(commit) == 40 else "prefix" if commit else "unavailable",
+    }
+
+
 def check(args) -> int:
     import fresh_home_launch_smoke as smoke
     import stable_next_ui_journey as ui
-    result: dict = {"rounds": [], "budget_ms": args.budget_ms}
+    result: dict = {"rounds": [], "budget_ms": args.budget_ms, "artifact": None}
 
     def journey(process, socket_path, env, app, out, report):
+        result["artifact"] = bundle_identity(Path(app))
+        safe_print("L5-ARTIFACT " + json.dumps(result["artifact"]), flush=True)
         out = Path(out) if out else Path(env["HOME"]).parent
         inst = Instance(str(socket_path), str(app), env["HOME"])
         try:
@@ -909,7 +1075,7 @@ def check(args) -> int:
         with open(Path(args.out) / "l5.json", "w") as handle:
             json.dump(result, handle, indent=2, default=str)
     print("L5 " + json.dumps({k: result.get(k) for k in ("verdict", "quit_to_usable_ms_p50", "quit_to_usable_ms_max",
-                                                          "budget_ms", "seed_error")}), flush=True)
+                                                          "budget_ms", "seed_error", "artifact")}), flush=True)
     return 0 if passed else (status if status not in (0, None) else 1)
 
 

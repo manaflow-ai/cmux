@@ -254,7 +254,11 @@ impl Inner {
                 deadline,
             )
             .and_then(|resolved| {
-                let object = resolved["object"]["objectId"].as_str().ok_or_else(|| {
+                let object = resolved
+                    .get("object")
+                    .and_then(|o| o.get("objectId"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
                     DriverError::new(ErrorCode::Stale, "The file chooser's input is gone")
                 })?;
                 f(&agent, object)
@@ -282,7 +286,7 @@ impl Inner {
         if let Some(details) = reply.get("exceptionDetails") {
             return Err(evaluation_error(details));
         }
-        Ok(reply["result"].get("value").cloned().unwrap_or(Value::Null))
+        Ok(reply.get("result").and_then(|r| r.get("value")).cloned().unwrap_or(Value::Null))
     }
 }
 
