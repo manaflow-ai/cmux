@@ -273,7 +273,7 @@ export function EnvQuickSection({
   const envSignature = environment
     ? `${environment.id}:${directory}:${environment.updated_at}:${environment.env_vars.length}:${environment.secrets.length}:${environment.files?.length ?? 0}`
     : undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!environment || envSignature === syncedKey.current) return;
     syncedKey.current = envSignature;
     const base = quickRowsForDirectory(environment, directory);

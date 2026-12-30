@@ -1345,9 +1345,27 @@ function CommandItem({
 /// Copy output, in words beside its glyph; "Copied" with a check for a moment once the clipboard took it.
 function CopyOutput({ text }: { text: string }) {
   const t = useT();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const [copiedText, setCopiedText] = useState<string | null>(null);
+  const copied = copiedText === text;
+  const mounted = useRef(true);
+  const requestSeq = useRef(0);
+  const stopCopyReset = useRef<(() => void) | undefined>(undefined);
+  const clearCopyReset = () => {
+    stopCopyReset.current?.();
+    stopCopyReset.current = undefined;
+  };
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      requestSeq.current += 1;
+      clearCopyReset();
+    };
+  }, []);
+  useEffect(() => {
+    requestSeq.current += 1;
+    clearCopyReset();
+  }, [text]);
   return (
     <Button
       variant="ghost"
@@ -1356,10 +1374,55 @@ function CopyOutput({ text }: { text: string }) {
       className="acpmux-bg__command-action"
       data-copied={copied || undefined}
       onClick={async () => {
+        const seq = ++requestSeq.current;
         const done = await copyTextResult(text);
-        window.clearTimeout(timer.current);
-        setCopied(done);
-        if (done) timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
+        if (!mounted.current || requestSeq.current !== seq) return;
+        clearCopyReset();
+        setCopiedText(done ? text : null);
+        if (done) {
+          const dueAt = Date.now() + COPIED_MS;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          let ended = false;
+          let stopVis = () => {};
+          const clearTimer = () => {
+            if (timer !== undefined) {
+              clearTimeout(timer);
+              timer = undefined;
+            }
+          };
+          const finish = () => {
+            if (ended) return;
+            ended = true;
+            clearTimer();
+            stopVis();
+            if (stopCopyReset.current === cleanup) stopCopyReset.current = undefined;
+            if (mounted.current && requestSeq.current === seq) setCopiedText(null);
+          };
+          const arm = () => {
+            if (ended || timer !== undefined || isPageHidden()) return;
+            const left = dueAt - Date.now();
+            if (left <= 0) {
+              finish();
+              return;
+            }
+            timer = setTimeout(() => {
+              timer = undefined;
+              finish();
+            }, left);
+          };
+          const cleanup = () => {
+            ended = true;
+            clearTimer();
+            stopVis();
+          };
+          stopCopyReset.current = cleanup;
+          stopVis = onPageVisibilityChange((hidden) => {
+            if (ended) return;
+            if (hidden) clearTimer();
+            else arm();
+          });
+          arm();
+        }
       }}
     >
       {copied ? <Check size={12} /> : <Copy size={12} />}

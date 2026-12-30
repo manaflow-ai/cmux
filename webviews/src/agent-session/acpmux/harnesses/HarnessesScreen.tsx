@@ -179,21 +179,24 @@ export function HarnessesScreen({
     if (live.current) setHealth((current) => ({ ...current, [harness]: row }));
     return row;
   }, []);
-  useEffect(() => {
-    // A failed terminal launch can race with a health refresh that reports the harness ready.
-    // Reconcile that completed state so the stale failure cannot keep the row stuck on Sign In.
-    setProgress((current) => {
-      let changed = false;
-      const next = { ...current };
-      for (const [harness, state] of Object.entries(current)) {
-        if (state?.kind === "failed" && state.retrySignIn && health[harness]?.auth === "signedIn") {
-          next[harness] = undefined;
-          changed = true;
-        }
+  // A failed terminal launch can race with a health refresh that reports the harness ready.
+  // Reconcile during render so the stale failure never paints a frame stuck on Sign In.
+  let staleFailure = false;
+  for (const [harness, state] of Object.entries(progress)) {
+    if (state?.kind === "failed" && state.retrySignIn && health[harness]?.auth === "signedIn") {
+      staleFailure = true;
+      break;
+    }
+  }
+  if (staleFailure) {
+    const next = { ...progress };
+    for (const [harness, state] of Object.entries(progress)) {
+      if (state?.kind === "failed" && state.retrySignIn && health[harness]?.auth === "signedIn") {
+        next[harness] = undefined;
       }
-      return changed ? next : current;
-    });
-  }, [health, progress]);
+    }
+    setProgress(next);
+  }
   const installed = useMemo(
     () =>
       catalog.harnesses

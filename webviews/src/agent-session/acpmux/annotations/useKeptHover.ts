@@ -1,6 +1,6 @@
 // The annotation chip's and a reply's "Annotation N" hover card (AnnotationChip.tsx, AnnotationRef.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 const CLOSE_DELAY_MS = 100;
 
@@ -24,10 +24,14 @@ export function useKeptHover(anchor: HTMLElement | null) {
   const hideSoon = useCallback(() => {
     clearTimeout(timer.current);
     if (kept.current) return;
+    if (isPageHidden(anchor?.ownerDocument)) {
+      setOpen(false);
+      return;
+    }
     timer.current = setTimeout(() => {
       if (!kept.current) setOpen(false);
     }, CLOSE_DELAY_MS);
-  }, []);
+  }, [anchor]);
   const keep = useCallback(() => {
     clearTimeout(timer.current);
     kept.current = true;
