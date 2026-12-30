@@ -96,7 +96,7 @@ fn run() -> Result<(), String> {
             for (n, v, c) in sums {
                 let path = crates.join(format!("{n}-{v}.crate"));
                 let Ok(bytes) = std::fs::read(&path) else {
-                    missing += 1;
+                    missing = missing.saturating_add(1);
                     continue;
                 };
                 let source = Source {
@@ -106,9 +106,9 @@ fn run() -> Result<(), String> {
                     checksum: Checksum::new(Algo::Sha256, &c).map_err(|e| e.to_string())?,
                 };
                 match public.publish_archive(&source, &bytes, 0) {
-                    Ok(_) => published += 1,
+                    Ok(_) => published = published.saturating_add(1),
                     Err(e) => {
-                        refused += 1;
+                        refused = refused.saturating_add(1);
                         eprintln!("refused {n}: {e}");
                     }
                 }
