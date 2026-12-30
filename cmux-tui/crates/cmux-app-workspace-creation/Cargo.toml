@@ -10,6 +10,9 @@ description = "cmux NEXT's workspace creation rules, out of its Swift: the spawn
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

@@ -57,7 +57,15 @@ elif [[ "$SPARKLE_VERSION" == "2.8.1" ]]; then
   # The tarball is kept on the Mac (checksum checked on every use): the download took 2.5 min in
   # build-nightly-deltas of run 44152453711, and nightly-next now builds deltas on the signer's critical
   # path (hq#13299). A missing, unwritable or mismatched cache just downloads again.
-  cache_dir="${SPARKLE_TOOLS_CACHE_DIR:-${HOME:-/nonexistent}/Library/Caches/cmux-ci/sparkle}"
+  if [[ -n "${SPARKLE_TOOLS_CACHE_DIR:-}" ]]; then
+    cache_dir="$SPARKLE_TOOLS_CACHE_DIR"
+  elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+    cache_dir="${CI_SHARED_CACHE_DIR%/}/sparkle"
+  elif [[ -n "${CMUX_CI_CACHE_DIR:-}" ]]; then
+    cache_dir="${CMUX_CI_CACHE_DIR%/}/sparkle"
+  else
+    cache_dir="${HOME:-/nonexistent}/Library/Caches/cmux-ci/sparkle"
+  fi
   cached="$cache_dir/Sparkle-${SPARKLE_VERSION}-${SPARKLE_281_TARBALL_SHA256:0:16}.tar.xz"
   sparkle_cow_cp() {
     if [[ "${OSTYPE:-}" == darwin* ]]; then

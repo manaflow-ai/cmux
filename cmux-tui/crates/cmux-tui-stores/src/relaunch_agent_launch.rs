@@ -66,7 +66,7 @@ pub(crate) fn argv_is_storable(head: &str, arguments: &[String]) -> bool {
     impl serde::Serialize for HeadAndArgs<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             use serde::ser::SerializeSeq;
-            let mut seq = serializer.serialize_seq(Some(1 + self.1.len()))?;
+            let mut seq = serializer.serialize_seq(Some(self.1.len().saturating_add(1)))?;
             seq.serialize_element(self.0)?;
             for item in self.1 {
                 seq.serialize_element(item)?;
@@ -138,7 +138,7 @@ pub fn looks_like_credential(value: &str) -> bool {
             return false;
         }
         if let Some(slot) = counts.get_mut(usize::from(byte)) {
-            *slot += 1;
+            *slot = slot.saturating_add(1);
         }
     }
     if flags != 7 {

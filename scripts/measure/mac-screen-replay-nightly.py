@@ -246,36 +246,14 @@ def detach_mount(mount: Path, attempts: int = 5, base_delay: float = 0.5, runner
 
 
 def download_cached_dmg(url: str, dest: Path) -> None:
-    """Download an immutable versioned NIGHTLY DMG, reusing $CI_SHARED_CACHE_DIR/nightly-dmg-cache (capped at 2)."""
-    base = Path(url.split("?", 1)[0]).name
-    cache_root = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
-    if cache_root and re.fullmatch(r"[A-Za-z0-9._-]+-macos-arm64-[0-9]+\.dmg", base):
-        cache_dir = Path(cache_root) / "nightly-dmg-cache"
-        try:
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            cached = cache_dir / base
-            if not (cached.is_file() and cached.stat().st_size > 0):
-                part = cache_dir / f".{base}.part.{os.getpid()}"
-                try:
-                    run(["curl", "-fsSL", "--max-time", "600", "-o", str(part), url], timeout=620)
-                    os.replace(part, cached)
-                finally:
-                    part.unlink(missing_ok=True)
-                # Keep the 2 newest DMGs, matching scripts/measure/nightly-dmg-cache.sh.
-                dmgs = sorted(cache_dir.glob("*.dmg"), key=lambda p: p.stat().st_mtime, reverse=True)
-                for old in dmgs[2:]:
-                    old.unlink(missing_ok=True)
-            else:
-                os.utime(cached, None)
-                print(f"{MARK}: dmg cache hit {cached}", flush=True)
-            # Prefer O(1) APFS clone on macOS, falling back to regular copy.
-            cp = subprocess.run(["cp", "-c", str(cached), str(dest)], capture_output=True)
-            if cp.returncode != 0:
-                shutil.copy2(cached, dest)
-            return
-        except OSError:
-            pass
-    run(["curl", "-fsSL", "--max-time", "600", "-o", str(dest), url], timeout=620)
+    """Download an immutable versioned NIGHTLY DMG via the shared host cache."""
+    cache = module("nightly_dmg_cache", Path(__file__).resolve().parent / "nightly_dmg_cache.py")
+    cache.download_cached_dmg(
+        url,
+        dest,
+        fetch=lambda u, target: run(["curl", "-fsSL", "--max-time", "600", "-o", str(target), u], timeout=620),
+        log_prefix=MARK,
+    )
 
 
 def main() -> int:

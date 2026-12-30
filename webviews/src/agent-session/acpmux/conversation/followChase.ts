@@ -267,23 +267,47 @@ const NAMED_EASES: Record<string, readonly [number, number, number, number]> = {
   "ease-out": [0, 0, 0.58, 1],
   "ease-in-out": [0.42, 0, 0.58, 1],
 };
+const LINEAR_EASE = (p: number) => p;
+const STEP_EASE = (p: number) => (p > 0 ? 1 : 0);
+
+function parseTranslateY(value: string): number {
+  if (value === "none") return 0;
+  const trimmed = value.trim();
+  const len = trimmed.length;
+  let i = 0;
+  while (i < len && trimmed.charCodeAt(i) > 32) i += 1;
+  while (i < len && trimmed.charCodeAt(i) <= 32) i += 1;
+  if (i >= len) return 0;
+  return Number.parseFloat(trimmed.slice(i));
+}
+
 function slideOf(animation: Animation): Slide | null {
   const known = slides.get(animation);
   if (known !== undefined) return known;
   const effect = animation.effect as KeyframeEffect | null;
-  const ys = (effect?.getKeyframes?.() ?? [])
-    .map((frame) => (typeof frame.translate === "string" ? frame.translate : undefined))
-    .filter((value): value is string => value !== undefined)
-    .map((value) => (value === "none" ? 0 : Number.parseFloat(value.trim().split(/\s+/)[1] ?? "0")))
-    .filter(Number.isFinite);
+  const frames = effect?.getKeyframes?.();
+  let count = 0;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  if (frames) {
+    for (let i = 0; i < frames.length; i += 1) {
+      const raw = frames[i]!.translate;
+      if (typeof raw !== "string") continue;
+      const y = parseTranslateY(raw);
+      if (!Number.isFinite(y)) continue;
+      count += 1;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
   let slide: Slide | null = null;
-  if (ys.length > 1) {
+  if (count > 1) {
     const easing = (effect?.getTiming().easing ?? "linear").trim();
     const curve = parseBezier(easing) ?? NAMED_EASES[easing];
     slide = {
-      span: Math.max(...ys) - Math.min(...ys),
+      span: maxY - minY,
       // A curve this cannot read (steps()) may move its whole span in any frame.
-      ease: easing === "linear" ? (p) => p : curve ? (p) => bezierAt(curve, p) : (p) => (p > 0 ? 1 : 0),
+      ease: easing === "linear" ? LINEAR_EASE : curve ? (p) => bezierAt(curve, p) : STEP_EASE,
     };
   }
   slides.set(animation, slide);
@@ -294,8 +318,10 @@ function slideOf(animation: Animation): Slide | null {
 /// the frame `dt` s earlier: the most any one moves, from its own timing and easing, with no style or
 /// layout read. One awaiting its start time counts its first `dt`. O(animations).
 export function alongsideMove(animations: Iterable<Animation> | undefined, dt: number): number {
+  if (!animations) return 0;
   let most = 0;
-  for (const animation of animations ?? []) {
+  const dtMs = dt * 1000;
+  for (const animation of animations) {
     if (animation.playState === "idle" || animation.playState === "finished" || animation.playState === "paused")
       continue;
     const slide = slideOf(animation);
@@ -305,11 +331,14 @@ export function alongsideMove(animations: Iterable<Animation> | undefined, dt: n
     if (!(duration > 0)) continue;
     const delay = timing?.delay ?? 0;
     const local = typeof timing?.localTime === "number" ? timing.localTime : 0;
-    const pending = animation.startTime === null;
-    const to = pending ? local + dt * 1000 : local;
-    const from = to - dt * 1000;
-    const at = (time: number) => slide.ease(Math.min(1, Math.max(0, (time - delay) / duration)));
-    most = Math.max(most, slide.span * Math.abs(at(to) - at(from)));
+    const to = animation.startTime === null ? local + dtMs : local;
+    const from = to - dtMs;
+    const pTo = (to - delay) / duration;
+    const pFrom = (from - delay) / duration;
+    const atTo = slide.ease(pTo <= 0 ? 0 : pTo >= 1 ? 1 : pTo);
+    const atFrom = slide.ease(pFrom <= 0 ? 0 : pFrom >= 1 ? 1 : pFrom);
+    const move = slide.span * Math.abs(atTo - atFrom);
+    if (move > most) most = move;
   }
   return most;
 }

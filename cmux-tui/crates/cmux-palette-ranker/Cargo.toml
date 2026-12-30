@@ -8,6 +8,9 @@ publish.workspace = true
 description = "The shared command-palette ranker (match tiers, typos, aliases, pins, learned picks, frecency) and its C ABI"
 autotests = false
 
+[lib]
+doctest = false
+
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

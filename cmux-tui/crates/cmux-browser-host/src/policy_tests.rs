@@ -160,3 +160,34 @@ fn patterns_compare_host_names_as_urls_do() {
     assert!(wild.matches(&url("https://shop.xn--bcher-kva.example/"), false));
     assert!(!idn.matches(&url("https://bucher.example/"), false));
 }
+
+#[test]
+fn domain_pattern_matches_ports_wildcards_www_case_and_leading_zeros() {
+    let wild = DomainPattern::parse("*.example.com:8443").unwrap();
+    assert!(wild.matches(&url("https://API.Sub.Example.COM:8443/v1"), false));
+    assert!(wild.matches(&url("https://example.com:8443/"), false));
+    assert!(!wild.matches(&url("https://api.example.com/"), false));
+    assert!(!wild.matches(&url("https://notexample.com:8443/"), false));
+
+    let root = DomainPattern::parse("example.com").unwrap();
+    assert!(root.matches(&url("https://WWW.Example.COM/"), false));
+    assert!(root.matches(&url("https://example.com./"), false));
+    assert!(!root.matches(&url("https://sub.example.com/"), false));
+    assert!(!root.matches(&url("https://myexample.com/"), false));
+
+    let deep = DomainPattern::parse("a.b.example").unwrap();
+    assert!(deep.matches(&url("https://a.b.example/"), false));
+    assert!(!deep.matches(&url("https://www.a.b.example/"), false));
+
+    let default_port = DomainPattern::parse("example.com:443").unwrap();
+    assert!(default_port.matches(&url("https://example.com/"), false));
+    assert!(!default_port.matches(&url("http://example.com/"), false));
+
+    // Leading-zero and out-of-range ports preserve exact string-comparison semantics.
+    let leading_zero = DomainPattern::parse("example.com:08443").unwrap();
+    assert!(!leading_zero.matches(&url("https://example.com:8443/"), false));
+    let leading_zero_default = DomainPattern::parse("example.com:0443").unwrap();
+    assert!(!leading_zero_default.matches(&url("https://example.com/"), false));
+    let overflow_port = DomainPattern::parse("example.com:99999").unwrap();
+    assert!(!overflow_port.matches(&url("https://example.com/"), false));
+}

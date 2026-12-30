@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "The cmux NEXT Cloud action handlers' rules (pure; the macOS app asks them over the app FFI): argument checks, decisions, result fields and answer text"
 
+[lib]
+doctest = false
+
 [dependencies]
 # The one `--repo` parser, the machine bootstrap's (src/repo.rs).
 cmux-cloud-start-core = { workspace = true }

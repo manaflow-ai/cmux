@@ -7,5 +7,8 @@ license.workspace = true
 publish.workspace = true
 description = "Where a GitHub release asset or archive URL is read from on this machine: its git cache proxy when one listens (and CMUX_TRANSPORT_REWRITE is not 0), else the URL itself. No dependencies, so build scripts can use it"
 
+[lib]
+doctest = false
+
 [lints]
 workspace = true

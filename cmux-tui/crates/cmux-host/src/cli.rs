@@ -110,8 +110,10 @@ fn status_verb(args: &[String]) -> u8 {
                     "error": "not_found",
                     "message": "cmux host is not running on this machine",
                 });
-                if let Some(p) = &pending {
-                    reply["update_pending"] = serde_json::json!(p);
+                if let Some(p) = &pending
+                    && let Some(obj) = reply.as_object_mut()
+                {
+                    obj.insert("update_pending".into(), serde_json::json!(p));
                 }
                 println!("{reply}");
             } else {

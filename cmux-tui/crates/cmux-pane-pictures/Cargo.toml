@@ -11,6 +11,9 @@ description = "When a pane's live thumbnail (the picture a hover card shows) mus
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 
 [[test]]

@@ -2001,7 +2001,7 @@ def load_flake_state(path: str | Path | None = None, *, fetch: bool = False) -> 
                     with opener(TAP_STATE_URL, timeout=5) as response:
                         state = json.load(response)
                 else:
-                    _, raw, _ = pool.request(TAP_STATE_URL, 5, raise_errors=True)
+                    _, raw, _ = pool.request(TAP_STATE_URL, 5, follow_redirects=True, raise_errors=True)
                     state = json.loads(raw)
         else:
             return {}

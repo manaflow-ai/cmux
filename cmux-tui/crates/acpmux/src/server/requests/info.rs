@@ -33,11 +33,11 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
     // After a restart the chat logs are read after the ready line; until
     // then the queue, the turn and the status are the session list's. Info
     // waits for this chat's (#22916; read now if the background pass has not
-    // reached it, `hub/log_load.rs`), unless a caller that reads only what the
-    // session list holds (its id, env, policy, rules, modes) asks with
-    // `waitLogs: false`: it answers at once, with `logsLoading`.
+    // reached it, `hub/log_load.rs`), unless a caller asks with
+    // `waitLogs: false` or the chat is cold-archived (its metadata is already
+    // complete and a read-only info lookup must never decompress `cold.zst`).
     if params.get("waitLogs").and_then(Value::as_bool) != Some(false) {
-        hub.session_log(&s).await;
+        hub.session_log_if_warm(&s).await;
     }
     let mut detail = hub.session_detail(&s);
     if conn.omit_time_breakdown.load(std::sync::atomic::Ordering::SeqCst)
@@ -54,7 +54,8 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         detail.set("liveTree", live_tree::read(&cwd).await);
     }
     if let Some(obj) = detail.as_object_mut() {
-        obj.insert("logsLoading".into(), json!(!hub.session_log_loaded(&s)));
+        let cold = s.read_meta(|m| m.cold.is_some());
+        obj.insert("logsLoading".into(), json!(!cold && !hub.session_log_loaded(&s)));
         obj.insert("transferBlocked".into(), json!(s.transfer_blocked()));
         obj.insert("ownershipEpoch".into(), json!(s.ownership_epoch()));
         // A move of the chat under way, as its client reports it, and what a move copies

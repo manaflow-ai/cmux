@@ -50,6 +50,7 @@ name is the headline ("culprit: CI fast guards red since #N by @a, merged by
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import dataclasses
 import hashlib
 import json
@@ -59,16 +60,35 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import glaeda_log  # noqa: E402
 import pr_status  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 FAST_WORKFLOW = "CI fast guards"
@@ -296,9 +316,41 @@ class Tree:
     def workflows(self) -> dict[str, str]:
         if self.rev is None:
             return {p.name: p.read_text(encoding="utf-8") for p in sorted((self.root / ".github/workflows").glob("*.y*ml"))}
-        names = subprocess.run(["git", "-C", str(self.root), "ls-tree", "--name-only", self.rev, ".github/workflows/"],
-                               capture_output=True, text=True).stdout.split()
-        return {Path(n).name: self.read(n) or "" for n in names if n.endswith((".yml", ".yaml"))}
+        listed = subprocess.run(["git", "-C", str(self.root), "ls-tree", self.rev, ".github/workflows/"],
+                                capture_output=True, text=True).stdout.splitlines()
+        wanted: list[tuple[str, str, str]] = []
+        for line in listed:
+            meta, sep, path = line.partition("\t")
+            if not sep or not path.endswith((".yml", ".yaml")):
+                continue
+            parts = meta.split()
+            if len(parts) >= 3 and parts[1] == "blob":
+                wanted.append((Path(path).name, path, parts[2]))
+        if not wanted:
+            return {}
+        batch = subprocess.run(
+            ["git", "-C", str(self.root), "cat-file", "--batch"],
+            input="".join(f"{oid}\n" for _, _, oid in wanted).encode("ascii"),
+            capture_output=True,
+        )
+        if batch.returncode != 0:
+            return {name: self.read(path) or "" for name, path, _ in wanted}
+        raw = batch.stdout
+        pos = 0
+        out: dict[str, str] = {}
+        for name, path, _ in wanted:
+            nl = raw.find(b"\n", pos)
+            if nl < 0:
+                return {n: self.read(p) or "" for n, p, _ in wanted}
+            header = raw[pos:nl].decode("ascii", "replace").split()
+            pos = nl + 1
+            if len(header) < 3 or header[1] == "missing":
+                out[name] = ""
+                continue
+            size = int(header[2])
+            out[name] = raw[pos:pos + size].decode("utf-8", "replace")
+            pos += size + 1  # trailing newline after blob payload
+        return out
 
     def write(self, path: str, text: str) -> None:
         if self.rev is not None:
@@ -503,7 +555,7 @@ def run_steps(runner_root: Path, tree_root: Path, steps: Iterable[str]) -> dict[
         env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
         env["CMUX_GUARDS_BASE_SHA"] = git(tree_root, "rev-parse", "HEAD~1", check=False)
         try:
-            out = subprocess.run(args, capture_output=True, text=True, env=env, timeout=PROBE_TIMEOUT_S)
+            out = run_bounded(args, capture_output=True, text=True, env=env, timeout=PROBE_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return {step: None for step in steps}
         # Exit 3: no such step there. Exit 2 or no results: that checkout's plan
@@ -528,6 +580,7 @@ class GitHub:
     def __init__(self, repo: str, token: str, api: str = "https://api.github.com"):
         self.repo, self.token, self.api = repo, token, api.rstrip("/")
         self.calls = 0
+        self._calls_lock = threading.Lock()
 
     def request(self, method: str, path: str, body: object = None, text: bool = False) -> object:
         url = path if path.startswith("https://") else f"{self.api}/{path.lstrip('/')}"
@@ -540,10 +593,16 @@ class GitHub:
             req.add_header("X-GitHub-Api-Version", "2022-11-28")
             if data is not None:
                 req.add_header("Content-Type", "application/json")
-            self.calls += 1
+            with self._calls_lock:
+                self.calls += 1
             try:
-                with urllib.request.urlopen(req, timeout=60) as response:
-                    raw = response.read()
+                opener = urllib.request.urlopen
+                pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+                if pool is not None:
+                    _, raw, _ = pool.request(req, 60, follow_redirects=True, raise_errors=True)
+                else:
+                    with opener(req, timeout=60) as response:
+                        raw = response.read()
             except urllib.error.HTTPError as error:
                 # Only a read is retried: a POST that answered 502 may have landed.
                 if error.code >= 500 and attempt == 0 and method == "GET":
@@ -842,7 +901,7 @@ def verified_fixes(runner_root: Path, root: Path, head: str, failures: list[Step
                     if fix.edit:
                         fix.edit(tree)
                     if fix.command:
-                        subprocess.run(["bash", "-c", fix.command], cwd=scratch, capture_output=True, text=True,
+                        run_bounded(["bash", "-c", fix.command], cwd=scratch, capture_output=True, text=True,
                                        timeout=PROBE_TIMEOUT_S)
             patch = git(scratch, "diff")
             if patch:
@@ -870,15 +929,24 @@ def analyze_fast_main(gh: GitHub | None, run: Mapping, root: Path, log: str, hea
     red_sha = run["head_sha"]
     report: dict = {"kind": "fast-guards", "workflow": FAST_WORKFLOW, "branch": "main", "sha": red_sha,
                     "run_url": run.get("html_url"), "run_created_at": run.get("created_at")}
-    issue = tracking_issue(gh.open_issues(), "fast-guards") if gh else None
     if run.get("conclusion") == "success":
+        issue = tracking_issue(gh.open_issues(), "fast-guards") if gh else None
         report["state"] = "green" if issue else "noop"
         return report
+    if gh is not None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            issues_fut = pool.submit(gh.open_issues)
+            runs_fut = pool.submit(gh.main_runs, FAST_WORKFLOW_FILE, "&event=push")
+            issue = tracking_issue(issues_fut.result(), "fast-guards")
+            raw_runs = runs_fut.result()
+    else:
+        issue = None
+        raw_runs = []
     report["state"] = "red"
     failures = parse_guard_log(log)
     data = issue_data(issue)
-    runs = [r for r in gh.main_runs(FAST_WORKFLOW_FILE, "&event=push")
-            if r.get("id") != run.get("id") and r.get("head_sha") != red_sha] if gh else []
+    runs = [r for r in raw_runs
+            if r.get("id") != run.get("id") and r.get("head_sha") != red_sha]
     known = data.get("steps", {})
     if known and green_since(runs, root, data.get("sha"), red_sha):
         # A green run the report missed (a dropped pending run): this is a new breakage.
@@ -896,6 +964,20 @@ def analyze_fast_main(gh: GitHub | None, run: Mapping, root: Path, log: str, hea
     verdicts = bisect(ROOT, root, ranges) if ranges else {}
     hints, combined = verified_fixes(ROOT, root, head, new) if new else ({}, {})
     report["fix"] = combined
+    culprit_shas = list(dict.fromkeys(
+        verdicts[f.step]["sha"]
+        for f in failures
+        if f.step not in known and (verdicts.get(f.step) or {}).get("sha")
+    ))
+    culprit_by_sha: dict[str, dict] = {}
+    if len(culprit_shas) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(culprit_shas))) as pool:
+            cfuts = {sha: pool.submit(pr_for_commit, gh, root, sha) for sha in culprit_shas}
+            for sha in culprit_shas:
+                culprit_by_sha[sha] = cfuts[sha].result()
+    else:
+        for sha in culprit_shas:
+            culprit_by_sha[sha] = pr_for_commit(gh, root, sha)
     steps = []
     for failure in failures:
         entry = dataclasses.asdict(failure)
@@ -907,7 +989,7 @@ def analyze_fast_main(gh: GitHub | None, run: Mapping, root: Path, log: str, hea
             entry["known"] = True
         else:
             verdict = verdicts.get(failure.step, {})
-            culprit = pr_for_commit(gh, root, verdict["sha"]) if verdict.get("sha") else {}
+            culprit = dict(culprit_by_sha[verdict["sha"]]) if verdict.get("sha") else {}
             culprit["method"] = verdict.get("method")
             entry["culprit"] = culprit
             entry["fix"] = hints.get(failure.step, {})
@@ -1267,11 +1349,20 @@ def report_main(writer: Writer, gh: GitHub | None, repo: str, report: Mapping, f
         pr = (step.get("culprit") or {}).get("pr")
         if pr:
             by_pr.setdefault(int(pr), []).append(step)
-    for pr, steps in by_pr.items():
+    def _notify_pr(pr: int, steps: list[Mapping]) -> None:
         fix_pr = next((fix_prs.get(s["step"]) for s in steps if fix_prs.get(s["step"])), None)
         comment = render_culprit_comment(report, pr, steps, number or None, fix_pr)
         marker = comment.splitlines()[0]
         upsert_comment(writer, repo, pr, marker, comment, gh.comments(pr) if gh else [])
+
+    if len(by_pr) > 1 and not writer.dry_run and gh is not None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(by_pr))) as pool:
+            nfuts = [pool.submit(_notify_pr, pr, steps) for pr, steps in by_pr.items()]
+            for fut in nfuts:
+                fut.result()
+    else:
+        for pr, steps in by_pr.items():
+            _notify_pr(pr, steps)
 
 
 def report_pr(writer: Writer, gh: GitHub | None, repo: str, report: Mapping) -> None:

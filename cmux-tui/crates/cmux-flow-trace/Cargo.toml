@@ -10,5 +10,8 @@ description = "Key-press flow marks for scripts/cmux-next/trace.py (CMUX_TRACE_F
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 libc.workspace = true

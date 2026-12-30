@@ -5,7 +5,14 @@ import CmuxNextDesign
 /// fill (never an accent color). Control can be disabled (while the path
 /// is too slow, the banner offers "Control Anyway" instead).
 final class RemoteModeToggle: NSView {
+    private struct AppliedUpdateKey: Equatable {
+        let selected: RemoteControlMode
+        let colors: RemotePaneColors
+    }
+
     var onSelect: ((RemoteControlMode) -> Void)?
+    private var appliedUpdateKey: AppliedUpdateKey?
+    var onApplyUpdate: (@MainActor () -> Void)?
     private let viewButton = RemoteChromeButton(title: RemoteViewStrings.modeView, height: 22)
     private let controlButton = RemoteChromeButton(title: RemoteViewStrings.modeControl, height: 22)
 
@@ -30,6 +37,8 @@ final class RemoteModeToggle: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func update(selected: RemoteControlMode, colors: RemotePaneColors) {
+        let key = AppliedUpdateKey(selected: selected, colors: colors)
+        if appliedUpdateKey == key, layer?.backgroundColor != nil { return }
         layer?.backgroundColor = colors.hoverFill.cgColor
         for (button, mode) in [(viewButton, RemoteControlMode.view), (controlButton, .control)] {
             let isSelected = mode == selected
@@ -38,5 +47,7 @@ final class RemoteModeToggle: NSView {
                 fill: isSelected ? colors.selectionFill : .clear)
             button.setAccessibilityValue(isSelected)
         }
+        appliedUpdateKey = key
+        onApplyUpdate?()
     }
 }

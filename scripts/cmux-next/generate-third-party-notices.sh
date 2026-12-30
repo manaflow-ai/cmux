@@ -63,7 +63,15 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NOTICES="$ROOT/cmux-tui/build-support/notices"
-CACHE="${CMUX_NOTICES_CACHE:-$HOME/.cache/cmux-notices}"
+if [[ -n "${CMUX_NOTICES_CACHE:-}" ]]; then
+  CACHE="$CMUX_NOTICES_CACHE"
+elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+  CACHE="${CI_SHARED_CACHE_DIR%/}/cmux-notices"
+elif [[ -n "${CMUX_CI_CACHE_DIR:-}" ]]; then
+  CACHE="${CMUX_CI_CACHE_DIR%/}/cmux-notices"
+else
+  CACHE="$HOME/.cache/cmux-notices"
+fi
 CHECK=0 TUI_SOURCE=pin TREES="" WRITE_TREES=0
 # remote_refs and net_retry: a remote that does not answer is never read as a missing ref.
 # shellcheck source=scripts/cmux-next/lib/origin-net.sh

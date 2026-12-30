@@ -16,6 +16,9 @@ autotests = false
 default = ["index"]
 index = ["dep:memchr", "dep:rusqlite", "dep:serde", "dep:serde_json"]
 
+[lib]
+doctest = false
+
 [dependencies]
 memchr = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }

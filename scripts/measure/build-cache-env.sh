@@ -15,6 +15,7 @@
 
 measure_configure_build_caches() {
   local subdir="${1:-shared}"
+  local shared_cache="${CI_SHARED_CACHE_DIR:-${CMUX_CI_CACHE_DIR:-}}"
   if [[ -z "${CMUX_HOST_HELPER_CACHE_ROOT:-}" ]]; then
     local account_home="${CMUX_MEASURE_ACCOUNT_HOME:-}"
     if [[ -z "$account_home" && "$(uname -s)" == Darwin ]] && command -v dscl >/dev/null 2>&1; then
@@ -27,13 +28,13 @@ measure_configure_build_caches() {
     fi
     if [[ -n "$host_cache_candidate" ]] && mkdir -p "$host_cache_candidate" 2>/dev/null && [[ -w "$host_cache_candidate" ]]; then
       export CMUX_HOST_HELPER_CACHE_ROOT="$host_cache_candidate"
-    elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]] && mkdir -p "$CI_SHARED_CACHE_DIR/host-helper-caches" 2>/dev/null && [[ -w "$CI_SHARED_CACHE_DIR/host-helper-caches" ]]; then
-      export CMUX_HOST_HELPER_CACHE_ROOT="$CI_SHARED_CACHE_DIR/host-helper-caches"
+    elif [[ -n "$shared_cache" ]] && mkdir -p "${shared_cache%/}/host-helper-caches" 2>/dev/null && [[ -w "${shared_cache%/}/host-helper-caches" ]]; then
+      export CMUX_HOST_HELPER_CACHE_ROOT="${shared_cache%/}/host-helper-caches"
     fi
   fi
 
-  if [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
-    local cargo_base="$CI_SHARED_CACHE_DIR/measure-cargo/$subdir"
+  if [[ -n "$shared_cache" ]]; then
+    local cargo_base="${shared_cache%/}/measure-cargo/$subdir"
     if mkdir -p "$cargo_base" 2>/dev/null && [[ -w "$cargo_base" ]]; then
       local cap_kib=$(( ${CMUX_MEASURE_CARGO_CAP_GIB:-8} * 1024 * 1024 ))
       local can_prune=0
@@ -57,7 +58,7 @@ measure_configure_build_caches() {
       export CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR="${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:-$cargo_base/optchat-chief}"
       export CMUX_NEXT_MOBILE_HOST_TARGET_DIR="${CMUX_NEXT_MOBILE_HOST_TARGET_DIR:-$cargo_base/cmux-mobile-host}"
       export CMUX_NEXT_SCREEN_HELPER_TARGET_DIR="${CMUX_NEXT_SCREEN_HELPER_TARGET_DIR:-$cargo_base/screen-sharing-helper}"
-      export CMUX_TUI_CLIENT_TARGET_DIR="${CMUX_TUI_CLIENT_TARGET_DIR:-$CI_SHARED_CACHE_DIR/cmux-tui-client-target}"
+      export CMUX_TUI_CLIENT_TARGET_DIR="${CMUX_TUI_CLIENT_TARGET_DIR:-${shared_cache%/}/cmux-tui-client-target}"
       export CMUX_NEXT_ACPMUX_TARGET_DIR="${CMUX_NEXT_ACPMUX_TARGET_DIR:-$cargo_base/acpmux}"
     fi
   fi

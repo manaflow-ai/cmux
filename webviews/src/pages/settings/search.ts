@@ -178,14 +178,34 @@ export function visibleRowSection(key: string): string | null {
 function visibleSearchCandidates(devBuild: boolean) {
   const all = devBuild ? visibleCandidatesDev : visibleCandidatesUser;
   if (releaseFlagOn("cloudRelease")) return all;
-  return all
-    .filter(({ category }) => !categoryHidden(category.id))
-    .map(({ category, groups }) => ({
-      category,
-      groups: groups
-        .map((group) => ({ ...group, rows: group.rows.filter((row) => !releaseGated(row.key)) }))
-        .filter((group) => group.rows.length > 0),
-    }));
+  const out: { category: Category; groups: CategoryGroup[] }[] = [];
+  for (let i = 0; i < all.length; i += 1) {
+    const entry = all[i]!;
+    if (categoryHidden(entry.category.id)) continue;
+    const srcGroups = entry.groups;
+    let filteredGroups: CategoryGroup[] | null = null;
+    for (let g = 0; g < srcGroups.length; g += 1) {
+      const group = srcGroups[g]!;
+      const srcRows = group.rows;
+      let filteredRows: SchemaRow[] | null = null;
+      for (let r = 0; r < srcRows.length; r += 1) {
+        const row = srcRows[r]!;
+        if (releaseGated(row.key)) {
+          if (filteredRows === null) filteredRows = srcRows.slice(0, r);
+        } else if (filteredRows !== null) {
+          filteredRows.push(row);
+        }
+      }
+      if (filteredRows !== null) {
+        if (filteredGroups === null) filteredGroups = srcGroups.slice(0, g);
+        if (filteredRows.length > 0) filteredGroups.push({ ...group, rows: filteredRows });
+      } else if (filteredGroups !== null) {
+        filteredGroups.push(group);
+      }
+    }
+    out.push(filteredGroups === null ? entry : { category: entry.category, groups: filteredGroups });
+  }
+  return out;
 }
 
 function visibilityBoost(row: SchemaRow): number {
@@ -404,9 +424,20 @@ const searchableRows: { user?: SchemaRow[]; dev?: SchemaRow[] } = {};
 function searchable(devBuild: boolean): SchemaRow[] {
   const side = devBuild ? "dev" : "user";
   // buildVisibleGroups already left out the unlisted rows.
-  return (searchableRows[side] ??= visibleSearchCandidates(devBuild).flatMap(({ groups }) =>
-    groups.flatMap((group) => group.rows),
-  ));
+  let cached = searchableRows[side];
+  if (!cached) {
+    cached = [];
+    const candidates = visibleSearchCandidates(devBuild);
+    for (let i = 0; i < candidates.length; i += 1) {
+      const groups = candidates[i]!.groups;
+      for (let g = 0; g < groups.length; g += 1) {
+        const groupRows = groups[g]!.rows;
+        for (let r = 0; r < groupRows.length; r += 1) cached.push(groupRows[r]!);
+      }
+    }
+    searchableRows[side] = cached;
+  }
+  return cached;
 }
 
 /**
@@ -458,24 +489,24 @@ function prepareAlt(term: string): PreparedAlt {
 }
 
 function prepareTerms(terms: readonly string[]): PreparedTerm[] {
-  const prepared: PreparedTerm[] = new Array(terms.length);
+  const prepared: PreparedTerm[] = [];
   for (let i = 0; i < terms.length; i += 1) {
     const term = terms[i]!;
     const rawAlts = SYNONYMS[term];
     let alts: PreparedAlt[] | undefined;
     if (rawAlts) {
-      alts = new Array(rawAlts.length);
+      alts = [];
       for (let j = 0; j < rawAlts.length; j += 1) {
-        alts[j] = prepareAlt(rawAlts[j]!);
+        alts.push(prepareAlt(rawAlts[j]!));
       }
     }
-    prepared[i] = {
+    prepared.push({
       term,
       firstCode: term.charCodeAt(0),
       bit: firstCharBit(term),
       hasDot: term.includes("."),
       alts,
-    };
+    });
   }
   return prepared;
 }
@@ -716,21 +747,30 @@ function runFilterPass(
       }
       if (scoredRows.length === 0) continue;
       scoredRows.sort((a, b) => b.score - a.score || a.order - b.order);
+      const groupRows: SchemaRow[] = [];
+      for (let i = 0; i < scoredRows.length; i += 1) groupRows.push(scoredRows[i]!.row);
       rankedGroups.push({
-        group: { ...group, rows: scoredRows.map((entry) => entry.row) },
+        group: { ...group, rows: groupRows },
         topScore: scoredRows[0]!.score,
         order: groupOrder,
       });
     }
     if (rankedGroups.length === 0) continue;
     rankedGroups.sort((a, b) => b.topScore - a.topScore || a.order - b.order);
-    const groups = rankedGroups.map((entry) => entry.group);
-    const rows = groups.flatMap((g) => g.rows);
+    const groups: CategoryGroup[] = [];
+    const rows: SchemaRow[] = [];
+    for (let i = 0; i < rankedGroups.length; i += 1) {
+      const group = rankedGroups[i]!.group;
+      groups.push(group);
+      for (let r = 0; r < group.rows.length; r += 1) rows.push(group.rows[r]!);
+    }
     const topScore = rankedGroups[0]!.topScore + categoryMatchBonus(category, terms, phrase, allowFuzzy);
     rankedCategories.push({ group: { category, groups, rows }, topScore, navOrder });
   }
   rankedCategories.sort((a, b) => b.topScore - a.topScore || a.navOrder - b.navOrder);
-  return rankedCategories.map((entry) => entry.group);
+  const result: SearchGroup[] = [];
+  for (let i = 0; i < rankedCategories.length; i += 1) result.push(rankedCategories[i]!.group);
+  return result;
 }
 
 export function filterRows({
@@ -752,7 +792,7 @@ export function filterRows({
   // Typo-tolerant 1-edit fallback: only runs when the exact pass found nothing (zero cost while
   // typing normal queries; skipped when `within` was explicitly provided so narrowing stays O(within)).
   if (!within && terms.some((term) => term.length >= 4)) {
-    return runFilterPass(visibleSearchCandidates(devBuild), terms, preparedTerms, phrase, valueOf, context, true);
+    return runFilterPass(source, terms, preparedTerms, phrase, valueOf, context, true);
   }
   return exact;
 }
@@ -786,19 +826,28 @@ const CUSTOM_ROW_KEYWORDS: Readonly<Record<Phase1CustomRowKey, readonly string[]
   "general.resetAll": ["reset", "factory defaults", "restore defaults"],
 };
 
-const PHASE1_CUSTOM_PLACES: readonly PagePlace[] = Object.entries(PHASE1_LAYOUT.pages).flatMap(([category, page]) =>
-  page.sections.flatMap((section) =>
-    section.rows
-      .filter((row) => isPhase1CustomRowKey(row.key))
-      .map((row) => ({
-        key: row.key,
-        category,
-        title: row.title,
-        help: row.summary,
-        keywords: [...CUSTOM_ROW_KEYWORDS[row.key as Phase1CustomRowKey]],
-      })),
-  ),
-);
+const PHASE1_CUSTOM_PLACES: readonly PagePlace[] = (() => {
+  const places: PagePlace[] = [];
+  for (const category in PHASE1_LAYOUT.pages) {
+    if (!Object.hasOwn(PHASE1_LAYOUT.pages, category)) continue;
+    const page = PHASE1_LAYOUT.pages[category]!;
+    for (let s = 0; s < page.sections.length; s += 1) {
+      const sectionRows = page.sections[s]!.rows;
+      for (let r = 0; r < sectionRows.length; r += 1) {
+        const row = sectionRows[r]!;
+        if (!isPhase1CustomRowKey(row.key)) continue;
+        places.push({
+          key: row.key,
+          category,
+          title: row.title,
+          help: row.summary,
+          keywords: [...CUSTOM_ROW_KEYWORDS[row.key]],
+        });
+      }
+    }
+  }
+  return places;
+})();
 
 /** Curated custom action rows (e.g. Keyboard > Keyboard shortcuts) indexed alongside schema rows. */
 export function phase1CustomPlaces(): readonly PagePlace[] {

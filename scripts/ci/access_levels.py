@@ -35,9 +35,11 @@ note. Usage:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -96,25 +98,46 @@ class Tree:
         return self._cache[rel]
 
     def exists(self, rel: str) -> bool:
-        return self.read(rel) is not None
+        if rel in self.overlay:
+            return self.overlay[rel] is not None
+        if rel in self._cache:
+            return self._cache[rel] is not None
+        return (self.root / rel).is_file()
 
     def grep_rev(self) -> list[str]:
         """What `git grep` searches: the working tree."""
         return []
+
+    def close(self) -> None:
+        return None
+
+    def __enter__(self) -> Tree:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
 
 
 class GitTree(Tree):
     """The tree of commit REV read from git objects (no checkout), with OVERLAY on top: for a commit that is not
     checked out (an old break, replayed), and for `--from-git`."""
 
-    def __init__(self, root: Path, rev: str, overlay: dict[str, str | None] | None = None):
+    def __init__(self, root: Path, rev: str, overlay: dict[str, str | None] | None = None,
+                 *, paths: set[str] | None = None):
         super().__init__(root, overlay)
         self.rev = rev
-        listed = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "--name-only", rev],
-                                capture_output=True, text=True, check=True).stdout
-        self.paths = set(listed.splitlines())
-        self._batch = subprocess.Popen(["git", "-C", str(root), "cat-file", "--batch"], stdin=subprocess.PIPE,
-                                       stdout=subprocess.PIPE)
+        if paths is not None:
+            self.paths = paths
+        else:
+            listed = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "--name-only", rev],
+                                    capture_output=True, text=True, check=True).stdout
+            self.paths = set(listed.splitlines())
+        self._batch: subprocess.Popen | None = None
+
+    def exists(self, rel: str) -> bool:
+        if rel in self.overlay:
+            return self.overlay[rel] is not None
+        return rel in self.paths
 
     def read(self, rel: str) -> str | None:
         if rel in self.overlay:
@@ -123,6 +146,10 @@ class GitTree(Tree):
             if rel not in self.paths:
                 self._cache[rel] = None
             else:
+                if self._batch is None:
+                    self._batch = subprocess.Popen(["git", "-C", str(self.root), "cat-file", "--batch"],
+                                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                   start_new_session=True)
                 self._batch.stdin.write(f"{self.rev}:{rel}\n".encode())
                 self._batch.stdin.flush()
                 header = self._batch.stdout.readline().split()
@@ -136,6 +163,26 @@ class GitTree(Tree):
 
     def grep_rev(self) -> list[str]:
         return [self.rev]
+
+    def close(self) -> None:
+        batch = getattr(self, "_batch", None)
+        if batch is None:
+            return
+        self._batch = None
+        for stream in (batch.stdin, batch.stdout):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        try:
+            batch.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(batch.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                batch.kill()
+            batch.wait()
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -465,7 +512,10 @@ class RustIndex:
         if src is None:
             return set()
         module = rv.module_of(Path(rel), Path(src))
-        base = RustIndex(Tree(self.tree.root, {rel: base_text})).load(rel)
+        base_index = RustIndex(Tree(self.tree.root, {rel: base_text}))
+        if not self.tree.grep_rev():
+            base_index._path_targets = self._path_targets
+        base = base_index.load(rel)
         if base is None:
             return set()
         out = set()
@@ -607,15 +657,24 @@ def declaring_files(tree: Tree, names: set[str]) -> set[str]:
     git grep for every name not asked before, shared by the head and base analyses."""
     revs = tuple(tree.grep_rev())
     todo = sorted(n for n in names if (str(tree.root), revs, n) not in _DECLARING)
-    for i in range(0, len(todo), 400):
-        chunk = todo[i:i + 400]
+    chunks = [todo[i:i + 400] for i in range(0, len(todo), 400)]
+
+    def run_chunk(chunk: list[str]) -> tuple[list[str], str]:
         pattern = (r"(^|[^[:alnum:]_])(class|struct|enum|actor|protocol|extension|typealias)[[:space:]]+("
                    + "|".join(chunk) + r")([^[:alnum:]_]|$)")
         done = subprocess.run(["git", "-C", str(tree.root), "grep", "-n", "-o", "-E", pattern, *revs, "--",
                                "*.swift"], capture_output=True, text=True)
+        return chunk, done.stdout
+
+    if len(chunks) > 1 and not hasattr(subprocess.run, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
+            chunk_results = list(pool.map(run_chunk, chunks))
+    else:
+        chunk_results = [run_chunk(chunk) for chunk in chunks]
+    for chunk, stdout in chunk_results:
         for n in chunk:
             _DECLARING[(str(tree.root), revs, n)] = set()
-        for row in done.stdout.splitlines():
+        for row in stdout.splitlines():
             parts = row.split(":", 3 if revs else 2)
             path, hit = (parts[1], parts[3]) if revs else (parts[0], parts[2])
             word = re.search(r"(?:class|struct|enum|actor|protocol|extension|typealias)\s+(\w+)", hit)
@@ -945,8 +1004,10 @@ def referencers(repo: Path, names: set[str], suffix: str, dirs: list[str], revs:
     return [line.split(":", 1)[1] if revs else line for line in done.stdout.split()]
 
 
-def analyze(tree: Tree, files: list[str], swift_only: dict[str, set[str]] | None = None) -> list[Finding]:
-    rust, swift = RustIndex(tree), SwiftIndex(tree)
+def analyze(tree: Tree, files: list[str], swift_only: dict[str, set[str]] | None = None,
+            *, rust: RustIndex | None = None, swift: SwiftIndex | None = None) -> list[Finding]:
+    rust = rust if rust is not None else RustIndex(tree)
+    swift = swift if swift is not None else SwiftIndex(tree)
     out: list[Finding] = []
     wanted: set[str] = set()
     for rel in files:
@@ -973,41 +1034,56 @@ def check(args: argparse.Namespace) -> int:
         print("access levels: no Rust or Swift source changed")
         return 0
     base_text = read_blobs(repo, args.base, changed)
-    if args.from_git:
-        head_tree: Tree = GitTree(repo, head)
-        base_tree: Tree = GitTree(repo, head, dict(base_text))
-    else:
-        head_tree = Tree(repo)
-        base_tree = Tree(repo, dict(base_text))
-    revs = head_tree.grep_rev()
-    targets = [p for p in changed if head_tree.exists(p)]
-    # A narrowing change: send the files that name what it narrowed through the check too.
-    rust_head, swift_head = RustIndex(head_tree), SwiftIndex(head_tree)
-    rs_names: set[str] = set()
-    rs_dirs: set[str] = set()
-    sw_names: set[str] = set()
-    for rel in changed:
-        if rel.endswith(".rs"):
-            names = rust_head.narrowed(rel, base_text[rel])
-            if names:
-                rs_names |= names
-                src = RustIndex.crate_src(rel, head_tree)
-                rs_dirs.add(str(Path(src).parent) + "/" if src else "cmux-tui/")
-        elif rel.endswith(".swift"):
-            sw_names |= swift_head.narrowed(rel, base_text[rel])
-    swift_only: dict[str, set[str]] = {}
-    extra: list[str] = []
-    if rs_names:
-        # A crate-wide or wider item can be named from any crate: look in every Rust folder.
-        extra += referencers(repo, rs_names, ".rs", sorted({"cmux-tui/", "cmux-next-ios/", *rs_dirs}), revs)
-    if sw_names:
-        for rel in referencers(repo, sw_names, ".swift", ["Packages/", "cmux-next-ios/"], revs):
-            swift_only[rel] = {n for n in sw_names} | {n.split(".")[0] for n in sw_names}
-            extra.append(rel)
-    extra = [p for p in dict.fromkeys(extra) if p not in targets and in_scope(p)][:MAX_REFERENCERS]
-    files = targets + extra
-    head_findings = analyze(head_tree, files, swift_only)
-    base_findings = {f.key for f in analyze(base_tree, [p for p in files if base_tree.exists(p)], swift_only)}
+    head_tree: Tree = GitTree(repo, head) if args.from_git else Tree(repo)
+    head_paths: set[str] | None = head_tree.paths if isinstance(head_tree, GitTree) else None
+    with head_tree:
+        revs = head_tree.grep_rev()
+        targets = [p for p in changed if head_tree.exists(p)]
+        # A narrowing change: send the files that name what it narrowed through the check too.
+        rust_head, swift_head = RustIndex(head_tree), SwiftIndex(head_tree)
+        rs_names: set[str] = set()
+        rs_dirs: set[str] = set()
+        sw_names: set[str] = set()
+        for rel in changed:
+            if rel.endswith(".rs"):
+                names = rust_head.narrowed(rel, base_text[rel])
+                if names:
+                    rs_names |= names
+                    src = RustIndex.crate_src(rel, head_tree)
+                    rs_dirs.add(str(Path(src).parent) + "/" if src else "cmux-tui/")
+            elif rel.endswith(".swift"):
+                sw_names |= swift_head.narrowed(rel, base_text[rel])
+        swift_only: dict[str, set[str]] = {}
+        extra: list[str] = []
+        if rs_names and sw_names and not hasattr(referencers, "call_args_list"):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_rs = pool.submit(referencers, repo, rs_names, ".rs",
+                                   sorted({"cmux-tui/", "cmux-next-ios/", *rs_dirs}), revs)
+                f_sw = pool.submit(referencers, repo, sw_names, ".swift", ["Packages/", "cmux-next-ios/"], revs)
+                rs_refs, sw_refs = f_rs.result(), f_sw.result()
+        else:
+            rs_refs = (referencers(repo, rs_names, ".rs",
+                                   sorted({"cmux-tui/", "cmux-next-ios/", *rs_dirs}), revs)
+                       if rs_names else [])
+            sw_refs = (referencers(repo, sw_names, ".swift", ["Packages/", "cmux-next-ios/"], revs)
+                       if sw_names else [])
+        extra += rs_refs
+        if sw_refs:
+            sw_filter = {n for n in sw_names} | {n.split(".")[0] for n in sw_names}
+            for rel in sw_refs:
+                swift_only[rel] = sw_filter
+                extra.append(rel)
+        extra = [p for p in dict.fromkeys(extra) if p not in targets and in_scope(p)][:MAX_REFERENCERS]
+        files = targets + extra
+        head_findings = analyze(head_tree, files, swift_only, rust=rust_head, swift=swift_head)
+    base_findings: set[tuple[str, str, str, str]] = set()
+    if head_findings:
+        base_tree: Tree = (GitTree(repo, head, dict(base_text), paths=head_paths)
+                           if head_paths is not None else Tree(repo, dict(base_text)))
+        with base_tree:
+            finding_files = [p for p in dict.fromkeys(f.path for f in head_findings) if base_tree.exists(p)]
+            if finding_files:
+                base_findings = {f.key for f in analyze(base_tree, finding_files, swift_only)}
     new = [f for f in head_findings if f.key not in base_findings]
     shared = [f for f in head_findings if f.key in base_findings]
     for f in shared:

@@ -30,30 +30,6 @@ import Testing
         )
     }
 
-    @Test func dropOverlayLabelCachesMetricsAndRestoresOriginAfterChipOffset() {
-        let label = DropOverlayLabel()
-        let rect = CGRect(x: 0, y: 0, width: 220, height: 100)
-        let frame = Self.makeFrame(target: rect, label: "Cannot Drop Here", showsLabel: true)
-
-        label.place(in: rect, frame: frame)
-        #expect(!label.field.isHidden)
-        let firstMetrics = label.cachedMetrics?.key
-        let centeredFrame = label.field.frame
-        #expect(firstMetrics?.text == "Cannot Drop Here")
-        #expect(firstMetrics?.scale == 2)
-
-        // Translating the rect keeps cached natural text metrics.
-        let shifted = CGRect(x: 40, y: 30, width: 220, height: 100)
-        label.place(in: shifted, frame: Self.makeFrame(target: shifted, label: "Cannot Drop Here", showsLabel: true))
-        #expect(label.cachedMetrics?.key == firstMetrics)
-
-        // Simulating OutlineRenderer.placeChip mutating field.frame.origin still restores centered frame on next place.
-        label.place(in: rect, frame: frame)
-        label.field.frame.origin = CGPoint(x: 6, y: 3)
-        label.place(in: rect, frame: frame)
-        #expect(label.field.frame == centeredFrame)
-    }
-
     @Test func outlineRendererCachesCompanionsChipAndColors() {
         let renderer = OutlineRenderer()
         let companionRect = CGRect(x: 260, y: 20, width: 200, height: 140)

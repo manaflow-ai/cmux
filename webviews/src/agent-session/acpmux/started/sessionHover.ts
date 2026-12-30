@@ -6,7 +6,7 @@
 // "the metadata.... ehh..": the card says what is useful about the session, not only where it is.
 // The pane keeps it in one small store fed from the session list, so a chip in a reply reads the
 // session's current state when its card opens, and a reply never redraws because a session changed.
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import {
   type AcpmuxSessionEntry,
   type SessionWaiting,
@@ -100,6 +100,7 @@ export function withSessionIds(
   sessions: readonly AcpmuxSessionEntry[],
   chatId: string | undefined,
 ): SessionMention[] {
+  if (mentions.length === 0 && sessions.length === 0) return [];
   const named = new Set<string>();
   const out: SessionMention[] = [];
   for (let i = 0; i < mentions.length; i += 1) {
@@ -114,7 +115,8 @@ export function withSessionIds(
     named.add(id);
     out.push({ text: id, sessionId: id, title: entry.displayTitle || entry.title || id, state: startedState(entry) });
   }
-  return out.sort((a, b) => b.text.length - a.text.length);
+  if (out.length > 1) out.sort((a, b) => b.text.length - a.text.length);
+  return out;
 }
 
 /// Stable identity key for started-session mention chips (`App.tsx`). Tracks only the started
@@ -566,9 +568,6 @@ export class SessionHoverStore {
 /// Session `sessionId`'s card from `store`, live while the component shows; undefined while the
 /// store does not know it.
 export function useSessionHoverInfo(store: SessionHoverStore, sessionId: string): SessionHoverInfo | undefined {
-  return useSyncExternalStore(
-    store.subscribe,
-    () => store.get(sessionId),
-    () => store.get(sessionId),
-  );
+  const getSnapshot = useCallback(() => store.get(sessionId), [store, sessionId]);
+  return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
 }

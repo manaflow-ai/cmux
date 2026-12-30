@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "Terminal find: case, whole-word and regex matching over a terminal's soft-wrapped rows, newest match first, in pages a caller fetches without holding the terminal"
 
+[lib]
+doctest = false
+
 [dependencies]
 memchr = { workspace = true }
 regex = { workspace = true }

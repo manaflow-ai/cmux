@@ -184,9 +184,9 @@ fn landlock() -> Result<Option<u32>, String> {
         return Ok(None);
     }
     let abi = abi as u32;
-    let index = (abi as usize).min(FS_RIGHTS_BY_ABI.len()) - 1;
+    let index = (abi as usize).min(FS_RIGHTS_BY_ABI.len()).saturating_sub(1);
     let attr = RulesetAttr {
-        handled_access_fs: FS_RIGHTS_BY_ABI[index],
+        handled_access_fs: FS_RIGHTS_BY_ABI.get(index).copied().unwrap_or(0),
         handled_access_net: if abi >= 4 { NET_RIGHTS } else { 0 },
         scoped: if abi >= 6 { SCOPES } else { 0 },
     };

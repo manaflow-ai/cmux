@@ -950,12 +950,20 @@ function remoteRun(
   if (!destination?.literal || destination.text.startsWith("-") || !inner.length) return undefined;
   // `user@host`, `ssh://user@host:22`: the session lives on the host. ssh takes the user up to the
   // last `@`; only the URI form has a port.
-  const uri = destination.text.match(/^ssh:\/\/(.*?)(?::\d+)?$/);
-  const host = name === "ssh" ? (uri ? uri[1]! : destination.text).replace(/^.*@/, "") : destination.text;
+  const uri = name === "ssh" ? SSH_URI_RE.exec(destination.text) : null;
+  let host = destination.text;
+  if (name === "ssh") {
+    const rawHost = uri ? uri[1]! : destination.text;
+    const atIndex = rawHost.lastIndexOf("@");
+    host = atIndex >= 0 ? rawHost.slice(atIndex + 1) : rawHost;
+  }
   if (!host) return undefined;
   return { host, inner, stdin };
 }
 /// `acpmux send`'s value options and flags (`acpmux send --help`).
+const SSH_URI_RE = /^ssh:\/\/(.*?)(?::\d+)?$/;
+const SHELL_VAR_EXPAND_RE = /\$(?:\{(\w+)\}|(\d|[A-Za-z_]\w*))/g;
+const SHELL_VAR_META_RE = /[$`]/;
 const SEND_VALUES = new Set(["--timeout", "--on-permission", "--stall", "--prompt-id", "--from", "--supersede"]);
 /// Values clap checks (`--timeout 30`, `--on-permission deny`).
 const SEND_VALUE_FORMS: Record<string, RegExp> = {
@@ -1168,17 +1176,19 @@ function readAcpmuxSend(
         }
       }
       const script = flag > 0 ? words[flag + 1] : undefined;
-      if (script?.literal)
+      if (script?.literal) {
+        const filesMap = new Map<string, string>();
+        for (const [path, body] of recordedFiles) filesMap.set(path, body.text);
         send = readAcpmuxSend(
           script.text,
           host,
           depth + 1,
-          new Map([...recordedFiles].map(([path, body]) => [path, body.text])),
+          filesMap,
           stdinOf(commands, index, recordedFiles, inheritedStdin),
           provenance,
           sendScan,
         );
-      else if (flag > 0) sendScan.opaque = true;
+      } else if (flag > 0) sendScan.opaque = true;
     } else if (name === "acpmux" || name === "acpmux-debug-cli") {
       let sub = 1;
       while (ACPMUX_FLAGS.has(words[sub]?.text ?? "")) sub += 1;
@@ -1499,11 +1509,11 @@ function splitFunctions(line: string): { rest: string; functions: ReadonlyMap<st
 /// A word with known batch values put in (`$1`…`$9`, loop `$NAME`, `${NAME}`); literal again when no expansion is left.
 function bound(word: ShellWord, values: ReadonlyMap<string, string>): ShellWord {
   if (word.literal || !values.size) return word;
-  const text = word.text.replace(/\$(?:\{(\w+)\}|(\d|[A-Za-z_]\w*))/g, (whole, braced, bare) => {
+  const text = word.text.replace(SHELL_VAR_EXPAND_RE, (whole, braced, bare) => {
     const value = values.get(braced ?? bare);
     return value ?? whole;
   });
-  return { text, literal: !/[$`]/.test(text) };
+  return { text, literal: !SHELL_VAR_META_RE.test(text) };
 }
 
 /// The messages a shell call sends as a batch; nil unless it can be named in full.

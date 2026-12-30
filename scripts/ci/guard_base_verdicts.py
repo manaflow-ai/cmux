@@ -34,10 +34,34 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+
+_STDLIB_BUILD_OPENER = urllib.request.build_opener
+_API_POOL = None
+_BLOB_POOL = None
+_POOL_LOCK = threading.Lock()
+
+
+def _http_pools():
+    global _API_POOL, _BLOB_POOL
+    if _API_POOL is None or _BLOB_POOL is None:
+        with _POOL_LOCK:
+            if _API_POOL is None or _BLOB_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+
+                    _API_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                    _BLOB_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None, None
+    return _API_POOL, _BLOB_POOL
 
 API = "https://api.github.com"
 WORKFLOW = "cmux-next-guards.yml"
@@ -66,6 +90,16 @@ def _request(url: str, token: str) -> bytes:
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
+    if urllib.request.build_opener is _STDLIB_BUILD_OPENER:
+        api_pool, blob_pool = _http_pools()
+        if api_pool is not None and blob_pool is not None:
+            status, raw, headers = api_pool.request(req, TIMEOUT_S, follow_redirects=False, raise_errors=True)
+            if status in (301, 302, 303, 307, 308) and headers and headers.get("Location"):
+                # Follow the artifact redirect without forwarding Authorization to the storage host.
+                _, raw, _ = blob_pool.request(
+                    headers["Location"], TIMEOUT_S, follow_redirects=True, raise_errors=True
+                )
+            return raw
     opener = urllib.request.build_opener(_NoAuthRedirect)
     with opener.open(req, timeout=TIMEOUT_S) as response:
         return response.read()
@@ -95,16 +129,16 @@ def local_compare(root: Path, ancestor: str, base: str) -> dict | None:
 
     def git(*args):
         return subprocess.run(["git", "--no-replace-objects", "-C", str(root), *args],
-                              capture_output=True, timeout=2, check=False)
+                              capture_output=True, timeout=5, check=False)
 
     try:
-        shallow = git("rev-parse", "--is-shallow-repository")
-        if shallow.returncode or shallow.stdout.strip() != b"false":
+        # Check non-shallow repo and verify both commit objects in a single git spawn (was 3 spawns).
+        probe = git("rev-parse", "--is-shallow-repository", f"{ancestor}^{{commit}}", f"{base}^{{commit}}")
+        if probe.returncode:
             return None
-        for sha in (ancestor, base):
-            result = git("cat-file", "-t", sha)
-            if result.returncode or result.stdout.strip() != b"commit":
-                return None
+        lines = probe.stdout.decode("utf-8", "replace").splitlines()
+        if len(lines) != 3 or lines[0].strip() != "false":
+            return None
         ancestry = git("merge-base", "--is-ancestor", ancestor, base)
         if ancestry.returncode == 1:
             return {"status": "diverged"}

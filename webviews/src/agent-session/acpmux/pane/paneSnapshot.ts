@@ -2657,12 +2657,17 @@ export function paneSnapshotEffect({
         // Edit on unsent prompts: their rows go and the prompts return to the composer as one, in
         // order, ahead of what is typed now.
         "chat.editFailedPrompt": async ({ rowId, rowIds }) => {
-          const taken = failedRowIds(rowId, rowIds).flatMap((id) => client.takeFailedPrompt(id) ?? []);
-          if (!taken.length) return;
-          composerHandle.current?.restore(
-            taken.map((failed) => failed.input).join("\n\n"),
-            taken.flatMap((failed) => failed.attachments),
-          );
+          const ids = failedRowIds(rowId, rowIds);
+          const inputs: string[] = [];
+          const attachments: ComposerAttachment[] = [];
+          for (let i = 0; i < ids.length; i += 1) {
+            const failed = client.takeFailedPrompt(ids[i]!);
+            if (!failed) continue;
+            inputs.push(failed.input);
+            for (let j = 0; j < failed.attachments.length; j += 1) attachments.push(failed.attachments[j]!);
+          }
+          if (!inputs.length) return;
+          composerHandle.current?.restore(inputs.join("\n\n"), attachments);
         },
         "chat.recap.dismiss": async ({ rowId, key }) => client.dismissRecap(String(rowId), String(key)),
         // Post-install health + rescan for in-place picker installs (ComposerPickers -> harnessSetup.ts):

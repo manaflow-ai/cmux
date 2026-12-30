@@ -759,12 +759,24 @@ export function cmuxTitle(
   let title: string;
   if (first.tool === EXEC) title = execTitle(t, execView(tool, first.args), running);
   else if (first.tool === DOCS) {
-    const queries = new Set(calls.map((call) => (isRecord(call.args) ? call.args.query : undefined)));
-    const query = queries.size === 1 ? [...queries][0] : undefined;
+    let query: unknown = isRecord(first.args) ? first.args.query : undefined;
+    for (let i = 1; i < calls.length; i += 1) {
+      const args = calls[i]!.args;
+      const next = isRecord(args) ? args.query : undefined;
+      if (next !== query) {
+        query = undefined;
+        break;
+      }
+    }
     title = docsLine(t, typeof query === "string" ? query : undefined, running);
   } else {
-    const workspaces = new Set(calls.map((call) => argWorkspace(call.args, names)));
-    const workspace = workspaces.size === 1 ? [...workspaces][0] : undefined;
+    let workspace = named;
+    for (let i = 1; i < calls.length; i += 1) {
+      if (argWorkspace(calls[i]!.args, names) !== workspace) {
+        workspace = undefined;
+        break;
+      }
+    }
     const entry = VERBS[first.tool];
     title = stepLine(t, { name: first.tool, count: calls.length, ...(entry && { verb: entry }) }, running, workspace);
   }
@@ -843,7 +855,9 @@ export function execParts(view: ExecView, clean: (text: string) => string): Exec
   }
   const shown = (value: unknown) => value !== undefined && value !== null;
   const parts: ExecParts = {
-    ...(view.script?.trim() && { script: view.script.replace(/\n$/, "") }),
+    ...(view.script?.trim() && {
+      script: view.script.charCodeAt(view.script.length - 1) === 10 ? view.script.slice(0, -1) : view.script,
+    }),
     calls: [...calls.values()],
     ...(answer && shown(answer.result) && { result: valueTree(answer.result, clean) }),
     ...(answer && shown(answer.error) && { error: valueTree(answer.error, clean) }),

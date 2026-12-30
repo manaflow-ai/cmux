@@ -86,6 +86,7 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     if (!element) return;
     const doc = element.ownerDocument;
     const visibilityDoc = doc && typeof doc.addEventListener === "function" ? doc : undefined;
+    let active = true;
     let lastW = 0;
     let lastH = 0;
     let pendingFit = false;
@@ -98,6 +99,7 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
         lastH = initial.height;
       }
     }
+    let observing = false;
     const stopResize = observeElementResize(element, () => {
       if (isPageHidden(visibilityDoc)) {
         pendingFit = true;
@@ -111,12 +113,14 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
       lastH = box.height;
       loaded.current = true;
       const next = { width: box.width, height: box.height };
-      return () => {
-        flushSync(() => dispatch({ type: "fit", pane: next }));
+      const apply = () => {
+        if (active) dispatch({ type: "fit", pane: next });
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden || !pendingFit) return;
+      if (hidden || !pendingFit || !active) return;
       pendingFit = false;
       const box = element.getBoundingClientRect();
       if (box.width <= 0 || box.height <= 0) return;
@@ -124,9 +128,11 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
       lastW = box.width;
       lastH = box.height;
       loaded.current = true;
-      dispatch({ type: "fit", pane: { width: box.width, height: box.height } });
+      const next = { width: box.width, height: box.height };
+      flushSync(() => dispatch({ type: "fit", pane: next }));
     }, visibilityDoc);
     return () => {
+      active = false;
       stopVisibility();
       stopResize();
     };
