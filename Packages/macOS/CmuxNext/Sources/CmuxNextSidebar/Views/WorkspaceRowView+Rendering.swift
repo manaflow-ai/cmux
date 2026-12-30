@@ -51,7 +51,7 @@ extension WorkspaceRowView {
 
     override func hoverChanged() {
         let list = superview as? SidebarListView, scrolling = list?.hoverFollowsScroll == true
-        if scrolling, !needsDisplay, window != nil, layer != nil {
+        if scrolling, !needsDisplay, window != nil, layer != nil, rowColor == nil {
             (fadesNextFill, fadesNextHover) = (false, false); paintHoverFillDuringScroll()
         } else { super.hoverChanged() }
         let suppressEffects = scrolling || list?.suppressHoverEffects == true
@@ -65,7 +65,6 @@ extension WorkspaceRowView {
     private func paintHoverFillDuringScroll() {
         guard !isDropTarget, !isSelected, !isSecondarySelected, !isOnScreen, !renaming, !isPlaceholderRow else { return }
         performWithTheme {
-            guard colorFill() == nil else { return }
             let painted = (isHovered && DesignSettings.shared.showsHoverFills) ? Palette.hoverFill : nil
             paintFill(painted); if !rowBadge.isHidden { rowBadge.ringColor = badgeBackdropColor(painted) }
         }

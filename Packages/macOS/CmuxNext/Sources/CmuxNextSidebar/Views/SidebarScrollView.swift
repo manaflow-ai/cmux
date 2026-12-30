@@ -28,6 +28,8 @@ final class SidebarScrollView: OverlayScrollView {
     private var gate = SpaceSwipeGate()
     /// True while a trackpad scroll or momentum gesture is actively driving this scroll view.
     var isLiveScrolling = false
+    /// Called when an active trackpad/momentum scroll gesture finishes.
+    var onLiveScrollEnd: (() -> Void)?
     /// Who has the trackpad gesture under way (the type comment).
     private var owner = Owner.undecided
     /// The vertical movement of an undecided gesture, not yet scrolled: it scrolls when the
@@ -52,7 +54,9 @@ final class SidebarScrollView: OverlayScrollView {
         if event.phase == .began || event.phase == .changed || event.momentumPhase == .began || event.momentumPhase == .changed {
             isLiveScrolling = true
         } else if event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+            let wasLive = isLiveScrolling
             isLiveScrolling = false
+            if wasLive { onLiveScrollEnd?() }
         }
         guard event.hasPreciseScrollingDeltas, let phase = ProfileSwipeTracker.Phase(event) else {
             if let onWheelPage, !event.hasPreciseScrollingDeltas {

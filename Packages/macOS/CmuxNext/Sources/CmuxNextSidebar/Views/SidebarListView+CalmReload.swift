@@ -39,7 +39,6 @@ extension SidebarListView {
     /// Shows a held change once the pointer is over neither the rows nor this list's shown hover card
     /// (it left the list, or the card it rested on hid).
     func releaseHeldModelChangeIfPointerLeft() {
-        (enclosingScrollView as? SidebarScrollView)?.isLiveScrolling = false
         guard holdsModelChange, !pointerIsOverList(self), !pointerIsOnShownHoverCard else { return }
         releaseHeldModelChange()
     }

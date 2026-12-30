@@ -316,14 +316,19 @@ import Testing
         #expect(!sidebar.scrollView.isLiveScrolling)
         sidebar.scrollView.isLiveScrolling = true
         #expect(sidebar.list.holdsModelChangeNow, "active live scroll must defer non-urgent model reloads")
+        // Pointer exit while live scroll/momentum is active must NOT clear isLiveScrolling.
         sidebar.list.releaseHeldModelChangeIfPointerLeft()
-        #expect(!sidebar.scrollView.isLiveScrolling)
-        // Windowless scrollWheel updates isLiveScrolling across trackpad gesture phases.
+        #expect(sidebar.scrollView.isLiveScrolling)
+        #expect(sidebar.list.holdsModelChangeNow)
+        // Scroll lifecycle ending clears isLiveScrolling and invokes onLiveScrollEnd.
+        var endedCount = 0
         let wheelScroll = SidebarScrollView(frame: NSRect(x: 0, y: 0, width: 260, height: 400))
         wheelScroll.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 2_000))
+        wheelScroll.onLiveScrollEnd = { endedCount += 1 }
         wheelScroll.scrollWheel(with: Self.makeTrackpadEvent(dy: -10, phase: .began))
         #expect(wheelScroll.isLiveScrolling)
         wheelScroll.scrollWheel(with: Self.makeTrackpadEvent(dy: 0, phase: .ended))
         #expect(!wheelScroll.isLiveScrolling)
+        #expect(endedCount == 1)
     }
 }
