@@ -26,27 +26,29 @@ export function solidFills(page: RGBA, base: RGBA, ink: RGBA, wash: RGBA): { sel
   };
 }
 
+const ROOT_ATTRS = ["style", "class"] as const;
+
+function applyVar(style: CSSStyleDeclaration, name: string, value: string): void {
+  if (style.getPropertyValue(name) === value) return;
+  if (value) style.setProperty(name, value);
+  else style.removeProperty(name);
+}
+
 function paint(doc: Document): void {
-  const root = doc.documentElement;
+  const style = doc.documentElement.style;
   const page = resolveCssColor(doc, "var(--cmux-diff-solid-bg)");
   const base = page && resolveCssColor(doc, SELECTION_BASE);
   const ink = page && resolveCssColor(doc, "var(--cmux-diff-fg)");
   const wash = page && resolveCssColor(doc, "var(--cv-annotation-highlight)");
   const fills = page && base && ink && wash ? solidFills(page, base, ink, wash) : undefined;
-  for (const [name, value] of [
-    [SOLID_SELECTION, fills?.selection ?? ""],
-    [SOLID_WASH, fills?.wash ?? ""],
-  ] as const) {
-    if (root.style.getPropertyValue(name) === value) continue;
-    if (value) root.style.setProperty(name, value);
-    else root.style.removeProperty(name);
-  }
+  applyVar(style, SOLID_SELECTION, fills?.selection ?? "");
+  applyVar(style, SOLID_WASH, fills?.wash ?? "");
 }
 
 /** Keeps both fills current (a theme change sets the root's style) until the returned stop runs. */
 export function followSolidAnnotationFills(doc: Document): () => void {
   paint(doc);
-  const stop = observeRootAttributes(doc, ["style", "class"], () => paint(doc));
+  const stop = observeRootAttributes(doc, ROOT_ATTRS, () => paint(doc));
   return () => {
     stop();
     doc.documentElement.style.removeProperty(SOLID_SELECTION);
