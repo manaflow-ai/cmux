@@ -284,7 +284,7 @@ final class PaletteKeywordHintView: NSView {
         let font: NSFont?
         let scale: CGFloat
     }
-    struct LayoutKey: Equatable { let bounds: NSRect, inset: CGFloat, labelSize: NSSize, keySize: NSSize, gap: CGFloat }
+    struct LayoutKey: Equatable { let bounds: NSRect, inset: CGFloat, labelSize: NSSize, keySize: NSSize, gap: CGFloat, scale: CGFloat }
     private(set) var cachedLabelMetrics: (key: LabelMetricsKey, inset: CGFloat, size: NSSize)?
     private(set) var appliedLayoutKey: LayoutKey?
     var measureHint: @MainActor (PaletteLabel) -> (width: CGFloat, height: CGFloat, inset: CGFloat) = {
@@ -338,6 +338,7 @@ final class PaletteKeywordHintView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        appliedLayoutKey = nil
         needsLayout = true
     }
 
@@ -346,7 +347,7 @@ final class PaletteKeywordHintView: NSView {
         label.refreshFont()
         let metrics = labelMetrics(), inset = metrics.inset, labelSize = metrics.size
         let keySize = keys.intrinsicContentSize, gap = PaletteLayout.hintWordsToKeys
-        let key = LayoutKey(bounds: bounds, inset: inset, labelSize: labelSize, keySize: keySize, gap: gap)
+        let key = LayoutKey(bounds: bounds, inset: inset, labelSize: labelSize, keySize: keySize, gap: gap, scale: window?.backingScaleFactor ?? 2)
         guard appliedLayoutKey != key else { return }
         appliedLayoutKey = key
         let nextLabelFrame = pixelAligned(NSRect(x: -inset, y: (bounds.height - labelSize.height) / 2, width: labelSize.width, height: labelSize.height))
