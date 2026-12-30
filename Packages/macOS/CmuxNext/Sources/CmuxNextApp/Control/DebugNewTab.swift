@@ -187,11 +187,11 @@ extension DebugNewTab {
         }
     }
 
-    private static func stageChanged(_ expect: String, _ before: StageShot, _ now: StageShot) -> Bool {
+    private static func stageChanged(_ expect: String, _ before: StageShot, _ now: StageShot, watched: String? = nil) -> Bool {
         switch expect {
         case "workspace": now.workspace != nil && now.workspace != before.workspace
         case "tab": now.workspace == before.workspace && now.tab != nil && now.tab != before.tab
-        case "tab_removed": before.tab.map { !now.tabs.contains($0) } ?? false
+        case "tab_removed": (watched ?? before.tab).map { !now.tabs.contains($0) } ?? false // `watch_tab`: a background tab's close
         case "pane_added": now.workspace == before.workspace && now.panes > before.panes
         case "pane_removed": now.workspace == before.workspace && now.panes < before.panes
         case "resized": now.pane == before.pane && now.frame != before.frame
@@ -253,7 +253,7 @@ extension DebugNewTab {
         services.cache.cef.benchMarks.arm { _, _ in }
         BenchSpans.begin()
         var dispatch = JSONValue.null
-        let changed: @MainActor () -> Bool = { stageChanged(expect, before, StageShot(controller)) }
+        let changed: @MainActor () -> Bool = { [watched = params["watch_tab"]?.stringValue] in stageChanged(expect, before, StageShot(controller), watched: watched) }
         let sawPrompt: @MainActor () -> Bool? = { traced ? prompted.withLock { $0 } : nil }
         var content: (@MainActor () -> Bool)?, focused: (@MainActor () -> Bool)?
         if mode != "none" { content = { stageContentReady(controller, services, prompted: sawPrompt()) } }

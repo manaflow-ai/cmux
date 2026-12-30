@@ -11,6 +11,9 @@ extension CEFRuntime {
     func evaluate(_ browser: Int32, world: String, script: String, userGesture: Bool,
                   timeout: Duration = CEFRuntime.evaluateTimeout) async throws -> CEFEvaluationResult {
         guard let tabEvaluate = shim?.tabEvaluate else { throw BrowserTabError.closed }
+        // A script with a gesture may give the page user activation (`CEFTab+UserClose`); the DevTools path marks it
+        // in `sendDevTools`.
+        if userGesture { tabsByBrowser[browser]?.mayHaveUserActivation = true }
         let token = nextEvaluation
         nextEvaluation = nextEvaluation == .max ? 1 : nextEvaluation + 1
         evaluationBrowsers[token] = browser
