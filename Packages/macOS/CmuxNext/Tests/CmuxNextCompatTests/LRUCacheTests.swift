@@ -10,7 +10,8 @@ struct LRUCacheTests {
         #expect(cache.count == 3)
 
         // Touching "a" promotes it to most-recently-used; "b" becomes LRU.
-        #expect(cache.value(for: "a") == 1)
+        let touchedA = cache.value(for: "a")
+        #expect(touchedA == 1)
         // peek must not promote "b".
         #expect(cache.peek("b") == 2)
 
@@ -40,15 +41,18 @@ struct LRUCacheTests {
     @Test func capacityOneAndRemoveValueMaintainListIntegrity() {
         var single = LRUCache<Int, String>(capacity: 1)
         single.set("one", for: 1)
-        #expect(single.value(for: 1) == "one")
+        let value1 = single.value(for: 1)
+        #expect(value1 == "one")
         single.set("two", for: 2)
         #expect(single.count == 1)
         #expect(single.peek(1) == nil)
         #expect(single.peek(2) == "two")
-        #expect(single.removeValue(forKey: 2) == "two")
+        let removed2 = single.removeValue(forKey: 2)
+        #expect(removed2 == "two")
         #expect(single.count == 0)
         single.set("three", for: 3)
-        #expect(single.value(for: 3) == "three")
+        let value3 = single.value(for: 3)
+        #expect(value3 == "three")
     }
 
     @Test func removeAllWhereEvaluatesPredicateOncePerKeyAndPreservesOrder() {
