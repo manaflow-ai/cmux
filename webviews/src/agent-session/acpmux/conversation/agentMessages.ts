@@ -153,10 +153,16 @@ function acpmuxTeamMessage(tool: Tool, call: ReturnType<typeof mcpCall>): AgentM
   const thread = args.thread.trim();
   const result = parseInput(tool.output?.trim());
   const structured = result?.structuredContent;
-  const session = [result?.sessionId, structured && (structured as Record<string, unknown>).sessionId].find(
-    (id): id is string => typeof id === "string" && id.trim() !== "",
-  );
-  const sender = /^from:([^/]+)/.exec(thread)?.[1];
+  const directSession = result?.sessionId;
+  const structuredSession =
+    structured && typeof structured === "object" ? (structured as Record<string, unknown>).sessionId : undefined;
+  const session =
+    typeof directSession === "string" && directSession.trim() !== ""
+      ? directSession
+      : typeof structuredSession === "string" && structuredSession.trim() !== ""
+        ? structuredSession
+        : undefined;
+  const sender = FROM_SENDER_RE.exec(thread)?.[1];
   return {
     channel: "agent",
     to: session?.trim() ?? sender ?? thread,
@@ -187,6 +193,15 @@ function parseInput(summary: string | undefined): Record<string, unknown> | unde
 }
 
 const MAILBOX_RE = /(?:^|\/)coordinator-inbox\/([\w-]+)\.jsonl$/;
+const FROM_SENDER_RE = /^from:([^/]+)/;
+const ENV_ASSIGN_RE = /^\w+=/;
+const NO_AGENT_RE =
+  /\bno (?:such |agent |session )?(?:agent|session|teammate|recipient)\b|\bno_session\b|\b(?:agent|session|recipient|teammate)\b[^.\n]{0,40}\bnot found\b|\bunknown (?:agent|session|recipient|teammate)\b|\b(?:cloud )?vm\b[^.\n]{0,40}\bdeleted\b/i;
+const STOPPED_RE =
+  /\b(?:stopped|cancelled|canceled|won['’]t be resumed|not running|no longer running|has exited|exited|was killed|has ended|terminated)\b/i;
+const FLAG_WORD_RE = /^-[a-zA-Z]+$/;
+const ESCAPED_NEWLINE_RE = /\\n/g;
+const EMPTY_WORDS: string[] = [];
 
 /// The recipient of a coordinator mailbox, `coordinator-inbox/<name>.jsonl`, the one mailbox
 /// convention agents write. Any other folder named inbox (`first-party-apps/inbox/strings/`,
@@ -304,13 +319,27 @@ function readCommandMessage(command: string): AgentMessage | undefined {
     return undefined;
   }
   const { body: heredoc, stripped } = splitHeredoc(command);
-  const steps = shellStepParts(stripped).map(({ text, pipesNext }) => {
-    const { words, redirects } = parseStep(text);
+  const rawSteps = shellStepParts(stripped);
+  const steps: { words: string[]; redirects: string[]; pipesNext: boolean }[] = [];
+  for (let i = 0; i < rawSteps.length; i += 1) {
+    const raw = rawSteps[i]!;
+    const { words, redirects } = parseStep(raw.text);
     // `CMUX_TAG=x scripts/cmux-debug-cli.sh send …`: assignments before the program are not it.
-    const program = words.findIndex((word) => !/^\w+=/.test(word));
-    return { words: program < 0 ? [] : words.slice(program), redirects, pipesNext };
-  });
-  for (const [index, step] of steps.entries()) {
+    let program = -1;
+    for (let j = 0; j < words.length; j += 1) {
+      if (!ENV_ASSIGN_RE.test(words[j]!)) {
+        program = j;
+        break;
+      }
+    }
+    steps.push({
+      words: program < 0 ? EMPTY_WORDS : program === 0 ? words : words.slice(program),
+      redirects,
+      pipesNext: raw.pipesNext,
+    });
+  }
+  for (let index = 0; index < steps.length; index += 1) {
+    const step = steps[index]!;
     const fed = steps[index - 1]?.pipesNext ? echoedText(steps[index - 1]!.words) : undefined;
     const message = stepMessage(step.words, step.redirects, heredoc ?? fed);
     if (!message) continue;
@@ -329,16 +358,31 @@ function readCommandMessage(command: string): AgentMessage | undefined {
 
 /// One step's message, with `input` the text a here-document or piped echo gives it.
 function stepMessage(words: string[], redirects: string[], input: string | undefined): AgentMessage | undefined {
-  const program = words[0]?.split("/").pop();
+  const rawProgram = words[0];
+  const slash = rawProgram ? rawProgram.lastIndexOf("/") : -1;
+  const program = rawProgram ? (slash >= 0 ? rawProgram.slice(slash + 1) : rawProgram) : undefined;
   if (program === "tell-coordinator") return coordinatorMessage(words.slice(1), input);
   if ((program === "cmux" || program === "cmux-debug-cli.sh") && words[1] === "send")
     return sendMessage(words.slice(2));
   // `echo … >> coordinator-inbox/leo.jsonl` or `… | tee -a coordinator-inbox/leo.jsonl`. A write
   // with no text (`: > …`, which empties the mailbox) sends nothing.
-  const targets = program === "tee" ? words.slice(1).filter((word) => !word.startsWith("-")) : redirects;
-  const to = targets.map(mailboxRecipient).find(Boolean);
+  let to: string | undefined;
+  if (program === "tee") {
+    for (let i = 1; i < words.length; i += 1) {
+      const word = words[i]!;
+      if (word.charCodeAt(0) === 45) continue;
+      to = mailboxRecipient(word);
+      if (to) break;
+    }
+  } else {
+    for (let i = 0; i < redirects.length; i += 1) {
+      to = mailboxRecipient(redirects[i]!);
+      if (to) break;
+    }
+  }
+  if (!to) return undefined;
   const text = oneMessage(input ?? echoedText(words) ?? "");
-  return to && text ? { channel: "mailbox", to, text } : undefined;
+  return text ? { channel: "mailbox", to, text } : undefined;
 }
 
 /// `--name value` or `--name=value`: the value and how many words it took, or nil for another word.
@@ -417,8 +461,15 @@ export function messageDelivery(
       return "failed";
     if (result.steered === true || result.delivered === true) return "delivered";
     if (result.queued === true) return "queued";
-    const said = [result.message, result.status, result.result].find((part) => typeof part === "string");
-    return typeof said === "string" ? deliveryWords(words(said)) : "sent";
+    const said =
+      typeof result.message === "string"
+        ? result.message
+        : typeof result.status === "string"
+          ? result.status
+          : typeof result.result === "string"
+            ? result.result
+            : undefined;
+    return said !== undefined ? deliveryWords(words(said)) : "sent";
   }
   const text = words(output);
   return text ? deliveryWords(text) : "sent";
@@ -500,22 +551,22 @@ export type NotDelivered = "stopped" | "noAgent" | "other";
 export function notDeliveredReason(tool: Pick<Tool, "output">): NotDelivered {
   const output = (tool.output ?? "").trim();
   const value = parseJson(output);
-  const result = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-  const said =
-    [result.error, result.message, result.reason, result.result].find((part) => typeof part === "string") ?? output;
-  const text = String(said);
-  if (
-    /\bno (?:such |agent |session )?(?:agent|session|teammate|recipient)\b|\bno_session\b|\b(?:agent|session|recipient|teammate)\b[^.\n]{0,40}\bnot found\b|\bunknown (?:agent|session|recipient|teammate)\b|\b(?:cloud )?vm\b[^.\n]{0,40}\bdeleted\b/i.test(
-      text,
-    )
-  )
-    return "noAgent";
-  if (
-    /\b(?:stopped|cancelled|canceled|won['’]t be resumed|not running|no longer running|has exited|exited|was killed|has ended|terminated)\b/i.test(
-      text,
-    )
-  )
-    return "stopped";
+  const result =
+    value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  const text =
+    result !== undefined
+      ? typeof result.error === "string"
+        ? result.error
+        : typeof result.message === "string"
+          ? result.message
+          : typeof result.reason === "string"
+            ? result.reason
+            : typeof result.result === "string"
+              ? result.result
+              : output
+      : output;
+  if (NO_AGENT_RE.test(text)) return "noAgent";
+  if (STOPPED_RE.test(text)) return "stopped";
   return "other";
 }
 
@@ -628,15 +679,18 @@ function shellStepParts(command: string): { text: string; pipesNext: boolean }[]
 /// What `echo` or `printf` prints, when the step is one.
 function echoedText(words: readonly string[] | undefined): string | undefined {
   if (words?.[0] !== "echo" && words?.[0] !== "printf") return undefined;
-  return words
-    .slice(1)
-    .filter((word) => !/^-[a-zA-Z]+$/.test(word))
-    .join(" ");
+  let out = "";
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (FLAG_WORD_RE.test(word)) continue;
+    out = out ? `${out} ${word}` : word;
+  }
+  return out;
 }
 
 /// A message's text with line breaks kept and the surrounding blank space trimmed.
 function oneMessage(text: string): string {
-  return unwrapTruncatedJsonString(text).replace(/\\n/g, "\n").trim();
+  return unwrapTruncatedJsonString(text).replace(ESCAPED_NEWLINE_RE, "\n").trim();
 }
 
 function isAllAsciiDigits(text: string): boolean {
