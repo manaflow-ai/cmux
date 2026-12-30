@@ -1054,6 +1054,40 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     root = Path(args.repo).resolve()
     roots = args.root or [r for r in DEFAULT_ROOTS if (root / r).exists()]
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    prism_cache = None
+    if not args.files:
+        try:
+            import vacuous_tests_prism_cache as prism_cache  # noqa: PLC0415
+
+            prism_sock = prism_cache.resolve_prism_socket()
+            if prism_sock:
+                prism_digest, prism_meta = prism_cache.compute_ac_key(
+                    root=root,
+                    roots=roots,
+                    diff_base=args.diff,
+                    diff_head=args.head,
+                    min_confidence=args.min_confidence,
+                    strict=args.strict,
+                    script_paths=[Path(__file__).resolve()],
+                )
+                if prism_digest and prism_meta is not None:
+                    cached = prism_cache.ac_get_verdict(prism_sock, prism_digest, prism_meta)
+                    if cached is not None:
+                        cached_text = cached["report_text"]
+                        if args.output:
+                            Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+                            Path(args.output).write_text(cached_text + "\n")
+                        print(cached_text)
+                        print(cached["summary_line"], file=sys.stderr)
+                        return 0
+        except Exception:
+            prism_sock = ""
+            prism_digest = None
+            prism_meta = None
+
     only, diff = None, None
     files = None
     if args.files:
@@ -1078,12 +1112,21 @@ def main(argv: list[str] | None = None) -> int:
         }
     report["diff"] = diff
     text = json.dumps(report, indent=1)
+    summary_line = json.dumps(report["summary"])
     if args.output:
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         Path(args.output).write_text(text + "\n")
     print(text)
-    print(json.dumps(report["summary"]), file=sys.stderr)
-    return 1 if args.strict and report["findings"] else 0
+    print(summary_line, file=sys.stderr)
+    rc = 1 if args.strict and report["findings"] else 0
+    if rc == 0 and prism_cache is not None and prism_sock and prism_digest and prism_meta is not None:
+        try:
+            prism_cache.ac_put_verdict(
+                prism_sock, prism_digest, prism_meta, report_text=text, summary_line=summary_line
+            )
+        except Exception:
+            pass
+    return rc
 
 
 if __name__ == "__main__":
