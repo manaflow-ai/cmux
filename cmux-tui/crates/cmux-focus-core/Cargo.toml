@@ -8,6 +8,9 @@ publish.workspace = true
 description = "The cmux window focus state machine and key rules (pure; the macOS app applies the effects over the app FFI)"
 autotests = false
 
+[lib]
+doctest = false
+
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 # float_roundtrip: the Esc Esc gesture compares key timestamps that went to the app and back.

@@ -111,6 +111,39 @@ def file_lines(head: str, path: str) -> list[str]:
     ).stdout.splitlines()
 
 
+def _file_lines_batch(head: str, paths: list[str]) -> dict[str, list[str]] | None:
+    if not paths or any("\n" in p or "\r" in p for p in paths):
+        return None
+    payload = "".join(f"{head}:{p}\n" for p in paths).encode("utf-8")
+    proc = subprocess.run(["git", "cat-file", "--batch"], input=payload, capture_output=True)
+    if proc.returncode != 0:
+        return None
+    stdout = proc.stdout
+    pos = 0
+    n = len(stdout)
+    obj_types = (b"blob", b"tree", b"commit", b"tag")
+    out: dict[str, list[str]] = {}
+    for p in paths:
+        if pos >= n:
+            return None
+        nl = stdout.find(b"\n", pos)
+        if nl < 0:
+            return None
+        header = stdout[pos:nl]
+        pos = nl + 1
+        parts = header.split(b" ")
+        if len(parts) == 3 and parts[1] in obj_types and parts[2].isdigit():
+            size = int(parts[2])
+            body = stdout[pos:pos + size]
+            pos += size + 1
+            if parts[1] != b"blob":
+                return None
+            out[p] = body.decode("utf-8", errors="replace").splitlines()
+        else:
+            return None
+    return out
+
+
 def findings_for(path: str, lines: list[str], only: list[int] | None) -> list[tuple[str, int, str, str]]:
     found = []
     numbers = only if only is not None else range(1, len(lines) + 1)
@@ -140,8 +173,11 @@ def main(argv: list[str]) -> int:
         return 2
     base, head = argv[1], argv[2] if len(argv) == 3 else "HEAD"
     found = []
-    for path, numbers in sorted(added_lines(base, head).items()):
-        found += findings_for(path, file_lines(head, path), numbers)
+    added = sorted(added_lines(base, head).items())
+    batched = _file_lines_batch(head, [p for p, _ in added]) if head != "HEAD" and len(added) > 1 else None
+    for path, numbers in added:
+        lines = batched[path] if batched is not None else file_lines(head, path)
+        found += findings_for(path, lines, numbers)
     for path, n, rule, text in found:
         print(f"::error file={path},line={n}::new loading placeholder ({rule}): {text}")
         print(f"NEW  {rule:<13} {path}:{n}  {text}")

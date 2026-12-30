@@ -86,16 +86,25 @@ export function readMemory(value: unknown): WallpaperMemory {
   };
 }
 
+function firstValueOf(record: Record<string, string> | null): string | undefined {
+  if (!record) return undefined;
+  for (const key in record) if (Object.hasOwn(record, key)) return record[key];
+  return undefined;
+}
+
 /** The memory once `background` was shown: a shuffle (and its folder) for Rotate, a picture for
  * Off. Null when it already holds that, so there is nothing to write. */
 export function rememberBackground(memory: WallpaperMemory, background: string): WallpaperMemory | null {
-  const next: WallpaperMemory = isShuffle(background)
-    ? { ...memory, rotate: background, folder: background.startsWith(FOLDER_PREFIX) ? background : memory.folder }
-    : isFixed(background)
-      ? { ...memory, off: background }
-      : memory;
-  if (next.rotate === memory.rotate && next.folder === memory.folder && next.off === memory.off) return null;
-  return next;
+  if (isShuffle(background)) {
+    const folder = background.startsWith(FOLDER_PREFIX) ? background : memory.folder;
+    if (memory.rotate === background && memory.folder === folder) return null;
+    return { rotate: background, folder, off: memory.off };
+  }
+  if (isFixed(background)) {
+    if (memory.off === background) return null;
+    return { rotate: memory.rotate, folder: memory.folder, off: background };
+  }
+  return null;
 }
 
 const DYNAMIC_EXT_RE = /\.(?:madesktop|heic)$/i;
@@ -114,8 +123,13 @@ export function memoryValue(memory: WallpaperMemory): Record<string, string> {
  * or `.heic` reads as one (the engine falls back to its light and dark frames when it is not). */
 export function isDynamicPicture(id: string, choices: readonly PictureChoice[]): boolean {
   if (!id.startsWith("system:")) return false;
-  const choice = choices.find((item) => item.id === id);
-  if (choice?.dynamic !== undefined) return choice.dynamic;
+  for (let i = 0; i < choices.length; i += 1) {
+    const item = choices[i]!;
+    if (item.id === id) {
+      if (item.dynamic !== undefined) return item.dynamic;
+      break;
+    }
+  }
   return DYNAMIC_EXT_RE.test(id);
 }
 
@@ -152,8 +166,8 @@ export function dynamicChoices(choices: readonly PictureChoice[]): PictureChoice
  * picture is kept. */
 export function fixedPicture(values: WallpaperValues, lastFixed: string | null): string {
   if (isFixed(values.background)) return values.background;
-  const first = values.schedule ? Object.values(values.schedule)[0] : undefined;
   if (values.background === FOLLOW_APPEARANCE) return values.light ?? values.dark ?? lastFixed ?? "none";
+  const first = firstValueOf(values.schedule);
   if (values.background === FOLLOW_SCHEDULE) return lastFixed ?? first ?? "none";
   return lastFixed ?? values.light ?? values.dark ?? first ?? "none";
 }
@@ -172,34 +186,37 @@ export function writesFor(
   const fixed = fixedPicture(values, context.lastFixed);
   // A mode's seed must be a picture: from no background, Light & Dark and Time of Day start on the desktop's.
   const seed = fixed === "none" ? "desktop" : fixed;
-  const dynamicOff: WallpaperWrite[] = values.dynamic === "time" ? [[DYNAMIC_KEY, null]] : [];
+  const clearDynamic = values.dynamic === "time";
+  const writes: WallpaperWrite[] = [];
   switch (mode) {
     case "off":
-      return [...(values.background === fixed ? [] : [[BACKGROUND_KEY, fixed] as const]), ...dynamicOff];
+      if (values.background !== fixed) writes.push([BACKGROUND_KEY, fixed]);
+      if (clearDynamic) writes.push([DYNAMIC_KEY, null]);
+      return writes;
     case "appearance":
-      return [
-        ...(values.light === null && values.dark === null ? [[LIGHT_KEY, seed] as const] : []),
-        [BACKGROUND_KEY, FOLLOW_APPEARANCE],
-        ...dynamicOff,
-      ];
+      if (values.light === null && values.dark === null) writes.push([LIGHT_KEY, seed]);
+      writes.push([BACKGROUND_KEY, FOLLOW_APPEARANCE]);
+      if (clearDynamic) writes.push([DYNAMIC_KEY, null]);
+      return writes;
     case "schedule":
-      return [
-        ...(values.schedule && Object.keys(values.schedule).length > 0
-          ? []
-          : [[SCHEDULE_KEY, { sunrise: seed, sunset: seed }] as const]),
-        [BACKGROUND_KEY, FOLLOW_SCHEDULE],
-        ...dynamicOff,
-      ];
+      if (firstValueOf(values.schedule) === undefined) writes.push([SCHEDULE_KEY, { sunrise: seed, sunset: seed }]);
+      writes.push([BACKGROUND_KEY, FOLLOW_SCHEDULE]);
+      if (clearDynamic) writes.push([DYNAMIC_KEY, null]);
+      return writes;
     case "sun": {
       const picture = isDynamicPicture(values.background, context.choices)
         ? values.background
         : dynamicChoices(context.choices)[0]?.id;
-      if (!picture) return [];
-      return [...(picture === values.background ? [] : [[BACKGROUND_KEY, picture] as const]), [DYNAMIC_KEY, "time"]];
+      if (!picture) return writes;
+      if (picture !== values.background) writes.push([BACKGROUND_KEY, picture]);
+      writes.push([DYNAMIC_KEY, "time"]);
+      return writes;
     }
     case "rotate":
       // Back to the folder Rotate last shuffled; the paintings the first time.
-      return [[BACKGROUND_KEY, context.lastShuffle ?? SHUFFLE_PAINTINGS], ...dynamicOff];
+      writes.push([BACKGROUND_KEY, context.lastShuffle ?? SHUFFLE_PAINTINGS]);
+      if (clearDynamic) writes.push([DYNAMIC_KEY, null]);
+      return writes;
   }
 }
 

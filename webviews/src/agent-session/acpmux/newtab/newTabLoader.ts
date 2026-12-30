@@ -21,6 +21,7 @@ let pending: Promise<NewTabModules> | undefined;
 let cancelDeferredPreload: (() => void) | undefined;
 let deferredPreloadDoc: Document | undefined;
 const IDLE_CALLBACK_OPTS = { timeout: 2000 } as const;
+const SWALLOW = () => undefined;
 const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
@@ -33,7 +34,7 @@ function notifyListeners(): void {
   }
   let snapshot = listenersSnapshot;
   if (snapshot === null) {
-    snapshot = [...listeners];
+    snapshot = Array.from(listeners);
     listenersSnapshot = snapshot;
   }
   for (let i = 0; i < snapshot.length; i += 1) {
@@ -79,7 +80,7 @@ export function shouldEagerLoadNewTab(
 // When the host injected New Tab context at document start, kick off the New Tab chunk immediately
 // in parallel with React boot instead of waiting for LazyNewTabScreen to mount.
 if (shouldEagerLoadNewTab()) {
-  void loadNewTab().catch(() => undefined);
+  void loadNewTab().catch(SWALLOW);
 }
 
 /// Loads the chunk at the first idle moment after the page has drawn (deferred while parked/hidden).
@@ -106,7 +107,7 @@ export function preloadNewTabWhenIdle(): void {
     timer = undefined;
     if (isPageHidden()) return;
     clearDeferredPreload();
-    void loadNewTab().catch(() => undefined);
+    void loadNewTab().catch(SWALLOW);
   };
   const arm = () => {
     if (loaded || pending || idleHandle !== undefined || timer !== undefined || isPageHidden()) return;

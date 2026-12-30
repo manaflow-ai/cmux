@@ -184,22 +184,24 @@ pub(super) fn relay_reply(id: &Value, session: bool, ending: Ending) -> Value {
         }
         Ending::Gone => return relay_error(id, "unavailable", "needs the cmux Mac app connected"),
     };
-    if !ok && body["code"] == "not_signed_in" {
-        let message = body["message"].as_str().unwrap_or("sign in to cmux");
+    if !ok && body.get("code").and_then(Value::as_str) == Some("not_signed_in") {
+        let message = body.get("message").and_then(Value::as_str).unwrap_or("sign in to cmux");
         return relay_error(id, "not_signed_in", message);
     }
     match (session, ok) {
         (true, true) => json!({
             "type": "relay.session",
             "id": id,
-            "signed_in": body["signed_in"].as_bool().unwrap_or(false),
-            "team": body["team"].as_str(),
+            "signed_in": body.get("signed_in").and_then(Value::as_bool).unwrap_or(false),
+            "team": body.get("team").and_then(Value::as_str),
             "backend": body.get("backend").and_then(Value::as_str),
         }),
         (true, false) => relay_error(
             id,
             "unavailable",
-            body["message"].as_str().unwrap_or("the cmux app could not read its session"),
+            body.get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("the cmux app could not read its session"),
         ),
         (false, true) => {
             let mut reply = json!({
@@ -228,7 +230,7 @@ impl Supervisor {
         generation: u64,
         line: &Value,
     ) -> Result<Vec<Out>, Value> {
-        let id = line["id"].clone();
+        let id = line.get("id").cloned().unwrap_or(Value::Null);
         if !Self::host_op_allowed(inner, app, RELAY_SCOPE_OP) {
             return Err(relay_error(
                 &id,
@@ -240,7 +242,7 @@ impl Supervisor {
         // A server echoes the origin the supervisor stamped on its op line;
         // it may claim user only while a call admitted with origin user is
         // in flight (never a silent downgrade).
-        if params["origin"] == "user" {
+        if params.get("origin").and_then(Value::as_str) == Some("user") {
             let user_run = inner
                 .servers
                 .get(app)
@@ -319,7 +321,7 @@ impl Supervisor {
         });
         // Only a relay.op that carries an origin has one (relay.session and
         // reads have none).
-        if let Some(origin) = event["params"].get("origin").cloned() {
+        if let Some(origin) = event.get("params").and_then(|p| p.get("origin")).cloned() {
             event.set("origin", origin);
         }
         Ok(vec![Out::Provider(client, request_id, event)])

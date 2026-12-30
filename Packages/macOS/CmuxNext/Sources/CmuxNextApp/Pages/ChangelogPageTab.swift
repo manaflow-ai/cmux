@@ -33,6 +33,8 @@ final class ChangelogPageTab: InternalPageProvider {
         return view
     }
 
+    func canHibernateView(for key: String) -> Bool { true }
+
     func tabClosed(_ key: String) {
         pages.removeValue(forKey: key)?.close()
     }

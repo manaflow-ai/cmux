@@ -25,6 +25,9 @@ export class MachineLoginError extends Error {
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const RUN_ID_RE = /^run_[0-9]{1,15}$/;
+const NOOP = () => {};
+const NOOP_UNDEF = () => undefined;
+const JSON_HEADERS = { "Content-Type": "application/json" };
 const invalid = () => new MachineLoginError(502);
 function loginOf(value: unknown): LoginStart {
   if (!object(value)) throw invalid();
@@ -42,13 +45,10 @@ function loginOf(value: unknown): LoginStart {
     (value.expiresAtMs !== undefined && (typeof value.expiresAtMs !== "number" || !Number.isFinite(value.expiresAtMs)))
   )
     throw invalid();
-  return {
-    loginId,
-    url,
-    needsCode: value.needsCode,
-    ...(typeof value.userCode === "string" ? { userCode: value.userCode } : {}),
-    ...(typeof value.expiresAtMs === "number" ? { expiresAtMs: value.expiresAtMs } : {}),
-  };
+  const out: LoginStart = { loginId, url, needsCode: value.needsCode };
+  if (typeof value.userCode === "string") out.userCode = value.userCode;
+  if (typeof value.expiresAtMs === "number") out.expiresAtMs = value.expiresAtMs;
+  return out;
 }
 async function request(run: string, signal: AbortSignal, body?: Record<string, unknown>): Promise<unknown> {
   if (!RUN_ID_RE.test(run)) throw new MachineLoginError(400, "validation.invalid");
@@ -58,7 +58,7 @@ async function request(run: string, signal: AbortSignal, body?: Record<string, u
   const start = Date.now();
   let done = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let unsubscribe = () => {};
+  let unsubscribe = NOOP;
   const finish = () => {
     if (done) return;
     done = true;
@@ -93,16 +93,20 @@ async function request(run: string, signal: AbortSignal, body?: Record<string, u
     });
   }
   try {
-    const response = await fetch(`/v1/chief/machine-login/${run}`, {
+    const init: RequestInit = {
       method: body ? "POST" : "GET",
       credentials: "include",
       cache: "no-store",
       referrerPolicy: "no-referrer",
       signal: AbortSignal.any([signal, controller.signal]),
-      ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
-    });
+    };
+    if (body) {
+      init.headers = JSON_HEADERS;
+      init.body = JSON.stringify(body);
+    }
+    const response = await fetch(`/v1/chief/machine-login/${run}`, init);
     if (response.status === 401) throw new ExpiredSession();
-    const envelope: unknown = await response.json().catch(() => undefined);
+    const envelope: unknown = await response.json().catch(NOOP_UNDEF);
     if (!response.ok || !object(envelope) || envelope.ok !== true) {
       const error = object(envelope) && object(envelope.error) ? envelope.error : undefined;
       throw new MachineLoginError(
@@ -137,11 +141,9 @@ export const machineLoginApi: MachineLoginApi = {
     return loginOf(await request(run, signal, { action: "start" }));
   },
   async finish(run, loginId, code, signal) {
-    const value = await request(run, signal, {
-      action: "finish",
-      loginId,
-      ...(code ? { code } : {}),
-    });
+    const payload: Record<string, unknown> = { action: "finish", loginId };
+    if (code) payload.code = code;
+    const value = await request(run, signal, payload);
     if (object(value) && value.signedIn === false) return { signedIn: false };
     if (object(value) && value.signedIn === true && value.resumed === true) return { signedIn: true, resumed: true };
     throw invalid();

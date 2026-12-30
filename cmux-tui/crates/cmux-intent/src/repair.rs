@@ -107,7 +107,7 @@ pub(crate) fn norm_flag(name: &str) -> Vec<String> {
         cands.push(body.to_owned());
     }
     if has_upper {
-        let mut snake = String::with_capacity(body.len() + 4);
+        let mut snake = String::with_capacity(body.len().saturating_add(4));
         for c in body.chars() {
             if c.is_uppercase() {
                 snake.push('-');
@@ -131,10 +131,10 @@ pub(crate) fn norm_flag(name: &str) -> Vec<String> {
         }
     }
 
-    let mut out: Vec<String> = Vec::with_capacity(cands.len() * 2);
+    let mut out: Vec<String> = Vec::with_capacity(cands.len().saturating_mul(2));
     for cand in &cands {
         for dashes in ["--", "-"] {
-            let mut one = String::with_capacity(dashes.len() + cand.len());
+            let mut one = String::with_capacity(dashes.len().saturating_add(cand.len()));
             one.push_str(dashes);
             one.push_str(cand);
             if one != name && !out.contains(&one) {
@@ -185,8 +185,11 @@ fn flag_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table) -> Vec<Edit> {
     let mut out: Vec<Edit> = Vec::new();
 
     let put = |class: &'static str, new_name: &str, at: usize, takes: bool, out: &mut Vec<Edit>| {
-        let take = if eq.is_empty() && takes && i + 1 < argv.len() { 2 } else { 1 };
-        let mut repl = String::with_capacity(new_name.len() + eq.len() + value.len());
+        let next_i = i.saturating_add(1);
+        let take = if eq.is_empty() && takes && next_i < argv.len() { 2 } else { 1 };
+        let mut repl = String::with_capacity(
+            new_name.len().saturating_add(eq.len()).saturating_add(value.len()),
+        );
         repl.push_str(new_name);
         repl.push_str(eq);
         repl.push_str(value);
@@ -194,38 +197,30 @@ fn flag_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table) -> Vec<Edit> {
             let mut new = Vec::with_capacity(argv.len());
             new.extend(argv.iter().take(i).cloned());
             new.push(repl);
-            new.extend(argv.iter().skip(i + 1).cloned());
+            new.extend(argv.iter().skip(next_i).cloned());
             (new, format!("{new_name} for {name}"))
         } else {
-            let mut chunk = Vec::with_capacity(take);
-            chunk.push(repl);
-            chunk.extend(argv.iter().skip(i + 1).take(take - 1).cloned());
-            let mut rest = Vec::with_capacity(argv.len().saturating_sub(take));
-            rest.extend(argv.iter().take(i).cloned());
-            rest.extend(argv.iter().skip(i + take).cloned());
-            let at_sub = |l: usize| walk.levels.get(l).and_then(|lv| lv.sub).unwrap_or(0);
-            if at < level {
+            let (pos, word, dir) = if at < level {
                 // An ancestor's flag: before that level's subcommand word.
-                let pos = at_sub(at);
-                let mut new = Vec::with_capacity(argv.len());
-                new.extend(rest.iter().take(pos).cloned());
-                new.extend(chunk);
-                new.extend(rest.iter().skip(pos).cloned());
-                let word = argv.get(pos).map_or("", String::as_str);
-                let tail = if new_name == name { String::new() } else { format!(" (for {name})") };
-                (new, format!("{new_name} moved before `{word}`{tail}"))
+                let pos = walk.levels.get(at).and_then(|lv| lv.sub).unwrap_or(0);
+                (pos, argv.get(pos).map_or("", String::as_str), "before")
             } else {
                 // The chosen subcommand's flag typed before it: after the subcommand word.
                 let start = walk.levels.get(at).map_or(0, |lv| lv.start);
-                let pos = start.saturating_sub(take);
-                let mut new = Vec::with_capacity(argv.len());
-                new.extend(rest.iter().take(pos).cloned());
-                new.extend(chunk);
-                new.extend(rest.iter().skip(pos).cloned());
-                let word = argv.get(start.saturating_sub(1)).map_or("", String::as_str);
-                let tail = if new_name == name { String::new() } else { format!(" (for {name})") };
-                (new, format!("{new_name} moved after `{word}`{tail}"))
-            }
+                (
+                    start.saturating_sub(take),
+                    argv.get(start.saturating_sub(1)).map_or("", String::as_str),
+                    "after",
+                )
+            };
+            let mut new = Vec::with_capacity(argv.len());
+            let mut rest_iter = argv.iter().take(i).chain(argv.iter().skip(i.saturating_add(take)));
+            new.extend(rest_iter.by_ref().take(pos).cloned());
+            new.push(repl);
+            new.extend(argv.iter().skip(next_i).take(take.saturating_sub(1)).cloned());
+            new.extend(rest_iter.cloned());
+            let tail = if new_name == name { String::new() } else { format!(" (for {name})") };
+            (new, format!("{new_name} moved {dir} `{word}`{tail}"))
         };
         out.push((class, new, note));
     };
@@ -268,7 +263,7 @@ fn flag_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table) -> Vec<Edit> {
     }
     if out.is_empty() {
         // A flag another parser on the way owns, as typed or respelled.
-        for at in (0..level).rev().chain(level + 1..walk.levels.len()) {
+        for at in (0..level).rev().chain(level.saturating_add(1)..walk.levels.len()) {
             let known = walk.levels.get(at).map(|l| options(l.cmd)).unwrap_or_default();
             if let Some(takes) = known.get(name) {
                 put("placement", name, at, takes, &mut out);
@@ -285,7 +280,7 @@ fn flag_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table) -> Vec<Edit> {
     }
     if out.is_empty()
         && eq.is_empty()
-        && level + 1 == walk.levels.len()
+        && level.saturating_add(1) == walk.levels.len()
         && let Some(lv) = walk.levels.get(level)
     {
         let word = name.trim_start_matches('-');
@@ -294,7 +289,7 @@ fn flag_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table) -> Vec<Edit> {
             let mut new = Vec::with_capacity(argv.len());
             new.extend(argv.iter().take(i).cloned());
             new.push(word.to_owned());
-            new.extend(argv.iter().skip(i + 1).cloned());
+            new.extend(argv.iter().skip(i.saturating_add(1)).cloned());
             out.push(("glued", new, format!("subcommand `{word}` for {name}")));
         }
     }
@@ -311,10 +306,11 @@ fn sub_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table, prog: &str) -> Vec<E
     let mut out: Vec<Edit> = Vec::new();
     let swap =
         |class: &'static str, words: &[String], note: String, take: usize, out: &mut Vec<Edit>| {
-            let mut new = Vec::with_capacity(argv.len().saturating_sub(take) + words.len());
+            let mut new =
+                Vec::with_capacity(argv.len().saturating_sub(take).saturating_add(words.len()));
             new.extend(argv.iter().take(i).cloned());
             new.extend(words.iter().cloned());
-            new.extend(argv.iter().skip(i + take).cloned());
+            new.extend(argv.iter().skip(i.saturating_add(take)).cloned());
             out.push((class, new, note));
         };
     let path = walk::typed_path(walk, argv);
@@ -323,7 +319,7 @@ fn sub_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table, prog: &str) -> Vec<E
         let (from, to) = (&rule.from, &rule.to);
         if !from.is_empty()
             && rule.under == path
-            && argv.get(i..i + from.len()) == Some(from.as_slice())
+            && argv.get(i..i.saturating_add(from.len())) == Some(from.as_slice())
         {
             swap(
                 "table",
@@ -439,7 +435,7 @@ fn sub_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table, prog: &str) -> Vec<E
         // A word shaped like a command (letters, `-`, `_`) is a mistyped verb, not the rest a
         // verb takes: `acpmux whoami` never runs `acpmux wait whoami`. The table's default still applies.
         _ if out.is_empty() && !command_shaped(tok) => {
-            let mut full = Vec::with_capacity(path.len() + 1);
+            let mut full = Vec::with_capacity(path.len().saturating_add(1));
             full.extend(path);
             for c in cmd.get_subcommands().filter(|c| !c.is_hide_set() && c.get_name() != "help") {
                 let name = c.get_name();
@@ -677,7 +673,7 @@ pub fn repair(cmd: &Command, prog: &str, argv: &[String], tbl: &Table) -> Repair
             if class != best || !seen.insert(new.clone()) {
                 continue;
             }
-            tried += 1;
+            tried = tried.saturating_add(1);
             let mut notes = notes.clone();
             notes.push(note);
             match trial(&mut trial_cmd, name, &new) {
@@ -768,7 +764,7 @@ fn canonical_argv(root: &Command, argv: &[String]) -> Vec<String> {
     let walk = walk::walk(root, argv);
     let mut out = argv.to_vec();
     for (k, level) in walk.levels.iter().enumerate() {
-        if let (Some(i), Some(next)) = (level.sub, walk.levels.get(k + 1))
+        if let (Some(i), Some(next)) = (level.sub, walk.levels.get(k.saturating_add(1)))
             && let Some(slot) = out.get_mut(i)
         {
             next.cmd.get_name().clone_into(slot);

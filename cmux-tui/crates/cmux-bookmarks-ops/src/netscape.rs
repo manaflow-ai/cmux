@@ -23,13 +23,15 @@ pub struct Document {
 
 /// Nodes in `nodes`, their descendants included.
 pub fn count(nodes: &[BookmarkImportNode]) -> usize {
-    nodes.iter().map(|node| 1 + node.children.as_deref().map_or(0, count)).sum()
+    nodes.iter().fold(0usize, |acc, node| {
+        acc.saturating_add(1).saturating_add(node.children.as_deref().map_or(0, count))
+    })
 }
 
 impl Document {
     /// Nodes in the file.
     pub fn count(&self) -> usize {
-        self.bar.as_deref().map_or(0, count) + count(&self.other)
+        self.bar.as_deref().map_or(0, count).saturating_add(count(&self.other))
     }
 
     /// The whole file as the children of one "Imported" folder: the toolbar
@@ -207,10 +209,48 @@ fn close(
     }
 }
 
+/// Exact truncation of a finite non-negative `f64` strictly below `9.0e15` (`< 2^53`) to `u64`
+/// without a potentially-truncating float-to-integer cast.
+#[inline]
+fn positive_f64_to_u64_trunc(ms: f64) -> Option<u64> {
+    if !ms.is_finite() || !(0.0..9.0e15).contains(&ms) {
+        return None;
+    }
+    let bits = ms.to_bits();
+    let exp = (bits >> 52) & 0x7ff;
+    if exp < 1023 {
+        return Some(0);
+    }
+    let shift = u32::try_from(exp.saturating_sub(1023)).ok()?;
+    let mantissa = (bits & 0x000f_ffff_ffff_ffff) | (1u64 << 52);
+    if shift <= 52 {
+        Some(mantissa >> 52u32.saturating_sub(shift))
+    } else {
+        mantissa.checked_shl(shift.saturating_sub(52))
+    }
+}
+
 /// `ADD_DATE` in seconds (some writers store milliseconds or Chromium's
 /// microseconds) as milliseconds.
 fn date_ms(value: Option<&str>) -> Option<u64> {
-    let seconds = value?.trim().parse::<f64>().ok().filter(|seconds| *seconds > 0.0)?;
+    let trimmed = value?.trim();
+    if !trimmed.is_empty()
+        && trimmed.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(raw) = trimmed.parse::<u64>()
+    {
+        if raw == 0 {
+            return None;
+        }
+        let ms = if raw > 100_000_000_000_000 {
+            raw / 1000
+        } else if raw > 100_000_000_000 {
+            raw
+        } else {
+            raw.saturating_mul(1000)
+        };
+        return (ms < 9_000_000_000_000_000).then_some(ms);
+    }
+    let seconds = trimmed.parse::<f64>().ok().filter(|seconds| *seconds > 0.0)?;
     let ms = if seconds > 1e14 {
         seconds / 1000.0
     } else if seconds > 1e11 {
@@ -218,7 +258,7 @@ fn date_ms(value: Option<&str>) -> Option<u64> {
     } else {
         seconds * 1000.0
     };
-    (ms.is_finite() && ms < 9.0e15).then_some(ms as u64)
+    positive_f64_to_u64_trunc(ms)
 }
 
 /// HTML character references (the named ones files use and numeric

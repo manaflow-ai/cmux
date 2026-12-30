@@ -186,18 +186,21 @@ const MAX_TOO_BIG_REPOS = 24;
 export function cloudFolderTooBig(details: unknown): { tooBig: CloudFolderTooBig; message: string } {
   const record = asRecord(details) ?? {};
   const folder = typeof record.folder === "string" && record.folder ? sliceWhole(record.folder, 160) : "";
-  const repos = (Array.isArray(record.repos) ? record.repos : [])
-    .map((repo) => asRecord(repo))
-    .filter(
-      (repo): repo is Record<string, unknown> =>
-        Boolean(repo) &&
-        typeof repo?.name === "string" &&
+  const repos: { name: string; path: string }[] = [];
+  if (Array.isArray(record.repos)) {
+    for (let i = 0; i < record.repos.length && repos.length < MAX_TOO_BIG_REPOS; i += 1) {
+      const repo = asRecord(record.repos[i]);
+      if (
+        repo &&
+        typeof repo.name === "string" &&
         repo.name.length > 0 &&
         typeof repo.path === "string" &&
-        repo.path.startsWith("/"),
-    )
-    .slice(0, MAX_TOO_BIG_REPOS)
-    .map((repo) => ({ name: sliceWhole(repo.name as string, 120), path: repo.path as string }));
+        repo.path.startsWith("/")
+      ) {
+        repos.push({ name: sliceWhole(repo.name, 120), path: repo.path });
+      }
+    }
+  }
   const bytes = number(record.bytes);
   const files = number(record.files);
   const size =

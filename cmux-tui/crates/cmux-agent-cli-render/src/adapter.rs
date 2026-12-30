@@ -50,6 +50,95 @@ pub const INPUT_MODES: &[u16] = &[1, 1004, 2004, 1005, 1006, 1015];
 /// Longest control sequence the scan keeps across writes; a longer one is not a mode set.
 const MAX_HELD: usize = 64;
 
+/// Finds the first `0x1b` (`ESC`) byte in `haystack` using AVX2 on x86_64, NEON on aarch64, or
+/// 8-byte SWAR everywhere else.
+#[inline]
+fn find_esc(haystack: &[u8]) -> Option<usize> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if haystack.len() >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 support was verified via runtime feature detection above.
+            return unsafe { find_esc_avx2(haystack) };
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if haystack.len() >= 16 {
+            // SAFETY: NEON is mandatory on aarch64 targets.
+            return unsafe { find_esc_neon(haystack) };
+        }
+    }
+    find_esc_swar(haystack)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn find_esc_avx2(haystack: &[u8]) -> Option<usize> {
+    use std::arch::x86_64::{
+        __m256i, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_set1_epi8,
+    };
+    let needle = _mm256_set1_epi8(0x1b);
+    let mut i = 0usize;
+    let len = haystack.len();
+    let ptr = haystack.as_ptr();
+    while i.saturating_add(32) <= len {
+        // SAFETY: `i + 32 <= len`, so 32 bytes at `ptr.add(i)` are readable.
+        let chunk = unsafe { _mm256_loadu_si256(ptr.add(i).cast::<__m256i>()) };
+        let mask = _mm256_movemask_epi8(_mm256_cmpeq_epi8(chunk, needle));
+        if mask != 0 {
+            let bit = usize::try_from(mask.trailing_zeros()).unwrap_or(0);
+            return Some(i.saturating_add(bit));
+        }
+        i = i.saturating_add(32);
+    }
+    find_esc_swar(haystack.get(i..).unwrap_or_default()).map(|rel| i.saturating_add(rel))
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn find_esc_neon(haystack: &[u8]) -> Option<usize> {
+    use std::arch::aarch64::{vceqq_u8, vdupq_n_u8, vld1q_u8, vmaxvq_u8};
+    // SAFETY: NEON intrinsics are always available on aarch64.
+    let needle = unsafe { vdupq_n_u8(0x1b) };
+    let mut i = 0usize;
+    let len = haystack.len();
+    let ptr = haystack.as_ptr();
+    while i.saturating_add(16) <= len {
+        // SAFETY: `i + 16 <= len`, so 16 bytes at `ptr.add(i)` are readable.
+        let cmp = unsafe { vceqq_u8(vld1q_u8(ptr.add(i)), needle) };
+        // SAFETY: `vmaxvq_u8` operates purely on registers.
+        if unsafe { vmaxvq_u8(cmp) } != 0 {
+            return haystack
+                .get(i..i.saturating_add(16))
+                .and_then(|win| win.iter().position(|&b| b == 0x1b))
+                .map(|rel| i.saturating_add(rel));
+        }
+        i = i.saturating_add(16);
+    }
+    find_esc_swar(haystack.get(i..).unwrap_or_default()).map(|rel| i.saturating_add(rel))
+}
+
+#[inline]
+fn find_esc_swar(haystack: &[u8]) -> Option<usize> {
+    const SPLAT: u64 = 0x1b1b_1b1b_1b1b_1b1b;
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let mut i = 0usize;
+    while let Some(chunk) = haystack.get(i..i.saturating_add(8)) {
+        let Ok(arr) = <[u8; 8]>::try_from(chunk) else { break };
+        let x = u64::from_le_bytes(arr) ^ SPLAT;
+        let hit = x.wrapping_sub(LO) & !x & HI;
+        if hit != 0 {
+            let byte_off = usize::try_from(hit.trailing_zeros() >> 3).unwrap_or(0);
+            return Some(i.saturating_add(byte_off));
+        }
+        i = i.saturating_add(8);
+    }
+    haystack
+        .get(i..)
+        .and_then(|tail| tail.iter().position(|&b| b == 0x1b))
+        .map(|rel| i.saturating_add(rel))
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum State {
     #[default]
@@ -103,15 +192,15 @@ impl FullScreenScan {
         let mut i = 0usize;
         while let Some(&byte) = bytes.get(i) {
             if self.state == State::Ground {
-                // Fast-skip plain output runs straight to the next ESC byte.
-                let rel = bytes.get(i..).and_then(|s| s.iter().position(|&b| b == 0x1b))?;
-                i += rel;
+                // Fast-skip plain output runs straight to the next ESC byte via SIMD/SWAR.
+                let rel = find_esc(bytes.get(i..)?)?;
+                i = i.saturating_add(rel);
                 self.reset();
                 self.state = State::Escape;
                 self.held.push(0x1b);
                 start = i;
                 started_here = true;
-                i += 1;
+                i = i.saturating_add(1);
                 continue;
             }
             if byte == 0x1b {
@@ -120,7 +209,7 @@ impl FullScreenScan {
                 self.held.push(byte);
                 start = i;
                 started_here = true;
-                i += 1;
+                i = i.saturating_add(1);
                 continue;
             }
             match self.state {
@@ -143,8 +232,10 @@ impl FullScreenScan {
                 }
                 State::Private => match byte {
                     b'0'..=b'9' => {
-                        self.param =
-                            self.param.saturating_mul(10).saturating_add(u32::from(byte - b'0'));
+                        self.param = self
+                            .param
+                            .saturating_mul(10)
+                            .saturating_add(u32::from(byte.wrapping_sub(b'0')));
                     }
                     b';' => self.end_param(),
                     b'h' | b'l' => {
@@ -181,7 +272,7 @@ impl FullScreenScan {
                     self.reset();
                 }
             }
-            i += 1;
+            i = i.saturating_add(1);
         }
         None
     }

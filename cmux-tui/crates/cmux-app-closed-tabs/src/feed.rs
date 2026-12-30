@@ -31,7 +31,29 @@ pub fn signature(machines: &[FeedMachine]) -> Vec<String> {
         .sum();
     let mut parts = Vec::with_capacity(total);
     for machine in machines.iter().filter(|machine| machine.connected && machine.loaded) {
-        parts.push(format!("{}:{}", machine.machine, machine.tab_list_revision));
+        let mut buf = [0u8; 20];
+        let mut pos = buf.len();
+        let mut n = machine.tab_list_revision;
+        loop {
+            pos = pos.saturating_sub(1);
+            if let Some(slot) = buf.get_mut(pos) {
+                *slot = b'0'.saturating_add(u8::try_from(n % 10).unwrap_or(0));
+            }
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        let digits = buf.get(pos..).unwrap_or_default();
+        let mut header = String::with_capacity(
+            machine.machine.len().saturating_add(1).saturating_add(digits.len()),
+        );
+        header.push_str(&machine.machine);
+        header.push(':');
+        if let Ok(s) = std::str::from_utf8(digits) {
+            header.push_str(s);
+        }
+        parts.push(header);
         parts.extend(machine.closed.iter().cloned());
     }
     parts
@@ -42,14 +64,27 @@ fn matches_machine_revision(slot: &str, machine: &str, revision: u64) -> bool {
     let Some(rest) = slot.strip_prefix(machine).and_then(|s| s.strip_prefix(':')) else {
         return false;
     };
-    if rest.is_empty() || rest.len() > 20 {
+    let bytes = rest.as_bytes();
+    if bytes.is_empty() || bytes.len() > 20 {
         return false;
     }
     // Reject leading zeros (except "0" itself) so decimal string equality is exact.
-    if (rest.len() > 1 && rest.starts_with('0')) || !rest.bytes().all(|b| b.is_ascii_digit()) {
+    if bytes.len() > 1 && bytes.first() == Some(&b'0') {
         return false;
     }
-    rest.parse::<u64>().ok() == Some(revision)
+    let mut parsed = 0u64;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return false;
+        }
+        let Some(next) =
+            parsed.checked_mul(10).and_then(|v| v.checked_add(u64::from(b.saturating_sub(b'0'))))
+        else {
+            return false;
+        };
+        parsed = next;
+    }
+    parsed == revision
 }
 
 /// Whether the feed bumps: the signature changed since the last one it saw.

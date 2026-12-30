@@ -15,6 +15,9 @@ workspace = true
 name = "cmux-holder"
 path = "src/main.rs"
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-flow-trace.workspace = true
 libc.workspace = true

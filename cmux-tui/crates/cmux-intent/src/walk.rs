@@ -146,24 +146,24 @@ pub fn walk<'a>(root: &'a Command, argv: &[String]) -> Walk<'a> {
     while i < argv.len() {
         let Some(tok) = argv.get(i) else { break };
         if tok == "--" {
-            positionals.extend(i + 1..argv.len());
+            positionals.extend(i.saturating_add(1)..argv.len());
             break;
         }
         if tok.starts_with('-') && tok.len() > 1 && !is_number(tok) {
             let (name, eq) = tok.split_once('=').map_or((tok.as_str(), false), |(n, _)| (n, true));
             match lookup_in_cmd(name, cur) {
                 None if bad_sub.is_some() => {} // whose flag it is cannot be read yet
-                None => unknown.push((i, levels.len() - 1)),
+                None => unknown.push((i, levels.len().saturating_sub(1))),
                 Some(takes) => {
                     if !eq
                         && takes
                         && (name.starts_with("--") || name.char_indices().nth(2).is_none())
                     {
-                        i += 1;
+                        i = i.saturating_add(1);
                     }
                 }
             }
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         }
         if has_subs && bad_sub.is_none() {
@@ -174,9 +174,9 @@ pub fn walk<'a>(root: &'a Command, argv: &[String]) -> Walk<'a> {
                 cur = next;
                 room = cur.get_positionals().count();
                 has_subs = cur.get_subcommands().next().is_some();
-                levels.push(Level { cmd: cur, start: i + 1, sub: None });
+                levels.push(Level { cmd: cur, start: i.saturating_add(1), sub: None });
             } else if room > 0 {
-                room -= 1;
+                room = room.saturating_sub(1);
                 positionals.push(i);
             } else if cur.is_allow_external_subcommands_set() {
                 positionals.push(i);
@@ -187,7 +187,7 @@ pub fn walk<'a>(root: &'a Command, argv: &[String]) -> Walk<'a> {
         } else {
             positionals.push(i);
         }
-        i += 1;
+        i = i.saturating_add(1);
     }
     Walk { levels, bad_sub, unknown, positionals }
 }

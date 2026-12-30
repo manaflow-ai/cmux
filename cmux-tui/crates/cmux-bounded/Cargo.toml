@@ -15,6 +15,9 @@ workspace = true
 # `Driver<M, tokio::time::Instant>` and its async `expired()`/`run()`, so a paused test clock moves it.
 tokio = ["dep:tokio", "cmux-deadline/tokio"]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-deadline.workspace = true
 serde = { workspace = true, features = ["derive"] }

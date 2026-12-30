@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import multiprocessing.util
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +32,50 @@ def _git_iso_env() -> dict[str, str]:
 
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False
+_SC_TPL: Path | None = None
+_SC_TPL_PID: int | None = None
+
+
+def _ensure_sc_tpl() -> Path:
+    global _SC_TPL, _SC_TPL_PID
+    if _SC_TPL is not None and _SC_TPL.exists():
+        return _SC_TPL
+    tpl = Path(tempfile.mkdtemp(prefix="sc-base-cache-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True),
+        exitpriority=0,
+    )
+    r1 = tpl / "one-dir"
+    (r1 / "scripts/ci").mkdir(parents=True)
+    (r1 / "tests").mkdir()
+    (r1 / "x").mkdir()
+    git(r1, "init", "-q", "--template=")
+    (r1 / "x/f.txt").write_text("debt-line\n", encoding="utf-8")
+    git(r1, "add", "-A")
+    git(r1, "commit", "-q", "-m", "parent")
+    git(r1, "commit", "-q", "--allow-empty", "-m", "base")
+    git(r1, "commit", "-q", "--allow-empty", "-m", "head")
+    git(r1, "repack", "-a", "-d", "-q")
+
+    r2 = tpl / "two-dir"
+    (r2 / "scripts/ci").mkdir(parents=True)
+    (r2 / "tests").mkdir()
+    (r2 / "x").mkdir()
+    (r2 / "y").mkdir()
+    git(r2, "init", "-q", "--template=")
+    (r2 / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
+    (r2 / "x/a.txt").write_text("alpha-v1\n", encoding="utf-8")
+    (r2 / "y/b.txt").write_text("beta-v1\n", encoding="utf-8")
+    git(r2, "add", "-A")
+    git(r2, "commit", "-q", "-m", "base")
+    git(r2, "commit", "-q", "--allow-empty", "-m", "head")
+    git(r2, "repack", "-a", "-d", "-q")
+
+    _SC_TPL = tpl
+    _SC_TPL_PID = owner_pid
+    return tpl
 
 
 def setUpModule() -> None:
@@ -37,6 +84,7 @@ def setUpModule() -> None:
         return
     _GIT_ENV_PATCH.start()
     _GIT_ENV_ON = True
+    _ensure_sc_tpl()
 
 
 def tearDownModule() -> None:
@@ -56,17 +104,7 @@ def git(repo: Path, *args: str) -> str:
 
 class StaticChecksBaseCacheTests(unittest.TestCase):
     def _make_repo(self, root: Path) -> None:
-        (root / "scripts/ci").mkdir(parents=True)
-        (root / "tests").mkdir()
-        (root / "x").mkdir()
-        git(root, "init", "-q")
-        (root / "x/f.txt").write_text("debt-line\n", encoding="utf-8")
-        git(root, "add", "-A")
-        git(root, "commit", "-q", "-m", "parent")
-        (root / "x/f.txt").write_text("debt-line\n", encoding="utf-8")
-        git(root, "commit", "-q", "--allow-empty", "-m", "base")
-        (root / "x/f.txt").write_text("debt-line\n", encoding="utf-8")
-        git(root, "commit", "-q", "--allow-empty", "-m", "head")
+        shutil.copytree(_ensure_sc_tpl() / "one-dir", root)
 
     def test_second_run_on_same_base_hits_cache_and_skips_export(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -76,8 +114,8 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
             changed = Path(td) / "changed.txt"
             changed.write_text("x/f.txt\n", encoding="utf-8")
             guards = [
-                ("debt guard", ["python3", "-c", "import sys; print('{root}/x/f.txt:1: base debt'); sys.exit(1)"], ("x/",)),
-                ("green guard", ["python3", "-c", "print('ok')"], ("x/",)),
+                ("debt guard", ["/bin/sh", "-c", "printf '%s/x/f.txt:1: base debt\n' '{root}'; exit 1"], ("x/",)),
+                ("green guard", ["/bin/sh", "-c", "printf 'ok\n'"], ("x/",)),
             ]
             orig_export = mod.export
             export_calls = 0
@@ -126,7 +164,7 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
             changed = Path(td) / "changed.txt"
             changed.write_text("x/f.txt\n", encoding="utf-8")
             guards = [
-                ("debt guard", ["python3", "-c", "import sys; print(open('{root}/x/f.txt').read()); sys.exit(1)"], ("x/",)),
+                ("debt guard", ["/bin/sh", "-c", "cat '{root}/x/f.txt'; printf '\n'; exit 1"], ("x/",)),
             ]
             env_patch = {
                 "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
@@ -159,8 +197,7 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
             guards = [
                 (
                     "fast green",
-                    ["python3", "-c", f"import pathlib; p = pathlib.Path('{marker}'); "
-                     f"('{root}' == '{{root}}') or p.write_text('ran')"],
+                    ["/bin/sh", "-c", f"if [ {shlex.quote(str(root))} != '{{root}}' ]; then printf 'ran' > {shlex.quote(str(marker))}; fi"],
                     ("x/",),
                 ),
             ]
@@ -287,7 +324,7 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
             root = Path(td) / "repo"
             (root / "scripts/ci").mkdir(parents=True)
             (root / "src").mkdir()
-            git(root, "init", "-q")
+            git(root, "init", "-q", "--template=")
             (root / "src/unchanged.txt").write_text("same-content\n", encoding="utf-8")
             (root / "src/changed.txt").write_text("base-v1\n", encoding="utf-8")
             (root / "src/dirty.txt").write_text("base-clean\n", encoding="utf-8")
@@ -330,7 +367,7 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
             self._make_repo(root)
             changed = Path(td) / "changed.txt"
             changed.write_text("x/f.txt\n", encoding="utf-8")
-            guards = [("fast green", ["python3", "-c", "print('ok')"], ("x/",))]
+            guards = [("fast green", ["/bin/sh", "-c", "printf 'ok\n'"], ("x/",))]
             saw_abort = threading.Event()
 
             def blocking_archive(repo, rev, into, paths=None, abort_event=None):
@@ -374,7 +411,7 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
             changed = Path(td) / "changed.txt"
             changed.write_text("x/other.txt\n", encoding="utf-8")
             guards = [
-                ("debt guard", ["python3", "-c", "import sys; print('{root}/x/f.txt:1: base debt'); sys.exit(1)"], ("x/",)),
+                ("debt guard", ["/bin/sh", "-c", "printf '%s/x/f.txt:1: base debt\n' '{root}'; exit 1"], ("x/",)),
             ]
             orig_export = mod.export
             export_calls = 0
@@ -434,7 +471,7 @@ def _run_pool_case(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str
     )
 
 
-def _run_parallel_main() -> None:
+def _run_parallel_main() -> bool:
     import multiprocessing as mp  # noqa: PLC0415
     import os as _os  # noqa: PLC0415
     import sys as _sys  # noqa: PLC0415
@@ -444,8 +481,7 @@ def _run_parallel_main() -> None:
         or _os.environ.get("TEST_FAST_GATE_STATIC_CHECKS_BASE_CACHE_SERIAL") == "1"
         or _sys.platform == "win32"
     ):
-        unittest.main()
-        return
+        return False
     loader = unittest.defaultTestLoader
     items: list[tuple[str, str]] = []
     for name, obj in sorted(globals().items()):
@@ -454,8 +490,7 @@ def _run_parallel_main() -> None:
                 items.append((name, m))
     workers = min(8, _os.cpu_count() or 1, len(items))
     if workers <= 1:
-        unittest.main()
-        return
+        return False
     t0 = _time.monotonic()
     setUpModule()
     try:
@@ -477,6 +512,7 @@ def _run_parallel_main() -> None:
         _sys.exit(1)
     suffix = f" (skipped={len(skips)})" if skips else ""
     _sys.stderr.write(f"OK{suffix}\n")
+    return True
 
 
 class _FakePrismdStaticChecksServer:
@@ -551,17 +587,7 @@ class _FakePrismdStaticChecksServer:
 
 class StaticChecksHeadPrismCacheTests(unittest.TestCase):
     def _make_two_dir_repo(self, root: Path) -> None:
-        (root / "scripts/ci").mkdir(parents=True)
-        (root / "tests").mkdir()
-        (root / "x").mkdir()
-        (root / "y").mkdir()
-        git(root, "init", "-q")
-        (root / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
-        (root / "x/a.txt").write_text("alpha-v1\n", encoding="utf-8")
-        (root / "y/b.txt").write_text("beta-v1\n", encoding="utf-8")
-        git(root, "add", "-A")
-        git(root, "commit", "-q", "-m", "base")
-        git(root, "commit", "-q", "--allow-empty", "-m", "head")
+        shutil.copytree(_ensure_sc_tpl() / "two-dir", root)
 
     def test_head_guards_cold_warm_cross_commit_and_history_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="sc-head-") as td:
@@ -574,11 +600,7 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             self.addCleanup(srv.close)
 
             def _py_guard(tag: str) -> list[str]:
-                code = (
-                    f"open({str(counter)!r}, 'a').write('{tag}' + chr(10)); "
-                    f"print('ok-{tag}')"
-                )
-                return ["python3", "-c", code]
+                return ["/bin/sh", "-c", f"printf '%s\n' {shlex.quote(tag)} >> {shlex.quote(str(counter))}; printf 'ok-%s\n' {shlex.quote(tag)}"]
 
             guards = [
                 ("alpha guard", _py_guard("alpha"), ("x/",)),
@@ -657,11 +679,7 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             srv = _FakePrismdStaticChecksServer(os.path.join(td, "p.sock"))
             self.addCleanup(srv.close)
 
-            code = (
-                f"import sys; open({str(counter)!r}, 'a').write('ran' + chr(10)); "
-                "print('{root}/x/a.txt:1: pre-existing debt'); sys.exit(1)"
-            )
-            guards = [("debt guard", ["python3", "-c", code], ("x/",))]
+            guards = [("debt guard", ["/bin/sh", "-c", f"printf 'ran\n' >> {shlex.quote(str(counter))}; printf '%s/x/a.txt:1: pre-existing debt\n' '{{root}}'; exit 1"], ("x/",))]
             env_patch = {
                 "PRISM_DAEMON_SOCKET": srv.sock_path,
                 "CMUX_PRISMD_DISABLE": "",
@@ -701,7 +719,7 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             self.addCleanup(srv.close)
 
             guards = [
-                ("alpha guard", ["python3", "-c", f"open({str(counter)!r}, 'a').write('ran' + chr(10)); print('ok')"], ("x/",)),
+                ("alpha guard", ["/bin/sh", "-c", f"printf 'ran\n' >> {shlex.quote(str(counter))}; printf 'ok\n'"], ("x/",)),
             ]
             base_env = {
                 "PRISM_DAEMON_SOCKET": srv.sock_path,
@@ -760,7 +778,7 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             (root / "scripts/ci").mkdir(parents=True)
             (root / "tests").mkdir(parents=True)
             (root / "x").mkdir(parents=True)
-            git(root, "init", "-q")
+            git(root, "init", "-q", "--template=")
             (root / "x/a.txt").write_text("base\n", encoding="utf-8")
             (root / "scripts/ci/overlaid.py").write_text("v1\n", encoding="utf-8")
             (root / "tests/test_ov.py").write_text("t1\n", encoding="utf-8")
@@ -772,7 +790,7 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             changed = Path(td) / "changed.txt"
             changed.write_text("x/a.txt\n", encoding="utf-8")
             counter = Path(td) / "runs.log"
-            guards = [("Alpha guard", [sys.executable, "-c", f"open({str(counter)!r}, 'a').write('ran\\n')"], ("x/",))]
+            guards = [("Alpha guard", ["/bin/sh", "-c", f"printf 'ran\n' >> {shlex.quote(str(counter))}"], ("x/",))]
 
             srv = _FakePrismdStaticChecksServer(os.path.join(td, "p.sock"))
             self.addCleanup(srv.close)
@@ -841,7 +859,7 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             (root / "x").mkdir()
             (root / "y").mkdir()
             (root / "heavy").mkdir()
-            git(root, "init", "-q")
+            git(root, "init", "-q", "--template=")
             (root / "x/a.txt").write_text("alpha\n", encoding="utf-8")
             (root / "y/b.txt").write_text("beta\n", encoding="utf-8")
             (root / "heavy/omit.txt").write_text("big\n", encoding="utf-8")
@@ -861,7 +879,7 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             self.addCleanup(srv.close)
 
             def _py_guard(tag: str) -> list[str]:
-                return [sys.executable, "-c", f"open({str(counter)!r}, 'a').write('{tag}\\n'); print('ok-{tag}')"]
+                return ["/bin/sh", "-c", f"printf '%s\n' {shlex.quote(tag)} >> {shlex.quote(str(counter))}; printf 'ok-%s\n' {shlex.quote(tag)}"]
 
             guards = [
                 ("alpha guard", _py_guard("alpha"), ("x/",)),
@@ -908,7 +926,7 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             root = Path(td) / "repo"
             (root / "keep").mkdir(parents=True)
             (root / "omit/sub").mkdir(parents=True)
-            git(root, "init", "-q")
+            git(root, "init", "-q", "--template=")
             (root / "keep/a.txt").write_text("present\n", encoding="utf-8")
             (root / "keep/b.txt").write_text("present-b\n", encoding="utf-8")
             (root / "omit/sub/one.txt").write_text("omitted-1\n", encoding="utf-8")
@@ -952,8 +970,8 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             changed = Path(td) / "changed.txt"
             changed.write_text("x/a.txt\n", encoding="utf-8")
             guards = [
-                ("debt guard", [sys.executable, "-c", "import sys; print('{root}/x/a.txt:1: debt'); sys.exit(1)"], ("x/",)),
-                (mod.FLEET_RULE_GUARD, [sys.executable, "-c", "print('ok')"], ("",)),
+                ("debt guard", ["/bin/sh", "-c", "printf '%s/x/a.txt:1: debt\n' '{root}'; exit 1"], ("x/",)),
+                (mod.FLEET_RULE_GUARD, ["/bin/sh", "-c", "printf 'ok\n'"], ("",)),
             ]
             env_patch = {
                 "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
@@ -1021,6 +1039,119 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             mod.give_history(root, base_sha, into2, abort_event=ev)
             self.assertFalse((into2 / ".git").exists())
 
+    def test_non_overlay_guards_ignore_unrelated_ci_overlay_churn_while_overlay_guards_stay_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="sc-nonov-") as td:
+            root = Path(td) / "repo"
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/cmux-next").mkdir(parents=True)
+            (root / "Packages/macOS/CmuxNext").mkdir(parents=True)
+            (root / "tests").mkdir(parents=True)
+            git(root, "init", "-q", "--template=")
+            (root / "Packages/macOS/CmuxNext/a.swift").write_text("let a = 1\n", encoding="utf-8")
+            (root / "scripts/cmux-next/check-retry-prompts.py").write_text("print('ok')\n", encoding="utf-8")
+            (root / "scripts/ci/unrelated.py").write_text("v1\n", encoding="utf-8")
+            (root / "tests/test_unrelated.py").write_text("t1\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "base")
+            base_sha = git(root, "rev-parse", "HEAD").strip()
+            (root / "Packages/macOS/CmuxNext/a.swift").write_text("let a = 2\n", encoding="utf-8")
+            git(root, "commit", "-q", "-am", "head")
+
+            changed = Path(td) / "changed.txt"
+            changed.write_text("Packages/macOS/CmuxNext/a.swift\n", encoding="utf-8")
+            counter = Path(td) / "runs.log"
+            guards = [(
+                "Retry prompts",
+                ["/bin/sh", "-c", f"printf 'ran\n' >> {shlex.quote(str(counter))}"],
+                ("Packages/macOS/CmuxNext/", "scripts/cmux-next/check-retry-prompts"),
+            )]
+
+            srv = _FakePrismdStaticChecksServer(os.path.join(td, "p.sock"))
+            self.addCleanup(srv.close)
+            base_env = {
+                "PRISM_DAEMON_SOCKET": srv.sock_path,
+                "CMUX_PRISMD_DISABLE": "",
+                "CMUX_PRISM_DAEMON": "",
+                "CMUX_STATIC_CHECKS_NO_PRISM_CACHE": "",
+                "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_CI_SHARED_CACHE_DIR": "",
+            }
+            (root / "scripts/ci/unrelated.py").write_text("ci-stable-v1\n", encoding="utf-8")
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, base_env, clear=False), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(mod.main(["--repo", str(root), "--base", base_sha, "--head", "HEAD", "--changed", str(changed)]), 0)
+            self.assertEqual(counter.read_text().splitlines(), ["ran"])
+
+            # Unrelated CI_INFRA_SHA overlay bump must NOT invalidate Retry prompts HEAD cache.
+            (root / "scripts/ci/unrelated.py").write_text("ci-stable-v2\n", encoding="utf-8")
+            (root / "tests/test_unrelated.py").write_text("t2\n", encoding="utf-8")
+            counter.write_text("")
+            out_hit = io.StringIO()
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, base_env, clear=False), \
+                    contextlib.redirect_stdout(out_hit):
+                self.assertEqual(mod.main(["--repo", str(root), "--base", base_sha, "--head", "HEAD", "--changed", str(changed)]), 0)
+            self.assertEqual(counter.read_text().splitlines(), [])
+            self.assertIn("static checks: 1/1 merge guard(s) cached (prismd)", out_hit.getvalue())
+
+            # Fail-closed check: overlay-touching and unknown guards still bind the full overlay digest.
+            self.assertEqual(
+                mod._guard_overlay_token("Retry prompts", ["python3", "scripts/cmux-next/check-retry-prompts.py"], ("Packages/",), "ov-full"),
+                mod._self_script_digest(),
+            )
+            self.assertEqual(
+                mod._guard_overlay_token("No literal state roots (per-build isolation S7, cx-is1kf.8)", ["bash", "scripts/cmux-next/check-state-roots.sh"], ("scripts/",), "ov-full"),
+                "ov-full",
+            )
+            self.assertEqual(
+                mod._guard_overlay_token(mod.FLEET_RULE_GUARD, ["python3", "tests/test_ci_fleet_rule_lints.py"], ("",), "ov-full"),
+                "ov-full",
+            )
+            self.assertEqual(
+                mod._guard_overlay_token("Custom guard", ["/bin/sh", "-c", "true"], ("Packages/",), "ov-full"),
+                "ov-full",
+            )
+
+    def test_prefix_scoped_export_and_leaf_dirs_and_single_overlay_snapshot(self) -> None:
+        self.assertEqual(
+            mod._leaf_dirs({"/a", "/a/b", "/a/b/c", "/a/d"}),
+            ["/a/b/c", "/a/d"],
+        )
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="sc-pref-") as td:
+            root = Path(td) / "repo"
+            (root / "Packages/macOS/CmuxNext").mkdir(parents=True)
+            (root / "vendor/huge").mkdir(parents=True)
+            (root / "scripts/ci").mkdir(parents=True)
+            git(root, "init", "-q", "--template=")
+            (root / "Packages/macOS/CmuxNext/a.swift").write_text("base\n", encoding="utf-8")
+            (root / "vendor/huge/blob.txt").write_text("unused\n", encoding="utf-8")
+            (root / "scripts/ci/ov.py").write_text("committed\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "base")
+            base_sha = git(root, "rev-parse", "HEAD").strip()
+            (root / "Packages/macOS/CmuxNext/a.swift").write_text("head\n", encoding="utf-8")
+            git(root, "commit", "-q", "-am", "head")
+            (root / "scripts/ci/ov.py").write_text("overlaid\n", encoding="utf-8")
+
+            snap = mod._overlay_snapshot(root)
+            self.assertIsNotNone(snap)
+            assert snap is not None
+            ov_dig, ov_rels = snap
+            self.assertEqual(ov_dig, mod._overlay_digest(root))
+            self.assertEqual(ov_rels, ["scripts/ci/ov.py"])
+
+            into = Path(td) / "out"
+            into.mkdir()
+            mod.export(root, base_sha, into, overlay_rels=ov_rels, only_pathspecs=("Packages/macOS/CmuxNext", "scripts/ci", "tests", "scripts"))
+            self.assertEqual((into / "Packages/macOS/CmuxNext/a.swift").read_text(), "base\n")
+            self.assertEqual((into / "scripts/ci/ov.py").read_text(), "overlaid\n")
+            self.assertFalse((into / "vendor/huge/blob.txt").exists())
+            mod._fast_rmtree(into)
+            self.assertEqual(list(into.iterdir()), [])
+
 
 if __name__ == "__main__":
-    _run_parallel_main()
+    if not _run_parallel_main():
+        unittest.main()

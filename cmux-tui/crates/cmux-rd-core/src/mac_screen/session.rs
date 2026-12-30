@@ -713,7 +713,7 @@ impl Session {
         }
         self.reach(Stage::Shown, fx);
         let start = *self.frame_window_start_ms.get_or_insert(now_ms);
-        self.frame_window_frames += 1;
+        self.frame_window_frames = self.frame_window_frames.saturating_add(1);
         self.stats.frames_decoded += 1.0;
         let elapsed = now_ms - start;
         if elapsed >= 1000.0 {

@@ -82,7 +82,11 @@ def bootstrap_rustup(env: dict[str, str]) -> str:
     and no curl); cargo then installs the toolchain cmux-tui/rust-toolchain.toml pins on its first run."""
     import hashlib
     import platform
-    import urllib.request
+
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import deadline_http
 
     home = Path(env["CMUX_APP_FFI_RUST_HOME"])
     env["RUSTUP_HOME"] = str(home / "rustup")
@@ -95,8 +99,13 @@ def bootstrap_rustup(env: dict[str, str]) -> str:
         raise SystemExit(f"app_ffi_linux.py build: no cargo, and no rustup-init for {platform.machine()}")
     url = RUSTUP_INIT.format(triple=triple)
     print(f"app_ffi_linux.py build: no cargo; installing rustup from {url}", file=sys.stderr)
-    data = urllib.request.urlopen(url, timeout=120).read()
-    want = urllib.request.urlopen(url + ".sha256", timeout=60).read().decode().split()[0]
+    pool = deadline_http.ConnectionPool(max_per_host=2)
+    try:
+        _, data, _ = pool.request(url, 120.0, follow_redirects=True, raise_errors=True)
+        _, want_raw, _ = pool.request(url + ".sha256", 60.0, follow_redirects=True, raise_errors=True)
+    finally:
+        pool.close()
+    want = want_raw.decode("utf-8").split()[0]
     if hashlib.sha256(data).hexdigest() != want:
         raise SystemExit(f"app_ffi_linux.py build: rustup-init sha256 differs from {url}.sha256")
     home.mkdir(parents=True, exist_ok=True)
@@ -130,6 +139,17 @@ def c_toolchain(env: dict[str, str]) -> None:
         env.setdefault(f"CARGO_TARGET_{triple}_LINKER", "clang")
 
 
+def _load_prism_cache():
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    try:
+        import app_ffi_prism_cache  # noqa: E402
+        return app_ffi_prism_cache
+    except Exception:
+        return None
+
+
 def build() -> int:
     modulemap()
     out = Path(os.environ.get("CMUX_APP_FFI_LINUX_OUT") or PACKAGE / ".build/app-ffi-linux").resolve()
@@ -142,6 +162,41 @@ def build() -> int:
     # instead of the app's fat LTO with one codegen unit (minutes per build).
     env.setdefault("CARGO_PROFILE_RELEASE_LTO", "off")
     env.setdefault("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16")
+
+    lib_dir = out / "lib"
+    lib_name = f"lib{LIB}.a"
+    prism = _load_prism_cache()
+    prism_input_key: str | None = None
+    if prism is not None and not prism.is_cache_disabled(env):
+        try:
+            prism_input_key = prism.compute_input_key(
+                repo_root=ROOT,
+                crate_dir=CRATE,
+                native_libs=NATIVE_LIBS,
+                env=env,
+            )
+            if prism_input_key:
+                restored = prism.restore_app_ffi(
+                    input_key=prism_input_key,
+                    lib_dir=lib_dir,
+                    allowed_native_libs=NATIVE_LIBS,
+                    lib_name=lib_name,
+                    cache_dir=str(out),
+                    env=env,
+                )
+                if restored.get("hit"):
+                    cutoff_note = ", early_cutoff=true" if restored.get("early_cutoff") else ""
+                    print(
+                        f"app_ffi_linux.py build: restored {lib_name} from Prism CAS "
+                        f"({restored['source']}, key={prism_input_key[:12]}{cutoff_note}, "
+                        f"{restored.get('elapsed_ms', 0.0):.1f}ms)",
+                        file=sys.stderr,
+                    )
+                    print(lib_dir)
+                    return 0
+        except Exception:
+            prism_input_key = None
+
     command = [cargo(env), "rustc", "--lib", "--locked", "--release", "--", "--print", "native-static-libs"]
     result = subprocess.run(command, cwd=CRATE, env=env, stdout=sys.stderr, stderr=subprocess.PIPE, text=True)
     sys.stderr.write(result.stderr)
@@ -149,6 +204,7 @@ def build() -> int:
         print(f"app_ffi_linux.py build: cargo exited {result.returncode}", file=sys.stderr)
         return result.returncode
     notes = re.findall(r"^note: native-static-libs: (.*)$", result.stderr, re.M)
+    named: list[str] = []
     if notes:
         named = [flag[2:] for flag in notes[-1].split() if flag.startswith("-l")]
         missing = sorted(set(named) - set(NATIVE_LIBS))
@@ -159,13 +215,39 @@ def build() -> int:
                 file=sys.stderr,
             )
             return 1
-    built = out / "cargo/release" / f"lib{LIB}.a"
+    built = out / "cargo/release" / lib_name
     if not built.is_file():
         print(f"app_ffi_linux.py build: cargo left no {built}", file=sys.stderr)
         return 1
-    lib_dir = out / "lib"
     lib_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(built, lib_dir / built.name)
+    if prism is not None:
+        installed = prism.install_lib_with_early_cutoff(built, lib_dir, lib_name=lib_name)
+        if installed.get("early_cutoff"):
+            print(
+                f"app_ffi_linux.py build: {lib_name} output digest unchanged "
+                f"({installed['output_digest'][:12]}); preserved mtime (early cutoff)",
+                file=sys.stderr,
+            )
+        if prism_input_key and not prism.is_cache_disabled(env):
+            try:
+                stored = prism.store_app_ffi(
+                    input_key=prism_input_key,
+                    built_lib=built,
+                    native_libs=named or NATIVE_LIBS,
+                    cache_dir=str(out),
+                    env=env,
+                )
+                if stored.get("stored"):
+                    ac_note = " + prismd AC" if stored.get("ac_written") else ""
+                    print(
+                        f"app_ffi_linux.py build: stored {lib_name} in Prism CAS{ac_note} "
+                        f"(key={prism_input_key[:12]}, {stored.get('elapsed_ms', 0.0):.1f}ms)",
+                        file=sys.stderr,
+                    )
+            except Exception:
+                pass
+    else:
+        shutil.copy2(built, lib_dir / built.name)
     print(lib_dir)
     return 0
 

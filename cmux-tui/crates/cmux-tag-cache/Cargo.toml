@@ -10,4 +10,7 @@ description = "A bounded cache whose entries carry tags; invalidating a tag writ
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]

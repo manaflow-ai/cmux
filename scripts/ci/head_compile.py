@@ -82,8 +82,48 @@ def changed(repo: Path, base: str, head: str) -> list[str]:
     return [p for p in git(repo, "diff", "--no-renames", "--name-only", "-z", base, head).split("\0") if p]
 
 
+_DEFAULT_GIT = git
+_DEFAULT_CHANGED = changed
+
+
+def _candidates_batched(repo: Path, base: str, head: str) -> list[Commit]:
+    """Read first-parent commits, metadata, and changed files in one `git log` call."""
+    raw = subprocess.run(
+        [
+            "git", "-C", str(repo), "log",
+            "--first-parent", "--reverse", "-m", "--no-renames", "--name-only", "-z",
+            "--format=tformat:%x1e%H%x00%s%x00%an%x00",
+            f"{base}..{head}",
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout
+    out: list[Commit] = []
+    for rec in raw.split(b"\x1e"):
+        if not rec:
+            continue
+        parts = rec.split(b"\x00")
+        if len(parts) < 3:
+            continue
+        sha = parts[0].lstrip(b"\n").decode("utf-8", errors="replace")
+        subject = parts[1].decode("utf-8", errors="replace")
+        author = parts[2].decode("utf-8", errors="replace")
+        # In `-z --format=...%x00 --name-only`, git emits a newline between the format and file list when files exist.
+        files = [
+            p.lstrip(b"\n").decode("utf-8", errors="replace")
+            for p in parts[3:]
+            if p.lstrip(b"\n")
+        ]
+        if not plan(files):
+            continue
+        out.append(Commit(sha, subject, author, pr_of(subject)))
+    return out
+
+
 def candidates(repo: Path, base: str, head: str) -> list[Commit]:
     """The first-parent commits in BASE..HEAD, oldest first, whose own change a compile reads."""
+    if git is _DEFAULT_GIT and changed is _DEFAULT_CHANGED:
+        return _candidates_batched(repo, base, head)
     out = []
     for line in git(repo, "rev-list", "--first-parent", "--reverse", f"{base}..{head}").split():
         parent = f"{line}^1"
@@ -94,19 +134,28 @@ def candidates(repo: Path, base: str, head: str) -> list[Commit]:
     return out
 
 
+def _fast_remove_worktree(repo: Path, tree: Path) -> None:
+    if tree.exists():
+        subprocess.run(
+            ["bash", "-c", 'find "$1" -mindepth 2 -maxdepth 2 -print0 2>/dev/null | xargs -0 -P 8 -n 8 rm -rf -- 2>/dev/null || true; rm -rf -- "$1" 2>/dev/null || true', "_", str(tree)],
+            capture_output=True,
+        )
+    subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True)
+
+
 def run_check(repo: Path, cmd: str, sha: str) -> tuple[str, str]:
     """(verdict, output) of CMD on SHA."""
     with tempfile.TemporaryDirectory(prefix="head-compile-") as tmp:
         tree = Path(tmp) / "tree"
         if "{tree}" in cmd:
-            git(repo, "worktree", "add", "-q", "--detach", str(tree), sha)
+            git(repo, "-c", "checkout.workers=0", "-c", "core.fsync=none", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                "worktree", "add", "-q", "--detach", str(tree), sha)
         try:
             result = subprocess.run(cmd.replace("{sha}", sha).replace("{tree}", str(tree)), shell=True,
                                     capture_output=True, text=True)
         finally:
             if "{tree}" in cmd:
-                subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tree)],
-                               capture_output=True)
+                _fast_remove_worktree(repo, tree)
     output = result.stdout + result.stderr
     verdict = {0: PASS, 1: FAIL}.get(result.returncode, NONE)
     # Every check's own words go to the job log: run 47461419992 (944edb5383c) said only "No verdict" after 30 min

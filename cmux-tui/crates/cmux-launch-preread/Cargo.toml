@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "The login-time pre-read of cmux NEXT (app.backgroundReady = warmAtLogin, off by default): reads the app's executable and frameworks once into the page cache, bounded by bytes and wall time, and exits. std and libc only"
 
+[lib]
+doctest = false
+
 [lints]
 workspace = true
 

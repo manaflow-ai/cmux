@@ -838,6 +838,30 @@ def main(argv: list[str] | None = None) -> int:
     if base is None:
         parent = git(root, "rev-parse", "--verify", "-q", "HEAD^1")
         base = parent.stdout.strip() if parent.returncode == 0 else None
+
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    prism_cache = None
+    try:
+        import persisted_formats_prism_cache as prism_cache  # noqa: PLC0415
+
+        prism_sock = prism_cache.resolve_prism_socket()
+        if prism_sock:
+            prism_digest, prism_meta = prism_cache.compute_ac_key(
+                root=root,
+                base=base,
+                script_paths=[Path(__file__).resolve()],
+            )
+            if prism_digest and prism_meta is not None:
+                if prism_cache.ac_get_verdict(prism_sock, prism_digest, prism_meta) is not None:
+                    print(f"persisted-formats: ok (base {base or 'none'})")
+                    return 0
+    except Exception:
+        prism_sock = ""
+        prism_digest = None
+        prism_meta = None
+
     errors = check(root, base)
     for error in errors:
         print(f"persisted-formats: {error}", file=sys.stderr)
@@ -845,6 +869,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"persisted-formats: {len(errors)} problem(s); see {REGISTRY}'s and {APP_REGISTRY}'s headers",
               file=sys.stderr)
         return 1
+    if prism_cache is not None and prism_sock and prism_digest and prism_meta is not None:
+        try:
+            prism_cache.ac_put_verdict(prism_sock, prism_digest, prism_meta)
+        except Exception:
+            pass
     print(f"persisted-formats: ok (base {base or 'none'})")
     return 0
 

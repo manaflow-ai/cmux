@@ -3,6 +3,7 @@ import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 
 const ACTIVE_CLASS = "is-shimmer-active";
 const CONTINUOUS_CLASS = "is-shimmer-continuous";
+const NOOP = () => {};
 const SHIMMER_ROOT_ATTRIBUTES = [
   "data-reduced-motion",
   "data-status-indicators",
@@ -39,6 +40,11 @@ function subscribeEnvironment(
   if (!env) {
     const listeners = new Set<() => void>();
     const notify = () => {
+      if (listeners.size === 0) return;
+      if (listeners.size === 1) {
+        listeners.values().next().value!();
+        return;
+      }
       for (const listener of listeners) listener();
     };
     const reducedMotion = getMediaQuery(REDUCED_MOTION_QUERY, window);
@@ -78,13 +84,16 @@ function observeVisibility(element: HTMLElement, onVisible: (visible: boolean) =
   const Observer = document.defaultView?.IntersectionObserver;
   if (!Observer) {
     onVisible(true);
-    return () => {};
+    return NOOP;
   }
   let shared = observers.get(document);
   if (!shared) {
     const targets = new Map<Element, (visible: boolean) => void>();
     const observer = new Observer((entries) => {
-      for (const entry of entries) targets.get(entry.target)?.(entry.isIntersecting);
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
+        targets.get(entry.target)?.(entry.isIntersecting);
+      }
     });
     shared = { observer, targets };
     observers.set(document, shared);
@@ -125,7 +134,7 @@ export function startShimmerCadence(element: HTMLElement, cadence = DEFAULT_SHIM
   if (cadence !== DEFAULT_SHIMMER_CADENCE) element.style.setProperty("--cv-shimmer-sweep-duration", `${sweepMs}ms`);
   const document = element.ownerDocument;
   const window = document.defaultView;
-  if (!window) return () => {};
+  if (!window) return NOOP;
   const root = document.documentElement;
   let visible = false;
   let running = false;

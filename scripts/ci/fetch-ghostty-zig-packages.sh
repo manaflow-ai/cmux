@@ -285,12 +285,20 @@ seed() {
   seed_pid=""
 }
 
+ghostty_zig_prism="$script_dir/ghostty_zig_pkgs_prism_cache.py"
+if [[ -n "$cache" && -f "$ghostty_zig_prism" ]] && command -v python3 >/dev/null 2>&1; then
+  python3 -I "$ghostty_zig_prism" restore --source-dir "$PWD" --zig-cache "$cache" >/dev/null 2>&1 || true
+fi
+
 attempt=1 stalls=0
 while :; do
   seed
   status=0
   fetch_once || status=$?
   if (( status == 0 )); then
+    if [[ -n "$cache" && -f "$ghostty_zig_prism" ]] && command -v python3 >/dev/null 2>&1; then
+      python3 -I "$ghostty_zig_prism" store --source-dir "$PWD" --zig-cache "$cache" >/dev/null 2>&1 || true
+    fi
     echo "fetched the Zig packages of $source_dir (attempt $attempt)"
     exit 0
   fi

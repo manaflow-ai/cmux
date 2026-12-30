@@ -222,6 +222,29 @@ class GlaedaFloor(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("below 30 GiB", reason)
 
+    def test_tick_overlaps_heads_runs_and_runner_alive(self) -> None:
+        import threading
+        from unittest import mock
+
+        barrier = threading.Barrier(3, timeout=5.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "state"
+            runner_dir = Path(tmp) / "runner"
+            log_path = Path(tmp) / "builder.log"
+            with mock.patch.object(nb, "STATE_DIR", state_dir), \
+                    mock.patch.object(nb, "RUNNER_DIR", runner_dir), \
+                    mock.patch.object(nb, "LOG_PATH", log_path), \
+                    mock.patch.object(nb, "_heads", side_effect=lambda: (barrier.wait(), {"nightly-next": "a" * 40})[1]), \
+                    mock.patch.object(nb, "_runs", side_effect=lambda: (barrier.wait(), [])[1]), \
+                    mock.patch.object(nb, "_runner_alive", side_effect=lambda: (barrier.wait(), True)[1]), \
+                    mock.patch.object(nb, "_free_bytes", return_value=100 * GIB), \
+                    mock.patch.object(nb, "_last_jobs", return_value=[]), \
+                    mock.patch.object(nb, "_notify"):
+                state = nb.tick()
+        self.assertEqual(state["status"], "ok")
+        self.assertTrue(state["runner_alive"])
+        self.assertEqual(state["heads"], {"nightly-next": "a" * 40})
+
 
 if __name__ == "__main__":
     unittest.main()

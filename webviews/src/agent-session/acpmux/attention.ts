@@ -24,6 +24,7 @@ export const ATTENTION_IDLE_MS = 2 * 60_000;
 const INPUTS = ["pointermove", "pointerdown", "wheel", "keydown", "touchstart"] as const;
 const CAPTURE_PASSIVE: AddEventListenerOptions = { capture: true, passive: true };
 const CAPTURE_ONLY: EventListenerOptions = { capture: true };
+const EMPTY_EVENT = {} as Partial<PointerEvent>;
 const DEFAULT_TIMERS = {
   // timeout: reader attention idle timer; hibernates while hidden.
   set: (fn: () => void, ms: number) => setTimeout(fn, ms),
@@ -68,7 +69,11 @@ export function createAttention(
   let listenersSnapshot: (() => void)[] | null = null;
   const changed = () => {
     if (listeners.size === 0) return;
-    listenersSnapshot ??= Array.from(listeners);
+    if (listeners.size === 1) {
+      listeners.values().next().value!();
+      return;
+    }
+    if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
     const snapshot = listenersSnapshot;
     for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   };
@@ -102,7 +107,7 @@ export function createAttention(
   let screenX = NaN;
   let screenY = NaN;
   const pointer = (event?: Event) => {
-    const e = (event ?? {}) as Partial<PointerEvent>;
+    const e = (event ?? EMPTY_EVENT) as Partial<PointerEvent>;
     if (e.pointerType !== undefined && e.pointerType !== "" && e.pointerType !== "mouse") return input();
     const inPage = e.clientX === clientX && e.clientY === clientY;
     const onScreen = e.screenX === screenX && e.screenY === screenY && (screenX !== 0 || screenY !== 0);

@@ -83,6 +83,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 import urllib.error
@@ -144,10 +145,12 @@ FETCH_WAIT_SECONDS = 420
 DETACHED: list[subprocess.Popen] = []
 
 
-def tree_bytes(root: Path) -> int:
+def _subtree_bytes(path_str: str, stop: threading.Event | None = None, limit: int | None = None) -> int:
     total = 0
-    stack = [str(root)]
+    stack = [path_str]
     while stack:
+        if stop is not None and stop.is_set():
+            return total
         current = stack.pop()
         try:
             with os.scandir(current) as it:
@@ -158,8 +161,77 @@ def tree_bytes(root: Path) -> int:
                         stack.append(entry.path)
                     else:
                         total += entry.stat(follow_symlinks=False).st_size
+                        if limit is not None and total > limit:
+                            if stop is not None:
+                                stop.set()
+                            return total
         except OSError:
             continue
+    return total
+
+
+def tree_bytes(
+    root: Path,
+    *,
+    limit: int | None = None,
+    skip_top: frozenset[str] | set[str] | None = None,
+) -> int:
+    total = 0
+    top_dirs: list[str] = []
+    try:
+        with os.scandir(root) as it:
+            for entry in it:
+                if skip_top and entry.name in skip_top:
+                    continue
+                if entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    top_dirs.append(entry.path)
+                else:
+                    total += entry.stat(follow_symlinks=False).st_size
+                    if limit is not None and total > limit:
+                        return total
+    except OSError:
+        return total
+    if not top_dirs:
+        return total
+    # Expand one level down when root has few top-level dirs (e.g. DerivedData/Build)
+    # so parallel workers split Build/Intermediates.noindex and Build/Products cleanly.
+    work_dirs: list[str] = []
+    if len(top_dirs) < 4:
+        for d in top_dirs:
+            try:
+                with os.scandir(d) as it:
+                    for entry in it:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            work_dirs.append(entry.path)
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                            if limit is not None and total > limit:
+                                return total
+            except OSError:
+                continue
+    else:
+        work_dirs = top_dirs
+    if not work_dirs:
+        return total
+    workers = min(8, os.cpu_count() or 1, len(work_dirs))
+    if workers < 2:
+        for d in work_dirs:
+            rem = None if limit is None else max(0, limit - total)
+            total += _subtree_bytes(d, None, rem)
+            if limit is not None and total > limit:
+                return total
+        return total
+    stop = threading.Event() if limit is not None else None
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(_subtree_bytes, d, stop, limit) for d in work_dirs]
+        for fut in futs:
+            total += fut.result()
+            if limit is not None and total > limit and stop is not None:
+                stop.set()
     return total
 
 
@@ -182,9 +254,17 @@ def record(source: Path, derived: Path) -> None:
 def prune(derived: Path) -> dict[str, object]:
     if not (derived / MANIFEST).is_file():
         return {"save": "false", "reason": "no-input-manifest"}
-    for name in UNREAD:
-        shutil.rmtree(derived / name, ignore_errors=True)
-    size = tree_bytes(derived)
+    unread_paths = [derived / name for name in UNREAD if (derived / name).exists() or (derived / name).is_symlink()]
+    if unread_paths and not hasattr(shutil.rmtree, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=len(unread_paths) + 1) as pool:
+            rm_futs = [pool.submit(shutil.rmtree, p, True) for p in unread_paths]
+            size = tree_bytes(derived, limit=MAX_RAW_BYTES, skip_top=frozenset(UNREAD))
+            for fut in rm_futs:
+                fut.result()
+    else:
+        for name in UNREAD:
+            shutil.rmtree(derived / name, ignore_errors=True)
+        size = tree_bytes(derived, limit=MAX_RAW_BYTES)
     if size > MAX_RAW_BYTES:
         return {"save": "false", "reason": "too-large", "bytes": str(size)}
     return {"save": "true", "bytes": str(size)}
@@ -465,6 +545,7 @@ def prune_local(cache: Path, spare: Path | None = None) -> None:
     """
     now = time.time()
     candidates: list[tuple[float, Path]] = []
+    over_limit: list[Path] = []
     for root in seed_caches(cache):
         entries: list[tuple[float, Path]] = []
         try:
@@ -486,9 +567,15 @@ def prune_local(cache: Path, spare: Path | None = None) -> None:
             if index < LOCAL_KEEP_LOW_DISK or entry_path == spare or entry_age <= PRUNE_GRACE_SECONDS:
                 continue
             if index >= LOCAL_KEEP:
-                shutil.rmtree(entry_path, ignore_errors=True)
+                over_limit.append(entry_path)
             else:
                 candidates.append((entry_age, entry_path))
+    if len(over_limit) > 1 and not hasattr(shutil.rmtree, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=min(4, len(over_limit))) as pool:
+            list(pool.map(lambda p: shutil.rmtree(p, ignore_errors=True), over_limit))
+    else:
+        for entry_path in over_limit:
+            shutil.rmtree(entry_path, ignore_errors=True)
     for _, entry_path in sorted(candidates, key=lambda item: item[0], reverse=True):  # oldest first, across roots
         before = free_bytes(cache)
         if before >= LOCAL_KEEP_MIN_FREE_BYTES:
@@ -710,24 +797,58 @@ def adopt(source: Path, derived: Path, exact: str, prefix: str) -> dict[str, obj
         if not manifest.is_file():
             return {"hit": "false", "reason": "seed-without-input-manifest", "key": key}
         recorded = json.loads(manifest.read_text())
-        shutil.rmtree(derived, ignore_errors=True)
+        discard: Path | None = None
+        if derived.exists() or derived.is_symlink():
+            candidate_discard = beside(derived, f".discard-{os.getpid()}")
+            if candidate_discard.exists() or candidate_discard.is_symlink():
+                shutil.rmtree(candidate_discard, ignore_errors=True)
+            try:
+                derived.rename(candidate_discard)
+                discard = candidate_discard
+            except OSError:
+                shutil.rmtree(derived, ignore_errors=True)
         staging.rename(derived)
         stashed = "local" if local else "false"
-        if not local and local_cache() is not None:
+        want_stash = not local and local_cache() is not None
+        want_defaults = sys.platform == "darwin"
+
+        def _do_stash() -> str:
             try:
                 stash(derived, key)
-                stashed = "true"
+                return "true"
             except (OSError, shutil.Error) as error:
                 # The next job downloads it again; this one is unaffected.
                 print(f"Could not keep the seed on this Mac: {error}")
-        unchanged, changed = warm.replay(source, recorded)
-        if sys.platform == "darwin":
+                return "false"
+
+        def _do_defaults() -> None:
             # Both the checkout and the extracted DerivedData have new inodes;
             # without this llbuild reruns every task whose files merely moved.
             subprocess.run(
                 ["defaults", "write", "com.apple.dt.XCBuild", "IgnoreFileSystemDeviceInodeChanges", "-bool", "YES"],
                 check=True,
             )
+
+        bg_count = int(discard is not None) + int(want_stash) + int(want_defaults)
+        try:
+            if bg_count > 0:
+                with ThreadPoolExecutor(max_workers=bg_count) as pool:
+                    f_discard = pool.submit(shutil.rmtree, discard, True) if discard is not None else None
+                    f_stash = pool.submit(_do_stash) if want_stash else None
+                    f_defaults = pool.submit(_do_defaults) if want_defaults else None
+                    unchanged, changed = warm.replay(source, recorded)
+                    if f_stash is not None:
+                        stashed = f_stash.result()
+                    if f_defaults is not None:
+                        f_defaults.result()
+                    if f_discard is not None:
+                        f_discard.result()
+                        discard = None
+            else:
+                unchanged, changed = warm.replay(source, recorded)
+        finally:
+            if discard is not None and (discard.exists() or discard.is_symlink()):
+                shutil.rmtree(discard, ignore_errors=True)
         return {
             "hit": "true",
             "key": key,

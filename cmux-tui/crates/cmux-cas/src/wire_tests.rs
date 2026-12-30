@@ -51,3 +51,43 @@ fn malformed_frames_are_refused() {
     big.extend_from_slice(&[1, 0, KIND_HAVE]);
     assert!(Frame::read_from(&mut big.as_slice()).is_err());
 }
+
+#[test]
+fn direct_encode_decode_matches_frame_codec() {
+    let ids = vec![Id([1; 32]), Id([2; 32]), Id([3; 32])];
+    let samples = vec![
+        Message::Have { version: VERSION, root: Some(Id([9; 32])), ids: ids.clone() },
+        Message::Have { version: VERSION, root: None, ids: Vec::new() },
+        Message::Want { version: VERSION, ids: ids.clone(), priority: 7 },
+        Message::Data { version: VERSION, id: Id([4; 32]), bytes: vec![0xab; 4096] },
+        Message::Nope { version: VERSION, ids: ids.clone(), kind: Some(99), reason: "nope".into() },
+        Message::Nope { version: VERSION, ids: Vec::new(), kind: None, reason: String::new() },
+        Message::Unknown { version: 2, kind: 77 },
+    ];
+    for msg in &samples {
+        let direct = msg.encode().unwrap();
+        let via_frame = msg.to_frame().encode_body().unwrap();
+        assert_eq!(direct, via_frame);
+        let dec_direct = Message::decode(&direct).unwrap();
+        let dec_frame = Message::from_frame(&Frame::decode_body(&direct).unwrap()).unwrap();
+        assert_eq!(dec_direct, dec_frame);
+        assert_eq!(&dec_direct, msg);
+    }
+    // Duplicate tag + unknown field: first occurrence wins, unknown skipped.
+    let frame = Frame {
+        version: VERSION,
+        kind: KIND_WANT,
+        fields: vec![
+            (99, vec![1, 2, 3]),
+            (tag::IDS, ids[0].0.to_vec()),
+            (tag::IDS, ids[1].0.to_vec()),
+            (tag::PRIORITY, vec![5]),
+            (tag::PRIORITY, vec![9]),
+        ],
+    };
+    let body = frame.encode_body().unwrap();
+    assert_eq!(
+        Message::decode(&body).unwrap(),
+        Message::from_frame(&Frame::decode_body(&body).unwrap()).unwrap()
+    );
+}

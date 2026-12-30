@@ -127,6 +127,11 @@ async function runHarnessInstall(
   }
 }
 
+function firstLine(text: string): string {
+  const nl = text.indexOf("\n");
+  return nl < 0 ? text : text.slice(0, nl);
+}
+
 export function HarnessesScreen({
   catalog,
   acpmux,
@@ -194,14 +199,18 @@ export function HarnessesScreen({
       return changed ? next : current;
     });
   }, [health, progress]);
-  const installed = useMemo(
-    () =>
-      catalog.harnesses
-        .filter((entry) => entry.installed && (entry.pickable || entry.unavailable))
-        .map((entry) => entry.acpmuxHarness ?? entry.id)
-        .join("\n"),
-    [catalog],
-  );
+  const installed = useMemo(() => {
+    const harnesses = catalog.harnesses;
+    let out = "";
+    for (let i = 0; i < harnesses.length; i += 1) {
+      const entry = harnesses[i]!;
+      if (entry.installed && (entry.pickable || entry.unavailable)) {
+        if (out) out += "\n";
+        out += entry.acpmuxHarness ?? entry.id;
+      }
+    }
+    return out;
+  }, [catalog]);
   useEffect(() => {
     let live = true;
     for (const id of installed ? installed.split("\n") : [])
@@ -222,13 +231,21 @@ export function HarnessesScreen({
     };
   }, [callNative, installed, checks]);
   const rows = useMemo(() => harnessRows(catalog, acpmux, health, checking), [acpmux, catalog, checking, health]);
-  const needsOf = useMemo(
-    () => Object.fromEntries(rows.flatMap((row) => (row.needs ? [[row.harness, row.needs.harness]] : []))),
-    [rows],
-  );
-  const waiting = Object.keys(progress)
-    .filter((harness) => progress[harness]?.kind === "waiting")
-    .join("\n");
+  const needsOf = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (row.needs) out[row.harness] = row.needs.harness;
+    }
+    return out;
+  }, [rows]);
+  let waiting = "";
+  for (const harness in progress) {
+    if (Object.hasOwn(progress, harness) && progress[harness]?.kind === "waiting") {
+      if (waiting) waiting += "\n";
+      waiting += harness;
+    }
+  }
   useEffect(() => {
     // A sign-in started here: checked until it lands (the row turns ready) or the wait ends.
     if (!waiting) return;
@@ -453,7 +470,7 @@ export function HarnessesScreen({
                 kind: "failed",
                 reason:
                   row.status === "unavailable" && row.detail
-                    ? row.detail.split("\n")[0]!
+                    ? firstLine(row.detail)
                     : t("harnesses.installedNotFound", { name: row.needs?.name ?? row.name }),
               }
             : finished?.kind === "done"
@@ -533,7 +550,9 @@ export function HarnessesScreen({
                     ? t("harnesses.needsAgent", { name: row.needs.name })
                     : row.needs && row.status === "signIn"
                       ? t("harnesses.signInFirst", { name: row.needs.name })
-                      : (row.detail?.split("\n")[0] ?? t(STATUS[row.status]));
+                      : row.detail !== undefined
+                        ? firstLine(row.detail)
+                        : t(STATUS[row.status]);
           return (
             <li
               key={row.harness}

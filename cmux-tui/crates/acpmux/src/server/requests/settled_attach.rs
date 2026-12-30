@@ -20,23 +20,67 @@ use crate::hub::settled_view::{SettledKey, SettledView};
 /// The saved view an attach asking `settled` may answer with, before it waits for any log.
 /// Runs off the runtime's workers so a cold disk read of `settled-view.json` never blocks other
 /// connections.
-pub(super) fn saved(
-    hub: &Hub,
-    session: &crate::hub::Session,
+pub(super) async fn saved(
+    hub: &Arc<Hub>,
+    session: &Arc<crate::hub::Session>,
     params: &Value,
 ) -> Option<(SettledKey, Option<SettledView>)> {
     if params.get("settled") != Some(&Value::Bool(true)) {
         return None;
     }
     let key = SettledKey::of_attach(params)?;
-    let view = crate::qos::off_worker(|| {
-        hub.settled_view(session).filter(|view| view.answers(session, &key))
-    });
+    let (hub, session, check_key) = (Arc::clone(hub), Arc::clone(session), key.clone());
+    let view = tokio::task::spawn_blocking(move || {
+        hub.settled_view(&session).filter(|view| view.answers(&session, &check_key))
+    })
+    .await
+    .ok()
+    .flatten();
     Some((key, view))
 }
 
+/// The reply from `view` on the blocking pool, so a saturated blocking pool never detaches a
+/// runtime worker core (`block_in_place`).
+pub(super) async fn reply(
+    hub: &Arc<Hub>,
+    conn: &Arc<Conn>,
+    s: &Arc<crate::hub::Session>,
+    view: SettledView,
+) -> Result<Option<Value>, RpcError> {
+    let (hub, conn, s) = (Arc::clone(hub), Arc::clone(conn), Arc::clone(s));
+    tokio::task::spawn_blocking(move || reply_blocking(&hub, &conn, &s, view))
+        .await
+        .map_err(|e| RpcError::internal(format!("settled attach task failed: {e}")))?
+}
+
+/// Reads an attach page and its turn opener on the blocking pool without holding a runtime worker.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn read_attach_page(
+    hub: &Arc<Hub>,
+    session_id: String,
+    after: u64,
+    before: Option<u64>,
+    limit: usize,
+    max_bytes: Option<usize>,
+    newest: bool,
+    page_filter: crate::hub::EventFilter,
+    hidden: bool,
+) -> Result<(crate::hub::EventPage, Option<Value>), RpcError> {
+    let hub = Arc::clone(hub);
+    tokio::task::spawn_blocking(move || {
+        let read =
+            || hub.events_page(&session_id, after, before, limit, max_bytes, newest, &page_filter);
+        let page = if hidden { read() } else { crate::qos::on_screen(read) }?;
+        let opener = turn_opener::turn_opener(&hub, &session_id, &page);
+        anyhow::Ok((page, opener))
+    })
+    .await
+    .map_err(|e| RpcError::internal(format!("attach page task failed: {e}")))?
+    .map_err(|e| RpcError::internal(e.to_string()))
+}
+
 /// The reply from `view`, or none when more was logged since it than one page holds.
-pub(super) fn reply(
+fn reply_blocking(
     hub: &Arc<Hub>,
     conn: &Conn,
     s: &crate::hub::Session,
