@@ -11,6 +11,7 @@
 import { Button } from "../../../ui/Button";
 import { ConnectPill } from "../../shared/connect/ConnectPill";
 import { focusRoute } from "../../../ui/focusRoute";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { CONNECT_STATUS_KEY, expiryStatus, type ConnectStatus } from "../../shared/connect/connectStatus";
 import { useConnectStrings } from "../../shared/connect/strings";
 import { useSignInStrings } from "../../shared/signIn/strings";
@@ -202,8 +203,10 @@ export function AllConnections({
     if (action.to) return void router.history.push(sectionHref(action.to));
     // An app is managed in its tile right below: bring it into view and onto its first control.
     const tile = document.querySelector<HTMLElement>(`[data-connections-entry="${action.entry}"]`);
-    tile?.scrollIntoView({ block: "nearest" });
-    focusRoute(tile?.querySelector<HTMLElement>("button, input"), "person", "All connections Manage: the app's tile");
+    if (tile && !isPageHidden(tile.ownerDocument)) {
+      tile.scrollIntoView?.({ block: "nearest" });
+      focusRoute(tile.querySelector<HTMLElement>("button, input"), "person", "All connections Manage: the app's tile");
+    }
   };
   const label = (name: "manage" | "reconnect" | "enable") => strings.t(`connect.action.${name}`);
   return (

@@ -37,6 +37,9 @@ use std::borrow::Cow;
 
 #[path = "compact_archive.rs"]
 mod compact_archive;
+#[path = "compact_lines.rs"]
+mod compact_lines;
+use compact_lines::{StreamEventLine, ToolNoteLine};
 
 /// The record of a log's compaction, beside its segments.
 pub const MARKER: &str = "compacted.json";
@@ -291,7 +294,7 @@ impl LocalStore {
             // the ones the pass last kept, so the next init here is kept whole. A reader finds a
             // left-out section in the nearest earlier init that has it; comparing across the gap
             // would point it at the cold segment's, which may differ.
-            if last_index.is_some_and(|last: u32| index != last + 1) {
+            if last_index.is_some_and(|last: u32| index != last.saturating_add(1)) {
                 timing.init = Default::default();
             }
             last_index = Some(index);
@@ -315,14 +318,20 @@ impl LocalStore {
                 if reader.read_until(b'\n', &mut line)? == 0 {
                     break;
                 }
-                staged.stats.bytes_before += line.len() as u64;
+                staged.stats.bytes_before = staged
+                    .stats
+                    .bytes_before
+                    .saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
                 if let Some(seq) = record_seq(&line) {
                     staged.last_seq = staged.last_seq.max(seq);
                 }
                 if let Some(after) = cut {
                     // A line whose seq does not read stays, as compaction keeps it.
                     if record_seq(&line).is_none_or(|seq| seq <= after) {
-                        staged.stats.bytes_after += line.len() as u64;
+                        staged.stats.bytes_after = staged
+                            .stats
+                            .bytes_after
+                            .saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
                         if let Some(out) = out.as_mut() {
                             out.write_all(&line)?;
                         }
@@ -338,7 +347,10 @@ impl LocalStore {
                     compact_line(&line, &mut timing, &mut staged.stats)
                 };
                 if let Some(record) = kept {
-                    staged.stats.bytes_after += record.len() as u64;
+                    staged.stats.bytes_after = staged
+                        .stats
+                        .bytes_after
+                        .saturating_add(u64::try_from(record.len()).unwrap_or(u64::MAX));
                     if let Some(out) = out.as_mut() {
                         out.write_all(&record)?;
                     }
@@ -445,7 +457,7 @@ impl LocalStore {
             // bumps the log's count before the first rename and after the last, under this lock
             // (`store/log_bytes.rs`): a read between two equal counts saw no line change. A pass
             // that changed no line leaves it.
-            let changes = staged.stats.dropped + staged.stats.trimmed > 0
+            let changes = staged.stats.dropped.saturating_add(staged.stats.trimmed) > 0
                 || staged.stats.bytes_before != staged.stats.bytes_after;
             if changes {
                 self.bump_stamp_locked(id, &mut writers, 1)?;
@@ -562,17 +574,36 @@ struct Timing {
 }
 
 impl Timing {
-    fn keeps(&mut self, msg: &Value) -> bool {
-        if msg.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+    fn keeps_parts(&mut self, has_parent_tool: bool, event_type: Option<&str>) -> bool {
+        if has_parent_tool {
             return false;
         }
-        match msg.pointer("/event/type").and_then(Value::as_str) {
+        match event_type {
             Some("message_start") => {
                 self.awaiting_first_delta = true;
                 true
             }
             Some("content_block_delta") => std::mem::take(&mut self.awaiting_first_delta),
             _ => false,
+        }
+    }
+
+    fn keeps(&mut self, msg: &Value) -> bool {
+        self.keeps_parts(
+            msg.get("parent_tool_use_id").is_some_and(|p| !p.is_null()),
+            msg.pointer("/event/type").and_then(Value::as_str),
+        )
+    }
+
+    fn keeps_stream_line(&mut self, line: &[u8]) -> bool {
+        match serde_json::from_slice::<StreamEventLine<'_>>(line) {
+            Ok(parsed) => self.keeps_parts(
+                parsed.msg.parent_tool_use_id.is_some(),
+                parsed.msg.event.as_ref().and_then(|e| e.event_type.as_deref()),
+            ),
+            Err(_) => {
+                serde_json::from_slice::<EventRecord>(line).map_or(true, |r| self.keeps(&r.msg))
+            }
         }
     }
 }
@@ -583,17 +614,14 @@ fn compact_line<'a>(
     timing: &mut Timing,
     stats: &mut Compaction,
 ) -> Option<Cow<'a, [u8]>> {
-    let kind = record_kind(line).unwrap_or_default();
+    let (_, dir, kind) = log_line::line_head_parts(line);
+    let kind = kind.unwrap_or_default();
     let raw = kind.starts_with(b"claude.") || kind.starts_with(b"codex.");
-    if kind == b"claude.stream_event" && record_dir(line) == Some(b"in") {
-        let keep =
-            serde_json::from_slice::<EventRecord>(line).map_or(true, |r| timing.keeps(&r.msg));
-        if !keep {
-            stats.dropped += 1;
-            return None;
-        }
+    if kind == b"claude.stream_event" && dir == Some(b"in") && !timing.keeps_stream_line(line) {
+        stats.dropped = stats.dropped.saturating_add(1);
+        return None;
     }
-    if let Some(kept) = leave_out_unread(line, kind, timing, stats) {
+    if let Some(kept) = leave_out_unread(line, dir, kind, timing, stats) {
         return kept;
     }
     if line.len() > LONG
@@ -603,7 +631,7 @@ fn compact_line<'a>(
         && let Ok(mut out) = serde_json::to_vec(&record)
     {
         out.push(b'\n');
-        stats.trimmed += 1;
+        stats.trimmed = stats.trimmed.saturating_add(1);
         return Some(Cow::Owned(out));
     }
     Some(Cow::Borrowed(line))
@@ -616,8 +644,9 @@ fn drop_unread<'a>(
     timing: &mut Timing,
     stats: &mut Compaction,
 ) -> Option<Cow<'a, [u8]>> {
-    let kind = record_kind(line).unwrap_or_default();
-    leave_out_unread(line, kind, timing, stats).unwrap_or(Some(Cow::Borrowed(line)))
+    let (_, dir, kind) = log_line::line_head_parts(line);
+    let kind = kind.unwrap_or_default();
+    leave_out_unread(line, dir, kind, timing, stats).unwrap_or(Some(Cow::Borrowed(line)))
 }
 
 /// What becomes of a line the tap no longer logs as it is, as no reader takes it back
@@ -627,18 +656,46 @@ fn drop_unread<'a>(
 /// other line.
 fn leave_out_unread<'a>(
     line: &'a [u8],
+    dir: Option<&[u8]>,
     kind: &[u8],
     timing: &mut Timing,
     stats: &mut Compaction,
 ) -> Option<Option<Cow<'a, [u8]>>> {
-    let in_dir = record_dir(line) == Some(b"in");
+    let in_dir = dir == Some(b"in");
     // The live log's open tool calls, as the tap tracks them.
-    if in_dir
-        && matches!(kind, b"tool_call" | b"tool_call_update")
-        && let Ok(record) = serde_json::from_slice::<EventRecord>(line)
-        && record.msg.pointer("/params/_meta/acpmux/subagent").is_none()
-    {
-        note_open_tool(&mut timing.unclosed_tools, record.msg.pointer("/params/update"));
+    if in_dir && matches!(kind, b"tool_call" | b"tool_call_update") {
+        match serde_json::from_slice::<ToolNoteLine<'_>>(line) {
+            Ok(parsed) => {
+                if let Some(params) = parsed.msg.params
+                    && !params.meta.and_then(|m| m.acpmux).is_some_and(|a| a.subagent)
+                    && let Some(update) = params.update
+                    && let Some(id) = update.tool_call_id
+                {
+                    match update.status.as_deref() {
+                        Some("completed" | "failed") => {
+                            timing.unclosed_tools.remove(id.as_ref());
+                        }
+                        Some(_) => {
+                            timing.unclosed_tools.insert(id.into_owned());
+                        }
+                        None if update.session_update.as_deref() == Some("tool_call") => {
+                            timing.unclosed_tools.insert(id.into_owned());
+                        }
+                        None => {}
+                    }
+                }
+            }
+            Err(_) => {
+                if let Ok(record) = serde_json::from_slice::<EventRecord>(line)
+                    && record.msg.pointer("/params/_meta/acpmux/subagent").is_none()
+                {
+                    note_open_tool(
+                        &mut timing.unclosed_tools,
+                        record.msg.pointer("/params/update"),
+                    );
+                }
+            }
+        }
     }
     let replay = std::str::from_utf8(kind).is_ok_and(crate::unread_records::unread_replay);
     if replay {
@@ -651,11 +708,11 @@ fn leave_out_unread<'a>(
             record.msg = kept;
             if let Ok(mut out) = serde_json::to_vec(&record) {
                 out.push(b'\n');
-                stats.trimmed += 1;
+                stats.trimmed = stats.trimmed.saturating_add(1);
                 return Some(Some(Cow::Owned(out)));
             }
         }
-        stats.dropped += 1;
+        stats.dropped = stats.dropped.saturating_add(1);
         return Some(None);
     }
     let unread = kind == crate::unread_records::THINKING_TICK.as_bytes()
@@ -670,7 +727,7 @@ fn leave_out_unread<'a>(
                 }
             }));
     if unread {
-        stats.dropped += 1;
+        stats.dropped = stats.dropped.saturating_add(1);
         return Some(None);
     }
     // Claude's `system/init`, logged whole at every turn before the tap left out the sections
@@ -691,7 +748,7 @@ fn leave_out_unread<'a>(
             }
             if let Ok(mut out) = serde_json::to_vec(&record) {
                 out.push(b'\n');
-                stats.trimmed += 1;
+                stats.trimmed = stats.trimmed.saturating_add(1);
                 return Some(Some(Cow::Owned(out)));
             }
         }
@@ -708,14 +765,14 @@ fn leave_out_unread<'a>(
         && let Ok(mut out) = serde_json::to_vec(&record)
     {
         out.push(b'\n');
-        stats.trimmed += 1;
+        stats.trimmed = stats.trimmed.saturating_add(1);
         return Some(Some(Cow::Owned(out)));
     }
     // A prompt's bodies, logged before the tap left them out (`leave_out_prompt_bodies`): the
     // transcript takes the prompt back from the harness's echo, so the copy here is unread.
     if line.len() > crate::claude_stdio::PROMPT_BODY_KEPT_UNDER
         && matches!(kind, b"session/prompt" | b"_session/steering" | b"claude.stdin")
-        && record_dir(line) == Some(b"out")
+        && dir == Some(b"out")
         && let Ok(mut record) = serde_json::from_slice::<EventRecord>(line)
     {
         let before = record.msg.clone();
@@ -724,7 +781,7 @@ fn leave_out_unread<'a>(
             && let Ok(mut out) = serde_json::to_vec(&record)
         {
             out.push(b'\n');
-            stats.trimmed += 1;
+            stats.trimmed = stats.trimmed.saturating_add(1);
             return Some(Some(Cow::Owned(out)));
         }
     }
@@ -791,7 +848,7 @@ impl ReadBackFolder for FallbackReadBack {
                     | "turn_result"
             )
         {
-            self.rows += 1;
+            self.rows = self.rows.saturating_add(1);
             for &b in line {
                 self.digest ^= u64::from(b);
                 self.digest = self.digest.wrapping_mul(0x0100_0000_01b3);
@@ -833,9 +890,9 @@ fn cut_long_strings(value: &mut Value) -> bool {
         Value::String(text) if text.len() > LONG => {
             let mut cut = KEPT;
             while !text.is_char_boundary(cut) {
-                cut -= 1;
+                cut = cut.saturating_sub(1);
             }
-            let removed = text.len() - cut;
+            let removed = text.len().saturating_sub(cut);
             text.truncate(cut);
             text.push_str(&format!("… [{removed} bytes removed by log retention]"));
             true

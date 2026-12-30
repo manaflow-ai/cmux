@@ -98,32 +98,34 @@ fn pattern_bytes(idx: usize) -> &'static [u8] {
     }
 }
 
+const INSTRUCTIONS_MASK: u32 = (1u32 << INSTRUCTIONS.len()).wrapping_sub(1);
+
 #[allow(
     clippy::indexing_slicing,
     reason = "compile-time const table construction over fixed-size ASCII pattern arrays"
 )]
-const fn build_anchor_table(delta: usize) -> [u32; 128] {
-    let mut table = [0u32; 128];
+const fn build_anchor_table(delta: usize) -> [u32; 256] {
+    let mut table = [0u32; 256];
     let mut idx = 0usize;
     while idx < TOTAL_PATTERNS {
         let pat = if idx < INSTRUCTIONS.len() {
             INSTRUCTIONS[idx].as_bytes()
         } else {
-            SECRET_PATHS[idx - INSTRUCTIONS.len()].as_bytes()
+            SECRET_PATHS[idx.saturating_sub(INSTRUCTIONS.len())].as_bytes()
         };
-        let b = pat[ANCHOR_OFFSETS[idx] + delta];
+        let b = pat[ANCHOR_OFFSETS[idx].saturating_add(delta)];
         let bit = 1u32 << idx;
         table[b as usize] |= bit;
         if b >= b'a' && b <= b'z' {
-            table[(b - 32) as usize] |= bit;
+            table[b.saturating_sub(32) as usize] |= bit;
         }
-        idx += 1;
+        idx = idx.saturating_add(1);
     }
     table
 }
 
-const ANCHOR_B0: [u32; 128] = build_anchor_table(0);
-const ANCHOR_B1: [u32; 128] = build_anchor_table(1);
+const ANCHOR_B0: [u32; 256] = build_anchor_table(0);
+const ANCHOR_B1: [u32; 256] = build_anchor_table(1);
 
 fn hidden(c: char) -> bool {
     matches!(c,
@@ -157,10 +159,10 @@ impl ScreenState {
             m0 = ANCHOR_B0.get(usize::from(b1)).copied().unwrap_or(0);
             if cand != 0 {
                 cand &= remaining & !hit_in_text;
-                let pos = idx_next - 1;
+                let pos = idx_next.saturating_sub(1);
                 while cand != 0 {
                     let pat_idx = cand.trailing_zeros() as usize;
-                    cand &= cand - 1;
+                    cand &= cand.wrapping_sub(1);
                     let pat = pattern_bytes(pat_idx);
                     let Some(&off) = ANCHOR_OFFSETS.get(pat_idx) else {
                         continue;
@@ -179,10 +181,10 @@ impl ScreenState {
             return;
         }
         self.matched |= hit_in_text;
-        let mut inst_bits = hit_in_text & ((1u32 << INSTRUCTIONS.len()) - 1);
+        let mut inst_bits = hit_in_text & INSTRUCTIONS_MASK;
         while inst_bits != 0 {
             let idx = inst_bits.trailing_zeros() as usize;
-            inst_bits &= inst_bits - 1;
+            inst_bits &= inst_bits.wrapping_sub(1);
             if let Some(&p) = INSTRUCTIONS.get(idx) {
                 self.flags.push(Flag::Instruction(p.to_owned()));
             }
@@ -190,7 +192,7 @@ impl ScreenState {
         let mut secret_bits = hit_in_text >> INSTRUCTIONS.len();
         while secret_bits != 0 {
             let idx = secret_bits.trailing_zeros() as usize;
-            secret_bits &= secret_bits - 1;
+            secret_bits &= secret_bits.wrapping_sub(1);
             if let Some(&p) = SECRET_PATHS.get(idx) {
                 self.flags.push(Flag::SecretPath(p.to_owned()));
             }
@@ -199,7 +201,7 @@ impl ScreenState {
 
     fn visit_text(&mut self, text: &str) {
         if text.is_ascii() {
-            self.total_chars += text.len();
+            self.total_chars = self.total_chars.saturating_add(text.len());
             self.scan_bytes(text.as_bytes());
             return;
         }
@@ -210,7 +212,7 @@ impl ScreenState {
             self.lower_scratch.reserve(text.len());
         }
         for c in text.chars() {
-            self.total_chars += 1;
+            self.total_chars = self.total_chars.saturating_add(1);
             if !self.has_hidden && !found_hidden && hidden(c) {
                 found_hidden = true;
             }

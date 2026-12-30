@@ -1,4 +1,5 @@
 @testable import CmuxNextApp
+import CmuxNextAgentPane
 import CmuxNextDesign
 import CmuxNextDesignTokens
 import Foundation

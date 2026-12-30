@@ -268,7 +268,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     cloud ? `${c.id}:${c.credentialInstance ?? ""}:${c.keyRevision ?? ""}` : c.id;
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   useLayoutEffect(() => {
-    if (reveal && !family) revealRow(section.current);
+    if (reveal && !family) return revealRow(section.current);
   }, [reveal, family, open]);
   if (available && handled !== request && !locked) {
     setHandled(request);

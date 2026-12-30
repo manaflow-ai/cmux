@@ -22,6 +22,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import plistlib
 import shutil
@@ -243,6 +244,40 @@ def detach_mount(mount: Path, attempts: int = 5, base_delay: float = 0.5, runner
     return False
 
 
+
+def download_cached_dmg(url: str, dest: Path) -> None:
+    """Download an immutable versioned NIGHTLY DMG, reusing $CI_SHARED_CACHE_DIR/nightly-dmg-cache (capped at 2)."""
+    base = Path(url.split("?", 1)[0]).name
+    cache_root = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
+    if cache_root and re.fullmatch(r"[A-Za-z0-9._-]+-macos-arm64-[0-9]+\.dmg", base):
+        cache_dir = Path(cache_root) / "nightly-dmg-cache"
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            cached = cache_dir / base
+            if not (cached.is_file() and cached.stat().st_size > 0):
+                part = cache_dir / f".{base}.part.{os.getpid()}"
+                try:
+                    run(["curl", "-fsSL", "--max-time", "600", "-o", str(part), url], timeout=620)
+                    os.replace(part, cached)
+                finally:
+                    part.unlink(missing_ok=True)
+                # Keep the 2 newest DMGs, matching scripts/measure/nightly-dmg-cache.sh.
+                dmgs = sorted(cache_dir.glob("*.dmg"), key=lambda p: p.stat().st_mtime, reverse=True)
+                for old in dmgs[2:]:
+                    old.unlink(missing_ok=True)
+            else:
+                os.utime(cached, None)
+                print(f"{MARK}: dmg cache hit {cached}", flush=True)
+            # Prefer O(1) APFS clone on macOS, falling back to regular copy.
+            cp = subprocess.run(["cp", "-c", str(cached), str(dest)], capture_output=True)
+            if cp.returncode != 0:
+                shutil.copy2(cached, dest)
+            return
+        except OSError:
+            pass
+    run(["curl", "-fsSL", "--max-time", "600", "-o", str(dest), url], timeout=620)
+
+
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="mac-screen-replay-"))
     status, launcher, owned_pid, mounted, selected = 1, None, None, False, {}
@@ -252,7 +287,7 @@ def main() -> int:
         launch = module("accounts_nightly_launch", ROOT / "scripts/measure/accounts-nightly-launch.py")
         run(["curl", "-fsSL", "--max-time", "60", "-o", str(work / "feed.xml"), FEED])
         selected = launch.pick_feed((work / "feed.xml").read_bytes(), args.get("build", ""))
-        run(["curl", "-fsSL", "--max-time", "600", "-o", str(work / "nightly.dmg"), selected["url"]], timeout=620)
+        download_cached_dmg(selected["url"], work / "nightly.dmg")
         artifact = module("nightly_artifact", ROOT / "scripts/ci/nightly_next_artifact_check.py")
         selected["sha256"] = artifact.check_dmg(work / "nightly.dmg", selected["length"], selected["signature"])
         mount = work / "mount"

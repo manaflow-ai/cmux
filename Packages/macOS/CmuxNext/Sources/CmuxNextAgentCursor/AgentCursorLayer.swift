@@ -108,7 +108,7 @@ public final class AgentCursorLayer {
 
     /// The person paused or took over: the cursor takes Computer Use's paused amber and stays.
     public var isPaused = false {
-        didSet { kite.standingAlert = isPaused ? .paused : nil }
+        didSet { if isPaused != oldValue { kite.standingAlert = isPaused ? .paused : nil } }
     }
 
     /// The pointer is on the tag (it is a link to the agent's workspace): the tag deepens.
@@ -126,14 +126,14 @@ public final class AgentCursorLayer {
     /// The target is hidden: a dot at its tab chip or column edge, no pointer.
     public var showsIndicator = false {
         didSet {
-            indicator.isHidden = !showsIndicator
-            kite.body.isHidden = showsIndicator
+            guard showsIndicator != oldValue else { return }
+            indicator.isHidden = !showsIndicator; kite.body.isHidden = showsIndicator
         }
     }
 
     /// Moves the hidden target's dot to `point`.
     func placeIndicator(at point: CGPoint) {
-        indicator.position = point
+        if indicator.position != point { indicator.position = point }
     }
 
     /// Idle hide (agent-cursor.md): one opacity animation that begins `delay` seconds from now

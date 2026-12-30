@@ -52,17 +52,19 @@ function clearDeferredPreload(): void {
 export function loadNewTab(): Promise<NewTabModules> {
   clearDeferredPreload();
   if (loaded) return Promise.resolve(loaded);
-  pending ??= importNewTab().then(
-    (modules) => {
-      loaded = modules;
-      notifyListeners();
-      return loaded;
-    },
-    (error: unknown) => {
-      pending = undefined;
-      throw error;
-    },
-  );
+  if (!pending) {
+    pending = importNewTab().then(
+      (modules) => {
+        loaded = modules;
+        notifyListeners();
+        return loaded;
+      },
+      (error: unknown) => {
+        pending = undefined;
+        throw error;
+      },
+    );
+  }
   return pending;
 }
 

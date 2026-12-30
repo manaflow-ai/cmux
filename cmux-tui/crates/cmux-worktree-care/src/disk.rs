@@ -35,12 +35,27 @@ impl Usage {
 #[cfg(unix)]
 pub fn usage(path: &Path) -> Option<Usage> {
     use std::os::unix::ffi::OsStrExt;
-    let mut bytes = path.as_os_str().as_bytes().to_vec();
-    bytes.push(0);
+    let raw = path.as_os_str().as_bytes();
+    let mut stack = [0u8; 512];
+    let mut heap = Vec::new();
+    let ptr = if raw.len() < stack.len()
+        && let Some(dst) = stack.get_mut(..raw.len())
+    {
+        dst.copy_from_slice(raw);
+        if let Some(nul) = stack.get_mut(raw.len()) {
+            *nul = 0;
+        }
+        stack.as_ptr()
+    } else {
+        heap.reserve_exact(raw.len() + 1);
+        heap.extend_from_slice(raw);
+        heap.push(0);
+        heap.as_ptr()
+    };
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
-    // SAFETY: `bytes` is NUL-terminated and outlives the call; `stat` is
-    // written by statvfs(3) before it is read.
-    let status = unsafe { libc::statvfs(bytes.as_ptr().cast(), stat.as_mut_ptr()) };
+    // SAFETY: `ptr` points to a NUL-terminated buffer (`stack` or `heap`) that outlives
+    // the call; `stat` is written by statvfs(3) before it is read.
+    let status = unsafe { libc::statvfs(ptr.cast(), stat.as_mut_ptr()) };
     if status != 0 {
         return None;
     }

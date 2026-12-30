@@ -30,6 +30,10 @@ type Gesture = Exclude<IntegrationsRun["action"], "refresh">;
 /** The id prefix of a link row (cmux-tui agent_hook_links.rs). */
 const LINK = "link-";
 
+async function runIntegrationOp(store: ReturnType<typeof useStore>, op: IntegrationsRun) {
+  return store.runIntegrations(op);
+}
+
 /** A link row's app (`claude-desktop`, `claude-code`, `codex`), or null for a hook row. */
 function linkApp(id: string): string | null {
   return id.startsWith(LINK) ? id.slice(LINK.length) : null;
@@ -181,7 +185,7 @@ export function AgentIntegrations({ focus }: { focus: string | null }) {
   const read = useRef(false);
   const refresh = useCallback(async () => {
     setState(await store.runIntegrations({ action: "refresh" }));
-  }, [store]);
+  }, [setState, store]);
   // Status is read the first time the card opens, never before: a closed card runs nothing.
   const details = useCallback(
     (node: HTMLDetailsElement | null) => {
@@ -192,36 +196,39 @@ export function AgentIntegrations({ focus }: { focus: string | null }) {
     },
     [refresh],
   );
-  const run = useCallback(
-    async (id: string, gesture: Gesture) => {
-      setBusy(id);
-      try {
-        setState(await store.runIntegrations({ action: gesture, id }));
-      } finally {
+  const run = (id: string, gesture: Gesture) => {
+    setBusy(id);
+    void runIntegrationOp(store, { action: gesture, id })
+      .then(setState)
+      .finally(() => {
         setBusy(null);
-      }
-    },
-    [store],
-  );
+      });
+  };
   const askAll = useRowState(ASK_ALL).value !== false;
   const never = neverList(useRowState(NEVER_ASK).value);
+  const neverSet = new Set(never);
   const askAllId = useId();
   const command = state?.command ?? "cmux agent hook install";
   const providers = state?.providers ?? [];
-  const links = providers.filter((entry) => linkApp(entry.id) !== null);
-  const hooks = providers.filter((entry) => linkApp(entry.id) === null);
+  const links: IntegrationRow[] = [];
+  const hooks: IntegrationRow[] = [];
+  for (let i = 0; i < providers.length; i += 1) {
+    const entry = providers[i]!;
+    if (linkApp(entry.id) !== null) links.push(entry);
+    else hooks.push(entry);
+  }
   const row = (entry: IntegrationRow) => (
     <Row
       key={entry.id}
       row={entry}
       command={command}
       busy={busy !== null}
-      onRun={(gesture) => void run(entry.id, gesture)}
+      onRun={(gesture) => run(entry.id, gesture)}
       onCopy={(text) => void store.copy(text)}
       ask={
         linkApp(entry.id) === null && !SHIMMED.has(entry.id)
           ? {
-              on: !never.includes(entry.id),
+              on: !neverSet.has(entry.id),
               disabled: !askAll,
               onToggle: (next) => void store.set(NEVER_ASK, withAsk(never, entry.id, next)),
             }

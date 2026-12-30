@@ -38,10 +38,15 @@ export function projectSetupAccess(cmux: AccountsCmux | null | undefined, accoun
   return cloudGate(signedIn, { state: "unknown", id: null, maxSize: null }) === "signIn" ? "signIn" : "open";
 }
 
+function envRank(row: CloudEnvironment): number {
+  return (row.is_default ? 0 : 2) + (row.scope === "personal" ? 0 : 1);
+}
+
 /** The Default first, then personal before team, then by name. */
 export function orderedEnvironments(environments: readonly CloudEnvironment[]): CloudEnvironment[] {
-  const rank = (row: CloudEnvironment) => (row.is_default ? 0 : 2) + (row.scope === "personal" ? 0 : 1);
-  return [...environments].sort((a, b) => rank(a) - rank(b) || compareLocale(a.name, b.name));
+  const out = environments.slice();
+  if (out.length <= 1) return out;
+  return out.sort((a, b) => envRank(a) - envRank(b) || compareLocale(a.name, b.name));
 }
 
 /** The environment to show: the one picked if it is still listed, else the Default, else the first. */

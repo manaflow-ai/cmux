@@ -75,10 +75,11 @@ impl OpenedSession {
             let whole_file = (raw_head.len() as u64) <= 2 * WINDOW;
             return Ok(Self { file, raw_head, raw_tail: None, whole_file, has_window: true });
         }
-        let mut raw_head = vec![0; WINDOW as usize];
+        let win_len = usize::try_from(WINDOW).unwrap_or(65_536);
+        let mut raw_head = vec![0; win_len];
         file.read_exact(&mut raw_head)?;
         file.seek(SeekFrom::Start(len.saturating_sub(WINDOW)))?;
-        let mut tail = vec![0; WINDOW as usize];
+        let mut tail = vec![0; win_len];
         file.read_exact(&mut tail)?;
         Ok(Self { file, raw_head, raw_tail: Some(tail), whole_file: false, has_window: true })
     }
@@ -91,7 +92,7 @@ impl OpenedSession {
         let len = file.metadata()?.len();
         let cap = usize::try_from(len.min(limit)).unwrap_or(0);
         let mut raw_head = Vec::with_capacity(cap);
-        (&mut file).take(limit + 1).read_to_end(&mut raw_head)?;
+        (&mut file).take(limit.saturating_add(1)).read_to_end(&mut raw_head)?;
         let whole_file = (raw_head.len() as u64) <= limit;
         Ok(Self { file, raw_head, raw_tail: None, whole_file, has_window: false })
     }
@@ -114,13 +115,18 @@ impl OpenedSession {
         } else if self.whole_file {
             self.raw_head.as_slice()
         } else {
-            self.raw_head.get(..(2 * WINDOW) as usize).unwrap_or(self.raw_head.as_slice())
+            let max_head = usize::try_from(2 * WINDOW).unwrap_or(usize::MAX);
+            self.raw_head.get(..max_head).unwrap_or(self.raw_head.as_slice())
         }
     }
 
     fn tail_window_slice(&self) -> Option<&[u8]> {
         let tail = self.raw_tail.as_deref()?;
-        Some(memchr::memchr(b'\n', tail).and_then(|at| tail.get(at + 1..)).unwrap_or_default())
+        Some(
+            memchr::memchr(b'\n', tail)
+                .and_then(|at| tail.get(at.saturating_add(1)..))
+                .unwrap_or_default(),
+        )
     }
 
     #[cfg(test)]
@@ -218,9 +224,10 @@ fn for_each_raw_line(
 ) -> ControlFlow<()> {
     loop {
         let (line, rest) = match memchr::memchr(b'\n', slice) {
-            Some(at) => {
-                (slice.get(..at).unwrap_or_default(), Some(slice.get(at + 1..).unwrap_or_default()))
-            }
+            Some(at) => (
+                slice.get(..at).unwrap_or_default(),
+                Some(slice.get(at.saturating_add(1)..).unwrap_or_default()),
+            ),
             None => (slice, None),
         };
         let trimmed = trim_padding(line);
@@ -286,10 +293,10 @@ pub(crate) fn trim_padding(line: &[u8]) -> &[u8] {
         if u64::from_ne_bytes(chunk) != 0 {
             break;
         }
-        start += 8;
+        start = start.saturating_add(8);
     }
     while let Some(&0) = line.get(start) {
-        start += 1;
+        start = start.saturating_add(1);
     }
     line.get(start..).unwrap_or_default()
 }
@@ -363,14 +370,14 @@ fn fold_reader(
         }
         // Fast zero-copy path: the entire line sits inside the reader buffer.
         if let Some(at) = memchr::memchr(b'\n', buf) {
-            let used = at + 1;
+            let used = at.saturating_add(1);
             if let Some(slice) = buf.get(..at)
                 && (slice.len() as u64) <= FIRST_LINE_MAX
             {
                 fold(trim_padding(slice));
             }
             reader.consume(used);
-            offset += used as u64;
+            offset = offset.saturating_add(used as u64);
             continue;
         }
 
@@ -388,20 +395,20 @@ fn fold_reader(
                 Some(at) => (at, true),
                 None => (buf.len(), false),
             };
-            if !oversized && (line.len() + take) as u64 <= FIRST_LINE_MAX {
+            if !oversized && (line.len().saturating_add(take) as u64) <= FIRST_LINE_MAX {
                 line.extend_from_slice(buf.get(..take).unwrap_or_default());
             } else {
                 oversized = true;
                 line.clear();
             }
-            let used = take + usize::from(ends);
+            let used = take.saturating_add(usize::from(ends));
             reader.consume(used);
-            consumed += used as u64;
+            consumed = consumed.saturating_add(used as u64);
             if ends {
                 break;
             }
         }
-        offset += consumed;
+        offset = offset.saturating_add(consumed);
         if !oversized {
             fold(trim_padding(&line));
         }

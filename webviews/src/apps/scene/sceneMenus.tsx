@@ -1,4 +1,5 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../ui/Menu";
 import type { NativePopupDescription, NativePopupEvent, NativePopupRow } from "../../ui/nativePopup";
 import type { SceneDispatch } from "./SceneRenderer";
@@ -156,6 +157,16 @@ export function SceneContextMenu({
   const menu = useSceneMenu(value, node, dispatch);
   const [point, setPoint] = useState<{ x: number; y: number }>();
   const target = useRef<HTMLElement | null>(null);
+  const isOpen = point !== undefined;
+  useEffect(() => {
+    if (!isOpen) return;
+    const doc = target.current?.ownerDocument ?? document;
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) setPoint(undefined);
+    }, doc);
+    if (isPageHidden(doc)) setPoint(undefined);
+    return stop;
+  }, [isOpen]);
   return (
     <Menu
       open={point !== undefined}
@@ -170,7 +181,7 @@ export function SceneContextMenu({
         data-popup-open={point ? "" : undefined}
         onContextMenu={(event) => {
           // An inner scene node owns its own context menu.
-          if (event.defaultPrevented || !menu.items.length) return;
+          if (event.defaultPrevented || !menu.items.length || isPageHidden(event.currentTarget.ownerDocument)) return;
           event.preventDefault();
           event.stopPropagation();
           target.current =
@@ -178,7 +189,14 @@ export function SceneContextMenu({
           setPoint({ x: event.clientX, y: event.clientY });
         }}
         onKeyDown={(event) => {
-          if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            isPageHidden(event.currentTarget.ownerDocument)
+          ) {
+            return;
+          }
           const isContextKey =
             event.key === "ContextMenu" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
           const isShiftF10 = event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;

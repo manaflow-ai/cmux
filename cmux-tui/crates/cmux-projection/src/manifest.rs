@@ -325,7 +325,7 @@ impl Manifest {
             return (0, &[]);
         };
         let start = folder.first_child as usize;
-        let end = start + folder.children as usize;
+        let end = start.saturating_add(folder.children as usize);
         (folder.first_child, self.entries.get(start..end).unwrap_or(&[]))
     }
 
@@ -367,7 +367,9 @@ impl Manifest {
         self.entries
             .iter()
             .filter(|entry| entry.kind == Kind::File)
-            .fold((0, 0), |(files, bytes), entry| (files + 1, bytes + entry.size))
+            .fold((0u64, 0u64), |(files, bytes), entry| {
+                (files.saturating_add(1), bytes.saturating_add(entry.size))
+            })
     }
 
     /// Bytes of the manifest before compression: what a machine's decode holds to
@@ -436,6 +438,27 @@ impl Manifest {
         &self.kept
     }
 
+    pub(crate) fn entry_mut(&mut self, index: u32) -> Option<&mut Entry> {
+        self.entries.get_mut(index as usize)
+    }
+
+    pub(crate) fn remove_hash(&mut self, index: u32) {
+        self.hashes.remove(&index);
+    }
+
+    pub(crate) fn remove_kept(&mut self, index: u32) {
+        self.kept.remove(&index);
+    }
+
+    /// A manifest from already-validated entries, kept map, and hashes map.
+    pub(crate) fn from_parts(
+        entries: Vec<Entry>,
+        kept: BTreeMap<u32, String>,
+        hashes: BTreeMap<u32, [u8; 32]>,
+    ) -> Self {
+        Self { entries, kept, hashes }
+    }
+
     /// A manifest of `entries` already laid out as [`Manifest::build`] lays them, checked as a
     /// decode checks them.
     pub(crate) fn from_entries(entries: Vec<Entry>) -> anyhow::Result<Self> {
@@ -483,7 +506,7 @@ impl Manifest {
             for (offset, (child_seen, node)) in
                 seen_slice.iter_mut().zip(children_slice.iter()).enumerate()
             {
-                let child = start + offset;
+                let child = start.saturating_add(offset);
                 anyhow::ensure!(!*child_seen, "entry {child} has two folders");
                 *child_seen = true;
                 anyhow::ensure!(node.parent as usize == index, "entry {child}'s folder disagrees");
@@ -543,12 +566,12 @@ fn entry(name: String, parent: u32, node: &mut Node) -> Entry {
 }
 
 #[inline]
-fn has_upper_or_non_ascii(name: &str) -> bool {
+pub(crate) fn has_upper_or_non_ascii(name: &str) -> bool {
     name.as_bytes().iter().any(|&byte| byte.is_ascii_uppercase() || byte >= 0x80)
 }
 
 #[inline]
-fn fold_cow(name: &str) -> Cow<'_, str> {
+pub(crate) fn fold_cow(name: &str) -> Cow<'_, str> {
     if !has_upper_or_non_ascii(name) {
         Cow::Borrowed(name)
     } else if name.is_ascii() {
@@ -558,7 +581,7 @@ fn fold_cow(name: &str) -> Cow<'_, str> {
     }
 }
 
-fn check_name(name: &str) -> anyhow::Result<()> {
+pub(crate) fn check_name(name: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         !name.is_empty()
             && name != "."

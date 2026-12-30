@@ -207,7 +207,7 @@ fn pick(sessions: Vec<Candidate>, setting: &Setting, now_ms: u64) -> Vec<Move> {
     let cooldown_ms = setting.cooldown_secs.saturating_mul(1000);
     let min_idle_ms = setting.min_idle_secs.saturating_mul(1000);
     // Kept sorted longest idle first; at most `k` long, so the pass is O(n * k).
-    let mut best: Vec<Candidate> = Vec::with_capacity(k + 1);
+    let mut best: Vec<Candidate> = Vec::with_capacity(k.saturating_add(1));
     for c in sessions {
         if c.running || c.attended || c.kept {
             continue;

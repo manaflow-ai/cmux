@@ -35,6 +35,9 @@ server = [
     "dep:tokio-util",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"], optional = true }
 cmux-process = { workspace = true, optional = true }

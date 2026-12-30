@@ -142,7 +142,7 @@ pub async fn start_pairing(
     // A 429 refused the start (nothing was made), so the same start is sent
     // again after the server's wait, within PAIRING_RATE_WAIT; the person
     // only sees one line saying it waits.
-    let deadline = tokio::time::Instant::now() + PAIRING_RATE_WAIT;
+    let deadline = tokio::time::Instant::now().checked_add(PAIRING_RATE_WAIT);
     let mut told = false;
     let response = loop {
         let response = client
@@ -155,7 +155,9 @@ pub async fn start_pairing(
             break response;
         }
         let wait = rate_wait(response.headers().get(reqwest::header::RETRY_AFTER));
-        if tokio::time::Instant::now() + wait > deadline {
+        if let Some(deadline) = deadline
+            && tokio::time::Instant::now().checked_add(wait).is_none_or(|t| t > deadline)
+        {
             return Err(RelayError::fatal(
                 // retry-prompt-ok: a rate limit the person must wait out, already waited for 2 minutes here.
                 "The server is rate-limiting pairing attempts from this network for longer than \
@@ -200,7 +202,13 @@ pub async fn start_pairing(
 }
 
 fn group_code(code: &str) -> String {
-    if code.len() >= 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.to_owned() }
+    if code.len() >= 6
+        && let (Some(a), Some(b)) = (code.get(..3), code.get(3..))
+    {
+        format!("{a} {b}")
+    } else {
+        code.to_owned()
+    }
 }
 
 fn confirm_frame(approved: bool, short_code: &str) -> String {

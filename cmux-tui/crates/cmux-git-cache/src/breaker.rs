@@ -39,7 +39,7 @@ impl Breaker {
         match *open {
             None => true,
             Some(until) if Instant::now() >= until => {
-                *open = Some(Instant::now() + self.cooldown);
+                *open = Instant::now().checked_add(self.cooldown);
                 true
             }
             Some(_) => false,
@@ -56,7 +56,7 @@ impl Breaker {
     }
 
     pub fn failed(&self) {
-        *self.state() = Some(Instant::now() + self.cooldown);
+        *self.state() = Instant::now().checked_add(self.cooldown);
     }
 
     /// Records an upstream answer's status: 502, 503 and 504 are upstream failing; any other

@@ -65,14 +65,40 @@ pub fn pending_session_reset_kind(rest: &str) -> Option<PendingSessionResetKind>
 }
 
 pub fn is_canonical_reset_uuid_v4(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 36
-        && bytes[8] == b'-'
-        && bytes[13] == b'-'
-        && bytes[18] == b'-'
-        && bytes[23] == b'-'
-        && bytes[14] == b'4'
-        && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
+    let Ok(bytes): Result<&[u8; 36], _> = value.as_bytes().try_into() else {
+        return false;
+    };
+    let [
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        b'-',
+        _,
+        _,
+        _,
+        _,
+        b'-',
+        b'4',
+        _,
+        _,
+        _,
+        b'-',
+        variant,
+        _,
+        _,
+        _,
+        b'-',
+        ..,
+    ] = *bytes
+    else {
+        return false;
+    };
+    matches!(variant, b'8' | b'9' | b'a' | b'b')
         && bytes.iter().enumerate().all(|(index, byte)| {
             matches!(index, 8 | 13 | 18 | 23) || matches!(*byte, b'0'..=b'9' | b'a'..=b'f')
         })
@@ -118,10 +144,11 @@ pub fn pending_session_reset_dirs(
         let Some(file_name) = file_name.to_str() else {
             continue;
         };
-        if !file_name.starts_with(&prefix) || !file_name.ends_with(RESET_DIR_TAIL) {
+        let Some(rest) =
+            file_name.strip_prefix(&prefix).and_then(|s| s.strip_suffix(RESET_DIR_TAIL))
+        else {
             continue;
-        }
-        let rest = &file_name[prefix.len()..file_name.len() - RESET_DIR_TAIL.len()];
+        };
         let Some(kind) = pending_session_reset_kind(rest) else {
             continue;
         };

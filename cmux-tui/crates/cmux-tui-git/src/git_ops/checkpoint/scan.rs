@@ -311,7 +311,7 @@ fn ends_with_ignore_ascii_case(haystack: &[u8], suffix: &[u8]) -> bool {
 /// Whether an untracked path is a credential file that is never stored.
 pub fn credential(path: &[u8]) -> bool {
     let name = match path.iter().rposition(|&b| b == b'/') {
-        Some(pos) => path.get(pos + 1..).unwrap_or_default(),
+        Some(pos) => path.get(pos.saturating_add(1)..).unwrap_or_default(),
         None => path,
     };
     if CREDENTIAL_NAMES.iter().any(|exact| name.eq_ignore_ascii_case(exact.as_bytes())) {
