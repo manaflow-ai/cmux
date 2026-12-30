@@ -235,12 +235,17 @@ export function SenderChip({
   const subagentId = message.lineOrigin === "subagent" && !readOnly && subagentNav ? message.sessionId : undefined;
   const listed = message.chief || message.lineOrigin === "subagent" || readOnly ? undefined : sender.sessionId;
   const notice = laneNotice(message);
-  const inboxNames =
-    notice?.kind === "inbox"
-      ? intl
-          .ListFormat(language, { type: "conjunction" })
-          .format([...new Set((notice.threads ?? []).map(({ sender }) => sender).filter(Boolean))])
-      : "";
+  let inboxNames = "";
+  if (notice?.kind === "inbox" && notice.threads && notice.threads.length > 0) {
+    const senders = new Set<string>();
+    for (let i = 0; i < notice.threads.length; i += 1) {
+      const threadSender = notice.threads[i]!.sender;
+      if (threadSender) senders.add(threadSender);
+    }
+    if (senders.size > 0) {
+      inboxNames = intl.ListFormat(language, { type: "conjunction" }).format(senders);
+    }
+  }
   // A sender the list cannot name (other machine, name shared by two chats) is asked of acpmux, as a `HOST/NAME` in a reply is (sessionRefs.ts), so the chip is always the session link (Leo, 2026-11-05: "i can't
   // click to go to these for some reason"). Chiefs, tool notices, app personas and sender batches are no one chat.
   const asks =

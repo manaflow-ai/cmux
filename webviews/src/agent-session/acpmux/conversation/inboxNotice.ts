@@ -298,24 +298,24 @@ export function inboxNotice(notice: string, provenance: Record<string, unknown>)
 /// without the broker label it came in (relayEnvelope.ts): every one is another agent's. An opened
 /// thread's sender is its `fromName`, the name alone; its `from` is the agent's words for it.
 export function inboxMessages(records: unknown[]): InboxMessage[] {
-  return records.flatMap((m): InboxMessage[] => {
-    const r = m as Record<string, unknown> | null;
-    if (!r || typeof r.text !== "string") return [];
+  const out: InboxMessage[] = [];
+  for (let i = 0; i < records.length; i += 1) {
+    const r = records[i] as Record<string, unknown> | null;
+    if (!r || typeof r.text !== "string") continue;
     const name = bareSender(text(r.from));
     const record = senderRecord(r.sender);
     const sender = senderRef(record);
-    return [
-      {
-        from: text(r.fromName) || name.name,
-        ...(sender && { sender }),
-        text: withoutRelayEnvelope(r.text),
-        ...(senderUnverified(record, name.declared) && { unverified: true as const }),
-        ...(record?.harness && { harness: record.harness }),
-        ...(typeof r.promptId === "string" && { promptId: r.promptId }),
-        ...(typeof r.at === "number" && { at: r.at }),
-      },
-    ];
-  });
+    out.push({
+      from: text(r.fromName) || name.name,
+      ...(sender && { sender }),
+      text: withoutRelayEnvelope(r.text),
+      ...(senderUnverified(record, name.declared) && { unverified: true as const }),
+      ...(record?.harness && { harness: record.harness }),
+      ...(typeof r.promptId === "string" && { promptId: r.promptId }),
+      ...(typeof r.at === "number" && { at: r.at }),
+    });
+  }
+  return out;
 }
 
 function firstLine(value: string): string {
