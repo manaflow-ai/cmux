@@ -176,7 +176,43 @@ def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
 
 
 def main(argv: list[str]) -> int:
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    prism_cache = None
+    try:
+        import workflow_runs_on_prism_cache as prism_cache  # noqa: PLC0415
+
+        prism_sock = prism_cache.resolve_prism_socket("CMUX_NO_HOSTED_RUNS_ON_NO_PRISM_CACHE")
+        if prism_sock:
+            targets = [Path(a) for a in argv] or [pools.ROOT / ".github" / "workflows"]
+            wf_jobs = pools._workflow_jobs_path()
+            script_paths = [
+                Path(__file__).resolve(),
+                Path(pools.__file__).resolve(),
+                Path(pools.gh_expressions.__file__).resolve(),
+            ]
+            if wf_jobs is not None:
+                script_paths.append(wf_jobs.resolve())
+            prism_digest, prism_meta = prism_cache.compute_ac_key(
+                scope="ci-no-hosted-runs-on",
+                targets=targets,
+                script_paths=script_paths,
+            )
+            if prism_digest and prism_meta is not None:
+                if prism_cache.ac_get_verdict(prism_sock, "ci-no-hosted-runs-on", prism_digest, prism_meta) is not None:
+                    return 0
+    except Exception:
+        prism_sock = ""
+        prism_digest = None
+        prism_meta = None
+
     found = hits(pools.workflow_files(argv))
+    if not found and prism_cache is not None and prism_sock and prism_digest and prism_meta is not None:
+        try:
+            prism_cache.ac_put_verdict(prism_sock, "ci-no-hosted-runs-on", prism_digest, prism_meta)
+        except Exception:
+            pass
     for name, job_id, labels in found:
         print(f"{name} {job_id}: runs-on can resolve to GitHub-hosted {', '.join(labels)}, which never starts in "
               "manaflow-ai. Fix: an owned label (cmux-fleet-linux-x64, a cmux-need-* label, a glaeda-* Mac, "

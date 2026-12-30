@@ -306,9 +306,44 @@ def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
         _POOL_FILES = prev_files
 
 
+def _workflow_jobs_path() -> Path | None:
+    for cand in (HELPERS / "workflow_jobs.py", ROOT / "tests" / "workflow_jobs.py"):
+        if cand.is_file():
+            return cand
+    return None
+
+
 def main(argv: list[str]) -> int:
     count = "--count" in argv
     args = [a for a in argv if a != "--count"]
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    prism_cache = None
+    if not count:
+        try:
+            import workflow_runs_on_prism_cache as prism_cache  # noqa: PLC0415
+
+            prism_sock = prism_cache.resolve_prism_socket("CMUX_RUNS_ON_POOLS_NO_PRISM_CACHE")
+            if prism_sock:
+                targets = [Path(a) for a in args] or [ROOT / ".github" / "workflows"]
+                wf_jobs = _workflow_jobs_path()
+                script_paths = [Path(__file__).resolve(), Path(gh_expressions.__file__).resolve()]
+                if wf_jobs is not None:
+                    script_paths.append(wf_jobs.resolve())
+                prism_digest, prism_meta = prism_cache.compute_ac_key(
+                    scope="ci-runs-on-pools",
+                    targets=targets,
+                    script_paths=script_paths,
+                )
+                if prism_digest and prism_meta is not None:
+                    if prism_cache.ac_get_verdict(prism_sock, "ci-runs-on-pools", prism_digest, prism_meta) is not None:
+                        return 0
+        except Exception:
+            prism_sock = ""
+            prism_digest = None
+            prism_meta = None
+
     found = hits(workflow_files(args))
     if count:
         per_file = Counter(name for name, _, _ in found)
@@ -316,6 +351,11 @@ def main(argv: list[str]) -> int:
             print(f"{n:4d} {name}")
         print(f"{len(found):4d} jobs in {len(per_file)} files")
         return 0
+    if not found and prism_cache is not None and prism_sock and prism_digest and prism_meta is not None:
+        try:
+            prism_cache.ac_put_verdict(prism_sock, "ci-runs-on-pools", prism_digest, prism_meta)
+        except Exception:
+            pass
     for name, job_id, labels in found:
         print(f"{name} {job_id}: runs-on names {', '.join(labels)} outside a fork-only branch. Fix: read "
               "fromJSON(vars.RUNNER_POOLS).<linux|linux_2..linux_32|linux_arm64|promotion|provenance> "
