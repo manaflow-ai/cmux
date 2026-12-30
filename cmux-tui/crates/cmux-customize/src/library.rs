@@ -419,11 +419,8 @@ impl Customize {
             library
                 .entries
                 .retain(|entry| entry.code.is_some() || entry.generation.is_none() || had(entry));
-            library.entries.sort_by_key(|entry| {
-                names
-                    .iter()
-                    .position(|name| name == entry.name())
-                    .map_or(0, |at| at.saturating_add(1))
+            library.entries.sort_by_key(|e| {
+                names.iter().position(|n| n == e.name()).map_or(0, |i| i.saturating_add(1))
             });
         }
         for entry in library.entries.iter_mut().filter(|entry| entry.code.is_none()) {
