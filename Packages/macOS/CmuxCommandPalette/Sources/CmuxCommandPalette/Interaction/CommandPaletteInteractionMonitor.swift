@@ -13,6 +13,7 @@ public final class CommandPaletteInteractionMonitor {
     private let notificationCenter: NotificationCenter
     private let eventSource: any CommandPaletteEventMonitorSource
     private let mainMenuProvider: () -> NSMenu?
+    private let keyWindowProvider: () -> AnyObject?
     private weak var window: AnyObject?
     private var localMouseDownMonitor: Any?
     private var windowObserverTokens: [any NSObjectProtocol] = []
@@ -25,18 +26,21 @@ public final class CommandPaletteInteractionMonitor {
         self.init(
             notificationCenter: .default,
             eventSource: AppKitCommandPaletteEventMonitorSource(),
-            mainMenuProvider: { NSApp.mainMenu }
+            mainMenuProvider: { NSApp.mainMenu },
+            keyWindowProvider: { NSApp.keyWindow }
         )
     }
 
     init(
         notificationCenter: NotificationCenter,
         eventSource: any CommandPaletteEventMonitorSource,
-        mainMenuProvider: @escaping () -> NSMenu? = { NSApp.mainMenu }
+        mainMenuProvider: @escaping () -> NSMenu? = { NSApp.mainMenu },
+        keyWindowProvider: @escaping () -> AnyObject? = { NSApp?.keyWindow }
     ) {
         self.notificationCenter = notificationCenter
         self.eventSource = eventSource
         self.mainMenuProvider = mainMenuProvider
+        self.keyWindowProvider = keyWindowProvider
     }
 
     deinit {

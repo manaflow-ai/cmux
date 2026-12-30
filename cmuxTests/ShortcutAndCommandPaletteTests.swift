@@ -691,6 +691,17 @@ final class CommandPaletteOpenShortcutConsumptionTests: XCTestCase {
         }
     }
 
+    func testAllowsEmojiPickerShortcutForPaletteTextEditing() {
+        XCTAssertFalse(
+            shouldConsumeShortcutWhileCommandPaletteVisible(
+                isCommandPaletteVisible: true,
+                normalizedFlags: [.command, .control],
+                chars: " ",
+                keyCode: 49
+            )
+        )
+    }
+
     func testAllowsSelectingToLineBoundaryForPaletteTextEditing() {
         for keyCode in [UInt16(123), UInt16(124)] {
             XCTAssertFalse(
