@@ -11,6 +11,9 @@ type GestureOp = Exclude<
   "cmux.onboarding.state" | "cmux.onboarding.focused" | "cmux.onboarding.accounts.run"
 >;
 
+const SWALLOW = () => {};
+const EMPTY_PARAMS: Record<string, never> = {};
+
 export class OnboardingStore {
   private state: OnboardingState | null;
   private readonly listeners = new Set<() => void>();
@@ -20,7 +23,7 @@ export class OnboardingStore {
   private stopped = false;
   /** Tells the host the page gained focus (back from a Sign In). */
   private readonly onFocus = (): void => {
-    void this.client?.call(OPS.focused, {}).catch(() => {});
+    void this.client?.call(OPS.focused, EMPTY_PARAMS).catch(SWALLOW);
   };
 
   constructor(
@@ -96,9 +99,9 @@ export class OnboardingStore {
   onGesture: ((op: GestureOp, before: OnboardingState | null) => void) | null = null;
 
   /** One gesture; its result comes back on the stream. */
-  call<Op extends GestureOp>(op: Op, params: OnboardingOps[Op][0] = {} as OnboardingOps[Op][0]): void {
+  call<Op extends GestureOp>(op: Op, params: OnboardingOps[Op][0] = EMPTY_PARAMS as OnboardingOps[Op][0]): void {
     this.onGesture?.(op, this.state);
-    void this.client?.call(op, params).catch(() => {});
+    void this.client?.call(op, params).catch(SWALLOW);
   }
 
   /** One in-place sign-in gesture (`cmux.onboarding.accounts.run`): the shared sign-in controller
@@ -119,6 +122,11 @@ export class OnboardingStore {
   /** The gallery and tests set a state directly. */
   set(next: OnboardingState): void {
     this.state = next;
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }

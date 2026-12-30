@@ -26,6 +26,7 @@ const OPEN_CHIP =
 const PASSES =
   ".ui-positioner, .ui-popup, [aria-haspopup], :is(.acpmux-composer-queue, .acpmux-transcript-queue, .acpmux-queue-foldbar) button";
 const SWALLOWED = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const;
+const NOOP_GUARD = { remove: () => {}, swallowing: () => false };
 
 /**
  * A chip says its menu is open and the menu is on screen: the popup it names (`aria-controls`), or,
@@ -35,8 +36,9 @@ const SWALLOWED = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] 
  * CLICK THESE BUTTONS").
  */
 function menuOnScreen(doc: Document): boolean {
-  for (const chip of doc.querySelectorAll(OPEN_CHIP)) {
-    const controls = chip.getAttribute("aria-controls");
+  const chips = doc.querySelectorAll(OPEN_CHIP);
+  for (let i = 0; i < chips.length; i += 1) {
+    const controls = chips[i]!.getAttribute("aria-controls");
     if (controls ? doc.getElementById(controls) : doc.querySelector(".ui-positioner .ui-popup")) return true;
   }
   return false;
@@ -75,7 +77,7 @@ export function installMenuPressGuard(doc: Document): () => void {
 
 function install(doc: Document): { remove(): void; swallowing(): boolean } {
   const view = doc.defaultView;
-  if (!view) return { remove: () => {}, swallowing: () => false };
+  if (!view) return NOOP_GUARD;
   let swallowing: number | null = null;
   // Decided first, on the window, while the menu is still open: the menus close on this press.
   const decide = (event: PointerEvent) => {
@@ -111,7 +113,7 @@ function install(doc: Document): { remove(): void; swallowing(): boolean } {
     view.addEventListener("pointerdown", decide, true);
     view.addEventListener("pointercancel", cancel, true);
     view.addEventListener("blur", blur);
-    for (const type of SWALLOWED) doc.body.addEventListener(type, swallow, true);
+    for (let i = 0; i < SWALLOWED.length; i += 1) doc.body.addEventListener(SWALLOWED[i]!, swallow, true);
   };
   const detach = () => {
     swallowing = null;
@@ -120,7 +122,7 @@ function install(doc: Document): { remove(): void; swallowing(): boolean } {
     view.removeEventListener("pointerdown", decide, true);
     view.removeEventListener("pointercancel", cancel, true);
     view.removeEventListener("blur", blur);
-    for (const type of SWALLOWED) doc.body.removeEventListener(type, swallow, true);
+    for (let i = 0; i < SWALLOWED.length; i += 1) doc.body.removeEventListener(SWALLOWED[i]!, swallow, true);
   };
   if (!isPageHidden(doc)) attach();
   const unsubscribe = onPageVisibilityChange((hidden) => {

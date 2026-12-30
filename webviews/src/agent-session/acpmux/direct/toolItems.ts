@@ -18,23 +18,29 @@ export function initialSession(
 /// The file changes in a tool call's content (ACP `diff` items), placed by the call's locations.
 export function toolDiffs(content: any, locations: any): AcpmuxFileDiff[] | undefined {
   if (!Array.isArray(content)) return undefined;
-  const lines = new Map<string, number>();
-  for (const location of Array.isArray(locations) ? locations : [])
-    if (
-      typeof location?.path === "string" &&
-      Number.isInteger(location.line) &&
-      location.line > 0 &&
-      !lines.has(location.path)
-    )
-      lines.set(location.path, location.line);
+  let lines: Map<string, number> | undefined;
+  if (Array.isArray(locations) && locations.length > 0) {
+    lines = new Map<string, number>();
+    for (let i = 0; i < locations.length; i += 1) {
+      const location = locations[i];
+      if (
+        typeof location?.path === "string" &&
+        Number.isInteger(location.line) &&
+        location.line > 0 &&
+        !lines.has(location.path)
+      )
+        lines.set(location.path, location.line);
+    }
+  }
   const diffs: AcpmuxFileDiff[] = [];
-  for (const item of content) {
+  for (let i = 0; i < content.length; i += 1) {
+    const item = content[i];
     if (item?.type !== "diff" || typeof item.path !== "string" || typeof item.newText !== "string") continue;
     const diff: AcpmuxFileDiff = {
       path: item.path,
       oldText: typeof item.oldText === "string" ? item.oldText : undefined,
       newText: item.newText,
-      line: lines.get(item.path),
+      line: lines?.get(item.path),
     };
     if (item.fragment === true || item._meta?.acpmux?.fragment === true) diff.fragment = true;
     const canonical = canonicalPathOf(item);
@@ -55,11 +61,16 @@ function canonicalPathOf(item: any): string | undefined {
 /// A call's locations with their canonical paths read (`canonicalPathOf`).
 function readLocations(locations: any): AcpmuxLocation[] | undefined {
   if (!Array.isArray(locations)) return undefined;
-  return locations.map((location: any) => {
-    if (!location || typeof location !== "object") return location;
-    const canonical = canonicalPathOf(location);
-    return canonical ? { ...location, canonical } : { ...location };
-  });
+  const out: AcpmuxLocation[] = [];
+  for (let i = 0; i < locations.length; i += 1) {
+    const location = locations[i];
+    if (!location || typeof location !== "object") out.push(location);
+    else {
+      const canonical = canonicalPathOf(location);
+      out.push(canonical ? { ...location, canonical } : { ...location });
+    }
+  }
+  return out;
 }
 
 /// The input's file and the canonical path acpmux recorded for it on the update (`_meta.acpmux`).
@@ -118,17 +129,28 @@ function storedInput(summary: string | undefined): unknown {
 /// Diffs placed again by an update that brings only locations; diffs read from the input stay marked.
 function placeDiffs(diffs: AcpmuxFileDiff[] | undefined, locations: any): AcpmuxFileDiff[] | undefined {
   if (!diffs || !Array.isArray(locations)) return diffs;
-  const placed = toolDiffs(
-    diffs.map((diff) => ({ type: "diff", ...diff })),
-    locations,
-  );
-  return (
-    placed?.map((diff, index) => (diffs[index]?.fromInput ? { ...diff, fromInput: true as const } : diff)) ?? diffs
-  );
+  const wrapped: unknown[] = [];
+  for (let i = 0; i < diffs.length; i += 1) wrapped.push({ type: "diff", ...diffs[i]! });
+  const placed = toolDiffs(wrapped, locations);
+  if (!placed) return diffs;
+  for (let i = 0; i < placed.length; i += 1) {
+    if (diffs[i]?.fromInput) placed[i] = { ...placed[i]!, fromInput: true as const };
+  }
+  return placed;
 }
 
 /// A v1 tool update with the name the daemon gave its SendMessage's recipient, which acpmux puts
 /// on the record's params (`_meta.acpmux.recipient`), not on the update.
+function nonEmptyInput(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  const obj = objectValue(value);
+  if (!obj) return true;
+  for (const key in obj) {
+    if (Object.prototype.hasOwnProperty.call(obj, key)) return true;
+  }
+  return false;
+}
+
 export function withRecipient(update: any, params: any): any {
   const recipient = params?._meta?.acpmux?.recipient;
   return typeof recipient === "string" && recipient ? { ...update, recipient } : update;
@@ -166,13 +188,8 @@ export function mergeToolItem(
   // call's input. Keep the input from the initial call so a draft command never regresses to
   // the blank/Thinking state after that update. Antigravity may carry arguments on `args` as well
   // as (or instead of) `rawInput`.
-  const nonEmptyInput = (value: unknown) =>
-    value !== undefined && value !== null && !(objectValue(value) && Object.keys(value).length === 0);
-  const rawInput = nonEmptyInput(update.rawInput)
-    ? update.rawInput
-    : nonEmptyInput(update.args)
-      ? update.args
-      : undefined;
+  const hasRaw = nonEmptyInput(update.rawInput);
+  const rawInput = hasRaw ? update.rawInput : nonEmptyInput(update.args) ? update.args : undefined;
   const hasRawInput = rawInput !== undefined;
   // The input's file, from the update that carries the input.
   const input = hasRawInput ? inputPath(update) : before?.inputPath;
@@ -182,7 +199,16 @@ export function mergeToolItem(
   // changed its file: its input has the change, read again from the latest input. A failed one
   // changed nothing. A `diff` in the content always wins over the input.
   let diffs = placed;
-  if (kind === "edit" && (!placed || placed.every((diff) => diff.fromInput))) {
+  let allFromInput = true;
+  if (placed) {
+    for (let i = 0; i < placed.length; i += 1) {
+      if (!placed[i]!.fromInput) {
+        allFromInput = false;
+        break;
+      }
+    }
+  }
+  if (kind === "edit" && (!placed || allFromInput)) {
     const result = output || textFromContent(update.content) || before?.output;
     diffs =
       status === "failed"
@@ -332,7 +358,10 @@ const MAX_TOOL_IMAGE_LENGTH = 8 * 1024 * 1024;
 function imagesFromContent(content: any): string[] | undefined {
   const found: string[] = [];
   const visit = (block: any) => {
-    if (Array.isArray(block)) return block.forEach(visit);
+    if (Array.isArray(block)) {
+      for (let i = 0; i < block.length; i += 1) visit(block[i]);
+      return;
+    }
     if (block?.type === "content") return visit(block.content);
     if (block?.type !== "image" || typeof block.data !== "string") return;
     const type = String(block.mimeType ?? "");

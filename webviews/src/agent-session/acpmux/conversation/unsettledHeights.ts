@@ -27,7 +27,15 @@ export const OPEN_SETTLE_MAX_MS = 400;
 let unsettled = 0;
 const listeners = new Set<() => void>();
 
+const NOOP = () => {};
+const RETURN_TRUE = () => true;
+
 const tell = () => {
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
   for (const listener of listeners) listener();
 };
 
@@ -73,7 +81,7 @@ export function useHeightsSettledFor(wanted: boolean, resetKey?: string): () => 
   const settled = useSyncExternalStore(
     latched ? ignore : watchUnsettledHeights,
     () => latched || unsettled === 0,
-    () => true,
+    RETURN_TRUE,
   );
   const [overFor, setOverFor] = useState<string | typeof UNLATCHED>(UNLATCHED);
   const over = overFor === key;
@@ -87,7 +95,7 @@ export function useHeightsSettledFor(wanted: boolean, resetKey?: string): () => 
   return useCallback(() => latched || over || (settled && unsettled === 0), [latched, over, settled]);
 }
 
-const ignore = () => () => {};
+const ignore = () => NOOP;
 
 /// Holds `node` unseen (opacity 0: it lays out, scrolls and measures as shown) while any part is
 /// unsettled, at most OPEN_SETTLE_MAX_MS, then shows it and calls `show` (the opened chat's fade

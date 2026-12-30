@@ -91,6 +91,11 @@ const listeners = new Set<() => void>();
 
 function publish(next: FinishMoment | undefined): void {
   current = next;
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
   for (const listener of listeners) listener();
 }
 

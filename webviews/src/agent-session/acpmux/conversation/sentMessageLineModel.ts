@@ -17,6 +17,11 @@ export function configureSentLook(value: unknown): void {
   const next: SentLook = value === "sentence" || value === "arrow" || value === "quote" ? value : "sentence";
   if (next === look) return;
   look = next;
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
   for (const listener of listeners) listener();
 }
 
