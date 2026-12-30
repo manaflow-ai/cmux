@@ -389,6 +389,11 @@
       "after_minutes": 10,
       "served_by": "The owned Linux runner pool also serves cmux-fleet-linux-x64. The fleet's single-host-fallbacks.json records the runner pool reconciler and its recovery behavior."
     },
+    "cmux-need-gate-control": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Owned one-job Linux container and microVM runners serve it for GitHub App token jobs."
+    },
     "cmux-linux-nightly": {
       "fallback": "another runner pool",
       "after_minutes": 2,
