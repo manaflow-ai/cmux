@@ -200,3 +200,58 @@ async fn the_circuits_listing_beats_the_hubs_legs() {
     assert_eq!(answer["via"], "circuit");
     assert!(after < heartbeat + hub_legs, "{after:?}");
 }
+
+struct RefusingPages(&'static str);
+
+impl super::transfer_pull::PageSource for RefusingPages {
+    fn call<'a>(
+        &'a mut self,
+        _method: &'a str,
+        _params: Value,
+    ) -> futures::future::BoxFuture<'a, Result<Value, RpcError>> {
+        let msg = self.0;
+        Box::pin(async move { Err(RpcError::new(-32000, msg)) })
+    }
+}
+
+#[tokio::test]
+async fn park_for_move_cleans_up_stage_dir_when_source_reports_not_yours() {
+    let hub = hub();
+    let stage_id = format!("parkclean-{}", uuid::Uuid::now_v7());
+    let stage_dir = transfers_dir().join(format!("in-{stage_id}"));
+    std::fs::create_dir_all(&stage_dir).unwrap();
+    std::fs::write(stage_dir.join("dummy"), "bytes").unwrap();
+    assert!(stage_dir.is_dir());
+
+    hub.clone()
+        .park_for_move(
+            Box::new(RefusingPages("transfer.not_yours: this move does not go to the machine")),
+            PEER.to_owned(),
+            None,
+            "pre-gone".to_owned(),
+            stage_id.clone(),
+            "s-1".to_owned(),
+        )
+        .await;
+    assert!(
+        !stage_dir.exists(),
+        "stranded stage directory must be removed when source no longer holds the prepare"
+    );
+
+    // By contrast, a transient transport drop does not delete the stage immediately so a
+    // hub-delivered move can still claim it.
+    let stage_id2 = format!("parkkeep-{}", uuid::Uuid::now_v7());
+    let stage_dir2 = transfers_dir().join(format!("in-{stage_id2}"));
+    std::fs::create_dir_all(&stage_dir2).unwrap();
+    hub.park_for_move(
+        Box::new(RefusingPages("circuit closed")),
+        PEER.to_owned(),
+        None,
+        "pre-keep".to_owned(),
+        stage_id2,
+        "s-1".to_owned(),
+    )
+    .await;
+    assert!(stage_dir2.is_dir(), "transient circuit close should keep stage for hub fallback");
+    let _ = std::fs::remove_dir_all(&stage_dir2);
+}

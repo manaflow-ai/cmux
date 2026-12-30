@@ -123,17 +123,28 @@ fn ack_json(ack: &Ack) -> Value {
 
 /// The `msg` of every record of `kind` in a session's log.
 async fn records(c: &mut TestClient, id: &str, kind: &str) -> Vec<Value> {
-    let page = c
-        .request(method::MUX_EVENTS, json!({"sessionId": id, "afterSeq": 0, "limit": 5000}))
-        .await
-        .unwrap();
-    page["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e["kind"] == kind)
-        .map(|e| e["msg"].clone())
-        .collect()
+    let mut out = Vec::new();
+    let mut after_seq = 0u64;
+    loop {
+        let page = c
+            .request(
+                method::MUX_EVENTS,
+                json!({"sessionId": id, "afterSeq": after_seq, "limit": 5000}),
+            )
+            .await
+            .unwrap();
+        for e in page["events"].as_array().unwrap() {
+            if e["kind"] == kind {
+                out.push(e["msg"].clone());
+            }
+        }
+        let next = page["pageThrough"].as_u64().unwrap_or(after_seq);
+        if page["hasMore"].as_bool() != Some(true) || next <= after_seq {
+            break;
+        }
+        after_seq = next;
+    }
+    out
 }
 
 fn prompt(id: &str, prompt_id: &str, text: &str) -> Value {
@@ -725,4 +736,417 @@ async fn a_list_after_move_answers_before_the_listing_and_its_listed_ask_waits_f
     let listed: Value = serde_json::from_str(ack["result"].as_str().unwrap()).unwrap();
     assert!(listed["listed"].is_null(), "{listed}");
     relay.stop().await;
+}
+
+/// Two local-store hubs for hub history-later tests (needs disk store for pack + pending note).
+async fn machines_local(
+    root: &Scratch,
+    dialer: &str,
+) -> (tempfile::TempDir, Arc<Hub>, TestClient, tempfile::TempDir, Arc<Hub>, TestClient) {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let make = |dir: &Path| {
+        let mut agents = BTreeMap::new();
+        agents.insert(
+            "fake".to_owned(),
+            acpmux::config::HarnessProfile {
+                kind: Default::default(),
+                argv: vec!["python3".into(), fake.into()],
+                env: BTreeMap::from([(
+                    "FAKE_SESSION_PREFIX".to_owned(),
+                    "fake-session-".to_owned(),
+                )]),
+                description: None,
+                fallback: None,
+                family: None,
+                models: vec![],
+                model: None,
+                effort: None,
+                policy: None,
+            },
+        );
+        let mut cfg = acpmux::config::Config {
+            harnesses: agents,
+            default_harness: Some("fake".into()),
+            permission_policy: PermissionPolicy::ApproveAll,
+            ..Default::default()
+        };
+        cfg.store.mode = acpmux::config::StoreMode::Local;
+        Hub::new(cfg.clone(), acpmux::store::open(&cfg.store, dir).unwrap())
+    };
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let a = make(dir_a.path());
+    let b = make(dir_b.path());
+    {
+        let mut cfg = b.config.write().await;
+        cfg.web_roots = vec![root.text()];
+        cfg.web_asking_modes.insert("fake".into(), vec!["normal".into()]);
+    }
+    b.set_transfer_dial(Arc::new(Direct { source: a.clone(), from: dialer.to_owned() }));
+    let src = connect(&a).await;
+    let dst = connect(&b).await;
+    (dir_a, a, src, dir_b, b, dst)
+}
+
+/// A stand-in hub that simulates a target lacking hub history-follow support: either it refuses
+/// `historyLater` stages (pre-`transfer-history-later-v1`), or it strips `hubHistoryFollow` from
+/// the stage answer (an intermediate daemon with SSH history-later but no hub follow-up).
+struct CompatMesh {
+    target: std::sync::Weak<Hub>,
+    hook: MeshControlHook,
+    strip_hub_follow: bool,
+    refuse_history_later: bool,
+    sent: std::sync::Mutex<Vec<Value>>,
+}
+
+impl MeshHub for CompatMesh {
+    fn send<'a>(&'a self, m: &'a OutMessage) -> BoxFuture<'a, Result<Receipt, HubError>> {
+        Box::pin(async move {
+            let body: Value = serde_json::from_str(&m.body).unwrap();
+            self.sent.lock().unwrap().push(body.clone());
+            let is_hl_stage =
+                body.pointer("/stage/manifest/historyLater").and_then(Value::as_bool) == Some(true);
+            let answer = if self.refuse_history_later && is_hl_stage {
+                Ack::refused("transfer.stage: the prefix ends at 0, not 10")
+            } else {
+                let message = move_message(&m.idempotency_key, "user-1", &body);
+                let mut ack =
+                    self.hook.control(&self.target.upgrade().unwrap(), &message).await.unwrap();
+                if self.strip_hub_follow
+                    && is_hl_stage
+                    && let Some(raw) = ack.result.as_deref()
+                    && let Ok(mut v) = serde_json::from_str::<Value>(raw)
+                    && let Some(obj) = v.as_object_mut()
+                {
+                    obj.remove("hubHistoryFollow");
+                    ack.result = Some(v.to_string());
+                }
+                ack
+            };
+            let mut receipt = serde_json::to_value(answer).unwrap();
+            receipt["messageId"] = json!(m.idempotency_key);
+            Ok(serde_json::from_value(receipt).unwrap())
+        })
+    }
+    fn inbox(&self, _: Duration, _: usize) -> BoxFuture<'_, Result<Vec<InMessage>, HubError>> {
+        unreachable!()
+    }
+    fn ack<'a>(&'a self, _: &'a str, _: &'a Ack) -> BoxFuture<'a, Result<(), HubError>> {
+        unreachable!()
+    }
+    fn receipt<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Receipt, HubError>> {
+        unreachable!()
+    }
+    fn heartbeat<'a>(
+        &'a self,
+        _: &'a Heartbeat,
+    ) -> BoxFuture<'a, Result<HeartbeatReply, HubError>> {
+        unreachable!()
+    }
+}
+
+/// A hub move with `historyLater: { keepTurns: 1 }` stages only the tail upfront (no event log
+/// lines copied during stage), lands live on the target with `historyFollowing` pending, lets the
+/// target take a new prompt immediately, and then streams & installs the packed history over the
+/// hub (`historyFollow`), restoring the complete log.
+#[tokio::test]
+async fn hub_move_with_history_later_transfers_tail_first_and_streams_history_behind() {
+    let root = Scratch::home("hub-hl");
+    let ledger = tempfile::tempdir().unwrap();
+    let (_da, a, mut src, _db, b, mut dst) = machines_local(&root, B_KEY).await;
+    let mesh = join(&a, &b, ledger.path(), false);
+
+    let s =
+        src.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    for n in 0..4 {
+        src.request(method::SESSION_PROMPT, prompt(&id, &format!("p-{n}"), &format!("turn-{n}")))
+            .await
+            .unwrap();
+    }
+    src.request(method::SESSION_PROMPT, prompt(&id, "p-last", "last-turn")).await.unwrap();
+    let before_users = texts(&mut src, &id, "user_message").await;
+    assert_eq!(before_users, ["turn-0", "turn-1", "turn-2", "turn-3", "last-turn"]);
+
+    // 1. Hub stage with historyLater: { keepTurns: 1 }.
+    let staged = request_whole(
+        &mut src,
+        "_acpmux/transfer_hub",
+        json!({
+            "sessionId": id,
+            "stage": {"daemon": B_KEY},
+            "historyLater": {"keepTurns": 1},
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(staged["historyLater"], true, "{staged}");
+    let prepare_id = staged["prepareId"].as_str().unwrap().to_owned();
+    let after_seq = staged["afterSeq"].as_u64().unwrap();
+    let stage_id = staged["stageId"].as_str().unwrap().to_owned();
+    assert!(after_seq > 0, "{staged}");
+
+    // Verify the staged manifest sent over the hub carried NO event log files upfront.
+    let sent_stage = mesh.sent.lock().unwrap().last().cloned().unwrap();
+    let stage_files = sent_stage["stage"]["manifest"]["files"].as_array().unwrap();
+    assert!(
+        stage_files.iter().all(|f| !f["path"].as_str().unwrap_or("").starts_with("events/")),
+        "historyLater hub stage must not copy event logs upfront: {stage_files:?}"
+    );
+
+    // 2. Begin + hub move + commit (tail only).
+    let begin = src
+        .request(
+            "_acpmux/transfer_begin",
+            json!({
+                "sessionId": id,
+                "prepareId": prepare_id,
+                "afterSeq": after_seq,
+                "to": {"hub": B_KEY, "host": "machine-b"},
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(begin.get("prefix").is_some(), "begin must use staged prefix: {begin}");
+    let mut move_req = hub_move(&id, &begin, json!({"cwd": root.text()}));
+    move_req["stageId"] = json!(stage_id);
+    let moved = request_whole(&mut src, "_acpmux/transfer_hub", move_req).await.unwrap();
+    assert_eq!(moved["moved"]["sessionId"], id.as_str(), "{moved}");
+    let to = json!({"host": "machine-b", "via": "hub", "sessionId": id, "cwd": root.text()});
+    src.request(
+        "_acpmux/transfer_commit",
+        json!({"sessionId": id, "transferId": begin["transferId"], "to": to, "epoch": begin["epoch"]}),
+    )
+    .await
+    .unwrap();
+
+    // 3. Chat is live on B with ONLY its last turn and `historyFollowing` noted.
+    let tail_users = texts(&mut dst, &id, "user_message").await;
+    assert_eq!(tail_users, ["last-turn"], "target must initially hold only the tail");
+    let info = dst.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["historyFollowing"]["throughSeq"], json!(after_seq), "{info}");
+    // Cannot move again while history is awaited.
+    let refused = dst.request("_acpmux/transfer_prepare", json!({"sessionId": id})).await;
+    assert!(refused.unwrap_err().contains("transfer.history_pending"));
+    // Can already take a new prompt on B before history arrives!
+    dst.request(method::SESSION_PROMPT, prompt(&id, "p-live", "after-move")).await.unwrap();
+
+    // 4. Hub historyFollow streams packed history and installs it on B.
+    let arrived = request_whole(
+        &mut src,
+        "_acpmux/transfer_hub",
+        json!({
+            "sessionId": id,
+            "historyFollow": {"daemon": B_KEY, "throughSeq": after_seq, "wait": true},
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(arrived["throughSeq"], json!(after_seq), "{arrived}");
+    assert!(arrived["records"].as_u64().unwrap_or(0) > 0, "{arrived}");
+
+    let info_after = dst.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+    assert!(
+        info_after.get("historyFollowing").is_none(),
+        "historyFollowing must clear after history arrives: {info_after}"
+    );
+    let full_users = texts(&mut dst, &id, "user_message").await;
+    assert_eq!(
+        full_users,
+        ["turn-0", "turn-1", "turn-2", "turn-3", "last-turn", "after-move"],
+        "target must have complete ancestor history plus post-move turn"
+    );
+}
+
+/// Omitting `historyLater` on `_acpmux/transfer_hub` `stage` keeps full pre-copy behavior.
+#[tokio::test]
+async fn hub_stage_without_history_later_preserves_full_precopy_backwards_compat() {
+    let root = Scratch::home("hub-compat-omit");
+    let ledger = tempfile::tempdir().unwrap();
+    let (_da, a, mut src, _db, b, mut dst) = machines_local(&root, B_KEY).await;
+    let _mesh = join(&a, &b, ledger.path(), false);
+
+    let s =
+        src.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    for n in 0..3 {
+        src.request(method::SESSION_PROMPT, prompt(&id, &format!("p-{n}"), &format!("msg-{n}")))
+            .await
+            .unwrap();
+    }
+
+    let staged = request_whole(
+        &mut src,
+        "_acpmux/transfer_hub",
+        json!({"sessionId": id, "stage": {"daemon": B_KEY}}),
+    )
+    .await
+    .unwrap();
+    assert!(staged.get("historyLater").is_none(), "omitted historyLater must stay off: {staged}");
+
+    let begin = src
+        .request(
+            "_acpmux/transfer_begin",
+            json!({
+                "sessionId": id,
+                "prepareId": staged["prepareId"],
+                "afterSeq": staged["afterSeq"],
+                "to": {"hub": B_KEY, "host": "machine-b"},
+            }),
+        )
+        .await
+        .unwrap();
+    let mut move_req = hub_move(&id, &begin, json!({"cwd": root.text()}));
+    move_req["stageId"] = staged["stageId"].clone();
+    request_whole(&mut src, "_acpmux/transfer_hub", move_req).await.unwrap();
+
+    let info = dst.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+    assert!(info.get("historyFollowing").is_none(), "full precopy awaits no history: {info}");
+    assert_eq!(texts(&mut dst, &id, "user_message").await, ["msg-0", "msg-1", "msg-2"]);
+}
+
+/// When a target lacks hub `historyLater` support (either refuses the stage like a pre-capability
+/// daemon, or answers without `hubHistoryFollow: true` like an intermediate daemon), the source
+/// falls back cleanly to a full pre-copy stage so the chat is never stranded awaiting history.
+#[tokio::test]
+async fn hub_stage_with_history_later_falls_back_when_target_lacks_hub_history_follow() {
+    for (tag, strip_hub_follow, refuse_history_later) in
+        [("hub-fallback-refuse", false, true), ("hub-fallback-strip", true, false)]
+    {
+        let root = Scratch::home(tag);
+        let ledger = tempfile::tempdir().unwrap();
+        let (_da, a, mut src, _db, b, mut dst) = machines_local(&root, B_KEY).await;
+        let mesh = Arc::new(CompatMesh {
+            target: Arc::downgrade(&b),
+            hook: hook(ledger.path(), &["move"]),
+            strip_hub_follow,
+            refuse_history_later,
+            sent: Default::default(),
+        });
+        a.mesh.set(mesh.clone());
+
+        let s = src
+            .request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []}))
+            .await
+            .unwrap();
+        let id = s["sessionId"].as_str().unwrap().to_owned();
+        for n in 0..3 {
+            src.request(
+                method::SESSION_PROMPT,
+                prompt(&id, &format!("p-{n}"), &format!("turn-{n}")),
+            )
+            .await
+            .unwrap();
+        }
+
+        let staged = request_whole(
+            &mut src,
+            "_acpmux/transfer_hub",
+            json!({
+                "sessionId": id,
+                "stage": {"daemon": B_KEY},
+                "historyLater": {"keepTurns": 1},
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(
+            staged.get("historyLater").is_none(),
+            "{tag}: must fall back to full stage without historyLater: {staged}"
+        );
+        let sent = mesh.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2, "{tag}: first historyLater attempt + full fallback stage");
+        assert_eq!(sent[0]["stage"]["manifest"]["historyLater"], json!(true));
+        assert!(sent[1]["stage"]["manifest"].get("historyLater").is_none());
+
+        // Completing the move lands the whole log with no pending history.
+        let begin = src
+            .request(
+                "_acpmux/transfer_begin",
+                json!({
+                    "sessionId": id,
+                    "prepareId": staged["prepareId"],
+                    "afterSeq": staged["afterSeq"],
+                    "to": {"hub": B_KEY, "host": "machine-b"},
+                }),
+            )
+            .await
+            .unwrap();
+        let mut move_req = hub_move(&id, &begin, json!({"cwd": root.text()}));
+        move_req["stageId"] = staged["stageId"].clone();
+        request_whole(&mut src, "_acpmux/transfer_hub", move_req).await.unwrap();
+        let info = dst.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+        assert!(info.get("historyFollowing").is_none(), "{tag}: {info}");
+        assert_eq!(texts(&mut dst, &id, "user_message").await, ["turn-0", "turn-1", "turn-2"]);
+    }
+}
+
+/// A dialer that fails page reads to simulate a source timeout deleting `pre-*` mid-stage.
+struct FailingReadDial;
+
+struct FailingReadPages;
+
+impl PageSource for FailingReadPages {
+    fn call<'a>(
+        &'a mut self,
+        _method: &'a str,
+        _params: Value,
+    ) -> BoxFuture<'a, Result<Value, RpcError>> {
+        Box::pin(async { Err(RpcError::new(-32000, "transfer.not_yours: source timed out")) })
+    }
+}
+
+impl TransferDial for FailingReadDial {
+    fn open<'a>(&'a self, _daemon: &'a str) -> BoxFuture<'a, Result<Box<dyn PageSource>, String>> {
+        Box::pin(async { Ok(Box::new(FailingReadPages) as Box<dyn PageSource>) })
+    }
+}
+
+/// When staging fails mid-pull on the target, the partial `in-<stage_id>` folder is cleaned up
+/// immediately rather than left stranded on disk.
+#[tokio::test]
+async fn hub_stage_failure_cleans_up_target_stage_dir() {
+    let root = Scratch::home("hub-stage-cleanup");
+    let (_da, _a, mut src, _db, b, _dst) = machines_local(&root, B_KEY).await;
+    b.set_transfer_dial(Arc::new(FailingReadDial));
+
+    let s =
+        src.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    src.request(method::SESSION_PROMPT, prompt(&id, "p-0", "hello")).await.unwrap();
+
+    // Prepare on A (with files to pull), then ask B to pull-stage with failing reads.
+    let prepared = request_whole(
+        &mut src,
+        "_acpmux/transfer_hub",
+        json!({"sessionId": id, "prepare": {"daemon": B_KEY}}),
+    )
+    .await
+    .unwrap();
+    assert!(!prepared["files"].as_array().unwrap().is_empty());
+
+    let transfers_dir = acpmux::config::home().join("transfers");
+    let before: std::collections::HashSet<String> = std::fs::read_dir(&transfers_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("in-"))
+        .collect();
+
+    let body = json!({"version": 1, "sessionId": id, "stage": {"manifest": prepared}});
+    let err = b.transfer_pull_op(A_KEY, Some("machine-a"), &body).await.unwrap_err();
+    assert!(err.message.contains("transfer.not_yours"), "{}", err.message);
+
+    let after: std::collections::HashSet<String> = std::fs::read_dir(&transfers_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("in-"))
+        .collect();
+    let leaked: Vec<_> = after.difference(&before).collect();
+    assert!(leaked.is_empty(), "failed stage left stranded target stage dirs: {leaked:?}");
 }

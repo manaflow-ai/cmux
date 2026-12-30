@@ -198,3 +198,134 @@ fn pulled_ignores_agent_authored_transferred_in() {
         "daemon-authored transferred_in must mark the move as already pulled"
     );
 }
+
+/// A hub whose message stays `pending` until `deliver_after` polls, returning immediately after
+/// each short poll wait so liveness tests run in milliseconds.
+struct PendingUntil {
+    deliver_after: usize,
+    polls: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::mesh::MeshHub for PendingUntil {
+    fn send<'a>(
+        &'a self,
+        m: &'a crate::mesh::OutMessage,
+    ) -> BoxFuture<'a, Result<crate::mesh::Receipt, crate::mesh::HubError>> {
+        let id = m.idempotency_key.clone();
+        Box::pin(async move {
+            Ok(serde_json::from_value(json!({"messageId": id, "state": "pending"})).unwrap())
+        })
+    }
+    fn answer<'a>(
+        &'a self,
+        id: &'a str,
+        wait: std::time::Duration,
+    ) -> BoxFuture<'a, Result<crate::mesh::Receipt, crate::mesh::HubError>> {
+        let id = id.to_owned();
+        let n = self.polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let done = n >= self.deliver_after;
+        Box::pin(async move {
+            tokio::time::sleep(wait.min(std::time::Duration::from_millis(25))).await;
+            let state = if done { "delivered" } else { "pending" };
+            let result = done.then(|| json!({"stageId": "st-live"}).to_string());
+            Ok(serde_json::from_value(json!({
+                "messageId": id,
+                "state": state,
+                "result": result,
+            }))
+            .unwrap())
+        })
+    }
+    fn inbox(
+        &self,
+        _: std::time::Duration,
+        _: usize,
+    ) -> BoxFuture<'_, Result<Vec<crate::mesh::InMessage>, crate::mesh::HubError>> {
+        Box::pin(std::future::pending())
+    }
+    fn ack<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a crate::mesh::Ack,
+    ) -> BoxFuture<'a, Result<(), crate::mesh::HubError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn receipt<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<crate::mesh::Receipt, crate::mesh::HubError>> {
+        Box::pin(std::future::pending())
+    }
+    fn heartbeat<'a>(
+        &'a self,
+        _: &'a crate::mesh::Heartbeat,
+    ) -> BoxFuture<'a, Result<crate::mesh::HeartbeatReply, crate::mesh::HubError>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn hub_control_with_liveness_extends_while_activity_advances_and_times_out_when_stalled() {
+    let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+    let active_dir = tempfile::tempdir().unwrap();
+    super::transfer_watch::note_activity(active_dir.path(), None);
+
+    // 1. Active byte transfer: takes ~250 ms (> 120 ms inactivity_wait), but `alive` ticks every
+    //    30 ms so liveness extends and the control succeeds instead of tripping `STAGE_WAIT`.
+    let fake =
+        Arc::new(PendingUntil { deliver_after: 10, polls: std::sync::atomic::AtomicUsize::new(0) });
+    hub.mesh.set(fake);
+    let dir_clone = active_dir.path().to_path_buf();
+    let ticker = tokio::spawn(async move {
+        for _ in 0..20 {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            super::transfer_watch::note_activity(&dir_clone, None);
+        }
+    });
+    let ok = hub
+        .hub_control_with_liveness(
+            "inst_0123abcd",
+            "move",
+            json!({"version": 1}),
+            "stage-live-ok".into(),
+            std::time::Duration::from_millis(120),
+            std::time::Duration::from_secs(5),
+            Some(active_dir.path()),
+        )
+        .await
+        .expect("active transfer must not trip inactivity wait")
+        .expect("delivered");
+    ticker.abort();
+    assert!(ok.unwrap_or_default().contains("st-live"));
+
+    // 2. Stalled transfer: no `alive` updates -> times out promptly at `inactivity_wait`.
+    let stalled_dir = tempfile::tempdir().unwrap();
+    super::transfer_watch::note_activity(stalled_dir.path(), None);
+    let stalled = Arc::new(PendingUntil {
+        deliver_after: 1000,
+        polls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    hub.mesh.set(stalled);
+    let started = std::time::Instant::now();
+    let err = hub
+        .hub_control_with_liveness(
+            "inst_0123abcd",
+            "move",
+            json!({"version": 1}),
+            "stage-live-stalled".into(),
+            std::time::Duration::from_millis(120),
+            std::time::Duration::from_secs(5),
+            Some(stalled_dir.path()),
+        )
+        .await
+        .expect_err("stalled transfer must time out");
+    assert!(err.message.contains("transfer.unanswered"), "{}", err.message);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "stalled transfer should not wait for max_wait: {:?}",
+        started.elapsed()
+    );
+}

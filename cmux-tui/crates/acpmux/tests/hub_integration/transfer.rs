@@ -19,17 +19,30 @@ mod transfer_duress;
 
 /// The `text` of every record of `kind` in a session's log.
 pub(super) async fn texts(c: &mut TestClient, id: &str, kind: &str) -> Vec<String> {
-    let page = c
-        .request(method::MUX_EVENTS, json!({"sessionId": id, "afterSeq": 0, "limit": 5000}))
-        .await
-        .unwrap();
-    page["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e["kind"] == kind)
-        .filter_map(|e| e["msg"]["text"].as_str().map(str::to_owned))
-        .collect()
+    let mut out = Vec::new();
+    let mut after_seq = 0u64;
+    loop {
+        let page = c
+            .request(
+                method::MUX_EVENTS,
+                json!({"sessionId": id, "afterSeq": after_seq, "limit": 5000}),
+            )
+            .await
+            .unwrap();
+        for e in page["events"].as_array().unwrap() {
+            if e["kind"] == kind
+                && let Some(text) = e["msg"]["text"].as_str()
+            {
+                out.push(text.to_owned());
+            }
+        }
+        let next = page["pageThrough"].as_u64().unwrap_or(after_seq);
+        if page["hasMore"].as_bool() != Some(true) || next <= after_seq {
+            break;
+        }
+        after_seq = next;
+    }
+    out
 }
 
 /// Pages every file of the bundle `begin` describes from `src` into the target's `receive_id`.

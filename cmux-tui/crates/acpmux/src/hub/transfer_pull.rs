@@ -186,6 +186,7 @@ fn manifest_page(dir: &Path, params: &Value) -> Result<Value, RpcError> {
     use base64::Engine as _;
     let text = std::fs::read(dir.join(MANIFEST_FILE))
         .map_err(|_| pull_error("unknown", "this move sent its manifest inline"))?;
+    super::transfer_watch::note_activity(dir, None);
     let offset = field(params, "offset").as_u64().unwrap_or(0);
     let limit = field(params, "limit").as_u64().unwrap_or(MANIFEST_PAGE).clamp(1, MANIFEST_PAGE);
     let start = (offset.min(text.len() as u64)) as usize;
@@ -728,6 +729,25 @@ impl Hub {
         key: String,
         wait: std::time::Duration,
     ) -> Result<Result<Option<String>, String>, RpcError> {
+        self.hub_control_with_liveness(daemon, op, body, key, wait, wait, None).await
+    }
+
+    /// [`Self::hub_control`], extending the inactivity deadline by `inactivity_wait` (up to
+    /// `max_wait` overall) whenever `activity_dir` records fresh transfer activity (such as pages
+    /// being pulled by the target over the circuit). Active large transfers are not guillotined by
+    /// a fixed wall-clock cap, while genuinely stalled transfers still time out after
+    /// `inactivity_wait`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn hub_control_with_liveness(
+        &self,
+        daemon: &str,
+        op: &str,
+        body: Value,
+        key: String,
+        inactivity_wait: std::time::Duration,
+        max_wait: std::time::Duration,
+        activity_dir: Option<&Path>,
+    ) -> Result<Result<Option<String>, String>, RpcError> {
         use crate::mesh::{Kind, Mode, OutMessage, Sender, Target};
         let mesh = self
             .mesh
@@ -748,7 +768,9 @@ impl Hub {
         // A hub outage inside `wait` is ridden out, not the move's failure: the send carries its
         // idempotency key, so a send the hub took before a lost answer is one message.
         let started = tokio::time::Instant::now();
-        let deadline = started + wait;
+        let hard_deadline = started + max_wait.max(inactivity_wait);
+        let mut deadline = (started + inactivity_wait).min(hard_deadline);
+        let mut last_seen = activity_dir.and_then(super::transfer_watch::last_activity);
         // So is a hub that briefly lists no `daemon` (a late heartbeat): it was resolved before
         // this. Still unlisted past that, and provably never queued, the control is refused here,
         // so the caller ends the move now instead of leaving the chat frozen for its lease.
@@ -769,7 +791,14 @@ impl Hub {
                 "expired" => break,
                 _ => {}
             }
-            let left = wait.saturating_sub(started.elapsed());
+            if let Some(dir) = activity_dir
+                && let Some(seen) = super::transfer_watch::last_activity(dir)
+                && last_seen.is_none_or(|prev| seen > prev)
+            {
+                last_seen = Some(seen);
+                deadline = (tokio::time::Instant::now() + inactivity_wait).min(hard_deadline);
+            }
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if left.is_zero() {
                 break;
             }
@@ -831,6 +860,9 @@ impl Hub {
         }
         if params.get("stage").is_some() || params.get("prepare").is_some() {
             return self.transfer_hub_stage(params).await;
+        }
+        if params.get("historyFollow").is_some() {
+            return self.transfer_hub_history_follow(params).await;
         }
         if params.get("moveOut").is_some() {
             return self.transfer_hub_move_out(params).await;

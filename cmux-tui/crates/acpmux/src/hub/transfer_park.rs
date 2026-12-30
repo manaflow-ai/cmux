@@ -158,7 +158,18 @@ impl Hub {
         let stage = transfers_dir().join(format!("in-{stage_id}"));
         while tokio::time::Instant::now() < until && stage.is_dir() {
             let asked = json!({"transferId": prepare_id, "stageId": stage_id});
-            let Ok(answer) = pages.call("await_move", asked).await else { return };
+            let answer = match pages.call("await_move", asked).await {
+                Ok(answer) => answer,
+                Err(error) => {
+                    // The source explicitly reports this prepare is no longer ours (it timed out,
+                    // failed, or was superseded and removed `pre-*`): clean up the stranded stage
+                    // directory immediately instead of leaving gigabytes on disk until STALE.
+                    if error.message.contains("transfer.not_yours") {
+                        let _ = crate::home_fs::remove_dir_all(&stage);
+                    }
+                    return;
+                }
+            };
             let Some(body) = answer.get("body").filter(|b| b.is_object()) else { continue };
             let text = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("");
             let transfer_id = text("transferId").to_owned();
@@ -186,6 +197,9 @@ impl Hub {
                 super::transfer_pull::tell_listed(&mut *pages, &transfer_id).await;
             }
             return;
+        }
+        if stage.is_dir() {
+            let _ = crate::home_fs::remove_dir_all(&stage);
         }
     }
 }
