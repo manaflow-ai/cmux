@@ -618,3 +618,20 @@ mod perf_parity {
         );
     }
 }
+
+#[test]
+fn live_sites_dedups_and_site_handles_empty_utf8_and_punycode() {
+    let leases = Leases(vec![
+        Lease { site: "github.com".into(), tier: Tier::Read, expires_at_ms: 100 },
+        Lease { site: "github.com".into(), tier: Tier::Act, expires_at_ms: 200 },
+        Lease { site: "linear.app".into(), tier: Tier::Read, expires_at_ms: 50 },
+        Lease { site: "docs.rs".into(), tier: Tier::Read, expires_at_ms: 200 },
+    ]);
+    assert_eq!(leases.live_sites(75), vec!["docs.rs", "github.com"]);
+    assert!(leases.live_sites(200).is_empty());
+
+    assert!(grant_site("").is_err());
+    assert!(grant_site("   ").is_err());
+    assert_eq!(grant_site("XN--BCHER-KVA.example.com").unwrap(), "example.com");
+    assert_eq!(grant_site("café.example.com").unwrap(), "example.com");
+}

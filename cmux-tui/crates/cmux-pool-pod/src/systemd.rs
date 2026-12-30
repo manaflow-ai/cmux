@@ -19,11 +19,11 @@ pub const SYSTEM_DIRS: &[&str] = &[
 /// host's `binds` and the program read-only, its own pid and IPC namespaces, a private `/tmp`,
 /// and its own root.
 pub(crate) fn bwrap_argv_len(binds: &[String], program: &str, args: &[String]) -> usize {
-    4 + SYSTEM_DIRS.len() * 3
-        + binds.len() * 3
-        + usize::from(program.starts_with('/')) * 3
-        + 18
-        + args.len()
+    22usize
+        .saturating_add(SYSTEM_DIRS.len().saturating_mul(3))
+        .saturating_add(binds.len().saturating_mul(3))
+        .saturating_add(usize::from(program.starts_with('/')).saturating_mul(3))
+        .saturating_add(args.len())
 }
 
 pub(crate) fn push_bwrap_argv(
@@ -169,13 +169,18 @@ mod runtime_impl {
         }
 
         fn push_token(out: &mut String, id: &str) {
+            if !id.as_bytes().contains(&b'-') {
+                out.push_str(id);
+                return;
+            }
             for b in id.bytes() {
                 out.push(if b == b'-' { '_' } else { char::from(b) });
             }
         }
 
         fn prefixed_slice(prefix: &str, id: &str) -> String {
-            let mut out = String::with_capacity(prefix.len() + 9 + id.len() + 6);
+            let cap = prefix.len().saturating_add(15).saturating_add(id.len());
+            let mut out = String::with_capacity(cap);
             out.push_str(prefix);
             out.push_str("cmux_pod_");
             Self::push_token(&mut out, id);
@@ -190,11 +195,11 @@ mod runtime_impl {
 
         pub fn start_argv(&self, pod: &PodSpec) -> Vec<Vec<String>> {
             let slice = Self::slice(pod);
-            let mut unit_arg = String::with_capacity(7 + 9 + pod.id.len() + 5);
+            let mut unit_arg = String::with_capacity(21usize.saturating_add(pod.id.len()));
             unit_arg.push_str("--unit=cmux_pod_");
             Self::push_token(&mut unit_arg, &pod.id);
             unit_arg.push_str("_hold");
-            let mut slice_arg = String::with_capacity(8 + slice.len());
+            let mut slice_arg = String::with_capacity(8usize.saturating_add(slice.len()));
             slice_arg.push_str("--slice=");
             slice_arg.push_str(&slice);
             vec![
@@ -245,7 +250,11 @@ mod runtime_impl {
         pub fn exec_argv(&self, pod: &PodSpec, request: &ExecRequest) -> Vec<String> {
             let root = self.root(pod);
             let mut out = Vec::with_capacity(
-                9 + request.env.len() + bwrap_argv_len(&[], &request.program, &request.args),
+                9usize.saturating_add(request.env.len()).saturating_add(bwrap_argv_len(
+                    &[],
+                    &request.program,
+                    &request.args,
+                )),
             );
             for s in [
                 "systemd-run",

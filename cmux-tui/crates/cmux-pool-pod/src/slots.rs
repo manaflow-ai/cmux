@@ -52,13 +52,22 @@ impl Slot {
     }
 
     fn push_token(&self, out: &mut String) {
+        if !self.0.as_bytes().contains(&b'-') {
+            out.push_str(&self.0);
+            return;
+        }
         for b in self.0.bytes() {
             out.push(if b == b'-' { '_' } else { char::from(b) });
         }
     }
 
     fn prefixed_slice(&self, prefix: &str) -> String {
-        let mut out = String::with_capacity(prefix.len() + UNIT_PREFIX.len() + self.0.len() + 6);
+        let cap = prefix
+            .len()
+            .saturating_add(UNIT_PREFIX.len())
+            .saturating_add(self.0.len())
+            .saturating_add(6);
+        let mut out = String::with_capacity(cap);
         out.push_str(prefix);
         out.push_str(UNIT_PREFIX);
         self.push_token(&mut out);
@@ -67,7 +76,12 @@ impl Slot {
     }
 
     fn prefixed_holder(&self, prefix: &str) -> String {
-        let mut out = String::with_capacity(prefix.len() + UNIT_PREFIX.len() + self.0.len() + 13);
+        let cap = prefix
+            .len()
+            .saturating_add(UNIT_PREFIX.len())
+            .saturating_add(self.0.len())
+            .saturating_add(13);
+        let mut out = String::with_capacity(cap);
         out.push_str(prefix);
         out.push_str(UNIT_PREFIX);
         self.push_token(&mut out);
@@ -274,10 +288,11 @@ impl<X: HostRunner> PodSlots<X> {
     pub fn boot_argv_with(&self, slot: &Slot, names: &[&str]) -> Vec<String> {
         let root = self.root(slot);
         let mut out = Vec::with_capacity(
-            9 + self.env.len()
-                + self.pass_env.len()
-                + names.len()
-                + bwrap_argv_len(&self.binds, &self.init.0, &self.init.1),
+            9usize
+                .saturating_add(self.env.len())
+                .saturating_add(self.pass_env.len())
+                .saturating_add(names.len())
+                .saturating_add(bwrap_argv_len(&self.binds, &self.init.0, &self.init.1)),
         );
         for s in ["systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no"] {
             out.push(s.to_owned());

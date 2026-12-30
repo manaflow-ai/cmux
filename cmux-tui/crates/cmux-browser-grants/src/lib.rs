@@ -369,15 +369,15 @@ impl Leases {
 
     /// The sites with a live lease, sorted, once each.
     pub fn live_sites(&self, now_ms: u64) -> Vec<String> {
-        let mut sites: Vec<String> = self
+        let mut sites: Vec<&str> = self
             .0
             .iter()
             .filter(|lease| lease.live_at(now_ms))
-            .map(|lease| lease.site.clone())
+            .map(|lease| lease.site.as_str())
             .collect();
-        sites.sort();
+        sites.sort_unstable();
         sites.dedup();
-        sites
+        sites.into_iter().map(str::to_owned).collect()
     }
 }
 

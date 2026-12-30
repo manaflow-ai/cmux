@@ -47,7 +47,7 @@ mod provider_impl {
     };
     use serde::{Deserialize, Serialize};
 
-    use crate::{LABEL_HOST, LABEL_LANE, sanitize};
+    use crate::{LABEL_HOST, LABEL_LANE, sanitize_buf};
 
     /// What a pool pod supports. Unlike a plain VM, files stay readable while
     /// paused (they are on the host's disk) and fork is not offered.
@@ -395,8 +395,14 @@ mod provider_impl {
             let (handle, pod) = {
                 let mut state = self.lock()?;
                 let host = self.pick_host(&state, &spec.labels)?;
-                state.next_id += 1;
-                let id = format!("{}-{}", sanitize(&spec.name), state.next_id);
+                state.next_id = state.next_id.saturating_add(1);
+                let (san_buf, san_start, san_end) = sanitize_buf(&spec.name);
+                let sanitized = san_buf
+                    .get(san_start..san_end)
+                    .and_then(|b| std::str::from_utf8(b).ok())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("pod");
+                let id = format!("{sanitized}-{}", state.next_id);
                 let handle = MachineHandle(format!("pod:{}:{host}:{id}", self.pool));
                 let pod = PodSpec { id, host, size: self.size, labels: spec.labels };
                 // Reserve the slot before the runtime call so two creates never share it.
@@ -533,20 +539,25 @@ mod provider_impl {
 #[cfg(feature = "provider")]
 pub use provider_impl::*;
 
-/// Unit-name-safe form of a lane name: lowercase ASCII letters, digits and `-`.
-pub fn sanitize(name: &str) -> String {
+fn sanitize_buf(name: &str) -> ([u8; 40], usize, usize) {
     let mut buf = [0u8; 40];
     let mut len = 0usize;
     for ch in name.chars().take(40) {
         if let Some(slot) = buf.get_mut(len) {
             *slot = if ch.is_ascii_alphanumeric() { (ch as u8).to_ascii_lowercase() } else { b'-' };
-            len += 1;
+            len = len.saturating_add(1);
         }
     }
     let slice = buf.get(..len).unwrap_or(&[]);
     let start = slice.iter().position(|&b| b != b'-').unwrap_or(slice.len());
-    let end = slice.iter().rposition(|&b| b != b'-').map_or(start, |i| i + 1);
-    let trimmed = slice.get(start..end).unwrap_or(&[]);
+    let end = slice.iter().rposition(|&b| b != b'-').map_or(start, |i| i.saturating_add(1));
+    (buf, start, end)
+}
+
+/// Unit-name-safe form of a lane name: lowercase ASCII letters, digits and `-`.
+pub fn sanitize(name: &str) -> String {
+    let (buf, start, end) = sanitize_buf(name);
+    let trimmed = buf.get(start..end).unwrap_or(&[]);
     if trimmed.is_empty() {
         "pod".to_owned()
     } else {
