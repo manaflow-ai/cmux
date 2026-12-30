@@ -67,8 +67,20 @@ if [ -z "$bin" ]; then
   dest="${RUNNER_TOOL_CACHE:-$HOME/.cache}/swift-${SWIFT_VERSION}"
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
-  curl -fsSL --retry 3 -o "$tmp/swift.tgz" "$SWIFT_URL"
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  swift_prism="$script_dir/swift_toolchain_prism_cache.py"
+  swift_arch="$(uname -m)"
+  from_prism=0
+  if [ -f "$swift_prism" ] && command -v python3 >/dev/null 2>&1       && python3 -I "$swift_prism" restore --version "$SWIFT_VERSION" --arch "$swift_arch" --sha256 "$SWIFT_SHA256" --dest "$tmp/swift.tgz" >/dev/null 2>&1       && [ -f "$tmp/swift.tgz" ]; then
+    from_prism=1
+    echo "ensure-swift: swift ${SWIFT_VERSION} tarball from prism-cas" >&2
+  else
+    curl -fsSL --retry 3 -o "$tmp/swift.tgz" "$SWIFT_URL"
+  fi
   echo "${SWIFT_SHA256}  $tmp/swift.tgz" | sha256sum -c - >/dev/null
+  if [ "$from_prism" = 0 ] && [ -f "$swift_prism" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$swift_prism" store --version "$SWIFT_VERSION" --arch "$swift_arch" --sha256 "$SWIFT_SHA256" --src "$tmp/swift.tgz" >/dev/null 2>&1 || true
+  fi
   mkdir -p "$tmp/x"
   if command -v pigz >/dev/null 2>&1; then
     pigz -dc "$tmp/swift.tgz" | tar -xf - -C "$tmp/x" --strip-components=1
