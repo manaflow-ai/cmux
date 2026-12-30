@@ -267,4 +267,11 @@ export interface WebSocketLike {
   removeEventListener?(type: string, listener: (...args: Array<never>) => void): void
 }
 
-export type TransportMode = "idle" | "connecting" | "wss" | "sse_fallback" | "reconnecting" | "closed"
+export type TransportMode =
+  | "idle"
+  | "connecting"
+  | "wss"
+  | "sse_fallback"
+  | "reconnecting"
+  | "captive_portal"
+  | "closed"

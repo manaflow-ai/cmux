@@ -331,12 +331,14 @@ export class Store {
     if (meta.open++ > 0 || isLocal(id)) return;
     let t = this.transcripts.get(id);
     if (!t) {
-      const cached = this.read<{ lastSeq: number; items: Item[]; commands?: SlashCommand[]; working?: boolean; activeTurn?: string }>(T_KEY(id));
+      const cached = this.read<{ lastSeq: number; items: Item[]; commands?: SlashCommand[]; working?: boolean; activeTurn?: string; turnFrom?: number }>(T_KEY(id));
       if (cached?.items) {
         this.transcripts.set(id, (t = revive(cached.items, cached.lastSeq)));
         t.commands = cached.commands ?? [];
         t.working = !!cached.working;
         t.activeTurn = cached.activeTurn;
+        const from = cached.turnFrom;
+        if (t.working && from !== undefined && Number.isInteger(from) && from >= 0 && from <= t.items.length) t.turnFrom = from;
         meta.fromCache = true;
         this.touch(id);
       }
@@ -548,7 +550,15 @@ export class Store {
   private persist(id: string) {
     const t = this.transcripts.get(id);
     if (!saving || !this.kv || !t || !t.lastSeq || isLocal(id)) return;
-    const s = JSON.stringify({ lastSeq: t.lastSeq, working: t.working, activeTurn: t.activeTurn, items: t.items.filter((i) => !(i.k === "user" && i.pending)), commands: t.commands });
+    // Keep the turn boundary in the coordinates of the saved rows.
+    let omittedBeforeTurn = 0;
+    const items = t.items.filter((item, i) => {
+      if (item.k !== "user" || !item.pending) return true;
+      if (i < (t.turnFrom ?? 0)) omittedBeforeTurn++;
+      return false;
+    });
+    const turnFrom = t.turnFrom === undefined ? undefined : t.turnFrom - omittedBeforeTurn;
+    const s = JSON.stringify({ lastSeq: t.lastSeq, working: t.working, activeTurn: t.activeTurn, turnFrom, items, commands: t.commands });
     const index = (this.read<string[]>(INDEX_KEY) ?? []).filter((x) => x !== id);
     if (s.length > MAX_CACHED_BYTES) {
       this.kv.removeItem(T_KEY(id));
