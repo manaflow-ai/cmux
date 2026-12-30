@@ -25,6 +25,10 @@ export const DRAFT_ATTACHMENTS_CONNECT_WAIT_MS = 5_000;
 /// How many chats' chip contents the page keeps in memory for a write that changes stores.
 const CONTENTS_KEPT = 8;
 const AUTHORITY_KEY_PREFIX = "cmux.draft-attachments.authority.";
+const NOOP = () => {};
+const RETURN_UNDEF = () => undefined;
+const RESOLVED_VOID: Promise<void> = Promise.resolve();
+const EMPTY_OPTIONS: DraftAttachmentsStoreOptions = {};
 type Authority = "host" | "daemon";
 
 function authorityKey(sessionId: string): string {
@@ -70,7 +74,7 @@ function forgetAuthority(sessionId: string): void {
 export function draftAttachmentsStore(
   actions: () => DraftAttachmentActions,
   host: KeptAttachments,
-  options: DraftAttachmentsStoreOptions = {},
+  options: DraftAttachmentsStoreOptions = EMPTY_OPTIONS,
 ): KeptAttachments {
   /// Chats whose last write went to the host because acpmux refused it: the host is newer for them,
   /// so the next read takes the host's and moves them to acpmux.
@@ -79,12 +83,9 @@ export function draftAttachmentsStore(
   /// to the host after a later write has already succeeded in acpmux.
   const queues = new Map<string, Promise<void>>();
   const ordered = <T>(sessionId: string, operation: () => Promise<T>): Promise<T> => {
-    const previous = queues.get(sessionId) ?? Promise.resolve();
+    const previous = queues.get(sessionId) ?? RESOLVED_VOID;
     const next = previous.then(operation);
-    const completion = next.then(
-      () => undefined,
-      () => undefined,
-    );
+    const completion = next.then(RETURN_UNDEF, RETURN_UNDEF);
     queues.set(sessionId, completion);
     return next.finally(() => {
       if (queues.get(sessionId) === completion) queues.delete(sessionId);
@@ -94,7 +95,8 @@ export function draftAttachmentsStore(
   /// the contents its store already holds, so one that goes to the other store takes them from here.
   const contents = new Map<string, ComposerAttachment[]>();
   const remember = (sessionId: string, chips: ComposerAttachment[]) => {
-    const merged = chips.length ? withContents(chips, contents.get(sessionId) ?? []) : undefined;
+    const prior = chips.length ? contents.get(sessionId) : undefined;
+    const merged = chips.length ? (prior ? withContents(chips, prior) : chips) : undefined;
     contents.delete(sessionId);
     if (merged) contents.set(sessionId, merged);
     // Only the most recently used chats' contents stay in memory; the stores hold the rest.
@@ -123,8 +125,8 @@ export function draftAttachmentsStore(
       const start = Date.now();
       let finished = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      let unsubscribe = () => {};
-      let stop = () => {};
+      let unsubscribe: () => void = NOOP;
+      let stop: () => void = NOOP;
       function done() {
         if (finished) return;
         finished = true;
@@ -236,7 +238,7 @@ export function draftAttachmentsStore(
     if (write) await migrate(write, sessionId, fromHost);
     return fromHost;
   };
-  return {
+  const store: KeptAttachments = {
     async read(sessionId) {
       return ordered(sessionId, async () => {
         const chips = await readSession(sessionId);
@@ -272,8 +274,9 @@ export function draftAttachmentsStore(
         }
       });
     },
-    ...(options.actionsChanged ? { onReconnect: options.actionsChanged } : {}),
   };
+  if (options.actionsChanged) store.onReconnect = options.actionsChanged;
+  return store;
 }
 
 /// A receipt only proves inline bytes landed when it names every chip that carried them. Path-only
@@ -332,11 +335,10 @@ function withContents(chips: ComposerAttachment[], from: ComposerAttachment[]): 
       out = chips.slice(0, i);
       out.length = chips.length;
     }
-    out[i] = {
-      ...chip,
-      ...(had.data !== undefined ? { data: had.data } : {}),
-      ...(had.text !== undefined ? { text: had.text } : {}),
-    };
+    const nextChip: ComposerAttachment = { ...chip };
+    if (had.data !== undefined) nextChip.data = had.data;
+    if (had.text !== undefined) nextChip.text = had.text;
+    out[i] = nextChip;
   }
   return out ?? chips;
 }

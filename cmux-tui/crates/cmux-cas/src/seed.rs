@@ -198,14 +198,14 @@ impl Seeder {
         for id in &ids {
             out.write_all(&id.0)?;
             let item = if !same_region {
-                self.count(|s| s.refused_region += 1);
+                self.count(|s| s.refused_region = s.refused_region.saturating_add(1));
                 None
             } else {
                 self.item(want, id, &index, &manifests)
             };
             match item {
                 Some(bytes) => {
-                    out.write_all(&(bytes.len() as u32).to_le_bytes())?;
+                    out.write_all(&u32::try_from(bytes.len())?.to_le_bytes())?;
                     out.write_all(&bytes)?;
                 }
                 None => out.write_all(&NOPE.to_le_bytes())?,
@@ -232,7 +232,7 @@ impl Seeder {
             Want::Chunk => index.has(id),
         };
         if !public {
-            self.count(|s| s.refused_not_public += 1);
+            self.count(|s| s.refused_not_public = s.refused_not_public.saturating_add(1));
             return None;
         }
         let bytes = match want {
@@ -243,12 +243,12 @@ impl Seeder {
             return None;
         }
         if !self.cap.take(bytes.len() as u64) {
-            self.count(|s| s.refused_cap += 1);
+            self.count(|s| s.refused_cap = s.refused_cap.saturating_add(1));
             return None;
         }
         self.count(|s| {
-            s.sent_items += 1;
-            s.sent_bytes += bytes.len() as u64;
+            s.sent_items = s.sent_items.saturating_add(1);
+            s.sent_bytes = s.sent_bytes.saturating_add(bytes.len() as u64);
         });
         Some(bytes)
     }
@@ -321,7 +321,7 @@ pub fn fetch(
         .filter(|p| {
             let same = p.region == region;
             if !same {
-                stats.skipped_region += 1;
+                stats.skipped_region = stats.skipped_region.saturating_add(1);
             }
             same
         })
@@ -343,8 +343,8 @@ pub fn fetch(
             Ok(())
         }) {
             Ok(n) => {
-                stats.peer_items += n.0;
-                stats.peer_bytes += n.1;
+                stats.peer_items = stats.peer_items.saturating_add(n.0);
+                stats.peer_bytes = stats.peer_bytes.saturating_add(n.1);
             }
             Err(e) => {
                 dropped.insert(p.addr);
@@ -356,8 +356,8 @@ pub fn fetch(
         Some(m) => m,
         None => {
             let b = floor(Want::Manifest, &id)?;
-            stats.floor_items += 1;
-            stats.floor_bytes += b.len() as u64;
+            stats.floor_items = stats.floor_items.saturating_add(1);
+            stats.floor_bytes = stats.floor_bytes.saturating_add(b.len() as u64);
             b
         }
     };
@@ -366,7 +366,7 @@ pub fn fetch(
     let mut missing = Vec::new();
     for c in parsed.distinct_chunks() {
         if public.store().has(&c.id) {
-            stats.held += 1;
+            stats.held = stats.held.saturating_add(1);
         } else {
             missing.push(c.id);
         }
@@ -383,8 +383,8 @@ pub fn fetch(
             store.receive(cid, file)
         }) {
             Ok(n) => {
-                stats.peer_items += n.0;
-                stats.peer_bytes += n.1;
+                stats.peer_items = stats.peer_items.saturating_add(n.0);
+                stats.peer_bytes = stats.peer_bytes.saturating_add(n.1);
             }
             Err(e) => {
                 dropped.insert(p.addr);
@@ -396,8 +396,8 @@ pub fn fetch(
     for c in &missing {
         let file = floor(Want::Chunk, c)?;
         public.store().receive(c, &file)?;
-        stats.floor_items += 1;
-        stats.floor_bytes += file.len() as u64;
+        stats.floor_items = stats.floor_items.saturating_add(1);
+        stats.floor_bytes = stats.floor_bytes.saturating_add(file.len() as u64);
     }
     public.adopt(entry, &manifest)?;
     Ok(stats)
@@ -445,8 +445,8 @@ fn ask(
         let mut buf = vec![0u8; len as usize];
         input.read_exact(&mut buf)?;
         got(id, &buf)?;
-        items += 1;
-        bytes += u64::from(len);
+        items = items.saturating_add(1);
+        bytes = bytes.saturating_add(u64::from(len));
     }
     Ok((items, bytes))
 }

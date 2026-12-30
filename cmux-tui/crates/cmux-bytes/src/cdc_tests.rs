@@ -34,3 +34,45 @@ fn sizes_are_bounded_and_cover() {
     let avg = a.len() / chunks.len();
     assert!((8192..=32768).contains(&avg), "avg {avg}");
 }
+
+#[test]
+fn matches_naive_byte_by_byte_gear() {
+    fn naive_cut(c: &Chunker, data: &[u8]) -> usize {
+        let n = data.len();
+        if n <= c.min {
+            return n;
+        }
+        let end = n.min(c.max);
+        let normal = end.min(c.avg);
+        let mut hash = 0u64;
+        let mut i = c.min;
+        for &b in &data[c.min..normal] {
+            hash = (hash << 1).wrapping_add(gear(b));
+            i += 1;
+            if hash & c.mask_small == 0 {
+                return i;
+            }
+        }
+        for &b in &data[normal..end] {
+            hash = (hash << 1).wrapping_add(gear(b));
+            i += 1;
+            if hash & c.mask_large == 0 {
+                return i;
+            }
+        }
+        end
+    }
+
+    let data = noise(256 * 1024 + 13, 0x9e37_79b9);
+    for avg in [1024, 4096, 8192, 16384, 32768] {
+        let c = Chunker::new(avg);
+        let mut at = 0usize;
+        while at < data.len() {
+            let slice = &data[at..];
+            let got = c.cut(slice);
+            let want = naive_cut(&c, slice);
+            assert_eq!(got, want, "mismatch at avg={avg} offset={at}");
+            at += got;
+        }
+    }
+}

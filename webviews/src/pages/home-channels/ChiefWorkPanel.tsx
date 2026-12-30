@@ -27,6 +27,8 @@ const agentRank = { waiting: 0, working: 1, failed: 2, idle: 3 };
 const taskRank = { running: 0, unknown: 1, failed: 2, cancelled: 2, done: 2 };
 
 /** A snapshot view: no timers, subscriptions or parallel copy of the Chief's work state. */
+const EMPTY_AGENTS: readonly HomeChiefWork["agents"][number][] = [];
+
 export function ChiefWorkPanel({
   snapshot,
   loading,
@@ -40,14 +42,28 @@ export function ChiefWorkPanel({
   const experimentPlans = useExperimentArm(chiefPlans);
   const arm = plans ?? experimentPlans;
   const rawAgents = snapshot?.agents;
-  const agents =
-    !rawAgents || rawAgents.length === 0
-      ? []
-      : rawAgents.length === 1
-        ? rawAgents
-        : [...rawAgents].sort(
-            (a, b) => agentRank[a.state] - agentRank[b.state] || (a.startedAt ?? 0) - (b.startedAt ?? 0),
-          );
+  let agents: readonly HomeChiefWork["agents"][number][];
+  if (!rawAgents || rawAgents.length === 0) {
+    agents = EMPTY_AGENTS;
+  } else if (rawAgents.length === 1) {
+    agents = rawAgents;
+  } else {
+    let sorted = true;
+    for (let i = 1; i < rawAgents.length; i += 1) {
+      const prev = rawAgents[i - 1]!;
+      const cur = rawAgents[i]!;
+      const cmp = agentRank[prev.state] - agentRank[cur.state] || (prev.startedAt ?? 0) - (cur.startedAt ?? 0);
+      if (cmp > 0) {
+        sorted = false;
+        break;
+      }
+    }
+    agents = sorted
+      ? rawAgents
+      : rawAgents
+          .slice()
+          .sort((a, b) => agentRank[a.state] - agentRank[b.state] || (a.startedAt ?? 0) - (b.startedAt ?? 0));
+  }
   const rawTasks = snapshot?.tasks;
   const activeTasks: HomeChiefWork["tasks"][number][] = [];
   const finishedTasks: HomeChiefWork["tasks"][number][] = [];

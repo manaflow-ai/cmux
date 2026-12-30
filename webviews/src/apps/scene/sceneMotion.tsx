@@ -37,7 +37,7 @@ function leavingSetMs(store: SceneStore, leaving: ReadonlyMap<string, number>): 
   for (const id of leaving.keys()) {
     const transition = store.getDeparted(id)?.props.transition;
     if (transition === undefined || typeof transition === "string") continue;
-    env ??= sceneMotionEnv(document);
+    if (env === undefined) env = sceneMotionEnv(document);
     ms = Math.max(ms, sceneTransitionLeaveMs(transition, env, document) ?? 0);
   }
   return ms;
@@ -88,6 +88,7 @@ export type SceneChild = { id: string; leaving: boolean };
 
 type Seen = { ids: readonly string[]; leaving: ReadonlyMap<string, number> };
 const NONE_LEAVING: ReadonlyMap<string, number> = new Map();
+const NOOP = () => {};
 
 /**
  * The children to draw: the node's own, plus each child a render just removed that has a
@@ -135,7 +136,7 @@ export function useSceneChildren(store: SceneStore, ids: readonly string[]): Sce
     const start = Date.now();
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let unsubscribe = () => {};
+    let unsubscribe = NOOP;
     const finish = () => {
       if (done) return;
       done = true;
@@ -273,12 +274,12 @@ export function SceneTextContent({ text, transition }: { text: string; transitio
   }
   const direction = changed && numberOf(text) < numberOf(before ?? "") ? "down" : "up";
   const chars = graphemes(text);
-  const old = graphemes(before ?? "");
+  const old = changed ? graphemes(before) : undefined;
   return (
     <>
       {chars.map((char, index) => {
         const fromEnd = chars.length - 1 - index;
-        const rolled = changed && old[old.length - 1 - fromEnd] !== char;
+        const rolled = old !== undefined && old[old.length - 1 - fromEnd] !== char;
         return (
           <span key={`${fromEnd}:${char}`} className="cmux-app-scene-digit" data-roll={rolled ? direction : undefined}>
             {char}

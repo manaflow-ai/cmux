@@ -25,10 +25,10 @@ pub trait LaneSink<T> {
 /// Sends everything queued, in scheduler order, stopping at the first carrier error (the
 /// item that failed is the caller's to resume from its manifest).
 pub fn drain<T>(s: &mut Scheduler<T>, sink: &mut impl LaneSink<T>) -> io::Result<usize> {
-    let mut sent = 0;
+    let mut sent = 0usize;
     while let Some((lane, item)) = s.pop() {
         sink.send(lane, item)?;
-        sent += 1;
+        sent = sent.saturating_add(1);
     }
     Ok(sent)
 }
@@ -71,13 +71,16 @@ impl<T> Scheduler<T> {
     }
 
     pub fn pop(&mut self) -> Option<(Lane, T)> {
-        if self.since_fill + 1 >= self.fill_every && !self.queue(Lane::Fill).is_empty() {
+        if self.since_fill.saturating_add(1) >= self.fill_every
+            && !self.queue(Lane::Fill).is_empty()
+        {
             self.since_fill = 0;
             return self.queue(Lane::Fill).pop_front().map(|t| (Lane::Fill, t));
         }
         for lane in LANES {
             if let Some(t) = self.queue(lane).pop_front() {
-                self.since_fill = if lane == Lane::Fill { 0 } else { self.since_fill + 1 };
+                self.since_fill =
+                    if lane == Lane::Fill { 0 } else { self.since_fill.saturating_add(1) };
                 return Some((lane, t));
             }
         }

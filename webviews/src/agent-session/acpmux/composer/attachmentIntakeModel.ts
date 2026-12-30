@@ -581,22 +581,25 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     /// The chip each file became, by index, for its original's path arriving later.
     const made: (string | undefined)[] = [];
     // Each file's source: a page-made one knows it (a capture cmux took); the host says the rest for drop, paste or file-input pick (composer/attachmentSources.ts, within its deadline). A chip never waits for the answer: it goes in when ready with the source known by then, and a later answer is added where staged in this chat's strip. A source is a label only, so it never holds a send. Unknown source: none.
-    const fileSource: (AttachmentSource | undefined)[] = files.map((file) =>
-      isMadeFile(file) ? undefined : sourceOfFile(file),
-    );
-    const asked = kind
-      ? files.flatMap((file, index) => (isMadeFile(file) || fileSource[index] ? [] : [{ file, index }]))
-      : [];
+    const fileSource: (AttachmentSource | undefined)[] = [];
+    const asked: { file: File; index: number }[] = [];
+    const askedFiles: File[] = [];
+    for (let index = 0; index < files.length; index += 1) {
+      const file = files[index]!;
+      const madeFile = isMadeFile(file);
+      const source = madeFile ? undefined : sourceOfFile(file);
+      fileSource.push(source);
+      if (kind && !madeFile && !source) {
+        asked.push({ file, index });
+        askedFiles.push(file);
+      }
+    }
     if (asked.length > 0)
-      void attachSources(
-        kind!,
-        asked.map(({ file }) => file),
-        undefined,
-        gestureAt,
-      ).then((sources) => {
+      void attachSources(kind!, askedFiles, undefined, gestureAt).then((sources) => {
         const late = new Map<string, AttachmentSource>();
-        sources.forEach((source, at) => {
-          if (!source) return;
+        for (let at = 0; at < sources.length; at += 1) {
+          const source = sources[at];
+          if (!source) continue;
           const { file, index } = asked[at]!;
           fileSource[index] = source;
           // A failed chip asked again reads the same file: it keeps the answer.
@@ -604,14 +607,22 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
           // A chip already staged here before the answer gets it now.
           const id = made[index];
           if (id && staged.has(id)) late.set(id, source);
-        });
+        }
         if (late.size > 0)
-          setAttachments((chips) =>
-            chips.map((chip) => {
+          setAttachments((chips) => {
+            let next: ComposerAttachment[] | null = null;
+            for (let i = 0; i < chips.length; i += 1) {
+              const chip = chips[i]!;
               const source = late.get(chip.id);
-              return source && !chip.source ? { ...chip, source } : chip;
-            }),
-          );
+              if (source && !chip.source) {
+                if (next === null) next = chips.slice(0, i);
+                next.push({ ...chip, source });
+              } else if (next !== null) {
+                next.push(chip);
+              }
+            }
+            return next ?? chips;
+          });
       });
     const sourced = (index: number, attachment: ComposerAttachment): ComposerAttachment => {
       const source = fileSource[index];

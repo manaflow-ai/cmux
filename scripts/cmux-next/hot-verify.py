@@ -2812,11 +2812,22 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
         raise LookError(f"web-bundle-key.py --inputs: {why_exited(done)}")
     named = done.stdout.split()
     extra = web_sparse_extra(named)
-    # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
-    git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
+    # Skip rewriting the sparse-checkout index when the worktree's existing patterns already match
+    # (git sparse-checkout list takes ~25 ms vs ~2.2 s for a no-op non-cone sparse-checkout set).
+    sync_web_sparse(tree, [*WEB_SPARSE, *extra])
     missing_inputs(tree, named)
     seed_github_refs_wasm(tree)
     return tree
+
+
+def sync_web_sparse(tree: Path, patterns: list[str]) -> bool:
+    """Ensure TREE's non-cone sparse-checkout patterns equal PATTERNS. Returns True if git sparse-checkout set ran,
+    False if the worktree already held the exact same patterns (skipping a ~2.2s full-index non-cone rescan)."""
+    current = git(tree, "sparse-checkout", "list", check=False).splitlines()
+    if current == patterns:
+        return False
+    git(tree, "sparse-checkout", "set", "--no-cone", *patterns)
+    return True
 
 
 def web_sparse_extra(named: list[str]) -> list[str]:

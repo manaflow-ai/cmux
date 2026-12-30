@@ -31,6 +31,20 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
         formatter.doesRelativeDateFormatting = true
         return formatter
     }()
+    private struct DateKey: Hashable {
+        let second: Int64
+        let day: Int
+        let localeID: String
+        let timeZoneID: String
+    }
+    private static let maxFormattedEntries = 512
+    private var indexByName: [String: Int]?
+    private var appliedSelection: (selection: Set<String>, rows: IndexSet)?
+    private var sizeStrings: [Int64: String] = [:]
+    private var dateStrings: [DateKey: String] = [:]
+    private(set) var selectionResolveCount = 0
+    private(set) var sizeFormatCount = 0
+    private(set) var dateFormatCount = 0
 
     init(actions: FilesPaneActions, icons: FileIconProvider) {
         self.actions = actions
@@ -72,11 +86,47 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
         SystemScrollers.follow(scroll)
     }
 
+    private func indexMap() -> [String: Int] {
+        if let indexByName { return indexByName }
+        var map = [String: Int](minimumCapacity: entries.count)
+        for (row, entry) in entries.enumerated() where map[entry.name] == nil {
+            map[entry.name] = row
+        }
+        indexByName = map
+        return map
+    }
+
+    func formattedSize(for bytes: Int64) -> String {
+        if let cached = sizeStrings[bytes] { return cached }
+        if sizeStrings.count >= Self.maxFormattedEntries { sizeStrings.removeAll(keepingCapacity: true) }
+        let formatted = Self.byteFormatter.string(fromByteCount: bytes)
+        sizeStrings[bytes] = formatted
+        sizeFormatCount += 1
+        return formatted
+    }
+
+    func formattedDate(for date: Date) -> String {
+        let tz = TimeZone.current
+        let day = Int((Date().timeIntervalSinceReferenceDate + Double(tz.secondsFromGMT())) / 86_400)
+        let key = DateKey(second: Int64(date.timeIntervalSince1970.rounded(.towardZero)), day: day,
+                          localeID: Locale.current.identifier, timeZoneID: tz.identifier)
+        if let cached = dateStrings[key] { return cached }
+        if dateStrings.count >= Self.maxFormattedEntries { dateStrings.removeAll(keepingCapacity: true) }
+        let formatted = Self.dateFormatter.string(from: date)
+        dateStrings[key] = formatted
+        dateFormatCount += 1
+        return formatted
+    }
+
     func show(_ entries: [FileEntry], of folder: URL, selection: Set<String>) {
         let sameRows = self.folder == folder && self.entries.count == entries.count && self.entries == entries
         self.entries = entries
         self.folder = folder
-        if !sameRows { table.reloadData() }
+        if !sameRows {
+            indexByName = nil
+            appliedSelection = nil
+            table.reloadData()
+        }
         let font = Typography.body
         if displayedFont != font {
             displayedFont = font
@@ -87,14 +137,22 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
                 }
             }
         }
-        applySelection(selection)
+        applySelection(selection, sameRows: sameRows)
     }
 
-    private func applySelection(_ selection: Set<String>) {
+    private func applySelection(_ selection: Set<String>, sameRows: Bool) {
+        if sameRows, let cached = appliedSelection, cached.selection == selection, table.selectedRowIndexes == cached.rows {
+            return
+        }
         var rows = IndexSet()
         if !selection.isEmpty {
-            for (row, entry) in entries.enumerated() where selection.contains(entry.name) { rows.insert(row) }
+            let map = indexMap()
+            for name in selection {
+                if let row = map[name] { rows.insert(row) }
+            }
         }
+        appliedSelection = (selection, rows)
+        selectionResolveCount += 1
         guard rows != table.selectedRowIndexes else { return }
         applyingSelection = true
         table.selectRowIndexes(rows, byExtendingSelection: false)
@@ -103,12 +161,12 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
     }
 
     func reveal(_ name: String) {
-        guard let row = entries.firstIndex(where: { $0.name == name }) else { return }
+        guard let row = indexMap()[name] else { return }
         table.scrollRowToVisible(row)
     }
 
     func beginRename(_ name: String) {
-        guard let row = entries.firstIndex(where: { $0.name == name }),
+        guard let row = indexMap()[name],
               let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
               let field = cell.textField else { return }
         renaming = entries[row]
@@ -148,18 +206,24 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
         let entry = entries[row]
         let id = column.identifier
         let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView) ?? Self.makeCell(id, icon: id.rawValue == "name")
-        cell.textField?.font = Typography.body
+        let bodyFont = Typography.body
+        if cell.textField?.font != bodyFont { cell.textField?.font = bodyFont }
         switch id.rawValue {
         case "name":
-            cell.textField?.stringValue = entry.name
-            cell.imageView?.image = icons.icon(for: entry)
-            cell.alphaValue = entry.isHidden ? 0.55 : 1
+            if cell.textField?.stringValue != entry.name { cell.textField?.stringValue = entry.name }
+            let icon = icons.icon(for: entry)
+            if cell.imageView?.image !== icon { cell.imageView?.image = icon }
+            let alpha: CGFloat = entry.isHidden ? 0.55 : 1
+            if cell.alphaValue != alpha { cell.alphaValue = alpha }
         case "modified":
-            cell.textField?.stringValue = Self.dateFormatter.string(from: entry.modified)
+            let text = formattedDate(for: entry.modified)
+            if cell.textField?.stringValue != text { cell.textField?.stringValue = text }
         case "size":
-            cell.textField?.stringValue = entry.kind == .file ? Self.byteFormatter.string(fromByteCount: entry.size) : "--"
+            let text = entry.kind == .file ? formattedSize(for: entry.size) : "--"
+            if cell.textField?.stringValue != text { cell.textField?.stringValue = text }
         default:
-            cell.textField?.stringValue = icons.kind(for: entry)
+            let text = icons.kind(for: entry)
+            if cell.textField?.stringValue != text { cell.textField?.stringValue = text }
         }
         return cell
     }

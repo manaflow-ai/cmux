@@ -21,6 +21,7 @@
 //! every non-empty allowed root list; env scrubbed; per-pty buffered output capped; no
 //! empty frames; unknown ptyIds tolerated; refusals answer pty_error.
 
+use crate::perf_util::LockExt as _;
 use std::collections::{HashMap, VecDeque};
 #[cfg(unix)]
 use std::fs::File;
@@ -66,11 +67,7 @@ const PTY_INPUT_B64_CAP: usize = 4 * 1024 * 1024;
 pub fn random_hex(bytes: usize) -> String {
     let mut buffer = vec![0_u8; bytes];
     let _ = getrandom::fill(&mut buffer);
-    let mut out = String::with_capacity(bytes * 2);
-    for byte in buffer {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
+    crate::perf_util::hex_encode_lower(&buffer)
 }
 
 pub fn session_name_ok(name: &str) -> bool {
@@ -165,8 +162,8 @@ fn scoped_cwd(
                         .map(|path| path.to_string_lossy().into_owned())
                         .unwrap_or_else(|| "~".to_owned())
                 }
-                (Some(local), None) => local.first().unwrap().clone(),
-                (None, Some(server)) => server.first().unwrap().clone(),
+                (Some(local), None) => local.first().cloned().unwrap_or_else(|| "~".to_owned()),
+                (None, Some(server)) => server.first().cloned().unwrap_or_else(|| "~".to_owned()),
                 (None, None) => "~".to_owned(),
             };
         &raw_owned
@@ -247,7 +244,7 @@ fn open_pinned_directory(path: &Path) -> Result<(File, Vec<DirectoryIdentity>), 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     const ACCESS_MODE: libc::c_int = libc::O_RDONLY;
     let flags = ACCESS_MODE | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    let root = CString::new("/").expect("literal root path has no NUL");
+    let root = c"/";
     // SAFETY: `root` is a valid NUL-terminated path and `flags` requests a
     // directory descriptor with the platform-specific access mode above.
     let root_fd = unsafe { libc::open(root.as_ptr(), flags) };
@@ -299,11 +296,17 @@ fn parse_allowed_roots(frame: &Value) -> Result<Option<Vec<String>>, &'static st
     {
         return Err("invalid allowedRoots");
     }
-    let total: usize = roots.iter().map(|root| root.as_str().unwrap().len()).sum();
-    if total > MAX_ALLOWED_ROOT_BYTES {
-        return Err("invalid allowedRoots");
+    let mut total = 0_usize;
+    let mut out = Vec::with_capacity(roots.len());
+    for root in roots {
+        let Some(s) = root.as_str() else { return Err("invalid allowedRoots") };
+        total = total.saturating_add(s.len());
+        if total > MAX_ALLOWED_ROOT_BYTES {
+            return Err("invalid allowedRoots");
+        }
+        out.push(s.to_owned());
     }
-    Ok(Some(roots.iter().map(|root| root.as_str().unwrap().to_owned()).collect()))
+    Ok(Some(out))
 }
 
 // ---------------------------------------------------------------------------
@@ -481,7 +484,7 @@ struct ShellStartReservation {
 impl Drop for ShellStartReservation {
     fn drop(&mut self) {
         if self.active {
-            self.inner.shell_starting.lock().expect("shell starting lock").remove(&self.session);
+            self.inner.shell_starting.lock_or_recover().remove(&self.session);
             self.notify.notify_waiters();
         }
     }
@@ -495,7 +498,7 @@ struct OpeningReservation {
 impl Drop for OpeningReservation {
     fn drop(&mut self) {
         if self.active {
-            self.inner.opening_ids.lock().expect("opening lock").remove(&self.id);
+            self.inner.opening_ids.lock_or_recover().remove(&self.id);
         }
     }
 }
@@ -552,7 +555,7 @@ impl PtyManager {
 
     /// Handle one Worker -> relay PTY frame.
     pub async fn handle_frame(&self, frame: &Value, context: &FrameContext) {
-        self.inner.auth.lock().expect("auth lock").insert(
+        self.inner.auth.lock_or_recover().insert(
             context.transport_id.clone(),
             AuthSnapshot {
                 trust: context.trust.clone(),
@@ -625,12 +628,12 @@ impl PtyManager {
     /// this after a pty_error reply to tell a fatal refusal (attachment gone,
     /// connection ends) from a non-fatal one (oversized input, stream lives).
     pub fn has_attachment(&self, pty_id: &str) -> bool {
-        self.inner.attachments.lock().expect("attach lock").contains_key(pty_id)
+        self.inner.attachments.lock_or_recover().contains_key(pty_id)
     }
 
     /// Live attachment count (viewers, not sessions). Diagnostics and tests.
     pub fn attachment_count(&self) -> usize {
-        self.inner.attachments.lock().expect("attach lock").len()
+        self.inner.attachments.lock_or_recover().len()
     }
 
     /// The relay socket dropped: release every attachment (sessions live on).
@@ -648,11 +651,11 @@ impl PtyManager {
     }
 
     fn detach_matching(&self, owns: impl Fn(Option<&str>) -> bool) {
-        self.inner.auth.lock().expect("auth lock").retain(|owner, _| !owns(owner.as_deref()));
+        self.inner.auth.lock_or_recover().retain(|owner, _| !owns(owner.as_deref()));
         // Openings first: close() records cancellation for a reserved id, so
         // a late open cannot install an attachment after its transport died.
         let mut ids: Vec<String> = {
-            let opening = self.inner.opening_ids.lock().expect("opening lock");
+            let opening = self.inner.opening_ids.lock_or_recover();
             opening
                 .iter()
                 .filter(|(_, owner)| owns(owner.as_deref()))
@@ -660,7 +663,7 @@ impl PtyManager {
                 .collect()
         };
         {
-            let attachments = self.inner.attachments.lock().expect("attach lock");
+            let attachments = self.inner.attachments.lock_or_recover();
             ids.extend(
                 attachments
                     .iter()
@@ -708,11 +711,11 @@ impl Inner {
         }
         let fail = |code: &str, message: &str| send_pty_error(context, &pty_id, code, message);
         let reservation_result = {
-            let mut opening = self.opening_ids.lock().expect("opening lock");
-            let attached = self.attachments.lock().expect("attach lock").contains_key(&pty_id);
+            let mut opening = self.opening_ids.lock_or_recover();
+            let attached = self.attachments.lock_or_recover().contains_key(&pty_id);
             if attached || opening.contains_key(&pty_id) {
                 Err(("bad_request", "ptyId is already attached".to_owned()))
-            } else if self.attachments.lock().expect("attach lock").len() + opening.len()
+            } else if self.attachments.lock_or_recover().len().saturating_add(opening.len())
                 >= self.max_ptys
             {
                 Err((
@@ -875,9 +878,8 @@ impl Inner {
         // Keep the opening reservation held until the attachment is installed.
         // `close` takes this lock first, so it cannot observe a gap between
         // removing the opening marker and inserting the attachment.
-        let mut opening = self.opening_ids.lock().expect("opening lock");
-        let cancelled =
-            self.cancelled_openings.lock().expect("cancelled openings lock").remove(&pty_id);
+        let mut opening = self.opening_ids.lock_or_recover();
+        let cancelled = self.cancelled_openings.lock_or_recover().remove(&pty_id);
         if cancelled {
             opening.remove(&pty_id);
             drop(opening);
@@ -886,7 +888,7 @@ impl Inner {
             opened.control.kill();
             return;
         }
-        let previous = self.attachments.lock().expect("attach lock").insert(
+        let previous = self.attachments.lock_or_recover().insert(
             pty_id.clone(),
             Attachment {
                 closing: opened.closing,
@@ -979,7 +981,7 @@ impl Inner {
         if self.authorize_snapshot(pty_id, &auth, context, "exit").is_none() {
             return;
         }
-        let mut attachments = self.attachments.lock().expect("attach lock");
+        let mut attachments = self.attachments.lock_or_recover();
         match attachments.get(pty_id) {
             Some(attachment) if !attachment.closing.load(Ordering::SeqCst) => {}
             _ => return,
@@ -998,16 +1000,13 @@ impl Inner {
     fn close(&self, pty_id: &str) {
         // Match `open`'s lock order. If opening still owns the reservation,
         // record cancellation and let it dispose the newly opened PTY.
-        let opening = self.opening_ids.lock().expect("opening lock");
+        let opening = self.opening_ids.lock_or_recover();
         if opening.contains_key(pty_id) {
-            self.cancelled_openings
-                .lock()
-                .expect("cancelled openings lock")
-                .insert(pty_id.to_owned());
+            self.cancelled_openings.lock_or_recover().insert(pty_id.to_owned());
             return;
         }
         drop(opening);
-        let attachment = self.attachments.lock().expect("attach lock").remove(pty_id);
+        let attachment = self.attachments.lock_or_recover().remove(pty_id);
         if let Some(attachment) = attachment {
             attachment.closing.store(true, Ordering::SeqCst);
             attachment.control.kill();
@@ -1019,10 +1018,10 @@ impl Inner {
     /// transport may not act on it. A `None` caller owns everything (legacy).
     fn transport_owns(&self, pty_id: &str, transport_id: Option<&str>) -> bool {
         let Some(transport_id) = transport_id else { return true };
-        if let Some(attachment) = self.attachments.lock().expect("attach lock").get(pty_id) {
+        if let Some(attachment) = self.attachments.lock_or_recover().get(pty_id) {
             return attachment.transport_id.as_deref() == Some(transport_id);
         }
-        if let Some(owner) = self.opening_ids.lock().expect("opening lock").get(pty_id) {
+        if let Some(owner) = self.opening_ids.lock_or_recover().get(pty_id) {
             return owner.as_deref() == Some(transport_id);
         }
         true
@@ -1035,7 +1034,7 @@ impl Inner {
 
     /// The latest trust and sink of the transport `context` belongs to.
     fn auth_for(&self, context: &FrameContext) -> Option<AuthSnapshot> {
-        self.auth.lock().expect("auth lock").get(&context.transport_id).cloned()
+        self.auth.lock_or_recover().get(&context.transport_id).cloned()
     }
 
     fn authorize_snapshot(
@@ -1045,7 +1044,7 @@ impl Inner {
         context: &FrameContext,
         action: &str,
     ) -> Option<Attachment> {
-        let attachment = self.attachments.lock().expect("attach lock").get(pty_id)?.clone();
+        let attachment = self.attachments.lock_or_recover().get(pty_id)?.clone();
         let owner = auth.owner_user_id.as_deref();
         let allowed = !auth.trust.is_empty()
             && (auth.trust != "observe"
@@ -1241,9 +1240,7 @@ impl Inner {
     ) -> Result<Opened, String> {
         let mut created = false;
         let shell_session = loop {
-            if let Some(existing) =
-                self.shell_sessions.lock().expect("shell lock").get(session).cloned()
-            {
+            if let Some(existing) = self.shell_sessions.lock_or_recover().get(session).cloned() {
                 if context.local_roots.as_deref().is_some_and(|r| !r.is_empty())
                     || server_roots.is_some_and(|r| !r.is_empty())
                 {
@@ -1253,7 +1250,7 @@ impl Inner {
                 break existing;
             }
             let (notify, owner, waiter) = {
-                let mut starting = self.shell_starting.lock().expect("shell starting lock");
+                let mut starting = self.shell_starting.lock_or_recover();
                 if let Some(notify) = starting.get(session) {
                     let notify = Arc::clone(notify);
                     // Register before releasing the map lock. The owner may
@@ -1268,11 +1265,13 @@ impl Inner {
                 }
             };
             if !owner {
-                waiter.expect("shell waiter").await;
+                if let Some(waiter) = waiter {
+                    waiter.await;
+                }
                 continue;
             }
-            if self.shell_sessions.lock().expect("shell lock").len() >= self.max_ptys {
-                self.shell_starting.lock().expect("shell starting lock").remove(session);
+            if self.shell_sessions.lock_or_recover().len() >= self.max_ptys {
+                self.shell_starting.lock_or_recover().remove(session);
                 notify.notify_waiters();
                 return Err(format!("this relay caps persistent shells at {}", self.max_ptys));
             }
@@ -1319,12 +1318,12 @@ impl Inner {
                 let manager = Arc::clone(&self);
                 let on_session_data: DataSink = Arc::new(move |chunk: Bytes| {
                     let viewers_to_notify: Vec<Arc<dyn Fn(Bytes) + Send + Sync>> = {
-                        let mut inner = data_session.inner.lock().expect("shell inner lock");
-                        inner.ring_size += chunk.len();
+                        let mut inner = data_session.inner.lock_or_recover();
+                        inner.ring_size = inner.ring_size.saturating_add(chunk.len());
                         inner.ring.push_back(chunk.clone());
                         while inner.ring_size > scrollback_limit && inner.ring.len() > 1 {
                             let Some(dropped) = inner.ring.pop_front() else { break };
-                            inner.ring_size -= dropped.len();
+                            inner.ring_size = inner.ring_size.saturating_sub(dropped.len());
                         }
                         inner.viewers.iter().map(|viewer| Arc::clone(&viewer.on_data)).collect()
                     };
@@ -1334,21 +1333,20 @@ impl Inner {
                 });
                 let on_session_exit: ExitSink = Arc::new(move |code: i64| {
                     let viewers = {
-                        let mut inner = exit_session.inner.lock().expect("shell inner lock");
+                        let mut inner = exit_session.inner.lock_or_recover();
                         inner.alive = false;
                         std::mem::take(&mut inner.viewers)
                     };
-                    manager.shell_sessions.lock().expect("shell lock").remove(&session_name);
+                    manager.shell_sessions.lock_or_recover().remove(&session_name);
                     for viewer in viewers {
                         (viewer.on_exit)(code);
                     }
                 });
                 output.subscribe(on_session_data, on_session_exit);
                 self.shell_sessions
-                    .lock()
-                    .expect("shell lock")
+                    .lock_or_recover()
                     .insert(session.to_owned(), Arc::clone(&shell_session));
-                self.shell_starting.lock().expect("shell starting lock").remove(session);
+                self.shell_starting.lock_or_recover().remove(session);
                 reservation.active = false;
                 reservation.notify.notify_waiters();
                 created = true;
@@ -1373,7 +1371,7 @@ impl Inner {
         let start_session = Arc::clone(&shell_session);
         let start: Box<dyn FnOnce() + Send> = Box::new(move || {
             let (banner, replay, alive) = {
-                let inner = start_session.inner.lock().expect("shell inner lock");
+                let inner = start_session.inner.lock_or_recover();
                 let banner = created.then(|| start_session.banner.clone()).flatten();
                 let replay = (!created && inner.ring_size > 0).then(|| {
                     inner.ring.iter().flat_map(|c| c.iter().copied()).collect::<Vec<u8>>()
@@ -1393,7 +1391,7 @@ impl Inner {
                 on_exit(0);
                 return;
             }
-            let mut inner = start_session.inner.lock().expect("shell inner lock");
+            let mut inner = start_session.inner.lock_or_recover();
             if !released.load(Ordering::SeqCst) && inner.alive {
                 inner.viewers.push(ViewerSink { id: viewer_id, on_data, on_exit });
             }
@@ -1412,7 +1410,7 @@ struct ShellViewerControl {
 impl ShellViewerControl {
     fn release(&self) {
         self.released.store(true, Ordering::SeqCst);
-        let mut inner = self.session.inner.lock().expect("shell inner lock");
+        let mut inner = self.session.inner.lock_or_recover();
         inner.viewers.retain(|viewer| viewer.id != self.viewer_id);
     }
 }
@@ -1508,7 +1506,7 @@ impl TerminalStream {
     fn drain(&self) {
         loop {
             let next = {
-                let mut state = self.state.lock().expect("terminal stream lock");
+                let mut state = self.state.lock_or_recover();
                 if let Some(chunk) = state.backlog.pop_front() {
                     (Some(chunk), None, state.live_data.clone(), state.live_exit.clone())
                 } else if let Some(code) = state.pending_exit.take() {
@@ -1529,7 +1527,7 @@ impl TerminalStream {
 
     fn push_output(&self, chunk: Bytes) {
         let should_drain = {
-            let mut state = self.state.lock().expect("terminal stream lock");
+            let mut state = self.state.lock_or_recover();
             // A raw attach cannot replay an unbounded pre-open stream.  Keep
             // the bytes already accepted, but terminate the stream explicitly
             // when the first complete chunk would exceed the cap.  Returning
@@ -1546,7 +1544,7 @@ impl TerminalStream {
                     state.pending_exit = Some(1);
                     Self::start_delivery(&mut state)
                 } else {
-                    state.backlog_bytes += chunk.len();
+                    state.backlog_bytes = state.backlog_bytes.saturating_add(chunk.len());
                     state.backlog.push_back(chunk);
                     Self::start_delivery(&mut state)
                 }
@@ -1566,7 +1564,7 @@ impl TerminalStream {
 
     fn finish_exit(&self, code: i64) {
         let should_drain = {
-            let mut state = self.state.lock().expect("terminal stream lock");
+            let mut state = self.state.lock_or_recover();
             if state.ended {
                 return;
             }
@@ -1585,7 +1583,7 @@ impl TerminalStream {
         on_exit: Arc<dyn Fn(i64) + Send + Sync>,
     ) {
         let should_drain = {
-            let mut state = self.state.lock().expect("terminal stream lock");
+            let mut state = self.state.lock_or_recover();
             state.live_data = Some(Arc::clone(&on_data));
             state.live_exit = Some(Arc::clone(&on_exit));
             state.backlog_bytes = 0;
@@ -1763,8 +1761,10 @@ fn shorten_cwd(cwd: &str, home: &str) -> String {
     if cwd.is_empty() {
         return String::new();
     }
-    let collapsed = if !home.is_empty() && cwd.starts_with(home) {
-        format!("~{}", &cwd[home.len()..])
+    let collapsed = if !home.is_empty()
+        && let Some(rest) = cwd.strip_prefix(home)
+    {
+        format!("~{rest}")
     } else {
         cwd.to_owned()
     };
@@ -1772,7 +1772,7 @@ fn shorten_cwd(cwd: &str, home: &str) -> String {
     if collapsed.starts_with('~') || parts.len() <= 2 {
         return collapsed;
     }
-    format!("…/{}", parts[parts.len() - 2..].join("/"))
+    format!("…/{}", parts.get(parts.len().saturating_sub(2)..).unwrap_or_default().join("/"))
 }
 
 impl Inner {
@@ -2010,12 +2010,12 @@ impl Inner {
             }
         }
         {
-            let shell_sessions = self.shell_sessions.lock().expect("shell lock");
+            let shell_sessions = self.shell_sessions.lock_or_recover();
             for (name, session) in shell_sessions.iter() {
                 if surfaces.len() >= MAX_ENUM_SURFACES {
                     break;
                 }
-                let alive = session.inner.lock().expect("shell inner lock").alive;
+                let alive = session.inner.lock_or_recover().alive;
                 if !alive || seen.contains(name) {
                     continue;
                 }
