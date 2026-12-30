@@ -17,6 +17,7 @@ final class InternalPageHibernation: HiddenInternalPagesHost {
     var now: () -> ContinuousClock.Instant = { .now }
     var isRendering: (String) -> Bool = { _ in false }
     var isPinned: (String) -> Bool = { _ in false }
+    var includesPinnedTabs: () -> Bool = { false }
     var displace: (String) -> Void = { _ in }
 
     lazy var pages: HiddenInternalPages<InternalPageHibernation> = HiddenInternalPages(
@@ -28,13 +29,13 @@ final class InternalPageHibernation: HiddenInternalPagesHost {
     init(store: InternalPageTabStore, deadline: any WorkspaceHibernationDeadline = DemandTimer(owner: "internal-page-hibernation")) {
         self.store = store
         self.deadline = deadline
-        store.onViewBuilt = { [weak self] key in self?.pages.pageBuilt(key) }
-        store.onTabClosed = { [weak self] key in self?.pages.forget(key) }
+        store.hibernation = self
     }
 
     convenience init(services: AppServices) {
         self.init(store: services.pages)
         isPinned = { [weak services] key in services?.locateTabOnAnyMachine(key)?.0.pinned ?? false }
+        includesPinnedTabs = { [weak services] in services?.cache.hibernation?.setting.includesPinnedTabs ?? false }
         displace = { [weak services] key in services?.cache.presenter(of: key)?.surfaceWasDisplaced(key) }
         let cache = services.cache
         isRendering = { [weak cache] key in cache?.isRendering(key) ?? true }
@@ -47,8 +48,8 @@ final class InternalPageHibernation: HiddenInternalPagesHost {
     var hasDeadline: Bool { pages.hasDeadline }
     var releasedCount: Int { pages.releasedCount }
 
-    func update(setting: BrowserHibernationSetting, pressure: MemoryPressureLevel) {
-        pages.update(pressure: pressure, includesPinnedTabs: setting.includesPinnedTabs)
+    func update(pressure: MemoryPressureLevel, includesPinnedTabs: Bool? = nil) {
+        pages.update(pressure: pressure, includesPinnedTabs: includesPinnedTabs ?? self.includesPinnedTabs())
     }
 
     func stop() {
@@ -70,9 +71,21 @@ final class InternalPageHibernation: HiddenInternalPagesHost {
         if !providerKeys.isEmpty { pages.sync(providerKeys) }
     }
 
+    func releaseForWorkspace(_ tabKeys: [String]) {
+        guard let store else { return }
+        let providerKeys = tabKeys.compactMap { store.providerKey(forTabKey: $0) }
+        if !providerKeys.isEmpty { pages.releaseForWorkspace(providerKeys) }
+    }
+
     func releaseForWorkspace(_ tabKey: String) {
-        guard let store, let providerKey = store.providerKey(forTabKey: tabKey) else { return }
-        pages.releaseForWorkspace([providerKey])
+        releaseForWorkspace([tabKey])
+    }
+
+    /// Reaps idle/pressured internal pages, hidden top pages, and kept closed Settings pages on pressure change.
+    static func pressureDidChange(_ level: MemoryPressureLevel, services: AppServices) {
+        services.pages.hibernation?.update(pressure: level)
+        services.windows.controllers.forEach { $0.topPages.pressureDidChange(level) }
+        if level != .normal { (services.pages.provider(.settings) as? SettingsWindowService)?.kept.dropKept() }
     }
 
     // MARK: HiddenInternalPagesHost
