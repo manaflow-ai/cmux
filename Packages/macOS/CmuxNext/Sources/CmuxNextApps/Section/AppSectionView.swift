@@ -35,6 +35,7 @@ final class AppSectionView: NSView {
 
     let scene: AppSceneHostingView
     private let look: AppSectionLook
+    private static let cardActions: [String: any CAAction] = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     private let card = CALayer()
     private var lastLayoutKey: LayoutKey?
     private var appliedLayerKey: AppliedLayerKey?
@@ -47,7 +48,7 @@ final class AppSectionView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         card.cornerCurve = .continuous
-        card.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        card.actions = Self.cardActions
         card.isHidden = look != .card
         layer?.addSublayer(card)
         addSubview(scene)

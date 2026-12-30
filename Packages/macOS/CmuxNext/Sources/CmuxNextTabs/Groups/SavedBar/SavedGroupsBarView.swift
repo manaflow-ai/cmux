@@ -43,6 +43,7 @@ public final class SavedGroupsBarView: NSView {
     private var tokenObservation: Task<Void, Never>?
     private var metrics = TabStripMetrics.standard
     /// Holds the chips; its bounds origin is the scroll offset.
+    private static let contentActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
     private let contentLayer = CALayer()
     /// Width of all chips plus padding.
     private(set) var contentWidth: CGFloat = 0
@@ -62,7 +63,7 @@ public final class SavedGroupsBarView: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .never
         layer?.masksToBounds = true
-        contentLayer.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
+        contentLayer.actions = Self.contentActions
         layer?.addSublayer(contentLayer)
         setAccessibilityElement(true)
         setAccessibilityRole(.toolbar)

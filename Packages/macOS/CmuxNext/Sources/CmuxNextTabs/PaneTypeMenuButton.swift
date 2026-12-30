@@ -12,6 +12,8 @@ final class PaneTypeMenuButton: NSView {
     /// The `plates` look (before 2026-11-07): an SF Symbol on a rounded plate, made the first time that style lays out
     /// (every pane's strip has a chooser, and the other styles draw the chevron as a layer).
     private var glyph: TitlebarBandButton?
+    private static let fillActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "backgroundColor": NSNull()]
+    private static let chevronActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
     let fillLayer = CALayer()
     let chevronLayer = CAShapeLayer()
     private struct LayoutKey: Equatable {
@@ -87,7 +89,7 @@ final class PaneTypeMenuButton: NSView {
         chevronLayer.fillColor = nil
         chevronLayer.lineCap = .round
         chevronLayer.lineJoin = .round
-        chevronLayer.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
+        chevronLayer.actions = Self.chevronActions
         layer?.addSublayer(fillLayer)
         layer?.addSublayer(chevronLayer)
         setAccessibilityElement(true)
