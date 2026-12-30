@@ -621,7 +621,7 @@ elif cmd == "bench":
     cached_commits = sum(1 for p in tbc.iterdir() if p.is_file()) if tbc.is_dir() else 0
     apfs_trees = sum(1 for p in apfs_dir.iterdir() if p.name.endswith(".complete") and p.is_file()) if apfs_dir.is_dir() else 0
     live = probe(sock)
-    health_ms = ac_has_1_ms = ac_has_10_ms = stats = err = None
+    health_ms = ac_l1_put_ms = ac_l1_hit_ms = ac_has_1_ms = ac_has_10_ms = stats = err = None
     if live:
         try:
             t0 = time.monotonic()
@@ -632,6 +632,32 @@ elif cmd == "bench":
         except Exception as exc:
             err = str(exc)
         if err is None:
+            probe_digest = hashlib.sha256(b"prism-local-bench-l1-probe-v1").hexdigest()
+            probe_path = f"/v1/ac/prism-bench-probe/{probe_digest}"
+            probe_body = b'{"ok":true,"probe":"l1"}'
+            try:
+                t0 = time.monotonic()
+                c_put = UnixHTTP(sock, timeout=3.0)
+                try:
+                    c_put.request("PUT", probe_path, body=probe_body, headers={"Content-Type": "application/json", "Content-Length": str(len(probe_body))})
+                    r_put = c_put.getresponse()
+                    r_put.read(4096)
+                finally:
+                    c_put.close()
+                if r_put.status in (200, 201, 204):
+                    ac_l1_put_ms = round((time.monotonic() - t0) * 1000.0, 2)
+                    t1 = time.monotonic()
+                    c_get = UnixHTTP(sock, timeout=3.0)
+                    try:
+                        c_get.request("GET", probe_path)
+                        r_get = c_get.getresponse()
+                        got = r_get.read(4096)
+                    finally:
+                        c_get.close()
+                    if r_get.status == 200 and got == probe_body:
+                        ac_l1_hit_ms = round((time.monotonic() - t1) * 1000.0, 2)
+            except Exception:
+                pass
             for count in (1, 10):
                 keys = [f"prism-bench-probe/{i:064x}" for i in range(count)]
                 t0 = time.monotonic()
@@ -649,7 +675,7 @@ elif cmd == "bench":
         "ok": ok,
         "binaries": bins,
         "store": {"path": str(store), "exists": store.is_dir(), "cached_commits": cached_commits, "apfs_tree_cache_entries": apfs_trees},
-        "daemon": {"socket": sock, "live": live, "health_ms": health_ms, "ac_has_1_ms": ac_has_1_ms, "ac_has_10_ms": ac_has_10_ms, "stats": stats, "error": err},
+        "daemon": {"socket": sock, "live": live, "health_ms": health_ms, "ac_l1_put_ms": ac_l1_put_ms, "ac_l1_hit_ms": ac_l1_hit_ms, "ac_has_1_ms": ac_has_1_ms, "ac_has_10_ms": ac_has_10_ms, "stats": stats, "error": err},
     }, indent=2, sort_keys=True))
     sys.exit(0 if ok else 1)
 elif cmd == "gc":
