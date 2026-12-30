@@ -1,11 +1,13 @@
 //! The ACP conformance cases against one real registry agent (goal acp-conformance-every-registry-agent).
 //!
-//! `acp_version_tests.rs` shows the negotiation rules against fake agents. This runs the same code paths against an
+//! `src/hub/acp_version_tests.rs` shows the negotiation rules against fake agents. This runs the same code paths against an
 //! agent from the ACP Registry, started the way cmux starts it: `registry::parse` checks the entry, `Agent::launch`
 //! picks how it starts here (on PATH, `npx`, `uvx`), `ChildAgent::spawn` runs it, and [`negotiate`] is the
 //! `initialize` a session sends. No account or model is used: a session that needs a login passes when the agent
 //! says so the way the protocol asks: an error to `session/new` after naming `authMethods`, or ACP's `auth_required`
 //! error (-32000) whose message names the login, which cmux shows as is.
+//!
+//! A test program of its own, not part of the library's tests: one compiler of those takes 22 to 24 GiB, of this 12.
 //!
 //! It is ignored by default and needs two variables, so `cargo test` stays offline:
 //! - `ACP_CONFORMANCE_REGISTRY`: a registry.json (the CDN copy a run fetched);
@@ -19,10 +21,10 @@
 //! - `session_new`: `session/new` answers a `sessionId`, or asks for a login (named in `authMethods`, or in an
 //!   `auth_required` error's own words).
 
-use super::negotiate;
-use crate::agent::{ChildAgent, Inbound, Tap};
-use crate::config::HarnessProfile;
-use crate::rpc::{RpcError, method};
+use acpmux::agent::{ChildAgent, Inbound, Tap};
+use acpmux::config::HarnessProfile;
+use acpmux::hub::negotiate;
+use acpmux::rpc::{RpcError, method};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
@@ -81,7 +83,7 @@ async fn start(
 /// `detail`, with the agent's last stderr lines when it closed.
 fn said(detail: String, stderr: &Stderr) -> String {
     let tail = stderr.lock().unwrap();
-    if !detail.contains(crate::agent::AGENT_CLOSED) || tail.is_empty() {
+    if !detail.contains(acpmux::agent::AGENT_CLOSED) || tail.is_empty() {
         return detail;
     }
     format!("{detail}; its stderr: {}", tail.iter().cloned().collect::<Vec<_>>().join(" | "))
@@ -109,7 +111,7 @@ async fn a_registry_agent_passes_the_conformance_cases() {
     let registry = std::env::var("ACP_CONFORMANCE_REGISTRY").expect("ACP_CONFORMANCE_REGISTRY");
     let id = std::env::var("ACP_CONFORMANCE_AGENT").expect("ACP_CONFORMANCE_AGENT");
     let body = std::fs::read(&registry).expect("the registry file");
-    let registry = crate::registry::parse(&body).expect("a registry cmux reads");
+    let registry = acpmux::registry::parse(&body).expect("a registry cmux reads");
     let mut report = Report { failed: vec![] };
     let Some(agent) = registry.agent(&id) else {
         report.case(
@@ -120,18 +122,19 @@ async fn a_registry_agent_passes_the_conformance_cases() {
         panic!("failed: launch");
     };
     println!("acp-agent\t{}\t{}", agent.id, agent.version);
-    let which = |p: &str| crate::harness_install::which_on_path(p).map(|p| p.display().to_string());
-    let launch = agent.launch(crate::registry::platform(), &which);
+    let which =
+        |p: &str| acpmux::harness_install::which_on_path(p).map(|p| p.display().to_string());
+    let launch = agent.launch(acpmux::registry::platform(), &which);
     let (argv, env, method) = match launch.argv_env() {
         Some((argv, env)) => (argv.to_vec(), env.clone(), launch.method().to_owned()),
         // A reserved id (cursor, gemini, ...) is cmux's built-in harness, which
         // config/discover.rs finds on PATH by its program's name, not through
         // the registry entry: the archive's program installed, with its args.
-        None => match crate::registry::platform()
-            .filter(|_| crate::registry::RESERVED_IDS.contains(&agent.id.as_str()))
+        None => match acpmux::registry::platform()
+            .filter(|_| acpmux::registry::RESERVED_IDS.contains(&agent.id.as_str()))
             .and_then(|p| agent.binary.get(p))
             .and_then(|t| {
-                let path = which(&crate::registry::program_name(&t.cmd)?)?;
+                let path = which(&acpmux::registry::program_name(&t.cmd)?)?;
                 Some((
                     std::iter::once(path).chain(t.args.iter().cloned()).collect::<Vec<_>>(),
                     t.env.clone(),

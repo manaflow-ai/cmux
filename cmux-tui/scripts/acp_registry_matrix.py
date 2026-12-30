@@ -2,7 +2,7 @@
 
     python3 -I acp_registry_matrix.py OUT REGISTRY COMMIT ID...
 
-Reads OUT/ID.log for each id (the `acp-agent` and `acp-case` lines hub/acp_registry_live_tests.rs prints) and prints
+Reads OUT/ID.log for each id (the `acp-agent` and `acp-case` lines acpmux/tests/acp_registry_live.rs prints) and prints
 acp-registry-matrix/v1 JSON. Every agent gets every case: a case its run printed no line for (the build failed, the
 run timed out or crashed before it) is a fail with that reason, never a missing row, so failed_cases counts it.
 """
