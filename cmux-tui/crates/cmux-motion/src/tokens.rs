@@ -36,11 +36,18 @@ impl MotionSpeed {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "fast" => Some(Self::Fast),
-            "normal" => Some(Self::Normal),
-            "off" | "none" | "0" => Some(Self::Off),
-            _ => None,
+        let trimmed = s.trim();
+        if trimmed.eq_ignore_ascii_case("fast") {
+            Some(Self::Fast)
+        } else if trimmed.eq_ignore_ascii_case("normal") {
+            Some(Self::Normal)
+        } else if trimmed.eq_ignore_ascii_case("off")
+            || trimmed.eq_ignore_ascii_case("none")
+            || trimmed == "0"
+        {
+            Some(Self::Off)
+        } else {
+            None
         }
     }
 

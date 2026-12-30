@@ -87,8 +87,13 @@ pub fn begin_request(
     }
     let proof = begin_proof(environment, &thumbprint, wg_public, issued_at);
     let signature = sign(proof.as_bytes())?;
-    let mut public_info = json!({"name":info["name"],"platform":info["platform"],
-        "os_version":info["os_version"],"arch":info["arch"],"cmux_version":info["cmux_version"]});
+    let mut public_info = json!({
+        "name": info.get("name").cloned().unwrap_or(Value::Null),
+        "platform": info.get("platform").cloned().unwrap_or(Value::Null),
+        "os_version": info.get("os_version").cloned().unwrap_or(Value::Null),
+        "arch": info.get("arch").cloned().unwrap_or(Value::Null),
+        "cmux_version": info.get("cmux_version").cloned().unwrap_or(Value::Null),
+    });
     if let Some(capabilities) = info.get("capabilities") {
         public_info.set("capabilities", capabilities.clone());
     }
@@ -314,7 +319,7 @@ pub fn read_frame(text: &str) -> Result<Option<Waited>, String> {
         return Err("pairing.invalid_frame".into());
     }
     let frame: Value = serde_json::from_str(text).map_err(|_| "pairing.invalid_frame")?;
-    match frame["t"].as_str() {
+    match frame.get("t").and_then(Value::as_str) {
         Some("paired") => {
             let network = match (frame.get("network"), frame.get("network_enrollment")) {
                 (None, None) => None,

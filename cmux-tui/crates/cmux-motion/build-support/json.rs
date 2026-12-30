@@ -64,14 +64,14 @@ impl Parser<'_> {
     }
 
     fn ws(&mut self) {
-        while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
-            self.i += 1;
+        while self.s.get(self.i).is_some_and(u8::is_ascii_whitespace) {
+            self.i = self.i.saturating_add(1);
         }
     }
 
     fn eat(&mut self, lit: &str) -> bool {
-        if self.s[self.i..].starts_with(lit.as_bytes()) {
-            self.i += lit.len();
+        if self.s.get(self.i..).is_some_and(|rest| rest.starts_with(lit.as_bytes())) {
+            self.i = self.i.saturating_add(lit.len());
             true
         } else {
             false
@@ -145,12 +145,11 @@ impl Parser<'_> {
         let mut out = String::new();
         loop {
             let start = self.i;
-            while self.i < self.s.len() && self.s[self.i] != b'"' && self.s[self.i] != b'\\' {
-                self.i += 1;
+            while self.s.get(self.i).is_some_and(|&b| b != b'"' && b != b'\\') {
+                self.i = self.i.saturating_add(1);
             }
-            out.push_str(
-                std::str::from_utf8(&self.s[start..self.i]).map_err(|_| self.err("bad UTF-8"))?,
-            );
+            let slice = self.s.get(start..self.i).ok_or_else(|| self.err("unexpected end"))?;
+            out.push_str(std::str::from_utf8(slice).map_err(|_| self.err("bad UTF-8"))?);
             match self.s.get(self.i) {
                 Some(b'"') => {
                     self.i += 1;
@@ -191,13 +190,15 @@ impl Parser<'_> {
 
     fn number(&mut self) -> Result<Value, String> {
         let start = self.i;
-        while self.i < self.s.len()
-            && matches!(self.s[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+        while self
+            .s
+            .get(self.i)
+            .is_some_and(|b| matches!(b, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'))
         {
-            self.i += 1;
+            self.i = self.i.saturating_add(1);
         }
-        let text =
-            std::str::from_utf8(&self.s[start..self.i]).map_err(|_| self.err("bad number"))?;
+        let slice = self.s.get(start..self.i).ok_or_else(|| self.err("bad number"))?;
+        let text = std::str::from_utf8(slice).map_err(|_| self.err("bad number"))?;
         text.parse::<f64>().map(Value::Number).map_err(|_| self.err("expected a value"))
     }
 }

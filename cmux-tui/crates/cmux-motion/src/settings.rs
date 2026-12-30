@@ -87,7 +87,11 @@ fn env_reduce_motion() -> Option<bool> {
     static ENV: OnceLock<Option<bool>> = OnceLock::new();
     *ENV.get_or_init(|| {
         std::env::var("CMUX2_REDUCE_MOTION").ok().map(|v| {
-            !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off")
+            let trimmed = v.trim();
+            !(trimmed == "0"
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
         })
     })
 }

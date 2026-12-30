@@ -64,10 +64,13 @@ pub(crate) fn parse_gtk_ini(text: &str) -> Option<bool> {
         .lines()
         .filter_map(|l| l.split_once('='))
         .rfind(|(k, _)| k.trim() == "gtk-enable-animations")?;
-    match value.trim().to_ascii_lowercase().as_str() {
-        "0" | "false" => Some(true),
-        "1" | "true" => Some(false),
-        _ => None,
+    let trimmed = value.trim();
+    if trimmed == "0" || trimmed.eq_ignore_ascii_case("false") {
+        Some(true)
+    } else if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") {
+        Some(false)
+    } else {
+        None
     }
 }
 
