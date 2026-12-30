@@ -151,6 +151,7 @@ export class CloudV3HomeTransport {
   private detachActiveWsListeners: (() => void) | null = null
   private probeWs: WebSocketLike | null = null
   private activeSse: SseEventStreamHandle | null = null
+  private sseDialController: AbortController | null = null
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null
   private sseReconnectTimer: ReturnType<typeof setTimeout> | null = null
   private connectPromise: Promise<TransportMode> | null = null
@@ -323,6 +324,7 @@ export class CloudV3HomeTransport {
   private shutdownResources(): void {
     this.closed = true
     this.wsCatchUpBuffer = null
+    this.abortInFlightSseDial(new Error("CloudV3HomeTransport closed"))
     this.closeController.abort(new Error("CloudV3HomeTransport closed"))
     this.clearTimers()
     for (const cancelDial of Array.from(this.activeDials)) {
@@ -365,6 +367,14 @@ export class CloudV3HomeTransport {
     if (this.sseReconnectTimer !== null) {
       this.clearTimerFn(this.sseReconnectTimer)
       this.sseReconnectTimer = null
+    }
+  }
+
+  private abortInFlightSseDial(reason?: unknown): void {
+    const ctrl = this.sseDialController
+    if (ctrl) {
+      this.sseDialController = null
+      ctrl.abort(reason)
     }
   }
 
@@ -481,7 +491,9 @@ export class CloudV3HomeTransport {
         this.setMode("closed", `ws_closed_${event.code ?? 0}`)
         return
       }
-      void this.enterSseFallbackOrRecover(`wss_disconnected_${event.code ?? 0}`)
+      const reason = `wss_disconnected_${event.code ?? 0}`
+      this.setMode("reconnecting", reason)
+      void this.enterSseFallbackOrRecover(reason)
     }
     ws.addEventListener("message", onMessage)
     ws.addEventListener("close", onClose)
@@ -491,12 +503,16 @@ export class CloudV3HomeTransport {
     }
   }
 
+  private isWssActive(): boolean {
+    return this._mode === "wss" || this.activeWs !== null
+  }
+
   private async enterSseFallbackOrRecover(reason: string): Promise<void> {
-    if (this.closed) return
+    if (this.closed || this.isWssActive()) return
     try {
       await this.enterSseFallback(reason)
     } catch (err) {
-      if (this.closed) return
+      if (this.closed || this.isWssActive()) return
       const error = err instanceof Error ? err : new Error(String(err))
       if (error instanceof StaleFencingEpochError) {
         this.failClosed("stale_fencing_epoch", error, true)
@@ -513,54 +529,73 @@ export class CloudV3HomeTransport {
   }
 
   private async enterSseFallback(reason: string): Promise<void> {
-    if (this.closed) return
+    if (this.closed || this.isWssActive()) return
+    this.abortInFlightSseDial("superseded_sse_dial")
     if (this.activeSse) {
       this.activeSse.close()
       this.activeSse = null
     }
 
-    const lastSeen = this.tail.getLastSeenSeq()
-    const stream = await openSseEventStream(this.options, {
-      ...(lastSeen > 0 ? { lastEventId: lastSeen } : {}),
-      keepaliveTimeoutMs: this.sseKeepaliveTimeoutMs,
-      connectTimeoutMs: this.sseConnectTimeoutMs,
-      signal: this.closeController.signal,
-      setTimer: this.setTimerFn,
-      clearTimer: this.clearTimerFn,
-      onKeepalive: (comment) => this.options.onKeepalive?.(comment),
-      onFrame: (frame) => {
-        if (this.closed) return
-        if (this.tail.ingestLiveFrame(frame)) {
-          this.options.onFrame?.(frame, "sse")
-        }
-      },
-      onTruncated: (trunc) => {
-        this.options.onTruncated?.(trunc)
-        void this.tail
-          .hydrateTail(this.tailLimit, this.closeController.signal)
-          .then((page) => {
-            if (!this.closed) this.options.onTailHydrated?.(page)
-          })
-          .catch((err) => {
-            if (this.closed) return
-            const error = err instanceof Error ? err : new Error(String(err))
-            if (error instanceof StaleFencingEpochError) {
-              this.failClosed("stale_fencing_epoch", error, true)
-              return
-            }
-            this.options.onError?.(error)
-          })
-      },
-      onClose: (info) => {
-        if (this.closed || this.activeSse !== stream) return
-        this.activeSse = null
-        if (info.clean || this._mode === "wss") return
-        if (info.error) this.options.onError?.(info.error)
-        this.scheduleSseReconnect()
-      }
-    })
+    const dialController = new AbortController()
+    this.sseDialController = dialController
+    const onTransportClose = () => dialController.abort(this.closeController.signal.reason)
+    if (this.closeController.signal.aborted) {
+      dialController.abort(this.closeController.signal.reason)
+    } else {
+      this.closeController.signal.addEventListener("abort", onTransportClose, { once: true })
+    }
 
-    if (this.closed) {
+    const lastSeen = this.tail.getLastSeenSeq()
+    let stream: SseEventStreamHandle
+    try {
+      stream = await openSseEventStream(this.options, {
+        ...(lastSeen > 0 ? { lastEventId: lastSeen } : {}),
+        keepaliveTimeoutMs: this.sseKeepaliveTimeoutMs,
+        connectTimeoutMs: this.sseConnectTimeoutMs,
+        signal: dialController.signal,
+        setTimer: this.setTimerFn,
+        clearTimer: this.clearTimerFn,
+        onKeepalive: (comment) => this.options.onKeepalive?.(comment),
+        onFrame: (frame) => {
+          if (this.closed || this.activeSse !== stream) return
+          if (this.tail.ingestLiveFrame(frame)) {
+            this.options.onFrame?.(frame, "sse")
+          }
+        },
+        onTruncated: (trunc) => {
+          if (this.closed || this.activeSse !== stream) return
+          this.options.onTruncated?.(trunc)
+          void this.tail
+            .hydrateTail(this.tailLimit, this.closeController.signal)
+            .then((page) => {
+              if (!this.closed) this.options.onTailHydrated?.(page)
+            })
+            .catch((err) => {
+              if (this.closed) return
+              const error = err instanceof Error ? err : new Error(String(err))
+              if (error instanceof StaleFencingEpochError) {
+                this.failClosed("stale_fencing_epoch", error, true)
+                return
+              }
+              this.options.onError?.(error)
+            })
+        },
+        onClose: (info) => {
+          if (this.closed || this.activeSse !== stream) return
+          this.activeSse = null
+          if (info.clean || this.isWssActive()) return
+          if (info.error) this.options.onError?.(info.error)
+          this.scheduleSseReconnect()
+        }
+      })
+    } finally {
+      this.closeController.signal.removeEventListener("abort", onTransportClose)
+      if (this.sseDialController === dialController) {
+        this.sseDialController = null
+      }
+    }
+
+    if (this.closed || this.isWssActive() || dialController.signal.aborted) {
       stream.close()
       return
     }
@@ -576,7 +611,7 @@ export class CloudV3HomeTransport {
   }
 
   private scheduleSseReconnect(): void {
-    if (this.closed || this.sseReconnectTimer !== null) return
+    if (this.closed || this.isWssActive() || this.sseReconnectTimer !== null) return
     this.setMode("reconnecting", "sse_stream_lost")
     const delayMs = computeBackoffWithJitter(
       this.sseReconnectAttempt,
@@ -589,7 +624,7 @@ export class CloudV3HomeTransport {
     this.sseReconnectAttempt += 1
     this.sseReconnectTimer = this.setTimerFn(() => {
       this.sseReconnectTimer = null
-      if (this.closed || this._mode === "wss") return
+      if (this.closed || this.isWssActive()) return
       void this.enterSseFallbackOrRecover("sse_reconnect")
     }, delayMs)
   }
@@ -626,6 +661,7 @@ export class CloudV3HomeTransport {
       }
       this.probeWs = null
       this.recoveryAttempt = 0
+      this.abortInFlightSseDial("wss_recovery_succeeded")
       const oldSse = this.activeSse
       this.activeSse = null
       if (this.sseReconnectTimer !== null) {

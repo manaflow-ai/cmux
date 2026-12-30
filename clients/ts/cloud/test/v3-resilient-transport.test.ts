@@ -975,6 +975,166 @@ describe("Cloud v3 corporate-proxy WSS -> SSE + POST fallback & backoff recovery
     await expect(sseOpenP).rejects.toBeInstanceOf(SseStreamTimeoutError)
     expect(timers4.scheduled.filter((t) => t.active)).toHaveLength(0)
   })
+
+  it("aborts and ignores in-flight SSE dial (both resolve and reject) when runWsRecoveryProbe promotes to wss during reconnecting", async () => {
+    // Subcase A: in-flight SSE fetch ignores AbortSignal and resolves AFTER WSS recovery already promoted to "wss".
+    const timersA = createManualTimers()
+    const errorsA: Array<Error> = []
+    const receivedA: Array<{ seq: number; source: "wss" | "sse" }> = []
+    let sseCallA = 0
+    let wsCallA = 0
+    let dialSignalA: AbortSignal | undefined
+    let resolveLateSseA!: (res: Response) => void
+    const lateSseA = createControlledSseStream()
+
+    const tA = createCloudV3HomeTransport({
+      baseUrl: "https://mux.race.test",
+      vmId: "home-race-a",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      sseReconnectInitialDelayMs: 200,
+      wsRecoveryInitialDelayMs: 1_000,
+      random: () => 0.5,
+      setTimer: timersA.setTimer,
+      clearTimer: timersA.clearTimer,
+      createWebSocket: () => {
+        wsCallA += 1
+        const ws = new FakeWebSocket()
+        if (wsCallA === 1) {
+          queueMicrotask(() => ws.emitError(new Error("initial blocked")))
+        } else {
+          queueMicrotask(() => ws.emitOpen())
+        }
+        return ws
+      },
+      fetch: ((url: string, init?: RequestInit) => {
+        if (url.includes("/events")) {
+          sseCallA += 1
+          if (sseCallA === 1) {
+            return Promise.resolve(new Response(JSON.stringify({ error: "unavailable" }), { status: 503 }))
+          }
+          dialSignalA = init?.signal ?? undefined
+          // Deliberately ignore abort signal and resolve late with 200 SSE stream after WSS wins!
+          return new Promise<Response>((resolve) => {
+            resolveLateSseA = resolve
+          })
+        }
+        return Promise.resolve(new Response("not found", { status: 404 }))
+      }) as unknown as typeof fetch,
+      onError: (err) => errorsA.push(err),
+      onFrame: (frame, source) => receivedA.push({ seq: frame.seq, source })
+    })
+
+    expect(await tA.connect()).toBe("reconnecting")
+    expect(errorsA).toHaveLength(1)
+
+    // Fire SSE reconnect timer -> SSE dial #2 is now in flight.
+    const sseTimerA = timersA.scheduled.find((t) => t.active && t.ms === 200)
+    expect(sseTimerA).toBeDefined()
+    sseTimerA!.active = false
+    sseTimerA!.fn()
+    await flushMicrotasks(6)
+    expect(dialSignalA).toBeDefined()
+    expect(dialSignalA!.aborted).toBe(false)
+
+    // While SSE dial #2 is in flight, WSS recovery probe succeeds and promotes to "wss"!
+    const wsProbeA = timersA.scheduled.find((t) => t.active && t.ms === 1_000)
+    expect(wsProbeA).toBeDefined()
+    wsProbeA!.active = false
+    wsProbeA!.fn()
+    await flushMicrotasks(8)
+
+    expect(tA.mode).toBe("wss")
+    expect(dialSignalA!.aborted).toBe(true)
+
+    // Now the late SSE dial resolves anyway -> must close the stale stream, keep mode "wss", and schedule zero timers!
+    resolveLateSseA(lateSseA.response)
+    await flushMicrotasks(10)
+
+    expect(tA.mode).toBe("wss")
+    expect(errorsA).toHaveLength(1) // No spurious error from aborted/superseded SSE dial.
+    expect(timersA.scheduled.filter((t) => t.active)).toHaveLength(0)
+    lateSseA.push('id: 99\nevent: frame\ndata: {"seq":99,"ts_unix_ms":9900,"event":"chat.delta","payload":{}}\n\n')
+    await flushMicrotasks()
+    expect(receivedA).toEqual([])
+    tA.close()
+
+    // Subcase B: in-flight SSE fetch rejects with a 503 / network error AFTER WSS recovery already promoted to "wss".
+    const timersB = createManualTimers()
+    const errorsB: Array<Error> = []
+    let sseCallB = 0
+    let wsCallB = 0
+    let dialSignalB: AbortSignal | undefined
+    let rejectLateSseB!: (err: Error) => void
+
+    const tB = createCloudV3HomeTransport({
+      baseUrl: "https://mux.race.test",
+      vmId: "home-race-b",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      sseReconnectInitialDelayMs: 200,
+      wsRecoveryInitialDelayMs: 1_000,
+      random: () => 0.5,
+      setTimer: timersB.setTimer,
+      clearTimer: timersB.clearTimer,
+      createWebSocket: () => {
+        wsCallB += 1
+        const ws = new FakeWebSocket()
+        if (wsCallB === 1) {
+          queueMicrotask(() => ws.emitError(new Error("initial blocked")))
+        } else {
+          queueMicrotask(() => ws.emitOpen())
+        }
+        return ws
+      },
+      fetch: ((url: string, init?: RequestInit) => {
+        if (url.includes("/events")) {
+          sseCallB += 1
+          if (sseCallB === 1) {
+            return Promise.resolve(new Response(JSON.stringify({ error: "unavailable" }), { status: 503 }))
+          }
+          dialSignalB = init?.signal ?? undefined
+          return new Promise<Response>((_resolve, reject) => {
+            rejectLateSseB = reject
+          })
+        }
+        return Promise.resolve(new Response("not found", { status: 404 }))
+      }) as unknown as typeof fetch,
+      onError: (err) => errorsB.push(err)
+    })
+
+    expect(await tB.connect()).toBe("reconnecting")
+    expect(errorsB).toHaveLength(1)
+
+    const sseTimerB = timersB.scheduled.find((t) => t.active && t.ms === 200)
+    sseTimerB!.active = false
+    sseTimerB!.fn()
+    await flushMicrotasks(6)
+    expect(dialSignalB!.aborted).toBe(false)
+
+    const wsProbeB = timersB.scheduled.find((t) => t.active && t.ms === 1_000)
+    wsProbeB!.active = false
+    wsProbeB!.fn()
+    await flushMicrotasks(8)
+
+    expect(tB.mode).toBe("wss")
+    expect(dialSignalB!.aborted).toBe(true)
+
+    // Late rejection from stale SSE dial must NOT regress "wss" to "reconnecting" or arm timers!
+    rejectLateSseB(new Error("ECONNRESET"))
+    await flushMicrotasks(10)
+
+    expect(tB.mode).toBe("wss")
+    expect(errorsB).toHaveLength(1)
+    expect(timersB.scheduled.filter((t) => t.active)).toHaveLength(0)
+    tB.close()
+  })
 })
 
 describe("Cloud v3 security & SSE parser hardening", () => {
