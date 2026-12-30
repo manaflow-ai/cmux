@@ -195,7 +195,7 @@ class SidebarRowView: NSView {
         targetSize = nil
         alphaValue = 1
         setTitleHidden(false)
-        themedToolTip = nil
+        if themedToolTip != nil { themedToolTip = nil }
         // A view that kept its content skips configure: it still paints once more, for a theme that
         // changed while it was out of the window (a lift). Labels redraw only on a changed value.
         needsDisplay = true
@@ -216,6 +216,9 @@ class SidebarRowView: NSView {
     @objc dynamic var titleInk: NSColor? { nil }
     /// Where the rename editor may end, in this row's coordinates.
     @objc dynamic var titleEditMaxX: CGFloat { bounds.width - Metrics.space3 }
+
+    /// Reveals deferred hover controls once a scroll over a still pointer settles (or pointer moves).
+    @objc dynamic func revealScrollHoverControls() {}
 
     @objc dynamic func hoverChanged() {
         // Hover entry is immediate; clearing a row's fill uses the `hoverOut` token (instant by

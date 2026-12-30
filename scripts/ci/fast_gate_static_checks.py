@@ -1100,6 +1100,72 @@ class _PrismUnixConn(http.client.HTTPConnection):
         self.sock = s
 
 
+class _PrismUnixSession:
+    """Reusable HTTP/1.1 keep-alive connection over AF_UNIX to prismd (auto-reconnects once on EOF)."""
+
+    def __init__(self, sock_path: str, timeout: float = _PRISM_IO_TIMEOUT_S) -> None:
+        self._sock_path = sock_path
+        self._timeout = timeout
+        self._conn: _PrismUnixConn | None = None
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._conn = None
+
+    def __enter__(self) -> "_PrismUnixSession":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        max_read: int = 65536,
+    ) -> tuple[int, bytes] | None:
+        req_headers = dict(headers) if headers else {}
+        req_headers.setdefault("Connection", "keep-alive")
+        for attempt in range(2):
+            conn = self._conn
+            reused = conn is not None
+            if conn is None:
+                conn = _PrismUnixConn(self._sock_path, timeout=self._timeout)
+                self._conn = conn
+            try:
+                conn.request(method, path, body=body, headers=req_headers)
+                resp = conn.getresponse()
+                raw = resp.read(max_read + 1)
+                if len(raw) > max_read or resp.will_close:
+                    self.close()
+                return resp.status, raw[:max_read]
+            except (
+                http.client.RemoteDisconnected,
+                http.client.BadStatusLine,
+                http.client.CannotSendRequest,
+                http.client.ResponseNotReady,
+                BrokenPipeError,
+                ConnectionResetError,
+                EOFError,
+            ):
+                self.close()
+                if reused and attempt == 0:
+                    continue
+                return None
+            except Exception:  # noqa: BLE001
+                self.close()
+                return None
+        return None
+
+
+
 def _prism_is_disabled(env: dict[str, str] | None = None) -> bool:
     e = os.environ if env is None else env
     if e.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
@@ -1172,29 +1238,38 @@ def _resolve_prismd_socket(env: dict[str, str] | None = None) -> str | None:
     return None
 
 
-def _prismd_ac_has(sock_path: str, scope: str, digests: list[str]) -> set[str] | None:
+def _prismd_ac_has(
+    sock_path: str,
+    scope: str,
+    digests: list[str],
+    *,
+    session: _PrismUnixSession | None = None,
+) -> set[str] | None:
     """1-RTT batch POST /v1/ac/has preflight. Returns None if unavailable (fail-open to direct GET)."""
     if not sock_path or not digests:
         return set()
     present: set[str] = set()
     scope_prefix = f"{scope}/"
     unique = list(dict.fromkeys(digests))
-    for i in range(0, len(unique), _PRISM_HAS_BATCH_SIZE):
-        chunk = unique[i : i + _PRISM_HAS_BATCH_SIZE]
-        body = json.dumps({"keys": [f"{scope_prefix}{d}" for d in chunk]}).encode("utf-8")
-        conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
-        try:
-            conn.request(
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
+    try:
+        for i in range(0, len(unique), _PRISM_HAS_BATCH_SIZE):
+            chunk = unique[i : i + _PRISM_HAS_BATCH_SIZE]
+            body = json.dumps({"keys": [f"{scope_prefix}{d}" for d in chunk]}).encode("utf-8")
+            res = active.request(
                 "POST",
                 "/v1/ac/has",
                 body=body,
-                headers={"Content-Type": "application/json", "Content-Length": str(len(body)), "Connection": "close"},
+                headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
+                max_read=262144,
             )
-            resp = conn.getresponse()
-            raw = resp.read(262144)
-            if resp.status != 200:
+            if res is None or res[0] != 200:
                 return None
-            data = json.loads(raw.decode("utf-8"))
+            try:
+                data = json.loads(res[1].decode("utf-8"))
+            except Exception:  # noqa: BLE001
+                return None
             raw_present = data.get("present") if isinstance(data, dict) else None
             if not isinstance(raw_present, list):
                 return None
@@ -1202,14 +1277,10 @@ def _prismd_ac_has(sock_path: str, scope: str, digests: list[str]) -> set[str] |
                 if not isinstance(item, str):
                     continue
                 present.add(item[len(scope_prefix):] if item.startswith(scope_prefix) else item)
-        except Exception:  # noqa: BLE001 - fail-open local cache
-            return None
-        finally:
-            try:
-                conn.close()
-            except Exception:  # noqa: BLE001
-                pass
-    return present
+        return present
+    finally:
+        if own_session is not None:
+            own_session.close()
 
 
 def _prism_git(repo: Path, *args: str) -> str | None:
@@ -1277,15 +1348,25 @@ def _head_repo_is_clean(repo: Path) -> bool:
     return True
 
 
-def _head_ac_get(sock_path: str, digest_hex: str, expected_name: str, repo_str: str) -> tuple[int, str, float] | None:
-    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+def _head_ac_get(
+    sock_path: str,
+    digest_hex: str,
+    expected_name: str,
+    repo_str: str,
+    *,
+    session: _PrismUnixSession | None = None,
+) -> tuple[int, str, float] | None:
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
     try:
-        conn.request("GET", f"/v1/ac/{HEAD_CACHE_PRISM_SCOPE}/{digest_hex}", headers={"Connection": "close"})
-        resp = conn.getresponse()
-        raw = resp.read(HEAD_CACHE_MAX_BODY_BYTES + 16384)
-        if resp.status != 200:
+        res = active.request(
+            "GET",
+            f"/v1/ac/{HEAD_CACHE_PRISM_SCOPE}/{digest_hex}",
+            max_read=HEAD_CACHE_MAX_BODY_BYTES + 16384,
+        )
+        if res is None or res[0] != 200:
             return None
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(res[1].decode("utf-8"))
         if not isinstance(data, dict):
             return None
         if data.get("schema") != HEAD_CACHE_SCHEMA or data.get("name") != expected_name:
@@ -1308,13 +1389,19 @@ def _head_ac_get(sock_path: str, digest_hex: str, expected_name: str, repo_str: 
     except Exception:  # noqa: BLE001 - fail-open local cache
         return None
     finally:
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
+        if own_session is not None:
+            own_session.close()
 
 
-def _head_ac_put(sock_path: str, digest_hex: str, name: str, res: tuple[int, str, float], repo_str: str) -> bool:
+def _head_ac_put(
+    sock_path: str,
+    digest_hex: str,
+    name: str,
+    res: tuple[int, str, float],
+    repo_str: str,
+    *,
+    session: _PrismUnixSession | None = None,
+) -> bool:
     if not _base_verdict_cacheable(res):
         return False
     rc, out, _ = res
@@ -1335,9 +1422,10 @@ def _head_ac_put(sock_path: str, digest_hex: str, name: str, res: tuple[int, str
         return False
     if len(body) > HEAD_CACHE_MAX_BODY_BYTES:
         return False
-    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
     try:
-        conn.request(
+        resp = active.request(
             "PUT",
             f"/v1/ac/{HEAD_CACHE_PRISM_SCOPE}/{digest_hex}",
             body=body,
@@ -1345,19 +1433,15 @@ def _head_ac_put(sock_path: str, digest_hex: str, name: str, res: tuple[int, str
                 "Content-Type": "application/json",
                 "Content-Length": str(len(body)),
                 "X-Prism-TTL-Seconds": str(HEAD_CACHE_TTL_S),
-                "Connection": "close",
             },
+            max_read=4096,
         )
-        resp = conn.getresponse()
-        resp.read(4096)
-        return 200 <= resp.status < 300
+        return resp is not None and 200 <= resp[0] < 300
     except Exception:  # noqa: BLE001 - fail-open local cache
         return False
     finally:
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
+        if own_session is not None:
+            own_session.close()
 
 
 def _build_head_guard_cache_keys(
@@ -1912,14 +1996,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     head_hits: dict[str, tuple[int, str, float]] = {}
     if head_ctx is not None:
-        head_present = _prismd_ac_has(head_ctx["sock"], HEAD_CACHE_PRISM_SCOPE, list(head_ctx["keys"].values()))
-        repo_str = str(repo)
-        for name, digest in head_ctx["keys"].items():
-            if head_present is not None and digest not in head_present:
-                continue
-            cached_res = _head_ac_get(head_ctx["sock"], digest, name, repo_str)
-            if cached_res is not None:
-                head_hits[name] = cached_res
+        with _PrismUnixSession(head_ctx["sock"], timeout=_PRISM_IO_TIMEOUT_S) as head_session:
+            head_present = _prismd_ac_has(
+                head_ctx["sock"], HEAD_CACHE_PRISM_SCOPE, list(head_ctx["keys"].values()), session=head_session
+            )
+            repo_str = str(repo)
+            for name, digest in head_ctx["keys"].items():
+                if head_present is not None and digest not in head_present:
+                    continue
+                cached_res = _head_ac_get(head_ctx["sock"], digest, name, repo_str, session=head_session)
+                if cached_res is not None:
+                    head_hits[name] = cached_res
 
     all_head_green_cached = (
         len(head_hits) == len(guards)
@@ -2126,10 +2213,13 @@ def main(argv: list[str] | None = None) -> int:
                         and _overlay_digest(repo) == head_ctx["overlay"]
                     ):
                         repo_str = str(repo)
-                        for name in merge_futs:
-                            digest = head_ctx["keys"].get(name)
-                            if digest and name in results:
-                                _head_ac_put(head_ctx["sock"], digest, name, results[name], repo_str)
+                        with _PrismUnixSession(head_ctx["sock"], timeout=_PRISM_IO_TIMEOUT_S) as head_put_session:
+                            for name in merge_futs:
+                                digest = head_ctx["keys"].get(name)
+                                if digest and name in results:
+                                    _head_ac_put(
+                                        head_ctx["sock"], digest, name, results[name], repo_str, session=head_put_session
+                                    )
 
                     # The merge's reds again on a full export of HEAD when the checkout is sparse: the base runs on a full tree, so
                     # the merge must too, or a guard that reads the whole tree judges two different trees (cmux#85114). Only the
