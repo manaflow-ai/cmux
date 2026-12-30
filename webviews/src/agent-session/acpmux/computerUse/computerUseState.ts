@@ -89,18 +89,38 @@ export function sentWords(text: string, attachments: readonly ComposerAttachment
 }
 
 /// The notice's words for `hold` (ComputerUseSetupNotice.tsx; New Tab's toast is the title alone).
+const HOLD_TEXT_SETUP: { title: StringKey; detail?: StringKey } = {
+  title: "computerUseSetup.title",
+  detail: "computerUseSetup.detail",
+};
+const HOLD_TEXT_DISABLED: { title: StringKey; detail?: StringKey } = {
+  title: "computerUseSetup.disabledTitle",
+};
+const HOLD_TEXT_UNAVAILABLE: { title: StringKey; detail?: StringKey } = {
+  title: "computerUseSetup.unavailableTitle",
+  detail: "computerUseSetup.unavailableDetail",
+};
+const HOLD_TEXT_CLOUD: { title: StringKey; detail?: StringKey } = {
+  title: "computerUseSetup.remoteTitle",
+  detail: "computerUseSetup.cloudDetail",
+};
+const HOLD_TEXT_MACHINE: { title: StringKey; detail?: StringKey } = {
+  title: "computerUseSetup.remoteTitle",
+  detail: "computerUseSetup.machineDetail",
+};
+
 export function computerUseHoldText(hold: ComputerUseHold): { title: StringKey; detail?: StringKey } {
   switch (hold) {
     case "setup":
-      return { title: "computerUseSetup.title", detail: "computerUseSetup.detail" };
+      return HOLD_TEXT_SETUP;
     case "disabled":
-      return { title: "computerUseSetup.disabledTitle" };
+      return HOLD_TEXT_DISABLED;
     case "unavailable":
-      return { title: "computerUseSetup.unavailableTitle", detail: "computerUseSetup.unavailableDetail" };
+      return HOLD_TEXT_UNAVAILABLE;
     case "cloud":
-      return { title: "computerUseSetup.remoteTitle", detail: "computerUseSetup.cloudDetail" };
+      return HOLD_TEXT_CLOUD;
     case "machine":
-      return { title: "computerUseSetup.remoteTitle", detail: "computerUseSetup.machineDetail" };
+      return HOLD_TEXT_MACHINE;
   }
 }
 
@@ -109,7 +129,14 @@ const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
-  if (listeners.size === 0) return;
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
+  }
   if (listenersSnapshot === null) {
     listenersSnapshot = Array.from(listeners);
   }
@@ -134,8 +161,7 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
-    listenersSnapshot = null;
+    if (listeners.delete(listener)) listenersSnapshot = null;
   };
 }
 
