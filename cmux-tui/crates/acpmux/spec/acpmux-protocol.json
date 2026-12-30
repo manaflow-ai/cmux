@@ -3103,6 +3103,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/render_post",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/place",
       "params": true,
       "result": true
