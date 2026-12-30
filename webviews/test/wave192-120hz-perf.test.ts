@@ -39,11 +39,11 @@ describe("wave 192 120Hz perf parity", () => {
   test("perfReporter pageLoadSpan, keyPaintSpan, and bytesByMethod match exact metrics", () => {
     const span = pageLoadSpan({
       page_origin_epoch_ms: 1000,
-      first_render_epoch_ms: 1040,
-      painted_epoch_ms: 1120,
+      first_render_epoch_ms: 1045,
+      painted_epoch_ms: 1137,
     });
     expect(span).toBeDefined();
-    expect(span!.ms).toBe(120);
+    expect(span!.ms).toBe(137);
 
     const key = keyPaintSpan(
       [
