@@ -97,3 +97,11 @@ test("a collapsed task clamps an inner box, inside the bubble's padding", () => 
   const clamp = host.querySelector(".cv-user__bubble--collapsed > .cv-user__clamp");
   expect(clamp?.textContent).toBe(task);
 });
+
+test("a Chief prompt with Markdown renders blockquotes and inline code instead of raw syntax", () => {
+  const host = render("> Quoted context\n\nFix `PromptText.tsx` next.");
+  const quote = host.querySelector(".cv-user__bubble .cv-user__markdown .cv-quote");
+  expect(quote?.textContent).toContain("Quoted context");
+  expect(host.querySelector(".cv-user__bubble")?.textContent).not.toContain("> Quoted");
+  expect(host.querySelector(".cv-user__bubble .cv-code")?.textContent).toBe("PromptText.tsx");
+});

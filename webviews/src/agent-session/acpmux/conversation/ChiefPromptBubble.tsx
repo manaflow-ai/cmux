@@ -4,6 +4,7 @@ import { useT } from "../i18n";
 import { useTranscriptChief } from "./sentFrom";
 import { isLongPrompt } from "./chiefPromptBubbleModel";
 import { ExpandRow } from "./ExpandRow";
+import { PromptTyped } from "./PromptText";
 /// The line over a prompt the Chief sent on the person's behalf, as ChatGPT marks a message its
 /// agent sent: the Chief's existing avatar (chiefFace.ts) and a muted "Sent from <Chief>",
 /// right-aligned with the bubble (Leo, 2026-11-02: "this is what the chatgpt dot does").
@@ -49,7 +50,13 @@ export function ChiefPromptBubble({ text, actions }: { text: string; actions?: R
       >
         {/* The clamp is on this inner box, not the bubble: clamped on the bubble, its bottom
             padding showed half of the next line (Leo 2026-10-31). */}
-        {collapsed ? <div className="cv-user__clamp">{text}</div> : text}
+        {collapsed ? (
+          <div className="cv-user__clamp">
+            <PromptTyped text={text} lead />
+          </div>
+        ) : (
+          <PromptTyped text={text} lead />
+        )}
         {long && (
           <ExpandRow
             open={open}

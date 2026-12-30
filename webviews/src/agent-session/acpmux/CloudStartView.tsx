@@ -20,6 +20,7 @@ import { SPINNER_DELAY_MS } from "./conversation/useDelayedVisible";
 import { ShimmerText } from "./conversation/ShimmerText";
 import { cloudStartGoes } from "./cloudStartJustGo.experiment";
 import { Thinking } from "./conversation/Thinking";
+import { PromptTyped } from "./conversation/PromptText";
 import { CloudSetupCard } from "./conversation/CloudSetupCard";
 import { CloudSetupSteps } from "./conversation/CloudSetupSteps";
 import { cloudSetupStep, type CloudSetupStepsLook } from "./conversation/cloudSetupStep";
@@ -830,7 +831,9 @@ export function CloudStartView({
       <section className="acpmux-cloud-start" data-state="failed" data-pricing="true">
         {bubble && (
           <div className="cv-user">
-            <div className="ui-glass cv-user__bubble selectable">{start.task}</div>
+            <div className="ui-glass cv-user__bubble selectable">
+              <PromptTyped text={start.task} lead />
+            </div>
           </div>
         )}
         <CloudPricingView
@@ -865,7 +868,9 @@ export function CloudStartView({
       <section className="acpmux-cloud-start" data-state={start.state} data-setup="true">
         {bubble && (
           <div className="cv-user">
-            <div className="ui-glass cv-user__bubble selectable">{start.task}</div>
+            <div className="ui-glass cv-user__bubble selectable">
+              <PromptTyped text={start.task} lead />
+            </div>
           </div>
         )}
         <CloudSetupCard
@@ -890,7 +895,9 @@ export function CloudStartView({
       <section className="acpmux-cloud-start" data-state="setup" data-setup-step="account">
         {bubble && (
           <div className="cv-user">
-            <div className="ui-glass cv-user__bubble selectable">{start.task}</div>
+            <div className="ui-glass cv-user__bubble selectable">
+              <PromptTyped text={start.task} lead />
+            </div>
           </div>
         )}
         <section
@@ -951,7 +958,9 @@ export function CloudStartView({
       <section className="acpmux-cloud-start" data-state="failed" data-plan-team="true">
         {bubble && (
           <div className="cv-user">
-            <div className="ui-glass cv-user__bubble selectable">{start.task}</div>
+            <div className="ui-glass cv-user__bubble selectable">
+              <PromptTyped text={start.task} lead />
+            </div>
           </div>
         )}
         {planTeamRefusal}
@@ -968,7 +977,9 @@ export function CloudStartView({
       >
         {bubble && (
           <div className="cv-user">
-            <div className="ui-glass cv-user__bubble selectable">{start.task}</div>
+            <div className="ui-glass cv-user__bubble selectable">
+              <PromptTyped text={start.task} lead />
+            </div>
           </div>
         )}
         {waitingForSignIn ? (
@@ -990,14 +1001,18 @@ export function CloudStartView({
     >
       {bubble && (
         <div className="cv-user">
-          <div className="ui-glass cv-user__bubble selectable">{start.task}</div>
+          <div className="ui-glass cv-user__bubble selectable">
+            <PromptTyped text={start.task} lead />
+          </div>
         </div>
       )}
       {/* What Return queued during the start: it goes with the started chat's first prompt. */}
       {bubble &&
         start.queued?.map((text, index) => (
           <div className="cv-user" key={index} data-queued="true">
-            <div className="ui-glass cv-user__bubble selectable">{text}</div>
+            <div className="ui-glass cv-user__bubble selectable">
+              <PromptTyped text={text} lead />
+            </div>
           </div>
         ))}
       {waitingForSignIn && signInStatus}
