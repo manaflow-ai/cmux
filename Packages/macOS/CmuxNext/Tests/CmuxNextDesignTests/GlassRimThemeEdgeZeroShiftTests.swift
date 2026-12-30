@@ -14,7 +14,7 @@ struct GlassRimThemeEdgeZeroShiftTests {
             #expect(stroke.action(forKey: key) is NSNull, "ThemeEdgeView stroke should disable implicit action for \(key)")
         }
 
-        view.color = NSColor(srgbRed: 0.2, g: 0.4, b: 0.8, a: 0.5)
+        view.color = NSColor(srgbRed: 0.2, green: 0.4, blue: 0.8, alpha: 0.5)
         view.layout()
         #expect(stroke.animationKeys() ?? [] == [])
     }
