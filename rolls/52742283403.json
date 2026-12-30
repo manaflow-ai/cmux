@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52742283403",
+  "recorded_at": "2026-12-30T11:53:02Z",
+  "reason": "cmux-tui 7888c3f26cd7 changes the image's cmux-tui (pinned 032fcfee3b92)",
+  "dry_run": false,
+  "cmux_tui": "7888c3f26cd70416e17e9780d278084b4a39bbb9",
+  "fixes": [
+    {
+      "sha": "9b5f7b4e4543dfd56f3af9eb910b70807c82592a",
+      "mergedAt": "2026-12-30T08:32:21Z",
+      "subject": "perf(cmux-customize): Myers O((N+M)D) diff, SIMD/SWAR redact prefilter & panic-ratchet 106->0 (Wave 119) (#91798)"
+    },
+    {
+      "sha": "50a73fec0bc6caf9931a2975c79f8aa24b1ab5b8",
+      "mergedAt": "2026-12-30T08:30:17Z",
+      "subject": "perf(cmux-mobile-core,cmux-wallpaper-manifest,cmux-web-route): in-place ReadStore::get/stack filenames, borrowed foreground catch-up request, lazy Cow query parsing, and 56->0 panic/arith burn-down (PR #2x) (#91787)"
+    },
+    {
+      "sha": "38a7eac270ccd83cfd3abdb9aca244dce40b1b5b",
+      "mergedAt": "2026-12-30T08:30:12Z",
+      "subject": "perf(cmux-usage-share,cmux-bookmarks-ops,cmux-startup-timings): zero-alloc prefixed hashing/stack day-file/lazy upload batching, stack query terms & borrowed url_key/import builder, and 82->0 arith/trunc burn-down (PR #2w) (#91788)"
+    },
+    {
+      "sha": "f3a6e54745eb610690fd55b98920740475d7fab8",
+      "mergedAt": "2026-12-30T08:20:14Z",
+      "subject": "perf(cmux-intent,cmux-source-scan): zero-alloc borrowed filterset parser/ASCII glob, stack UTC ISO formatter, single-pass option move, and 97->0 panic/arith burn-down (PR #2v) (#91782)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T11:53:02Z",
+    "snapshot_id": "sh-bf2f64adca2f41ee88bf67683d99230a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52742283403): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "22a288c373906e66e7457ca875ce0ba36b54a1fd",
+    "image": "cloud-native-auto-7888c3f2-52742283403-1",
+    "revision": "ci-52742283403-1",
+    "at": "2026-12-30T11:53:02Z"
+  },
+  "rolled_back": false
+}
