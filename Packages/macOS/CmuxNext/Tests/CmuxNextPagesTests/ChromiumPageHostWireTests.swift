@@ -14,6 +14,10 @@ struct ChromiumPageHostWireTests {
         #expect(message.name == PageHostTrust.handlerName)
         #expect(message.seq == 3)
         #expect((message.body as? [String: Any])?["op"] as? String == "x")
+        #expect(message.json?["op"]?.stringValue == "x")
+        let lazyMsg = PageHostMessage(frameURL: nil, isMainFrame: true, json: try #require(message.json))
+        #expect(lazyMsg.json?["op"]?.stringValue == "x")
+        #expect((lazyMsg.body as? [String: Any])?["op"] as? String == "x")
     }
 
     @Test func otherMessagesAreNotBindingCalls() {

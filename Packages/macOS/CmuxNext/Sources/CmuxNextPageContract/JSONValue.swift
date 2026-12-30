@@ -172,11 +172,9 @@ public enum JSONValue: Sendable, Hashable, Codable {
 
     /// Parses strict JSON text (use `JSONC.strip` first for cmux.json).
     public static func parse(_ data: Data) throws -> JSONValue {
-        let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-        guard let value = JSONValue(foundation: object) else {
-            throw CocoaError(.propertyListReadCorrupt)
+        try data.withUnsafeBytes { raw in
+            try parseUTF8(raw.bindMemory(to: UInt8.self))
         }
-        return value
     }
 
     /// Single-line JSON text with sorted keys.
@@ -278,25 +276,40 @@ public enum JSONValue: Sendable, Hashable, Codable {
             out += "\""
             return
         }
-        for scalar in text.unicodeScalars {
+        let scalars = text.unicodeScalars
+        var spanStart = scalars.startIndex
+        var cursor = spanStart
+        while cursor < scalars.endIndex {
+            let scalar = scalars[cursor]
+            let escaped: String?
             switch scalar {
-            case "\"": out += "\\\""
-            case "\\": out += "\\\\"
-            case "\n": out += "\\n"
-            case "\r": out += "\\r"
-            case "\t": out += "\\t"
-            case "\u{08}": out += "\\b"
-            case "\u{0C}": out += "\\f"
+            case "\"": escaped = "\\\""
+            case "\\": escaped = "\\\\"
+            case "\n": escaped = "\\n"
+            case "\r": escaped = "\\r"
+            case "\t": escaped = "\\t"
+            case "\u{08}": escaped = "\\b"
+            case "\u{0C}": escaped = "\\f"
             default:
-                if scalar.value < 0x20 {
-                    out += "\\u00"
-                    out.unicodeScalars.append(hexDigits[Int(scalar.value >> 4)])
-                    out.unicodeScalars.append(hexDigits[Int(scalar.value & 0xF)])
-                } else {
-                    out.unicodeScalars.append(scalar)
-                }
+                escaped = nil
+            }
+            if let escaped {
+                if spanStart < cursor { out += String(scalars[spanStart..<cursor]) }
+                out += escaped
+                scalars.formIndex(after: &cursor)
+                spanStart = cursor
+            } else if scalar.value < 0x20 {
+                if spanStart < cursor { out += String(scalars[spanStart..<cursor]) }
+                out += "\\u00"
+                out.unicodeScalars.append(hexDigits[Int(scalar.value >> 4)])
+                out.unicodeScalars.append(hexDigits[Int(scalar.value & 0xF)])
+                scalars.formIndex(after: &cursor)
+                spanStart = cursor
+            } else {
+                scalars.formIndex(after: &cursor)
             }
         }
+        if spanStart < scalars.endIndex { out += String(scalars[spanStart..<scalars.endIndex]) }
         out += "\""
     }
 }
@@ -329,6 +342,6 @@ public extension JSONValue {
     /// Parses a UTF-8 JSON value (including top-level fragments) off the caller's actor.
     @concurrent
     nonisolated static func parseOffMain(_ text: String) async -> JSONValue? {
-        try? parse(Data(text.utf8))
+        try? parse(utf8: text)
     }
 }

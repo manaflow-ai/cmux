@@ -151,6 +151,9 @@ struct ChatTailDiskTests {
         }
         #expect(await disk.read("s-0") != nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 30)
+        // Steady-state writes within limitFiles and limitTotal seed bookkeeping once and skip
+        // per-write contentsOfDirectory (getattrlistbulk) scans.
+        #expect(disk.trimScanCount == 1)
     }
 
     /// The folder's bound is its files' bytes: the oldest go first once the newest add up past it,
