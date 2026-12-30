@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52670827662",
+  "recorded_at": "2026-12-30T03:42:32Z",
+  "reason": "cmux-tui aa6429f06444 changes the image's cmux-tui (pinned dbc96f658014)",
+  "dry_run": false,
+  "cmux_tui": "aa6429f0644420c40b2933166fc9667f114d3bcc",
+  "fixes": [
+    {
+      "sha": "aa6429f0644420c40b2933166fc9667f114d3bcc",
+      "mergedAt": "2026-12-29T22:24:13Z",
+      "subject": "perf(acpmux): LUT pkt-line, zero-clone serve, integer quantiles, and deny=yes across git-cache & host-budget (PR #2o) (#91488)"
+    },
+    {
+      "sha": "63a95331f979223a90708d4255a75656113ee6ec",
+      "mergedAt": "2026-12-29T22:22:28Z",
+      "subject": "perf(cmux-tui-stores): 9.5x names_secret, 7.5x compact UUID, 3.7x page_files response, zero-alloc emoji validation, and 45->0 panic-ratchet burn-down to deny=yes (Wave 164) (#91491)"
+    },
+    {
+      "sha": "4113dc72eb9a2013730ebc377f6ea7fa61130cc3",
+      "mergedAt": "2026-12-29T22:07:21Z",
+      "subject": "perf(cmux-worktree-care): byte-level git parsers, cached hostname, zero-alloc slope/statvfs, and streaming memo flush (Wave 162) (#91471)"
+    },
+    {
+      "sha": "989f4c0edd4c9352e605faf9df3579dae527d26b",
+      "mergedAt": "2026-12-29T14:06:37-08:00",
+      "subject": "perf(cmux-tui-hosts): 50x browser_devices::find, 14x LUT hex, stack HMAC verify, and 27->0 panic-ratchet burn-down to deny=yes (Wave 163) (#91481)"
+    },
+    {
+      "sha": "43bb20b14477f17cddef2fb44be243c70d05f11f",
+      "mergedAt": "2026-12-29T13:58:32-08:00",
+      "subject": "perf(acpmux): zero-heap Ed25519 verify, 16x smaller frame stack, LUT hex, and panic-ratchet zero across pane & remote protocols (PR #2m) (#91468)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T03:42:32Z",
+    "snapshot_id": "sh-c77c02c0f28f423ca27e020de014e414",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52670827662): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f2a0f5d8509b8e9aadd1edf3177dd175eb6e7289",
+    "image": "cloud-native-auto-aa6429f0-52670827662-1",
+    "revision": "ci-52670827662-1",
+    "at": "2026-12-30T03:42:32Z"
+  },
+  "rolled_back": false
+}
