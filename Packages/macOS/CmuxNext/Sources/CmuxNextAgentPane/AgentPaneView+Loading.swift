@@ -333,7 +333,7 @@ extension AgentPaneView {
         // render (rAF, then a task), so its frame is in by that turn. Keep the ordinary fade for
         // the watchdog, which has no drawn-frame report.
         let replacesSavedFrame = loadingView.isHidden && model.pageReportedPaint
-        let fades = !replacesSavedFrame && !(ground.standsOverPicture && AgentPaneLaunchImagePolicy.isSeeThrough(self))
+        let fades = !replacesSavedFrame && !(ground.standsOverPicture && isPageSeeThrough)
             && Self.pageFades(hasNewTab: model.newTab != nil, isVisible: isOpaqueUpToItsWindow, fromKeptTail: model.paintedFromKeptTail, settled: model.paintedSettled)
         if !fades { CATransaction.begin(); CATransaction.setDisableActions(true) }; defer { if !fades { CATransaction.commit() } }
         if ground.standsOverPicture { ground.pageShowsNow() }

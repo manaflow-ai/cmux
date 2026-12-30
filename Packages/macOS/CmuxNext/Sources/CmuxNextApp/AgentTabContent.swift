@@ -104,8 +104,8 @@ struct AgentTabContent {
         guard let imageView = paneView.launchImageView else { return }
         guard let view else { paneView.holdDeferredLaunchImage(ifShowing: imageView); return }
         paneView.onLaunchImageCleared = { [weak view] in view?.pictureBelowWent() }
-        paneView.attachLaunchImageClearGuard(ifShowing: imageView, limit: paneLaunchImageLimit, mayClear: AgentPaneLaunchImagePolicy.attachLaunchPicture(
-            to: view, in: paneView, newTab: newTab, rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil, limit: paneLaunchImageLimit,
+        paneView.attachLaunchImageClearGuard(ifShowing: imageView, limit: paneLaunchImageLimit, mayClear: view.attachLaunchPicture(
+            in: paneView, newTab: newTab, rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil, limit: paneLaunchImageLimit,
             raise: { [weak paneView, weak imageView] in if let imageView { paneView?.raiseLaunchImage(ifShowing: imageView) } },
             clear: { [weak paneView, weak imageView] in if let imageView { paneView?.clearLaunchImage(ifShowing: imageView) } }))
     }
