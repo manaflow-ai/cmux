@@ -14,6 +14,37 @@ import QuartzCore
 /// the sidebar's motion gate (Leo 2026-10-22: "a toggle is nicer than a
 /// checkbox, just make it look better").
 final class SidebarUpdateToggle: NSView {
+    struct ConfigKey: Equatable {
+        let title: String
+        let isOn: Bool
+        let look: SidebarUpdateToggleLook
+    }
+
+    struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let look: SidebarUpdateToggleLook
+        let isOn: Bool
+        let boxSize: CGFloat
+        let font: NSFont
+        let title: String
+        let scale: CGFloat
+        let space2: CGFloat
+        let cornerRadius: CGFloat
+    }
+
+    struct PaintKey: Equatable {
+        let look: SidebarUpdateToggleLook
+        let isOn: Bool
+        let showsKeyFocus: Bool
+        let boxFill: CGColor
+        let boxBorder: CGColor
+        let boxBorderWidth: CGFloat
+        let knobFill: CGColor?
+        let knobShadow: CGColor?
+        let markTint: CGColor?
+        let labelInk: CGColor
+    }
+
     var onToggle: ((Bool) -> Void)?
     private(set) var isOn = false
     /// The checkbox's box, or the switch's track (the first sublayer either way: it carries the focus ring).
@@ -27,6 +58,9 @@ final class SidebarUpdateToggle: NSView {
     }
     private var cachedLabelHeight: (key: LabelHeightKey, height: CGFloat)?
     private var cachedMarkSide: CGFloat?
+    private(set) var appliedConfigKey: ConfigKey?
+    private(set) var appliedLayoutKey: LayoutKey?
+    private(set) var appliedPaintKey: PaintKey?
     let mark = DecorativeImageView() // the checkbox's AXValue says it
     /// The label (internal for the alignment test).
     let label = ChromeLabel(labelWithString: "")
@@ -90,15 +124,20 @@ final class SidebarUpdateToggle: NSView {
     /// - Parameter animated: Whether a change of `isOn` may slide (the card passes false while it
     ///   is not already showing); it still slides only when ``canSlide``.
     func configure(title: String, isOn: Bool, animated: Bool = true) {
-        label.stringValue = title
+        let currentLook = look
+        let configKey = ConfigKey(title: title, isOn: isOn, look: currentLook)
+        guard appliedConfigKey != configKey else { return }
+        let titleChanged = label.stringValue != title
+        if titleChanged { label.stringValue = title }
         let changed = isOn != self.isOn
         self.isOn = isOn
         // Only a switch already on screen slides: the card's first configure (isOn starts false,
         // the track has no frame yet) or a hidden card puts the knob in place with no motion.
         if changed, animated, canSlide { slideSwitch() }
-        setAccessibilityLabel(title)
-        setAccessibilityValue(isOn ? 1 : 0)
-        setAccessibilitySubrole(look == .switchControl ? .switch : nil)
+        if titleChanged || appliedConfigKey == nil { setAccessibilityLabel(title) }
+        if changed || appliedConfigKey == nil { setAccessibilityValue(isOn ? 1 : 0) }
+        if appliedConfigKey?.look != currentLook { setAccessibilitySubrole(currentLook == .switchControl ? .switch : nil) }
+        appliedConfigKey = configKey
         needsLayout = true
         needsDisplay = true
     }
@@ -136,7 +175,13 @@ final class SidebarUpdateToggle: NSView {
 
     override func layout() {
         super.layout()
-        let side = Self.boxSize, b = bounds, font = Self.font
+        let side = Self.boxSize, b = bounds, font = Self.font, currentLook = look
+        let scale = window?.backingScaleFactor ?? 0
+        let space2 = Metrics.space2
+        let cornerRadius = Metrics.controlCornerRadius
+        let layoutKey = LayoutKey(bounds: b, look: currentLook, isOn: isOn, boxSize: side, font: font,
+                                  title: label.stringValue, scale: scale, space2: space2, cornerRadius: cornerRadius)
+        guard appliedLayoutKey != layoutKey else { return }
         if label.font != font { label.font = font }
         let heightKey = LabelHeightKey(text: label.stringValue, font: font)
         let th: CGFloat
@@ -148,20 +193,23 @@ final class SidebarUpdateToggle: NSView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        switch look {
+        switch currentLook {
         case .switchControl:
             // The switch at the card's text edge, the label after it (the checkbox's place).
             let track = Self.switchSize
             let labelTop = (b.height - th) / 2
-            let midY = Self.switchMidY(labelTop: labelTop, baseline: label.firstBaselineOffsetFromTop, font: Self.font)
-            let trackY = (window?.backingScaleFactor).map { scale in ((midY - track.height / 2) * scale).rounded() / scale }
-                ?? (midY - track.height / 2).rounded()
+            let midY = Self.switchMidY(labelTop: labelTop, baseline: label.firstBaselineOffsetFromTop, font: font)
+            let trackY = scale > 0 ? ((midY - track.height / 2) * scale).rounded() / scale
+                : (midY - track.height / 2).rounded()
             let trackFrame = CGRect(x: 0, y: trackY, width: track.width, height: track.height)
-            box.frame = trackFrame
+            if box.frame != trackFrame { box.frame = trackFrame }
             hasLaidOutSwitch = !trackFrame.isEmpty
-            box.cornerRadius = track.height / 2
-            knob.frame = Self.knobFrame(in: trackFrame, isOn: isOn)
-            knob.cornerRadius = knob.frame.height / 2
+            let trackRadius = track.height / 2
+            if box.cornerRadius != trackRadius { box.cornerRadius = trackRadius }
+            let nextKnobFrame = Self.knobFrame(in: trackFrame, isOn: isOn)
+            if knob.frame != nextKnobFrame { knob.frame = nextKnobFrame }
+            let knobRadius = knob.frame.height / 2
+            if knob.cornerRadius != knobRadius { knob.cornerRadius = knobRadius }
             if knob.bounds.isEmpty {
                 if knob.shadowPath != nil { knob.shadowPath = nil }
                 knobShadowSize = nil
@@ -169,16 +217,17 @@ final class SidebarUpdateToggle: NSView {
                 knobShadowSize = knob.bounds.size
                 knob.shadowPath = CGPath(ellipseIn: knob.bounds, transform: nil)
             }
-            knob.isHidden = false
-            mark.isHidden = true
-            let x = trackFrame.maxX + Metrics.space2
-            label.frame = NSRect(x: x, y: labelTop, width: max(0, b.width - x), height: th)
+            if knob.isHidden { knob.isHidden = false }
+            if !mark.isHidden { mark.isHidden = true }
+            let x = trackFrame.maxX + space2
+            let labelFrame = NSRect(x: x, y: labelTop, width: max(0, b.width - x), height: th)
+            if label.frame != labelFrame { label.frame = labelFrame }
         case .checkbox:
             let boxFrame = CGRect(x: 0, y: (b.height - side) / 2, width: side, height: side)
-            box.frame = boxFrame
-            box.cornerRadius = Metrics.controlCornerRadius
+            if box.frame != boxFrame { box.frame = boxFrame }
+            if box.cornerRadius != cornerRadius { box.cornerRadius = cornerRadius }
             hasLaidOutSwitch = false
-            knob.isHidden = true
+            if !knob.isHidden { knob.isHidden = true }
             if knob.shadowPath != nil { knob.shadowPath = nil }
             knobShadowSize = nil
             let inset = side * 0.18
@@ -187,11 +236,14 @@ final class SidebarUpdateToggle: NSView {
                 mark.image = NSImage.icon(.stateSelected, size: markSide)
                 cachedMarkSide = markSide
             }
-            mark.frame = boxFrame.insetBy(dx: inset, dy: inset)
-            let x = boxFrame.maxX + Metrics.space2
-            label.frame = NSRect(x: x, y: (b.height - th) / 2, width: max(0, b.width - x), height: th)
+            let markFrame = boxFrame.insetBy(dx: inset, dy: inset)
+            if mark.frame != markFrame { mark.frame = markFrame }
+            let x = boxFrame.maxX + space2
+            let labelFrame = NSRect(x: x, y: (b.height - th) / 2, width: max(0, b.width - x), height: th)
+            if label.frame != labelFrame { label.frame = labelFrame }
         }
         CATransaction.commit()
+        appliedLayoutKey = layoutKey
     }
 
     /// The switch's knob in `track`: a circle inset by 2 pt, at the trailing end when on.
@@ -209,38 +261,75 @@ final class SidebarUpdateToggle: NSView {
     }
 
     override func updateLayer() {
-        // Sublayers have no view delegate: without this every color here would take Core
-        // Animation's default implicit fade, outside the motion gate.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        let currentLook = look
+        let keyFocused = showsKeyFocus
         performWithTheme {
-            switch look {
+            let labelColor = Palette.textSecondary
+            let labelInk = labelColor.cgColor
+            let key: PaintKey
+            let markTintColor: NSColor?
+            switch currentLook {
             case .switchControl:
                 let colors = Self.switchColors(isOn: isOn)
-                box.backgroundColor = colors.track.cgColor
-                box.borderColor = (showsKeyFocus ? Palette.focusRing : colors.edge).cgColor
-                box.borderWidth = showsKeyFocus ? Metrics.lineWidth(1.5) : Metrics.lineWidth(1)
-                knob.backgroundColor = colors.knob.cgColor
-                // A small lift so the knob reads as a part that slides (the tooltip's elevation).
-                knob.shadowColor = Palette.shadow.cgColor
-                knob.shadowOpacity = Float(PopupStyle.elevation1.alpha)
-                knob.shadowRadius = PopupStyle.elevation1.layerRadius
-                knob.shadowOffset = PopupStyle.elevation1.layerOffset(flipped: isFlipped)
-                mark.isHidden = true
+                key = PaintKey(
+                    look: currentLook, isOn: isOn, showsKeyFocus: keyFocused,
+                    boxFill: colors.track.cgColor,
+                    boxBorder: (keyFocused ? Palette.focusRing : colors.edge).cgColor,
+                    boxBorderWidth: keyFocused ? Metrics.lineWidth(1.5) : Metrics.lineWidth(1),
+                    knobFill: colors.knob.cgColor, knobShadow: Palette.shadow.cgColor,
+                    markTint: nil, labelInk: labelInk
+                )
+                markTintColor = nil
             case .checkbox:
-                box.backgroundColor = (isOn ? Palette.textPrimary : NSColor.clear).cgColor
-                box.borderColor = (showsKeyFocus ? Palette.focusRing : isOn ? Palette.textPrimary : Palette.textTertiary).cgColor
-                box.borderWidth = showsKeyFocus ? Metrics.lineWidth(1.5) : 1
-                mark.contentTintColor = Palette.textOnPrimary
-                mark.isHidden = !isOn
+                let tint = Palette.textOnPrimary
+                key = PaintKey(
+                    look: currentLook, isOn: isOn, showsKeyFocus: keyFocused,
+                    boxFill: (isOn ? Palette.textPrimary : NSColor.clear).cgColor,
+                    boxBorder: (keyFocused ? Palette.focusRing : isOn ? Palette.textPrimary : Palette.textTertiary).cgColor,
+                    boxBorderWidth: keyFocused ? Metrics.lineWidth(1.5) : 1,
+                    knobFill: nil, knobShadow: nil, markTint: tint.cgColor, labelInk: labelInk
+                )
+                markTintColor = tint
             }
-            label.textColor = Palette.textSecondary
+            guard appliedPaintKey != key else { return }
+            // Sublayers have no view delegate: without this every color here would take Core
+            // Animation's default implicit fade, outside the motion gate.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if box.backgroundColor != key.boxFill { box.backgroundColor = key.boxFill }
+            if box.borderColor != key.boxBorder { box.borderColor = key.boxBorder }
+            if box.borderWidth != key.boxBorderWidth { box.borderWidth = key.boxBorderWidth }
+            switch currentLook {
+            case .switchControl:
+                if knob.backgroundColor != key.knobFill { knob.backgroundColor = key.knobFill }
+                // A small lift so the knob reads as a part that slides (the tooltip's elevation).
+                if knob.shadowColor != key.knobShadow { knob.shadowColor = key.knobShadow }
+                let shadowOpacity = Float(PopupStyle.elevation1.alpha)
+                if knob.shadowOpacity != shadowOpacity { knob.shadowOpacity = shadowOpacity }
+                let shadowRadius = PopupStyle.elevation1.layerRadius
+                if knob.shadowRadius != shadowRadius { knob.shadowRadius = shadowRadius }
+                let shadowOffset = PopupStyle.elevation1.layerOffset(flipped: isFlipped)
+                if knob.shadowOffset != shadowOffset { knob.shadowOffset = shadowOffset }
+                if !mark.isHidden { mark.isHidden = true }
+            case .checkbox:
+                if let markTintColor, mark.contentTintColor != markTintColor { mark.contentTintColor = markTintColor }
+                let hideMark = !isOn
+                if mark.isHidden != hideMark { mark.isHidden = hideMark }
+            }
+            if label.textColor != labelColor { label.textColor = labelColor }
+            CATransaction.commit()
+            appliedPaintKey = key
         }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
         needsDisplay = true
     }
 
